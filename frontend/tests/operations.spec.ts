@@ -220,10 +220,12 @@ const sampleTasks = {
         ? [
             [1440, 900, 10],
             [1024, 768, 8],
-            [1280, 720, 7],
+            [1280, 720, 8],
           ]
         : [[390, 844, 6]]) {
         await page.setViewportSize({ width: w, height: h })
+        if (w === 1024)
+          await expect(page.getByRole("combobox", { name: "Rank by", exact: true })).toBeVisible()
         await expect.poll(fit).toBeGreaterThanOrEqual(min)
         if (w >= 1024) {
           const details = page.getByRole("complementary")

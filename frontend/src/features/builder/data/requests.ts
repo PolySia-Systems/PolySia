@@ -178,6 +178,24 @@ export async function example(
       (key) => rules[key] || rules[`exclude_${key}`]
     ) ||
       (rules.clock === "execution" && !!timed))
+  // The generated illustration fixes one recorded instant for both buys.
+  // Check its membership against both the request and supplied intervals.
+  const source = BigInt(initialExample.examples[0].decision.source_ms) * 1000000n
+  const origin = instant(initialExample.windows[0].start)!
+  const end = instant(initialExample.windows[0].end)!
+  const elapsed = source - origin
+  const percent = (elapsed * 100n * unit) / (end - origin)
+  const inside =
+    (!rules?.first_seconds || elapsed < BigInt(rules.first_seconds) * 1000000000n) &&
+    (!rules?.last_seconds || end - source <= BigInt(rules.last_seconds) * 1000000000n) &&
+    (!rules?.windows ||
+      rules.windows.some(({ lower, upper }) => exact(lower) <= percent && percent < exact(upper)))
+  const covered = data.windows.some(({ start, end }) => {
+    const from = instant(start),
+      until = instant(end)
+    return from !== undefined && until !== undefined && from <= source && source < until
+  })
+  const outsideWindow = rules?.clock === "recorded" && !inside
   const tick = unit / 100n
   const allowed = (candidate: bigint) =>
     candidate < unit &&
@@ -186,6 +204,7 @@ export async function example(
     (candidate - price) * 100n <= exact(plan.rules?.slippage_cents ?? "0")
   if (
     !identical(data.plan, plan) ||
+    covered !== inside ||
     price <= 0n ||
     price >= unit ||
     basis < price ||
@@ -205,49 +224,54 @@ export async function example(
       const sourceBelow = exact(row.leader_gross) < exact(rules?.source_min_usd ?? "0")
       const orderBelow = exact(row.target_cost) < exact(rules?.order_min_usd ?? "0")
       const charge = exact(row.fee)
-      const exceeded = (["condition_usd", "outcome_usd", "account_usd", "run_usd"] as const).filter(
-        (key) => plan.rules?.[key] && exact(row.target_cost) > exact(plan.rules[key])
-      )
+      const cost = exact(row.target_cost)
+      const exceeds = (maximum?: string) => maximum !== undefined && cost > exact(maximum)
+      // Check the returned bids against their exact cost basis and the venue tick.
+      // No exit level exists for a row that cannot be sized or priced.
+      let blockedExit = false
+      for (const [percent, bid, sign] of [
+        [rules?.stop_loss, decision.stop_bid, -1n],
+        [rules?.take_profit, decision.profit_bid, 1n],
+      ] as const) {
+        if (!percent || row.skip || data.limit === null) {
+          if (bid !== null) return true
+          continue
+        }
+        if (bid === null || !rules?.sell_floor) return true
+        const level = exact(bid)
+        if (level * size * 100n !== cost * (100n * unit + sign * exact(percent))) return true
+        const executable = ((level + (sign > 0n ? tick - 1n : 0n)) / tick) * tick
+        if (executable < exact(rules.sell_floor) || executable >= unit) blockedExit = true
+      }
+      // Every reported refusal needs a witness, including generic rule skips.
+      // Multiple constraints may bind. The producer owns their precedence.
+      const refusal = {
+        above_limit: above,
+        below_limit: below,
+        below_minimum: size < minimum,
+        entry_cap: row.skip === "target exceeds all-in entry ceiling",
+        source_floor: sourceBelow,
+        order_floor: orderBelow,
+        condition_usd: exceeds(rules?.condition_usd),
+        outcome_usd: exceeds(rules?.outcome_usd),
+        account_usd: exceeds(rules?.account_usd),
+        run_usd: exceeds(rules?.run_usd),
+        rule: outsideWindow || blockedExit,
+      }
       return (
         !identical(decision.basis, plan) ||
         decision.leader_shares !== row.leader_shares ||
-        (decision.cause?.endsWith("_usd") && !exceeded.some((key) => key === decision.cause)) ||
         row.leader_shares !== reference.leader_shares ||
-        (decision.status === "skip" &&
-          (decision.debit === null || exact(decision.debit) !== 0n || !decision.cause)) ||
-        (decision.status === "unknown" && (decision.debit !== null || decision.cause !== null)) ||
-        (decision.status === "copy" && decision.cause !== null) ||
         !decision.reason.trim() ||
         decision.source_ms !== reference.decision.source_ms ||
         decision.dispatch_ms !== reference.decision.dispatch_ms ||
-        // A refusal may precede another binding restriction. Verify its
-        // basis without choosing which of two rules the server should report.
-        (decision.cause === "above_limit" && !above) ||
-        (decision.cause === "below_limit" && !below) ||
-        (decision.cause === "below_minimum" && size >= minimum) ||
-        (decision.cause === "entry_cap" && row.skip !== "target exceeds all-in entry ceiling") ||
-        (decision.cause === "source_floor" && !sourceBelow) ||
-        (decision.cause === "order_floor" && !orderBelow) ||
-        (decision.status === "copy" && (unsupported || decision.debit !== row.debit)) ||
-        (decision.status === "unknown" && !unsupported) ||
-        (decision.status !== "skip" &&
-          (data.limit === null ||
-            row.skip !== null ||
-            sourceBelow ||
-            orderBelow ||
-            exceeded.length > 0 ||
-            (timed &&
-              rules?.clock === "recorded" &&
-              !data.windows.some(({ start, end }) => {
-                const from = instant(start),
-                  until = instant(end)
-                return (
-                  from !== undefined &&
-                  until !== undefined &&
-                  from <= BigInt(decision.source_ms) * 1000000n &&
-                  BigInt(decision.dispatch_ms) * 1000000n < until
-                )
-              })))) ||
+        (decision.status === "skip"
+          ? decision.debit !== "0" || !refusal[decision.cause]
+          : Object.values(refusal).some(Boolean) ||
+            decision.cause !== null ||
+            (decision.status === "unknown"
+              ? decision.debit !== null || !unsupported
+              : unsupported || decision.debit !== row.debit)) ||
         (plan.sizing.mode === "fixed" &&
           (gross + charge > cap || !lastAffordableStep(gross, basis, cap))) ||
         (plan.sizing.mode === "minimum" && (size < minimum || size - shareStep >= minimum)) ||

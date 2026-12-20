@@ -216,18 +216,21 @@ export function Discovery({
     }
   }, [])
   const [view, setView] = useState<View>("table")
-  const chartRequested = useRef(false)
-  const positionChart = useCallback((region: HTMLElement) => {
-    if (!chartRequested.current) return
-    chartRequested.current = false
-    region.focus({ preventScroll: true })
-    region.scrollIntoView({ block: "start" })
-  }, [])
   const [narrow, setNarrow] = useState(true)
   // The container query owns the breakpoint, including changes to root text size.
   const viewControls = useRef<HTMLDivElement | null>(null)
   // Keyboard activation can arrive before ResizeObserver delivers the new layout.
   const singlePane = useCallback(() => !!viewControls.current?.getClientRects().length, [])
+  const chartRequested = useRef(false)
+  const positionChart = useCallback(
+    (region: HTMLElement | null) => {
+      if (!region || !chartRequested.current || !singlePane()) return
+      chartRequested.current = false
+      region.focus({ preventScroll: true })
+      region.scrollIntoView({ block: "start" })
+    },
+    [singlePane]
+  )
   const observeViewControls = useCallback(
     (element: HTMLDivElement) => {
       viewControls.current = element
@@ -466,6 +469,49 @@ export function Discovery({
             onChange={(period) => adjust({ period })}
           />
         </div>
+        {hasRows && (
+          <>
+            <div
+              ref={observeViewControls}
+              className="flex flex-1 @max-[18rem]:basis-full @min-[57rem]:hidden"
+            >
+              <Segments
+                className="flex-1"
+                label="View"
+                options={views}
+                value={view}
+                onChange={(next) => {
+                  setNarrow(singlePane())
+                  chartRequested.current = next === "chart" && view !== next
+                  setView(next)
+                }}
+                icons={{ table: <Table2 />, chart: <ChartColumn /> }}
+              />
+            </div>
+            {hasVolume(family) && (
+              <div
+                ref={sortMenu}
+                hidden={!compactSort}
+                className="@max-[18rem]:w-full"
+                onFocus={(event) => {
+                  sortFocus.current = event.target
+                }}
+                onBlur={(event) => {
+                  if (event.target.getClientRects().length) sortFocus.current = null
+                }}
+              >
+                <ChoiceMenu
+                  label="Rank by"
+                  options={metrics}
+                  prefix="By "
+                  className="min-w-[6.25rem] @max-[36rem]:text-xs @max-[18rem]:w-full"
+                  value={sort}
+                  onChange={sortBy}
+                />
+              </div>
+            )}
+          </>
+        )}
       </div>
       {hidden > 0 && (
         <Alert role="status">
@@ -523,46 +569,6 @@ export function Discovery({
       )}
       {board && hasRows && (
         <>
-          <div className="flex flex-wrap items-center gap-2">
-            <div
-              ref={observeViewControls}
-              className="flex flex-1 mb-3 @max-[18rem]:basis-full @min-[57rem]:hidden"
-            >
-              <Segments
-                className="flex-1"
-                label="View"
-                options={views}
-                value={view}
-                onChange={(next) => {
-                  chartRequested.current = next === "chart" && view !== next
-                  setView(next)
-                }}
-                icons={{ table: <Table2 />, chart: <ChartColumn /> }}
-              />
-            </div>
-            {hasVolume(family) && (
-              <div
-                ref={sortMenu}
-                hidden={!compactSort}
-                className="mb-3 @max-[18rem]:w-full"
-                onFocus={(event) => {
-                  sortFocus.current = event.target
-                }}
-                onBlur={(event) => {
-                  if (event.target.getClientRects().length) sortFocus.current = null
-                }}
-              >
-                <ChoiceMenu
-                  label="Rank by"
-                  options={metrics}
-                  prefix="By "
-                  className="min-w-[6.25rem] @max-[36rem]:text-xs @max-[18rem]:w-full"
-                  value={sort}
-                  onChange={sortBy}
-                />
-              </div>
-            )}
-          </div>
           <div className={chartOnly ? "grid min-w-0" : boardLayout}>
             <div hidden={chartOnly || (narrow && view === "chart")}>
               <Card>

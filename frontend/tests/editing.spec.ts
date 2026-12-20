@@ -214,7 +214,7 @@ async function contradictoryPairs(page: Page) {
     await page.getByRole("option", { name }).click()
   }
   let requests = 0
-  let change: "size" | "limit" | "mapping" | undefined
+  let change: "size" | "limit" | "mapping" | "refusal" | "copy" | undefined
   let rows = [0, 1]
   await page.route("**/api/entry-example", async (r) => {
     requests++
@@ -226,11 +226,22 @@ async function contradictoryPairs(page: Page) {
       if (change === "size")
         other.sizing = { mode: plan.sizing.mode === "fixed" ? "minimum" : "fixed" }
       else if (change === "mapping") delete other.rules.exclude_tags
+      else if (change === "refusal")
+        other.rules = { version: 1, scope: "all", clock: "recorded", first_seconds: 15 }
+      else if (change === "copy") delete other.rules.windows
       else other.rules.price_max = plan.rules.price_max === "0.51" ? "0.54" : "0.51"
       const substitute = await (await r.fetch({ postData: other })).json()
       data.limit = substitute.limit
       for (const index of rows) {
         const row = substitute.examples[index]
+        if (change === "refusal" || change === "copy") {
+          const denied = change === "refusal" ? row : data.examples[index]
+          const valid = change === "copy" ? row : data.examples[index]
+          expect(denied.decision.cause).toBe("rule")
+          expect(valid.decision.status).toBe("copy")
+          data.examples[index].decision = { ...row.decision, basis: plan }
+          continue
+        }
         if (change === "mapping") {
           expect(data.examples[index].decision.status).toBe("unknown")
           expect(row.decision.status).toBe("copy")
@@ -270,8 +281,50 @@ async function contradictoryPairs(page: Page) {
     await expect(result).toContainText("2.525000 USD debit")
     expect(requests).toBe(n + 2)
   }
+  change = "refusal"
+  await cap.fill("5.13")
+  await reject()
+  change = undefined
+  await retry.click()
+  await expect(result).toContainText("2.525000 USD debit")
+  const checked = requests
+  await cap.fill("5.14")
+  await expect.poll(() => requests).toBe(checked + 1)
+  await expect(result).toContainText("2.525000 USD debit")
+  await cap.fill("5.13")
+  await expect(result).toContainText("2.525000 USD debit")
+  expect(requests).toBe(checked + 1)
+  await cap.fill("5.01")
   await button(page, "Advanced · Entry rules and protection").click()
   await button(page, "Customize this draft").click()
+  const timing = page.getByRole("combobox", { name: "Entry timing" })
+  await expect(result).toContainText("2.525000 USD debit")
+  change = "copy"
+  await timing.click()
+  await page.getByRole("option", { name: "Early · first 20%" }).click()
+  await reject()
+  change = undefined
+  await retry.click()
+  await expect(result).toContainText("source and dispatch must fit the same entry window")
+  await expect(result).toContainText("0 USD debit")
+  await timing.click()
+  await page.getByRole("option", { name: "Late · last 20%" }).click()
+  await expect(result).toContainText("2.525000 USD debit")
+  await timing.click()
+  await page.getByRole("option", { name: "Anytime" }).click()
+  await button(page, "Reduce exposure").click()
+  const floor = page.getByLabel("Sell floor · USD/share", { exact: true })
+  const loss = page.getByLabel("Stop loss · %", { exact: true })
+  await loss.fill("10")
+  await floor.fill("0.450001")
+  await expect(result).toContainText("protective threshold cannot be reached")
+  await floor.fill("0.45")
+  await expect(result).toContainText("2.525000 USD debit")
+  await expect(page.getByRole("group", { name: "Illustrative exit levels" })).toContainText(
+    "0.4545"
+  )
+  await floor.fill("")
+  await loss.fill("")
   await button(page, "Which buys to copy").click()
   const ceiling = page.getByLabel("Maximum · USD/share", { exact: true })
   await page.getByLabel("Against trader · ¢/share").fill("2")

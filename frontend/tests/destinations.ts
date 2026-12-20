@@ -474,11 +474,29 @@ export async function interruptedHistory(page: Page, name: string) {
   await expect(pause).toBeEnabled()
   await expect(stop).toBeEnabled()
   expect(commands).toHaveLength(1)
+  await page.setViewportSize({ width: 390, height: 844 })
   await stop.click()
   await expect.poll(() => commands.length).toBe(2)
   const second = commands[1].operation
   await expect(activity).toContainText(second)
   await expect(activity).toContainText(first)
+  await expect(recovery).toBeFocused()
+  for (const target of [
+    activity.getByText(/Isolated exercise · No real funds/),
+    activity.locator("code").filter({ hasText: account.wallet }).first(),
+    activity.getByText(first, { exact: true }),
+    activity.getByText(second, { exact: true }),
+    recovery,
+  ]) {
+    await expect(target).toBeInViewport({ ratio: 1 })
+    expect(
+      await target.evaluate((el) => {
+        const r = el.getBoundingClientRect()
+        return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+      })
+    ).toBe(true)
+  }
+  await page.setViewportSize({ width: 1280, height: 720 })
   await button(page, "Hide account details").click()
   await button(page, "Check account access").click()
   await expect(pause).toBeEnabled()

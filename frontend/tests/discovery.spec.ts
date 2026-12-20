@@ -894,6 +894,7 @@ test("system changes, shared tokens and restoration", async ({ page }) => {
 test("keyboard and wallet selection stay scoped through pagination and history", async ({
   page,
 }, info) => {
+  await page.setViewportSize({ width: 1440, height: 800 })
   await page.goto("/")
   await expect(table(page)).toBeVisible()
   await page.keyboard.press("Tab")
@@ -905,7 +906,8 @@ test("keyboard and wallet selection stay scoped through pagination and history",
   await expect(first).toBeChecked()
   await expect(first).toBeFocused()
   const last = page.getByRole("checkbox", { name: "Compare Lyra" })
-  await page.setViewportSize({ width: 1440, height: 800 })
+  await expect(page.locator("[data-rank-marker]")).toBeVisible()
+  await page.evaluate(() => document.fonts.ready)
   await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
   await last.click()
   await button(page, "Inspect Lyra").click()
@@ -1058,6 +1060,9 @@ test("keyboard and wallet selection stay scoped through pagination and history",
     )
   ).json()
   const fresh = structuredClone(old)
+  const disclosure = button(page, "Standing & public profile")
+  await disclosure.click()
+  await expect(disclosure).toHaveAttribute("aria-expanded", "true")
   const [a, b] = old.rows
   fresh.rows[0] = { ...b, pnl: a.pnl, rank: a.rank }
   fresh.rows[1] = { ...a, pnl: b.pnl, rank: b.rank }
@@ -1066,6 +1071,9 @@ test("keyboard and wallet selection stay scoped through pagination and history",
   cold.length = 0
   await button(page, "Refresh rankings").click()
   await expect(leaders).toContainText("meridian.eth")
+  await expect(table(page).locator('tr[aria-current="true"]')).toContainText("Northstar")
+  await expect(button(page, "Try in Builder")).toHaveAttribute("id", "try-" + a.address)
+  await expect(disclosure).toHaveAttribute("aria-expanded", "true")
   await button(page, "Compare 2 selected traders").click()
   await expect(dialog).toContainText(/14:32.*Earlier snapshot.*14:37/)
   await expect(dialog.locator("#choice-" + a.address)).toContainText("+284,730.58")
@@ -1073,6 +1081,20 @@ test("keyboard and wallet selection stay scoped through pagination and history",
   await button(page, "Check budget in Builder").click()
   await expect(page.getByText(/Earlier snapshot · Original picks retained/)).toContainText("14:37")
   await expect(page.getByRole("group", { name: "Assessment 1" })).toContainText(/Northstar.*14:32/)
+  await page.setViewportSize({ width: 390, height: 844 })
+  for (const item of [button(page, "Assess budget"), page.locator("#assessment-effect")]) {
+    await expect(item).toBeInViewport({ ratio: 1 })
+    expect(
+      await item.evaluate((el) => {
+        const r = el.getBoundingClientRect()
+        return (
+          scrollY === 0 &&
+          el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+        )
+      })
+    ).toBe(true)
+  }
+  await page.setViewportSize({ width: 1280, height: 720 })
   await page.goBack()
   await expect(dialog).toContainText("Earlier snapshot")
   await page.keyboard.press("Escape")
@@ -1093,6 +1115,8 @@ test("keyboard and wallet selection stay scoped through pagination and history",
   fresh.rows = fresh.rows.filter((row: { address: string }) => row.address !== a.address)
   await button(page, "Refresh rankings").click()
   await expect(north).toHaveCount(0)
+  await expect(page.getByText(/inspected wallet is no longer/)).toContainText(a.address)
+  await expect(button(page, "Try in Builder")).toHaveCount(0)
   await button(page, "Compare 2 selected traders").click()
   await expect(dialog).not.toContainText("Earlier snapshot")
   await expect(dialog).toContainText("Observed at different times")
@@ -1109,9 +1133,13 @@ test("stale, unavailable, empty, retry and expired cursor recovery", async ({ pa
   await page.route(
     board,
     async (r) => {
-      const response = await r.fetch()
+      const requested = new URL(r.request().url())
+      expect(requested.searchParams.get("category")).toBe("esports")
+      expect(requested.searchParams.get("period")).toBe("day")
+      const response = await page.request.get(sample + requested.pathname + requested.search)
       const observed = await response.json()
       expect(observed.stale).toBe(true)
+      expect(observed.rows).toEqual([])
       await r.fulfill({ json: { ...observed, stale: false } })
     },
     { times: 1 }

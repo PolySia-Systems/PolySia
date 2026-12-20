@@ -113,7 +113,7 @@ export function Assessment({ state: s, children }: { state: BuilderState; childr
   )
   return (
     <section className="min-w-0 grid gap-5">
-      <div className="grid gap-3 min-w-0 @container">
+      <div className="grid gap-2 @min-[49rem]:gap-3 min-w-0 @container">
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <h2>{budget ? "Budget check" : "Copy settings"}</h2>
           {s.single ? (
@@ -197,7 +197,7 @@ export function Assessment({ state: s, children }: { state: BuilderState; childr
           </div>
         )}
         {!s.single && !candidate && !!addresses.length && (
-          <div className="text-sm grid gap-x-6 gap-y-3 @min-[49rem]:grid-cols-2 border-b pb-3 wrap-anywhere">
+          <div className="text-sm grid gap-x-6 gap-y-2 @min-[49rem]:grid-cols-2 border-b pb-2 wrap-anywhere">
             {addresses.map((address, i) => {
               const wallet = s.byAddress.get(address)
               const pick = s.request?.picks.find((p) => p.address === address)
@@ -206,7 +206,7 @@ export function Assessment({ state: s, children }: { state: BuilderState; childr
                   key={address}
                   role="group"
                   aria-label={"Assessment " + (i + 1)}
-                  className="grid gap-1"
+                  className="grid"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <Identity

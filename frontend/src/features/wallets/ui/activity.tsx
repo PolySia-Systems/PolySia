@@ -144,7 +144,12 @@ export function Activity({
     const active = document.activeElement
     if (interrupted && target && (active === document.body || active?.id === "workspace")) {
       target.focus({ preventScroll: true })
-      target.scrollIntoView({ block: "center" })
+      const heading = document.getElementById("activity-title")
+      const span =
+        heading && target.getBoundingClientRect().bottom - heading.getBoundingClientRect().top
+      if (heading && span && span <= window.innerHeight - 32)
+        heading.scrollIntoView({ block: "start" })
+      else target.scrollIntoView({ block: "center" })
     }
   }, [interrupted])
   useLayoutEffect(() => {
@@ -162,11 +167,11 @@ export function Activity({
   return (
     <section
       aria-label="Strategy activity"
-      className="col-span-full grid gap-4 border-t p-4 @min-[42rem]:p-7 wrap-anywhere"
+      className="col-span-full grid gap-3 border-t p-4 @min-[42rem]:p-7 wrap-anywhere"
     >
       <div className="flex flex-wrap gap-3 justify-between items-center">
         <div>
-          <h2 id="activity-title" tabIndex={-1}>
+          <h2 id="activity-title" tabIndex={-1} className="scroll-mt-3">
             Strategy activity
           </h2>
           <p>Isolated exercise · No real funds or orders</p>
@@ -233,7 +238,7 @@ export function Activity({
               </strong>
               {item.phase === "refused"
                 ? "Check current permission."
-                : "Open orders may still fill. If the latest check cannot verify this request, give its ID to the host operator."}
+                : "Open orders may still fill. If still unconfirmed, give the host operator this ID."}
               <bdi>{item.operation}</bdi>
             </Alert>
           )

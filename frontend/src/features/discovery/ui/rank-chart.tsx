@@ -30,7 +30,7 @@ export default function RankChart({
   toggle,
   returnToList,
 }: {
-  position: (region: HTMLElement) => void
+  position: (region: HTMLElement | null) => void
   stale: boolean
   refreshing: boolean
   gesture: Activation
