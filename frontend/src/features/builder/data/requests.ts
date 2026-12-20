@@ -9,6 +9,7 @@ import {
 } from "@/generated/api/sdk.gen"
 import { initialExample, reviewRules } from "@/domain/strategy"
 import { verifiedCapacity, verifiedRun } from "@/domain/run"
+import { instant } from "@/domain/instant"
 import { identical } from "@/platform/transport/values"
 import { validDecision, validFee, lastAffordableStep, shareStep } from "@/domain/decision"
 import { sampleFacts } from "@/domain/observation"
@@ -167,6 +168,16 @@ export async function example(
   const above = price > exact(plan.rules?.price_max ?? "1")
   const below = price < exact(plan.rules?.price_min ?? "0")
   // Only for the illustration. The modeled ask and leader price coincide.
+  const rules = plan.rules
+  // The illustration has a recorded clock and no provider market mapping.
+  // A decisive refusal can still precede either missing fact.
+  const timed = rules?.windows || rules?.first_seconds || rules?.last_seconds
+  const unsupported =
+    !!rules &&
+    ((["tags", "conditions", "outcomes"] as const).some(
+      (key) => rules[key] || rules[`exclude_${key}`]
+    ) ||
+      (rules.clock === "execution" && !!timed))
   const tick = unit / 100n
   const allowed = (candidate: bigint) =>
     candidate < unit &&
@@ -191,6 +202,8 @@ export async function example(
       const leader = exact(row.leader_shares)
       const size = exact(row.target)
       const gross = (size * basis) / unit
+      const sourceBelow = exact(row.leader_gross) < exact(rules?.source_min_usd ?? "0")
+      const orderBelow = exact(row.target_cost) < exact(rules?.order_min_usd ?? "0")
       const charge = exact(row.fee)
       const exceeded = (["condition_usd", "outcome_usd", "account_usd", "run_usd"] as const).filter(
         (key) => plan.rules?.[key] && exact(row.target_cost) > exact(plan.rules[key])
@@ -213,18 +226,28 @@ export async function example(
         (decision.cause === "below_limit" && !below) ||
         (decision.cause === "below_minimum" && size >= minimum) ||
         (decision.cause === "entry_cap" && row.skip !== "target exceeds all-in entry ceiling") ||
-        (decision.cause === "source_floor" &&
-          exact(row.leader_gross) >= exact(plan.rules?.source_min_usd ?? "0")) ||
-        (decision.cause === "order_floor" &&
-          exact(row.target_cost) >= exact(plan.rules?.order_min_usd ?? "0")) ||
-        (decision.status === "copy" &&
-          (above ||
-            below ||
+        (decision.cause === "source_floor" && !sourceBelow) ||
+        (decision.cause === "order_floor" && !orderBelow) ||
+        (decision.status === "copy" && (unsupported || decision.debit !== row.debit)) ||
+        (decision.status === "unknown" && !unsupported) ||
+        (decision.status !== "skip" &&
+          (data.limit === null ||
+            row.skip !== null ||
+            sourceBelow ||
+            orderBelow ||
             exceeded.length > 0 ||
-            decision.debit !== row.debit ||
-            exact(row.leader_gross) < exact(plan.rules?.source_min_usd ?? "0") ||
-            exact(row.target_cost) < exact(plan.rules?.order_min_usd ?? "0"))) ||
-        ((data.limit === null || row.skip !== null) && decision.status !== "skip") ||
+            (timed &&
+              rules?.clock === "recorded" &&
+              !data.windows.some(({ start, end }) => {
+                const from = instant(start),
+                  until = instant(end)
+                return (
+                  from !== undefined &&
+                  until !== undefined &&
+                  from <= BigInt(decision.source_ms) * 1000000n &&
+                  BigInt(decision.dispatch_ms) * 1000000n < until
+                )
+              })))) ||
         (plan.sizing.mode === "fixed" &&
           (gross + charge > cap || !lastAffordableStep(gross, basis, cap))) ||
         (plan.sizing.mode === "minimum" && (size < minimum || size - shareStep >= minimum)) ||

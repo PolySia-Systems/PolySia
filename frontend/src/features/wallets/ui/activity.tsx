@@ -1,4 +1,4 @@
-import { useLayoutEffect } from "react"
+import { useLayoutEffect, useRef } from "react"
 import { useActivity } from "../state/use-activity"
 import type { useAccount } from "../state/use-connections"
 import { Card } from "@/components/ui/card"
@@ -136,6 +136,17 @@ export function Activity({
   const { data, review, pending, busy, receipt, filter } = view
   const focus = useReviewFocus(view.prepare, view.close, "activity-title", view.expired)
   const { actions } = focus
+  const recovery = useRef<HTMLButtonElement>(null)
+  const interrupted = view.controls.findLast((item) => item.phase === "unconfirmed")?.operation
+  // Only scoped readback can expose this action. Leave deliberate focus elsewhere alone.
+  useLayoutEffect(() => {
+    const target = recovery.current
+    const active = document.activeElement
+    if (interrupted && target && (active === document.body || active?.id === "workspace")) {
+      target.focus({ preventScroll: true })
+      target.scrollIntoView({ block: "center" })
+    }
+  }, [interrupted])
   useLayoutEffect(() => {
     if (review && actions.current) {
       actions.current.focus({ preventScroll: true })
@@ -228,8 +239,10 @@ export function Activity({
           )
         )}
         <Button
+          ref={recovery}
           className="justify-self-start"
           variant="ghost"
+          focusableWhenDisabled
           disabled={busy}
           onClick={view.refresh}
         >

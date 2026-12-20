@@ -203,6 +203,23 @@ test("features can move views and share navigation while peer, history and hook 
     ],
     ['const {Action="button"}={};const View=()=> <Action/>', /Button/],
     ['const Tag=busy?"button":"span";const View=()=> <Tag/>', /Button/],
+    [
+      'const controls={Action:"button"} as const;const Tag=controls?.Action;const View=()=> <Tag/>',
+      /Button/,
+    ],
+    ["const Tag=`button` as const;const View=()=> <Tag/>", /Button/],
+    [
+      'const parts={A:"span",B:"button"};const k=busy?"A":"B";const Tag=parts[k];const View=()=> <Tag/>',
+      /Button/,
+    ],
+    [
+      'const parts={["Act"+"ion"]:"button"};const Tag=parts.Action;const View=()=> <Tag/>',
+      /Button/,
+    ],
+    [
+      'const parts={A:{X:"span"},B:{X:"button"}};const Tag=parts[busy?"A":"B"]?.X;const View=()=> <Tag/>',
+      /Button/,
+    ],
     ['const parts={A:"span",B:"button"};const Tag=parts[choice];const View=()=> <Tag/>', /Button/],
     [
       'const Kind="input";const controls={Kind};const {Kind:Amount}=controls;const View=()=> <Amount/>',
@@ -220,6 +237,7 @@ test("features can move views and share navigation while peer, history and hook 
     'const Action="span";function Helper(){const Action="button";return Action}function View(){return <Action/>}',
     'function Helper(){const Action="button";return Action}function View(){return <Action/>}const Action="span"',
     'const controls={A:"span",B:"button"};const {A:Label}=controls;const View=()=> <article><Label/></article>',
+    'const parts={A:"span",B:"article",C:"button"};const k=busy?"A":"B";const Tag=parts?.[k];const View=()=> <Tag/>',
     'const View=()=> <Open/>;import {Button as Open} from "@/components/ui/button"',
     'import {Button} from "@/components/ui/button";const View=()=> <Button/>',
   ]) {
@@ -588,6 +606,7 @@ function checkControls(tree, file) {
   const unwrap = (node) => {
     while (
       [
+        "OptionalChainingExpression",
         "TsAsExpression",
         "TsConstAssertion",
         "TsSatisfiesExpression",
@@ -595,7 +614,7 @@ function checkControls(tree, file) {
         "TsNonNullExpression",
       ].includes(node?.type)
     )
-      node = node.expression
+      node = node.base ?? node.expression
     return node
   }
   // Resolve the original declaration, including forward references inside functions.
@@ -628,59 +647,65 @@ function checkControls(tree, file) {
     for (const child of Object.values(node)) index(child)
   }
   index(tree)
-  const risk = (values) =>
-    values.find(
-      (v) => covered.has(v) || roles.has(v) || factories.has(v) || v?.startsWith?.(vendor)
-    ) ?? values[0]
-  function name(node, path = [], seen = new Set()) {
+  // Keep alternatives through the entire property path. Choosing a "safe"
+  // key before reading its value could hide a covered tag in another branch.
+  function names(node, path = [], seen = new Set(), key = false) {
     node = unwrap(node)
-    if (!node || seen.has(node)) return
+    if (!node || seen.has(node)) return [undefined]
     const next = new Set(seen).add(node)
-    const resolve = (value, rest = path) => name(value, rest, next)
+    const resolve = (value, rest = path) => names(value, rest, next, key)
+    const keys = (field) =>
+      field.expression ? names(field.expression, [], next, true) : [field.value]
     if (node.type === "Identifier") {
       const id = binding(node)
       const part = primitives.get(id)
-      if (part) return [part, ...path].join(".")
+      if (part) return [[part, ...path].join(".")]
       if (aliases.has(id)) {
-        const value = resolve(aliases.get(id))
-        // A counted direct export is itself the qualified component. Its
-        // initializer is checked exactly once when visiting the declaration.
-        if (value?.startsWith?.(vendor) && Object.hasOwn(sites[module] ?? {}, node.value))
-          return node.value
-        return value
+        const values = resolve(aliases.get(id))
+        // A counted direct export is checked once at its declaration.
+        if (Object.hasOwn(sites[module] ?? {}, node.value))
+          return values.map((value) => (value?.startsWith?.(vendor) ? node.value : value))
+        return values
       }
-      if (!path.length) return imports.get(id) ?? node.value
+      if (!path.length) return [imports.get(id) ?? (key ? undefined : node.value)]
     }
     if (node.type === "MemberExpression" || node.type === "JSXMemberExpression") {
-      const computed = unwrap(node.property.expression)
-      const key = !computed
-        ? node.property.value
-        : computed.type === "Identifier" && !aliases.has(binding(computed))
-          ? undefined
-          : resolve(computed, [])
-      if (!path.length && factories.has(key)) return key
-      return resolve(node.object, [key, ...path])
+      return keys(node.property).flatMap((field) =>
+        !path.length && factories.has(field) ? [field] : resolve(node.object, [field, ...path])
+      )
     }
     if (node.type === "ObjectExpression" && path.length) {
-      const [key, ...rest] = path
+      const [field, ...rest] = path
       const values = []
       for (const prop of node.properties) {
-        if (prop.type === "SpreadElement") values.push(resolve(prop.arguments))
+        if (prop.type === "SpreadElement") values.push(...resolve(prop.arguments))
         else {
-          const field = prop.key ?? prop
-          const label = field.expression ? resolve(field.expression, []) : field.value
-          if (key === undefined || label === key)
-            values.push(resolve(prop.type === "Identifier" ? prop : prop.value, rest))
+          const labels = keys(prop.key ?? prop)
+          if (field === undefined || labels.includes(undefined) || labels.includes(field))
+            values.push(...resolve(prop.type === "Identifier" ? prop : prop.value, rest))
         }
       }
-      return risk(values)
+      return values.length ? values : [undefined]
     }
     if (node.type === "ConditionalExpression")
-      return risk([resolve(node.consequent), resolve(node.alternate)])
+      return [...resolve(node.consequent), ...resolve(node.alternate)]
     if (node.type === "BinaryExpression" && ["||", "&&", "??"].includes(node.operator))
-      return risk([resolve(node.left), resolve(node.right)])
-    if (!path.length) return node.value
+      return [...resolve(node.left), ...resolve(node.right)]
+    if (!path.length && node.type === "TemplateLiteral" && !node.expressions.length)
+      return [node.quasis[0].cooked]
+    if (!path.length && node.type === "BinaryExpression" && node.operator === "+") {
+      const right = resolve(node.right)
+      return resolve(node.left).flatMap((a) =>
+        right.map((b) => (typeof a === "string" && typeof b === "string" ? a + b : undefined))
+      )
+    }
+    return [path.length ? undefined : node.value]
   }
+  function name(node, matches) {
+    const values = names(node)
+    return values.find(matches) ?? values[0]
+  }
+  const control = (value) => covered.has(value) || value?.startsWith?.(vendor)
   function visit(node, repeated = false, owner) {
     if (!node || typeof node !== "object") return
     if (
@@ -721,7 +746,7 @@ function checkControls(tree, file) {
     if (node.type === "VariableDeclarator") {
       if (node.id.type === "Identifier") {
         const value = unwrap(node.init)
-        const target = name(value)
+        const target = name(value, control)
         if (target?.startsWith?.(vendor) && owner in (sites[module] ?? {})) {
           // A named direct export (SheetClose or Select) can itself be composed.
           construction(target, owner, value)
@@ -743,7 +768,7 @@ function checkControls(tree, file) {
     }
     if (node.type === "JSXOpeningElement") {
       const tag = node.name.value
-      construction(tag && /^[a-z]/.test(tag) ? tag : name(node.name), owner, node.name)
+      construction(tag && /^[a-z]/.test(tag) ? tag : name(node.name, control), owner, node.name)
     }
     // Interactive semantics belong to the primitive regardless of which element,
     // component alias, factory or props spread eventually receives the role.
@@ -752,7 +777,7 @@ function checkControls(tree, file) {
       (node.type === "KeyValueProperty" && node.key?.value === "role")
     ) {
       const value = node.value
-      const role = name(value?.expression ?? value)
+      const role = name(value?.expression ?? value, (v) => roles.has(v))
       assert.ok(
         !roles.has(role),
         "shared control " +
@@ -761,10 +786,10 @@ function checkControls(tree, file) {
           (covered.get(role) ?? "Use Segments or ChoiceMenu from @/components/controls.")
       )
     }
-    if (node.type === "CallExpression" && factories.has(name(node.callee))) {
+    if (node.type === "CallExpression" && names(node.callee).some((v) => factories.has(v))) {
       consumed.add(unwrap(node.callee))
       const tag = node.arguments[0]?.expression
-      const target = name(tag)
+      const target = name(tag, control)
       construction(target, owner, tag)
       assert.ok(
         unwrap(tag)?.type === "StringLiteral" || /^[A-Z]/.test(target),

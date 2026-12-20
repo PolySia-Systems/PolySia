@@ -214,7 +214,7 @@ async function contradictoryPairs(page: Page) {
     await page.getByRole("option", { name }).click()
   }
   let requests = 0
-  let change: "size" | "limit" | undefined
+  let change: "size" | "limit" | "mapping" | undefined
   let rows = [0, 1]
   await page.route("**/api/entry-example", async (r) => {
     requests++
@@ -225,12 +225,16 @@ async function contradictoryPairs(page: Page) {
       const other = structuredClone(plan)
       if (change === "size")
         other.sizing = { mode: plan.sizing.mode === "fixed" ? "minimum" : "fixed" }
+      else if (change === "mapping") delete other.rules.exclude_tags
       else other.rules.price_max = plan.rules.price_max === "0.51" ? "0.54" : "0.51"
       const substitute = await (await r.fetch({ postData: other })).json()
       data.limit = substitute.limit
       for (const index of rows) {
         const row = substitute.examples[index]
-        expect(row.target_cost).not.toBe(data.examples[index].target_cost)
+        if (change === "mapping") {
+          expect(data.examples[index].decision.status).toBe("unknown")
+          expect(row.decision.status).toBe("copy")
+        } else expect(row.target_cost).not.toBe(data.examples[index].target_cost)
         row.decision.basis = plan
         data.examples[index] = row
       }
@@ -293,6 +297,21 @@ async function contradictoryPairs(page: Page) {
   await expect(result).toContainText("2.575500 USD debit")
   await page.getByLabel("From my quote · ¢/share").fill("0.5")
   await expect(result).toContainText("2.525000 USD debit")
+  await button(page, "Markets and exclusions").click()
+  const tags = page.getByLabel("Exclude tag IDs", { exact: true })
+  await tags.fill("301")
+  await expect(result).toContainText("No verified market or tag mapping")
+  await expect(result).toContainText("Debit unknown")
+  change = "mapping"
+  await tags.fill("302")
+  await reject()
+  await expect(tags).toHaveValue("302")
+  change = undefined
+  await retry.click()
+  await expect(result).toContainText("Debit unknown")
+  await ceiling.fill("0.49")
+  await expect(result).toContainText("Price above limit")
+  await expect(result).toContainText("0 USD debit")
   await page.unroute("**/api/entry-example")
   await page.reload()
   await button(page, "Reopen").click()
