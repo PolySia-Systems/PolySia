@@ -13,8 +13,8 @@ from psycopg.types.json import Jsonb
 
 from polysia.strategy_policy import EXIT_POLICIES
 from polysia.storage_schema import DEFAULT_PREFERENCES
-from polysia.foundation import connect, control_stamp, database_instance, instance_stamp
-from polysia.preview import review_stamp, save_reference, with_preview
+from polysia.foundation import connect, control_stamp, database_instance
+from polysia.preview import review_stamp, save_reference, terms_id, with_preview
 from polysia.projections import projected
 from polysia.research import DraftCreate, DraftEdit, DraftInput, LinkedRun, SelectionReceipt, address_value, money, period_value, revision_value
 from polysia.errors import Failure, WorkspaceError
@@ -134,20 +134,17 @@ DRAFT_SELECT = """
 """
 
 
-def persisted_draft(instance, draft):
-    draft = {k:v for k,v in draft.items() if v is not None}
-    saved = with_preview(draft)
-    saved["edit_base"] = instance_stamp(instance, "edit", draft["id"], [draft["revision"], saved["terms_id"]])
-    return saved
+def persisted_draft(instance, rendered):
+    return dict(rendered, edit_base=review_stamp(instance, "edit", rendered, rendered["terms_id"]))
 
 
-def check_edit(db, draft, *, lock=False):
+def check_edit(db, instance, draft, *, lock=False):
     if not draft["revision"]:
         return
     row = projected(db, DraftInput, DRAFT_SELECT + " WHERE id=%s" + (" FOR UPDATE" if lock else ""),
                     (draft["id"],)).fetchone()
     if (not row or row["revision"] != draft["revision"] or
-            persisted_draft(database_instance(db), row)["edit_base"] != draft["edit_base"]):
+            review_stamp(instance, "edit", row, terms_id(row)) != draft["edit_base"]):
         raise WorkspaceError(Failure.CONFLICT, "This draft changed or was restored. Review the saved version.")
 
 
@@ -157,8 +154,10 @@ def workspace():
         period, settings_revision, prefs = db.execute("SELECT period,revision,preferences FROM discovery_settings "
                                                        "WHERE singleton").fetchone()
         instance = database_instance(db)
-        drafts = [persisted_draft(instance, row) for row in projected(
-            db, DraftInput, DRAFT_SELECT + " ORDER BY updated_at DESC,id")]
+        drafts = [
+            persisted_draft(instance, with_preview({k: v for k, v in row.items() if v is not None}))
+            for row in projected(db, DraftInput, DRAFT_SELECT + " ORDER BY updated_at DESC,id")
+        ]
         linked_runs = list(projected(db, LinkedRun, """
             SELECT r.id::text AS run_id, d.id::text AS draft_id,
                    (r.config->'draft'->>'revision')::integer AS draft_revision,
@@ -306,9 +305,11 @@ def save_draft(draft, *, review):
     draft = model.model_validate(draft).model_dump(exclude_unset=True)
     params = dict(draft, **{k:Jsonb(draft[k]) if k in draft else None for k in ("sizing","rules")})
     with connect() as db:
-        if review != review_stamp(db, "save", draft):
+        instance = database_instance(db)
+        rendered = with_preview(draft)
+        if review != review_stamp(instance, "save", draft, rendered["terms_id"]):
             raise WorkspaceError(Failure.INVALID, "Review the current preview before saving.", "preview_changed")
-        check_edit(db, draft, lock=True)
+        check_edit(db, instance, draft, lock=True)
         if not db.execute("SELECT 1 FROM discovery_selections WHERE family='predictions' AND address=%s", (draft["address"],)).fetchone():
             raise WorkspaceError(Failure.INVALID, "Save this trader to your workspace before saving the draft.")
         if draft["revision"] == 0:
@@ -328,7 +329,7 @@ def save_draft(draft, *, review):
         row = result.fetchone()
         if row is None:
             raise WorkspaceError(Failure.CONFLICT, "This draft has changed. Reload your workspace before saving again.")
-        saved = persisted_draft(database_instance(db), dict(draft, revision=row[0]))
+        saved = persisted_draft(instance, dict(rendered, revision=row[0]))
         db.execute("""INSERT INTO draft_receipts(draft_id,revision,reference,terms_id)
                       VALUES (%s,%s,%s,%s)""",
                    (draft["id"], row[0], save_reference(review), saved["terms_id"]))

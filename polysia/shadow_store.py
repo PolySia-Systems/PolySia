@@ -8,8 +8,8 @@ from uuid import UUID, uuid4
 
 from psycopg.types.json import Jsonb
 from polysia.strategy_policy import EXIT_ON_LATER_SALE, EXIT_POLICIES
-from polysia.foundation import connect, control_stamp, required_package_version, validate_mode
-from polysia.preview import review_stamp
+from polysia.foundation import connect, control_stamp, database_instance, required_package_version, validate_mode
+from polysia.preview import review_stamp, terms_id
 from polysia.shadow_capacity import sale_capacity
 from polysia.pricing import MAX_DELAY_MS, MAX_INTENTS
 
@@ -245,7 +245,7 @@ def activate_draft(draft_id, revision, *, review, supervised=False):
         if supplied_only(draft):
             raise ValueError("Public activity lacks the required action or market evidence. Use supplied Replay.")
         action = "activate_supervised" if supervised else "activate"
-        if review != review_stamp(db, action, draft):
+        if review != review_stamp(database_instance(db), action, draft, terms_id(draft)):
             raise ValueError("Review this saved revision again before activation")
         existing = db.execute("SELECT id FROM shadow_runs WHERE config->>'source'='public' "
                               "AND config->'draft'->>'id'=%s AND config->'draft'->>'revision'=%s "

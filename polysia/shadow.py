@@ -129,7 +129,7 @@ def replay(run_id, events):
 
 
 def main(argv=None):
-    from polysia.foundation import connect, validate_mode
+    from polysia.foundation import connect, database_instance, validate_mode
     from polysia.pricing import timestamp
     from polysia.shadow_cycle import control, recover
     from polysia.shadow_store import activate_draft, create, read, subscribe
@@ -210,7 +210,7 @@ def main(argv=None):
                 raise ValueError("Saved draft unavailable.")
             with connect() as db:
                 action = "activate_supervised" if args.supervised else "activate"
-                result.update(review=review_stamp(db, action, result), action=action)
+                result.update(review=review_stamp(database_instance(db), action, result, result["terms_id"]), action=action)
         case "activate":
             run = activate_draft(str(args.draft), args.revision, review=args.review, supervised=args.supervised)
             with connect() as db:
