@@ -213,6 +213,7 @@ export function EvidenceSheet({ board, zone }: { board: Board; zone: string }) {
 }
 
 export function Comparison({
+  expansion,
   board,
   selection,
   zone,
@@ -224,6 +225,7 @@ export function Comparison({
   zone: string
   research: Standing
   build: () => void
+  expansion: ReactNode
 }) {
   const { picks, toggle } = selection
   const wallets = walletSet(picks.map((p) => p.row.address))
@@ -267,16 +269,19 @@ export function Comparison({
   return (
     <>
       <SheetHeader className="gap-0.5 @min-[54rem]:gap-1">
-        <SheetTitle
-          id="comparison-title"
-          tabIndex={-1}
-          className="flex gap-2 flex-wrap items-center @min-[54rem]:text-3xl"
-        >
-          Compare traders{" "}
-          <Badge>
-            {picks.length} of {comparisonLimit}
-          </Badge>
-        </SheetTitle>
+        <div className="flex items-center gap-2 flex-wrap">
+          <SheetTitle
+            id="comparison-title"
+            tabIndex={-1}
+            className="flex gap-2 flex-wrap items-center @min-[54rem]:text-3xl"
+          >
+            Compare traders{" "}
+            <Badge>
+              {picks.length} of {comparisonLimit}
+            </Badge>
+          </SheetTitle>
+          {expansion}
+        </div>
         <SheetDescription className="text-caption leading-tight">
           {rankingLabel(first, sorts.size <= 1)}{" "}
           <span className="inline-block">Picks stay in this tab.</span>

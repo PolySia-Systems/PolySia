@@ -1,10 +1,13 @@
 import { chartAmount, shortTick } from "@/financial/decimal"
 import { nameOf } from "@/domain/wallet"
 import { MetricValue } from "@/financial/values"
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { Bar, BarChart, CartesianGrid, ReferenceLine, XAxis, YAxis } from "recharts"
 import { ChartContainer, ChartTooltip } from "@/components/ui/chart"
-import { Segments } from "@/components/controls"
+import { Button } from "@/components/ui/button"
+import { rankingLabel } from "../model/scope"
+import { observationTime } from "@/platform/format/time"
+import { ChoiceMenu, Segments } from "@/components/controls"
 import {
   presentation,
   hasVolume,
@@ -18,13 +21,24 @@ export default function RankChart({
   board,
   active,
   inspect,
+  expanded,
+  toggle,
+  returnToList,
 }: {
   board: Board
   active: string
   inspect: (row: Trader) => void
+  expanded: boolean
+  toggle?: () => void
+  returnToList: () => void
 }) {
   const [metric, setMetric] = useState<Metric>(board.sort)
+  const pressed = useRef<{ board: Board; address: string; metric: Metric } | null>(null)
   const def = board.definitions[metric]
+  const current = board.rows.find((row) => row.address === active)
+  const choices = Object.fromEntries(
+    board.rows.map((row) => [row.address, (row.rank ?? "—") + " · " + nameOf(row)])
+  )
   const points = board.rows.map((row) => {
     const value = row[metric]
     return {
@@ -37,9 +51,18 @@ export default function RankChart({
   })
   const missing = points.filter((p) => p.amount === null).length
   return (
-    <section className="border-y py-4 mb-4">
+    <section aria-label="Rank profile" className="border-y py-4 mb-4">
       <div className="flex flex-wrap items-center justify-between gap-1 mb-1">
         <h2>Rank profile</h2>
+        {toggle ? (
+          <Button id="expand-chart" className="scroll-mt-4" variant="ghost" onClick={toggle}>
+            {expanded ? "Restore chart" : "Expand chart"}
+          </Button>
+        ) : (
+          <Button variant="ghost" onClick={returnToList}>
+            Back to rankings
+          </Button>
+        )}
         {hasVolume(board.family) ? (
           <Segments
             itemClassName="px-2.5 text-compact"
@@ -55,11 +78,35 @@ export default function RankChart({
       <p className="text-caption text-muted-foreground">
         {metrics[metric]} in {def.unit} · This page only
       </p>
+      <p className="text-caption text-muted-foreground">
+        {rankingLabel(board, false)} · {observationTime(board.observed_at, "UTC")}
+      </p>
+      {current && (
+        <div className="flex items-center flex-wrap justify-between gap-2 my-2">
+          <ChoiceMenu
+            label="Inspect chart trader"
+            className="max-w-full whitespace-normal text-start"
+            options={choices}
+            value={active}
+            onChange={(address) => {
+              const selected = board.rows.find((row) => row.address === address)
+              if (selected) inspect(selected)
+            }}
+          />
+          <strong className="text-sm">
+            <MetricValue kind={presentation[metric]} value={current[metric]} /> {def.unit}
+          </strong>
+        </div>
+      )}
       {missing === points.length ? (
         <p className="text-caption text-muted-foreground">No values to plot for this page.</p>
       ) : (
         <ChartContainer
-          className="w-full h-[clamp(11.25rem,14vw,14rem)] max-[960px]:h-48 my-4"
+          className={
+            expanded
+              ? "w-full h-[clamp(16rem,48svh,32rem)] my-4"
+              : "w-full h-[clamp(11.25rem,14vw,14rem)] max-[960px]:h-48 my-4"
+          }
           role="group"
           aria-label={
             metrics[metric] + " in " + def.unit + " by rank. Exact values in the rankings table."
@@ -114,8 +161,21 @@ export default function RankChart({
               isAnimationActive={false}
               maxBarSize={38}
               cursor="pointer"
-              onClick={(_, index) => {
-                if (points[index]) inspect(points[index].row)
+              onMouseDown={({ payload }) => {
+                pressed.current = { board, address: payload.row.address, metric }
+              }}
+              onClick={({ payload }, _, event) => {
+                const prior = pressed.current
+                pressed.current = null
+                const row = board.rows.find((r) => r.address === payload?.row.address)
+                if (
+                  row &&
+                  (!event.detail ||
+                    (prior?.board === board &&
+                      prior.metric === metric &&
+                      prior.address === row.address))
+                )
+                  inspect(row)
               }}
             />
           </BarChart>
@@ -128,6 +188,9 @@ export default function RankChart({
         </span>
         <span>Rank by {metrics[board.sort]}</span>
       </div>
+      <p className="mt-2 text-caption text-muted-foreground">
+        {def.meaning} This comparison cannot predict copy results.
+      </p>
       {missing > 0 && (
         <p className="text-caption text-muted-foreground">
           {missing} missing or unplottable. Gaps are not zero.

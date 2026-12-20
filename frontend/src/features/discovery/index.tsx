@@ -3,7 +3,7 @@ import { SearchWallet } from "./ui/search"
 import { Alert } from "@/components/ui/alert"
 import { Empty, EmptyHeader, EmptyTitle, EmptyDescription, EmptyMedia } from "@/components/ui/empty"
 import { observationTime } from "@/platform/format/time"
-import { lazy, Suspense, useState, useCallback, useRef } from "react"
+import { Component, type ReactNode, lazy, Suspense, useState, useCallback, useRef } from "react"
 import {
   ArrowLeft,
   ArrowRight,
@@ -55,6 +55,28 @@ const families = {
 const views = { table: "Rankings", chart: "Chart" }
 type View = keyof typeof views
 const RankChart = lazy(() => import("./ui/rank-chart"))
+class PlotBoundary extends Component<
+  { children: ReactNode; returnToList: () => void },
+  { failed: boolean }
+> {
+  state = { failed: false }
+  static getDerivedStateFromError() {
+    return { failed: true }
+  }
+  render() {
+    return this.state.failed ? (
+      <Alert>
+        Chart unavailable. Exact values are still in the rankings.
+        <Button variant="outline" onClick={this.props.returnToList}>
+          View exact rankings
+        </Button>
+      </Alert>
+    ) : (
+      this.props.children
+    )
+  }
+}
+
 function InspectionSteps({
   board,
   row,
@@ -176,6 +198,8 @@ export function Discovery({
     reset,
     paging,
     panel,
+    expanded,
+    expand,
     close,
     compare,
   } = useRankings(savedPeriod, narrow, visible, restoreComparison)
@@ -200,6 +224,12 @@ export function Discovery({
             picks: [{ ...researchPick(active.address, board), name: active.name }],
           })
       : undefined
+  const chartOnly = expanded === "chart"
+  function showList() {
+    if (chartOnly) expand("chart")
+    setView("table")
+    requestAnimationFrame(() => rankStart.current?.focus())
+  }
   const { rows, hidden, clear } = comparison
   const hasRows = !!board?.rows.length
   const missing = missingWallet && (
@@ -225,11 +255,7 @@ export function Discovery({
   return (
     <>
       <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 mb-2 @max-[20rem]:grid-cols-1">
-        <h1
-          className="@max-[36rem]:text-2xl @max-[26rem]:text-[1.3rem]"
-          ref={rankStart}
-          tabIndex={-1}
-        >
+        <h1 className="@max-[36rem]:text-[1.625rem]" ref={rankStart} tabIndex={-1}>
           Trader discovery
         </h1>
         <div
@@ -399,8 +425,8 @@ export function Discovery({
               />
             )}
           </div>
-          <div className={boardLayout}>
-            <div hidden={narrow && view === "chart"}>
+          <div className={chartOnly ? "grid min-w-0" : boardLayout}>
+            <div hidden={chartOnly || (narrow && view === "chart")}>
               <Card>
                 <Rankings
                   board={board}
@@ -445,7 +471,7 @@ export function Discovery({
             </div>
             <aside
               className={
-                narrow && view === "table"
+                !chartOnly && narrow && view === "table"
                   ? "hidden"
                   : "grid min-w-0 gap-4 @min-[57rem]:sticky @min-[57rem]:top-4"
               }
@@ -462,18 +488,25 @@ export function Discovery({
                     research={research}
                     zone={zone}
                   >
-                    {(!narrow || view === "chart") && (
-                      <Suspense fallback={<Skeleton className="h-80" />}>
-                        <RankChart
-                          key={scope}
-                          board={board}
-                          active={active.address}
-                          inspect={highlight}
-                        />
-                      </Suspense>
+                    {(chartOnly || !narrow || view === "chart") && (
+                      <PlotBoundary returnToList={showList}>
+                        <Suspense fallback={<Skeleton className="h-80" />}>
+                          <RankChart
+                            key={scope}
+                            board={board}
+                            active={active.address}
+                            inspect={highlight}
+                            expanded={chartOnly}
+                            toggle={chartOnly || !narrow ? () => expand("chart") : undefined}
+                            returnToList={showList}
+                          />
+                        </Suspense>
+                      </PlotBoundary>
                     )}
                   </TraderDetails>
                 </Card>
+              ) : chartOnly ? (
+                <Button onClick={showList}>Restore rankings</Button>
               ) : (
                 <p>Select a trader in the rankings to inspect their details.</p>
               )}
@@ -486,7 +519,9 @@ export function Discovery({
           <SheetContent
             className={
               panel === "compare"
-                ? "w-full max-w-[68rem] gap-3 max-[639px]:gap-1 max-[639px]:p-3 max-[420px]:p-3"
+                ? expanded === "comparison"
+                  ? "w-full gap-3"
+                  : "w-full max-w-[68rem] gap-3 max-[639px]:gap-1 max-[639px]:p-3 max-[420px]:p-3"
                 : "w-full max-w-[30rem]"
             }
             side="right"
@@ -502,6 +537,17 @@ export function Discovery({
             {freshness}
             {panel === "compare" ? (
               <Comparison
+                expansion={
+                  <Button
+                    type="button"
+                    className={expanded === "comparison" ? "" : "max-[68rem]:hidden"}
+                    variant="ghost"
+                    id="expand-comparison"
+                    onClick={() => expand("comparison")}
+                  >
+                    {expanded === "comparison" ? "Restore comparison" : "Expand comparison"}
+                  </Button>
+                }
                 board={board}
                 selection={comparison}
                 zone={zone}

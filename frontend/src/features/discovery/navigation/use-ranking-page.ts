@@ -1,5 +1,5 @@
 import { useLocation } from "@/platform/navigation/location"
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react"
 import {
   defaultScope,
   marketScope,
@@ -41,14 +41,55 @@ export function useRankingPage(
   visible: boolean,
   restoreComparison: boolean
 ) {
-  const [panel, setPanel] = useState<"compare" | null>(null)
-  const dismiss = useCallback(() => setPanel(null), [])
-  const { entry, push, pushView, replace, back } = useLocation(dismiss)
+  const { entry, push, pushView, replace, back } = useLocation()
   const focus: string = entry.state?.inspected ?? ""
   const opener = useRef<HTMLButtonElement | null>(null)
   const rankStart = useRef<HTMLHeadingElement>(null)
   const visit = visible ? entry.state.visit : undefined
   const inspecting = visible && entry.state.traderVisit === visit
+  const comparing = visible && entry.state.compareVisit === visit
+  const expanded: "chart" | "comparison" | null =
+    visible && entry.state.expandedVisit === visit ? entry.state.expanded : null
+  useEffect(() => {
+    if (expanded !== "chart" || comparing) return
+    const restore = (event: KeyboardEvent) => {
+      if (
+        event.key === "Escape" &&
+        !event.defaultPrevented &&
+        !document.querySelector(
+          '[role="combobox"][aria-expanded="true"],[role="dialog"]:not([data-closed])'
+        )
+      )
+        back()
+    }
+    window.addEventListener("keydown", restore, true)
+    return () => window.removeEventListener("keydown", restore, true)
+  }, [expanded, comparing, back])
+  const previousView = useRef<{ visit: string; kind: string; y: number; focus: string } | null>(
+    null
+  )
+  useLayoutEffect(() => {
+    if (expanded) {
+      previousView.current = { visit, kind: expanded, y: entry.state.originalScroll, focus }
+    } else if (previousView.current) {
+      const earlier = previousView.current
+      previousView.current = null
+      if (earlier.visit !== visit) return
+      if (earlier.kind === "chart" && focus !== earlier.focus) replace({ inspected: earlier.focus })
+      const button = document.getElementById("expand-" + earlier.kind)
+      if (button?.getClientRects().length) button.focus({ preventScroll: true })
+      else rankStart.current?.focus({ preventScroll: true })
+      window.scrollTo({ top: earlier.y, behavior: "instant" })
+    }
+  }, [expanded, visit, focus, entry.state.originalScroll, replace])
+  function expand(kind: "chart" | "comparison") {
+    if (expanded) return back()
+    pushView({ expandedVisit: visit, expanded: kind, originalScroll: window.scrollY })
+    if (kind === "chart")
+      requestAnimationFrame(() =>
+        document.getElementById("expand-chart")?.scrollIntoView({ block: "start" })
+      )
+  }
   const last = useRef<{ visit: string; address: string } | null>(null)
   useLayoutEffect(() => {
     if (inspecting) {
@@ -61,14 +102,13 @@ export function useRankingPage(
     }
   }, [inspecting, visit, focus, replace])
   const close = () => {
-    if (inspecting) back()
-    else dismiss()
+    if (inspecting || expanded === "comparison") back()
+    else replace({ compareVisit: null })
   }
-  const [presented, present] = useState(visit)
-  if (presented !== visit) {
-    present(visit)
-    setPanel(visible && restoreComparison ? "compare" : null)
-  }
+  useLayoutEffect(() => {
+    if (restoreComparison && visible && entry.state.compareVisit === undefined)
+      replace({ compareVisit: visit })
+  }, [restoreComparison, visible, entry.state.compareVisit, replace, visit])
 
   // A new selection changes history state, but must not remount focused table cells.
   const { navigate, ...route } = useMemo(() => {
@@ -78,7 +118,6 @@ export function useRankingPage(
     const scope = search(filters)
     function navigate(next: Page, trail: string[] = [], backTo?: "previousPage") {
       push("?" + search(next), { trail, backTo })
-      dismiss()
       if (cursor || next.cursor) rankStart.current?.focus()
     }
     function adjust(update: Partial<Scope>) {
@@ -96,7 +135,7 @@ export function useRankingPage(
       changed: scope !== search(initial) || Boolean(cursor),
       reset: () => navigate(initial),
     }
-  }, [savedPeriod, entry.search, push, dismiss])
+  }, [savedPeriod, entry.search, push])
 
   const highlight = useCallback(
     (row: Trader) => {
@@ -118,7 +157,9 @@ export function useRankingPage(
   return {
     ...route,
     focus,
-    panel: inspecting ? "trader" : panel,
+    panel: inspecting ? "trader" : comparing ? "compare" : null,
+    expanded,
+    expand,
     rankStart,
     highlight,
     step: (row: Trader) => {
@@ -131,7 +172,7 @@ export function useRankingPage(
     close,
     compare: (trigger: HTMLButtonElement) => {
       opener.current = trigger
-      setPanel("compare")
+      replace({ compareVisit: visit })
     },
     returnFocus: () => {
       const trigger = opener.current?.isConnected

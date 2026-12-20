@@ -29,7 +29,7 @@ export function Profile({
     <div className={compact ? "text-caption wrap-anywhere" : "mt-2 text-caption wrap-anywhere"}>
       <div className="grid grid-cols-2 gap-1 @max-[18rem]:grid-cols-1">
         <Button
-          className="w-full px-1 text-caption"
+          className="w-full px-1 py-1.5 text-caption"
           variant="outline"
           disabled={research.busy}
           onClick={() => research.review(address)}

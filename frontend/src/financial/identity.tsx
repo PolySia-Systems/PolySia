@@ -57,10 +57,7 @@ export function Identity({
             <WalletReference address={row.address} wallets={wallets} />
           ) : (
             name !== shortAddress(row.address) && (
-              <span
-                dir="ltr"
-                className="font-mono text-xs text-muted-foreground wrap-anywhere @max-[36rem]:text-[.6875rem]"
-              >
+              <span dir="ltr" className="font-mono text-xs text-muted-foreground wrap-anywhere">
                 {shortAddress(row.address)}
               </span>
             )

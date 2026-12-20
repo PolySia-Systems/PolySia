@@ -2,7 +2,7 @@ import { Label } from "@/components/ui/label"
 import { Button } from "@/components/ui/button"
 import { walletSet } from "@/domain/wallet"
 import { comparisonLimit, type Selection } from "../state/comparison"
-import { useMemo } from "react"
+import { createContext, useContext, useMemo, useRef } from "react"
 import { ArrowDown, ArrowDownUp, ChevronRight } from "lucide-react"
 import {
   createColumnHelper,
@@ -51,56 +51,104 @@ type Props = {
   sortBy: (metric: Metric) => void
 }
 
-export function Rankings({ board, selection, active, inspect, sortBy }: Props) {
-  const { rowSelection, toggle, canToggle } = selection
+// Keep renderer identities stable when new evidence arrives or the host reflows.
+// Context supplies current callbacks and evidence without remounting the controls.
+const RankingContext = createContext<(Props & { wallets: ReturnType<typeof walletSet> }) | null>(
+  null
+)
+function useRanking() {
+  const value = useContext(RankingContext)
+  if (!value) throw Error("Ranking controls need a board")
+  return value
+}
+function heading(metric: Metric) {
+  function MetricHeading() {
+    const { board, sortBy } = useRanking()
+    const current = board.sort === metric
+    return (
+      <Button
+        variant="sort"
+        size="plain"
+        className="ms-auto"
+        aria-disabled={current}
+        onClick={() => {
+          if (!current) sortBy(metric)
+        }}
+      >
+        <span className="sr-only">Rank by</span>
+        <span>
+          {metrics[metric]}{" "}
+          <small className="font-normal text-muted-foreground text-xs @max-[43rem]:block">
+            {board.definitions[metric].unit}
+          </small>
+        </span>
+        {current ? <ArrowDown size={15} /> : <ArrowDownUp size={14} />}
+      </Button>
+    )
+  }
+
+  return MetricHeading
+}
+function Pick({
+  row,
+}: {
+  row: { id: string; original: Trader; getCanSelect: () => boolean; getIsSelected: () => boolean }
+}) {
+  const {
+    selection: { toggle },
+    wallets,
+  } = useRanking()
+  const disabled = !row.getCanSelect()
+  return (
+    <Label
+      className="relative z-10 flex min-h-target min-w-target items-center justify-center cursor-pointer"
+      title={disabled ? "Choose up to " + comparisonLimit + " traders" : "Add to comparison"}
+    >
+      <Checkbox
+        checked={row.getIsSelected()}
+        disabled={disabled}
+        aria-label={"Compare " + wallets.name(row.original)}
+        onCheckedChange={() => toggle(row.id)}
+      />
+    </Label>
+  )
+}
+function Inspect({ row }: { row: { original: Trader } }) {
+  const { inspect, wallets, board } = useRanking()
+  const pressed = useRef<Board | null>(null)
+  return (
+    <Button
+      id={"inspect-" + row.original.address}
+      variant="plain"
+      size="plain"
+      className="flex items-center min-h-target w-full justify-start text-start after:absolute after:inset-0"
+      onPointerDown={() => {
+        pressed.current = board
+      }}
+      onPointerCancel={() => {
+        pressed.current = null
+      }}
+      onClick={(event) => {
+        if (!event.detail || pressed.current === board) inspect(row.original, event.currentTarget)
+        pressed.current = null
+      }}
+    >
+      <span className="sr-only">Inspect</span>
+      <Identity row={row.original} compact wallets={wallets} />
+    </Button>
+  )
+}
+export function Rankings(props: Props) {
+  const { board, selection, active } = props
+  const { rowSelection, canToggle } = selection
+  const wallets = useMemo(() => walletSet(board.rows.map((r) => r.address)), [board.rows])
   const columns = useMemo(() => {
-    const wallets = walletSet(board.rows.map((r) => r.address))
     const available = metricOptions(board.family)
-    const heading = (metric: Metric) => {
-      const current = board.sort === metric
-      return (
-        <Button
-          variant="sort"
-          size="plain"
-          className="ms-auto"
-          aria-disabled={current}
-          onClick={() => {
-            if (!current) sortBy(metric)
-          }}
-        >
-          <span className="sr-only">Rank by</span>
-          <span>
-            {metrics[metric]}{" "}
-            <small className="font-normal text-muted-foreground text-[.7rem] @max-[43rem]:block">
-              {board.definitions[metric].unit}
-            </small>
-          </span>
-          {current ? <ArrowDown size={15} /> : <ArrowDownUp size={14} />}
-        </Button>
-      )
-    }
     return column.columns([
       column.display({
         id: "pick",
         header: () => <span className="sr-only">Select</span>,
-        cell: ({ row }) => {
-          const disabled = !row.getCanSelect()
-          return (
-            <Label
-              className="relative z-10 flex min-h-target min-w-target items-center justify-center cursor-pointer"
-              title={
-                disabled ? "Choose up to " + comparisonLimit + " traders" : "Add to comparison"
-              }
-            >
-              <Checkbox
-                checked={row.getIsSelected()}
-                disabled={disabled}
-                aria-label={"Compare " + wallets.name(row.original)}
-                onCheckedChange={() => toggle(row.id)}
-              />
-            </Label>
-          )
-        },
+        cell: Pick,
       }),
       column.accessor("rank", {
         header: "Rank",
@@ -113,22 +161,11 @@ export function Rankings({ board, selection, active, inspect, sortBy }: Props) {
       }),
       column.accessor("name", {
         header: "Trader",
-        cell: ({ row }) => (
-          <Button
-            id={"inspect-" + row.original.address}
-            variant="plain"
-            size="plain"
-            className="flex items-center min-h-target w-full justify-start text-start after:absolute after:inset-0"
-            onClick={(event) => inspect(row.original, event.currentTarget)}
-          >
-            <span className="sr-only">Inspect</span>
-            <Identity row={row.original} compact wallets={wallets} />
-          </Button>
-        ),
+        cell: Inspect,
       }),
       ...available.map((metric, index) =>
         column.accessor(metric, {
-          header: () => heading(metric),
+          header: heading(metric),
           cell: ({ row }) => (
             <>
               <span className="hidden @max-[18rem]:inline">
@@ -139,7 +176,7 @@ export function Rankings({ board, selection, active, inspect, sortBy }: Props) {
                 available.slice(1).map((secondary) => (
                   <small
                     key={secondary}
-                    className="hidden @max-[36rem]:block text-[.6875rem] leading-tight mt-0.5 text-muted-foreground wrap-anywhere"
+                    className="hidden @max-[36rem]:block text-xs leading-tight mt-0.5 text-muted-foreground wrap-anywhere"
                   >
                     <span className="hidden @max-[18rem]:inline">{metrics[secondary]} </span>
                     <MetricValue
@@ -159,7 +196,7 @@ export function Rankings({ board, selection, active, inspect, sortBy }: Props) {
         cell: () => <ChevronRight className="rtl:-scale-x-100" size={16} />,
       }),
     ])
-  }, [board, inspect, sortBy, toggle])
+  }, [board])
   const table = useTable({
     features,
     data: board.rows,
@@ -169,48 +206,51 @@ export function Rankings({ board, selection, active, inspect, sortBy }: Props) {
     enableRowSelection: (row) => canToggle(row.id),
   })
   return (
-    <Table
-      spacing="auto"
-      aria-label="Trader rankings"
-      className="table-fixed tabular-nums @max-[18rem]:block"
-    >
-      <TableHeader className="@max-[18rem]:hidden">
-        {table.getHeaderGroups().map((group) => (
-          <TableRow key={group.id} className="bg-background/70">
-            {group.headers.map((header) => (
-              <TableHead
-                key={header.id}
-                className={"h-12 text-compact " + columnLayout[header.column.id]}
-                aria-sort={header.column.id === board.sort ? "descending" : undefined}
-                scope="col"
-              >
-                <FlexRender header={header} />
-              </TableHead>
-            ))}
-          </TableRow>
-        ))}
-      </TableHeader>
-      <TableBody className="@max-[18rem]:block">
-        {table.getRowModel().rows.map((row) => (
-          <TableRow
-            key={row.id}
-            data-current={row.id === active}
-            className="group relative isolate @max-[18rem]:grid @max-[18rem]:grid-cols-[auto_minmax(0,1fr)] @max-[18rem]:items-center @max-[18rem]:gap-x-1 @max-[18rem]:gap-y-1 @max-[18rem]:p-2"
-          >
-            {row.getAllCells().map((cell) => (
-              <TableCell
-                key={cell.id}
-                className={
-                  "@max-[36rem]:h-16 @max-[36rem]:text-caption @max-[18rem]:h-auto @max-[18rem]:min-w-0 " +
-                  columnLayout[cell.column.id]
-                }
-              >
-                <FlexRender cell={cell} />
-              </TableCell>
-            ))}
-          </TableRow>
-        ))}
-      </TableBody>
-    </Table>
+    <RankingContext.Provider value={{ ...props, wallets }}>
+      <Table
+        spacing="auto"
+        aria-label="Trader rankings"
+        className="table-fixed tabular-nums @max-[18rem]:block"
+      >
+        <TableHeader className="@max-[18rem]:hidden">
+          {table.getHeaderGroups().map((group) => (
+            <TableRow key={group.id} className="bg-background/70">
+              {group.headers.map((header) => (
+                <TableHead
+                  key={header.id}
+                  className={"h-12 text-compact " + columnLayout[header.column.id]}
+                  aria-sort={header.column.id === board.sort ? "descending" : undefined}
+                  scope="col"
+                >
+                  <FlexRender header={header} />
+                </TableHead>
+              ))}
+            </TableRow>
+          ))}
+        </TableHeader>
+        <TableBody className="@max-[18rem]:block">
+          {table.getRowModel().rows.map((row) => (
+            <TableRow
+              key={row.id}
+              data-current={row.id === active}
+              aria-current={row.id === active ? "true" : undefined}
+              className="group relative isolate @max-[18rem]:grid @max-[18rem]:grid-cols-[auto_minmax(0,1fr)] @max-[18rem]:items-center @max-[18rem]:gap-x-1 @max-[18rem]:gap-y-1 @max-[18rem]:p-2"
+            >
+              {row.getAllCells().map((cell) => (
+                <TableCell
+                  key={cell.id}
+                  className={
+                    "@max-[36rem]:h-16 @max-[36rem]:text-caption @max-[18rem]:h-auto @max-[18rem]:min-w-0 " +
+                    columnLayout[cell.column.id]
+                  }
+                >
+                  <FlexRender cell={cell} />
+                </TableCell>
+              ))}
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </RankingContext.Provider>
   )
 }
