@@ -218,15 +218,34 @@ export function CopyPreview({ state: s }: { state: BuilderState }) {
                     )}
                   </strong>
                   <p className="text-caption">
-                    {cause === "entry_cap"
-                      ? `With fees, ${picked?.target_cost} USD would exceed your ${plan.entry_usd} USD limit.`
-                      : cause === "below_minimum"
-                        ? `${picked?.target} shares is below the ${data?.minimum}-share minimum.`
-                        : cause === "source_floor"
-                          ? `Trader spent ${picked?.leader_gross} USD. Minimum ${data?.plan.rules?.source_min_usd} USD.`
-                          : cause === "order_floor"
-                            ? `With fees, ${picked?.target_cost} USD is below your ${data?.plan.rules?.order_min_usd} USD minimum.`
-                            : decision.reason}
+                    {cause === "entry_cap" ? (
+                      <>
+                        With fees, <MetricValue kind="amount" value={picked!.target_cost} /> USD
+                        would exceed your <MetricValue kind="amount" value={plan.entry_usd} /> USD
+                        limit.
+                      </>
+                    ) : cause === "below_minimum" ? (
+                      <>
+                        <MetricValue kind="amount" value={picked!.target} /> shares is below the{" "}
+                        <MetricValue kind="amount" value={data!.minimum} />
+                        -share minimum.
+                      </>
+                    ) : cause === "source_floor" ? (
+                      <>
+                        Trader spent <MetricValue kind="amount" value={picked!.leader_gross} /> USD.
+                        Minimum{" "}
+                        <MetricValue kind="amount" value={data!.plan.rules!.source_min_usd!} /> USD.
+                      </>
+                    ) : cause === "order_floor" ? (
+                      <>
+                        With fees, <MetricValue kind="amount" value={picked!.target_cost} /> USD is
+                        below your{" "}
+                        <MetricValue kind="amount" value={data!.plan.rules!.order_min_usd!} /> USD
+                        minimum.
+                      </>
+                    ) : (
+                      decision.reason
+                    )}
                   </p>
                 </>
               ) : (

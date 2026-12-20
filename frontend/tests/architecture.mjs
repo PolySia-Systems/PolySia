@@ -166,6 +166,9 @@ test("features can move views and share navigation while peer, history and hook 
     "/* eslint-disable-next-line react/forbid-elements */\nexport const Body=<select/>",
     'import {createElement as make} from "react";export const Body = make("select")',
     'import R from "react";const make=R.createElement;export const Body = make("button")',
+    'import * as React from "react";const {createElement: element}=React;const render=element.bind(null,"button");export const Body=()=>render(null,"Review")',
+    'import * as React from "react";const ns=React;export const Body=ns.createElement.bind(null,"button")',
+    'import * as React from "react";const key="createElement";export const Body=React[key]("button")',
     'import {jsx as render} from "react/jsx-runtime";export const Body=render.call(null,"button",{})',
     'import {createElement as element} from "react";const render=element.bind(null,"button");export const Body=()=>render(null,"Review")',
   ]) {
@@ -174,7 +177,7 @@ test("features can move views and share navigation while peer, history and hook 
   }
   put(
     nested,
-    'import {createElement as make} from "react";export const Good=make(Action); export const Body=<article><a href="/">Home</a><Choice value={[current]}>{options.map(x=><Item value={x}/>)}</Choice><Action aria-pressed={flag === true}/><Action aria-pressed={pinned}/><Action onClick={save}/></article>'
+    'import R, {createElement as make} from "react";export const Good=make(Action);export const Other=R.createElement(Action); export const Body=<article><a href="/">Home</a><Choice value={[current]}>{options.map(x=><Item value={x}/>)}</Choice><Action aria-pressed={flag === true}/><Action aria-pressed={pinned}/><Action onClick={save}/></article>'
   )
   owners(dir.path)
   put("node_modules/@base-ui/react/button/index.js", "export const Button = 1")
@@ -577,12 +580,16 @@ function checkControls(tree, file) {
     if (node.type === "ImportDeclaration") return
     // Validate the reference itself. Following only the final call loses the
     // element type through bind, apply, higher-order calls and re-exports.
-    if (!consumed.has(node)) {
-      if (node.type === "Identifier") assert.ok(!imports.has(binding(node)), factoryHint)
-      if (node.type === "MemberExpression" && namespaces.has(binding(node.object))) {
-        const key = node.property.expression ?? node.property
-        assert.ok(!factories.has(key.value), factoryHint)
-      }
+    // A React namespace can carry every factory. Only statically named
+    // members can cross this boundary, so an alias cannot hide the factory.
+    if (node.type === "MemberExpression" && namespaces.has(binding(node.object))) {
+      const key = node.property
+      assert.equal(key.type, "Identifier", factoryHint)
+      assert.ok(!factories.has(key.value) || consumed.has(node), factoryHint)
+      consumed.add(node.object)
+    }
+    if (node.type === "Identifier" && !consumed.has(node)) {
+      assert.ok(!imports.has(binding(node)) && !namespaces.has(binding(node)), factoryHint)
     }
     if (
       node.type === "JSXClosingElement" ||
@@ -598,8 +605,6 @@ function checkControls(tree, file) {
         "shared control " + file + " · use the qualified " + raw?.slice(vendor.length) + " wrapper"
       )
     }
-    if (node.type === "ImportSpecifier" && node.imported)
-      aliases.set(node.local.value, node.imported.value)
     if (node.type === "VariableDeclarator") {
       if (node.id.type === "Identifier") {
         const value = unwrap(node.init)
@@ -612,11 +617,6 @@ function checkControls(tree, file) {
         if (value?.type === "ObjectExpression")
           for (const prop of value.properties)
             if (prop.key) aliases.set(node.id.value + "." + prop.key.value, name(prop.value))
-      }
-      if (node.id.type === "ObjectPattern") {
-        for (const prop of node.id.properties)
-          if (factories.has(prop.key?.value))
-            aliases.set(prop.value?.value ?? prop.key.value, prop.key.value)
       }
     }
     if (repeated && (node.name?.value === "aria-pressed" || node.key?.value === "aria-pressed")) {
