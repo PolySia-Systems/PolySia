@@ -15,6 +15,8 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 UI = ROOT / "frontend"
+GUIDANCE = {"AGENTS.md", "docs/capabilities.md", "POLYSIA_EXECUTION_SETUP.md", ".codex/config.toml",
+            *(path.relative_to(ROOT).as_posix() for path in (ROOT / ".codex/agents").glob("polysia-*.toml"))}
 INCOMPLETE = "unknown, shared or removed input"
 PYTHON = (sys.executable, "-B", "-m", "tests.required_unittest")
 NPM = "npm.cmd" if os.name == "nt" else "npm"
@@ -112,11 +114,17 @@ def select(edits):
     py = {p for p in edits if p.startswith(("tests/", "polysia/", "tools/")) and p.endswith(".py")}
     ui = {p for p in edits if p.startswith(("frontend/src/", "frontend/tests/")) and p.endswith((".ts", ".tsx"))}
     docs = {p for p in edits if p.endswith(".md")}
-    other = edits - py - ui - docs
+    other = edits - py - ui - docs - GUIDANCE
     if docs:
         commands.append(("root", "git", "diff", "--check", "HEAD"))
         commands.append(("root", "git", "diff", "--cached", "--check"))
         pending.add("review instructions, links and obligations")
+    if edits & GUIDANCE:
+        pending.add("confirm effective assignment and review routes in the client")
+        if py:
+            py.add("tools/tests/test_check.py")
+        else:
+            commands.append(("root", *PYTHON, "tools/tests", "test_check.py"))
     if py:
         edges, installed, platform = python_graph()
         impact = affected(edges, py)

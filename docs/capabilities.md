@@ -2,13 +2,13 @@
 
 Read the active repository instructions and check applicable subdirectory rules before editing. Discover tools in the current client by the capability the task needs. Check for an available connector or native command before adding a tool. A missing registration, unavailable session and denied operation are different limits. Record the observed failure and use a supported alternative within the same authority.
 
-Check [assignment authority and evidence](../POLYSIA_EXECUTION_SETUP.md#assign-work) and the [locked runtime and qualification tools](technical-baseline.md). Treat the entries below as candidates. Confirm availability and versions on the actual laptop.
+Use the [assignment route](../POLYSIA_EXECUTION_SETUP.md#assign-work) and [qualified runtime](technical-baseline.md). Confirm tools and versions in the assigned checkout. Start with the smallest example that could expose the failure.
 
-| Capability | Candidate sources |
-| --- | --- |
-| Product and interface design | Product Design (Codex managed plugin catalog), [Taste Skill](https://github.com/Leonxlnx/taste-skill), [Impeccable](https://github.com/pbakaus/impeccable), [UI/UX Pro Max](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill) |
-| Implementation and component discovery | Build Web Apps (Codex managed plugin catalog), [shadcn skill and registry](https://github.com/shadcn-ui/ui), [Agent Skills](https://github.com/addyosmani/agent-skills), [find-skills](https://github.com/vercel-labs/skills) |
-| Tooling to compare if relevant | [Playwright Test](https://github.com/microsoft/playwright), [oxlint](https://github.com/oxc-project/oxc), [Vite React plugin](https://github.com/vitejs/vite-plugin-react), axe-core Playwright |
-| Libraries to compare if relevant | React, React DOM, TypeScript, Vite, Tailwind CSS, Base UI, TanStack Table and Query, Recharts, Lucide, CVA, clsx, tailwind-merge, Hey API, Ajv standalone and ajv-formats |
+| Task | First check | Limit and fallback |
+| --- | --- | --- |
+| Local change | After [setup](../README.md#preview-discovery), run `python tools/check.py` from the root. | Read pending work. For a missing frontend graph run `npm run contracts` in the prepared frontend. Only [full qualification](../POLYSIA_EXECUTION_SETUP.md#full-repository-check) clears installed scope. |
+| Assignment or role | Compare the [routing table](../POLYSIA_EXECUTION_SETUP.md#assign-work) and named TOML through the same local command. | Static checks cannot establish runtime selection. Verify the actual invocation and use the documented fallback if unavailable. |
+| Browser behavior | Exercise the affected task using the locked Playwright setup, including recovery. | Use controlled fixtures for local feedback. Reserve installed effects for verified targets. Apply [interaction checks](product-interaction-requirements.md#required-check) to graphical changes. |
+| Financial policy or recovery | Trace [decision rights](architecture.md#decision-rights). Compare an exact boundary and one adjacent refusal with the existing isolated tests. | Route protected work to the core executor. Follow [recovery](recovery.md) on an authorized fixture. Missing evidence keeps the affected stage open. |
 
 Use a named or applicable skill for its intended task. Read its current instructions before relying on it. Check version compatibility, provenance, licenses and security boundaries. Install only reviewed, pinned skills needed for the stage through the supported route. Record verified versions with the assignment. Repository skills normally live under `.agents/skills/`. Keep third-party skill bodies out of Git. Use Context7 when connected for version-specific documentation. Pin selected dependencies only and qualify a representative task and recovery.

@@ -2,7 +2,9 @@
 
 import os
 from pathlib import Path
+import re
 import tempfile
+import tomllib
 import unittest
 from unittest.mock import patch
 
@@ -10,6 +12,43 @@ from tools import check
 
 
 class FocusedFeedback(unittest.TestCase):
+    def test_assignment_routes_match_briefs_and_settings(self):
+        guide = "POLYSIA_EXECUTION_SETUP.md"
+        text = (check.ROOT / guide).read_text(encoding="utf-8")
+        config = tomllib.loads((check.ROOT / ".codex/config.toml").read_text(encoding="utf-8"))
+        self.assertTrue(config["agents"]["enabled"])
+        paths = (check.ROOT / ".codex/agents").glob("polysia-*.toml")
+        roles = {p.stem.replace("-", "_"): p for p in paths}
+        self.assertEqual(set(roles), {"polysia_executor", "polysia_routine_executor", "polysia_reviewer"})
+
+        def settings(data):
+            return data["model"], data["model_reasoning_effort"]
+
+        for name, path in roles.items():
+            with self.subTest(role=name):
+                role = tomllib.loads(path.read_text(encoding="utf-8"))
+                self.assertEqual(role["name"], name)
+                target = "Review" if name.endswith("_reviewer") else "Execute"
+                self.assertEqual(text.splitlines().count("### " + target), 1, guide + " needs " + target)
+                self.assertEqual(re.findall(r"POLYSIA_EXECUTION_SETUP\.md#[\w-]+", role["developer_instructions"]),
+                                 [guide + "#" + target.lower()], name)
+                link = path.relative_to(check.ROOT).as_posix()
+                rows = [line.split("|")[2].strip() for line in text.splitlines()
+                        if line.startswith("|") and f"]({link})" in line]
+                self.assertEqual(len(rows), 1, link)
+                model, effort = rows[0].lower().rsplit(" ", 1)
+                self.assertEqual(settings(role), (model.replace(" ", "-"), effort))
+                if name == "polysia_executor":
+                    self.assertEqual(settings(role), settings(config))
+                if name == "polysia_routine_executor":
+                    agents = config["agents"]
+                    self.assertEqual(settings(role), (agents["default_subagent_model"],
+                                                      agents["default_subagent_reasoning_effort"]))
+        for path in check.GUIDANCE:
+            commands, _, pending = check.select({path})
+            self.assertEqual(commands[-1], ("root", *check.PYTHON, "tools/tests", "test_check.py"))
+            self.assertNotIn(check.INCOMPLETE, pending)
+
     def test_consumers_follow_real_imports_and_configuration_broadens(self):
         commands, consumers, pending = check.select({"polysia/pricing.py"})
         self.assertIn("polysia/shadow_cycle.py", consumers)
