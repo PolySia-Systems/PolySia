@@ -2,7 +2,7 @@ import { initialPreferences } from "@/domain/preferences"
 import { validZone } from "@/domain/instant"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import {
-  PreferenceConflict,
+  disputedPreferences,
   publishPreferences,
   workspaceQuery,
   type ResearchWorkspace,
@@ -34,7 +34,7 @@ export function useDefaults() {
       ),
     options
   )
-  const blocked = records.error instanceof PreferenceConflict
+  const blocked = records.isError && disputedPreferences(client)
   const amounts = assessAmounts(editor.input)
   const normalized = amounts.plan
   const zone = validZone(editor.input.time_zone)
@@ -46,9 +46,11 @@ export function useDefaults() {
     readError: blocked,
     refresh: () => records.refetch(),
     pending: editor.pending && { ...editor.pending, retry: editor.pending.retry && !blocked },
-    retry: () => !blocked && editor.retry(),
+    retry: () => !disputedPreferences(client) && editor.retry(),
     update: (fields: Partial<Defaults>) => editor.change({ ...editor.input, ...fields }),
     submit: () =>
-      normalized && zone && !blocked ? editor.save({ ...editor.input, ...normalized }) : undefined,
+      normalized && zone && !disputedPreferences(client)
+        ? editor.save({ ...editor.input, ...normalized })
+        : undefined,
   }
 }

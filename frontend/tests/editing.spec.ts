@@ -603,6 +603,15 @@ test("a concurrent default already saved is not a change to save again", async (
   await expect(page.getByText(/Current settings could not be verified/)).toBeVisible()
   await expect(save).toBeDisabled()
   await expect(page.getByLabel("Time zone · IANA")).toHaveValue("UTC")
+  await page.route("**/api/workspace", (r) => r.abort("timedout"), { times: 1 })
+  const failed = page.waitForEvent("requestfailed", (r) => r.url().endsWith("/api/workspace"))
+  await button(page, "Check current settings").click()
+  await failed
+  await button(page, "Discovery").click()
+  await button(page, "Settings").click()
+  await expect(page.getByText(/Current settings could not be verified/)).toBeVisible()
+  await expect(save).toBeDisabled()
+  expect(changes).toHaveLength(3)
   data.revision++
   await button(page, "Check current settings").click()
   await button(page, "Combine independent changes").click()

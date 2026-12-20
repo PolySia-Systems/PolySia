@@ -82,7 +82,10 @@ function validLinks(
 }
 // A contradictory settings revision forbids applying an old tab's edit.
 // An unrelated draft conflict cannot authorize or settle a settings change.
-export class PreferenceConflict extends ReadError {}
+const disputed = new WeakSet<QueryClient>()
+export function disputedPreferences(client: QueryClient) {
+  return disputed.has(client)
+}
 function checkSnapshot(client: QueryClient, data: ResearchWorkspace, previous?: ResearchWorkspace) {
   const drafts = new Map(data.drafts.map((d) => [d.id, d]))
   const selections = new Map(data.selections.map((s) => [key(s), s]))
@@ -91,8 +94,10 @@ function checkSnapshot(client: QueryClient, data: ResearchWorkspace, previous?: 
     (previous.revision > data.revision ||
       (previous.revision === data.revision &&
         (previous.period !== data.period || !identical(previous.preferences, data.preferences))))
-  )
-    throw new PreferenceConflict("The saved settings revision changed unexpectedly.")
+  ) {
+    disputed.add(client)
+    throw new ReadError("The saved settings revision changed unexpectedly.")
+  }
   if (
     !amounts(data.preferences) ||
     data.revision < 0 ||
@@ -163,6 +168,8 @@ export const workspaceQuery = queryOptions({
       number,
       validate: () => {
         checkSnapshot(client, data, client.getQueryData<ResearchWorkspace>(queryKey))
+        // An intervening timeout or failed retry must not release a disputed revision.
+        disputed.delete(client)
       },
     })
     return data
