@@ -34,6 +34,7 @@ Amount = Annotated[str, Field(pattern=r"^[0-9]+(?:\.[0-9]+)?$")]
 Cursor = Annotated[str, Field(pattern="^[ -~]{1,4096}$")]
 Hash = Annotated[str, Field(pattern="^0x[0-9a-fA-F]{64}$")]
 Appearance = Literal["system", "dark", "light"]
+TableSpacing = Literal["auto", "standard", "compact"]
 Sort = Literal["pnl", "volume"]
 Panel = Literal["activity", "positions", "closed", "history", "statistics"]
 Status = Literal["observed_fit", "no_match", "insufficient_evidence"]
@@ -370,6 +371,7 @@ class Selection(SelectionReceipt):
 
 class Preferences(Allocation):
     appearance: Appearance
+    table_spacing: TableSpacing = "auto"
     time_zone: str
 
 
@@ -377,6 +379,7 @@ class PreferenceChanges(Strict):
     budget_usd: Money = choice("USD per strategy", "Unchanged", owner="Settings", timing="New draft defaults after save")
     entry_usd: Money = choice("USD per entry including costs", "Unchanged", owner="Settings", timing="New draft defaults after save")
     policy: Policy = choice("base exit", "Unchanged", owner="Settings", timing="New draft defaults after save")
+    table_spacing: TableSpacing = choice("table spacing", "Unchanged", owner="Settings")
     appearance: Appearance = choice("theme", "Unchanged", owner="Settings")
     time_zone: str = choice("display time zone", "Unchanged", owner="Settings")
 
@@ -422,6 +425,8 @@ class ReviewRules(Strict):
 
 
 class ExampleEvidence(Strict):
+    basis: EntryExample
+    leader_shares: Literal["9", "11"]
     stop_bid: str | None
     profit_bid: str | None
     source_ms: int
@@ -437,7 +442,8 @@ class ExampleCopy(ExampleEvidence):
 
 class ExampleSkip(ExampleEvidence):
     status: Literal["skip"]
-    cause: Literal["above_limit","below_limit","below_minimum","entry_cap","source_floor","order_floor","rule"]
+    cause: Literal["above_limit","below_limit","below_minimum","entry_cap","source_floor","order_floor",
+                   "outcome_usd","condition_usd","run_usd","account_usd","rule"]
     debit: Literal["0"]
     reason: str
 

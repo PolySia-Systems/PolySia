@@ -208,7 +208,7 @@ export function Rankings(props: Props) {
   return (
     <RankingContext.Provider value={{ ...props, wallets }}>
       <Table
-        spacing="auto"
+        density="rankings"
         aria-label="Trader rankings"
         className="table-fixed tabular-nums @max-[18rem]:block"
       >

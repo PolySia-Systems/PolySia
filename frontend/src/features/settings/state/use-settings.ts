@@ -1,3 +1,4 @@
+import { initialPreferences } from "@/domain/preferences"
 import { validZone } from "@/domain/instant"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import {
@@ -9,7 +10,12 @@ import { useRecord } from "@/platform/workspace/use-record"
 import { saveOptions, type Options } from "../data/options"
 import { assessAmounts } from "@/domain/strategy"
 function options({ period, revision, preferences }: ResearchWorkspace | Options) {
-  return { period, revision, ...preferences }
+  return {
+    period,
+    revision,
+    ...preferences,
+    table_spacing: preferences.table_spacing ?? initialPreferences.table_spacing!,
+  }
 }
 type Defaults = ReturnType<typeof options>
 function settings({ period, revision, ...preferences }: Defaults) {
@@ -20,7 +26,7 @@ export function useDefaults() {
   const records = useQuery({ ...workspaceQuery, select: options })
   const editor = useRecord(
     records.data!,
-    ["period", "policy", "appearance", "time_zone", "budget_usd", "entry_usd"],
+    ["period", "policy", "appearance", "table_spacing", "time_zone", "budget_usd", "entry_usd"],
     async (value) => options(publishPreferences(client, await saveOptions(settings(value)))),
     options
   )

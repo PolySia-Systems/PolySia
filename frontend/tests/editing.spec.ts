@@ -202,16 +202,28 @@ test("an error carrying a success diagnostic cannot disprove a committed edit", 
 
 async function compareExamples(page: Page, wallet: string) {
   const calls: unknown[] = []
-  const scenario = { wrong: false, contradiction: false }
+  const scenario = { wrong: false, contradiction: false, replay: false }
   await page.route("**/api/entry-example", async (route) => {
     const body = route.request().postDataJSON()
     calls.push(body)
-    if (!scenario.wrong && !(scenario.contradiction && body.rules?.order_min_usd))
+    if (
+      !scenario.wrong &&
+      !scenario.replay &&
+      !(scenario.contradiction && body.rules?.order_min_usd)
+    )
       return route.continue()
     const response = await route.fetch()
     const data = await response.json()
     if (scenario.wrong) data.plan.address = "0x" + "7".repeat(40)
-    else {
+    else if (scenario.replay) {
+      const earlier = structuredClone(body)
+      delete earlier.rules.condition_usd
+      const old = await route.fetch({ postData: earlier })
+      const prior = (await old.json()).examples[1].decision
+      expect(prior.status).toBe("copy")
+      expect(data.examples[1].decision.cause).toBe("condition_usd")
+      data.examples[1].decision = prior
+    } else {
       const row = data.examples[1]
       expect(row.decision.status).toBe("skip")
       Object.assign(row.decision, { status: "copy", cause: null, debit: row.debit })
@@ -347,6 +359,20 @@ async function compareExamples(page: Page, wallet: string) {
   await expect(verdict).toHaveCount(0)
   scenario.wrong = false
   await button(page, "Retry example").click()
+  await expect(result).toContainText("2.777500 USD debit")
+  await button(page, "Risk limits").click()
+  const market = page.getByLabel("Per market · USD", { exact: true })
+  scenario.replay = true
+  await market.fill("2.50")
+  await expect(box).toContainText("Cannot verify · Debit unknown")
+  scenario.replay = false
+  await button(page, "Retry example").click()
+  await expect(result).toContainText("Skip · Over market limit")
+  await advanced.press("Enter")
+  await expect(result).toContainText("2.777500 USD would exceed your 2.50 USD")
+  await button(page, "Edit per-market limit").press("Enter")
+  await expect(market).toBeFocused()
+  await market.fill("2.78")
   await expect(result).toContainText("2.777500 USD debit")
   await button(page, "Return to simple rules").click()
   await page.getByRole("combobox", { name: "Copy size" }).click()
@@ -629,6 +655,61 @@ test("a concurrent default already saved is not a change to save again", async (
   await expect(page.locator("#default-entry")).toHaveValue("4.50")
   await expect(button(page, "Save defaults")).toBeDisabled()
   expect(writes).toBe(0)
+  // The original workspace has no spacing field. Only a finished edit writes it.
+  const spacing = page.getByRole("group", { name: "Table spacing" })
+  const choice = (name: string) => spacing.getByRole("button", { name, exact: true })
+  const save = button(page, "Save defaults")
+  await expect(choice("Auto")).toHaveAttribute("aria-pressed", "true")
+  await page.unroute("**/api/settings")
+  const changes: string[] = []
+  await page.route("**/api/settings", async (route) => {
+    const body = route.request().postDataJSON()
+    expect(body.revision).toBe(data.revision)
+    expect(body.preferences).toEqual({
+      ...data.preferences,
+      table_spacing: body.preferences.table_spacing,
+    })
+    changes.push(body.preferences.table_spacing)
+    data.revision++
+    data.preferences = body.preferences
+    if (changes.length === 2) return route.abort("connectionreset")
+    return route.fulfill({
+      json: { period: data.period, preferences: data.preferences, revision: data.revision },
+    })
+  })
+  const row = page.getByRole("table", { name: "Trader rankings" }).locator("tbody tr").first()
+  for (const [label, height] of [
+    ["Standard", "62px"],
+    ["Compact", "54px"],
+    ["Auto", "54px"],
+  ] as const) {
+    const before = changes.length
+    if (label === "Auto") {
+      await button(page, "Reset one default").click()
+      await button(page, "Table spacing · Auto").click()
+    } else await choice(label).press("Enter")
+    await expect(page.getByRole("region", { name: "Table spacing change" })).toContainText(label)
+    expect(changes).toHaveLength(before)
+    await save.click()
+    await expect(page.getByRole("heading", { name: "Saved defaults" })).toBeVisible()
+    await expect(choice(label)).toHaveAttribute("aria-pressed", "true")
+    expect(changes).toHaveLength(before + 1)
+    await button(page, "Discovery").click()
+    await expect(row).toHaveCSS("height", height)
+    if (label === "Compact") {
+      await page.setViewportSize({ width: 1440, height: 980 })
+      await expect(row).toHaveCSS("height", "54px")
+      const small = await page.addStyleTag({ content: "main {max-width:390px}" })
+      await expect(page.getByText(/Compact stays saved/)).toBeVisible()
+      await expect(row).not.toHaveCSS("height", "54px")
+      await small.evaluate((el) => (el as Element).remove())
+      await expect(row).toHaveCSS("height", "54px")
+      await page.setViewportSize({ width: 1280, height: 720 })
+    }
+    await button(page, "Settings").click()
+    await expect(choice(label)).toHaveAttribute("aria-pressed", "true")
+  }
+  expect(changes).toEqual(["standard", "compact", "auto"])
 })
 test("one visible shell preserves a dirty private edit through both independent and overlapping changes", async ({
   page,

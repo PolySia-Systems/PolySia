@@ -3518,6 +3518,9 @@
       "ExampleCopy": {
         "additionalProperties": false,
         "properties": {
+          "basis": {
+            "$ref": "#/components/schemas/EntryExample"
+          },
           "cause": {
             "title": "Cause",
             "type": "null"
@@ -3529,6 +3532,14 @@
           "dispatch_ms": {
             "title": "Dispatch Ms",
             "type": "integer"
+          },
+          "leader_shares": {
+            "enum": [
+              "9",
+              "11"
+            ],
+            "title": "Leader Shares",
+            "type": "string"
           },
           "profit_bid": {
             "anyOf": [
@@ -3568,6 +3579,8 @@
           }
         },
         "required": [
+          "basis",
+          "leader_shares",
           "stop_bid",
           "profit_bid",
           "source_ms",
@@ -3583,6 +3596,9 @@
       "ExampleSkip": {
         "additionalProperties": false,
         "properties": {
+          "basis": {
+            "$ref": "#/components/schemas/EntryExample"
+          },
           "cause": {
             "enum": [
               "above_limit",
@@ -3591,6 +3607,10 @@
               "entry_cap",
               "source_floor",
               "order_floor",
+              "outcome_usd",
+              "condition_usd",
+              "run_usd",
+              "account_usd",
               "rule"
             ],
             "title": "Cause",
@@ -3604,6 +3624,14 @@
           "dispatch_ms": {
             "title": "Dispatch Ms",
             "type": "integer"
+          },
+          "leader_shares": {
+            "enum": [
+              "9",
+              "11"
+            ],
+            "title": "Leader Shares",
+            "type": "string"
           },
           "profit_bid": {
             "anyOf": [
@@ -3642,6 +3670,8 @@
           }
         },
         "required": [
+          "basis",
+          "leader_shares",
           "stop_bid",
           "profit_bid",
           "source_ms",
@@ -3657,6 +3687,9 @@
       "ExampleUnknown": {
         "additionalProperties": false,
         "properties": {
+          "basis": {
+            "$ref": "#/components/schemas/EntryExample"
+          },
           "cause": {
             "title": "Cause",
             "type": "null"
@@ -3668,6 +3701,14 @@
           "dispatch_ms": {
             "title": "Dispatch Ms",
             "type": "integer"
+          },
+          "leader_shares": {
+            "enum": [
+              "9",
+              "11"
+            ],
+            "title": "Leader Shares",
+            "type": "string"
           },
           "profit_bid": {
             "anyOf": [
@@ -3706,6 +3747,8 @@
           }
         },
         "required": [
+          "basis",
+          "leader_shares",
           "stop_bid",
           "profit_bid",
           "source_ms",
@@ -5736,6 +5779,24 @@
               "unit": "base exit"
             }
           },
+          "table_spacing": {
+            "enum": [
+              "auto",
+              "standard",
+              "compact"
+            ],
+            "title": "Table Spacing",
+            "type": "string",
+            "x-setting": {
+              "category": "preference",
+              "default": "Unchanged",
+              "operation": "apply preference",
+              "owner": "Settings",
+              "scope": "workspace",
+              "timing": "After save",
+              "unit": "table spacing"
+            }
+          },
           "time_zone": {
             "title": "Time Zone",
             "type": "string",
@@ -5781,6 +5842,16 @@
               "exit_on_later_sale"
             ],
             "title": "Policy",
+            "type": "string"
+          },
+          "table_spacing": {
+            "default": "auto",
+            "enum": [
+              "auto",
+              "standard",
+              "compact"
+            ],
+            "title": "Table Spacing",
             "type": "string"
           },
           "time_zone": {
@@ -15669,9 +15740,18 @@
         {
           "debit": "4.999500",
           "decision": {
+            "basis": {
+              "budget_usd": "50.00",
+              "entry_usd": "5.00",
+              "policy": "hold_to_resolution",
+              "sizing": {
+                "mode": "fixed"
+              }
+            },
             "cause": null,
             "debit": "4.999500",
             "dispatch_ms": 1797315240000,
+            "leader_shares": "9",
             "profit_bid": null,
             "reason": "First eligible buy in an empty account",
             "source_ms": 1797315240000,
@@ -15688,9 +15768,18 @@
         {
           "debit": "4.999500",
           "decision": {
+            "basis": {
+              "budget_usd": "50.00",
+              "entry_usd": "5.00",
+              "policy": "hold_to_resolution",
+              "sizing": {
+                "mode": "fixed"
+              }
+            },
             "cause": null,
             "debit": "4.999500",
             "dispatch_ms": 1797315240000,
+            "leader_shares": "11",
             "profit_bid": null,
             "reason": "First eligible buy in an empty account",
             "source_ms": 1797315240000,
@@ -15771,6 +15860,7 @@
     "entry_usd": "5.00",
     "period": "week",
     "policy": "hold_to_resolution",
+    "table_spacing": "auto",
     "time_zone": "UTC"
   }
 }

@@ -89,7 +89,7 @@ class Strategy(TestCase):
 
     def test_worked_interval_is_shared_and_never_rounded(self):
         from polysia.preview import illustrate
-        plan = dict(sizing=dict(mode="minimum"), budget_usd="50", entry_usd="5")
+        plan = dict(policy="hold_to_resolution", sizing=dict(mode="minimum"), budget_usd="50", entry_usd="5")
         skip,copy = illustrate(dict(plan,sizing=dict(mode="percentage",percent="50")))["examples"]
         self.assertEqual((skip["target"],skip["target_cost"],skip["debit"]),("4.50","2.272500","0"))
         self.assertEqual((copy["target"],copy["debit"],copy["fee"]),("5.50","2.777500","0.027500"))
@@ -120,6 +120,15 @@ class Strategy(TestCase):
         with self.assertRaises(ValueError):
             WorkedEntry(**dict(blocked,decision=dict(blocked["decision"],status="copy",cause=None,
                                                        debit=blocked["debit"])))
+        for key in ("outcome_usd", "condition_usd", "run_usd", "account_usd"):
+            for limit, status in (("2.50", "skip"), ("2.78", "copy")):
+                limited = dict(plan, sizing=dict(mode="percentage",percent="50"),
+                               rules=dict(RULE, **{key:limit}))
+                row = illustrate(limited)["examples"][1]
+                self.assertEqual(row["decision"]["basis"], limited)
+                self.assertEqual(row["decision"]["leader_shares"], "11")
+                self.assertEqual(row["decision"]["status"], status)
+                self.assertEqual(row["decision"]["cause"], key if status=="skip" else None)
         def spans(*windows, **durations):
             return illustrate(dict(plan,rules=dict(RULE,windows=windows,**durations)))["windows"]
         self.assertEqual(spans(window(80,100)), [dict(start="2026-12-15T06:14:00+00:00",

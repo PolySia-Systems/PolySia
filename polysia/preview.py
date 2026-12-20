@@ -73,7 +73,8 @@ def example_decision(plan, row, buy, price, price_issue):
                 raise ValueError("An exact illustration requires a finite per-share basis")
             levels[name] = format(value,"f")
     def answer(status,reason,debit,cause=None):
-        return dict(status=status,cause=cause,reason=reason,debit=debit,source_ms=when,dispatch_ms=when,
+        return dict(basis=plan,leader_shares=buy["shares"],status=status,cause=cause,
+                    reason=reason,debit=debit,source_ms=when,dispatch_ms=when,
                     stop_bid=levels.get("stop_loss"),profit_bid=levels.get("take_profit"))
     def skip(reason,cause="rule"):
         return answer("skip",reason,"0",cause)
@@ -104,9 +105,9 @@ def example_decision(plan, row, buy, price, price_issue):
     elif decision:
         return skip(decision)
     debit = D(row["target_cost"])
-    issue = policy.capacity_issue(rules,condition,"1",debit,0,[],spent=D(0))
+    issue, field = policy.capacity_blocker(rules,condition,"1",debit,0,[],spent=D(0))
     if issue:
-        return skip(issue,"order_floor" if issue == "copy below personal order floor" else "rule")
+        return skip(issue,"order_floor" if field == "order_min_usd" else field or "rule")
     issue = policy.protection_issue(rules,debit,D(row["target"]),D("0.01"))
     if issue:
         return skip(issue)

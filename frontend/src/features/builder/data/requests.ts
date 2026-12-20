@@ -180,7 +180,13 @@ export async function example(
       const size = exact(row.target)
       const gross = (size * basis) / unit
       const charge = exact(row.fee)
+      const exceeded = (["condition_usd", "outcome_usd", "account_usd", "run_usd"] as const).filter(
+        (key) => plan.rules?.[key] && exact(row.target_cost) > exact(plan.rules[key])
+      )
       return (
+        !identical(decision.basis, plan) ||
+        decision.leader_shares !== row.leader_shares ||
+        (decision.cause?.endsWith("_usd") && !exceeded.some((key) => key === decision.cause)) ||
         row.leader_shares !== reference.leader_shares ||
         price !== exact(initialExample.price) ||
         exact(data.minimum) !== exact(initialExample.minimum) ||
@@ -200,6 +206,7 @@ export async function example(
         (decision.status === "copy" &&
           (above ||
             below ||
+            exceeded.length > 0 ||
             decision.debit !== row.debit ||
             exact(row.leader_gross) < exact(plan.rules?.source_min_usd ?? "0") ||
             exact(row.target_cost) < exact(plan.rules?.order_min_usd ?? "0"))) ||

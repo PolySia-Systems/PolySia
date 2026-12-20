@@ -225,6 +225,7 @@ export function displayPreferences({ period, preferences }: ResearchWorkspace) {
   return {
     period,
     appearance: preferences.appearance,
+    tableSpacing: preferences.table_spacing,
     zone: supported ? preferences.time_zone : "UTC",
     unsupportedZone: supported ? undefined : preferences.time_zone,
   }

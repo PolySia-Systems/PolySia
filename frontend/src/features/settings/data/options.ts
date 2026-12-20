@@ -6,6 +6,7 @@ const sameSettings = (a: Options, b: Options) =>
   a.period === b.period &&
   samePlan(a.preferences, b.preferences) &&
   a.preferences.appearance === b.preferences.appearance &&
+  a.preferences.table_spacing === b.preferences.table_spacing &&
   a.preferences.time_zone === b.preferences.time_zone
 export async function saveOptions(body: Options) {
   const plan = amounts(body.preferences)

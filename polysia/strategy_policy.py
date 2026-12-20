@@ -178,26 +178,32 @@ def price_bound(rules, event, reference, tick, *, trigger_bid=None, copied=True)
     return tick * steps
 
 
-def capacity_issue(rules, condition, asset, debit, entries, exposure, *, spent):
+def capacity_blocker(rules, condition, asset, debit, entries, exposure, *, spent):
     """Exposure entries carry condition, outcome and remaining committed cost in USD."""
     if not rules:
-        return None
+        return None, None
     condition = condition_key(condition)
     held = [(condition_key(key), token, Fraction(value)) for key,token,value in exposure if value > 0]
     if "max_entries" in rules and entries >= rules["max_entries"]:
-        return "run entry limit reached"
+        return "run entry limit reached", "max_entries"
     if "max_markets" in rules or "condition_usd" in rules:
         if not condition or any(not key for key,_,_ in held):
-            return "condition exposure unknown"
+            return "condition exposure unknown", None
         if len({condition, *(key for key,_,_ in held)}) > rules.get("max_markets", 10**9):
-            return "active market limit reached"
+            return "active market limit reached", "max_markets"
     for name, used in (("outcome_usd",sum(v for _,a,v in held if a == asset)),
                        ("condition_usd",sum(v for c,_,v in held if c == condition)),
                        ("run_usd",spent), ("account_usd",sum(v for _,_,v in held))):
         if name in rules and Fraction(debit) + Fraction(used) > D(rules[name]):
-            return name.replace("_usd","") + " money limit reached"
+            return name.replace("_usd","") + " money limit reached", name
     if debit < D(rules.get("order_min_usd", "0")):
-        return "copy below personal order floor"
+        return "copy below personal order floor", "order_min_usd"
+    return None, None
+
+
+def capacity_issue(rules, condition, asset, debit, entries, exposure, *, spent):
+    reason, _ = capacity_blocker(rules, condition, asset, debit, entries, exposure, spent=spent)
+    return reason
 
 
 def reduction_target(original, sales, step):

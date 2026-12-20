@@ -53,6 +53,7 @@
   --base-sans: "Inter Variable", sans-serif;
   --base-small: 0.8125rem;
   --base-caption: 0.78125rem;
+  --base-36: 2.25rem;
   --base-44: 2.75rem;
   --base-54: 3.375rem;
   --base-62: 3.875rem;
@@ -70,6 +71,7 @@
   --caption: var(--base-small);
   --compact: var(--base-caption);
   --target: var(--base-44);
+  --record-height: var(--base-36);
   --dense-row-height: var(--base-54);
   --row-height: var(--base-62);
   --gap: var(--base-22);
@@ -151,6 +153,7 @@
   --spacing-band: var(--row-height);
   --spacing-dense-row: var(--part-dense-row-size);
   --spacing-row: var(--part-row-size);
+  --spacing-record: var(--record-height);
   --spacing-target: var(--target);
   --color-gain: var(--gain);
   --color-loss: var(--loss);

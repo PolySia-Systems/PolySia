@@ -76,7 +76,7 @@ function Asset({ id, labels }: { id: string; labels: Map<string, string> }) {
 }
 
 const columns =
-  "tabular-nums [&_tr]:h-9 [&_th]:px-1 [&_td]:px-1 [&_tr>*:first-child]:ps-0 [&_tr>*:last-child]:pe-0 [&_tr>*:not(:first-child)]:text-end " +
+  "tabular-nums [&_th]:px-1 [&_td]:px-1 [&_tr>*:first-child]:ps-0 [&_tr>*:last-child]:pe-0 [&_tr>*:not(:first-child)]:text-end " +
   "@max-[18rem]:block @max-[18rem]:[&_thead]:sr-only @max-[18rem]:[&_tbody]:block " +
   "@max-[18rem]:[&_tbody_tr]:grid @max-[18rem]:[&_tbody_tr]:h-auto @max-[18rem]:[&_tbody_tr]:py-3 @max-[18rem]:[&_tbody_tr]:gap-1 " +
   "@max-[18rem]:[&_td]:px-0 @max-[18rem]:[&_td[data-label]]:flex @max-[18rem]:[&_td[data-label]]:flex-wrap @max-[18rem]:[&_td[data-label]]:justify-between " +
@@ -114,7 +114,7 @@ export function Exposure({
       )}
       {!!ids.size && (
         <>
-          <Table aria-label="Shares by asset" className={columns}>
+          <Table density="records" aria-label="Shares by asset" className={columns}>
             <TableHeader>
               <TableRow>
                 <TableHead>Asset</TableHead>
@@ -170,7 +170,7 @@ export function Exposure({
             {orders.length} open {orders.length === 1 ? "order" : "orders"}
           </CollapsibleTrigger>
           <CollapsibleContent>
-            <Table aria-label="Open orders" className={columns}>
+            <Table density="records" aria-label="Open orders" className={columns}>
               <TableHeader>
                 <TableRow>
                   <TableHead>Order</TableHead>

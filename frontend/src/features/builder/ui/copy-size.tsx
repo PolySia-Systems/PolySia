@@ -96,6 +96,10 @@ export function CopySize({ state: s }: { state: BuilderState }) {
 }
 
 const corrections = {
+  condition_usd: ["condition_usd", "Edit per-market limit"],
+  outcome_usd: ["outcome_usd", "Edit outcome limit"],
+  run_usd: ["run_usd", "Edit total buy limit"],
+  account_usd: ["account_usd", "Edit account limit"],
   entry_cap: ["entry", "Edit per-buy limit"],
   below_minimum: ["copy-ratio", "Review share percentage"],
   above_limit: ["price_max", "Edit price ceiling"],
@@ -104,6 +108,10 @@ const corrections = {
   order_floor: ["order_min_usd", "Edit order minimum"],
 } as const
 const reasons = {
+  condition_usd: "Over market limit",
+  outcome_usd: "Over outcome limit",
+  run_usd: "Over total buy limit",
+  account_usd: "Over account limit",
   source_floor: "Trader below minimum",
   order_floor: "Below your order minimum",
   above_limit: "Price above limit",
@@ -121,6 +129,15 @@ export function CopyPreview({ state: s }: { state: BuilderState }) {
   const picked = data?.examples.find((row) => row.leader_shares === selected)
   const decision = picked?.decision
   const cause = decision?.cause
+  const cap =
+    cause === "condition_usd" ||
+    cause === "outcome_usd" ||
+    cause === "run_usd" ||
+    cause === "account_usd"
+      ? data?.plan.rules?.[cause]
+      : cause === "entry_cap"
+        ? plan?.entry_usd
+        : undefined
   const correction =
     cause && cause !== "rule" && (cause !== "below_minimum" || sizing.mode === "percentage")
       ? corrections[cause]
@@ -218,11 +235,10 @@ export function CopyPreview({ state: s }: { state: BuilderState }) {
                     )}
                   </strong>
                   <p className="text-caption">
-                    {cause === "entry_cap" ? (
+                    {cap ? (
                       <>
                         With fees, <MetricValue kind="amount" value={picked!.target_cost} /> USD
-                        would exceed your <MetricValue kind="amount" value={plan.entry_usd} /> USD
-                        limit.
+                        would exceed your <MetricValue kind="amount" value={cap} /> USD limit.
                       </>
                     ) : cause === "below_minimum" ? (
                       <>

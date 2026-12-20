@@ -426,11 +426,17 @@ test("ordered research survives a denied save and a committed create with a lost
   await expect(page.locator("#default-entry")).toHaveValue("5.00")
   await expect(page.getByLabel("Time zone · IANA")).toHaveValue("Europe/Helsinki")
   await expect(page.getByRole("combobox", { name: "Default appearance" })).toContainText("Dark")
+  const spacing = page.getByRole("group", { name: "Table spacing" })
+  await spacing.getByRole("button", { name: "Compact", exact: true }).click()
   const readsBeforeDefaults = reads()
   await button("Save defaults").click()
   await expect(page.getByText(/Saved. Confirmed revision 1\./)).toBeVisible()
   expect(reads()).toBe(readsBeforeDefaults)
   await page.reload()
+  await expect(spacing.getByRole("button", { name: "Compact", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true"
+  )
   await expect(page.locator("html")).toHaveCSS("color-scheme", "dark")
   await button(/Workspace menu/).click()
   await button("Research library").click()

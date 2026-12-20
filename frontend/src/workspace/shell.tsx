@@ -1,4 +1,5 @@
 import { utc } from "@/platform/format/time"
+import { TableSpacing, type Spacing } from "@/components/ui/table"
 import { SidebarProvider } from "@/components/ui/sidebar"
 import { createContext, useState, useContext, useLayoutEffect, useRef, type ReactNode } from "react"
 import { createPortal } from "react-dom"
@@ -20,7 +21,9 @@ export function WorkspaceNotice({ children }: { children: ReactNode }) {
 export function Workspace({
   children,
   navigation,
+  tableSpacing,
 }: {
+  tableSpacing?: Spacing
   children: ReactNode
   navigation: ReactNode
 }) {
@@ -69,7 +72,9 @@ export function Workspace({
           tabIndex={-1}
         >
           <div ref={setNotices} className="mb-4 empty:hidden grid gap-2" />
-          <NoticeSlot value={notices}>{children}</NoticeSlot>
+          <NoticeSlot value={notices}>
+            <TableSpacing value={tableSpacing ?? "auto"}>{children}</TableSpacing>
+          </NoticeSlot>
         </main>
       </SidebarProvider>
     </>

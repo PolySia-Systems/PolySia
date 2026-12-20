@@ -136,6 +136,7 @@ export function App() {
     )
   return (
     <Workspace
+      tableSpacing={settings.data?.tableSpacing}
       navigation={
         <Navigation
           theme={appearance}

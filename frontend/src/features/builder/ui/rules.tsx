@@ -478,7 +478,7 @@ export function StrategyRules({ state: s }: { state: BuilderState }) {
                   </FieldDescription>
                 </CollapsibleContent>
               </Collapsible>
-              <Collapsible>
+              <Collapsible open={s.riskOpen} onOpenChange={s.setRiskOpen}>
                 <CollapsibleTrigger>Risk limits</CollapsibleTrigger>
                 <CollapsibleContent className="grid gap-3 pt-2">
                   {fields(risk)}

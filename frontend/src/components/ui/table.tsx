@@ -1,26 +1,49 @@
 import * as React from "react"
 import { cn } from "cn"
 
+export type Spacing = "auto" | "standard" | "compact"
+export const TableSpacing = React.createContext<Spacing>("auto")
+
 // Let controls and wrapped content grow the row. The compact two-line
 // rhythm applies only to opted-in tables with room for both measures.
 function Table({
   className,
-  spacing,
+  density,
   ...props
 }: React.ComponentProps<"table"> & {
-  spacing?: "auto" | "standard" | "compact"
+  density?: "rankings" | "records"
 }) {
+  const preference = React.useContext(TableSpacing)
+  const spacing = density && preference
+  const records = density === "records"
   return (
     <div data-slot="table-container" className="relative w-full overflow-x-auto @container/density">
+      {spacing === "compact" && (
+        <p
+          className={cn(
+            "text-caption text-muted-foreground py-1",
+            records
+              ? "pointer-fine:@min-[18rem]/density:hidden"
+              : "pointer-fine:@min-[36rem]/density:hidden"
+          )}
+        >
+          Extra room for touch or narrow columns. Compact stays saved.
+        </p>
+      )}
       <table
         data-slot="table"
         data-spacing={spacing}
         className={cn(
           "w-full caption-bottom text-sm",
-          spacing && "@min-[36rem]/density:[&_tbody_td]:h-row",
-          spacing === "auto" &&
+          records && "[&_tr]:h-target",
+          records && spacing !== "standard" && "pointer-fine:@min-[18rem]/density:[&_tr]:h-record",
+          density === "rankings" && "@min-[36rem]/density:[&_tbody_td]:h-row",
+          density === "rankings" &&
+            spacing === "auto" &&
             "[@media(height<50rem)_and_(pointer:fine)]:@min-[36rem]/density:[&_tbody_td]:h-dense-row",
-          spacing === "compact" && "pointer-fine:@min-[36rem]/density:[&_tbody_td]:h-dense-row",
+          density === "rankings" &&
+            spacing === "compact" &&
+            "pointer-fine:@min-[36rem]/density:[&_tbody_td]:h-dense-row",
           className
         )}
         {...props}

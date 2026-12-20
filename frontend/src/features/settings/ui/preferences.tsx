@@ -6,11 +6,16 @@ import { Field, FieldSet, FieldLegend, InputField } from "@/components/ui/field"
 import type { DisplayAppearance } from "@/domain/preferences"
 import { ArrowRight, Monitor, NotebookPen, Sun, Moon } from "lucide-react"
 import { Card } from "@/components/ui/card"
-import { ChoiceMenu } from "@/components/controls"
+import { ChoiceMenu, Segments } from "@/components/controls"
 import { policies } from "@/domain/strategy"
 import type { useDefaults } from "../state/use-settings"
 import { EditActions } from "@/components/edit-actions"
-import { periods, modes, initialPreferences as baseline } from "@/domain/preferences"
+import {
+  periods,
+  modes,
+  spacingOptions,
+  initialPreferences as baseline,
+} from "@/domain/preferences"
 import { focusIssue } from "@/components/ui/field"
 export function Preferences({
   state: s,
@@ -24,6 +29,7 @@ export function Preferences({
   const saved = s.current
   const resetLabels = {
     period: "Period · " + periods[baseline.period],
+    table_spacing: "Table spacing · " + spacingOptions[baseline.table_spacing!],
     appearance: "Appearance · " + modes[baseline.appearance],
     time_zone: "Time zone · " + baseline.time_zone,
     budget_usd: "Budget · " + baseline.budget_usd + " USD",
@@ -38,6 +44,7 @@ export function Preferences({
     policy: "Exit",
     time_zone: "Time zone",
     period: "Default period",
+    table_spacing: "Table spacing",
     appearance: "Appearance",
   }
   type Key = keyof typeof labels
@@ -51,6 +58,8 @@ export function Preferences({
         return periods[source.period]
       case "policy":
         return policies[source.policy]
+      case "table_spacing":
+        return spacingOptions[source.table_spacing]
       case "appearance":
         return modes[source.appearance]
       default:
@@ -60,7 +69,7 @@ export function Preferences({
   const impact = (key: Key) =>
     key === "appearance"
       ? "Workspace default"
-      : key === "time_zone"
+      : key === "time_zone" || key === "table_spacing"
         ? "Display only"
         : key === "period"
           ? "New rankings"
@@ -150,6 +159,19 @@ export function Preferences({
                 />
               </Field>
             </div>
+            <Field>
+              <span className="font-medium">Table spacing</span>
+              <Segments
+                label="Table spacing"
+                value={p.table_spacing}
+                options={spacingOptions}
+                disabled={disabled}
+                onChange={(table_spacing) => s.update({ table_spacing })}
+              />
+              <p className="text-caption text-muted-foreground">
+                Auto fits the available space. Touch and narrow tables keep room to read and select.
+              </p>
+            </Field>
             <InputField
               label="Time zone · IANA"
               id="zone"
@@ -253,6 +275,8 @@ export function Preferences({
           <dl className="grid grid-cols-[auto_1fr] gap-2 text-sm [&>dt]:text-muted-foreground [&>dd]:text-end">
             <dt>Saved default</dt>
             <dd>{modes[saved.appearance]}</dd>
+            <dt>Saved table spacing</dt>
+            <dd>{spacingOptions[saved.table_spacing]}</dd>
             <dt>Tab override</dt>
             <dd>{theme.override ? modes[theme.override] : "None"}</dd>
             <dt>Showing now</dt>
