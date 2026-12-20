@@ -41,7 +41,7 @@ export function useRankingPage(
   visible: boolean,
   restoreComparison: boolean
 ) {
-  const [panel, setPanel] = useState<"trader" | "compare" | null>(null)
+  const [panel, setPanel] = useState<"compare" | null>(null)
   const dismiss = useCallback(() => setPanel(null), [])
   const { entry, push, pushView, replace, back } = useLocation(dismiss)
   const focus: string = entry.state?.inspected ?? ""
@@ -53,7 +53,6 @@ export function useRankingPage(
   useLayoutEffect(() => {
     if (inspecting) {
       last.current = { visit, address: focus }
-      setPanel("trader")
     } else if (last.current) {
       const previous = last.current
       last.current = null
@@ -119,7 +118,7 @@ export function useRankingPage(
   return {
     ...route,
     focus,
-    panel,
+    panel: inspecting ? "trader" : panel,
     rankStart,
     highlight,
     step: (row: Trader) => {

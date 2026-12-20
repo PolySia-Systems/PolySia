@@ -109,6 +109,10 @@ test("features can move views and share navigation while peer, history and hook 
     "const Raw = Base; export { Raw as CompareButton }",
     "export const CompareButton = Base",
     "export default Base",
+    "export const { Trigger: CompareTrigger } = Base",
+    "function Wrapped(){ const Base = 1; return Base }; export { Base as Raw }",
+    'const Extra=()=> <Other/>;import {Button as Other} from "@base-ui/react/button"',
+    "export const raw = { control: Base }",
     "function Extra(){return <button/>}",
     "const Duplicate = () => <Base/>",
     'import {Button as Other} from "@base-ui/react/button";const Alias=Other;const Extra=()=> <Alias/>',
@@ -464,13 +468,35 @@ function checkControls(tree, file) {
   )
   const aliases = new Map()
   const vendor = "base:"
-  function construction(target, owner) {
+  // SWC resolves lexical contexts even for imports written after their consumers.
+  // Permit runtime references only at the counted sites. This covers escaping
+  // raw controls through aliases, destructuring or object exports without a
+  // second, incomplete model of every possible export expression.
+  const binding = (node) => node.ctxt + ":" + node.value
+  const primitives = new Map()
+  const consumed = new WeakSet()
+  for (const statement of tree.body) {
+    if (!statement.source?.value?.startsWith("@base-ui/react")) continue
+    const hint = "shared control " + file
+    assert.equal(statement.type, "ImportDeclaration", hint + " · do not re-export Base UI")
+    for (const spec of statement.specifiers) {
+      assert.equal(spec.type, "ImportSpecifier", hint + " · use named imports")
+      const part = spec.imported?.value ?? spec.local.value
+      if (["mergeProps", "useRender"].includes(part)) {
+        assert.ok(["badge", "item"].includes(module), hint + " · compose Badge or Item")
+      } else primitives.set(binding(spec.local), vendor + part)
+    }
+  }
+  function construction(target, owner, expression) {
     if (covered.has(target)) {
       assert.ok(
         allowed.delete(owner + " " + target),
         "shared control " + file + " · " + covered.get(target)
       )
     } else if (target?.startsWith?.(vendor)) {
+      let ref = unwrap(expression)
+      while (ref.object) ref = unwrap(ref.object)
+      consumed.add(ref)
       const tag = target.slice(vendor.length)
       const canonical = Object.entries(sites).find(([, declarations]) =>
         Object.values(declarations).some((parts) => parts.split(" ").includes(tag))
@@ -508,7 +534,9 @@ function checkControls(tree, file) {
       if (base?.startsWith?.(vendor)) return base + "." + key.value
       return factories.has(key.value) ? key.value : aliases.get(node.object.value + "." + key.value)
     }
-    return node?.type === "Identifier" ? (aliases.get(node.value) ?? node.value) : node?.value
+    return node?.type === "Identifier"
+      ? (primitives.get(binding(node)) ?? aliases.get(node.value) ?? node.value)
+      : node?.value
   }
   const tests = new Map()
   function visit(node, repeated = false, owner) {
@@ -520,27 +548,20 @@ function checkControls(tree, file) {
       repeated = true
     if (node.type === "FunctionDeclaration") owner = node.identifier.value
     if (node.type === "VariableDeclarator" && node.id.type === "Identifier") owner = node.id.value
-    if (node.source?.value?.startsWith("@base-ui/react")) {
-      assert.equal(
-        node.type,
-        "ImportDeclaration",
-        "shared control " + file + " · do not re-export Base UI"
-      )
-      for (const spec of node.specifiers) {
-        const part = spec.imported?.value ?? spec.local.value
-        assert.equal(
-          spec.type,
-          "ImportSpecifier",
-          "shared control " + file + " · use named imports"
-        )
-        if (["mergeProps", "useRender"].includes(part)) {
-          assert.ok(
-            ["badge", "item"].includes(module),
-            "shared control " + file + " · compose Badge or Item"
-          )
-        } else aliases.set(spec.local.value, vendor + part)
-      }
+    if (node.type === "ImportDeclaration" && node.source.value.startsWith("@base-ui/react")) return
+    if (
+      node.type === "JSXClosingElement" ||
+      node.type === "TsTypeAnnotation" ||
+      node.type === "TsTypeReference" ||
+      node.type === "TsTypeQuery"
+    )
       return
+    if (node.type === "Identifier" && !consumed.has(node)) {
+      const raw = primitives.get(binding(node))
+      assert.ok(
+        !raw,
+        "shared control " + file + " · use the qualified " + raw?.slice(vendor.length) + " wrapper"
+      )
     }
     if (node.type === "ImportSpecifier" && node.imported)
       aliases.set(node.local.value, node.imported.value)
@@ -550,7 +571,7 @@ function checkControls(tree, file) {
         const target = name(value)
         if (target?.startsWith?.(vendor) && owner in (sites[module] ?? {})) {
           // A named direct export (SheetClose or Select) can itself be composed.
-          construction(target, owner)
+          construction(target, owner, value)
         } else aliases.set(node.id.value, target)
         tests.set(node.id.value, value)
         if (value?.type === "ObjectExpression")
@@ -559,9 +580,7 @@ function checkControls(tree, file) {
       }
       if (node.id.type === "ObjectPattern") {
         for (const prop of node.id.properties)
-          if (name(node.init)?.startsWith?.(vendor) && prop.key)
-            aliases.set(prop.value?.value ?? prop.key.value, name(node.init) + "." + prop.key.value)
-          else if (factories.has(prop.key?.value))
+          if (factories.has(prop.key?.value))
             aliases.set(prop.value?.value ?? prop.key.value, prop.key.value)
       }
     }
@@ -580,7 +599,7 @@ function checkControls(tree, file) {
     }
     if (node.type === "JSXOpeningElement") {
       const tag = node.name.value
-      construction(tag && /^[a-z]/.test(tag) ? tag : name(node.name), owner)
+      construction(tag && /^[a-z]/.test(tag) ? tag : name(node.name), owner, node.name)
     }
     // Interactive semantics belong to the primitive regardless of which element,
     // component alias, factory or props spread eventually receives the role.
@@ -601,7 +620,7 @@ function checkControls(tree, file) {
     if (node.type === "CallExpression" && factories.has(name(node.callee))) {
       const tag = node.arguments[0]?.expression
       const target = name(tag)
-      construction(target, owner)
+      construction(target, owner, tag)
       assert.ok(
         unwrap(tag)?.type === "StringLiteral" || /^[A-Z]/.test(target),
         "shared control " + file + " · use a named component from @/components/ui"
@@ -610,30 +629,6 @@ function checkControls(tree, file) {
     for (const child of Object.values(node)) visit(child, repeated, owner)
   }
   visit(tree)
-  // Exports may precede the local binding. A second name for the public
-  // wrapper is fine, but a vendor alias would bypass the wrapper entirely.
-  for (const statement of tree.body) {
-    const exports =
-      statement.type === "ExportNamedDeclaration" && !statement.source
-        ? statement.specifiers.map((spec) => spec.orig)
-        : statement.type === "ExportDefaultExpression"
-          ? [statement.expression]
-          : statement.type === "ExportDeclaration" &&
-              statement.declaration.type === "VariableDeclaration"
-            ? statement.declaration.declarations.map((d) => d.id)
-            : []
-    for (const item of exports) {
-      const target = name(item)
-      assert.ok(
-        !target?.startsWith?.(vendor),
-        "shared control " +
-          file +
-          " · export the qualified " +
-          target?.slice?.(vendor.length) +
-          " wrapper"
-      )
-    }
-  }
   assert.deepEqual([...allowed], [], "Missing shared control in " + file + " " + [...allowed])
 }
 

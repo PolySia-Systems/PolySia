@@ -179,10 +179,7 @@ export function Discovery({
     close,
     compare,
   } = useRankings(savedPeriod, narrow, visible, restoreComparison)
-  const research = useStanding({ family, category, period, sort }, (intent) => {
-    close()
-    build(intent)
-  })
+  const research = useStanding({ family, category, period, sort }, build)
   if (!visible)
     return research.pending.length ? (
       <WorkspaceNotice>
