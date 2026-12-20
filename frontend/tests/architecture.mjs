@@ -183,6 +183,13 @@ test("features can move views and share navigation while peer, history and hook 
   owners(dir.path)
   for (const [code, reason] of [
     ["export const View=()=> <button/>", /Button/],
+    [
+      'const parts=["button"] as const;const copy=[...parts] as const;const T=copy[0];export function View(){return <T/>}',
+      /Button/,
+    ],
+    ['const [,...rest]=["span","button"] as const;const T=rest[0];const Body=()=> <T/>', /Button/],
+    ['function View({Action="button"}:{Action?:"button"|"span"}){return <Action/>}', /Button/],
+    ['const View=({input:Field="input"})=> <Field/>', /Input/],
     ['const [,Tag]=["span","button"] as const;const View=()=> <Tag/>', /Button/],
     ['const base="but";const Tag=`${base}ton` as const;function View(){return <Tag/>}', /Button/],
     [
@@ -251,6 +258,9 @@ test("features can move views and share navigation while peer, history and hook 
     'const controls={A:"span",B:"button"};const {A:Label}=controls;const View=()=> <article><Label/></article>',
     'const parts={A:"span",B:"article",C:"button"};const k=busy?"A":"B";const Tag=parts?.[k];const View=()=> <Tag/>',
     'const names={0:"sp", 1:"button"};const Tag=`${names["0"]}an`;function View(){return <Tag/>}',
+    'const parts=["button","span"] as const;const [,...rest]=[...parts];const T=rest[0];const Body=()=> <T/>',
+    'function View({Action="span"}){return <Action/>}',
+    'const {Action:T="button"}={Action:"span"} as const;const View=()=> <T/>',
     'const View=()=> <Open/>;import {Button as Open} from "@/components/ui/button"',
     'import {Button} from "@/components/ui/button";const View=()=> <Button/>',
   ]) {
@@ -636,13 +646,15 @@ function checkControls(tree, file) {
     if (pattern.type === "Identifier") aliases.set(binding(pattern), unwrap(value))
     if (pattern.type === "AssignmentPattern")
       declare(pattern.left, {
-        type: "ConditionalExpression",
-        consequent: value,
-        alternate: pattern.right,
+        type: "DefaultValue",
+        value,
+        fallback: pattern.right,
       })
     if (pattern.type === "ArrayPattern")
       pattern.elements.forEach((element, index) => {
-        if (element)
+        if (element?.type === "RestElement")
+          declare(element.argument, { type: "TupleTail", value, index })
+        else if (element)
           declare(element, { type: "MemberExpression", object: value, property: { value: index } })
       })
     if (pattern.type === "ObjectPattern")
@@ -662,6 +674,9 @@ function checkControls(tree, file) {
   function index(node) {
     if (!node || typeof node !== "object") return
     if (node.type === "VariableDeclarator" && node.init) declare(node.id, node.init)
+    if (node.type === "Parameter") declare(node.pat, { type: "Argument" })
+    if (node.type === "ArrowFunctionExpression")
+      for (const param of node.params) declare(param, { type: "Argument" })
     for (const child of Object.values(node)) index(child)
   }
   index(tree)
@@ -706,6 +721,22 @@ function checkControls(tree, file) {
         }
         return [factories.has(node.value) ? node.value : component]
       }
+      case "DefaultValue": {
+        const supplied = values(node.value)
+        return supplied.length && !supplied.includes(component) && !supplied.includes(unknown)
+          ? supplied
+          : [...supplied, ...values(node.fallback)]
+      }
+      case "TupleTail":
+        return values(node.value).map((tuple) => {
+          if (!(tuple instanceof Map)) return tuple
+          const tail = new Map()
+          tuple.forEach((items, key) => {
+            if (key === unknown) tail.set(key, items)
+            else if (Number(key) >= node.index) tail.set(String(Number(key) - node.index), items)
+          })
+          return tail
+        })
       case "StringLiteral":
       case "NumericLiteral":
         return [node.value]
@@ -728,11 +759,28 @@ function checkControls(tree, file) {
         function add(label, candidates) {
           fields.set(label, [...(fields.get(label) ?? []), ...candidates])
         }
-        if (node.elements)
-          node.elements.forEach((field, index) =>
-            add(field?.spread ? unknown : String(index), values(field?.expression))
-          )
-        else
+        if (node.elements) {
+          let offset = 0
+          let variable = false
+          for (const field of node.elements) {
+            const parts = values(field?.expression)
+            if (!field?.spread) add(variable ? unknown : String(offset++), parts)
+            else {
+              if (parts.length !== 1) variable = true
+              for (const part of parts) {
+                if (part instanceof Map)
+                  part.forEach((items, key) => {
+                    if (key === unknown) variable = true
+                    add(variable ? unknown : String(offset++), items)
+                  })
+                else {
+                  variable = true
+                  add(unknown, [part])
+                }
+              }
+            }
+          }
+        } else
           for (const prop of node.properties) {
             if (prop.type === "SpreadElement") {
               for (const other of values(prop.arguments))
@@ -767,7 +815,10 @@ function checkControls(tree, file) {
     const candidates = values(expression)
     const control = candidates.find((value) => covered.has(value) || value?.startsWith?.(vendor))
     if (control) return control
-    assert.ok(candidates.length && !candidates.includes(unknown), factoryHint)
+    assert.ok(
+      candidates.length && !candidates.some((v) => v === unknown || v instanceof Map),
+      factoryHint
+    )
     return candidates[0]
   }
   function visit(node, repeated = false, owner) {
