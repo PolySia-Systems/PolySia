@@ -523,6 +523,7 @@ class Execution(TestCase):
                 a["venue"]["signal"]["before_shares"] = "100"
                 receipt["review"] = original
             execution_recovery.verify(db, subset, s.lifetime, 0, grants)
+            return subset
 
     def portfolio(self, *, repeat=True, proportional=True, exposure=None, maximum="30.00"):
         draft = save_draft(dict(id=ref(),revision=0,name="Attributed buys",address=self.leader,
@@ -735,6 +736,67 @@ print(json.dumps([report.model_dump(),quote.model_dump()]))
                     self.assertEqual(len(p.admissions),3)
                 run.control(p, s, ref(), 1, "stop")
                 self.verify_stopped(p, s, fractional=small.operation if minimum == "1" else None)
+
+    def test_deferred_sale_requires_settled_inventory_at_observation(self):
+        from contextlib import nullcontext
+        from copy import deepcopy
+        from unittest.mock import patch
+        from psycopg.types.json import Jsonb
+        from polysia import execution_recovery, read_limits, read_recovery
+        from tests.recovery_fixture import held_snapshot
+
+        p,s,offer,take = self.portfolio()
+        opening = take(offer("2"), "2")
+        with self.assertRaisesRegex(run.Withheld, "minimum"):
+            run.preview(p, offer("1", opening, before="5"))
+        with self.assertRaisesRegex(run.Withheld, "before adding"):
+            run.preview(p, offer("2"))
+        take(offer("2", opening, before="4"), "1.20")
+        self.assertEqual(D(p.owned), D("0.80"))
+        run.control(p, s, ref(), 1, "stop")
+        valid = self.verify_stopped(p, s)
+        early = deepcopy(valid)
+        events = early["events"]
+        observation = next(row for row in events if row["evidence"]["kind"] == "leader_sale")
+        events.remove(observation)
+        events.insert(next(i for i,row in enumerate(events) if row["evidence"]["kind"] == "fill"), observation)
+        for row, original in zip(events, valid["events"], strict=True):
+            row["seq"] = original["seq"]
+
+        # Isolate this wallet and its provision prefix on one disposable connection.
+        with connect() as db, patch.object(read_limits, "connect", return_value=nullcontext(db)):
+            for name in ("execution_accounts", "execution_intents", "execution_events", "account_access",
+                         "read_policy", "read_changes", "schema_metadata"):
+                db.execute(f"CREATE TEMP TABLE {name} (LIKE public.{name} INCLUDING ALL) ON COMMIT DROP")
+            db.execute("INSERT INTO schema_metadata SELECT * FROM public.schema_metadata")
+            db.execute("INSERT INTO read_policy SELECT singleton,0,caps,'{}',false FROM public.read_policy")
+            db.execute("INSERT INTO account_access SELECT * FROM public.account_access WHERE wallet=%s", (s.wallet,))
+            db.execute("""INSERT INTO execution_accounts SELECT wallet,lifetime,owner_ref,1,policy,true,2,true
+                          FROM public.execution_accounts WHERE wallet=%s""", (s.wallet,))
+            db.execute("""INSERT INTO execution_events OVERRIDING SYSTEM VALUE SELECT * FROM public.execution_events
+                          WHERE wallet=%s AND evidence->>'kind'='provision'""", (s.wallet,))
+            prefix = held_snapshot(db)
+            error = "Reconcile every outstanding order"
+            with patch.object(execution_recovery, "ledger", return_value=early), self.assertRaisesRegex(ValueError, error):
+                read_recovery.seal()
+            self.assertEqual(held_snapshot(db), prefix)
+            with patch.object(execution_recovery, "ledger", return_value=valid):
+                record = read_recovery.seal()
+            target = ref()
+            db.execute("UPDATE pg_temp.schema_metadata SET instance_id=%s", (target,))
+            db.execute("UPDATE pg_temp.read_policy SET traffic=%s", (Jsonb(dict(restored_from=s.lifetime)),))
+            prefix = held_snapshot(db)
+
+            def restore(evidence):
+                digest = read_recovery.fingerprint(evidence)
+                read_recovery.recover(evidence, target, digest, lambda t,d: (t,d) == (target,digest))
+
+            with self.assertRaisesRegex(ValueError, error):
+                restore(dict(record, execution=early))
+            self.assertEqual(held_snapshot(db), prefix)
+            restore(record)
+            self.assertEqual(run.inventory_by_opening(*run.usage(db, s.wallet))[opening].remaining, D("0.80"))
+            self.assertEqual(read_recovery.seal()["execution"]["events"], valid["events"])
 
     def test_sibling_positions_share_a_token_but_never_each_others_inventory(self):
         def strategy(name):

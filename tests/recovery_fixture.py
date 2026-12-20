@@ -612,18 +612,20 @@ def clone_target():
     return limits.inspect(lambda _: True)
 
 
-def held_snapshot():
+def held_snapshot(connection=None):
+    from contextlib import nullcontext
     from psycopg import sql
     from polysia import execution_recovery
-    with connect() as db:
+    with nullcontext(connection) if connection is not None else connect() as db:
+        schema = "pg_temp" if connection is not None else "public"
         sequence, = db.execute("""SELECT relname FROM pg_class
-            WHERE oid=pg_get_serial_sequence('public.execution_events','seq')::regclass""").fetchone()
+            WHERE oid=pg_get_serial_sequence(%s,'seq')::regclass""", (schema+".execution_events",)).fetchone()
         return (execution_recovery.ledger(db),
                 db.execute("SELECT * FROM account_access ORDER BY operation").fetchall(),
                 db.execute("SELECT * FROM read_changes ORDER BY reference").fetchall(),
                 db.execute("SELECT * FROM read_policy").fetchall(),
                 db.execute(sql.SQL("SELECT last_value, is_called FROM {}").format(
-                    sql.Identifier("public", sequence))).fetchone())
+                    sql.Identifier(schema, sequence))).fetchone())
 
 
 def split_recovery(envelope):

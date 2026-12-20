@@ -112,22 +112,25 @@ def verify_admissions(events, intents, grant):
         order = a["order"]
         sale = order["side"] == "SELL"
         reserve, charge = D(a["reserve"]), D(a["max_fee"])
-        if kind == "leader_sale":
-            # Deferred sales consume leader inventory without authorizing an order.
-            lot = orders.inventory_by_opening(active.values(), fills)[key]
-            signal = entry["signal"]
-            require(a["terms"].get("rules", {}).get("fraction_sold") and signal["side"] == "SELL"
-                    and signal["leader"] == a["terms"]["address"] and signal["asset"] == order["asset"]
-                    and orders.outcome_key(signal) == orders.outcome_key(a["venue"]["signal"])
-                    and signal["source_ms"] > lot.last_source, "Unverified deferred sale")
-            sales[key].add(signal, lot.purchased)
-            continue
-        if kind in ("approved", "dispatch"):
-            others = [r for i, r in active.items() if i != key]
+        if kind in ("approved", "dispatch", "leader_sale"):
+            # Only dispatch replaces its own reservation. An observation must
+            # see its opening, including unsettled fills and earlier reductions.
+            others = [r for i, r in active.items() if kind != "dispatch" or i != key]
             lots = orders.inventory_by_opening(others, fills)
             for opening, lot in lots.items():
-                lot.sold += sold[opening]
-                lot.reducing |= bool(sold[opening])
+                if opening in sold:
+                    lot.sold += sold[opening]
+                    lot.reducing = True
+            if kind == "leader_sale":
+                signal = orders.SourceTrade.model_validate(entry["signal"]).model_dump(exclude_unset=True)
+                lot = orders.reduction_lot(lots, key, a["draft"], signal)
+                require(a["terms"].get("rules", {}).get("fraction_sold") and signal["side"] == "SELL"
+                        and a["terms"]["policy"] == orders.policy.EXIT_ON_LATER_SALE and key not in triggers
+                        and signal["received_ms"] < grant.expires_ms
+                        and signal["received_ms"] - signal["source_ms"] <= orders.pricing.MAX_DELAY_MS,
+                        "Unverified deferred sale")
+                sales[key].add(signal, lot.purchased)
+                continue
             venue = orders.Venue.model_validate(a["venue"])
             if kind == "dispatch":
                 # The receiver waits after approval. Recheck the recorded clock
@@ -135,9 +138,8 @@ def verify_admissions(events, intents, grant):
                 venue = venue.model_copy(update={"earliest_ms":entry["earliest"], "latest_ms":entry["at"]})
             if sale:
                 size = D(order["size"])
-                lot = lots.get(a["opening"])
-                require(lot and not any(l.pending for l in lots.values() if l.asset == order["asset"])
-                        and 0 < size <= lot.remaining and a["position_before"] == lot.basis()
+                lot = orders.reduction_lot(lots, a["opening"], a["draft"], a["venue"]["signal"])
+                require(0 < size <= lot.remaining and a["position_before"] == lot.basis()
                         and D(a["owned"]) == lot.remaining and not reserve, "Unverified reduction inventory")
                 def target():
                     if kind == "approved":
@@ -159,6 +161,10 @@ def verify_admissions(events, intents, grant):
                 used = sum((orders.commitment(i, r, fills) for i, _, _, r, _ in others), D(0))
                 size, limit, debit, fee, window = orders.entry_cost(grant, a["terms"], venue, others, fills, lots,
                     D(a["available"]), used, closed_turnover=closed_turnover, closed_fees=closed_fees)
+                opening, basis = orders.entry_opening(lots, order["asset"], a["terms"], a["terms_id"],
+                                                      lambda i: i in sales)
+                require(a["position_id"] == (opening or key) and a.get("position_before") == basis,
+                        "Unverified entry inventory")
                 require(a["window"] == window and (D(order["size"]), D(order["limit"]), reserve, charge)
                         == (size, limit, debit, fee),
                         "Unverified original commitment")
@@ -296,6 +302,8 @@ def verify_account(account, events, intents, receipts, grants, depth):
                 require(orders.canonical_id(entry["operation"]) and reference == "reconcile:" + entry["operation"],
                         "Invalid reconciliation reference")
             elif kind in ("order", "leader_sale"):
+                if kind == "leader_sale":
+                    orders.check_action(grant, key, paused, stopped)
                 prefix = "order:" if kind == "order" else "leader-sale:"
                 require(reference.startswith(prefix) and orders.canonical_id(reference[len(prefix):]),
                         "Invalid journal reference")

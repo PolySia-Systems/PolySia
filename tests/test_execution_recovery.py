@@ -293,25 +293,56 @@ class StoppedSource(TestCase):
             suffix = str(uuid4()) if entry is order else identity
             events.append(dict(intent=identity, wallet=account["wallet"], reference=entry["kind"]+":"+suffix, evidence=entry))
         events.append(stop)
-        # Exercise the disputed size with both zero execution and actual settlement.
-        for filled in (False, True):
-            if filled:
-                venue = order["venue_order"]
-                trade = dict(trade_id="exit", size="2", price="0.49", fee="0.009996")
-                native.update(cancelled=False, result=dict(status="FILLED", events=["OrderSubmitted","OrderFilled"], fills=[trade]))
-                order["cumulative"] = "2"
-                for kind in ("fill", "settled"):
-                    entry = dict(kind=kind, trade="exit", side="SELL", venue_order=venue, quantity="2",
-                                 price="0.49", fee="0.009996", cost="0.970004")
-                    events.insert(-2, dict(events[-2], reference=kind+":"+venue+":exit", evidence=entry))
+
+        def check(before, error=None):
             for seq, row in enumerate(events, 1):
                 row["seq"] = seq
-            for before in ("2", "4", "2"):
-                signal["before_shares"] = before
-                approved["review"] = execution.approval_stamp(account["lifetime"], sell)
-                with self.subTest(before=before, filled=filled):
-                    with self.assertRaisesRegex(ValueError, "reduction quantity") if before == "4" else nullcontext():
-                        execution_recovery.verify_account(account, events, {key:buy, identity:exit_row}, {(draft,1):digest}, grants, 0)
+            signal["before_shares"] = before
+            approved["review"] = execution.approval_stamp(account["lifetime"], sell)
+            with self.assertRaisesRegex(ValueError, error) if error else nullcontext():
+                execution_recovery.verify_account(account, events, {key:buy, identity:exit_row}, {(draft,1):digest}, grants, 0)
+
+        def fill(size, maximum, fee, proceeds):
+            venue = order["venue_order"]
+            sell["order"]["size"] = dispatch["quantity"] = order["cumulative"] = size
+            sell["max_fee"] = maximum
+            trade = dict(trade_id="exit", size=size, price="0.49", fee=fee)
+            native.update(cancelled=False, result=dict(status="FILLED", events=["OrderSubmitted","OrderFilled"], fills=[trade]))
+            for row in postings:
+                row["evidence"].update(trade="exit", side="SELL", venue_order=venue, quantity=size,
+                                       price="0.49", fee=fee, cost=proceeds)
+
+        # A zero-fill cancellation still needs authority for the full order.
+        check("2")
+        check("4", "reduction quantity")
+        check("2")
+        postings = [dict(events[-2], reference=kind+":"+order["venue_order"]+":exit", evidence=dict(kind=kind))
+                    for kind in ("fill", "settled")]
+        events[-2:-2] = postings
+        fill("2.00", "0.010000", "0.009996", "0.970004")
+        check("2")
+        check("4", "reduction quantity")
+        check("2")
+
+        prior = dict(signal, id="small", shares="1", before_shares="5", source_ms=150, received_ms=151)
+        observation = dict(intent=key, wallet=account["wallet"], reference="leader-sale:"+str(uuid4()),
+                           evidence=dict(kind="leader_sale", signal=prior, reason="Below minimum"))
+        events.insert(-1, observation)
+        check("2", "No remaining attributed inventory")
+        events.remove(observation)
+
+        # A prior sale of 1/5 followed by 2/4 permits 1.20 instead of 1.00.
+        fill("1.00", "0.005000", "0.004998", "0.485002")
+        check("4")
+        fill("1.20", "0.006000", "0.005998", "0.582002")
+        check("4", "reduction quantity")
+        for kind in ("approved", "fill", "settled", "order", "approved"):
+            index = next(i for i, row in enumerate(events) if row["evidence"]["kind"] == kind
+                         and row["intent"] == (identity if kind == "approved" else key))
+            events.insert(index, observation)
+            with self.subTest(before=kind):
+                check("4", None if kind == "approved" else "Reconcile every outstanding order")
+            events.remove(observation)
 
     def test_partial_terminal_dispute_and_void_preserve_trade_ownership(self):
         order = dict(side="BUY", size="4.00", limit="0.50", book=dict(tick="0.01"))

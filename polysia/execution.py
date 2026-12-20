@@ -403,38 +403,39 @@ def reduction_history(db, wallet, opening, event, prior, acquired):
     return history.add(event, acquired)
 
 
-def reduction_basis(lot, event, book, latest, prior_trigger):
+def reduction_lot(lots, opening, draft_id, event):
+    """A deferred observation and an order both need settled inventory now."""
+    lot = lots.get(opening)
+    require(lot and lot.asset==event["asset"] and lot.approval["draft"]==draft_id,"No attributed opening")
+    require(not any(item.pending for item in lots.values() if item.asset==lot.asset),
+            "Reconcile every outstanding order on this position")
+    require(lot.remaining>0,"No remaining attributed inventory")
     opened = lot.approval
-    draft = opened["terms"]
     original = opened["venue"]["signal"]
     sale = event["side"]=="SELL"
     require((sale or event["side"]=="TICK" and not any(k in event for k in ("price","shares","payout")))
             and not event.get("unsupported") and not event.get("book_issue")
             and event["source_ms"]<=event["received_ms"] and event["leader"]==original["leader"]
-            and same_condition(event["condition"],opened["condition"]) and event["outcome_index"]==original["outcome_index"]
-            and event["source_ms"]>lot.last_source
-            and latest-event["source_ms"]<=pricing.MAX_DELAY_MS,"Unverified exit source")
+            and outcome_key(event)==outcome_key(original)
+            and event["source_ms"]>lot.last_source,"Unverified exit source")
     if sale:
         try:
             policy.source_terms(event)
         except ValueError as exc:
             raise Withheld(str(exc)) from exc
-    residual,acquired,cost = lot.remaining,lot.purchased,lot.cost
-    require(residual>0,"No remaining attributed inventory")
-    rules = draft.get("rules",{})
-    bid = D(book["bid"])
-    trigger = prior_trigger["exit_reason"] if prior_trigger else policy.trigger(rules,cost,acquired,bid)
-    trigger_bid = prior_trigger["venue"]["book"]["bid"] if prior_trigger else book["bid"] if trigger else None
-    copied = sale and draft["policy"]==policy.EXIT_ON_LATER_SALE
-    require(trigger or copied,"No authorized reduction trigger")
-    return trigger, trigger_bid, copied
+    return lot
 
 
 def reduction_cost(lot, event, book, venue, prior_trigger, target, prior=None):
     """Apply the same execution floor, minimums and proportional target at each admission."""
-    trigger, trigger_bid, copied = reduction_basis(lot, event, book, venue.latest_ms, prior_trigger)
-    rules = lot.approval["terms"].get("rules", {})
+    require(venue.latest_ms-event["source_ms"]<=pricing.MAX_DELAY_MS,"Unverified exit source")
+    draft = lot.approval["terms"]
+    rules = draft.get("rules",{})
     bid = D(book["bid"])
+    trigger = prior_trigger["exit_reason"] if prior_trigger else policy.trigger(rules,lot.cost,lot.purchased,bid)
+    trigger_bid = prior_trigger["venue"]["book"]["bid"] if prior_trigger else book["bid"] if trigger else None
+    copied = event["side"]=="SELL" and draft["policy"]==policy.EXIT_ON_LATER_SALE
+    require(trigger or copied,"No authorized reduction trigger")
     size = lot.remaining
     if not trigger and rules.get("fraction_sold"):
         size = min(size, target() - lot.sold)
@@ -457,11 +458,8 @@ def reduction(db,subject,grant,draft_id,opening,venue,private,event,book,others,
     """Only proven settled inventory may leave an attributed opening. Never replenish entry capacity."""
     funds,positions,_,snapshot = private
     asset = event["asset"]
-    lot = lots.get(opening)
-    require(lot and lot.asset==asset and lot.approval["draft"]==draft_id,"No attributed opening")
+    lot = reduction_lot(lots, opening, draft_id, event)
     opened = lot.approval
-    require(not any(item.pending for item in lots.values() if item.asset==asset),
-            "Reconcile every outstanding order on this position")
     draft = opened["terms"]
     # A reservation is durable. A preview is not an instruction. Reuse an
     # authorized trigger even if its first IOC was withheld or only partly filled.
@@ -621,6 +619,20 @@ def entry_cost(grant, draft, venue, others, fills, lots, uncommitted, used, prio
     return size, limit, debit, charge, window
 
 
+def entry_opening(lots, asset, draft, digest, has_deferred):
+    """A later purchase cannot enlarge the basis of an observed reduction."""
+    active = [(key,lot) for key,lot in lots.items() if lot.asset==asset and lot.approval["draft"]==draft["id"]
+              and (lot.remaining or lot.pending)]
+    require(len(active)<=1,"Ambiguous active inventory")
+    if not active:
+        return None, None
+    key,lot = active[0]
+    require(not lot.pending and not lot.reducing and lot.approval["terms_id"]==digest
+            and lot.approval["revision"]==draft["revision"] and not has_deferred(key),
+            "Reconcile prior reductions or uncertain inventory before adding")
+    return key, lot.basis()
+
+
 def calculate(db, peer, subject, draft_id, venue, private, *, prior=None, identity=None, opening=None):
     funds,positions,_,snapshot = private
     (revision,_,paused,generation,stopped),owner,grant = authorized_position(db,peer,subject,lock=True)
@@ -656,23 +668,17 @@ def calculate(db, peer, subject, draft_id, venue, private, *, prior=None, identi
     included = reflected(private,others,fills)
     uncommitted = D(funds.available)-(used-included)
     size, limit, debit, charge, window = entry_cost(grant, draft, venue, others, fills, lots, uncommitted, used, prior)
-    active = [(key,lot) for key,lot in lots.items() if lot.asset==asset and lot.approval["draft"]==draft_id
-              and (lot.remaining or lot.pending)]
-    require(len(active)<=1,"Ambiguous active inventory")
-    if active:
-        opening_id,lot = active[0]
-        require(not lot.pending and not lot.reducing and lot.approval["terms_id"]==digest
-                and lot.approval["revision"]==draft["revision"]
-                and not db.execute("""SELECT 1 FROM execution_events WHERE intent=%s
-                                    AND evidence->>'kind'='leader_sale' LIMIT 1""",(opening_id,)).fetchone(),
-                "Reconcile prior reductions or uncertain inventory before adding")
+    def has_deferred(key):
+        return db.execute("""SELECT 1 FROM execution_events WHERE intent=%s
+                             AND evidence->>'kind'='leader_sale' LIMIT 1""",(key,)).fetchone()
+    opening_id, basis = entry_opening(lots, asset, draft, digest, has_deferred)
     order = dict(id=prior["order"]["id"] if prior else identity or str(uuid4()), asset=asset, side="BUY", size=stamp(size),
                  limit=stamp(limit), book=book, book_model="L2_MBP")
     return dict(mode="live",environment="isolated",wallet=subject.wallet,subject=subject.model_dump(),
                 draft=draft_id,revision=draft["revision"],terms_id=digest,terms=draft,
                 mandate=grant.reference,generation=generation,control=revision,source_action=event["id"],
                 condition=condition_key(event["condition"]),venue=venue.model_dump(exclude_unset=True),order=order,
-                position_id=opening_id if active else order["id"],position_before=lot.basis() if active else None,
+                position_id=opening_id or order["id"],position_before=basis,
                 reserve=stamp(debit),max_fee=stamp(charge),currency="pUSD",available=stamp(uncommitted),
                 cash=funds.source.cash,account_version=snapshot.revision,reflected=stamp(included),
                 external_reserve=funds.source.reserved,grant_revision=owner.operation,
