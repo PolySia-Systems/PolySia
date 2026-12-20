@@ -1,4 +1,5 @@
 import { useState, useMemo } from "react"
+import { instant } from "@/domain/instant"
 import { matchingDefinitions } from "@/domain/ranking"
 import type { Board, Trader } from "../model/markets"
 export const comparisonLimit = 3
@@ -34,6 +35,14 @@ export function useComparison(board: Board | undefined) {
     return {
       rowSelection,
       picks: available,
+      earlier:
+        !!board &&
+        available.some(
+          (p) =>
+            p.board.sort === board.sort &&
+            board.rows.some((row) => row.address === p.row.address) &&
+            instant(p.board.observed_at)! < instant(board.observed_at)!
+        ),
       rows: available.map((p) => p.row),
       hidden,
       toggle,

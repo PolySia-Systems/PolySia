@@ -95,7 +95,7 @@ export function useBuilder(
   zone: string,
   request: Target | undefined,
   reviewing: boolean,
-  discover: () => void
+  discover: (wallet?: string) => void
 ) {
   const records = useQuery({ ...workspaceQuery, select: selectRecords })
   const { preferences, wallets, drafts, links, byAddress, identities, repeated } = records.data!
@@ -255,6 +255,7 @@ export function useBuilder(
   const locked = busy || !!discard
   const uncertain = effects.affects(input)
   const canSave =
+    (!exampleVisible || !!example.data) &&
     !!proposal &&
     proposal.review !== undefined &&
     !!selected &&
@@ -371,7 +372,7 @@ export function useBuilder(
     change,
     open,
     canSave,
-    checking,
+    checking: checking && assessed === target,
     previewing,
     decisions,
     effects,

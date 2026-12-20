@@ -203,30 +203,46 @@ export function Activity({
         )}
         <p className="text-caption text-muted-foreground col-span-full">
           Pause blocks new entries. Stop also ends this worker’s trading rights. Neither closes
-          positions. Check open orders.
+          positions or cancels open orders.
         </p>
-        {view.intervention &&
-          (view.protectedReceipt ? (
-            <p className="col-span-full" role="status">
-              Verified by account readback · {view.intervention.action}
+        {view.controls.map((item) =>
+          item.phase === "verified" ? (
+            <p key={item.operation} className="col-span-full" role="status">
+              Verified by account readback · {item.action} · <bdi>{item.operation}</bdi>
             </p>
-          ) : view.protecting ? (
-            <p className="col-span-full" role="status">
-              Checking {view.intervention.action}…
+          ) : item.phase === "sending" ? (
+            <p key={item.operation} className="col-span-full" role="status">
+              Checking {item.action}…
             </p>
           ) : (
-            <Alert>
-              {view.protectionRefused
-                ? "Control refused. Check current permission."
-                : "Control unconfirmed. Verify with the host operator."}{" "}
-              <bdi>{view.intervention.operation}</bdi>
+            <Alert key={item.operation} className="col-span-full">
+              <strong>
+                {item.action === "pause" ? "Pause" : "Stop"}{" "}
+                {item.phase === "refused" ? "refused" : "unconfirmed"}
+              </strong>
+              {item.phase === "refused"
+                ? "Check current permission."
+                : "Open orders may still fill. If the latest check cannot verify this request, give its ID to the host operator."}
+              <bdi>{item.operation}</bdi>
             </Alert>
-          ))}
+          )
+        )}
+        <Button
+          className="justify-self-start"
+          variant="ghost"
+          disabled={busy}
+          onClick={view.refresh}
+        >
+          Check activity
+        </Button>
       </div>
       <section aria-label="Live account risk" className={review ? "order-last" : "grid gap-2"}>
         <div className="grid gap-2 bg-muted px-4 py-3 @min-[42rem]:grid-cols-[1fr_auto] items-center tabular-nums">
           <div>
-            <h3>Live · {data.progress.outstanding} unresolved</h3>
+            <h3>
+              Live · {data.progress.outstanding} unresolved{" "}
+              {data.progress.outstanding === 1 ? "order" : "orders"}
+            </h3>
             <strong className="text-xl">{formatDecimal(data.committed)} pUSD committed</strong>
             <p>
               Cumulative limit {formatDecimal(data.maximum)} pUSD · Remaining allowance{" "}
@@ -275,12 +291,9 @@ export function Activity({
                 <p>
                   Exercise <bdi>{data.host_target}</bdi> · Control {data.control}
                 </p>
-                {(view.intervention || pending || data.last_control) && (
+                {data.last_control && (
                   <p>
-                    Request{" "}
-                    <bdi>
-                      {view.intervention?.operation ?? pending?.operation ?? data.last_control}
-                    </bdi>
+                    Latest control <bdi>{data.last_control}</bdi>
                   </p>
                 )}
                 <p>
@@ -290,10 +303,13 @@ export function Activity({
               </CollapsibleContent>
             </Collapsible>
           )}
-          <Button variant="ghost" disabled={busy} onClick={view.refresh}>
-            Check activity
-          </Button>
         </div>
+        {view.earlier.map((item) => (
+          <Alert key={item.operation}>
+            Earlier {item.action} unconfirmed. Give this ID to the host operator.{" "}
+            <bdi>{item.operation}</bdi>
+          </Alert>
+        ))}
         {pending &&
           !receipt &&
           (busy ? (

@@ -37,7 +37,7 @@ export default function Builder({
   zone: string
   returnLabel: string
   onReturn: () => void
-  discover: () => void
+  discover: (wallet?: string) => void
   openRun: (id: string) => void
 }) {
   const action = useActivation()

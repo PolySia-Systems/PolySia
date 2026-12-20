@@ -1,3 +1,4 @@
+import { ActivityRequests, useActivityRequests } from "./state/use-activity"
 import { Connections } from "./ui/connections"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { isWalletAddress } from "@/domain/wallet"
@@ -308,6 +309,7 @@ export default function Wallets({
   anchor,
 }: Props) {
   const s = useWallets(active)
+  const requests = useActivityRequests()
   const [connecting, connect] = useState(false)
   const [tradingWallet, chooseWallet] = useState<string | null>("")
   const restored = directory?.watch
@@ -344,19 +346,19 @@ export default function Wallets({
   return (
     <div className="grid gap-4 wrap-anywhere">
       <div className="flex flex-wrap gap-3 items-center justify-between">
-        <h1>{connecting ? "Account access" : "Public wallets"}</h1>
+        <h1>Wallets</h1>
         <Button variant="outline" aria-expanded={connecting} onClick={() => connect(!connecting)}>
-          {connecting ? "Hide details" : "Connect account"}
+          {connecting ? "Hide account details" : "Check account access"}
         </Button>
       </div>
       {connecting && (
-        <>
+        <ActivityRequests value={requests}>
           <Connections wallet={tradingWallet} select={chooseWallet} />
-          <h2 id="public-wallets" tabIndex={-1}>
-            Public wallets
-          </h2>
-        </>
+        </ActivityRequests>
       )}
+      <h2 id="public-wallets" tabIndex={-1}>
+        Public wallets
+      </h2>
       {rows &&
         edits
           .filter((e) => !ids.has(e.original.id))

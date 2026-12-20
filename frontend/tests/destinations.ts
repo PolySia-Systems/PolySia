@@ -273,10 +273,55 @@ export async function interruptedHistory(page: Page, name: string) {
     mode: "isolated",
     lifetime: crypto.randomUUID(),
     accounts: [account],
-    exercises: [],
+    exercises: [] as string[],
   }
+  await page.route("**/api/joint-list", (r) =>
+    r.fulfill({ json: { accounts: [], next_cursor: null } })
+  )
+  const commands: { action: string; operation: string }[] = []
+  const protection = {
+    control: 1,
+    paused: false,
+    stopped: false,
+    last_control: null as string | null,
+  }
+  await page.route("**/api/account-command", (r) => {
+    commands.push(r.request().postDataJSON())
+    return r.abort("connectionreset")
+  })
+  await page.route("**/api/account-activity", (r) =>
+    r.fulfill({
+      json: {
+        ...r.request().postDataJSON(),
+        ...protection,
+        mode: "live",
+        environment: "isolated",
+        report_version: 1,
+        engine_loaded: true,
+        can_control: true,
+        can_increase: false,
+        can_reduce: false,
+        can_cancel: false,
+        can_reconcile: true,
+        writer: true,
+        generation: 1,
+        through: 1,
+        host_target: account.operation,
+        currency: "pUSD",
+        assets: ["8090"],
+        strategies: {},
+        orders: [],
+        account_usd: null,
+        committed: "0.000000",
+        maximum: "4.600000",
+        remaining: "4.600000",
+        progress: { latest: null, oldest: null, outstanding: 0 },
+      },
+    })
+  )
   const reads: string[] = []
   let restored = false
+  let book = "buys"
   await page.route("**/api/watched", (r) => r.fulfill({ json: { wallets: [] } }))
   await page.route("**/api/connections", (r) => r.fulfill({ json: scope }))
   await page.route("**/api/account-section", async (r) => {
@@ -288,7 +333,8 @@ export async function interruptedHistory(page: Page, name: string) {
       revision: account.revision,
     })
     reads.push(query.section)
-    const observed = new Date().toISOString()
+    const observed =
+      query.section === "positions" ? "2026-12-13T23:59:58.900Z" : "2026-12-14T00:00:02.700Z"
     if (query.section === "history" && !restored) return r.abort("timedout")
     const funds = query.section === "funds"
     return r.fulfill({
@@ -305,27 +351,29 @@ export async function interruptedHistory(page: Page, name: string) {
               session: account.session,
               currency: "pUSD",
               cash: "150.00",
-              reserved: "23.80",
+              reserved: book === "buys" ? "23.80" : "0.00",
               observed,
             }
           : null,
         balance: funds ? "150.00" : null,
-        available: funds ? "126.20" : null,
-        sell_commitments: funds ? {} : null,
+        available: funds ? (book === "buys" ? "126.20" : "150.00") : null,
+        sell_commitments: funds ? (book === "sells" ? { "1": "17" } : {}) : null,
         orders: funds
-          ? ["1", "2", "3", "4"].map((asset) => ({
-              asset,
-              side: "BUY",
-              original: "17",
-              matched: "0",
-              price: "0.35",
-            }))
+          ? (book === "buys" ? ["1", "2", "3", "4"] : book === "sells" ? ["1"] : []).map(
+              (asset) => ({
+                asset,
+                side: book === "sells" ? "SELL" : "BUY",
+                original: "17",
+                matched: "0",
+                price: "0.35",
+              })
+            )
           : null,
       },
     })
   })
   await page.getByRole("link", { name: "Wallets", exact: true }).click()
-  await button(page, "Connect account").click()
+  await button(page, "Check account access").click()
   const cash = page.getByRole("group", { name: "Available cash in pUSD" })
   await expect(cash).toHaveText("126.20 pUSD")
   const retry = button(page, "Retry history")
@@ -361,7 +409,18 @@ export async function interruptedHistory(page: Page, name: string) {
       ).toBe(true)
     }
   }
+  await expect(page.getByText("Held 2026-12-13 23:59:58.900 UTC")).toBeVisible()
+  await expect(page.getByText(/Orders 2026-12-14 00:00:02.700 UTC/)).toBeVisible()
   const count = reads.length
+  const orders = button(page, "4 open orders")
+  await orders.click()
+  await expect(page.getByRole("table", { name: "Open orders" })).toHaveCount(0)
+  await button(page, "Review open orders").press("Enter")
+  await expect(orders).toBeFocused()
+  await expect(orders).toHaveAttribute("aria-expanded", "true")
+  await button(page, "Back to cash and order risk").click()
+  await expect(button(page, "Review open orders")).toBeFocused()
+  expect(reads.length).toBe(count)
   restored = true
   await retry.press("Enter")
   await expect(page.getByText("12 history records")).toBeVisible()
@@ -369,6 +428,93 @@ export async function interruptedHistory(page: Page, name: string) {
   await expect(notice).toBeVisible()
   await expect(page.getByRole("table", { name: "Open orders" }).getByRole("row")).toHaveCount(5)
   await page.setViewportSize({ width: 1280, height: 720 })
+  await button(page, "Hide account details").click()
+  for (book of ["sells", "empty"]) {
+    await button(page, "Check account access").click()
+    await expect(cash).toHaveText("150.00 pUSD")
+    await expect(page.getByText(/open buys may still fill/)).toHaveCount(0)
+    if (book === "sells") {
+      await expect(page.getByText(/1 open sell may still fill/)).toBeVisible()
+      await button(page, "Review open orders").click()
+      await expect(button(page, "1 open order")).toBeFocused()
+    } else {
+      await expect(page.getByText("No open orders", { exact: true })).toBeVisible()
+      await expect(button(page, "Review open orders")).toHaveCount(0)
+    }
+    await button(page, "Hide account details").click()
+  }
+  scope.exercises.push(account.wallet)
+  await button(page, "Check account access").click()
+  const activity = page.getByRole("region", { name: "Strategy activity" })
+  const pause = button(page, "Pause new entries")
+  const stop = button(page, "Stop this exercise")
+  await pause.press("Enter")
+  await expect(activity).toContainText(/unconfirmed/)
+  const first = commands[0].operation
+  await expect(activity).toContainText(first)
+  await page.getByRole("link", { name: "Settings", exact: true }).click()
+  await page.goBack()
+  await expect(activity).toContainText(first)
+  await expect(pause).toBeEnabled()
+  await expect(stop).toBeEnabled()
+  expect(commands).toHaveLength(1)
+  await stop.click()
+  await expect.poll(() => commands.length).toBe(2)
+  const second = commands[1].operation
+  await expect(activity).toContainText(second)
+  await expect(activity).toContainText(first)
+  await button(page, "Hide account details").click()
+  await button(page, "Check account access").click()
+  await expect(pause).toBeEnabled()
+  await expect(activity).toContainText(second)
+  await expect(activity).toContainText(first)
+  await page.evaluate(() =>
+    window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }))
+  )
+  await expect(activity).toHaveCount(0)
+  await page.evaluate(() =>
+    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }))
+  )
+  await expect(activity).toContainText(first)
+  await expect(activity).toContainText(second)
+  Object.assign(protection, { paused: true, stopped: true, control: 2, last_control: first })
+  await button(page, "Check activity").click()
+  await expect(activity).toContainText("Live exercise · Stopped")
+  await expect(activity).not.toContainText("Verified by account readback")
+  protection.last_control = second
+  await button(page, "Check activity").click()
+  await expect(activity).toContainText("Verified by account readback · stop")
+  await expect(activity).toContainText("Pause unconfirmed")
+  await expect(activity).toContainText(first)
+  await expect(activity).toContainText("0 unresolved orders")
+  await expect(stop).toHaveCount(0)
+  expect(commands.map((c) => c.action)).toEqual(["pause", "stop"])
+  const older = Promise.withResolvers<void>(),
+    finish = Promise.withResolvers<void>()
+  await page.route(
+    "**/api/account-activity",
+    async (route) => {
+      older.resolve()
+      await finish.promise
+      await route.fallback()
+    },
+    { times: 1 }
+  )
+  await button(page, "Check activity").click()
+  await older.promise
+  await button(page, "Hide account details").click()
+  await page.route("**/api/connections", (r) => r.fulfill({ status: 403 }), { times: 1 })
+  await button(page, "Check account access").click()
+  await expect(page.getByText(/Access denied/)).toBeVisible()
+  await expect(activity).toHaveCount(0)
+  await button(page, "Hide account details").click()
+  account.session = crypto.randomUUID()
+  await button(page, "Check account access").click()
+  await expect(activity).toContainText("Live exercise · Stopped")
+  finish.resolve()
+  await expect(activity).not.toContainText(first)
+  expect(commands).toHaveLength(2)
+  await expect(activity).not.toContainText("Verified by account readback")
   await button(page, "Review draft save").click()
   await expect(button(page, "Check saved draft")).toBeFocused()
 }

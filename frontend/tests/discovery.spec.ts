@@ -254,6 +254,65 @@ test("workspace settings recover before ranking reads and a tab override survive
   await page.reload()
   await expect(table(page)).toBeVisible()
   await expect(page.getByRole("combobox", { name: appearance })).toContainText("Default · Light")
+  const search = button(page, "Find a wallet")
+  const text = page.getByLabel(/Name, @handle/)
+  const unsent = "Orchid drafts"
+  let lookups = 0
+  page.on("request", (r) => {
+    if (r.url().includes("/api/explore-search")) lookups++
+  })
+  await search.click()
+  await text.fill(unsent)
+  await text.press("Escape")
+  await expect(search).toBeFocused()
+  await search.press("Enter")
+  await expect(text).toHaveValue(unsent)
+  async function suspend() {
+    await page.evaluate(() =>
+      window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }))
+    )
+    await expect(text).toHaveCount(0)
+    await page.evaluate(() =>
+      window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }))
+    )
+  }
+  const delayed = Promise.withResolvers<void>()
+  await page.route(
+    "**/api/workspace",
+    async (route) => {
+      await delayed.promise
+      await route.fallback()
+    },
+    { times: 1 }
+  )
+  await suspend()
+  try {
+    await expect(page.getByText(/Checking workspace access/)).toBeVisible()
+    await expect(search).toHaveCount(0)
+  } finally {
+    delayed.resolve()
+  }
+  await search.click()
+  await expect(text).toHaveValue(unsent)
+  expect(
+    await page.evaluate(() =>
+      [location.href, history.state, { ...localStorage }, { ...sessionStorage }]
+        .map((v) => JSON.stringify(v))
+        .join("")
+    )
+  ).not.toContain(unsent)
+  await text.fill("")
+  await text.press("Escape")
+  await search.click()
+  await expect(text).toHaveValue("")
+  await text.fill(unsent)
+  await page.route("**/api/workspace", (r) => r.fulfill({ status: 403 }), { times: 1 })
+  await suspend()
+  await expect(page.getByRole("alert")).toContainText("Workspace access could not be verified")
+  await button(page, "Retry").click()
+  await search.click()
+  await expect(text).toHaveValue("")
+  expect(lookups).toBe(0)
   await expect(page.locator("html")).toHaveCSS("color-scheme", "light")
   expect(writes).toBe(0)
 })

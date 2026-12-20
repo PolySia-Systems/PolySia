@@ -320,7 +320,7 @@ const sampleTasks = {
     },
   },
   wallets: {
-    title: "Public wallets",
+    title: "Wallets",
     async exercise(page: Page) {
       const wallets = watches(1)
       let reads = 0
@@ -955,7 +955,7 @@ test("application readiness leaves old polls and diagnostic loss visible", async
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Application ready")
   const controls = button(page, "Review controls in Wallets")
   await controls.click()
-  await expect(button(page, "Connect account")).toBeVisible()
+  await expect(button(page, "Check account access")).toBeVisible()
   await page.goBack()
   await expect(controls).toBeFocused()
   expect(writes).toBe(0)

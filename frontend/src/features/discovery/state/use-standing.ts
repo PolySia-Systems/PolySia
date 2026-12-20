@@ -13,6 +13,10 @@ type Pending = { data: Observation; conflict: boolean; retry?: boolean }
 export function useStanding(scope: Scope, build?: (intent: Target) => void) {
   const client = useQueryClient()
   const records = useQuery({ ...workspaceQuery, select: (w) => w.selections })
+  // Keep only unsent text above the transient search sheet. A failed
+  // workspace revalidation ends the authorized visit for this draft.
+  const search = useState("")
+  if (records.error && search[0]) search[1]("")
   const [receipt, setReceipt] = useState<Observation>()
   const [inspected, setInspected] = useState("")
   const [pending, setPending] = useState<Pending[]>([])
@@ -78,6 +82,7 @@ export function useStanding(scope: Scope, build?: (intent: Target) => void) {
   const existing = (address: string, family = scope.family) =>
     records.data?.find((s) => s.family === family && s.address === address)
   return {
+    search,
     busy,
     pending,
     unresolved,

@@ -114,6 +114,7 @@ export function TraderDetails({
   research,
   zone,
   tryBuy,
+  reviewTarget,
   children,
 }: {
   board: Board
@@ -122,6 +123,7 @@ export function TraderDetails({
   research: Standing
   zone: string
   tryBuy?: () => void
+  reviewTarget?: boolean
   children?: React.ReactNode
 }) {
   const { toggle, canToggle, rowSelection } = selection
@@ -156,6 +158,8 @@ export function TraderDetails({
       <Profile
         key={research.scope.family + row.address}
         inspector
+        reviewTarget={reviewTarget}
+        returnAnchor={!!tryBuy || !!reviewTarget}
         research={research}
         zone={zone}
         address={row.address}
@@ -293,6 +297,13 @@ export function Comparison({
           <span className="inline-block">Picks stay in this tab.</span>
         </SheetDescription>
         {shared && provenance(first)}
+        {selection.earlier && (
+          <p className="text-caption text-warning">
+            Earlier snapshot · Picks keep their original rankings. The board was observed at{" "}
+            {observationTime(board.observed_at, zone, true)}. Remove and reselect to compare current
+            values.
+          </p>
+        )}
         {clocks.size > 1 && (
           <p className="text-caption text-warning">
             Observed at different times. Compare snapshots only, without a common ranking clock.

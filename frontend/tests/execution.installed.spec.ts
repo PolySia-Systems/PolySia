@@ -71,9 +71,23 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   await page.setViewportSize({ width: 1280, height: 720 })
   await page.goto("/")
   await page.getByRole("link", { name: "Wallets", exact: true }).click()
-  await button("Connect account").click()
+  await button("Check account access").click()
   await expect(activity).toContainText("2.777500 pUSD still reserved")
+  let mismatch = true
+  await page.route("**/api/account-activity", async (route) => {
+    const response = await route.fetch({ maxRetries: 0 })
+    const data = await response.json()
+    if (mismatch)
+      for (const order of data.orders)
+        if (order.cancelled_by) order.cancelled_by = crypto.randomUUID()
+    await route.fulfill({ response, json: data })
+  })
   await button("Cancel queued entry").press("Enter")
+  await expect(activity).toContainText("Reply unconfirmed")
+  await expect(activity).not.toContainText("Verified by account readback · cancel")
+  mismatch = false
+  await page.unroute("**/api/account-activity")
+  await button("Check activity").click()
   await expect(activity).toContainText("Cancelled before dispatch")
   await expect(activity).toContainText("Verified by account readback · cancel")
   await expect(button("Cancel queued entry")).toHaveCount(0)
@@ -198,7 +212,7 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   const comparison = activity.getByRole("region", { name: "Same observed action" })
   const unavailable = activity.getByText(/Shadow reference unavailable/)
   const risk = activity.getByRole("region", { name: "Live account risk" })
-  let fault = "unknown"
+  let fault = "wrong_review"
   await page.route("**/api/account-activity", async (route) => {
     const response = await route.fetch({ maxRetries: 0 })
     const data = await response.json()
@@ -230,6 +244,7 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
         trace.reference_missing = true
       } else {
         codes.push("future_reason_2")
+        if (fault === "wrong_review") order.review = "0".repeat(64)
         if (fault === "unmatched") data.last_control = crypto.randomUUID()
         if (fault === "no_effect") data.paused = false
         if (fault === "session") data.session = crypto.randomUUID()
@@ -260,6 +275,19 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   const lost = page.waitForResponse((r) => r.url().endsWith("/api/account-command"))
   await button("Confirm one isolated buy").click()
   expect((await lost).status()).toBe(503)
+  async function reopen() {
+    await button("Hide account details").click()
+    await expect(activity).toHaveCount(0)
+    await button("Check account access").click()
+    await expect(review).toHaveCount(0)
+  }
+  const lostOrder = activity.getByRole("alert").filter({ hasText: "Reply unconfirmed" })
+  await expect(lostOrder).toContainText((await lost).request().postDataJSON().operation)
+  await reopen()
+  await expect(lostOrder).toContainText((await lost).request().postDataJSON().operation)
+  await expect(button("Stop this exercise")).toBeEnabled()
+  await refresh("unknown")
+  await expect(lostOrder).toHaveCount(0)
   await expect(activity).toContainText("Delivery unknown")
   await expect(activity).toContainText("Engine cancelled the immediate order")
   await expect(button("Cancel queued entry")).toHaveCount(0)
@@ -326,12 +354,32 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   const pause = page.waitForRequest((r) => r.url().endsWith("/api/account-command"))
   fault = "unmatched"
   await button("Pause new entries").press("Enter")
-  await expect(activity).toContainText("Control unconfirmed")
+  await expect(activity).toContainText("Pause unconfirmed")
   await expect(activity).not.toContainText("Verified by account readback · pause")
+  const pauseId = (await pause).postDataJSON().operation
   await expect(activity).toContainText("Live exercise · Paused")
+  await page.getByRole("link", { name: "Settings", exact: true }).click()
+  await page.goBack()
+  await expect(activity.getByRole("alert").filter({ hasText: "Pause unconfirmed" })).toContainText(
+    pauseId
+  )
+  await expect(button("Pause new entries")).toHaveCount(0)
+  await expect(button("Stop this exercise")).toBeEnabled()
+  await reopen()
+  await expect(activity).toContainText(pauseId)
+  await page.evaluate(() =>
+    window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }))
+  )
+  await expect(activity).toHaveCount(0)
+  await page.evaluate(() =>
+    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }))
+  )
+  await expect(activity).toContainText(pauseId)
+  await expect(activity).not.toContainText("Verified by account readback · pause")
+  await activity.getByRole("button", { name: "Shadow", exact: true }).click()
   await refresh("no_effect")
   await expect(button("Pause new entries")).toBeEnabled()
-  await expect(activity).toContainText("Control unconfirmed")
+  await expect(activity).toContainText("Pause unconfirmed")
   await expect(activity).not.toContainText("Verified by account readback · pause")
   await refresh("unknown")
   await expect(activity).toContainText("Verified by account readback · pause")
@@ -343,14 +391,14 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
     (await lost).request().postDataJSON().subject
   )
   await button("Operator recovery").click()
-  const operation = (await pause).postDataJSON().operation
+  const operation = pauseId
   const recovery = activity.getByText(/^Exercise [0-9a-f-]{36} · Control 2/)
   const target = (await recovery.innerText()).split(" ")[1]
   for (const reason of ["session", "wallet", "revision", "committed", "permission"]) {
     if (reason !== "session") {
       fault = ""
       await page.reload()
-      await button("Connect account").click()
+      await button("Check account access").click()
       await expect(comparison).toContainText("Executable depth differs")
     }
     await refresh(reason)
@@ -384,7 +432,7 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   }
   await page.setViewportSize({ width: 390, height: 844 })
   await page.reload()
-  await button("Connect account").click()
+  await button("Check account access").click()
   await expect(activity).toContainText("Live exercise · Paused")
   await page.route(
     "**/api/account-command",
@@ -458,6 +506,12 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   await expect(review).toContainText("Available 3.59 pUSD")
   await expect(review).toContainText("2.00 shares held before this sale")
   await expect(review).toContainText("Remaining cost basis 1.010000 pUSD")
+  await page.route("**/api/account-activity", async (route) => {
+    const response = await route.fetch({ maxRetries: 0 })
+    const data = await response.json()
+    for (const order of data.orders) if (order.opening) order.review = "0".repeat(64)
+    await route.fulfill({ response, json: data })
+  })
   const sale = page.waitForResponse((r) => r.url().endsWith("/api/account-command"))
   await button("Confirm one isolated reduction").click()
   expect((await sale).status()).toBe(503)
@@ -468,6 +522,12 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
     subject: { revision: 4 },
   })
   expect(reduction.operation).not.toBe(refusedSale)
+  await expect(lostOrder).toContainText(reduction.operation)
+  await reopen()
+  await expect(lostOrder).toContainText(reduction.operation)
+  await page.unroute("**/api/account-activity")
+  await button("Check activity").click()
+  await expect(lostOrder).toHaveCount(0)
   const exit = activity.getByRole("article").filter({ hasText: "Sell 2.00 shares" })
   await expect(exit).toContainText("Delivery unknown")
   const trace = exit.getByRole("button", { name: "Reconcile original order" })
@@ -486,7 +546,7 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   await button("Stop this exercise").click()
   await button("Operator recovery").click()
   await expect(activity.getByText(/^Exercise [0-9a-f-]{36} · Control 3/)).toBeVisible()
-  await expect(activity).toContainText("Control unconfirmed")
+  await expect(activity).toContainText("Stop unconfirmed")
   await expect(activity).not.toContainText("Verified by account readback · stop")
   contradictStop = false
   await button("Check activity").click()
@@ -494,7 +554,7 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   await expect(activity).toContainText("Verified by account readback · stop")
   await expect(exit).toContainText("Partially matched")
   await page.reload()
-  await button("Connect account").click()
+  await button("Check account access").click()
   await expect(activity).toContainText("Live exercise · Stopped")
   await trace.click()
   await expect(activity).toContainText("1.00 shares still held")

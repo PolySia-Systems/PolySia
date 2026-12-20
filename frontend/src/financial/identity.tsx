@@ -33,7 +33,8 @@ export function Identity({
         aria-hidden="true"
         className={
           compact
-            ? "size-[2.125rem] text-compact @max-[36rem]:size-7 @max-[26rem]:hidden"
+            ? "size-[2.125rem] text-compact @max-[36rem]:size-7 " +
+              (nameOnly ? "@max-[18rem]:hidden" : "@max-[26rem]:hidden")
             : "size-[2.625rem] text-base @max-[18rem]:hidden"
         }
         style={{ "--hue": hue } as CSSProperties}

@@ -862,7 +862,7 @@ test("scoped account sections reject swapped balances and recover without a new 
       result.accounts = result.accounts.filter((a: { wallet: string }) => a.wallet !== second)
     await route.fulfill({ response, json: result })
   })
-  await action("Connect account").click()
+  await action("Check account access").click()
   await expect(section.getByRole("heading", { name: "Harbor 1", exact: true })).toBeVisible()
   await expect(section.getByText(/Signer/)).toContainText(cedar)
   await expect(section.getByText(/Session ·/)).toBeVisible()
@@ -958,6 +958,8 @@ test("scoped account sections reject swapped balances and recover without a new 
     revoke,
   ]
   const starts = reads
+  await expect(section.getByText(/1 open buy may still fill/)).toBeVisible()
+  await expect(section.getByText(/3 open sells may still fill/)).toBeVisible()
   const disclosure = action("4 open orders")
   for (const [width, height] of [
     [1280, 720],
@@ -1182,7 +1184,7 @@ test("scoped account sections reject swapped balances and recover without a new 
   await page.close()
   const other = await browser.newPage({ baseURL, hasTouch: true })
   await other.goto("/?tool=wallets")
-  await other.getByRole("button", { name: "Connect account" }).click()
+  await other.getByRole("button", { name: "Check account access" }).click()
   await expect(other.getByText("Access revoked", { exact: true })).toBeVisible()
   await other.getByRole("button", { name: "Harbor 2", exact: true }).click()
   await expect(other.getByRole("group", { name: "Available cash in pUSD" })).toHaveText("1.60 pUSD")
@@ -1271,7 +1273,7 @@ async function accountScale(page: Page) {
   await page.setViewportSize({ width: 1024, height: 768 })
   await page.goto("/?tool=wallets")
   const button = (name: string) => page.getByRole("button", { name, exact: true })
-  await button("Connect account").click()
+  await button("Check account access").click()
   await select.press("Enter")
   await expect(page.getByRole("option")).toHaveCount(16)
   await page.getByRole("option").filter({ hasText: wallet }).tap()
@@ -1339,8 +1341,8 @@ async function accountScale(page: Page) {
   })
   for (const scenario of ["partial", "unpaired", "empty"] as const) {
     mode = scenario
-    await button("Hide details").click()
-    await button("Connect account").click()
+    await button("Hide account details").click()
+    await button("Check account access").click()
     await expect(assets.getByRole("cell", { name: "7.01", exact: true })).toBeVisible()
     if (scenario !== "unpaired") await expect(orders).toHaveCount(0)
     if (scenario === "partial") {

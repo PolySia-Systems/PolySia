@@ -84,10 +84,12 @@ const columns =
 export function Exposure({
   facts: { cash, held, reading, waiting },
   open,
+  orderId,
   toggle,
 }: {
   facts: Facts
   open: boolean
+  orderId: string
   toggle: (open: boolean) => void
 }) {
   const positions = held?.coverage === "complete" ? held : undefined
@@ -99,7 +101,6 @@ export function Exposure({
   const shares = useAccountPage([...ids])
   const activity = useAccountPage(orders ?? [])
   const shareId = useId()
-  const orderId = useId()
   return (
     <section className="@container grid gap-2 min-w-0 content-start border-t p-4 @min-[42rem]:px-7 @min-[56rem]:border-t-0 @min-[56rem]:border-s">
       <h3 className="text-base" id={shareId} tabIndex={-1}>
@@ -151,10 +152,10 @@ export function Exposure({
         </>
       )}
       <p className="text-caption text-muted-foreground flex flex-wrap gap-x-1.5">
-        {positions && <span>Held {utc(positions.observed, "clock")} UTC</span>}
+        {positions && <span>Held {utc(positions.observed)}</span>}
         {orders && (
           <span>
-            {positions && "· "}Orders {utc(cash.observed, "clock")} UTC
+            {positions && "· "}Orders {utc(cash.observed)}
           </span>
         )}
       </p>
@@ -220,6 +221,13 @@ export function Exposure({
               next={activity.next}
               labels={["Previous orders", "Next orders"]}
             />
+            <Button
+              variant="plain"
+              size="plain"
+              onClick={() => document.getElementById(orderId + "-risk")?.focus()}
+            >
+              Back to cash and order risk
+            </Button>
           </CollapsibleContent>
         </Collapsible>
       )}

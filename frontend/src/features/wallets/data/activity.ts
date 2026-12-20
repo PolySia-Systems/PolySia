@@ -13,6 +13,60 @@ import { exact, unit } from "@/domain/strategy"
 export type { Activity, Exercise, ProposedOrder, Subject }
 export type Command = AccountCommandData["body"]
 
+// Tab-local attribution only. Never retain a proposal, a sendable command or an account read.
+export function reference(command: Command) {
+  const { subject, operation, action } = command
+  const match =
+    "review" in command
+      ? {
+          draft: command.draft,
+          revision: command.revision,
+          opening: command.opening ?? null,
+          terms: command.terms_id,
+          digest: command.review,
+        }
+      : "intent" in command
+        ? { intent: command.intent }
+        : { version: command.control + 1 }
+  return { subject, operation, action, match }
+}
+export type Reference = ReturnType<typeof reference>
+
+export function sameSubject({ subject }: Reference, data: Subject) {
+  return (
+    subject.wallet === data.wallet &&
+    subject.session === data.session &&
+    subject.revision === data.revision &&
+    subject.lifetime === data.lifetime
+  )
+}
+
+export function receipt({ operation, action, subject, match }: Reference, data: Activity) {
+  if ("version" in match && match.version !== undefined)
+    return (
+      data.last_control === operation &&
+      data.control === match.version &&
+      data.paused &&
+      data.stopped === (action === "stop")
+    )
+  if ("intent" in match && match.intent !== undefined)
+    return data.orders.some(
+      (o) =>
+        o.operation === match.intent &&
+        (action === "cancel" ? o.cancelled_by : o.last_recheck) === operation
+    )
+  return data.orders.find(
+    (o) =>
+      o.operation === operation &&
+      o.draft === match.draft &&
+      o.revision === match.revision &&
+      o.subject.revision === subject.revision &&
+      o.opening === match.opening &&
+      o.terms_id === match.terms &&
+      o.review === match.digest
+  )
+}
+
 function verify(ok: unknown): asserts ok {
   if (!ok) throw new ReadError("The execution evidence changed. Check this account again.")
 }

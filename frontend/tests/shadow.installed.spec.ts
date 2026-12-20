@@ -95,7 +95,7 @@ test("Wallets on a normal installation preserves public watching without a read 
     if (new URL(r.url()).pathname === "/api/connections") reads++
   })
   const denied = page.waitForResponse("**/api/connections")
-  await page.getByRole("button", { name: "Connect account" }).click()
+  await page.getByRole("button", { name: "Check account access" }).click()
   const response = await denied
   expect(response.status()).toBe(403)
   expect((await response.json()).diagnostic.reason).toBe("account_unsupported")
@@ -105,9 +105,9 @@ test("Wallets on a normal installation preserves public watching without a read 
   await page.clock.fastForward(5100)
   await page.clock.fastForward(5100)
   expect(reads).toBe(1)
-  await page.getByRole("button", { name: "Hide details" }).click()
+  await page.getByRole("button", { name: "Hide account details" }).click()
   const reopen = page.waitForResponse("**/api/connections")
-  await page.getByRole("button", { name: "Connect account" }).click()
+  await page.getByRole("button", { name: "Check account access" }).click()
   await reopen
   expect(reads).toBe(2)
   await page.route(
@@ -1514,7 +1514,7 @@ test("interrupted watch changes and re-add retain independent records", async ({
     await failed
   }
   await page.goto("/")
-  await button("I know a wallet").click()
+  await button("Public wallets").click()
   await page.getByLabel("Public signer or profile address").fill(address)
   await button("Verify public address").click()
   await page.getByLabel("Private label").fill("Harbor")
@@ -2497,7 +2497,7 @@ test("an absent watch stays uncertain without blocking another address", async (
     await button("Watch publicly").click()
   }
   await page.goto("/")
-  await button("I know a wallet").click()
+  await button("Public wallets").click()
   await add(a, "Delayed A")
   await expect(page.getByText(/Outcome unknown/)).toBeVisible()
   await expect(button("Watch publicly")).toBeDisabled()

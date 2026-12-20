@@ -18,7 +18,7 @@ import type { BuilderState } from "../state/use-builder"
 import { utc } from "@/platform/format/time"
 
 const meaning = {
-  fixed: "The full allowance must be available. You could spend more than the trader.",
+  fixed: "The full amount must be available. You could spend more than the trader.",
   minimum: "Buy the smallest allowed quantity only if the total fits your maximum.",
   percentage: "Round down to 0.01 share. Skip below minimum.",
   mirror: "Target the same number of shares. A partial fill can leave you with fewer shares.",
@@ -118,6 +118,43 @@ const reasons = {
   below_limit: "Price below limit",
   below_minimum: "Below minimum",
   entry_cap: "Over per-buy limit",
+}
+
+export function DecisionLabel({
+  state: s,
+  compact = false,
+}: {
+  state: BuilderState
+  compact?: boolean
+}) {
+  const data = s.example.data
+  const decision = data?.examples.find((row) => row.leader_shares === s.selectedBuy)?.decision
+  const cause = decision?.cause
+  if (!decision)
+    return s.example.isError ? "Cannot verify · Debit unknown" : "Checking simulated costs…"
+  return (
+    <>
+      <strong className={decision.status === "copy" ? "text-foreground" : "text-warning"}>
+        {decision.status === "copy"
+          ? data?.plan.address
+            ? "Would copy"
+            : "Illustrative buy"
+          : decision.status === "skip"
+            ? "Skip"
+            : "Cannot verify"}
+        {cause && cause !== "rule" && <> · {reasons[cause]}</>}
+      </strong>
+      <strong className={compact ? "" : "text-3xl tracking-tight"}>
+        {decision.debit === null ? (
+          "Debit unknown"
+        ) : (
+          <>
+            <MetricValue kind="amount" value={decision.debit} /> USD debit
+          </>
+        )}
+      </strong>
+    </>
+  )
 }
 
 export function CopyPreview({ state: s }: { state: BuilderState }) {
@@ -221,33 +258,14 @@ export function CopyPreview({ state: s }: { state: BuilderState }) {
           <section aria-label="Strategy example" className="grid gap-1 content-start py-1">
             <div
               id="example-result"
+              tabIndex={-1}
               role="status"
               aria-atomic="true"
               className="grid gap-0.5 min-h-20 content-start"
             >
               {decision ? (
                 <>
-                  <strong
-                    className={decision.status === "copy" ? "text-foreground" : "text-warning"}
-                  >
-                    {decision.status === "copy"
-                      ? data?.plan.address
-                        ? "Would copy"
-                        : "Illustrative buy"
-                      : decision.status === "skip"
-                        ? "Skip"
-                        : "Cannot verify"}
-                    {cause && cause !== "rule" && <> · {reasons[cause]}</>}
-                  </strong>
-                  <strong className="text-3xl tracking-tight">
-                    {decision.debit === null ? (
-                      "Debit unknown"
-                    ) : (
-                      <>
-                        <MetricValue kind="amount" value={decision.debit} /> USD debit
-                      </>
-                    )}
-                  </strong>
+                  <DecisionLabel state={s} />
                   <p className="text-caption">
                     {cap ? (
                       <>
@@ -349,7 +367,11 @@ export function CopyPreview({ state: s }: { state: BuilderState }) {
                             (row.skip ? "text-warning" : "text-primary")
                           }
                         >
-                          {row.skip ? "Size fails" : "Size fits"}
+                          {row.skip
+                            ? "Size fails"
+                            : row.decision.status === "copy"
+                              ? "Size fits"
+                              : "Size fits only"}
                         </span>
                       </>
                     ) : (
@@ -375,8 +397,8 @@ export function CopyPreview({ state: s }: { state: BuilderState }) {
                           )}
                         </strong>
                         <span className="block text-caption text-muted-foreground">
-                          {row.decision.status !== "copy" && "Est. "}
                           <MetricValue kind="amount" value={row.fee} /> USD fee
+                          {row.decision.status !== "copy" && " if filled"}
                         </span>
                       </>
                     ) : (
@@ -393,8 +415,7 @@ export function CopyPreview({ state: s }: { state: BuilderState }) {
           <Collapsible className="border-t">
             <div className="flex items-center flex-wrap justify-between gap-x-2">
               <p className="text-caption text-muted-foreground flex-1 text-balance">
-                {picked && !picked.skip ? "Simulation · Size fits" : "Simulation"} · Other rules
-                still apply.
+                Simulation · Other rules still apply.
               </p>
               <CollapsibleTrigger disabled={!result.data}>Cost details</CollapsibleTrigger>
             </div>

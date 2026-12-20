@@ -92,7 +92,7 @@ export function App() {
     discovery: discovering,
   } = active
   const key: string = entry.state.visit
-  const { current, next, saveDirectory, previousVisit, rememberEditor } = useVisits(
+  const { current, next, saveDirectory, previousVisit, rememberEditor, reviewStanding } = useVisits(
     route,
     key,
     !!entry.state.context
@@ -271,7 +271,7 @@ export function App() {
               startBudget={() => navigate("builder")}
               startWallet={() => navigate("wallets")}
               resume={() => navigate(home)}
-              restoreComparison={current.anchor === "comparison-budget"}
+              restoreComparison={current.anchor?.startsWith("comparison-")}
               restoreInspection={current.anchor}
               visible={discovering && !shield}
               savedPeriod={settings.data.period}
@@ -303,12 +303,16 @@ export function App() {
                 picks={target}
                 returnLabel={
                   origin
-                    ? previousVisit?.anchor === "comparison-budget"
+                    ? previousVisit?.anchor?.startsWith("comparison-")
                       ? "Back to comparison"
                       : "Back to " + origin
                     : "Open Discovery"
                 }
-                discover={previousVisit?.route === home ? back : () => navigate(home)}
+                discover={(address?: string) => {
+                  if (previousVisit?.route !== home) return navigate(home)
+                  if (address) reviewStanding(address)
+                  back()
+                }}
                 onReturn={origin ? back : () => navigate(home)}
               />
             </Surface>

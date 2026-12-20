@@ -181,6 +181,51 @@ test("features can move views and share navigation while peer, history and hook 
     'import R, {createElement as make} from "react";export const Good=make(Action);export const Other=R.createElement(Action); export const Body=<article><a href="/">Home</a><Choice value={[current]}>{options.map(x=><Item value={x}/>)}</Choice><Action aria-pressed={flag === true}/><Action aria-pressed={pinned}/><Action onClick={save}/></article>'
   )
   owners(dir.path)
+  for (const [code, reason] of [
+    ["export const View=()=> <button/>", /Button/],
+    [
+      'const controls={Action:"button"} as const;const {Action}=controls;const View=()=> <Action/>',
+      /Button/,
+    ],
+    ['const controls={A:"button"};const {A:Action}=controls;const View=()=> <Action/>', /Button/],
+    [
+      'const Action="button";function Helper(){const Action="span";return <Action/>}function View(){return <Action/>}',
+      /Button/,
+    ],
+    [
+      'function View(){return <Action/>}function Helper(){const Action="span";return <Action/>}const Action="button"',
+      /Button/,
+    ],
+    ['function View(){return <controls.Action/>}const controls={Action:"button"}', /Button/],
+    [
+      'const key="A";const parts={A:"button"};const copy=parts;const Tag=copy[key];const View=()=> <Tag/>',
+      /Button/,
+    ],
+    ['const {Action="button"}={};const View=()=> <Action/>', /Button/],
+    ['const Tag=busy?"button":"span";const View=()=> <Tag/>', /Button/],
+    ['const parts={A:"span",B:"button"};const Tag=parts[choice];const View=()=> <Tag/>', /Button/],
+    [
+      'const Kind="input";const controls={Kind};const {Kind:Amount}=controls;const View=()=> <Amount/>',
+      /Input/,
+    ],
+  ]) {
+    put(nested, code)
+    assert.throws(
+      () => owners(dir.path),
+      (error) => /shared control/.test(error.message) && reason.test(error.message),
+      code
+    )
+  }
+  for (const code of [
+    'const Action="span";function Helper(){const Action="button";return Action}function View(){return <Action/>}',
+    'function Helper(){const Action="button";return Action}function View(){return <Action/>}const Action="span"',
+    'const controls={A:"span",B:"button"};const {A:Label}=controls;const View=()=> <article><Label/></article>',
+    'const View=()=> <Open/>;import {Button as Open} from "@/components/ui/button"',
+    'import {Button} from "@/components/ui/button";const View=()=> <Button/>',
+  ]) {
+    put(nested, code)
+    owners(dir.path)
+  }
   put("node_modules/@base-ui/react/button/index.js", "export const Button = 1")
   put(
     nested,
@@ -553,22 +598,89 @@ function checkControls(tree, file) {
       node = node.expression
     return node
   }
-  const name = (node) => {
-    node = unwrap(node)
-    if (node?.type === "MemberExpression" || node?.type === "JSXMemberExpression") {
-      const key = node.property.expression ?? node.property
-      const base = name(node.object)
-      if (base?.startsWith?.(vendor)) return base + "." + key.value
-      return factories.has(key.value) ? key.value : aliases.get(node.object.value + "." + key.value)
-    }
-    return node?.type === "Identifier"
-      ? (primitives.get(binding(node)) ??
-          imports.get(binding(node)) ??
-          aliases.get(node.value) ??
-          node.value)
-      : node?.value
+  // Resolve the original declaration, including forward references inside functions.
+  // Member names are properties, not lexical identifiers.
+  function declare(pattern, value) {
+    if (pattern.type === "Identifier") aliases.set(binding(pattern), unwrap(value))
+    if (pattern.type === "AssignmentPattern")
+      declare(pattern.left, {
+        type: "ConditionalExpression",
+        consequent: value,
+        alternate: pattern.right,
+      })
+    if (pattern.type === "ObjectPattern")
+      for (const prop of pattern.properties) {
+        if (prop.type === "RestElement") declare(prop.argument, value)
+        else
+          declare(
+            prop.type === "AssignmentPatternProperty"
+              ? prop.value
+                ? { type: "AssignmentPattern", left: prop.key, right: prop.value }
+                : prop.key
+              : prop.value,
+            { type: "MemberExpression", object: value, property: prop.key }
+          )
+      }
   }
-  const tests = new Map()
+  function index(node) {
+    if (!node || typeof node !== "object") return
+    if (node.type === "VariableDeclarator" && node.init) declare(node.id, node.init)
+    for (const child of Object.values(node)) index(child)
+  }
+  index(tree)
+  const risk = (values) =>
+    values.find(
+      (v) => covered.has(v) || roles.has(v) || factories.has(v) || v?.startsWith?.(vendor)
+    ) ?? values[0]
+  function name(node, path = [], seen = new Set()) {
+    node = unwrap(node)
+    if (!node || seen.has(node)) return
+    const next = new Set(seen).add(node)
+    const resolve = (value, rest = path) => name(value, rest, next)
+    if (node.type === "Identifier") {
+      const id = binding(node)
+      const part = primitives.get(id)
+      if (part) return [part, ...path].join(".")
+      if (aliases.has(id)) {
+        const value = resolve(aliases.get(id))
+        // A counted direct export is itself the qualified component. Its
+        // initializer is checked exactly once when visiting the declaration.
+        if (value?.startsWith?.(vendor) && Object.hasOwn(sites[module] ?? {}, node.value))
+          return node.value
+        return value
+      }
+      if (!path.length) return imports.get(id) ?? node.value
+    }
+    if (node.type === "MemberExpression" || node.type === "JSXMemberExpression") {
+      const computed = unwrap(node.property.expression)
+      const key = !computed
+        ? node.property.value
+        : computed.type === "Identifier" && !aliases.has(binding(computed))
+          ? undefined
+          : resolve(computed, [])
+      if (!path.length && factories.has(key)) return key
+      return resolve(node.object, [key, ...path])
+    }
+    if (node.type === "ObjectExpression" && path.length) {
+      const [key, ...rest] = path
+      const values = []
+      for (const prop of node.properties) {
+        if (prop.type === "SpreadElement") values.push(resolve(prop.arguments))
+        else {
+          const field = prop.key ?? prop
+          const label = field.expression ? resolve(field.expression, []) : field.value
+          if (key === undefined || label === key)
+            values.push(resolve(prop.type === "Identifier" ? prop : prop.value, rest))
+        }
+      }
+      return risk(values)
+    }
+    if (node.type === "ConditionalExpression")
+      return risk([resolve(node.consequent), resolve(node.alternate)])
+    if (node.type === "BinaryExpression" && ["||", "&&", "??"].includes(node.operator))
+      return risk([resolve(node.left), resolve(node.right)])
+    if (!path.length) return node.value
+  }
   function visit(node, repeated = false, owner) {
     if (!node || typeof node !== "object") return
     if (
@@ -613,16 +725,12 @@ function checkControls(tree, file) {
         if (target?.startsWith?.(vendor) && owner in (sites[module] ?? {})) {
           // A named direct export (SheetClose or Select) can itself be composed.
           construction(target, owner, value)
-        } else aliases.set(node.id.value, target)
-        tests.set(node.id.value, value)
-        if (value?.type === "ObjectExpression")
-          for (const prop of value.properties)
-            if (prop.key) aliases.set(node.id.value + "." + prop.key.value, name(prop.value))
+        }
       }
     }
     if (repeated && (node.name?.value === "aria-pressed" || node.key?.value === "aria-pressed")) {
       const raw = unwrap(node.value?.expression ?? node.value)
-      const expression = raw?.type === "Identifier" ? tests.get(raw.value) : raw
+      const expression = raw?.type === "Identifier" ? aliases.get(binding(raw)) : raw
       assert.ok(
         !(
           expression?.type === "BinaryExpression" &&

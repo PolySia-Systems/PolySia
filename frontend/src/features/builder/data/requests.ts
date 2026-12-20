@@ -10,7 +10,7 @@ import {
 import { initialExample, reviewRules } from "@/domain/strategy"
 import { verifiedCapacity, verifiedRun } from "@/domain/run"
 import { identical } from "@/platform/transport/values"
-import { validDecision, validFee } from "@/domain/decision"
+import { validDecision, validFee, lastAffordableStep, shareStep } from "@/domain/decision"
 import { sampleFacts } from "@/domain/observation"
 import { policy, ReadError } from "@/platform/transport/client"
 import { exact, unit, sameSize, samePlan, type Draft, type Plan } from "@/domain/strategy"
@@ -162,20 +162,32 @@ export async function example(
   const { data } = await entryExample({ ...policy(signal), body: plan })
   const price = exact(data.price)
   const basis = exact(data.limit ?? data.price)
+  const minimum = exact(data.minimum)
+  const cap = exact(plan.entry_usd)
+  const above = price > exact(plan.rules?.price_max ?? "1")
+  const below = price < exact(plan.rules?.price_min ?? "0")
+  // Only for the illustration. The modeled ask and leader price coincide.
+  const tick = unit / 100n
+  const allowed = (candidate: bigint) =>
+    candidate < unit &&
+    candidate <= exact(plan.rules?.price_max ?? "1") &&
+    (candidate - price) * 100n <= exact(plan.rules?.adverse_cents ?? "0") &&
+    (candidate - price) * 100n <= exact(plan.rules?.slippage_cents ?? "0")
   if (
     !identical(data.plan, plan) ||
     price <= 0n ||
     price >= unit ||
     basis < price ||
     basis >= unit ||
-    exact(data.minimum) <= 0n ||
+    price !== exact(initialExample.price) ||
+    minimum !== exact(initialExample.minimum) ||
+    (data.limit === null) !== (above || below) ||
+    (data.limit !== null && (basis % tick !== 0n || !allowed(basis) || allowed(basis + tick))) ||
     exact(data.examples[0].leader_shares) >= exact(data.examples[1].leader_shares) ||
     exact(data.examples[0].target) > exact(data.examples[1].target) ||
     data.examples.some((row, index) => {
       const { decision } = row
       const reference = initialExample.examples[index]
-      const above = !!plan.rules?.price_max && price > exact(plan.rules.price_max)
-      const below = !!plan.rules?.price_min && price < exact(plan.rules.price_min)
       const leader = exact(row.leader_shares)
       const size = exact(row.target)
       const gross = (size * basis) / unit
@@ -188,8 +200,10 @@ export async function example(
         decision.leader_shares !== row.leader_shares ||
         (decision.cause?.endsWith("_usd") && !exceeded.some((key) => key === decision.cause)) ||
         row.leader_shares !== reference.leader_shares ||
-        price !== exact(initialExample.price) ||
-        exact(data.minimum) !== exact(initialExample.minimum) ||
+        (decision.status === "skip" &&
+          (decision.debit === null || exact(decision.debit) !== 0n || !decision.cause)) ||
+        (decision.status === "unknown" && (decision.debit !== null || decision.cause !== null)) ||
+        (decision.status === "copy" && decision.cause !== null) ||
         !decision.reason.trim() ||
         decision.source_ms !== reference.decision.source_ms ||
         decision.dispatch_ms !== reference.decision.dispatch_ms ||
@@ -197,7 +211,7 @@ export async function example(
         // basis without choosing which of two rules the server should report.
         (decision.cause === "above_limit" && !above) ||
         (decision.cause === "below_limit" && !below) ||
-        (decision.cause === "below_minimum" && size >= exact(data.minimum)) ||
+        (decision.cause === "below_minimum" && size >= minimum) ||
         (decision.cause === "entry_cap" && row.skip !== "target exceeds all-in entry ceiling") ||
         (decision.cause === "source_floor" &&
           exact(row.leader_gross) >= exact(plan.rules?.source_min_usd ?? "0")) ||
@@ -211,19 +225,22 @@ export async function example(
             exact(row.leader_gross) < exact(plan.rules?.source_min_usd ?? "0") ||
             exact(row.target_cost) < exact(plan.rules?.order_min_usd ?? "0"))) ||
         ((data.limit === null || row.skip !== null) && decision.status !== "skip") ||
+        (plan.sizing.mode === "fixed" &&
+          (gross + charge > cap || !lastAffordableStep(gross, basis, cap))) ||
+        (plan.sizing.mode === "minimum" && (size < minimum || size - shareStep >= minimum)) ||
         (plan.sizing.mode === "percentage" &&
-          (leader * exact(plan.sizing.percent)) / unit / unit !== size / (unit / 100n)) ||
+          (leader * exact(plan.sizing.percent)) / (100n * unit * shareStep) !== size / shareStep) ||
         leader <= 0n ||
         exact(row.leader_gross) * unit !== price * leader ||
         (plan.sizing.mode === "mirror" && size !== leader) ||
         gross * unit !== size * basis ||
-        size % (unit / 100n) !== 0n ||
+        size % shareStep !== 0n ||
         !validFee(gross, charge) ||
         gross + charge !== exact(row.target_cost) ||
         exact(row.debit) !== (row.skip === null ? exact(row.target_cost) : 0n) ||
-        (row.skip === "rounded size below market minimum") !== size < exact(data.minimum) ||
+        (row.skip === "rounded size below market minimum") !== size < minimum ||
         (row.skip === "target exceeds all-in entry ceiling") !==
-          (size >= exact(data.minimum) && exact(row.target_cost) > exact(plan.entry_usd)) ||
+          (size >= minimum && exact(row.target_cost) > cap) ||
         row.skip === "target exceeds remaining spendable cash"
       )
     })

@@ -1,8 +1,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { useState, useEffect, useLayoutEffect } from "react"
+import { useContext, useState, useEffect, useLayoutEffect } from "react"
 import { usePage } from "@/platform/workspace/paging"
 import { useAction } from "@/platform/workspace/action"
-import { useActivityRead } from "./use-activity"
+import { ActivityRequests, useActivityRead } from "./use-activity"
 import * as api from "../data/connections"
 
 export function useConnections(id: string | null, select: (id: string | null) => void) {
@@ -14,6 +14,7 @@ export function useConnections(id: string | null, select: (id: string | null) =>
     retry: false,
     refetchInterval: (query) => (api.unsupported(query.state.error) ? false : 5000),
   })
+  const [, updateRequests] = useContext(ActivityRequests)!
   const [rechecking, setRechecking] = useState(false)
   const [present, setPresent] = useState(navigator.onLine)
   const [clock, tick] = useState(() => Date.now())
@@ -36,6 +37,24 @@ export function useConnections(id: string | null, select: (id: string | null) =>
     }
   }, [client])
   const scope = !present || rechecking || records.error ? undefined : records.data
+  useLayoutEffect(() => {
+    if (api.unsupported(records.error)) updateRequests([])
+    else if (scope)
+      updateRequests((previous) => {
+        const current = previous.filter(
+          ({ subject }) =>
+            subject.lifetime === scope.lifetime &&
+            scope.accounts.some(
+              (a) =>
+                a.wallet === subject.wallet &&
+                a.revision === subject.revision &&
+                a.session === subject.session &&
+                a.status === "readable"
+            )
+        )
+        return current.length === previous.length ? previous : current
+      })
+  }, [scope, records.error, updateRequests])
   // Only the very first verified directory may offer a default. Once removed,
   // even a returning wallet needs an explicit choice before private reads.
   const selected = id === "" ? scope?.accounts[0] : scope?.accounts.find((a) => a.wallet === id)

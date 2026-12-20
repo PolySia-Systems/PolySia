@@ -3,7 +3,8 @@ import { intervalTime, observationTime, utc } from "@/platform/format/time"
 import { Button } from "@/components/ui/button"
 import { InputField, FieldSet, FieldLegend, Field, FieldDescription } from "@/components/ui/field"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
-import { useRef } from "react"
+import { useRef, useState } from "react"
+import { DecisionLabel } from "./copy-size"
 import { ChoiceMenu } from "@/components/controls"
 import { guidance, saleQuantities, type Rules } from "@/domain/strategy"
 import type { BuilderState } from "../state/use-builder"
@@ -184,6 +185,8 @@ function WindowExample({ state: s }: { state: BuilderState }) {
 
 export function StrategyRules({ state: s }: { state: BuilderState }) {
   const r = s.input.rules
+  const opened = useRef(r)
+  const [recap, showRecap] = useState(false)
   const timing = useRef<HTMLElement>(null)
   const editing = useRef<HTMLInputElement | null>(null)
   const caret = useRef<[number, number]>([0, 0])
@@ -232,7 +235,19 @@ export function StrategyRules({ state: s }: { state: BuilderState }) {
     )
   }
   return (
-    <Collapsible open={s.rulesOpen} onOpenChange={s.editRules}>
+    <Collapsible
+      open={s.rulesOpen}
+      onOpenChange={(open) => {
+        if (open) opened.current = r
+        const result = document.getElementById("example-result")?.getBoundingClientRect()
+        showRecap(
+          !open &&
+            r !== opened.current &&
+            (!result || result.top < 0 || result.bottom > window.innerHeight)
+        )
+        s.editRules(open)
+      }}
+    >
       <CollapsibleTrigger id="entry-rules" data-visit-anchor="">
         Advanced · Entry rules and protection
       </CollapsibleTrigger>
@@ -241,6 +256,25 @@ export function StrategyRules({ state: s }: { state: BuilderState }) {
           Check the entry rules before preview.{" "}
           {Object.values(s.issues)[0] ?? "Correct the percentage range."}
         </p>
+      )}
+      {!s.rulesOpen && recap && s.exampleVisible && s.validRules && s.validSize && s.plan && (
+        <div className="flex items-center flex-wrap gap-2 text-sm tabular-nums">
+          <span>Simulation · {s.selectedBuy} shares</span>
+          <DecisionLabel state={s} compact />
+          {s.example.data && (
+            <Button
+              variant="secondary"
+              type="button"
+              onClick={() => {
+                const result = document.getElementById("example-result")
+                result?.focus({ preventScroll: true })
+                result?.scrollIntoView({ block: "center" })
+              }}
+            >
+              Review effect
+            </Button>
+          )}
+        </div>
       )}
       {!s.rulesOpen && <RuleSummary value={r} />}
       <CollapsibleContent>

@@ -102,6 +102,21 @@ export function useVisits(route: Destination, key: string, expected: boolean) {
   }
   return {
     current,
+    reviewStanding: (address: string) => {
+      if (!current.parent) return
+      const previous = book.get(current.parent)
+      if (
+        previous?.route === "discovery" &&
+        current.target &&
+        current.target.picks.length === 1 &&
+        current.target.picks[0].address === address
+      )
+        book.update(current.parent, {
+          anchor:
+            (current.target.origin === "Comparison" ? "comparison-standing-" : "standing-") +
+            address,
+        })
+    },
     previousVisit: current.parent ? book.get(current.parent) : undefined,
     next,
     rememberEditor: (field: HTMLElement) => {

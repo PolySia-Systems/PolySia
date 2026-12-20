@@ -2,7 +2,7 @@ import { researchPick } from "@/domain/target"
 import { SearchWallet } from "./ui/search"
 import { Alert } from "@/components/ui/alert"
 import { Empty, EmptyHeader, EmptyTitle, EmptyDescription, EmptyMedia } from "@/components/ui/empty"
-import { observationTime } from "@/platform/format/time"
+import { observationTime, providerTime } from "@/platform/format/time"
 import { Component, type ReactNode, lazy, Suspense, useState, useCallback, useRef } from "react"
 import {
   ArrowLeft,
@@ -231,11 +231,13 @@ export function Discovery({
   const { data: board } = query
   const tryBuy =
     board && active && family === "predictions" && !isStale && !query.isFetching && !board.stale
-      ? () =>
+      ? () => {
+          highlight(active)
           build({
             origin: "Rankings",
             picks: [{ ...researchPick(active.address, board), name: active.name }],
           })
+        }
       : undefined
   function showList() {
     if (chartOnly) expand("chart")
@@ -250,7 +252,11 @@ export function Discovery({
   const hasRows = !!board?.rows.length
   const missing = missingWallet && (
     <Alert>
-      <span className="min-w-0 wrap-anywhere">
+      <span
+        className="min-w-0 wrap-anywhere"
+        tabIndex={-1}
+        id={panel !== "trader" ? "standing-" + missingWallet : undefined}
+      >
         The inspected wallet is no longer on this page. <code>{missingWallet}</code>
       </span>
     </Alert>
@@ -270,12 +276,12 @@ export function Discovery({
   ) : null
   return (
     <>
-      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 mb-2 @max-[20rem]:grid-cols-1">
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 mb-2 @max-[20rem]:grid-cols-1 @min-[55rem]:mb-3">
         <h1 className="@max-[36rem]:text-[1.625rem]" ref={rankStart} tabIndex={-1}>
           Trader discovery
         </h1>
         <div
-          className="row-start-2 col-span-full flex flex-wrap items-center gap-x-3 text-caption text-muted-foreground @max-[26rem]:text-xs"
+          className="row-start-2 col-span-full @min-[55rem]:col-span-1 flex flex-wrap items-center gap-x-3 text-caption text-muted-foreground @max-[26rem]:text-xs"
           role="status"
         >
           {board && (
@@ -292,7 +298,7 @@ export function Discovery({
           )}
           {!board && (query.isPending ? "Loading rankings" : "Rankings unavailable")}
         </div>
-        <div className="flex flex-wrap items-center justify-end gap-1 @max-[36rem]:contents">
+        <div className="flex flex-wrap items-center justify-end @min-[55rem]:row-start-2 @min-[55rem]:col-start-2 gap-1 @max-[36rem]:contents">
           <Button
             id="compare-traders"
             variant="ghost"
@@ -301,18 +307,21 @@ export function Discovery({
             disabled={!hasRows}
           >
             <GitCompareArrows /> Compare{" "}
-            <Badge variant={rows.length ? "default" : "secondary"}>{rows.length}</Badge>
+            <Badge variant={rows.length ? "default" : "secondary"}>
+              {rows.length}
+              <span aria-hidden="true">/{comparisonLimit}</span>
+            </Badge>
             <span className="sr-only">selected {rows.length === 1 ? "trader" : "traders"}</span>
           </Button>
         </div>
-        <div className="col-span-full flex flex-wrap justify-between items-center gap-x-1">
+        <div className="col-span-full flex flex-wrap justify-between items-center gap-x-1 @min-[55rem]:row-start-1 @min-[55rem]:col-start-2 @min-[55rem]:col-span-1 @min-[55rem]:gap-x-4">
           {startBudget && startWallet && (
             <div className="flex flex-wrap gap-x-3 text-sm text-primary @max-[26rem]:text-caption">
               <Button variant="plain" size="plain" onClick={startBudget}>
-                I have a budget
+                Plan a budget
               </Button>
               <Button variant="plain" size="plain" onClick={startWallet}>
-                I know a wallet
+                Public wallets
               </Button>
             </div>
           )}
@@ -497,6 +506,9 @@ export function Discovery({
                 <Card className="p-4 @container">
                   <h2 className="sr-only">Inspected trader</h2>
                   <TraderDetails
+                    reviewTarget={
+                      panel !== "trader" && restoreInspection === "standing-" + active.address
+                    }
                     tryBuy={panel === "trader" ? undefined : tryBuy}
                     board={board}
                     row={active}
@@ -544,9 +556,13 @@ export function Discovery({
             initialFocus={
               restoreComparison && panel === "compare"
                 ? () =>
-                    document.getElementById("comparison-budget") ??
+                    (restoreInspection && document.getElementById(restoreInspection)) ||
+                    document.getElementById("comparison-budget") ||
                     document.getElementById("comparison-title")
-                : panel === "trader" && active && restoreInspection === "try-" + active.address
+                : panel === "trader" &&
+                    restoreInspection &&
+                    (restoreInspection === "try-" + active?.address ||
+                      restoreInspection === "standing-" + (active?.address ?? missingWallet))
                   ? () => document.getElementById(restoreInspection)
                   : undefined
             }
@@ -573,6 +589,7 @@ export function Discovery({
                 build={() => {
                   build({
                     origin: "Comparison",
+                    ...(comparison.earlier && { boardTime: board.observed_at }),
                     picks: comparison.picks.map(({ row, board }) => ({
                       ...researchPick(row.address, board),
                       name: row.name,
@@ -584,11 +601,17 @@ export function Discovery({
               <>
                 <SheetHeader>
                   <SheetTitle>Trader details</SheetTitle>
-                  <SheetDescription>{rankingLabel(board)}</SheetDescription>
+                  <SheetDescription>
+                    {rankingLabel(board)} · {board.source}
+                    <br />
+                    Observed {observationTime(board.observed_at, zone, true)} ·{" "}
+                    {providerTime(board.provider_at, zone)}
+                  </SheetDescription>
                 </SheetHeader>
                 {active && <InspectionSteps board={board} row={active} step={step} close={close} />}
                 {active ? (
                   <TraderDetails
+                    reviewTarget={restoreInspection === "standing-" + active.address}
                     tryBuy={panel === "trader" ? tryBuy : undefined}
                     board={board}
                     row={active}
@@ -597,7 +620,12 @@ export function Discovery({
                     zone={zone}
                   />
                 ) : (
-                  missing
+                  <div id={"standing-" + missingWallet} tabIndex={-1}>
+                    {missing}
+                    <Button variant="outline" onClick={close}>
+                      Back to rankings
+                    </Button>
+                  </div>
                 )}
               </>
             )}

@@ -201,6 +201,103 @@ test("an error carrying a success diagnostic cannot disprove a committed edit", 
   expect(writes).toBe(1)
 })
 
+async function contradictoryPairs(page: Page) {
+  const reference = await page.request.post(sample + "/api/entry-example", {
+    data: rules.initial_example.plan,
+    headers: { Origin: sample },
+  })
+  expect(await reference.json()).toEqual(rules.initial_example)
+  const example = page.getByRole("region", { name: "Copy size example" })
+  const result = page.locator("#example-result")
+  const choose = async (name: string) => {
+    await page.getByRole("combobox", { name: "Copy size" }).click()
+    await page.getByRole("option", { name }).click()
+  }
+  let requests = 0
+  let change: "size" | "limit" | undefined
+  let rows = [0, 1]
+  await page.route("**/api/entry-example", async (r) => {
+    requests++
+    const plan = r.request().postDataJSON()
+    const response = await r.fetch()
+    const data = await response.json()
+    if (change) {
+      const other = structuredClone(plan)
+      if (change === "size")
+        other.sizing = { mode: plan.sizing.mode === "fixed" ? "minimum" : "fixed" }
+      else other.rules.price_max = plan.rules.price_max === "0.51" ? "0.54" : "0.51"
+      const substitute = await (await r.fetch({ postData: other })).json()
+      data.limit = substitute.limit
+      for (const index of rows) {
+        const row = substitute.examples[index]
+        expect(row.target_cost).not.toBe(data.examples[index].target_cost)
+        row.decision.basis = plan
+        data.examples[index] = row
+      }
+    }
+    await r.fulfill({ response, json: data })
+  })
+  const reject = async () => {
+    await expect(example).toContainText("Cannot verify · Debit unknown")
+    await expect(result).toHaveCount(0)
+    await expect(button(page, "Save inactive draft")).toBeDisabled()
+  }
+  change = "size"
+  await choose("Market minimum")
+  const cap = page.getByLabel("Max per buy · USD", { exact: true })
+  await cap.fill("5.01")
+  await reject()
+  rows = [0]
+  await choose("Fixed amount")
+  await reject()
+  rows = [1]
+  await choose("Market minimum")
+  await reject()
+  change = undefined
+  const retry = button(page, "Retry example")
+  {
+    const n = requests
+    await retry.click()
+    await expect(result).toContainText("2.525000 USD debit")
+    expect(requests).toBe(n + 1)
+    await choose("Fixed amount")
+    await expect(result).toContainText("5.009600 USD debit")
+    await choose("Market minimum")
+    await expect(result).toContainText("2.525000 USD debit")
+    expect(requests).toBe(n + 2)
+  }
+  await button(page, "Advanced · Entry rules and protection").click()
+  await button(page, "Customize this draft").click()
+  await button(page, "Which buys to copy").click()
+  const ceiling = page.getByLabel("Maximum · USD/share", { exact: true })
+  await page.getByLabel("Against trader · ¢/share").fill("2")
+  await page.getByLabel("From my quote · ¢/share").fill("2")
+  change = "limit"
+  rows = [0, 1]
+  for (const [price, cost] of [
+    ["0.51", "2.575500"],
+    ["0.54", "2.626000"],
+  ]) {
+    await ceiling.fill(price)
+    await reject()
+    await expect(ceiling).toHaveValue(price)
+    {
+      change = undefined
+      await retry.click()
+      await expect(result).toContainText(cost + " USD debit")
+      change = "limit"
+    }
+  }
+  change = undefined
+  await page.getByLabel("Against trader · ¢/share").fill("1.75")
+  await expect(result).toContainText("2.575500 USD debit")
+  await page.getByLabel("From my quote · ¢/share").fill("0.5")
+  await expect(result).toContainText("2.525000 USD debit")
+  await page.unroute("**/api/entry-example")
+  await page.reload()
+  await button(page, "Reopen").click()
+}
+
 async function compareExamples(page: Page, wallet: string) {
   const calls: unknown[] = []
   const scenario = { wrong: false, contradiction: false, replay: false }
@@ -428,14 +525,22 @@ async function compareExamples(page: Page, wallet: string) {
   await ceiling.fill("۰٫۴۰")
   await expect(ceiling).toHaveValue("0.40")
   await expect(verdict).toContainText("Skip · Price above limit")
-  await expect(box).toContainText("Simulation · Size fits")
+  await expect(box).toContainText("Size fits only")
   await expect(verdict).toContainText("0 USD debit")
-  await expect(box.getByRole("row").last()).toContainText("0.027500 USD fee")
+  await expect(box.getByRole("row").last()).toContainText("0.027500 USD fee if filled")
   await expect(box.getByRole("row").last()).not.toContainText("2.777500 USD")
   const count = calls.length
   await advanced.press("Enter")
   await expect(advanced).toBeFocused()
   await expect(verdict).toContainText("0.50 exceeds 0.40")
+  const local = button(page, "Review effect")
+  await expect(local).toBeInViewport({ ratio: 1 })
+  await expect(local.locator("..")).toContainText("Skip · Price above limit")
+  await expect(local.locator("..")).toContainText("0 USD debit")
+  await local.press("Enter")
+  await expect(advanced).toHaveAttribute("aria-expanded", "false")
+  await expect(result).toBeFocused()
+  await expect(result).toBeInViewport({ ratio: 1 })
   const correct = button(page, "Edit price ceiling")
   const borders = await page.addStyleTag({
     content: '[aria-label="Copy size example"] * {border-color:transparent!important}',
@@ -540,6 +645,7 @@ test("a verified changed preview preserves typed inputs and requires review agai
   )
   await page.goto("/?tool=builder")
   await button(page, "Reopen").click()
+  await contradictoryPairs(page)
   await compareExamples(page, saved.address)
   await button(page, "Reopen").click()
   const entry = page.getByLabel("Per entry · USD", { exact: true })
@@ -2560,7 +2666,7 @@ test("saved research and a watch pass the same original evidence to Builder", as
     await style.evaluate((el) => el.parentNode?.removeChild(el))
     await expect(handoff).toHaveCSS("border-radius", baseline)
     await handoff.click()
-    await expect(page.getByRole("heading", { name: "Assessing · Saved research" })).toBeVisible()
+    await expect(page.getByText("From saved research", { exact: true })).toBeVisible()
     const article = page.getByRole("article").filter({ hasText: a.address })
     await expect(page.getByRole("group", { name: "Assessment 1", exact: true })).toContainText(
       "No provider timestamp"
