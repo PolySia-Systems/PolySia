@@ -124,7 +124,7 @@ def select(edits):
         cases = {p for p in impact if Path(p).parent.as_posix() in ("tests", "tools/tests")
                  and re.fullmatch(r"test\w*\.py", Path(p).name)}
         local = cases - installed - platform
-        for path in cases & platform:
+        for path in (cases & platform) - installed:
             pending.update((INCOMPLETE, "Linux Python suite " + path))
         if impact & installed:
             pending.add("installed Python fixtures")

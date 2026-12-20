@@ -14,7 +14,7 @@ class FocusedFeedback(unittest.TestCase):
         commands, consumers, pending = check.select({"polysia/pricing.py"})
         self.assertIn("polysia/shadow_cycle.py", consumers)
         self.assertIn("tests/test_strategy_policy.py", consumers)
-        self.assertIn("installed Python fixtures", pending)
+        self.assertEqual(pending, {"installed Python fixtures"})
         self.assertTrue(any("test_strategy_policy.py" in c for c in commands))
         self.assertFalse(any("tools/tests" in c or "test_shadow_cycle.py" in c for c in commands))
         commands, _, pending = check.select({"contracts/polysia.openapi.json", "new/unknown"})
