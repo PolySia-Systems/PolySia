@@ -232,7 +232,7 @@ test("read-only alternate composition follows the shared button variant and post
   })
   const button = (name: string) => page.getByRole("button", { name, exact: true })
   let original: string | undefined
-  for (const probe of [false, true]) {
+  for (const probe of [false, true, false]) {
     await substitute(page, info, "statement", probe)
     await button("Execution record").click()
     const report = page.getByRole("article")

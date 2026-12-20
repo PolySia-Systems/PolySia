@@ -9,6 +9,7 @@ import {
   renameSync,
 } from "node:fs"
 import { spawnSync } from "node:child_process"
+import { createHash } from "node:crypto"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { test } from "node:test"
@@ -104,6 +105,10 @@ test("features can move views and share navigation while peer, history and hook 
   put(button, valid)
   owners(dir.path)
   for (const extra of [
+    "export { Base as CompareButton }",
+    "const Raw = Base; export { Raw as CompareButton }",
+    "export const CompareButton = Base",
+    "export default Base",
     "function Extra(){return <button/>}",
     "const Duplicate = () => <Base/>",
     'import {Button as Other} from "@base-ui/react/button";const Alias=Other;const Extra=()=> <Alias/>',
@@ -116,7 +121,11 @@ test("features can move views and share navigation while peer, history and hook 
   }
   put(button, vendor + "function Button({busy}) {return busy ? <Base disabled/> : <Base/>}")
   assert.throws(() => owners(dir.path), /shared control.*button.*Button/)
-  put(button, valid + ';export const Message=()=> <section role="status">Saved</section>')
+  put(
+    button,
+    valid +
+      ';export { Button as CompareButton };export const Message=()=> <section role="status">Saved</section>'
+  )
   owners(dir.path)
   put(nested, "const Local = () => <button>Review</button>; export const Body = <Local/>")
   const literal = lint()
@@ -257,6 +266,51 @@ test("tokens flow from primitives through roles to component decisions", () => {
 })
 
 test("shared CSS and product code keep control styling and financial presentation local", () => {
+  // Offline three-way update rehearsal. The synthetic ancestor removes the
+  // accessible name from the actual owner. It is not a registry provenance claim.
+  using dir = mkdtempDisposableSync(join(tmpdir(), "polysia-update-"))
+  const local = source("src/components/ui/sheet.tsx")
+  const label = /<span className="sr-only">Close<\/span>/
+  const ancestor = local.replace(label, "")
+  const improved = ancestor.replace(
+    "transition duration-200",
+    "transition motion-reduce:transition-none duration-200"
+  )
+  const digest = (body) => createHash("sha256").update(body).digest("hex")
+  const pin = digest(ancestor)
+  function candidate(base, next) {
+    assert.equal(digest(base), pin, "Untrusted component source")
+    for (const [file, body] of Object.entries({ local, base, next }))
+      writeFileSync(join(dir.path, file), body)
+    const result = spawnSync("git", ["merge-file", "-p", "local", "base", "next"], {
+      cwd: dir.path,
+      encoding: "utf8",
+    })
+    assert.ifError(result.error)
+    assert.equal(result.status, 0, "Overlapping component changes")
+    assert.match(result.stdout, label, "Missing accessible close action")
+    return result.stdout
+  }
+  assert.notEqual(improved, ancestor)
+  assert.equal(
+    candidate(ancestor, improved),
+    local.replace(
+      "transition duration-200",
+      "transition motion-reduce:transition-none duration-200"
+    )
+  )
+  assert.throws(() => candidate(ancestor + " ", improved), /Untrusted component source/)
+  assert.throws(
+    () =>
+      candidate(
+        ancestor,
+        ancestor
+          .replace("<XIcon />", "<XIcon /> Dismiss")
+          .replace(/Dismiss\s+<\/SheetClose>/, "Dismiss</SheetClose>")
+      ),
+    /Overlapping component changes/
+  )
+  assert.doesNotMatch(improved, label)
   const manifest = JSON.parse(source("package.json"))
   const packages = Object.keys({ ...manifest.dependencies, ...manifest.devDependencies })
   css.walkAtRules("import", (rule) => {
@@ -556,6 +610,30 @@ function checkControls(tree, file) {
     for (const child of Object.values(node)) visit(child, repeated, owner)
   }
   visit(tree)
+  // Exports may precede the local binding. A second name for the public
+  // wrapper is fine, but a vendor alias would bypass the wrapper entirely.
+  for (const statement of tree.body) {
+    const exports =
+      statement.type === "ExportNamedDeclaration" && !statement.source
+        ? statement.specifiers.map((spec) => spec.orig)
+        : statement.type === "ExportDefaultExpression"
+          ? [statement.expression]
+          : statement.type === "ExportDeclaration" &&
+              statement.declaration.type === "VariableDeclaration"
+            ? statement.declaration.declarations.map((d) => d.id)
+            : []
+    for (const item of exports) {
+      const target = name(item)
+      assert.ok(
+        !target?.startsWith?.(vendor),
+        "shared control " +
+          file +
+          " · export the qualified " +
+          target?.slice?.(vendor.length) +
+          " wrapper"
+      )
+    }
+  }
   assert.deepEqual([...allowed], [], "Missing shared control in " + file + " " + [...allowed])
 }
 

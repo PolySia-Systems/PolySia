@@ -40,6 +40,7 @@ test("decimal precision and keyboard review survive a change of host", async ({ 
   const trigger = page.getByRole("button", { name: "Review amount" })
   await trigger.press("Enter")
   const sheet = page.getByRole("dialog", { name: "Amount" })
+  await expect(sheet.getByRole("button", { name: "Close", exact: true })).toBeVisible()
   await expect(sheet.getByRole("button", { name: "Unavailable" })).toBeDisabled()
   await expect(sheet.getByRole("status")).toHaveText("0")
   await sheet.getByRole("button", { name: "Record" }).press("Space")

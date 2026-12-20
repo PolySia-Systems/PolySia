@@ -120,7 +120,8 @@ def select(edits):
         commands.append(("root", "git", "diff", "--check", "HEAD"))
         commands.append(("root", "git", "diff", "--cached", "--check"))
         pending.add("review instructions, links and obligations")
-    if edits & GUIDANCE:
+    if edits & GUIDANCE or any(Path(path).name.casefold() in {"design.md", "product.md", "skill.md"}
+                               for path in docs):
         pending.add("confirm effective assignment and review routes in the client")
         if py:
             py.add("tools/tests/test_check.py")

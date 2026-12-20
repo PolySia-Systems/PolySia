@@ -10,56 +10,79 @@ export async function substitute(
   const alternate = mode === "planner" || mode === "statement"
   const { build, normalizePath } = await import("vite")
   const dir = info.outputPath(probe ? "perturbed" : "substitution")
+  const targets = new Map<string, string>()
+  if (mode === "inspection") {
+    targets.set(
+      "app/destinations.ts",
+      `
+      import { destinations as items } from "./destinations.ts?qualified"
+      export * from "./destinations.ts?qualified"
+      const index = id => {
+        const matches = items.filter(item => item.id === id)
+        if(matches.length !== 1) throw Error("Expected one destination " + id)
+        return items.indexOf(matches[0])
+      }
+      const first = index("discovery"), second = index("library")
+      if (first >= second) throw Error("Expected a change to the original destination order")
+      export const destinations = [...items]
+      destinations[first] = items[second]
+      destinations[second] = items[first]
+    `
+    )
+  }
+  if (probe) {
+    // Delegate through the real owners, including refs, disabled state and portal props.
+    targets.set(
+      "components/ui/button.tsx",
+      `
+      import { Button as Owner } from "./button.tsx?qualified"
+      export * from "./button.tsx?qualified"
+      export function Button(props) {
+        return <Owner {...props} style={props.variant === "outline"
+          ? {...props.style, textDecorationLine:"underline"} : props.style}/>
+      }
+    `
+    )
+    targets.set(
+      "components/ui/toggle-group.tsx",
+      `
+      import { ToggleGroupItem as Owner } from "./toggle-group.tsx?qualified"
+      export * from "./toggle-group.tsx?qualified"
+      export function ToggleGroupItem(props) {
+        return <Owner {...props} className={[props.className,"data-pressed:bg-picked"].join(" ")}/>
+      }
+    `
+    )
+  }
+  const resolved = new Set<string>()
   await build({
     logLevel: "error",
     build: { outDir: dir },
-    plugins: alternate
-      ? [
-          {
-            name: "independent-consumer",
-            enforce: "pre",
-            transform(source, id) {
-              if (probe && normalizePath(id).endsWith("/src/components/ui/toggle-group.tsx"))
-                return source.replace("data-pressed:bg-surface", "data-pressed:bg-picked")
-              if (probe && normalizePath(id).endsWith("/src/components/ui/button.tsx")) {
-                // A single variant change at the control owner, discarded with this build.
-                return source.replace(
-                  "shadow-panel hover:bg-muted",
-                  "shadow-panel underline hover:bg-muted"
-                )
-              }
-            },
-            generateBundle(_, bundle) {
-              const ids = Object.values(bundle)
-                .flatMap((item) => (item.type === "chunk" ? Object.keys(item.modules) : []))
-                .map(normalizePath)
-              expect(ids.some((id) => id.endsWith("/tests/alternate.tsx"))).toBe(true)
-              expect(
-                ids.filter((id) => /\/src\/(app\/App\.tsx|features\/[^/]+\/(state|ui)\/)/.test(id))
-              ).toEqual([])
-            },
-          },
-        ]
-      : mode === "inspection"
-        ? [
-            {
-              name: "reorder-destinations",
-              enforce: "pre",
-              transform(source, id) {
-                if (!normalizePath(id).endsWith("/src/app/destinations.ts")) return
-                const lines = source.split("\n")
-                const i = lines.findIndex((l) => l.includes('id: "discovery"'))
-                const j = lines.findIndex((l) => l.includes('id: "library"'))
-                expect(i).toBeGreaterThan(0)
-                expect(j).toBeGreaterThan(i)
-                const item = lines[i]
-                lines[i] = lines[j]
-                lines[j] = item
-                return lines.join("\n")
-              },
-            },
-          ]
-        : [],
+    plugins: [
+      {
+        name: "qualified-consumers",
+        enforce: "pre",
+        transform(_, id) {
+          for (const [file, variation] of targets) {
+            if (normalizePath(id) !== normalizePath(resolve("src", file))) continue
+            expect(resolved.has(file), "Ambiguous substitution " + file).toBe(false)
+            resolved.add(file)
+            return variation
+          }
+        },
+        generateBundle(_, bundle) {
+          expect([...resolved].sort()).toEqual([...targets.keys()].sort())
+          if (!alternate) return
+          const ids = Object.values(bundle)
+            .flatMap((item) => (item.type === "chunk" ? Object.keys(item.modules) : []))
+            .map(normalizePath)
+          expect(ids.some((id) => id.endsWith("/tests/alternate.tsx"))).toBe(true)
+          expect(
+            ids.filter((id) => /\/src\/(app\/App\.tsx|features\/[^/]+\/(state|ui)\/)/.test(id))
+          ).toEqual([])
+        },
+      },
+    ],
     resolve: {
       alias: alternate
         ? [{ find: /^\.\/App$/, replacement: resolve("tests/alternate.tsx") }]

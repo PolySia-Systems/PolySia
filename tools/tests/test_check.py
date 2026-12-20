@@ -1,5 +1,6 @@
 """Local diagnostics may narrow work but never grant installed authority."""
 
+import json
 import os
 from pathlib import Path
 import re
@@ -62,7 +63,7 @@ class FocusedFeedback(unittest.TestCase):
             for command in ("npm run lint", "npm run architecture", "python3 -m tests.required_unittest tools/tests"):
                 self.assertIn(command, [line.strip() for line in read(workflow).splitlines()], workflow)
             self.assertIn("required-host.js tests/architecture.mjs",
-                          check.json.loads(read("frontend/package.json"))["scripts"]["architecture"])
+                          json.loads(read("frontend/package.json"))["scripts"]["architecture"])
 
         verify(files, {})
         for missing in entries | {example}:
@@ -110,7 +111,8 @@ class FocusedFeedback(unittest.TestCase):
                     agents = config["agents"]
                     self.assertEqual(settings(role), (agents["default_subagent_model"],
                                                       agents["default_subagent_reasoning_effort"]))
-        for path in check.GUIDANCE:
+        for path in check.GUIDANCE | {"frontend/src/features/builder/ui/DESIGN.md",
+                                      "frontend/PRODUCT.md", "frontend/.agents/skills/dev/SKILL.md"}:
             commands, _, pending = check.select({path})
             self.assertEqual(commands[-1], ("root", *check.PYTHON, "tools/tests", "test_check.py"))
             self.assertNotIn(check.INCOMPLETE, pending)
