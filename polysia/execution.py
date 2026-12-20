@@ -361,17 +361,29 @@ class DeferredSale(Withheld):
     """Verified source change without an executable order. No reservation or future authority."""
 
 
+def claim_action(claims, event):
+    keys = policy.action_keys(event)
+    require(claims.isdisjoint(keys), "Source fill already claimed")
+    claims.update(keys)
+
+
+def claim_source(claims, event, others):
+    """Outcome ownership spans the wallet. Source claims belong to one draft."""
+    require(compatible_outcome(event, ((a["order"]["asset"], a["venue"]["signal"])
+                                       for *_, a in others)), "Ambiguous outcome identity or conflicting market identity")
+    claim_action(claims, event)
+
+
 class SaleHistory:
     """One opening's contiguous source reductions, including deferred observations."""
 
     def __init__(self):
-        self.ids = set()
-        self.fragments = set()
+        self.claims = set()
         self.last = self.initial = self.remaining = None
 
     def add(self, event, acquired):
-        fragments = policy.fragment_ids(event)
-        require(event["id"] not in self.ids and self.fragments.isdisjoint(fragments), "Source fill already claimed")
+        # A withheld order can still carry an observed fraction on this opening.
+        claim_action(self.claims, event)
         require(event.get("contiguous") and event.get("before_shares")
                 and (self.last is None or self.last < event["source_ms"]), "Unknown or discontinuous leader inventory")
         before = D(event["before_shares"])
@@ -383,24 +395,36 @@ class SaleHistory:
             target = policy.reduction_target(acquired, [*prior, (sold, before)], pricing.CENT)
         except ValueError as exc:
             raise Withheld(str(exc)) from exc
-        self.ids.add(event["id"])
-        self.fragments.update(fragments)
         self.initial = self.initial or before
         self.remaining = before - sold
         self.last = event.get("source_until_ms", event["source_ms"])
         return target
 
 
-def reduction_history(db, wallet, opening, event, prior, acquired):
-    history = SaleHistory()
-    for signal, in db.execute("""SELECT CASE WHEN e.evidence->>'kind'='leader_sale' THEN e.evidence->'signal'
-           ELSE i.approved->'venue'->'signal' END FROM execution_events e
-           JOIN execution_intents i ON i.id=e.intent WHERE e.wallet=%s AND
-           ((e.intent=%s AND e.evidence->>'kind'='leader_sale') OR
-            (i.approved->>'opening'=%s AND e.evidence->>'kind'='approved' AND i.id<>%s))
-           ORDER BY e.seq""",(wallet,opening,opening,prior["order"]["id"] if prior else opening)):
-        history.add(signal, acquired)
-    return history.add(event, acquired)
+def prior_sales(db, wallet, draft, opening, prior, claims):
+    """Read deferred claims across the draft and ordered reductions for this opening once."""
+    deferred, signals, trigger = set(), [], None
+    for key, kind, signal, reason, bid in db.execute("""
+        SELECT e.intent::text, e.evidence->>'kind',
+               CASE WHEN e.evidence->>'kind'='leader_sale' THEN e.evidence->'signal'
+                    ELSE i.approved->'venue'->'signal' END,
+               CASE WHEN i.approved->>'protective'='true' THEN i.approved->>'exit_reason' END,
+               i.approved->'venue'->'book'->>'bid'
+        FROM execution_events e JOIN execution_intents i ON i.id=e.intent
+        WHERE e.wallet=%s AND i.draft=%s AND (e.evidence->>'kind'='leader_sale'
+            OR (e.evidence->>'kind'='approved' AND i.approved->>'opening'=%s))
+        ORDER BY e.seq""", (wallet, draft, opening)):
+        if kind == "leader_sale":
+            claims.update(policy.action_keys(signal))
+            deferred.add(key)
+            if key == opening:
+                signals.append(signal)
+        else:
+            if reason is not None and trigger is None:
+                trigger = reason, bid
+            if not prior or key != prior["order"]["id"]:
+                signals.append(signal)
+    return deferred, signals, trigger
 
 
 def reduction_lot(lots, opening, draft_id, event):
@@ -432,8 +456,11 @@ def reduction_cost(lot, event, book, venue, prior_trigger, target, prior=None):
     draft = lot.approval["terms"]
     rules = draft.get("rules",{})
     bid = D(book["bid"])
-    trigger = prior_trigger["exit_reason"] if prior_trigger else policy.trigger(rules,lot.cost,lot.purchased,bid)
-    trigger_bid = prior_trigger["venue"]["book"]["bid"] if prior_trigger else book["bid"] if trigger else None
+    if prior_trigger:
+        trigger, trigger_bid = prior_trigger
+    else:
+        trigger = policy.trigger(rules,lot.cost,lot.purchased,bid)
+        trigger_bid = book["bid"] if trigger else None
     copied = event["side"]=="SELL" and draft["policy"]==policy.EXIT_ON_LATER_SALE
     require(trigger or copied,"No authorized reduction trigger")
     size = lot.remaining
@@ -454,7 +481,8 @@ def reduction_cost(lot, event, book, venue, prior_trigger, target, prior=None):
     return size, limit, charge, trigger, trigger_bid
 
 
-def reduction(db,subject,grant,draft_id,opening,venue,private,event,book,others,fills,prior,identity,revision,owner,lots):
+def reduction(subject,grant,draft_id,opening,venue,private,event,book,others,fills,prior,identity,revision,owner,lots,
+              signals,prior_trigger):
     """Only proven settled inventory may leave an attributed opening. Never replenish entry capacity."""
     funds,positions,_,snapshot = private
     asset = event["asset"]
@@ -463,15 +491,14 @@ def reduction(db,subject,grant,draft_id,opening,venue,private,event,book,others,
     draft = opened["terms"]
     # A reservation is durable. A preview is not an instruction. Reuse an
     # authorized trigger even if its first IOC was withheld or only partly filled.
-    prior_trigger = db.execute("""SELECT approved FROM execution_intents i JOIN execution_events e
-        ON e.intent=i.id AND e.evidence->>'kind'='approved'
-        WHERE i.wallet=%s AND approved->>'opening'=%s AND approved->>'protective'='true'
-        ORDER BY e.seq LIMIT 1""",(subject.wallet,opening)).fetchone()
     def target():
-        return reduction_history(db, subject.wallet, opening, event, prior, lot.purchased)
+        history = SaleHistory()
+        for signal in signals:
+            history.add(signal, lot.purchased)
+        return history.add(event, lot.purchased)
 
     size, limit, charge, trigger, trigger_bid = reduction_cost(
-        lot, event, book, venue, prior_trigger[0] if prior_trigger else None, target, prior)
+        lot, event, book, venue, prior_trigger, target, prior)
     check_limits(grant, True, size, charge, used=None, traded=turnover(others, fills),
                  fees=sum((D(row[-1]["max_fee"]) for row in others), D(0)))
     order = dict(id=prior["order"]["id"] if prior else identity or str(uuid4()),asset=asset,side="SELL",
@@ -619,7 +646,7 @@ def entry_cost(grant, draft, venue, others, fills, lots, uncommitted, used, prio
     return size, limit, debit, charge, window
 
 
-def entry_opening(lots, asset, draft, digest, has_deferred):
+def entry_opening(lots, asset, draft, digest, deferred):
     """A later purchase cannot enlarge the basis of an observed reduction."""
     active = [(key,lot) for key,lot in lots.items() if lot.asset==asset and lot.approval["draft"]==draft["id"]
               and (lot.remaining or lot.pending)]
@@ -628,7 +655,7 @@ def entry_opening(lots, asset, draft, digest, has_deferred):
         return None, None
     key,lot = active[0]
     require(not lot.pending and not lot.reducing and lot.approval["terms_id"]==digest
-            and lot.approval["revision"]==draft["revision"] and not has_deferred(key),
+            and lot.approval["revision"]==draft["revision"] and key not in deferred,
             "Reconcile prior reductions or uncertain inventory before adding")
     return key, lot.basis()
 
@@ -652,26 +679,27 @@ def calculate(db, peer, subject, draft_id, venue, private, *, prior=None, identi
     asset = event["asset"]
     entries, fills = usage(db,subject.wallet)
     others = [r for r in entries if prior is None or r[0]!=prior["order"]["id"]]
-    require(compatible_outcome(event,((a["order"]["asset"],a["venue"]["signal"])
-            for *_,a in others)), "Ambiguous outcome identity or conflicting market identity")
+    claims = set()
     for intent,key,_,_,approval in others:
         verify_ownership(approval,intent,subject,owner,grant)
         if key==draft_id:
-            require(not policy.same_action(approval["venue"]["signal"],event), "Source fill already claimed")
+            claims.update(policy.action_keys(approval["venue"]["signal"]))
+    deferred = set()
+    if opening or (claims and draft.get("rules", {}).get("fraction_sold")):
+        deferred, signals, trigger = prior_sales(db, subject.wallet, draft_id, opening, prior, claims)
+    claim_source(claims, event, others)
     check_private(peer,subject,private)
     lots = verified_inventory(others,fills,positions,funds,asset)
     if opening:
-        return reduction(db,subject,grant,draft_id,opening,venue,private,event,book,others,fills,prior,identity,revision,owner,lots)
+        return reduction(subject,grant,draft_id,opening,venue,private,event,book,others,fills,prior,identity,revision,owner,lots,
+                         signals,trigger)
     require(grant.strategies.get(draft_id)==digest and event["leader"]==draft["address"]
             and event["side"]=="BUY", "Strategy or source identity changed")
     used = sum((commitment(i,r,fills) for i,_,_,r,_ in others),D(0))
     included = reflected(private,others,fills)
     uncommitted = D(funds.available)-(used-included)
     size, limit, debit, charge, window = entry_cost(grant, draft, venue, others, fills, lots, uncommitted, used, prior)
-    def has_deferred(key):
-        return db.execute("""SELECT 1 FROM execution_events WHERE intent=%s
-                             AND evidence->>'kind'='leader_sale' LIMIT 1""",(key,)).fetchone()
-    opening_id, basis = entry_opening(lots, asset, draft, digest, has_deferred)
+    opening_id, basis = entry_opening(lots, asset, draft, digest, deferred)
     order = dict(id=prior["order"]["id"] if prior else identity or str(uuid4()), asset=asset, side="BUY", size=stamp(size),
                  limit=stamp(limit), book=book, book_model="L2_MBP")
     return dict(mode="live",environment="isolated",wallet=subject.wallet,subject=subject.model_dump(),

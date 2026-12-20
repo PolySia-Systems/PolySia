@@ -350,6 +350,29 @@ class StoppedSource(TestCase):
         events.insert(sale_start, observation)
         check("4")
 
+        # A follower cannot consume the opening's execution again under a
+        # different action or fragment arrangement. Keep the economics fixed.
+        original = a["venue"]["signal"]
+        prior["id"] = original["id"]
+        check("4", "already claimed")
+        prior["id"] = "small"
+        for parts, error in (("ABC", None), ("AAC", "already claimed"), ("ABA", "already claimed"),
+                             ("ABB", "already claimed"), ("ABC", None)):
+            for action, part in zip((original, prior, signal), parts, strict=True):
+                action["fragments"] = [dict(id=part, shares=action["shares"], price=action["price"],
+                                            source_ms=action["source_ms"])]
+            events[1]["evidence"]["review"] = execution.approval_stamp(account["lifetime"], a)
+            with self.subTest(fragments=parts):
+                check("4", error)
+        part = dict(signal["fragments"][0], shares="1")
+        signal["fragments"] = [part, dict(part, id="A")]
+        check("4", "already claimed")
+        signal["fragments"][1]["id"] = "D"
+        check("4")
+        for action in (original, prior, signal):
+            del action["fragments"]
+        events[1]["evidence"]["review"] = execution.approval_stamp(account["lifetime"], a)
+
         # Older journals can contain equivalent terminal totals in different
         # decimal formats. A dispute can reopen the order, a repeat cannot.
         later = dict(prior, id="later", before_shares="2", source_ms=250, received_ms=251)

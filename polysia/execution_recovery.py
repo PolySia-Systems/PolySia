@@ -97,6 +97,7 @@ def verify_admissions(events, intents, grant):
     """
     active, terminal, disputed, triggers = {}, set(), set(), {}
     sales, targets = defaultdict(orders.SaleHistory), {}
+    claims, deferred = defaultdict(set), set()
     fills, sold = defaultdict(dict), defaultdict(D)
     closed_fees = closed_turnover = D(0)
     for row in events:
@@ -104,7 +105,8 @@ def verify_admissions(events, intents, grant):
         kind = entry["kind"]
         if kind in ("control", "withheld"):
             for cancelled in entry["withheld"] if kind == "control" else [key]:
-                del active[cancelled]
+                *_, approval = active.pop(cancelled)
+                claims[approval["draft"]].difference_update(orders.policy.action_keys(approval["venue"]["signal"]))
             if kind == "control" and entry["request"]["action"] == "tighten":
                 grant = grant.model_copy(update={"maximum":entry["request"]["maximum"]})
             continue
@@ -123,6 +125,7 @@ def verify_admissions(events, intents, grant):
                     lot.reducing = True
             if kind == "leader_sale":
                 signal = orders.SourceTrade.model_validate(entry["signal"]).model_dump(exclude_unset=True)
+                orders.claim_source(claims[a["draft"]], signal, others)
                 lot = orders.reduction_lot(lots, key, a["draft"], signal)
                 require(a["terms"].get("rules", {}).get("fraction_sold") and signal["side"] == "SELL"
                         and a["terms"]["policy"] == orders.policy.EXIT_ON_LATER_SALE and key not in triggers
@@ -130,9 +133,14 @@ def verify_admissions(events, intents, grant):
                         and signal["received_ms"] - signal["source_ms"] <= orders.pricing.MAX_DELAY_MS,
                         "Unverified deferred sale")
                 sales[key].add(signal, lot.purchased)
+                deferred.add(key)
                 continue
             venue = orders.Venue.model_validate(a["venue"])
-            if kind == "dispatch":
+            if kind == "approved":
+                # The claim survives closure. Dispatch rechecks the same
+                # immutable approval, never a second claim on its own source.
+                orders.claim_source(claims[a["draft"]], a["venue"]["signal"], others)
+            else:
                 # The receiver waits after approval. Recheck the recorded clock
                 # against the same source, book, policy and grant at handoff.
                 venue = venue.model_copy(update={"earliest_ms":entry["earliest"], "latest_ms":entry["at"]})
@@ -153,7 +161,7 @@ def verify_admissions(events, intents, grant):
                 require((a["protective"], a["trigger_bid"], a["exit_reason"]) ==
                         (bool(trigger), bid, trigger or "later leader sale"), "Unverified reduction trigger")
                 if trigger:
-                    triggers.setdefault(a["opening"], a)
+                    triggers.setdefault(a["opening"], (trigger, bid))
                 orders.check_limits(grant, True, size, charge, used=None,
                     traded=closed_turnover + orders.turnover(others, fills),
                     fees=closed_fees + sum(D(r[-1]["max_fee"]) for r in others))
@@ -161,8 +169,7 @@ def verify_admissions(events, intents, grant):
                 used = sum((orders.commitment(i, r, fills) for i, _, _, r, _ in others), D(0))
                 size, limit, debit, fee, window = orders.entry_cost(grant, a["terms"], venue, others, fills, lots,
                     D(a["available"]), used, closed_turnover=closed_turnover, closed_fees=closed_fees)
-                opening, basis = orders.entry_opening(lots, order["asset"], a["terms"], a["terms_id"],
-                                                      lambda i: i in sales)
+                opening, basis = orders.entry_opening(lots, order["asset"], a["terms"], a["terms_id"], deferred)
                 require(a["position_id"] == (opening or key) and a.get("position_before") == basis,
                         "Unverified entry inventory")
                 require(a["window"] == window and (D(order["size"]), D(order["limit"]), reserve, charge)
@@ -222,6 +229,7 @@ def verify_account(account, events, intents, receipts, grants, depth):
     revision, generation, maximum = 1, grant.generation, provision["maximum"]
     stopped = paused = False
     pending = set()
+    recorded = set()
     history = {}
     for row in events[1:]:
         key, entry = row["intent"], row["evidence"]
@@ -250,6 +258,10 @@ def verify_account(account, events, intents, receipts, grants, depth):
                     "Missing or repeated original approval.")
             intent = intents[key]
             a, draft = intent["approved"], intent["draft"]
+            # The wallet's unique intent key persists even after cancellation.
+            source = draft, intent["source_action"]
+            require(source not in recorded, "Original economic action already recorded")
+            recorded.add(source)
             orders.verify_ownership(a, key, subject, owner, grant)
             orders.check_action(grant, a.get("opening"), paused, stopped)
             event, book = orders.check_venue(grant, orders.Venue.model_validate(a["venue"]))

@@ -379,6 +379,8 @@ class Execution(TestCase):
         s = prepare(p,self.drafts,rights=["increase","cancel","reconcile"])
         self.addCleanup(self.cleanup,p)
         p.venue = observation(p,self.leader)
+        from polysia.shadow_evidence import Fragment
+        p.venue.signal.fragments = [Fragment(id="unsent", source_ms=p.venue.signal.source_ms, shares="11", price="0.50")]
         key = run.reserve(p,s,self.key,p.venue)
         s = self.resume_reading(p,s)
         cancel = request(s,key)
@@ -389,7 +391,10 @@ class Execution(TestCase):
         self.assertEqual(D(first.committed),0)
         with self.assertRaises(run.Withheld):
             run.dispatch(p,s,key)
-        p.venue = observation(p,self.leader)
+        # Cancellation releases the unsent fragment, never the unique intent key.
+        with self.assertRaisesRegex(run.Withheld, "already recorded"):
+            run.reserve(p,s,self.key,p.venue)
+        p.venue.signal.id = ref()
         dispatched = run.reserve(p,s,self.key,p.venue)
         p.lost = True
         with self.assertRaises(TimeoutError):
@@ -405,6 +410,7 @@ class Execution(TestCase):
         run.reconcile(p,s,dispatched)
         self.assertEqual(run.inspect(p,s)["committed"],"1.010000")
         self.assertEqual(p.admissions,[dispatched])
+        self.verify_stopped(p, s)
 
     def test_reduction_after_pause_reconciles_one_late_partial_and_exact_inventory(self):
         rules = dict(RULE,windows=[window(80,100)],stop_loss="10",sell_floor="0.35",max_entries=1)
@@ -539,11 +545,14 @@ class Execution(TestCase):
                     per_order="10.00")
         self.addCleanup(self.cleanup,p)
         at = START+240000
-        def offer(size, opening=None, *, before=None, depth="30", minimum="1", other=False, contiguous=True):
+        def offer(size, opening=None, *, before=None, depth="30", minimum="1", other=False, contiguous=True,
+                  fragment=None):
             nonlocal at
             at += 1000
             signal = action(at,leader=self.leader,id=ref(),price="0.49" if opening else "0.50",
                             shares=size,outcome_index=0,side="SELL" if opening else "BUY")
+            if fragment:
+                signal.update(complete=True, fragments=[dict(id=fragment, shares=size, price=signal["price"], source_ms=at)])
             if before is not None:
                 signal.update(before_shares=before,contiguous=contiguous)
             if other:
@@ -656,7 +665,7 @@ print(json.dumps([report.model_dump(),quote.model_dump()]))
     def test_confirmed_repeat_position_and_reopening_do_not_reuse_closed_inventory(self):
         p,s,offer,take = self.portfolio()
         first = take(offer("6"),"6")
-        second = offer("6")
+        second = offer("6", fragment="addition")
         p.owned = "6.01"
         with self.assertRaisesRegex(run.Withheld,"inventory"):
             run.preview(p,second)
@@ -665,7 +674,9 @@ print(json.dumps([report.model_dump(),quote.model_dump()]))
         with self.assertRaises(run.Withheld):
             run.preview(p,second)
         self.assertEqual(p.owned,"12.00")
-        sale = take(offer("25",first,before="100"),"3")
+        with self.assertRaisesRegex(run.Withheld, "already claimed"):
+            run.preview(p,offer("25",first,before="100",fragment="addition"))
+        sale = take(offer("25",first,before="100",fragment="closed"),"3")
         self.assertEqual(D(p.owned),9)
         report = run.inspect(p,s,activity=True)
         self.assertEqual(D(report.committed),D("6.06"))
@@ -685,6 +696,8 @@ print(json.dumps([report.model_dump(),quote.model_dump()]))
         self.assertEqual(report.orders[0].operation,sale)
         take(again,"9")
         self.assertEqual(D(p.owned),0)
+        with self.assertRaisesRegex(run.Withheld, "already claimed"):
+            run.preview(p,offer("6",fragment="closed"))
         third = take(offer("6"),"6")
         with self.assertRaises(run.Withheld):
             run.preview(p,offer("25",first,before="100"))
@@ -693,6 +706,8 @@ print(json.dumps([report.model_dump(),quote.model_dump()]))
         take(offer("6",other=True),"6")
         self.assertEqual(len(p.admissions),7)
         self.assertEqual(D(run.inspect(p,s)["committed"]),D("12.12"))
+        run.control(p, s, ref(), 1, "stop")
+        self.verify_stopped(p, s)
         p,_,offer,take = self.portfolio(repeat=False)
         take(offer("6"),"6")
         with self.assertRaisesRegex(run.Withheld,"First entry"):
@@ -746,12 +761,22 @@ print(json.dumps([report.model_dump(),quote.model_dump()]))
         from tests.recovery_fixture import held_snapshot
 
         p,s,offer,take = self.portfolio()
-        opening = take(offer("2"), "2")
+        opening = take(offer("2", fragment="A"), "2")
+        original = p.venue.signal.id
+        for duplicate in ("id", "fragment"):
+            request = offer("1", opening, before="5", fragment="A" if duplicate == "fragment" else "B")
+            if duplicate == "id":
+                p.venue.signal.id = original
+            with self.assertRaisesRegex(run.Withheld, "already claimed"):
+                run.preview(p, request)
         with self.assertRaisesRegex(run.Withheld, "minimum"):
-            run.preview(p, offer("1", opening, before="5"))
+            run.preview(p, offer("1", opening, before="5", fragment="B"))
         with self.assertRaisesRegex(run.Withheld, "before adding"):
             run.preview(p, offer("2"))
-        sale = take(offer("2", opening, before="4"), "1.20")
+        for fragment in ("A", "B"):
+            with self.assertRaisesRegex(run.Withheld, "already claimed"):
+                run.preview(p, offer("2", opening, before="4", fragment=fragment))
+        sale = take(offer("2", opening, before="4", fragment="C"), "1.20")
         self.assertEqual(D(p.owned), D("0.80"))
         with connect() as db:
             def receipts():
@@ -761,8 +786,11 @@ print(json.dumps([report.model_dump(),quote.model_dump()]))
                 p.orders_seen[sale]["cumulative"] = amount
                 self.assertEqual(run.reconcile(p, s, sale)["status"], "closed")
                 self.assertEqual(receipts(), before)
+        for fragment in ("A", "B", "C"):
+            with self.assertRaisesRegex(run.Withheld, "already claimed"):
+                run.preview(p, offer("1", opening, before="2", fragment=fragment))
         with self.assertRaisesRegex(run.Withheld, "minimum"):
-            run.preview(p, offer("1", opening, before="2"))
+            run.preview(p, offer("1", opening, before="2", fragment="D"))
         run.control(p, s, ref(), 1, "stop")
         valid = self.verify_stopped(p, s)
         early = deepcopy(valid)
@@ -772,6 +800,25 @@ print(json.dumps([report.model_dump(),quote.model_dump()]))
         events.insert(next(i for i,row in enumerate(events) if row["evidence"]["kind"] == "fill"), observation)
         for row, original in zip(events, valid["events"], strict=True):
             row["seq"] = original["seq"]
+
+        invalid = [(early, "Reconcile every outstanding order")]
+        for change in ("id", "deferred fragment", "sale fragment", "closed fragment", "token"):
+            changed = deepcopy(valid)
+            first, last = [r["evidence"]["signal"] for r in changed["events"] if r["evidence"]["kind"] == "leader_sale"]
+            if change == "id":
+                first["id"] = next(r["source_action"] for r in changed["intents"] if r["id"] == opening)
+            elif change == "token":
+                first["asset"] = "76"
+            elif change == "deferred fragment":
+                first["fragments"][0]["id"] = "A"
+            elif change == "closed fragment":
+                last["fragments"][0]["id"] = "C"
+            else:
+                approved = next(r["approved"] for r in changed["intents"] if r["id"] == sale)
+                approved["venue"]["signal"]["fragments"][0]["id"] = "A"
+                receipt = next(r["evidence"] for r in changed["events"] if r["intent"] == sale)
+                receipt["review"] = run.approval_stamp(s.lifetime, approved)
+            invalid.append((changed, "market identity" if change == "token" else "already claimed"))
 
         # Isolate this wallet and its provision prefix on one disposable connection.
         with connect() as db, patch.object(read_limits, "connect", return_value=nullcontext(db)):
@@ -786,10 +833,10 @@ print(json.dumps([report.model_dump(),quote.model_dump()]))
             db.execute("""INSERT INTO execution_events OVERRIDING SYSTEM VALUE SELECT * FROM public.execution_events
                           WHERE wallet=%s AND evidence->>'kind'='provision'""", (s.wallet,))
             prefix = held_snapshot(db)
-            error = "Reconcile every outstanding order"
-            with patch.object(execution_recovery, "ledger", return_value=early), self.assertRaisesRegex(ValueError, error):
-                read_recovery.seal()
-            self.assertEqual(held_snapshot(db), prefix)
+            for changed, error in invalid:
+                with patch.object(execution_recovery, "ledger", return_value=changed), self.assertRaisesRegex(ValueError, error):
+                    read_recovery.seal()
+                self.assertEqual(held_snapshot(db), prefix)
             with patch.object(execution_recovery, "ledger", return_value=valid):
                 record = read_recovery.seal()
             target = ref()
@@ -801,9 +848,10 @@ print(json.dumps([report.model_dump(),quote.model_dump()]))
                 digest = read_recovery.fingerprint(evidence)
                 read_recovery.recover(evidence, target, digest, lambda t,d: (t,d) == (target,digest))
 
-            with self.assertRaisesRegex(ValueError, error):
-                restore(dict(record, execution=early))
-            self.assertEqual(held_snapshot(db), prefix)
+            for changed, error in invalid:
+                with self.assertRaisesRegex(ValueError, error):
+                    restore(dict(record, execution=changed))
+                self.assertEqual(held_snapshot(db), prefix)
             restore(record)
             self.assertEqual(run.inventory_by_opening(*run.usage(db, s.wallet))[opening].remaining, D("0.80"))
             self.assertEqual(read_recovery.seal()["execution"]["events"], valid["events"])
@@ -826,8 +874,10 @@ print(json.dumps([report.model_dump(),quote.model_dump()]))
             p.owned = owned
             p.serial += 1
         openings = []
+        shared_action = ref()
         for draft,balance in ((a,"2"),(b,"4")):
             p.venue = observation(p,self.leader)
+            p.venue.signal.id = shared_action
             key = run.reserve(p,s,draft["id"],p.venue)
             run.dispatch(p,s,key)
             confirm(key,balance)
@@ -853,6 +903,8 @@ print(json.dumps([report.model_dump(),quote.model_dump()]))
                          [(openings[1],2),(openings[0],0)])
         self.assertEqual(D(report.committed),D("2.02"))
         self.assertEqual(p.admissions,[*openings,request.operation])
+        run.control(p,s,ref(),1,"stop")
+        self.verify_stopped(p,s)
 
     def test_market_slot_releases_only_after_confirmed_sale_without_refilling_allowance(self):
         from tests.test_strategy_policy import MARKET

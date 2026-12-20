@@ -92,10 +92,11 @@ def fragment_ids(event):
     return {f["id"] for f in event.get("fragments", ())}
 
 
-def same_action(first, second):
-    # Both paths have a fixed provider. IDs are local to the source wallet.
-    return first["leader"] == second["leader"] and (
-        first["id"] == second["id"] or bool(fragment_ids(first) & fragment_ids(second)))
+def action_keys(event):
+    """Source IDs and fragment IDs have separate namespaces within a leader."""
+    leader = event["leader"]
+    return {(leader, "action", event["id"])} | {
+        (leader, "fragment", key) for key in fragment_ids(event)}
 
 
 def source_terms(event):
