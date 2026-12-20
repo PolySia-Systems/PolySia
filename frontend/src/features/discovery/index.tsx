@@ -198,7 +198,8 @@ export function Discovery({
     reset,
     paging,
     panel,
-    expanded,
+    fullComparison,
+    chartOnly,
     expand,
     close,
     compare,
@@ -224,7 +225,6 @@ export function Discovery({
             picks: [{ ...researchPick(active.address, board), name: active.name }],
           })
       : undefined
-  const chartOnly = expanded === "chart"
   function showList() {
     if (chartOnly) expand("chart")
     setView("table")
@@ -519,7 +519,7 @@ export function Discovery({
           <SheetContent
             className={
               panel === "compare"
-                ? expanded === "comparison"
+                ? fullComparison
                   ? "w-full gap-3"
                   : "w-full max-w-[68rem] gap-3 max-[639px]:gap-1 max-[639px]:p-3 max-[420px]:p-3"
                 : "w-full max-w-[30rem]"
@@ -540,12 +540,12 @@ export function Discovery({
                 expansion={
                   <Button
                     type="button"
-                    className={expanded === "comparison" ? "" : "max-[68rem]:hidden"}
+                    className={fullComparison ? "" : "max-[68rem]:hidden"}
                     variant="ghost"
                     id="expand-comparison"
                     onClick={() => expand("comparison")}
                   >
-                    {expanded === "comparison" ? "Restore comparison" : "Expand comparison"}
+                    {fullComparison ? "Restore comparison" : "Expand comparison"}
                   </Button>
                 }
                 board={board}

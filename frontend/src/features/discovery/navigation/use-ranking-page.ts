@@ -48,10 +48,10 @@ export function useRankingPage(
   const visit = visible ? entry.state.visit : undefined
   const inspecting = visible && entry.state.traderVisit === visit
   const comparing = visible && entry.state.compareVisit === visit
-  const expanded: "chart" | "comparison" | null =
-    visible && entry.state.expandedVisit === visit ? entry.state.expanded : null
+  const chartOnly = visible && entry.state.chartVisit === visit
+  const fullComparison = comparing && entry.state.fullComparisonVisit === visit
   useEffect(() => {
-    if (expanded !== "chart" || comparing) return
+    if (!chartOnly || comparing) return
     const restore = (event: KeyboardEvent) => {
       if (
         event.key === "Escape" &&
@@ -64,31 +64,32 @@ export function useRankingPage(
     }
     window.addEventListener("keydown", restore, true)
     return () => window.removeEventListener("keydown", restore, true)
-  }, [expanded, comparing, back])
-  const previousView = useRef<{ visit: string; kind: string; y: number; focus: string } | null>(
-    null
-  )
+  }, [chartOnly, comparing, back])
+  const previous = useRef({ visit, chartOnly, fullComparison, focus, y: entry.state.chartScroll })
   useLayoutEffect(() => {
-    if (expanded) {
-      previousView.current = { visit, kind: expanded, y: entry.state.originalScroll, focus }
-    } else if (previousView.current) {
-      const earlier = previousView.current
-      previousView.current = null
-      if (earlier.visit !== visit) return
-      if (earlier.kind === "chart" && focus !== earlier.focus) replace({ inspected: earlier.focus })
-      const button = document.getElementById("expand-" + earlier.kind)
-      if (button?.getClientRects().length) button.focus({ preventScroll: true })
-      else rankStart.current?.focus({ preventScroll: true })
-      window.scrollTo({ top: earlier.y, behavior: "instant" })
-    }
-  }, [expanded, visit, focus, entry.state.originalScroll, replace])
+    const earlier = previous.current
+    previous.current = { visit, chartOnly, fullComparison, focus, y: entry.state.chartScroll }
+    if (earlier.visit !== visit) return
+    const leavingChart = earlier.chartOnly && !chartOnly
+    const leavingComparison = earlier.fullComparison && !fullComparison
+    if (!leavingChart && !leavingComparison) return
+    if (leavingChart && focus !== earlier.focus) replace({ inspected: earlier.focus })
+    const button = document.getElementById(leavingChart ? "expand-chart" : "expand-comparison")
+    if (button?.getClientRects().length) button.focus({ preventScroll: true })
+    else rankStart.current?.focus({ preventScroll: true })
+    if (leavingChart) window.scrollTo({ top: earlier.y, behavior: "instant" })
+  }, [chartOnly, fullComparison, visit, focus, entry.state.chartScroll, replace])
   function expand(kind: "chart" | "comparison") {
-    if (expanded) return back()
-    pushView({ expandedVisit: visit, expanded: kind, originalScroll: window.scrollY })
-    if (kind === "chart")
-      requestAnimationFrame(() =>
-        document.getElementById("expand-chart")?.scrollIntoView({ block: "start" })
-      )
+    if (kind === "comparison") {
+      if (fullComparison) back()
+      else pushView({ fullComparisonVisit: visit })
+      return
+    }
+    if (chartOnly) return back()
+    pushView({ chartVisit: visit, chartScroll: window.scrollY })
+    requestAnimationFrame(() =>
+      document.getElementById("expand-chart")?.scrollIntoView({ block: "start" })
+    )
   }
   const last = useRef<{ visit: string; address: string } | null>(null)
   useLayoutEffect(() => {
@@ -102,7 +103,7 @@ export function useRankingPage(
     }
   }, [inspecting, visit, focus, replace])
   const close = () => {
-    if (inspecting || expanded === "comparison") back()
+    if (inspecting || fullComparison) back()
     else replace({ compareVisit: null })
   }
   useLayoutEffect(() => {
@@ -158,7 +159,8 @@ export function useRankingPage(
     ...route,
     focus,
     panel: inspecting ? "trader" : comparing ? "compare" : null,
-    expanded,
+    chartOnly,
+    fullComparison,
     expand,
     rankStart,
     highlight,
