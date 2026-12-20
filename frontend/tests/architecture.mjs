@@ -183,6 +183,18 @@ test("features can move views and share navigation while peer, history and hook 
   owners(dir.path)
   for (const [code, reason] of [
     ["export const View=()=> <button/>", /Button/],
+    ['const [,Tag]=["span","button"] as const;const View=()=> <Tag/>', /Button/],
+    ['const base="but";const Tag=`${base}ton` as const;function View(){return <Tag/>}', /Button/],
+    [
+      'const parts={0:"button"} as const;const Tag=parts["0"];function View(){return <Tag/>}',
+      /Button/,
+    ],
+    ['const parts=["span","button"] as const;const Tag=parts[1];const View=()=> <Tag/>', /Button/],
+    [
+      'const labels={name:"in"};const Kind=`${labels.name}put` as const;const View=()=> <Kind/>',
+      /Input/,
+    ],
+    ["const Kind=`${dynamic}ton`;const Body=()=> <Kind/>", /Button/],
     [
       'const controls={Action:"button"} as const;const {Action}=controls;const View=()=> <Action/>',
       /Button/,
@@ -238,6 +250,7 @@ test("features can move views and share navigation while peer, history and hook 
     'function Helper(){const Action="button";return Action}function View(){return <Action/>}const Action="span"',
     'const controls={A:"span",B:"button"};const {A:Label}=controls;const View=()=> <article><Label/></article>',
     'const parts={A:"span",B:"article",C:"button"};const k=busy?"A":"B";const Tag=parts?.[k];const View=()=> <Tag/>',
+    'const names={0:"sp", 1:"button"};const Tag=`${names["0"]}an`;function View(){return <Tag/>}',
     'const View=()=> <Open/>;import {Button as Open} from "@/components/ui/button"',
     'import {Button} from "@/components/ui/button";const View=()=> <Button/>',
   ]) {
@@ -627,6 +640,11 @@ function checkControls(tree, file) {
         consequent: value,
         alternate: pattern.right,
       })
+    if (pattern.type === "ArrayPattern")
+      pattern.elements.forEach((element, index) => {
+        if (element)
+          declare(element, { type: "MemberExpression", object: value, property: { value: index } })
+      })
     if (pattern.type === "ObjectPattern")
       for (const prop of pattern.properties) {
         if (prop.type === "RestElement") declare(prop.argument, value)
@@ -647,65 +665,111 @@ function checkControls(tree, file) {
     for (const child of Object.values(node)) index(child)
   }
   index(tree)
-  // Keep alternatives through the entire property path. Choosing a "safe"
-  // key before reading its value could hide a covered tag in another branch.
-  function names(node, path = [], seen = new Set(), key = false) {
+  // Prove the possible values at the construction boundary. Each constant
+  // record holds its own properties. No code from the consumer is executed.
+  const component = Symbol("component")
+  const unknown = Symbol("ambiguous intrinsic")
+  const cache = new WeakMap()
+  const keyOf = (value) =>
+    typeof value === "string" || typeof value === "number" ? String(value) : unknown
+  function keys(field) {
+    return field.expression ? values(field.expression).map(keyOf) : [keyOf(field.value)]
+  }
+  function values(node) {
     node = unwrap(node)
-    if (!node || seen.has(node)) return [undefined]
-    const next = new Set(seen).add(node)
-    const resolve = (value, rest = path) => names(value, rest, next, key)
-    const keys = (field) =>
-      field.expression ? names(field.expression, [], next, true) : [field.value]
-    if (node.type === "Identifier") {
-      const id = binding(node)
-      const part = primitives.get(id)
-      if (part) return [[part, ...path].join(".")]
-      if (aliases.has(id)) {
-        const values = resolve(aliases.get(id))
-        // A counted direct export is checked once at its declaration.
-        if (Object.hasOwn(sites[module] ?? {}, node.value))
-          return values.map((value) => (value?.startsWith?.(vendor) ? node.value : value))
-        return values
-      }
-      if (!path.length) return [imports.get(id) ?? (key ? undefined : node.value)]
-    }
-    if (node.type === "MemberExpression" || node.type === "JSXMemberExpression") {
-      return keys(node.property).flatMap((field) =>
-        !path.length && factories.has(field) ? [field] : resolve(node.object, [field, ...path])
+    if (!node) return [unknown]
+    if (cache.has(node)) return cache.get(node)
+    cache.set(node, [unknown])
+    const candidates = [...new Set(evaluate(node))]
+    cache.set(node, candidates)
+    return candidates
+  }
+  function joinText(left, right) {
+    return left.flatMap((a) =>
+      right.map((b) =>
+        keyOf(a) === unknown || keyOf(b) === unknown ? unknown : String(a) + String(b)
       )
-    }
-    if (node.type === "ObjectExpression" && path.length) {
-      const [field, ...rest] = path
-      const values = []
-      for (const prop of node.properties) {
-        if (prop.type === "SpreadElement") values.push(...resolve(prop.arguments))
-        else {
-          const labels = keys(prop.key ?? prop)
-          if (field === undefined || labels.includes(undefined) || labels.includes(field))
-            values.push(...resolve(prop.type === "Identifier" ? prop : prop.value, rest))
+    )
+  }
+  function evaluate(node) {
+    switch (node.type) {
+      case "Identifier": {
+        const id = binding(node)
+        if (primitives.has(id)) return [primitives.get(id)]
+        if (imports.has(id)) return [imports.get(id)]
+        if (aliases.has(id)) {
+          const candidates = values(aliases.get(id))
+          // A counted direct export is checked once at its declaration.
+          return Object.hasOwn(sites[module] ?? {}, node.value)
+            ? candidates.map((value) => (value?.startsWith?.(vendor) ? component : value))
+            : candidates
         }
+        return [factories.has(node.value) ? node.value : component]
       }
-      return values.length ? values : [undefined]
+      case "StringLiteral":
+      case "NumericLiteral":
+        return [node.value]
+      case "TemplateLiteral":
+        return node.expressions.reduce(
+          (prefix, expression, index) =>
+            joinText(joinText(prefix, values(expression)), [node.quasis[index + 1].cooked]),
+          [node.quasis[0].cooked]
+        )
+      case "BinaryExpression":
+        if (node.operator === "+") return joinText(values(node.left), values(node.right))
+        if (["||", "&&", "??"].includes(node.operator))
+          return [...values(node.left), ...values(node.right)]
+        return [unknown]
+      case "ConditionalExpression":
+        return [...values(node.consequent), ...values(node.alternate)]
+      case "ObjectExpression":
+      case "ArrayExpression": {
+        const fields = new Map()
+        function add(label, candidates) {
+          fields.set(label, [...(fields.get(label) ?? []), ...candidates])
+        }
+        if (node.elements)
+          node.elements.forEach((field, index) =>
+            add(field?.spread ? unknown : String(index), values(field?.expression))
+          )
+        else
+          for (const prop of node.properties) {
+            if (prop.type === "SpreadElement") {
+              for (const other of values(prop.arguments))
+                if (other instanceof Map) other.forEach((candidates, key) => add(key, candidates))
+                else add(unknown, [other])
+            } else {
+              const candidates = values(prop.type === "Identifier" ? prop : prop.value)
+              for (const key of keys(prop.key ?? prop)) add(key, candidates)
+            }
+          }
+        return [fields]
+      }
+      case "MemberExpression":
+      case "JSXMemberExpression": {
+        const fields = keys(node.property)
+        return values(node.object).flatMap((object) =>
+          fields.flatMap((key) => {
+            if (object instanceof Map) {
+              if (key === unknown) return [...object.values()].flat()
+              return [...(object.get(key) ?? []), ...(object.get(unknown) ?? [])]
+            }
+            if (object?.startsWith?.(vendor)) return [object + "." + String(key)]
+            return [factories.has(key) ? key : object === component ? component : unknown]
+          })
+        )
+      }
+      default:
+        return [component]
     }
-    if (node.type === "ConditionalExpression")
-      return [...resolve(node.consequent), ...resolve(node.alternate)]
-    if (node.type === "BinaryExpression" && ["||", "&&", "??"].includes(node.operator))
-      return [...resolve(node.left), ...resolve(node.right)]
-    if (!path.length && node.type === "TemplateLiteral" && !node.expressions.length)
-      return [node.quasis[0].cooked]
-    if (!path.length && node.type === "BinaryExpression" && node.operator === "+") {
-      const right = resolve(node.right)
-      return resolve(node.left).flatMap((a) =>
-        right.map((b) => (typeof a === "string" && typeof b === "string" ? a + b : undefined))
-      )
-    }
-    return [path.length ? undefined : node.value]
   }
-  function name(node, matches) {
-    const values = names(node)
-    return values.find(matches) ?? values[0]
+  function targetOf(expression) {
+    const candidates = values(expression)
+    const control = candidates.find((value) => covered.has(value) || value?.startsWith?.(vendor))
+    if (control) return control
+    assert.ok(candidates.length && !candidates.includes(unknown), factoryHint)
+    return candidates[0]
   }
-  const control = (value) => covered.has(value) || value?.startsWith?.(vendor)
   function visit(node, repeated = false, owner) {
     if (!node || typeof node !== "object") return
     if (
@@ -746,7 +810,7 @@ function checkControls(tree, file) {
     if (node.type === "VariableDeclarator") {
       if (node.id.type === "Identifier") {
         const value = unwrap(node.init)
-        const target = name(value, control)
+        const target = values(value).find((v) => v?.startsWith?.(vendor))
         if (target?.startsWith?.(vendor) && owner in (sites[module] ?? {})) {
           // A named direct export (SheetClose or Select) can itself be composed.
           construction(target, owner, value)
@@ -768,7 +832,7 @@ function checkControls(tree, file) {
     }
     if (node.type === "JSXOpeningElement") {
       const tag = node.name.value
-      construction(tag && /^[a-z]/.test(tag) ? tag : name(node.name, control), owner, node.name)
+      construction(tag && /^[a-z]/.test(tag) ? tag : targetOf(node.name), owner, node.name)
     }
     // Interactive semantics belong to the primitive regardless of which element,
     // component alias, factory or props spread eventually receives the role.
@@ -777,7 +841,7 @@ function checkControls(tree, file) {
       (node.type === "KeyValueProperty" && node.key?.value === "role")
     ) {
       const value = node.value
-      const role = name(value?.expression ?? value, (v) => roles.has(v))
+      const role = values(value?.expression ?? value).find((v) => roles.has(v))
       assert.ok(
         !roles.has(role),
         "shared control " +
@@ -786,13 +850,14 @@ function checkControls(tree, file) {
           (covered.get(role) ?? "Use Segments or ChoiceMenu from @/components/controls.")
       )
     }
-    if (node.type === "CallExpression" && names(node.callee).some((v) => factories.has(v))) {
+    if (node.type === "CallExpression" && values(node.callee).some((v) => factories.has(v))) {
       consumed.add(unwrap(node.callee))
       const tag = node.arguments[0]?.expression
-      const target = name(tag, control)
+      const target = targetOf(tag)
       construction(target, owner, tag)
       assert.ok(
-        unwrap(tag)?.type === "StringLiteral" || /^[A-Z]/.test(target),
+        unwrap(tag)?.type === "StringLiteral" ||
+          (target === component && /^[A-Z]/.test(unwrap(tag)?.value)),
         "shared control " + file + " · use a named component from @/components/ui"
       )
     }
