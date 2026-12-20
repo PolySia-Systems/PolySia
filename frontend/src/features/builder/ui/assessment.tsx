@@ -10,7 +10,7 @@ import { MarketChoice } from "./market"
 import { StrategyRules } from "./rules"
 import { CopySize, CopyPreview } from "./copy-size"
 import { policies } from "@/domain/strategy"
-import { MetricValue, QuoteCost } from "@/financial/values"
+import { MetricValue, PriceComparison, QuoteCost } from "@/financial/values"
 import { Identity, WalletAddress, WalletReference } from "@/financial/identity"
 import { observationTime, providerTime } from "@/platform/format/time"
 import { ArrowRight, ScanLine, Check } from "lucide-react"
@@ -360,6 +360,7 @@ export function Assessment({ state: s, children }: { state: BuilderState; childr
                         {observationTime(sample.trade_at, preferences.time_zone, true)}
                       </p>
                     )}
+                    <PriceComparison decision={row} />
                     {sample?.transaction && (
                       <p className="text-caption">
                         Transaction <code>{sample.transaction}</code>

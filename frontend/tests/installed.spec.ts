@@ -194,6 +194,8 @@ test("ordered research survives a denied save and a committed create with a lost
   if (!sample?.transaction || !sample.shares) throw Error("Missing sampled trade")
   await expect(fit.getByText("Transaction " + sample.transaction, { exact: true })).toBeVisible()
   await expect(fit.getByText("Leader buy · " + sample.shares + " shares at")).toBeVisible()
+  await expect(fit.getByText(/Ask vs leader buy/)).toContainText(/Same price|USD\/share lower/)
+  await expect(fit.getByText(/Bid–ask spread/)).toBeVisible()
   await facts.click()
   await fit.getByRole("button", { name: "Use for draft" }).click()
   const name = page.getByLabel("Draft name")

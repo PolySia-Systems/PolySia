@@ -323,12 +323,17 @@ async function compareExamples(page: Page, wallet: string) {
     await expect(page).toHaveURL(/tool=builder$/)
     await expect(ratio).toHaveValue("75.50")
   }
+  await ratio.focus()
+  await page.evaluate(() => window.scrollTo(0, 0))
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0)
   await settings.press("Enter")
   const defaults = page.getByLabel("Budget · USD", { exact: true })
   await expect(defaults).toHaveAttribute("name", "default-budget")
   await expect(defaults).toHaveAttribute("autocomplete", "off")
   await page.goBack()
   await expect(ratio).toHaveValue("75.50")
+  await expect(ratio).toBeFocused()
+  await expect(ratio).toBeInViewport()
   await expect(draft).toHaveValue(name)
   await button(page, "50%").press("Enter")
   await button(page, "9 shares").press("Enter")
@@ -354,6 +359,9 @@ async function compareExamples(page: Page, wallet: string) {
       await ratio.fill(invalid)
       await expect(ratio).toHaveValue(invalid)
       await expect(ratio).toHaveAttribute("aria-invalid", "true")
+      await expect(ratio).toBeFocused()
+      await expect(ratio).toBeInViewport({ ratio: 1 })
+      await expect(page.getByText("Share %", { exact: true })).toBeInViewport({ ratio: 1 })
       await expect(verdict).toHaveCount(0)
       await expect(save).toBeDisabled()
     }
@@ -1837,6 +1845,17 @@ test("a retained minimum must support the saved fit, independently for first and
   await expect(page.getByText("No entry quote for this decision.")).toBeVisible()
   await expect(page.getByText("Minimum cost · 0.505000 USD")).toBeVisible()
   await expect(page.getByText("Minimum cost · 99,990.00 USD")).toBeVisible()
+  await expect(page.getByText("Same price", { exact: true })).toHaveCount(2)
+  record.budget_review = {
+    ...rejected,
+    sample: { ...sample, price: "0.47" },
+    minimum_cost: fit.minimum_cost,
+    reason_code: "adverse",
+  }
+  await open()
+  await page.getByText("Recorded decision", { exact: true }).last().click()
+  await expect(page.getByText(/0.03 USD\/share higher/)).toBeVisible()
+  await expect(page.getByText(/Bid–ask spread · 0.01 USD\/share/)).toBeVisible()
   record.budget_review = {
     ...different,
     status: "insufficient_evidence",
@@ -1847,6 +1866,7 @@ test("a retained minimum must support the saved fit, independently for first and
   await open()
   await page.getByText("Recorded decision", { exact: true }).last().click()
   await expect(page.getByText("No entry quote for this decision.")).toBeVisible()
+  await expect(page.getByText(/Ask vs leader buy/)).toHaveCount(0)
   record.budget_review = {
     ...different,
     ...seed,

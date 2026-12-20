@@ -172,8 +172,8 @@ function Evidence({
         <div className="grid gap-1">
           {intent && (
             <strong>
-              {matchLabel(row.evidence.result, intent)} · Cash change{" "}
-              {cashChange(intent.side, row.evidence)} simulated USD
+              <span className="text-operation">{matchLabel(row.evidence.result, intent)}</span> ·
+              Cash change {cashChange(intent.side, row.evidence)} simulated USD
             </strong>
           )}
           {intent && (
@@ -272,7 +272,12 @@ export function Journal({ report }: { report: Report }) {
         />
         <span className="text-caption text-muted-foreground">Newest first · UTC</span>
       </div>
-      <div className="grid grid-cols-[1.4fr_1fr] @max-[49rem]:grid-cols-1 items-start gap-5">
+      <div
+        className="grid grid-cols-[1.4fr_1fr] @max-[49rem]:grid-cols-1 items-start gap-5"
+        onFocusCapture={inspect}
+        onPointerDownCapture={inspect}
+        onClickCapture={inspect}
+      >
         <Card as="ol" className="block divide-y overflow-clip min-w-0">
           {rows.map((r) => {
             const { Icon, label, detail } = summary(r, intents)
@@ -282,8 +287,6 @@ export function Journal({ report }: { report: Report }) {
                 <ToggleGroupItem
                   variant="journal"
                   pressed={active}
-                  onFocus={inspect}
-                  onPointerDown={inspect}
                   onClick={(e) => {
                     const anchor = e.currentTarget
                     const top = anchor.getBoundingClientRect().top
@@ -328,7 +331,7 @@ export function Journal({ report }: { report: Report }) {
         </Card>
         <Card as="aside" className="min-w-0 @max-[49rem]:hidden self-start sticky top-4">
           {current ? (
-            <Evidence intents={intents} row={current} report={report} />
+            <Evidence key={current.seq} intents={intents} row={current} report={report} />
           ) : (
             <p className="p-4">This record is no longer available.</p>
           )}

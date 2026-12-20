@@ -356,7 +356,7 @@ test("shared CSS and product code keep control styling and financial presentatio
       file
     )
     if (!file.startsWith("src/financial/"))
-      assert.doesNotMatch(code, /\btext-(gain|loss)\b|data-metric\s*=/, file)
+      assert.doesNotMatch(code, /\btext-(gain|loss|price-direction)\b|data-metric\s*=/, file)
     if (!file.startsWith("src/platform/preferences/"))
       assert.doesNotMatch(code, /prefers-color-scheme|polysia\.appearance/, file)
     if (!file.startsWith("src/platform/workspace/"))

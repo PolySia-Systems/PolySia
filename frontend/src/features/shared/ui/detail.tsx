@@ -211,7 +211,7 @@ export function Detail({
             Last trade check · {config.members[lastMatch.member].name} · {label(lastMatch.member)} ·{" "}
             {utc(lastMatch.booked_ms)}
           </p>
-          <h2>{decisionLabel(lastMatch)}</h2>
+          <h2 className="text-operation">{decisionLabel(lastMatch)}</h2>
           <p>
             Cash change {cashChange(lastMatch.order.side, lastMatch)} simulated USD ·{" "}
             {formatDecimal(lastMatch.fee_usd)} USD fee included ·{" "}
@@ -507,11 +507,11 @@ export function Detail({
             <Collapsible
               key={end - index}
               className="py-2 border-b"
-              onOpenChange={(open) => {
-                if (open) inspect()
-              }}
+              onFocusCapture={inspect}
+              onPointerDownCapture={inspect}
+              onClickCapture={inspect}
             >
-              <CollapsibleTrigger onFocus={inspect} onPointerDown={inspect}>
+              <CollapsibleTrigger>
                 #{end - index} · {decisionLabel(row)} · {row.member && label(row.member) + " · "}
                 {utc(row.booked_ms)}
               </CollapsibleTrigger>

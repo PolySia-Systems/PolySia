@@ -64,8 +64,8 @@ function PriceEvidence({
       </p>
       {b.trigger_bid && <p>Original trigger bid {b.trigger_bid} pUSD/share</p>}
       <p>
-        {b.adverse_cents !== null && <>Adverse movement {b.adverse_cents}¢ · </>}Slippage{" "}
-        {b.slippage_cents}¢ per share
+        {b.adverse_cents !== null && <>Adverse price limit {b.adverse_cents}¢ per share · </>}
+        Slippage {b.slippage_cents}¢ per share
       </p>
       <p>
         Tick {b.tick} pUSD · Taker rate {b.taker_rate} × price × (1 − price) per share
@@ -446,7 +446,7 @@ export function Activity({
                 <h4 className="font-semibold">
                   {order.name} · Revision {order.revision}
                 </h4>
-                <strong className={order.status === "closed" ? "text-primary" : "text-warning"}>
+                <strong className={order.status === "closed" ? "text-operation" : "text-warning"}>
                   {labels[order.status]}
                 </strong>
                 {order.reason && <p>{order.reason}</p>}

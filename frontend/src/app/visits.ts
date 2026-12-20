@@ -1,6 +1,6 @@
 import type { Directory, Target } from "@/domain/target"
 import type { Destination } from "./destinations"
-import { useLayoutEffect, useMemo, useRef, useState } from "react"
+import { useLayoutEffect, useMemo, useState } from "react"
 
 type Visit = {
   route: Destination
@@ -31,24 +31,12 @@ function visitBook() {
 
 export function useVisits(route: Destination, key: string, expected: boolean) {
   const [book] = useState(visitBook)
-  const editorFocus = useRef<Pick<Visit, "anchor" | "editorField">>({})
   const current = useMemo((): Visit => {
     const saved = book.get(key)
     return saved?.route === route ? saved : { route, expired: expected }
   }, [book, key, route, expected])
   useLayoutEffect(() => {
     book.remember(key, current)
-    editorFocus.current = {}
-    const track = (event: FocusEvent) => {
-      const field = event.target
-      if (!(field instanceof HTMLElement) || !field.closest("main")) return
-      // Generated field IDs belong to one mount. Semantic names belong to the editor.
-      if ((field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) && field.name)
-        editorFocus.current = { editorField: field.name }
-      else if (field.hasAttribute("data-visit-anchor") && field.id)
-        editorFocus.current = { anchor: field.id }
-    }
-    if (route === "builder") document.addEventListener("focusin", track)
     const { anchor, editorField, scroll } = current
     const reset = (row?: HTMLElement) => {
       if (scroll !== undefined) window.scrollTo(0, scroll)
@@ -99,17 +87,16 @@ export function useVisits(route: Destination, key: string, expected: boolean) {
     window.addEventListener("scroll", save)
     return () => {
       stop()
-      document.removeEventListener("focusin", track)
       window.removeEventListener("scroll", save)
     }
   }, [book, current, key, route])
   function next(destination: Destination, target?: Target, run?: string, anchor?: string) {
     const token = crypto.randomUUID()
-    const scroll = window.scrollY
-    // Linked returns take precedence. A scrolled editor remounts on Back,
-    // so retain its logical field, never an input value or a DOM instance.
-    const editor = !anchor && route === "builder" && scroll > 0 ? editorFocus.current : {}
-    book.update(key, { scroll, anchor: anchor || editor.anchor, editorField: editor.editorField })
+    // A linked return overrides the editor's last position for this visit.
+    book.update(key, {
+      scroll: window.scrollY,
+      ...(!anchor && route === "builder" ? {} : { anchor, editorField: undefined }),
+    })
     book.remember(token, { route: destination, target, run, parent: key })
     return token
   }
@@ -117,6 +104,13 @@ export function useVisits(route: Destination, key: string, expected: boolean) {
     current,
     previousVisit: current.parent ? book.get(current.parent) : undefined,
     next,
+    rememberEditor: (field: HTMLElement) => {
+      // Write the logical position directly to this visit, independent of scrolling.
+      if ((field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) && field.name)
+        book.update(key, { editorField: field.name, anchor: undefined })
+      else if (field.hasAttribute("data-visit-anchor") && field.id)
+        book.update(key, { anchor: field.id, editorField: undefined })
+    },
     saveDirectory: (directory: NonNullable<Visit["directory"]>) => {
       book.update(key, { directory })
     },

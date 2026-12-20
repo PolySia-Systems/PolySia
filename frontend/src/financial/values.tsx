@@ -1,3 +1,5 @@
+import type { AssessedWallet } from "@/generated/api/types.gen"
+import { decimal, exact } from "@/domain/strategy"
 import type { EntryQuote } from "@/domain/strategy"
 import { observationTime } from "@/platform/format/time"
 import { Fragment } from "react"
@@ -59,6 +61,42 @@ export function MetricValue({
         />
       )}
     </bdi>
+  )
+}
+
+// The decision validator binds this buy and book to one outcome and observation.
+// An unsupported observation can carry arbitrary source precision. Never project it.
+export function PriceComparison({
+  decision,
+}: {
+  decision: Pick<AssessedWallet, "sample" | "status">
+}) {
+  const { sample, status } = decision
+  const book = sample?.book
+  if (status === "insufficient_evidence" || sample?.stale || !sample?.price || !book) return null
+  const ask = exact(book.ask)
+  const difference = ask - exact(sample.price)
+  const distance = decimal(difference < 0n ? -difference : difference)
+  return (
+    <p className="tabular-nums wrap-anywhere">
+      Ask vs leader buy ·{" "}
+      <span className="text-price-direction font-medium">
+        {difference === 0n ? (
+          "Same price"
+        ) : (
+          <>
+            <span aria-hidden>{difference > 0n ? "↑" : "↓"}</span> {distance} USD/share{" "}
+            {difference > 0n ? "higher" : "lower"}
+          </>
+        )}
+      </span>
+      <br />
+      {book.bid === undefined ? (
+        "Spread unavailable · no bid"
+      ) : (
+        <>Bid–ask spread · {decimal(ask - exact(book.bid))} USD/share</>
+      )}
+    </p>
   )
 }
 

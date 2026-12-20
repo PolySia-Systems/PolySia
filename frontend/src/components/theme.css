@@ -88,6 +88,8 @@
   --border: var(--base-haze);
   --input: var(--base-steel);
   --picked: var(--base-blue-50);
+  --price-direction: var(--base-ink);
+  --operation: var(--base-blue-700);
   --gain: var(--base-jade-700);
   --loss: var(--base-rose-700);
   --warning: var(--base-amber-800);
@@ -111,6 +113,8 @@
   --border: var(--base-graphite);
   --input: var(--base-fog);
   --picked: var(--base-blue-900);
+  --price-direction: var(--base-white);
+  --operation: var(--base-blue-300);
   --gain: var(--base-jade-300);
   --loss: var(--base-rose-300);
   --warning: var(--base-amber-300);
@@ -155,6 +159,8 @@
   --spacing-row: var(--part-row-size);
   --spacing-record: var(--record-height);
   --spacing-target: var(--target);
+  --color-price-direction: var(--price-direction);
+  --color-operation: var(--operation);
   --color-gain: var(--gain);
   --color-loss: var(--loss);
   --color-warning: var(--warning);

@@ -9,7 +9,7 @@ import { Field, FieldLabel } from "@/components/ui/field"
 import { Input, Textarea } from "@/components/ui/input"
 import type { WalletSet } from "@/domain/wallet"
 import { Identity, WalletAddress, WalletReference } from "@/financial/identity"
-import { MetricValue, QuoteCost } from "@/financial/values"
+import { MetricValue, PriceComparison, QuoteCost } from "@/financial/values"
 import { observationTime } from "@/platform/format/time"
 import { policies } from "@/domain/strategy"
 import type { Saved, useBookmark } from "../state/use-library"
@@ -138,6 +138,7 @@ export function BookmarkView({
                             ? "Minimum cost unavailable"
                             : "Minimum cost · " + formatDecimal(item.minimum_cost) + " USD"}
                         </p>
+                        <PriceComparison decision={item} />
                         {item.entry_quote ? (
                           <>
                             <p>

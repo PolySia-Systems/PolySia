@@ -14,7 +14,10 @@ import {
 import { useLocation } from "@/platform/navigation/location"
 import { Discovery } from "@/features/discovery"
 import type { Target } from "@/domain/target"
-class Surface extends Component<{ children: ReactNode; active: boolean }, { failed: boolean }> {
+class Surface extends Component<
+  { children: ReactNode; active: boolean; rememberEditor?: (field: HTMLElement) => void },
+  { failed: boolean }
+> {
   state = { failed: false }
   static getDerivedStateFromError() {
     return { failed: true }
@@ -28,7 +31,17 @@ class Surface extends Component<{ children: ReactNode; active: boolean }, { fail
         </Alert>
       )
     ) : (
-      <div hidden={!this.props.active} inert={!this.props.active}>
+      <div
+        hidden={!this.props.active}
+        inert={!this.props.active}
+        onFocusCapture={
+          this.props.rememberEditor &&
+          ((event) => {
+            if (event.currentTarget.contains(event.target))
+              this.props.rememberEditor?.(event.target)
+          })
+        }
+      >
         <Suspense fallback={<Opening />}>{this.props.children}</Suspense>
       </div>
     )
@@ -79,7 +92,7 @@ export function App() {
     discovery: discovering,
   } = active
   const key: string = entry.state.visit
-  const { current, next, saveDirectory, previousVisit } = useVisits(
+  const { current, next, saveDirectory, previousVisit, rememberEditor } = useVisits(
     route,
     key,
     !!entry.state.context
@@ -277,7 +290,10 @@ export function App() {
             </Surface>
           )}
           {(visited.builder || building) && (
-            <Surface active={building && !shield}>
+            <Surface
+              active={building && !shield}
+              rememberEditor={building && !shield ? rememberEditor : undefined}
+            >
               <Builder
                 zone={settings.data.zone}
                 resume={() => navigate("builder")}

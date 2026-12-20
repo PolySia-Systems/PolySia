@@ -716,6 +716,13 @@ test("first read and restored controls require journal evidence before use", asy
   await expect(pauseDisplay).toBeFocused()
   await pauseDisplay.press("Space")
   await expect(resumeDisplay).toBeFocused()
+  await resumeDisplay.press("Space")
+  const evidence = page
+    .locator("main ol")
+    .getByRole("button", { name: "Original evidence", exact: true })
+  await evidence.press("Enter")
+  await expect(resumeDisplay).toBeVisible()
+  await expect(page.locator("main ol pre")).toContainText('"seq": ' + actual.journal.at(-1).seq)
   await expect(page.getByText(/Journal paused · Through/)).toBeVisible()
   await expect(button("Pause entries")).toBeEnabled()
   expect(await independentDownload(page, "lifetime")).toEqual(actual)
@@ -739,6 +746,7 @@ test("first read and restored controls require journal evidence before use", asy
   await expect(resumeDisplay).toHaveCount(0)
   await expect(pauseDisplay).toHaveCount(0)
   await expect(button("Show latest activity")).toBeVisible()
+  await expect(page.locator("main ol pre")).toContainText('"seq": ' + last.seq)
   expect(await independentDownload(page, "lifetime")).toEqual(restored)
   const bad = structuredClone(restored)
   bad.state.last_poll_ms = last.occurred_ms
