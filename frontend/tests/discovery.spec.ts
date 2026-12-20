@@ -927,6 +927,13 @@ test("keyboard and wallet selection stay scoped through pagination and history",
   await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
   await expect(launch).toBeInViewport({ ratio: 1 })
   await expect(launch).toHaveAccessibleDescription("Lyra · 0x7cd4…47e7")
+  await expect(launch.getByText("Lyra", { exact: true })).toBeInViewport({ ratio: 1 })
+  expect(
+    await launch.getByText("Lyra", { exact: true }).evaluate((el) => {
+      const r = el.getBoundingClientRect()
+      return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+    })
+  ).toBe(true)
   await expect(pair).toBeInViewport({ ratio: 1 })
   await pair.press("Enter")
   await expect(page.getByRole("dialog")).toContainText("Lyra")
@@ -1094,7 +1101,24 @@ test("keyboard and wallet selection stay scoped through pagination and history",
       })
     ).toBe(true)
   }
+  await page.setViewportSize({ width: 360, height: 740 })
+  const jump = button(page, "Review budget")
+  await expect(jump).toBeInViewport({ ratio: 1 })
+  expect(
+    await jump.evaluate((el) => {
+      const r = el.getBoundingClientRect()
+      return (
+        scrollY === 0 &&
+        el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+      )
+    })
+  ).toBe(true)
+  await jump.press("Enter")
+  await expect(page.locator("#budget-check")).toBeFocused()
+  await expect(button(page, "Assess budget")).toBeInViewport({ ratio: 1 })
+  await expect(page.locator("#assessment-effect")).toBeInViewport({ ratio: 1 })
   await page.setViewportSize({ width: 1280, height: 720 })
+  await expect(jump).toHaveCount(0)
   await page.goBack()
   await expect(dialog).toContainText("Earlier snapshot")
   await page.keyboard.press("Escape")

@@ -33,7 +33,7 @@ export type EffectPlacement = {
 export function EffectRecap({ state: s }: { state: BuilderState }) {
   if (!s.exampleVisible || !s.validRules || !s.validSize || !s.plan) return null
   return (
-    <div className="flex items-center flex-wrap gap-2 text-sm tabular-nums">
+    <div className="flex content-start items-center flex-wrap gap-2 text-sm tabular-nums min-h-[calc(1lh+--spacing(2)+var(--spacing-target))]">
       <span>Simulation · {s.selectedBuy} shares</span>
       <DecisionLabel state={s} compact />
       {s.example.data && (

@@ -32,16 +32,26 @@ import {
 } from "@/features/discovery/model/markets"
 
 // Keep contextual actions identifiable when their original heading leaves the screen.
-export function useAboveViewport() {
+export function useAboveViewport(requireWhole = false) {
   const [above, setAbove] = useState(false)
-  const observe = useCallback((node: HTMLElement | null) => {
-    if (!node) return
-    const observer = new IntersectionObserver(([entry]) => {
-      setAbove(!entry.isIntersecting && entry.boundingClientRect.bottom < 0)
-    })
-    observer.observe(node)
-    return () => observer.disconnect()
-  }, [])
+  const observe = useCallback(
+    (node: HTMLElement | null) => {
+      if (!node) return
+      const observer = new IntersectionObserver(
+        ([entry]) => {
+          setAbove(
+            requireWhole
+              ? entry.boundingClientRect.top < 0
+              : !entry.isIntersecting && entry.boundingClientRect.bottom <= 0
+          )
+        },
+        { threshold: requireWhole ? [0, 1] : 0 }
+      )
+      observer.observe(node)
+      return () => observer.disconnect()
+    },
+    [requireWhole]
+  )
   return [above, observe] as const
 }
 
@@ -147,7 +157,7 @@ export function TraderDetails({
   chartFirst?: boolean
   children?: React.ReactNode
 }) {
-  const [identityAbove, observeIdentity] = useAboveViewport()
+  const [identityAbove, observeIdentity] = useAboveViewport(true)
   const { toggle, canToggle, rowSelection } = selection
   const added = !!rowSelection[row.address]
   const disabled = !canToggle(row.address)
@@ -164,17 +174,18 @@ export function TraderDetails({
         <Button
           id={"try-" + row.address}
           aria-label="Try in Builder"
-          aria-describedby={identityAbove ? "target-" + row.address : undefined}
+          aria-describedby={"target-" + row.address}
           className="w-full flex-wrap gap-y-0"
           onClick={tryBuy}
         >
           Try in Builder <ArrowUpRight aria-hidden />
-          {identityAbove && (
-            <span id={"target-" + row.address} className="text-caption min-w-0">
-              <bdi>{nameOf(row)}</bdi> ·{" "}
-              <bdi>{walletSet(board.rows.map((r) => r.address)).short(row.address)}</bdi>
-            </span>
-          )}
+          <span
+            id={"target-" + row.address}
+            className={identityAbove ? "text-caption min-w-0" : "sr-only"}
+          >
+            <bdi>{nameOf(row)}</bdi> ·{" "}
+            <bdi>{walletSet(board.rows.map((r) => r.address)).short(row.address)}</bdi>
+          </span>
         </Button>
       )}
       <Button

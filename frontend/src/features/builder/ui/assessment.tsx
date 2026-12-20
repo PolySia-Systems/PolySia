@@ -58,6 +58,33 @@ export function Assessment({ state: s, children }: { state: BuilderState; childr
   const capacity = data?.entry_capacity
   const candidate = !s.single && s.request?.picks.length === 1 ? s.request.picks[0] : undefined
   const budget = !!s.request && !s.single && !s.exampleVisible && s.fixed
+  const budgetGroup = useRef<HTMLDivElement>(null)
+  const effect = useRef<HTMLParagraphElement>(null)
+  const jump = useRef<HTMLButtonElement>(null)
+  const [needsJump, setNeedsJump] = useState(false)
+  useLayoutEffect(() => {
+    const group = budgetGroup.current
+    const note = effect.current
+    if (!budget || !group || !note) return
+    const fit = () => {
+      // Measure the initial layout without the shortcut's own grid row.
+      const link = jump.current
+      const extra = link
+        ? link.getBoundingClientRect().height + parseFloat(getComputedStyle(group).rowGap)
+        : 0
+      setNeedsJump(
+        note.getBoundingClientRect().bottom + window.scrollY - extra > window.innerHeight
+      )
+    }
+    fit()
+    const observer = new ResizeObserver(fit)
+    observer.observe(group)
+    window.addEventListener("resize", fit)
+    return () => {
+      observer.disconnect()
+      window.removeEventListener("resize", fit)
+    }
+  }, [budget])
   const saved = candidate && s.byAddress.get(candidate.address)
   const check = (
     <div
@@ -82,7 +109,7 @@ export function Assessment({ state: s, children }: { state: BuilderState; childr
         <ScanLine data-icon="inline-start" />
         {s.checking ? "Assessing…" : data ? "Assess again" : "Assess budget"}
       </Button>
-      <p className="text-muted-foreground text-caption" id="assessment-effect">
+      <p ref={effect} className="text-muted-foreground text-caption" id="assessment-effect">
         {!s.fixed
           ? "Recent-buy assessment supports simple fixed amounts only."
           : !addresses.length
@@ -128,7 +155,7 @@ export function Assessment({ state: s, children }: { state: BuilderState; childr
   )
   return (
     <section className="min-w-0 grid gap-5">
-      <div className="grid gap-2 @min-[49rem]:gap-3 min-w-0 @container">
+      <div ref={budgetGroup} className="grid gap-2 @min-[49rem]:gap-3 min-w-0 @container">
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <h2>{budget ? "Budget check" : "Copy settings"}</h2>
           {s.single ? (
@@ -155,15 +182,12 @@ export function Assessment({ state: s, children }: { state: BuilderState; childr
             </Button>
           )}
         </div>
-        {budget && (
+        {budget && needsJump && (
           <Button
+            ref={jump}
             variant="plain"
             size="plain"
-            className={
-              addresses.length > 2
-                ? "justify-self-start"
-                : "justify-self-start @min-[20rem]:sr-only @min-[20rem]:focus:not-sr-only"
-            }
+            className="justify-self-start"
             onClick={() => document.getElementById("budget-check")?.focus()}
           >
             Review budget
