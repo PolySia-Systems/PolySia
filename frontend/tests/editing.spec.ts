@@ -2213,6 +2213,68 @@ for (const budget of ["50.00", "80.00"])
       { name: "Rename only", budget_usd: budget, edit_base: current.edit_base, revision: 2 },
     ])
     expect(bases).toEqual([saved.edit_base, current.edit_base])
+    if (budget !== "80.00") return
+    await page.unroute("**/api/preview")
+    await name.fill("Unsent after restore")
+    await button(page, "Preview draft").click()
+    const commit = button(page, "Save inactive draft")
+    await expect(commit).toBeEnabled()
+    const held = Promise.withResolvers<void>()
+    const started = Promise.withResolvers<void>()
+    let returns = 0
+    await page.route("**/api/workspace", async (r) => {
+      returns++
+      if (returns === 1) {
+        started.resolve()
+        await held.promise
+      }
+      if (returns === 2) return r.fulfill({ status: 403, body: "Denied" })
+      return r.fallback()
+    })
+    const suspend = () =>
+      page.evaluate(() => {
+        window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }))
+      })
+    const restore = () =>
+      page.evaluate(() => {
+        window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }))
+        window.dispatchEvent(new Event("visibilitychange"))
+        window.dispatchEvent(new Event("online"))
+      })
+    await suspend()
+    data.drafts[0] = {
+      ...data.drafts[0],
+      revision: 4,
+      name: "Another tab",
+      edit_base: "4".repeat(64),
+      terms_id: "4".repeat(64),
+    }
+    await restore()
+    try {
+      await started.promise
+      await expect(page.getByText(/Checking workspace access/)).toBeVisible()
+      await expect(commit).toHaveCount(0)
+      await expect(name).toHaveCount(0)
+      expect(returns).toBe(1)
+      expect(writes).toHaveLength(1)
+    } finally {
+      held.resolve()
+    }
+    await expect(name).toHaveValue("Unsent after restore")
+    await expect(commit).toBeDisabled()
+    await expect(page.getByText(/Another tab/).first()).toBeVisible()
+    await suspend()
+    await restore()
+    await expect(page.getByText(/Your review is hidden/)).toBeVisible()
+    await expect(name).toHaveCount(0)
+    await expect(page.getByText(/Another tab/)).toHaveCount(0)
+    expect(returns).toBe(2)
+    expect(writes).toHaveLength(1)
+    await button(page, "Retry").click()
+    await expect(name).toHaveValue("Unsent after restore")
+    await expect(commit).toBeDisabled()
+    expect(returns).toBe(3)
+    expect(writes).toHaveLength(1)
   })
 
 test("saved research and a watch pass the same original evidence to Builder", async ({ page }) => {

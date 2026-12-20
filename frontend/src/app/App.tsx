@@ -1,3 +1,4 @@
+import { useWorkspaceReturn } from "@/platform/workspace/query"
 import { Alert } from "@/components/ui/alert"
 import { Component, type ReactNode, lazy, Suspense, useState, useRef, useLayoutEffect } from "react"
 import { useVisits } from "./visits"
@@ -74,6 +75,8 @@ export function App() {
     independent,
     discovery: discovering,
   } = active
+  const restoring = useWorkspaceReturn(building || wallets)
+  const shield = restoring.state !== "ready"
   const key: string = entry.state.visit
   const { current, next, saveDirectory, previousVisit } = useVisits(
     route,
@@ -136,6 +139,7 @@ export function App() {
     )
   return (
     <Workspace
+      hideNotices={shield}
       tableSpacing={settings.data?.tableSpacing}
       navigation={
         <Navigation
@@ -147,7 +151,16 @@ export function App() {
         />
       }
     >
-      {settings.data?.unsupportedZone && (
+      {shield &&
+        !independent &&
+        !operations &&
+        !shared &&
+        (restoring.state instanceof Error ? (
+          <ReadFailure error={restoring.state} retry={restoring.check} />
+        ) : (
+          <p role="status">Checking workspace access and saved revisions…</p>
+        ))}
+      {settings.data?.unsupportedZone && !shield && (
         <Alert>
           Showing times in UTC. This browser cannot display {settings.data.unsupportedZone}. Choose
           another zone in Settings. Your saved zone is unchanged.
@@ -206,9 +219,9 @@ export function App() {
       {settings.data && (
         <>
           {(visited.wallets || wallets) && (
-            <Surface active={wallets}>
+            <Surface active={wallets && !shield}>
               <Wallets
-                active={wallets}
+                active={wallets && !shield}
                 resume={() => navigate("wallets")}
                 build={open}
                 visit={key}
@@ -219,44 +232,44 @@ export function App() {
             </Surface>
           )}
           {(visited.settings || preferences) && (
-            <Surface active={preferences}>
+            <Surface active={preferences && !shield}>
               <Settings
                 theme={appearance}
                 inspect={navigate}
-                active={preferences}
+                active={preferences && !shield}
                 resume={() => navigate("settings")}
               />
             </Surface>
           )}
-          <Surface active={discovering}>
+          <Surface active={discovering && !shield}>
             <Discovery
               startBudget={() => navigate("builder")}
               startWallet={() => navigate("wallets")}
               resume={() => navigate(home)}
               restoreComparison={current.anchor === "comparison-budget"}
-              visible={discovering}
+              visible={discovering && !shield}
               savedPeriod={settings.data.period}
               zone={settings.data.zone}
               build={open}
             />
           </Surface>
           {(visited.library || library) && (
-            <Surface active={library}>
+            <Surface active={library && !shield}>
               <Library
                 resume={() => navigate("library")}
-                active={library}
+                active={library && !shield}
                 zone={settings.data.zone}
                 build={open}
               />
             </Surface>
           )}
           {(visited.builder || building) && (
-            <Surface active={building}>
+            <Surface active={building && !shield}>
               <Builder
                 zone={settings.data.zone}
                 resume={() => navigate("builder")}
                 unavailable={!!current.expired}
-                active={building}
+                active={building && !shield}
                 openRun={openRun}
                 picks={target}
                 returnLabel={

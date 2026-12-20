@@ -1,9 +1,15 @@
+import { useCallback, useLayoutEffect, useRef, useState } from "react"
 import { validDecision } from "@/domain/decision"
 import { workspace as callWorkspace } from "@/generated/api/sdk.gen"
 import { identical } from "@/platform/transport/values"
 import { checkEvidence } from "./evidence"
 import { observation } from "@/domain/observation"
-import { queryOptions, replaceEqualDeep, type QueryClient } from "@tanstack/react-query"
+import {
+  queryOptions,
+  replaceEqualDeep,
+  useQueryClient,
+  type QueryClient,
+} from "@tanstack/react-query"
 import { policy, ReadError } from "@/platform/transport/client"
 import { validOriginal } from "@/domain/ranking"
 import { amounts, exact } from "@/domain/strategy"
@@ -186,6 +192,62 @@ export const workspaceQuery = queryOptions({
   networkMode: "always",
   retry: false,
 })
+// Do not accept a pre-suspension response as evidence for the returning editor.
+// Background refreshes in an uninterrupted tab stay non-blocking.
+export function useWorkspaceReturn(protectedView: boolean) {
+  const client = useQueryClient()
+  const [state, setState] = useState<"ready" | "checking" | Error>("ready")
+  const epoch = useRef(0)
+  const pending = useRef(false)
+  const away = useRef(false)
+  const check = useCallback(() => {
+    if (pending.current || document.hidden) return
+    const generation = epoch.current
+    pending.current = true
+    away.current = false
+    setState("checking")
+    void readBack(client).then(
+      () => finish("ready"),
+      () => finish(new ReadError("Workspace access could not be verified. Your review is hidden."))
+    )
+    function finish(next: typeof state) {
+      if (epoch.current !== generation) return
+      pending.current = false
+      setState(next)
+    }
+  }, [client])
+  useLayoutEffect(() => {
+    function suspend() {
+      if (away.current) return
+      away.current = true
+      ++epoch.current
+      pending.current = false
+      setState("checking")
+      void client.cancelQueries({ queryKey })
+    }
+    function visibility() {
+      if (document.hidden) suspend()
+      else if (away.current) check()
+    }
+    function restore(event: PageTransitionEvent) {
+      if (event.persisted && !pending.current) check()
+    }
+    function reconnect() {
+      if (protectedView) check()
+    }
+    window.addEventListener("pagehide", suspend)
+    window.addEventListener("pageshow", restore)
+    window.addEventListener("visibilitychange", visibility, true)
+    window.addEventListener("online", reconnect, true)
+    return () => {
+      window.removeEventListener("pagehide", suspend)
+      window.removeEventListener("pageshow", restore)
+      window.removeEventListener("visibilitychange", visibility, true)
+      window.removeEventListener("online", reconnect, true)
+    }
+  }, [client, protectedView, check])
+  return { state, check }
+}
 export async function readBack(client: QueryClient) {
   const fence = started
   const older = client.isFetching({ queryKey }) > 0

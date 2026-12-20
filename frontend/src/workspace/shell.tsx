@@ -22,7 +22,9 @@ export function Workspace({
   children,
   navigation,
   tableSpacing,
+  hideNotices,
 }: {
+  hideNotices?: boolean
   tableSpacing?: Spacing
   children: ReactNode
   navigation: ReactNode
@@ -72,7 +74,7 @@ export function Workspace({
           tabIndex={-1}
         >
           <div ref={setNotices} className="mb-4 empty:hidden grid gap-2" />
-          <NoticeSlot value={notices}>
+          <NoticeSlot value={hideNotices ? null : notices}>
             <TableSpacing value={tableSpacing ?? "auto"}>{children}</TableSpacing>
           </NoticeSlot>
         </main>
