@@ -278,11 +278,32 @@ test("one metric and scope rule reaches table, inspector, chart and comparison",
   await button(page, "Compare 1 selected trader").press("Enter")
   await expand.press("Enter")
   await expect(button(page, "Restore comparison")).toBeFocused()
+  const held = Promise.withResolvers<void>()
+  let reads = 0
+  await page.route("**/api/workspace", async (route) => {
+    reads++
+    await held.promise
+    return route.fallback()
+  })
+  await page.evaluate(() => {
+    window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }))
+    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }))
+  })
+  try {
+    await expect(page.getByText(/Checking workspace access/)).toBeVisible()
+    await expect(sheet).toHaveCount(0)
+  } finally {
+    held.resolve()
+  }
+  await expect(button(page, "Restore comparison")).toBeVisible()
+  expect(reads).toBe(1)
+  await expect(sheet.locator(value)).toHaveText(exact)
   await page.keyboard.press("Escape")
   await expect(expand).toBeFocused()
   await page.keyboard.press("Escape")
   await expect(button(page, "Restore chart")).toBeVisible()
   await page.goBack()
+  await expect(sheet).toHaveCount(0)
   await expect(button(page, "Expand chart")).toBeFocused()
   await expect(first.locator(value)).toHaveText(exact)
   await button(page, "Combos").click()

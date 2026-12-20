@@ -2,7 +2,7 @@ import { Label } from "@/components/ui/label"
 import { Button } from "@/components/ui/button"
 import { walletSet } from "@/domain/wallet"
 import { comparisonLimit, type Selection } from "../state/comparison"
-import { createContext, useContext, useMemo, useRef } from "react"
+import { createContext, memo, useContext, useMemo, useRef } from "react"
 import { ArrowDown, ArrowDownUp, ChevronRight } from "lucide-react"
 import {
   createColumnHelper,
@@ -138,7 +138,7 @@ function Inspect({ row }: { row: { original: Trader } }) {
     </Button>
   )
 }
-export function Rankings(props: Props) {
+export const Rankings = memo(function Rankings(props: Props) {
   const { board, selection, active } = props
   const { rowSelection, canToggle } = selection
   const wallets = useMemo(() => walletSet(board.rows.map((r) => r.address)), [board.rows])
@@ -260,4 +260,4 @@ export function Rankings(props: Props) {
       </Table>
     </RankingContext.Provider>
   )
-}
+})

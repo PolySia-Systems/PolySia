@@ -7,13 +7,13 @@ import { useComparison } from "./comparison"
 
 export function useRankings(
   savedPeriod: Period,
-  narrow = false,
+  singlePane = () => false,
   visible = true,
   restoreComparison = false
 ) {
   const { focus, trail, advance, previous, ...route } = useRankingPage(
     savedPeriod,
-    narrow,
+    singlePane,
     visible,
     restoreComparison
   )

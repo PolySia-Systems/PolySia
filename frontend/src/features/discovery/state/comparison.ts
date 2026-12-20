@@ -1,4 +1,4 @@
-import { useState, useCallback } from "react"
+import { useState, useMemo } from "react"
 import { matchingDefinitions } from "@/domain/ranking"
 import type { Board, Trader } from "../model/markets"
 export const comparisonLimit = 3
@@ -15,11 +15,13 @@ function compatible(a: Board, b: Board) {
 }
 export function useComparison(board: Board | undefined) {
   const [picks, setPicks] = useState<Picked[]>([])
-  const available = board ? picks.filter((p) => compatible(board, p.board)) : []
-  const hidden = board ? picks.length - available.length : 0
-  const rowSelection = Object.fromEntries(available.map(({ row }) => [row.address, true as const]))
-  const toggle = useCallback(
-    (address: string) => {
+  return useMemo(() => {
+    const available = board ? picks.filter((p) => compatible(board, p.board)) : []
+    const hidden = board ? picks.length - available.length : 0
+    const rowSelection = Object.fromEntries(
+      available.map(({ row }) => [row.address, true as const])
+    )
+    function toggle(address: string) {
       if (!board || hidden) return
       const row = board.rows.find((r) => r.address === address)
       setPicks((prev) => {
@@ -28,18 +30,17 @@ export function useComparison(board: Board | undefined) {
         if (!row || prev.length >= comparisonLimit) return prev
         return [...prev, { row, board }]
       })
-    },
-    [board, hidden]
-  )
-  return {
-    rowSelection,
-    picks: available,
-    rows: available.map((p) => p.row),
-    hidden,
-    toggle,
-    canToggle: (address: string) =>
-      hidden === 0 && (available.length < comparisonLimit || !!rowSelection[address]),
-    clear: () => setPicks([]),
-  }
+    }
+    return {
+      rowSelection,
+      picks: available,
+      rows: available.map((p) => p.row),
+      hidden,
+      toggle,
+      canToggle: (address: string) =>
+        hidden === 0 && (available.length < comparisonLimit || !!rowSelection[address]),
+      clear: () => setPicks([]),
+    }
+  }, [board, picks])
 }
 export type Selection = ReturnType<typeof useComparison>

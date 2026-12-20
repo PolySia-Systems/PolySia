@@ -37,20 +37,22 @@ function readScope(period: Period, query: string): Page {
 
 export function useRankingPage(
   savedPeriod: Period,
-  narrow: boolean,
+  singlePane: () => boolean,
   visible: boolean,
   restoreComparison: boolean
 ) {
   const { entry, push, pushView, replace, back } = useLocation()
   const focus: string = entry.state?.inspected ?? ""
-  const opener = useRef<HTMLButtonElement | null>(null)
+  // One logical return address survives a remounted portal and rapid Back.
+  const opener = useRef<string>("")
   const rankStart = useRef<HTMLHeadingElement>(null)
   const visit = visible ? entry.state.visit : undefined
   const inspecting = visible && entry.state.traderVisit === visit
   // Opening comparison is transient. Paginating away must not leave a
   // dialog waiting to reopen on Forward. Only expansion owns a history entry.
   const [comparisonVisit, setComparisonVisit] = useState<string>()
-  if (comparisonVisit && comparisonVisit !== visit) setComparisonVisit(undefined)
+  // A temporary access check hides this visit without navigating away.
+  if (comparisonVisit && comparisonVisit !== entry.state.visit) setComparisonVisit(undefined)
   const comparing =
     visible &&
     (comparisonVisit === visit ||
@@ -81,6 +83,7 @@ export function useRankingPage(
     const leavingChart = earlier.chartOnly && !chartOnly
     const leavingComparison = earlier.fullComparison && !fullComparison
     if (!leavingChart && !leavingComparison) return
+    if (leavingChart) opener.current = "expand-chart"
     if (leavingChart && focus !== earlier.focus) replace({ inspected: earlier.focus })
     const button = document.getElementById(leavingChart ? "expand-chart" : "expand-comparison")
     if (button?.getClientRects().length) button.focus({ preventScroll: true })
@@ -152,12 +155,12 @@ export function useRankingPage(
   )
   const inspect = useCallback(
     (row: Trader, trigger: HTMLButtonElement) => {
-      if (narrow) {
-        opener.current = trigger
+      if (singlePane()) {
+        opener.current = trigger.id
         pushView({ inspected: row.address, traderVisit: visit })
       } else highlight(row)
     },
-    [highlight, narrow, pushView, visit]
+    [highlight, singlePane, pushView, visit]
   )
   const trail: string[] = entry.state?.trail ?? []
 
@@ -171,24 +174,21 @@ export function useRankingPage(
     rankStart,
     highlight,
     step: (row: Trader) => {
-      opener.current = document.querySelector<HTMLButtonElement>(
-        "#inspect-" + CSS.escape(row.address)
-      )
+      opener.current = "inspect-" + row.address
       highlight(row)
     },
     inspect,
     close,
     compare: (trigger: HTMLButtonElement) => {
-      opener.current = trigger
+      opener.current = trigger.id
       setComparisonVisit(visit)
     },
     returnFocus: () => {
-      const trigger = opener.current?.isConnected
-        ? opener.current
-        : restoreComparison
-          ? document.querySelector<HTMLButtonElement>("#compare-traders")
-          : null
-      return trigger?.isConnected && !trigger.disabled && trigger.getClientRects().length
+      const id = opener.current || (restoreComparison ? "compare-traders" : "")
+      const trigger = id ? document.getElementById(id) : null
+      return trigger instanceof HTMLButtonElement &&
+        !trigger.disabled &&
+        trigger.getClientRects().length
         ? trigger
         : rankStart.current
     },

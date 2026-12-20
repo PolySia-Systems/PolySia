@@ -170,13 +170,23 @@ export function Discovery({
   const [view, setView] = useState<View>("table")
   const [narrow, setNarrow] = useState(true)
   // The container query owns the breakpoint, including changes to root text size.
-  const observeViewControls = useCallback((element: HTMLDivElement) => {
-    const update = () => setNarrow(element.getClientRects().length > 0)
-    update()
-    const observer = new ResizeObserver(update)
-    observer.observe(element)
-    return () => observer.disconnect()
-  }, [])
+  const viewControls = useRef<HTMLDivElement | null>(null)
+  // Keyboard activation can arrive before ResizeObserver delivers the new layout.
+  const singlePane = useCallback(() => !!viewControls.current?.getClientRects().length, [])
+  const observeViewControls = useCallback(
+    (element: HTMLDivElement) => {
+      viewControls.current = element
+      const update = () => setNarrow(singlePane())
+      update()
+      const observer = new ResizeObserver(update)
+      observer.observe(element)
+      return () => {
+        observer.disconnect()
+        viewControls.current = null
+      }
+    },
+    [singlePane]
+  )
 
   const {
     rankStart,
@@ -203,7 +213,7 @@ export function Discovery({
     expand,
     close,
     compare,
-  } = useRankings(savedPeriod, narrow, visible, restoreComparison)
+  } = useRankings(savedPeriod, singlePane, visible, restoreComparison)
   const research = useStanding({ family, category, period, sort }, build)
   if (!visible)
     return research.pending.length ? (
