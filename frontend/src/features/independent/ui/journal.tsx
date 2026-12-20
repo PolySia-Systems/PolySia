@@ -1,7 +1,7 @@
 import { cashChange, matchLabel, reservationLabel } from "@/domain/run"
 import { ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Button } from "@/components/ui/button"
-import { ExactEvidence, JournalUpdates, useJournalWindow } from "@/financial/report"
+import { ExactEvidence, JournalSection, JournalUpdates, useJournalWindow } from "@/financial/report"
 import { MetricValue } from "@/financial/values"
 import { formatDecimal } from "@/financial/decimal"
 import { utc } from "@/platform/format/time"
@@ -261,7 +261,7 @@ export function Journal({ report }: { report: Report }) {
       </p>
     )
   return (
-    <section className="grid gap-4">
+    <JournalSection className="grid gap-4">
       <div className="flex items-center justify-between flex-wrap gap-2">
         <h2>Activity & decisions</h2>
         <JournalUpdates
@@ -337,6 +337,6 @@ export function Journal({ report }: { report: Report }) {
           )}
         </Card>
       </div>
-    </section>
+    </JournalSection>
   )
 }

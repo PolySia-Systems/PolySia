@@ -181,7 +181,7 @@ export function CopyPreview({ state: s }: { state: BuilderState }) {
           </p>
           <Button
             type="button"
-            variant="outline"
+            variant="secondary"
             disabled={result.isFetching}
             onClick={() => result.refetch()}
           >
@@ -289,7 +289,7 @@ export function CopyPreview({ state: s }: { state: BuilderState }) {
             {correction && (
               <Button
                 type="button"
-                variant="outline"
+                variant="secondary"
                 disabled={s.locked}
                 onClick={() => s.correctLimit(correction[0])}
               >

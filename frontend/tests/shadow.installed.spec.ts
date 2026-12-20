@@ -2685,12 +2685,14 @@ test("Forward keeps open evidence while the ledger and control version advance",
   page.on("request", (r) => {
     if (r.method() === "POST") writes.push(r.url())
   })
+  const firstUpdate = Promise.withResolvers<void>()
   let count = 12,
     reads = 0
-  await page.route("**/api/joint-report?*", (route) => {
+  await page.route("**/api/joint-report?*", async (route) => {
     if (new URL(route.request().url()).searchParams.get("shared_account_id") !== id)
       return route.continue()
     reads++
+    if (count === 13) await firstUpdate.promise
     const data = structuredClone(base)
     data.version = String(count).padStart(64, "0")
     data.state.supervised = true
@@ -2770,6 +2772,18 @@ test("Forward keeps open evidence while the ledger and control version advance",
     count = n
     const read = page.waitForResponse((r) => r.url().includes("joint-report?"))
     await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")))
+    if (n === 13) {
+      try {
+        await expect(page.getByText(/Current account unverified/)).toBeVisible()
+        await expect(confirm).toBeDisabled()
+        await expect(evidence).toBeFocused()
+        expect(
+          Math.abs((await evidence.evaluate((el) => el.getBoundingClientRect().top)) - top)
+        ).toBeLessThan(3)
+      } finally {
+        firstUpdate.resolve()
+      }
+    }
     await (await read).finished()
     await expect(page.getByText(amount, { exact: true })).toBeVisible()
     await expect(confirm).toBeDisabled()

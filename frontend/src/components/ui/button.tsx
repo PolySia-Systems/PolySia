@@ -8,6 +8,7 @@ export const buttonVariants = cva(
     variants: {
       variant: {
         default: "bg-button text-primary-foreground hover:bg-button/90",
+        secondary: "bg-muted text-foreground hover:bg-picked hover:text-primary",
         plain: "border-0 rounded-none bg-transparent p-0",
         sort: "border-0 rounded-none bg-transparent p-0 gap-1 justify-end text-end aria-disabled:text-primary hover:text-primary",
         record:

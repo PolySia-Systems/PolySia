@@ -436,8 +436,22 @@ async function compareExamples(page: Page, wallet: string) {
   await advanced.press("Enter")
   await expect(advanced).toBeFocused()
   await expect(verdict).toContainText("0.50 exceeds 0.40")
-  await button(page, "Edit price ceiling").press("Enter")
+  const correct = button(page, "Edit price ceiling")
+  const borders = await page.addStyleTag({
+    content: '[aria-label="Copy size example"] * {border-color:transparent!important}',
+  })
+  await correct.focus()
+  await expect(correct).toHaveCSS("outline-style", "solid")
+  expect(
+    await correct.evaluate(
+      (el) =>
+        getComputedStyle(el).backgroundColor !==
+        getComputedStyle(el.closest('[data-slot="card"]')!).backgroundColor
+    )
+  ).toBe(true)
+  await correct.press("Enter")
   await expect(ceiling).toBeFocused()
+  await borders.evaluate((el) => (el as Element).remove())
   expect(calls).toHaveLength(count)
   await expect(draft).toHaveValue(name)
   await expect(save).toHaveAccessibleDescription(/Price above limit.*0 USD debit/s)
