@@ -1,4 +1,4 @@
-import type { AssessedWallet } from "@/generated/api/types.gen"
+import type { BudgetDecision } from "@/domain/decision"
 import { decimal, exact } from "@/domain/strategy"
 import type { EntryQuote } from "@/domain/strategy"
 import { observationTime } from "@/platform/format/time"
@@ -69,7 +69,7 @@ export function MetricValue({
 export function PriceComparison({
   decision,
 }: {
-  decision: Pick<AssessedWallet, "sample" | "status">
+  decision: Pick<BudgetDecision, "sample" | "status">
 }) {
   const { sample, status } = decision
   const book = sample?.book

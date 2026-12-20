@@ -21,7 +21,9 @@ const validMilliseconds = (n: number) =>
 type Item = import("@/generated/api/types.gen").AssessedWallet
 type Evidence = import("@/generated/api/types.gen").BudgetEvidence
 
-export function validDecision(result: Item | Evidence, entry: string, policy: Plan["policy"]) {
+export type BudgetDecision = Item | Evidence
+
+export function validDecision(result: BudgetDecision, entry: string, policy: Plan["policy"]) {
   const { sample, entry_quote: q, observation_id: id, status, reason_code } = result
   const projection = "projection" in result ? result.projection : result
   if (
