@@ -186,10 +186,22 @@ def select(edits):
                 if path in other:
                     other.remove(path)
                     suites.append(name)
+        # Installed sample consumers read the verified pipeline's stdin. Running
+        # a browser reporter or a host test cannot supply that input.
+        for path in sorted(other):
+            if re.fullmatch(r"frontend/tests/installed-[\w.-]+\.mjs", path):
+                workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+                if f"node {path.removeprefix('frontend/')}" in workflow:
+                    pending.add(f"installed samples on verified target ({path})")
+                    other.remove(path)
     if any(p.startswith(("contracts/", "frontend/generator/")) for p in other):
         suites.extend(("verify-contracts", "architecture"))
         if not prepared:
             commands.append(("frontend", NPM, "run", "typecheck"))
+        # The generator fingerprints all its sibling modules. Shared schema,
+        # dependency and unrelated edits still widen the check independently.
+        other -= {p for p in other if re.fullmatch(r"frontend/generator/[\w.-]+\.mjs", p)}
+        pending.add("installed samples and shipped contract consumers")
     elif not prepared and any(name != "verify-browser" for name in suites):
         commands.append(("frontend", NPM, "run", "contracts"))
     if any(p.startswith(("frontend/tests/", "frontend/playwright.")) for p in other | ui

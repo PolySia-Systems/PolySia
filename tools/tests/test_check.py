@@ -63,6 +63,21 @@ class FocusedFeedback(unittest.TestCase):
             self.assertEqual([c[-1] for c in commands if c[0] == "frontend"].count("typecheck"), 1)
             self.assertFalse(any(c[-1] == "contracts" for c in commands))
             self.assertIn(check.INCOMPLETE, due)
+        emitter = "frontend/generator/emit.mjs"
+        samples = "frontend/tests/installed-contracts.mjs"
+        commands, _, due = check.select({emitter})
+        self.assertEqual([c[-1] for c in commands], ["typecheck", "verify-contracts", "architecture"])
+        self.assertTrue(any("installed samples" in item for item in due))
+        commands, _, due = check.select({samples})
+        self.assertFalse(commands)
+        self.assertTrue(any(samples in item for item in due))
+        for path in (samples, emitter):
+            mixed, _, pending = check.select({path, owner})
+            self.assertEqual([c[-1] for c in mixed if c[0] == "root"], ["test_check.py"])
+            self.assertTrue(any("installed samples" in item for item in pending))
+            wide, _, pending = check.select({path, "missing/input"})
+            self.assertIn(check.INCOMPLETE, pending)
+            self.assertTrue(any("tools/tests" in c for c in wide))
         for edits in ({"tests/required_unittest.py"}, {"tools/check.py", "README.md", "pyproject.toml"}):
             commands, _, due = check.select(edits)
             suite, = [c for c in commands if "tools/tests" in c]
