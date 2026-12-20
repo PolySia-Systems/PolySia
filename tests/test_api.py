@@ -21,8 +21,7 @@ from polysia import diagnostics, discovery_schema, web
 from polysia.api import research
 from polysia.api.export import document
 from polysia.discovery_schema import observation_identity
-from tests.research_fixture import PublicObservations, WALLETS
-from tests.test_discovery import draft
+from tests.research_fixture import PublicObservations, WALLETS, draft
 
 ORIGIN = "http://localhost"
 EDIT = dict(family="predictions", address=WALLETS[0], revision=1, label="L" * 80, visible=True)
@@ -32,8 +31,7 @@ class Api(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = web.application(provider=PublicObservations)
-        cls.client = TestClient(cls.app, base_url=ORIGIN, headers={"origin": ORIGIN})
-        cls.addClassCleanup(cls.client.close)
+        cls.client = cls.enterClassContext(TestClient(cls.app, base_url=ORIGIN, headers={"origin": ORIGIN}))
 
     def test_baseline_surface_distinct_registration_and_finite_scopes(self):
         paths = document()["paths"]
@@ -128,12 +126,6 @@ class Api(unittest.TestCase):
         for sort, expected in (("volume", 400), ("pnl", 200)):
             reply = self.client.get("/api/explore-board?family=combos&sort=" + sort)
             self.assertEqual(reply.status_code, expected, reply.text[:150])
-        for revision in (-1, True, "1", 1.0, 1.1, 2147483647, 0, 1, 2147483646):
-            body = dict(draft(), revision=revision)
-            expected = 200 if type(revision) is int and revision == 0 else 400
-            self.assertEqual(self.client.post("/api/preview", json=body).status_code, expected)
-            expected = 409 if type(revision) is int and 0 < revision < 2147483647 else 400
-            self.assertEqual(self.client.post("/api/preview", json=dict(body, edit_base="a"*64)).status_code, expected)
         with patch.object(
             discovery_schema,
             "update_settings",

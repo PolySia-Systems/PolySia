@@ -136,6 +136,7 @@ def select(edits):
                 modules = sorted(Path(p).name for p in group if Path(p).parent.as_posix() == folder)
                 if modules:
                     commands.append(("root", *PYTHON, folder, *modules))
+    prepared = False
     if ui:
         edges = browser_graph()
         impact = affected(edges, ui)
@@ -166,28 +167,37 @@ def select(edits):
                 commands.append(("frontend", "node", "node_modules/typescript/bin/tsc", "-b"))
         elif browser:
             commands.append(("frontend", NPM, "run", "build"))
+        prepared = bool(local or uncovered)
         if browser and not uncovered:
             commands.append((*required, "selected", *browser))
-    # Resolve standalone Node suites from the package command that actually runs them.
+    # Resolve the package's native checks and prepare their shared inputs once.
+    suites = []
     if any(p.startswith("frontend/tests/") and p.endswith(".mjs") for p in other):
         scripts = json.loads((UI / "package.json").read_text())["scripts"]
         for name, script in scripts.items():
-            for suite in re.findall(r"\bnode --test (tests/[\w.-]+\.mjs)\b", script):
+            for suite in re.findall(r"node \.\./tests/host/required-host\.js (tests/[\w.-]+\.mjs)\b", script):
                 path = "frontend/" + suite
                 if path in other:
                     other.remove(path)
-                    if not any(c[-1] in ("build", "contracts") for c in commands):
-                        commands.append(("frontend", NPM, "run", "contracts"))
-                    commands.append(("frontend", NPM, "run", name))
+                    suites.append(name)
     if any(p.startswith(("contracts/", "frontend/generator/")) for p in other):
-        commands += [("frontend", NPM, "run", task) for task in ("typecheck", "verify-contracts", "architecture")]
+        suites.extend(("verify-contracts", "architecture"))
+        if not prepared:
+            commands.append(("frontend", NPM, "run", "typecheck"))
+    elif not prepared and any(name != "verify-browser" for name in suites):
+        commands.append(("frontend", NPM, "run", "contracts"))
     if any(p.startswith(("frontend/tests/", "frontend/playwright.")) for p in other | ui
            if p.endswith((".mjs", ".config.ts", "/required.ts", "/partitions.json"))):
-        commands.append(("frontend", "node", "--test", "tests/required.mjs"))
+        suites.append("verify-browser")
         other |= ui
+    commands.extend(("frontend", NPM, "run", name) for name in suites)
     if other or any(not (ROOT / p).is_file() for p in edits):
         pending.add(INCOMPLETE)
-        commands.extend([("root", "node", "tests/host/required-host.js"), ("root", *PYTHON, "tools/tests")])
+        full = ("root", *PYTHON, "tools/tests")
+        commands.append(("root", "node", "tests/host/required-host.js"))
+        commands.append(full)
+        # Promote a focused operator check in place instead of executing it twice.
+        commands = [full if c[:len(full)] == full else c for c in commands]
     return list(dict.fromkeys(commands)), consumers, pending
 
 

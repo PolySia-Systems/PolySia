@@ -35,8 +35,12 @@ class FocusedFeedback(unittest.TestCase):
                 commands, _, due = check.select({"tests/" + name})
                 self.assertEqual(commands, [("root", *check.PYTHON, "tests", name)])
                 self.assertFalse(due)
+            api = "polysia/api/export.py"
+            commands, _, due = check.select({api})
+            self.assertEqual(commands, [("root", *check.PYTHON, "tests", "test_api.py")])
+            self.assertNotIn(check.INCOMPLETE, due)
             for path in ("tests/installed_shadow.py", "tests/installed_research.py",
-                         "tests/recovery_fixture.py", "polysia/api/export.py"):
+                         "tests/recovery_fixture.py", "polysia/server.py"):
                 alone, _, due = check.select({path})
                 self.assertEqual(alone, [])
                 self.assertIn(check.INCOMPLETE, due)
@@ -53,6 +57,16 @@ class FocusedFeedback(unittest.TestCase):
             self.assertFalse(due)
             self.assertEqual(commands[0][-1], "contracts")
             self.assertCountEqual([c[-1] for c in commands[1:]], suites)
+
+        for name in (architecture, contracts):
+            commands, _, due = check.select({name, "contracts/polysia.openapi.json"})
+            self.assertEqual([c[-1] for c in commands if c[0] == "frontend"].count("typecheck"), 1)
+            self.assertFalse(any(c[-1] == "contracts" for c in commands))
+            self.assertIn(check.INCOMPLETE, due)
+        for edits in ({"tests/required_unittest.py"}, {"tools/check.py", "README.md", "pyproject.toml"}):
+            commands, _, due = check.select(edits)
+            self.assertEqual([c for c in commands if "tools/tests" in c], [("root", *check.PYTHON, "tools/tests")])
+            self.assertIn(check.INCOMPLETE, due)
 
     def test_mixed_edits_keep_both_fixtures_and_never_schedule_installed_work(self):
         component, edit, discovery, research, shadow, execution = (

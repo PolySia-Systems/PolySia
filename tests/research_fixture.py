@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from types import SimpleNamespace as Record
 from unittest.mock import patch
+from uuid import uuid4
 
 from psycopg import sql
 
@@ -14,6 +15,11 @@ from polysia.foundation import connect
 
 WALLETS = ["0x" + digit * 40 for digit in "123"]
 A, B = WALLETS[:2]
+
+
+def draft():
+    return {"id": str(uuid4()), "revision": 0, "name": "First strategy", "address": WALLETS[0],
+            "budget_usd": "75", "entry_usd": "5.25", "policy": 'hold_to_resolution'}
 
 
 class Page:
