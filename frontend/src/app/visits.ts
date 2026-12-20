@@ -1,6 +1,6 @@
 import type { Directory, Target } from "@/domain/target"
 import type { Destination } from "./destinations"
-import { useLayoutEffect, useMemo, useState } from "react"
+import { useLayoutEffect, useMemo, useRef, useState } from "react"
 
 type Visit = {
   route: Destination
@@ -30,12 +30,25 @@ function visitBook() {
 
 export function useVisits(route: Destination, key: string, expected: boolean) {
   const [book] = useState(visitBook)
+  const editorFocus = useRef<string | undefined>(undefined)
   const current = useMemo((): Visit => {
     const saved = book.get(key)
     return saved?.route === route ? saved : { route, expired: expected }
   }, [book, key, route, expected])
   useLayoutEffect(() => {
     book.remember(key, current)
+    editorFocus.current = undefined
+    const track = (event: FocusEvent) => {
+      const field = event.target
+      if (
+        field instanceof HTMLElement &&
+        field.id &&
+        field.closest("main") &&
+        field.matches("input[name], textarea[name], [data-visit-anchor]")
+      )
+        editorFocus.current = field.id
+    }
+    if (route === "builder") document.addEventListener("focusin", track)
     const { anchor, scroll } = current
     const reset = (row?: HTMLElement) => {
       if (scroll !== undefined) window.scrollTo(0, scroll)
@@ -74,12 +87,19 @@ export function useVisits(route: Destination, key: string, expected: boolean) {
     window.addEventListener("scroll", save)
     return () => {
       stop()
+      document.removeEventListener("focusin", track)
       window.removeEventListener("scroll", save)
     }
   }, [book, current, key, route])
   function next(destination: Destination, target?: Target, run?: string, anchor?: string) {
     const token = crypto.randomUUID()
-    book.update(key, { scroll: window.scrollY, anchor })
+    const scroll = window.scrollY
+    // Linked returns take precedence. A scrolled editor remounts on Back,
+    // so retain its logical field, never an input value or a DOM instance.
+    book.update(key, {
+      scroll,
+      anchor: anchor || (route === "builder" && scroll > 0 ? editorFocus.current : undefined),
+    })
     book.remember(token, { route: destination, target, run, parent: key })
     return token
   }

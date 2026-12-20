@@ -516,6 +516,8 @@ test("wallet coverage uses one index and bounded lookups regardless of order", (
 
 test("wallet valuation and held positions stay with the original directory", async ({ page }) => {
   const original = watches(5)
+  const pages: number[] = []
+  const retryResponse = Promise.withResolvers<void>()
   let rows = original
   const replacement = { ...original[0], label: "Replacement", id: watches(6)[5].id }
   const pending = Promise.withResolvers<void>(),
@@ -525,6 +527,21 @@ test("wallet valuation and held positions stay with the original directory", asy
   await page.route("**/api/watched*", async (route) => {
     if (!route.request().url().includes("overview"))
       return route.fulfill({ json: { wallets: rows } })
+    const requested = Number(new URL(route.request().url()).searchParams.get("page"))
+    pages.push(requested)
+    if (requested === 2) {
+      if (pages.length === 2 || pages.length === 4) return route.fulfill({ status: 503 })
+      if (pages.length === 5) await retryResponse.promise
+      const verified = values(
+        rows.map((w, i) =>
+          i === 4
+            ? { ...w, status: "fresh", usdc: "432.109", observed_at: now }
+            : { ...w, status: "deferred" }
+        ),
+        "432.109"
+      )
+      return route.fulfill({ json: { ...verified, page: 2 } })
+    }
     const amount = ["0", null, "7.50", "1234.0500"][reads++]
     const reading = values(
       rows
@@ -562,7 +579,22 @@ test("wallet valuation and held positions stay with the original directory", asy
           observed_at: now,
           stale: false,
         },
-        positions: { unavailable: true, temporary: true },
+        positions:
+          views < 3
+            ? { unavailable: true, temporary: true }
+            : {
+                wallet_id: wallet.id,
+                address: wallet.address,
+                source: "Polymarket Predictions Data API v2",
+                observed_at: now,
+                stale: false,
+                currency: "USDC",
+                cursor: null,
+                next_cursor: null,
+                more: false,
+                limit_reached: false,
+                items: [],
+              },
       },
     })
   })
@@ -576,6 +608,41 @@ test("wallet valuation and held positions stay with the original directory", asy
   )
   for (const status of ["stale 90 USDC", "incompatible", "unavailable", "deferred"])
     await expect(page.getByText(status, { exact: false })).toBeVisible()
+  const next = button(page, "Next values")
+  await next.press("Enter")
+  const gap = page.getByRole("alert").filter({ hasText: "Valuation page 2" })
+  await expect(gap).toContainText("last verified page")
+  await expect(check).toHaveCount(0)
+  await expect(next).toBeDisabled()
+  await expect(page.getByRole("heading", { name: "0 USDC fresh subtotal" })).toBeVisible()
+  await expect(page.getByText(/1 of 5 watches fresh/)).toBeVisible()
+  await expect(page.getByText(/Valuation page 1 of 2/)).toBeVisible()
+  await expect(page.getByText(/stale 90 USDC/)).toBeVisible()
+  await gap.getByRole("button", { name: "Retry", exact: true }).press("Enter")
+  await expect(page.getByRole("heading", { name: "432.109 USDC fresh subtotal" })).toBeVisible()
+  await expect(gap).toHaveCount(0)
+  await expect(page.getByText(/Valuation page 2 of 2/)).toBeVisible()
+  expect(pages).toEqual([1, 2, 2])
+  await check.click()
+  await expect(gap).toContainText("last verified page")
+  await expect(check).toHaveCount(0)
+  const retryValues = gap.getByRole("button", { name: "Retry", exact: true })
+  try {
+    await retryValues.evaluate((element) => {
+      const button = element as HTMLButtonElement
+      button.click()
+      button.click()
+    })
+    await expect.poll(() => pages.length).toBe(5)
+    await expect(page.getByRole("heading", { name: "432.109 USDC fresh subtotal" })).toBeVisible()
+    await expect(retryValues).toBeDisabled()
+  } finally {
+    retryResponse.resolve()
+  }
+  await expect(gap).toHaveCount(0)
+  expect(pages).toEqual([1, 2, 2, 2, 2])
+  await button(page, "Previous values").click()
+  await expect(page.getByText(/Valuation page 1 of 2/)).toBeVisible()
   await check.click()
   await expect(page.getByText("No fresh valuation")).toBeVisible()
   await page.getByText("Watch 1", { exact: true }).click()
@@ -590,6 +657,17 @@ test("wallet valuation and held positions stay with the original directory", asy
   expect(views).toBe(2)
   await expect(page.getByLabel("Watch label")).toHaveValue("Watch 2")
   await page.getByLabel("Watch label").fill("Private second edit")
+  await page.setViewportSize({ width: 390, height: 844 })
+  const retry = button(page, "Retry public positions")
+  await expect(retry).toBeEnabled()
+  await retry.press("Enter")
+  await expect(page.getByText("No public positions reported")).toBeVisible()
+  await expect(retry).toHaveCount(0)
+  await expect(page.getByText(/123 USDC/)).toBeVisible()
+  await expect(page.getByLabel("Watch label")).toHaveValue("Private second edit")
+  expect(views).toBe(3)
+  expect(pages).toEqual([1, 2, 2, 2, 2, 1])
+  await page.setViewportSize({ width: 1280, height: 720 })
   await page.getByRole("link", { name: "Settings", exact: true }).click()
   await button(page, "Review watch").click()
   await expect(page.getByLabel("Watch label")).toHaveValue("Private second edit")
@@ -613,7 +691,7 @@ test("wallet valuation and held positions stay with the original directory", asy
   await check.click()
   await expect(page.getByRole("heading", { name: "1,234.0500 USDC fresh subtotal" })).toBeVisible()
   expect(reads).toBe(4)
-  expect(views).toBe(2)
+  expect(views).toBe(3)
   await expect(page.getByText(/no longer listed.*Private interrupted label/)).toBeVisible()
   await button(page, "Discard label edit").click()
   await page.getByText("Replacement", { exact: true }).click()

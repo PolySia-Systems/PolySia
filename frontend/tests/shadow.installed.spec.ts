@@ -4241,7 +4241,7 @@ test("choose both Partner wallets by their visible differences and return to the
       if (n) {
         for (const name of ["Settings", "Builder"]) {
           if (width === 390) await page.getByRole("button", { name: /Workspace menu/ }).click()
-          await page.getByRole("button", { name, exact: true }).click()
+          await page.getByRole("link", { name, exact: true }).click()
         }
         await expect(draft).toHaveValue("Keep these edits")
         const settings = page.getByRole("heading", { name: "Copy settings" }).locator("..")

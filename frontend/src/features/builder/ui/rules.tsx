@@ -227,7 +227,9 @@ export function StrategyRules({ state: s }: { state: BuilderState }) {
   }
   return (
     <Collapsible open={s.rulesOpen} onOpenChange={s.editRules}>
-      <CollapsibleTrigger>Advanced · Entry rules and protection</CollapsibleTrigger>
+      <CollapsibleTrigger id="entry-rules" data-visit-anchor="">
+        Advanced · Entry rules and protection
+      </CollapsibleTrigger>
       {!s.validRules && (
         <p className="text-sm text-destructive">
           Check the entry rules before preview.{" "}
@@ -305,6 +307,7 @@ export function StrategyRules({ state: s }: { state: BuilderState }) {
               <section
                 ref={timing}
                 id="entry-timing"
+                data-visit-anchor=""
                 tabIndex={-1}
                 aria-label="Entry timing"
                 onBlurCapture={(e) => {

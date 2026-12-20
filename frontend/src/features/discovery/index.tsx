@@ -156,6 +156,7 @@ export function Discovery({
   visible,
   resume,
   restoreComparison = false,
+  restoreInspection,
   build,
 }: {
   startBudget?: () => void
@@ -165,6 +166,7 @@ export function Discovery({
   visible: boolean
   resume?: () => void
   restoreComparison?: boolean
+  restoreInspection?: string
   build: (intent: Target) => void
 }) {
   const [view, setView] = useState<View>("table")
@@ -495,7 +497,7 @@ export function Discovery({
                 <Card className="p-4 @container">
                   <h2 className="sr-only">Inspected trader</h2>
                   <TraderDetails
-                    tryBuy={tryBuy}
+                    tryBuy={panel === "trader" ? undefined : tryBuy}
                     board={board}
                     row={active}
                     selection={comparison}
@@ -544,7 +546,9 @@ export function Discovery({
                 ? () =>
                     document.getElementById("comparison-budget") ??
                     document.getElementById("comparison-title")
-                : undefined
+                : panel === "trader" && active && restoreInspection === "try-" + active.address
+                  ? () => document.getElementById(restoreInspection)
+                  : undefined
             }
             finalFocus={returnFocus}
           >
@@ -585,7 +589,7 @@ export function Discovery({
                 {active && <InspectionSteps board={board} row={active} step={step} close={close} />}
                 {active ? (
                   <TraderDetails
-                    tryBuy={tryBuy}
+                    tryBuy={panel === "trader" ? tryBuy : undefined}
                     board={board}
                     row={active}
                     selection={comparison}

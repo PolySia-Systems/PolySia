@@ -39,11 +39,15 @@ export function useWallets(active: boolean) {
     staleTime: 15000,
     refetchInterval: 60000,
   })
+  // A page change changes the query key. Retain the last verified observation
+  // only while the whole watch directory still matches its evidence.
+  const [previous, remember] = useState<ReturnType<typeof coverage>>()
+  const candidate = totals.data ?? previous
   const reading = useMemo(
-    () =>
-      records.data && totals.data && inScope(records.data, totals.data) ? totals.data : undefined,
-    [records.data, totals.data]
+    () => (records.data && candidate && inScope(records.data, candidate) ? candidate : undefined),
+    [records.data, candidate]
   )
+  if (reading !== previous) remember(reading)
   const check = useAction(api.resolve)
   const [notice, set] = useState("")
   const [pending, hold] = useState<OpenWatch[]>([])

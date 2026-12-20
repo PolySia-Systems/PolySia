@@ -259,6 +259,7 @@ export function App() {
               startWallet={() => navigate("wallets")}
               resume={() => navigate(home)}
               restoreComparison={current.anchor === "comparison-budget"}
+              restoreInspection={current.anchor}
               visible={discovering && !shield}
               savedPeriod={settings.data.period}
               zone={settings.data.zone}

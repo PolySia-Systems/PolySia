@@ -66,7 +66,12 @@ function Directory({ open, ...restore }: Browse & { open: (id: string) => void }
         />
       </div>
       {list.error && (
-        <ReadFailure error={list.error} retained={!!list.data} retry={() => list.refetch()} />
+        <ReadFailure
+          error={list.error}
+          retained={!!list.data}
+          pending={list.isFetching}
+          retry={() => list.refetch({ cancelRefetch: false })}
+        />
       )}
       <p
         id="independent-results"
@@ -250,7 +255,11 @@ function Detail({ id, activity }: { id: string; activity: ControlActivity }) {
     return offline ? (
       <OfflineReport />
     ) : all.error ? (
-      <ReadFailure error={all.error} retry={() => all.refetch()} />
+      <ReadFailure
+        error={all.error}
+        pending={all.isFetching}
+        retry={() => all.refetch({ cancelRefetch: false })}
+      />
     ) : (
       <p role="status">Reading decisions and cash…</p>
     )
@@ -261,7 +270,14 @@ function Detail({ id, activity }: { id: string; activity: ControlActivity }) {
   return (
     <div className="grid gap-6 @max-[36rem]:gap-4 wrap-anywhere">
       {offline && <OfflineReport />}
-      {active.error && <ReadFailure error={active.error} retained retry={() => active.refetch()} />}
+      {active.error && (
+        <ReadFailure
+          error={active.error}
+          retained
+          pending={active.isFetching}
+          retry={() => active.refetch({ cancelRefetch: false })}
+        />
+      )}
       {dates && !result.data && (
         <p role="status">
           {result.isFetching ? "Reading period…" : "Period unavailable."}{" "}

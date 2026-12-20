@@ -44,7 +44,12 @@ function Account({
         query.isPending && <p role="status">Reading shared account…</p>
       )}
       {query.error && (
-        <ReadFailure error={query.error} retained={!!query.data} retry={() => query.refetch()} />
+        <ReadFailure
+          error={query.error}
+          retained={!!query.data}
+          pending={query.isFetching}
+          retry={() => query.refetch({ cancelRefetch: false })}
+        />
       )}
       {query.data && (
         <Detail
@@ -170,7 +175,12 @@ export default function Shared({
               New simulation
             </Button>
             {list.error && (
-              <ReadFailure error={list.error} retained={!!list.data} retry={() => list.refetch()} />
+              <ReadFailure
+                error={list.error}
+                retained={!!list.data}
+                pending={list.isFetching}
+                retry={() => list.refetch({ cancelRefetch: false })}
+              />
             )}
             <p
               id="shared-results"

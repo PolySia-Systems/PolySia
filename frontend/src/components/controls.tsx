@@ -157,11 +157,13 @@ export function Segments<K extends string>({
 export function ReadFailure({
   error,
   retry,
+  pending,
   retained,
   children,
 }: {
   error: Error
   retry: () => void
+  pending?: boolean
   retained?: boolean
   children?: ReactNode
 }) {
@@ -172,7 +174,7 @@ export function ReadFailure({
         {error.message} {retained ? "Showing the last verified page." : ""}
       </span>
       {children}
-      <Button variant="outline" onClick={retry}>
+      <Button variant="outline" disabled={pending} onClick={retry}>
         Retry
       </Button>
     </Alert>
@@ -220,7 +222,9 @@ export function Pages({
   next,
   labels,
   resultsId,
+  disabled,
 }: {
+  disabled?: boolean
   resultsId?: string
   labels?: [string, string]
   paging: {
@@ -242,7 +246,7 @@ export function Pages({
       <Button
         variant="outline"
         aria-label={labels?.[0] ?? "Previous results"}
-        disabled={paging.page === 1}
+        disabled={disabled || paging.page === 1}
         onClick={() => move(paging.back)}
       >
         {labels?.[0] ?? <ArrowLeft className="rtl:-scale-x-100" />}
@@ -251,7 +255,7 @@ export function Pages({
       <Button
         variant="outline"
         aria-label={labels?.[1] ?? "More results"}
-        disabled={!next || paging.cycle(next)}
+        disabled={disabled || !next || paging.cycle(next)}
         onClick={() => next && move(() => paging.more(next))}
       >
         {labels?.[1] ?? <ArrowRight className="rtl:-scale-x-100" />}

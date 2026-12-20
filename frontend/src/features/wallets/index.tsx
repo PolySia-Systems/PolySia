@@ -66,7 +66,12 @@ function Holdings({
       )}
       {cursor && page.error && <Button onClick={paging.first}>Return to first positions</Button>}
       {view.error && (
-        <ReadFailure retained={!!view.data} error={view.error} retry={() => view.refetch()} />
+        <ReadFailure
+          retained={!!view.data}
+          error={view.error}
+          pending={view.isFetching}
+          retry={() => view.refetch({ cancelRefetch: false })}
+        />
       )}
       {portfolio && (
         <p>
@@ -80,7 +85,29 @@ function Holdings({
               (portfolio.stale ? " · Stale" : "")}
         </p>
       )}
-      {page.error && <ReadFailure error={page.error} retry={() => page.refetch()} />}
+      {!view.error &&
+        ((portfolio && "unavailable" in portfolio && portfolio.temporary) ||
+          (data && "unavailable" in data && data.temporary)) && (
+          <Button
+            variant="outline"
+            disabled={view.isFetching}
+            onClick={() => {
+              document.getElementById("public-positions")?.focus()
+              void view.refetch({ cancelRefetch: false })
+            }}
+          >
+            {data && "unavailable" in data && data.temporary
+              ? "Retry public positions"
+              : "Retry public valuation"}
+          </Button>
+        )}
+      {page.error && (
+        <ReadFailure
+          error={page.error}
+          pending={page.isFetching}
+          retry={() => page.refetch({ cancelRefetch: false })}
+        />
+      )}
       {(view.isFetching || page.isFetching) && <p role="status">Reading positions…</p>}
       {data &&
         ("unavailable" in data ? (
@@ -337,7 +364,12 @@ export default function Wallets({
         leaves research and simulations unchanged.
       </p>
       {s.records.error && (
-        <ReadFailure retained={!!rows} error={s.records.error} retry={() => s.records.refetch()} />
+        <ReadFailure
+          retained={!!rows}
+          error={s.records.error}
+          pending={s.records.isFetching}
+          retry={() => s.records.refetch({ cancelRefetch: false })}
+        />
       )}
       {s.save.error && <Alert>{s.save.error.message}</Alert>}
       {s.notice && <p role="status">{s.notice}</p>}
@@ -379,7 +411,9 @@ export default function Wallets({
       ))}
       <div className="grid gap-6 grid-cols-2 items-start @max-[52rem]:grid-cols-1">
         <div className="grid gap-4 min-w-0 text-sm">
-          <h2>Watching · {rows?.length ?? (s.records.error ? "Unavailable" : "Checking")}</h2>
+          <h2 id="public-values" tabIndex={-1}>
+            Watching · {rows?.length ?? (s.records.error ? "Unavailable" : "Checking")}
+          </h2>
           {!rows?.length && rows && !s.records.error && !s.records.isFetching && (
             <Empty className="gap-2 border">
               <EmptyTitle>No watched wallets</EmptyTitle>
@@ -388,8 +422,12 @@ export default function Wallets({
               </EmptyDescription>
             </Empty>
           )}
-          {!!rows?.length && (
-            <Button variant="outline" onClick={() => (s.page ? s.totals.refetch() : s.setPage(1))}>
+          {!!rows?.length && !s.totals.error && (
+            <Button
+              variant="outline"
+              disabled={s.totals.isFetching}
+              onClick={() => (s.page ? s.totals.refetch({ cancelRefetch: false }) : s.setPage(1))}
+            >
               Check public values
             </Button>
           )}
@@ -397,10 +435,20 @@ export default function Wallets({
             <ReadFailure
               retained={!!totals}
               error={s.totals.error}
-              retry={() => s.totals.refetch()}
-            />
+              pending={s.totals.isFetching}
+              retry={() => {
+                document.getElementById("public-values")?.focus()
+                void s.totals.refetch({ cancelRefetch: false })
+              }}
+            >
+              Valuation page {s.page} unavailable.
+            </ReadFailure>
           )}
-          {s.totals.isFetching && <p role="status">Checking values…</p>}
+          {s.totals.isFetching && (
+            <p role="status">
+              Checking values on page {s.page}… {totals && "Showing the last verified page."}
+            </p>
+          )}
           {s.totals.data && !totals && (
             <Alert>The valuation covers a different watch list. Check public values again.</Alert>
           )}
@@ -429,16 +477,18 @@ export default function Wallets({
                 Valuation page {totals.page} of {totals.pages} · up to {totals.limit} refreshed per
                 page
               </p>
-              {totals.page > 1 && (
-                <Button variant="outline" onClick={() => s.setPage(totals.page - 1)}>
-                  Previous values
-                </Button>
-              )}
-              {totals.page < totals.pages && (
-                <Button variant="outline" onClick={() => s.setPage(totals.page + 1)}>
-                  Next values
-                </Button>
-              )}
+              <Pages
+                resultsId="public-values"
+                labels={["Previous values", "Next values"]}
+                disabled={s.totals.isFetching || !!s.totals.error}
+                paging={{
+                  page: totals.page,
+                  cycle: (cursor) => Number(cursor) <= totals.page,
+                  back: () => s.setPage(totals.page - 1),
+                  more: (cursor) => s.setPage(Number(cursor)),
+                }}
+                next={totals.page < totals.pages ? String(totals.page + 1) : null}
+              />
             </div>
           )}
           {!!rows?.length && (
