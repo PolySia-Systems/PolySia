@@ -21,7 +21,7 @@ import {
 } from "@/components/ui/table"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Identity } from "@/financial/identity"
-import { MetricValue } from "@/financial/values"
+import { columnScale, MetricValue } from "@/financial/values"
 import {
   presentation,
   metricOptions,
@@ -35,7 +35,7 @@ const columnLayout: Record<string, string> = {
   pick: "w-[3.375rem] p-0 @max-[43rem]:w-target @max-[18rem]:row-span-2",
   rank: "text-center w-[3.25rem] p-0 wrap-anywhere text-muted-foreground @max-[43rem]:w-10 @max-[36rem]:w-8 @max-[36rem]:text-xs @max-[18rem]:w-auto @max-[18rem]:text-start",
   name: "@max-[36rem]:px-1 @max-[18rem]:col-start-2 @max-[18rem]:px-0",
-  pnl: "w-[22%] text-end @max-[36rem]:w-[39%] @max-[36rem]:ps-0.5 @max-[36rem]:pe-2.5 @max-[18rem]:col-span-full @max-[18rem]:w-auto @max-[18rem]:px-0 @max-[18rem]:text-start",
+  pnl: "w-[22%] text-end @max-[47rem]:w-[10.25rem] @max-[36rem]:w-[39%] @max-[24rem]:w-[9.125rem] @max-[36rem]:ps-0.5 @max-[36rem]:pe-2.5 @max-[18rem]:col-span-full @max-[18rem]:w-auto @max-[18rem]:px-0 @max-[18rem]:text-start",
   volume: "w-[22%] text-end @max-[36rem]:hidden",
   detail:
     "w-10 text-muted-foreground @max-[43rem]:w-7 @max-[43rem]:px-0 @max-[36rem]:hidden group-data-[current=true]:text-primary",
@@ -144,6 +144,9 @@ export function Rankings(props: Props) {
   const wallets = useMemo(() => walletSet(board.rows.map((r) => r.address)), [board.rows])
   const columns = useMemo(() => {
     const available = metricOptions(board.family)
+    const scales = new Map(
+      available.map((metric) => [metric, columnScale(board.rows.map((row) => row[metric]))])
+    )
     return column.columns([
       column.display({
         id: "pick",
@@ -171,7 +174,11 @@ export function Rankings(props: Props) {
               <span className="hidden @max-[18rem]:inline">
                 {metrics[metric]} · {board.definitions[metric].unit}{" "}
               </span>
-              <MetricValue kind={presentation[metric]} value={row.original[metric]} />
+              <MetricValue
+                kind={presentation[metric]}
+                decimals={scales.get(metric)}
+                value={row.original[metric]}
+              />
               {index === 0 &&
                 available.slice(1).map((secondary) => (
                   <small

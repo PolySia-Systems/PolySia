@@ -618,6 +618,35 @@ test("keyboard and wallet selection stay scoped through pagination and history",
   await button(page, "Next page").click()
   await expect(table(page)).toContainText("−0.00000001")
   await expect(table(page)).toContainText("0.00")
+  await page.evaluate(() => document.fonts.ready)
+  const axes = async () =>
+    table(page)
+      .locator('tbody [data-metric="change"]')
+      .evaluateAll((nodes) =>
+        nodes.map((node) => {
+          const cursor = document.createTreeWalker(node, NodeFilter.SHOW_TEXT)
+          for (let text = cursor.nextNode(); text; text = cursor.nextNode()) {
+            const offset = text.textContent!.indexOf(".")
+            if (offset < 0) continue
+            const part = new Range()
+            part.setStart(text, offset)
+            part.setEnd(text, offset + 1)
+            const box = part.getBoundingClientRect()
+            const cell = node.closest("td")!.getBoundingClientRect()
+            if (!box.width || box.x < cell.left || box.right > cell.right)
+              throw Error("Hidden decimal")
+            return box.x
+          }
+          throw Error("Expected a visible decimal in every sample change")
+        })
+      )
+  for (const width of [320, 390, 1024, 1440, 1280]) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 720 })
+    const positions = await axes()
+    expect(positions).toHaveLength(12)
+    expect(Math.max(...positions) - Math.min(...positions)).toBeLessThanOrEqual(1)
+    await reflow(page)
+  }
   await page.getByRole("checkbox", { name: "Compare Nadir" }).click()
   await button(page, "Compare 2 selected traders").click()
   const dialog = page.getByRole("dialog")
@@ -802,9 +831,21 @@ test.describe("touch and narrow layouts", () => {
     page.on("request", (r) => {
       if (board.test(r.url())) reads.push(r.url())
     })
+    await page.route(
+      board,
+      async (r) => {
+        const url = new URL(r.request().url())
+        const fixture = await (await page.request.get(sample + url.pathname + url.search)).json()
+        fixture.rows[2].name = fixture.rows[1].name
+        await r.fulfill({ json: fixture })
+      },
+      { times: 1 }
+    )
     const firstPage = page.waitForResponse(board)
     await page.goto("/")
     const source = await (await firstPage).json()
+    expect(source.rows[1].name).toBe(source.rows[2].name)
+    expect(source.rows[1].address).not.toBe(source.rows[2].address)
     await button(page, "Inspect Northstar").tap()
     const dialog = page.getByRole("dialog")
     await expect(dialog.locator("code")).toHaveText(/^0x[0-9a-f]{40}$/)
@@ -822,7 +863,7 @@ test.describe("touch and narrow layouts", () => {
     await expect(dialog.locator("code")).toHaveText(source.rows[1].address)
     await page.goBack()
     await expect(dialog).toHaveCount(0)
-    await expect(button(page, "Inspect meridian.eth")).toBeFocused()
+    await expect(button(page, "Inspect meridian.eth").first()).toBeFocused()
     await button(page, "Inspect Lyra").tap()
     await expect(step).toBeDisabled()
     await previous.tap()
@@ -836,7 +877,10 @@ test.describe("touch and narrow layouts", () => {
     await button(page, "Close").tap()
     await expect(dialog).toHaveCount(0)
     await expect(page.getByRole("checkbox", { name: "Compare Northstar" })).toBeChecked()
-    await page.getByRole("checkbox", { name: "Compare Quasar" }).tap()
+    await page
+      .getByRole("checkbox", { name: /Compare meridian.eth/ })
+      .nth(1)
+      .tap()
     await page.getByRole("checkbox", { name: "Compare Atlas Capital" }).tap()
     await expect(page.getByRole("checkbox", { name: "Compare Tidal" })).toBeDisabled()
     await button(page, "Compare 3 selected traders").tap()

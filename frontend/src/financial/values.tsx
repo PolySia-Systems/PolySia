@@ -3,7 +3,23 @@ import { observationTime } from "@/platform/format/time"
 import { Fragment } from "react"
 import { formatDecimal } from "./decimal"
 
-export function MetricValue({ value, kind }: { value: string | null; kind: "amount" | "change" }) {
+function scale(value: string | null) {
+  return value?.split(".")[1]?.length ?? 0
+}
+
+export function columnScale(values: (string | null)[]) {
+  return Math.max(0, ...values.map(scale))
+}
+
+export function MetricValue({
+  value,
+  kind,
+  decimals,
+}: {
+  value: string | null
+  kind: "amount" | "change"
+  decimals?: number
+}) {
   const signed = kind === "change"
   const tone = !signed
     ? ""
@@ -12,13 +28,17 @@ export function MetricValue({ value, kind }: { value: string | null; kind: "amou
       : value.startsWith("-")
         ? "loss"
         : "gain"
+  // Reserve only empty space. Copy and speech retain the original precision.
+  const tail = value === null || !decimals ? 0 : decimals - scale(value)
   const formatted = formatDecimal(value, tone === "gain")
   return (
     <bdi
       dir="ltr"
       data-metric={kind}
+      style={tail > 0 ? { paddingInlineEnd: tail + "ch" } : undefined}
       className={
-        "tabular-nums wrap-anywhere tracking-[-.012em] " +
+        "tabular-nums wrap-anywhere " +
+        (decimals ? "inline-block max-w-full text-end tracking-normal " : "tracking-[-.012em] ") +
         (signed ? "font-[570] " : "") +
         (tone === "gain" ? "text-gain" : tone === "loss" ? "text-loss" : "")
       }
