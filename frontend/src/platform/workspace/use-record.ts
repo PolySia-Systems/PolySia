@@ -1,6 +1,6 @@
 import { useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
-import { useAction, refused, useProtect } from "@/platform/workspace/action"
+import { useAction, readbackConflict, useProtect } from "@/platform/workspace/action"
 import { readBack, type ResearchWorkspace } from "@/platform/workspace/query"
 import { compareEdit } from "@/domain/edits"
 
@@ -29,10 +29,7 @@ export function useRecord<T extends { revision: number }>(
       try {
         verified = await send(value)
       } catch (error) {
-        if (refused(error)) {
-          if (!(error instanceof Error && "status" in error && error.status === 409)) throw error
-          denied = true
-        }
+        if (readbackConflict(error)) denied = true
         interrupted = true
       }
     }

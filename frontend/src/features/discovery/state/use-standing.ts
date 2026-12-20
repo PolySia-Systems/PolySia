@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
 import { useReviewedEvidence } from "@/platform/workspace/evidence"
 import { workspaceQuery, readBack } from "@/platform/workspace/query"
-import { useAction, refused, useProtect } from "@/platform/workspace/action"
+import { useAction, readbackConflict, useProtect } from "@/platform/workspace/action"
 import { inspect, saveObservation, type Observation } from "../data/standing"
 import type { Scope } from "../model/scope"
 import type { Target } from "@/domain/target"
@@ -33,10 +33,7 @@ export function useStanding(scope: Scope, build?: (intent: Target) => void) {
       try {
         response = await saveObservation(data)
       } catch (error) {
-        if (refused(error)) {
-          if (!(error instanceof Error && "status" in error && error.status === 409)) throw error
-          conflict = true
-        }
+        if (readbackConflict(error)) conflict = true
       }
     const without = (list: Pending[]) =>
       list.filter((p) => p.data.address !== data.address || p.data.family !== data.family)

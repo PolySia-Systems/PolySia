@@ -3,7 +3,7 @@ import { useQueryClient } from "@tanstack/react-query"
 import type { Assessment } from "../data/requests"
 import { readBack, workspaceQuery } from "@/platform/workspace/query"
 import { useReviewedEvidence } from "@/platform/workspace/evidence"
-import { useAction, useProtect, refused } from "@/platform/workspace/action"
+import { useAction, useProtect, readbackConflict } from "@/platform/workspace/action"
 import { attachBudget, decisionState, type BudgetInput } from "../data/budget"
 type Pending = { value: BudgetInput; conflict: boolean; retry?: boolean }
 export function useDecision() {
@@ -30,10 +30,7 @@ export function useDecision() {
         try {
           receipt = await attachBudget(value)
         } catch (error) {
-          if (refused(error)) {
-            if (!(error instanceof Error && "status" in error && error.status === 409)) throw error
-            conflict = true
-          }
+          if (readbackConflict(error)) conflict = true
         }
       const without = (list: Pending[]) => list.filter((r) => r.value.address !== address)
       setPending((old) => [...without(old), { value, conflict }])

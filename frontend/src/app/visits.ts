@@ -14,7 +14,7 @@ type Visit = {
 }
 
 // Only opaque keys cross the History boundary. Editors and unresolved work stay in features.
-export function visitBook() {
+function visitBook() {
   const entries = new Map<string, Visit>()
   function remember(key: string, value: Visit) {
     entries.delete(key)

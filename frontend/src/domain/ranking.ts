@@ -20,7 +20,7 @@ export function validOrigin(
     (row.provider_at == null || (provider !== undefined && provider <= observed))
   )
 }
-export function supportedCategory(family: Family, category: string | null | undefined) {
+function supportedCategory(family: Family, category: string | null | undefined) {
   if (category === undefined) return true
   return family === "predictions"
     ? ["overall", "sports", "esports"].includes(category ?? "")

@@ -16,7 +16,7 @@ export type Plan = Pick<
 export type EntryQuote = import("@/generated/api/types.gen").Quote
 export type Draft = import("@/generated/api/types.gen").PreviewData["body"]
 export type Rules = NonNullable<Draft["rules"]>
-export function sameRules(a?: Rules, b?: Rules) {
+function sameRules(a?: Rules, b?: Rules) {
   if (!a || !b) return a === b
   return (Object.keys({ ...a, ...b }) as (keyof Rules)[]).every((key) =>
     key === "windows"
