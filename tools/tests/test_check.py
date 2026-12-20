@@ -65,7 +65,12 @@ class FocusedFeedback(unittest.TestCase):
             self.assertIn(check.INCOMPLETE, due)
         for edits in ({"tests/required_unittest.py"}, {"tools/check.py", "README.md", "pyproject.toml"}):
             commands, _, due = check.select(edits)
-            self.assertEqual([c for c in commands if "tools/tests" in c], [("root", *check.PYTHON, "tools/tests")])
+            suite, = [c for c in commands if "tools/tests" in c]
+            self.assertEqual(suite[:2 + len(check.PYTHON)], ("root", *check.PYTHON, "tools/tests"))
+            if not check.find_spec("resource"):
+                self.assertIn("test_check.py", suite)
+                self.assertNotIn("test_recovery.py", suite)
+                self.assertTrue(any("test_recovery.py" in d for d in due))
             self.assertIn(check.INCOMPLETE, due)
 
     def test_mixed_edits_keep_both_fixtures_and_never_schedule_installed_work(self):

@@ -4,6 +4,7 @@ import argparse
 import ast
 from collections import defaultdict
 import hashlib
+from importlib.util import find_spec
 import json
 import os
 from pathlib import Path
@@ -61,6 +62,7 @@ def python_graph():
     modules = {p[:-3].replace("/", ".").removesuffix(".__init__"): p for p in paths}
     modules.update({Path(p).stem: p for p in paths if Path(p).parent == Path("tools")})
     edges = defaultdict(set)
+    platform = set()
     for path in paths:
         body = (ROOT / path).read_bytes()
         for node in ast.walk(ast.parse(body, filename=path)):
@@ -75,11 +77,13 @@ def python_graph():
             for name in imports:
                 if name in modules:
                     edges[modules[name]].add(path)
+                elif name in sys.stdlib_module_names and find_spec(name) is None:
+                    platform.add(path)
     # Every database fixture depends on the same target guard. Propagate its
     # actual imports, including aliases and lazy imports, never source text.
     if "tests.qa_database" not in modules:
         raise ValueError("Missing database target guard")
-    return edges, affected(edges, {modules["tests.qa_database"]})
+    return edges, affected(edges, {modules["tests.qa_database"]}), platform
 
 
 def browser_graph():
@@ -114,12 +118,14 @@ def select(edits):
         commands.append(("root", "git", "diff", "--cached", "--check"))
         pending.add("review instructions, links and obligations")
     if py:
-        edges, installed = python_graph()
+        edges, installed, platform = python_graph()
         impact = affected(edges, py)
         consumers |= impact - py
         cases = {p for p in impact if Path(p).parent.as_posix() in ("tests", "tools/tests")
                  and re.fullmatch(r"test\w*\.py", Path(p).name)}
-        local = cases - installed
+        local = cases - installed - platform
+        for path in cases & platform:
+            pending.update((INCOMPLETE, "Linux Python suite " + path))
         if impact & installed:
             pending.add("installed Python fixtures")
         # A local test for one owner cannot cover an unrelated fixture or entry point.
@@ -193,11 +199,21 @@ def select(edits):
     commands.extend(("frontend", NPM, "run", name) for name in suites)
     if other or any(not (ROOT / p).is_file() for p in edits):
         pending.add(INCOMPLETE)
+        if not py:
+            _, installed, platform = python_graph()
         full = ("root", *PYTHON, "tools/tests")
         commands.append(("root", "node", "tests/host/required-host.js"))
         commands.append(full)
         # Promote a focused operator check in place instead of executing it twice.
-        commands = [full if c[:len(full)] == full else c for c in commands]
+        available = {p.relative_to(ROOT).as_posix() for p in (ROOT / "tools/tests").glob("test*.py")}
+        blocked = available & (installed | platform)
+        if blocked:
+            pending.add("Linux qualification for " + ", ".join(sorted(blocked)))
+            available -= blocked
+            if not available:
+                raise ValueError("No portable operator checks")
+        suite = (*full, *sorted(Path(p).name for p in available)) if blocked else full
+        commands = [suite if c[:len(full)] == full else c for c in commands]
     return list(dict.fromkeys(commands)), consumers, pending
 
 
