@@ -4,8 +4,9 @@
   "version": "0.0.1",
   "type": "module",
   "scripts": {
-    "architecture": "tsc -p tsconfig.substitution.json && depcruise --config .dependency-cruiser.mjs src && node --test tests/architecture.mjs",
-    "verify-contracts": "node --test tests/contracts.mjs",
+    "architecture": "tsc -p tsconfig.substitution.json && depcruise --config .dependency-cruiser.mjs src && node ../tests/host/required-host.js tests/architecture.mjs",
+    "verify-contracts": "node ../tests/host/required-host.js tests/contracts.mjs",
+    "verify-browser": "node ../tests/host/required-host.js tests/required.mjs",
     "contracts": "node generator/generate.mjs",
     "dev": "npm run contracts && vite",
     "build": "npm run contracts && npm run compile",

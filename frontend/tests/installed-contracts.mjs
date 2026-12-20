@@ -1,12 +1,37 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
-import { registry, uri } from "../generator/registry.mjs"
+import { api, registry, uri } from "../generator/registry.mjs"
 
+// The producer supplies the actual HTTP request. Resolve its operation against
+// OpenAPI here, independently of which scenario the producer says it exercised.
+const expected = new Map()
+for (const [operation, names] of Object.entries({
+  health: ["ready"],
+  run: ["snapshot", "public"],
+  runExport: ["lifetime", "period", "oneSided", "salePeriod"],
+  jointSource: ["windows"],
+  activate: ["activated"],
+  pause: ["paused"],
+  jointStart: ["started"],
+  jointStep: ["compact", "matched", "requested", "partial"],
+  jointReport: ["replay", "forward", "sameLeader", "mixed"],
+  jointPeriod: ["sharedPeriod", "future", "largePeriod", "mixedPeriod"],
+  jointForwardStart: ["forwardStart"],
+  jointSupervise: ["subscribed"],
+})) {
+  for (const name of names) {
+    assert(!expected.has(name), "Repeated sample obligation " + name)
+    expected.set(name, operation)
+  }
+}
 const ajv = await registry()
 const examples = {}
 const checks = {}
 for (const line of readFileSync(0, "utf8").trim().split(/\r?\n/)) {
   const [name, path, method, data] = JSON.parse(line)
+  assert(expected.has(name), "Unexpected or repeated sample " + name)
+  assert.equal(api.paths[path]?.[method]?.operationId, expected.get(name), "Wrong operation for " + name)
+  expected.delete(name)
   const check = ajv.getSchema(
     uri +
       "#/paths/" +
@@ -20,7 +45,15 @@ for (const line of readFileSync(0, "utf8").trim().split(/\r?\n/)) {
   checks[name] = check
 }
 
-assert.equal(Object.keys(examples).length, 25)
+assert.equal(expected.size, 0, "Missing samples " + [...expected.keys()].join(", "))
+assert.equal(examples.public.run, examples.activated.run)
+assert.equal(examples.public.config.source, "public")
+assert.equal(examples.snapshot.config.source, "replay")
+assert.equal(examples.compact.shared_account_id, examples.started.shared_account_id)
+assert.deepEqual(Object.keys(examples.compact.current).sort(), ["finished", "shared_account_id", "version"])
+assert.equal(examples.compact.current.finished, false)
+assert.equal(examples.forwardStart.current.config.mode, "joint_shadow_forward")
+assert.equal(examples.forwardStart.shared_account_id, examples.forward.shared_account_id)
 const { lifetime, period, snapshot, forward, replay, matched, sharedPeriod, future } = examples
 assert.equal(lifetime.intents[0].result.status, "FILLED")
 assert.equal(lifetime.intents[1].result.suppressed, "pause")

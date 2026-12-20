@@ -158,13 +158,29 @@ def check(directory, selected=()):
             print(f"Required module missing from discovery: {module}", file=sys.stderr)
             return False
     required, missing_classes = source_requirements(loader, inventory)
+    return verify(suite, required, missing_classes)
+
+
+def detached(research, health):
+    """The headless image owes the whole research class and one named health check."""
+    loader = RequiredLoader()
+    declared = check_duplicates(Path(sys.modules[research.__module__].__file__))[research.__name__]
+    if not declared:
+        raise ValueError("Empty detached research class")
+    suite = loader.loadTestsFromTestCase(research)
+    suite.addTest(health)
+    required = {(research, name) for name in declared} | {(type(health), health._testMethodName)}
+    return verify(suite, required)
+
+
+def verify(suite, required, missing_classes=()):
     cases = list(discovered(suite))
     with warnings.catch_warnings():
         # Native unittest sees the actual return, including through wrappers.
         warnings.filterwarnings("error", ".*deprecated to return a value that is not None", DeprecationWarning)
         result = unittest.TextTestRunner(verbosity=2, resultclass=Execution).run(suite)
     missing = (required ^ set(cases)) | (required ^ result.passed)
-    labels = sorted(missing_classes + [f"{cls.__module__}.{cls.__qualname__}.{name}" for cls, name in missing])
+    labels = sorted(list(missing_classes) + [f"{cls.__module__}.{cls.__qualname__}.{name}" for cls, name in missing])
     if labels:
         print("Required examples without a passing result:", *labels, sep="\n", file=sys.stderr)
     return bool(required and result.wasSuccessful() and not labels and not result.skipped

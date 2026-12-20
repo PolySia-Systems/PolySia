@@ -74,7 +74,7 @@ jobs:
             npm run typecheck
             npm run architecture
             npm run verify-contracts
-            node --test tests/required.mjs
+            npm run verify-browser
             node node_modules/@playwright/test/cli.js install --with-deps chromium --only-shell
             echo "Frontend preparation complete at $SECONDS s"
           ) &
@@ -176,9 +176,11 @@ jobs:
           tar -cf - Dockerfile pyproject.toml uv.lock polysia | docker build --target core -t polysia-ci-core -
           export POLYSIA_TEST_IMAGE=polysia-ci-core
           docker compose -f compose.yaml -f tests/ci.compose.yaml run --rm --no-deps -T app python - <<'PY'
-          import json, unittest
+          import json
           from pathlib import Path
-          from tests.test_owner_backup import readiness_server, request
+          from tests.required_unittest import detached
+          from tests.test_research_decisions import ResearchDecisions
+          from tests.test_owner_backup import Archive, readiness_server, request
           from tests.qa_database import database_enabled
           assert database_enabled("POLYSIA_TEST_DATABASE")
           assert not any(Path(p).exists() for p in ("polysia/ui", "frontend", "brand", "node_modules"))
@@ -186,8 +188,8 @@ jobs:
               assert request(port, "/") == (404, b"Page not found.")
               code, data = request(port, "/api/workspace")
               assert code == 200 and "preferences" in json.loads(data)
-          unittest.main(module=None, argv=["core", "-v", "tests.test_research_decisions.ResearchDecisions",
-                         "tests.test_owner_backup.Archive.test_headless_health_and_retired_routes"])
+          if not detached(ResearchDecisions, Archive("test_headless_health_and_retired_routes")):
+              raise SystemExit(1)
           PY
       - name: Run every deterministic backend case
         working-directory: ${{ runner.temp }}/polysia-release

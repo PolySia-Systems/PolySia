@@ -204,3 +204,29 @@ class RequiredUnittest(unittest.TestCase):
                 self.run_directory(directory, 1, "AssertionError: guard", *selected)
                 path.write_text(source + " async def test_rule(self): self.assertTrue(testable())\n")
                 self.run_directory(directory, 0, "Ran 2 tests", *selected)
+
+    def test_detached_requires_every_research_and_health_outcome(self):
+        source = """import unittest
+from tests.required_unittest import detached
+class Research(unittest.TestCase):
+ def test_a(self): pass
+ def test_b(self): pass
+class Archive(unittest.TestCase):
+ def test_health(self): pass
+raise SystemExit(0 if detached(Research, Archive("test_health")) else 1)
+"""
+        with tempfile.TemporaryDirectory() as d:
+            main = Path(d, "sample.py")
+            for old, new in (("test_b(self): pass", "test_b(self): self.skipTest('absent')"),
+                             ("test_health(self): pass", "test_health(self): self.skipTest('absent')"),
+                             ("test_b(self): pass", "test_b(self): self.fail()"),
+                             (" def test_b", " if False:\n  def test_b"),
+                             (" def test_a(self): pass\n def test_b(self): pass", " pass"),
+                             ("", "")):
+                main.write_text(source.replace(old, new))
+                result = subprocess.run([sys.executable, "-B", "-c",
+                                         "import runpy,sys; runpy.run_path(sys.argv[1])", str(main)],
+                                        capture_output=True, text=True, timeout=15)
+                self.assertEqual(result.returncode == 0, not old, result.stderr)
+                if not old:
+                    self.assertIn("Ran 3 tests", result.stderr)
