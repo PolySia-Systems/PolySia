@@ -3,7 +3,16 @@ import { SearchWallet } from "./ui/search"
 import { Alert } from "@/components/ui/alert"
 import { Empty, EmptyHeader, EmptyTitle, EmptyDescription, EmptyMedia } from "@/components/ui/empty"
 import { observationTime, providerTime } from "@/platform/format/time"
-import { Component, type ReactNode, lazy, Suspense, useState, useCallback, useRef } from "react"
+import {
+  Component,
+  type ReactNode,
+  lazy,
+  Suspense,
+  useState,
+  useCallback,
+  useRef,
+  useLayoutEffect,
+} from "react"
 import {
   ArrowLeft,
   ArrowRight,
@@ -32,7 +41,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton"
 import { ChoiceMenu, Segments, ReadFailure } from "@/components/controls"
 import { Rankings } from "./ui/rankings"
-import { Comparison, EvidenceSheet, TraderDetails } from "./ui/evidence"
+import { Comparison, EvidenceSheet, TraderDetails, useAboveViewport } from "./ui/evidence"
 import {
   hasVolume,
   metrics,
@@ -41,7 +50,7 @@ import {
   type Period,
 } from "@/features/discovery/model/markets"
 import { rankingLabel, markets, periods, topics } from "./model/scope"
-import { useRankings } from "./state/use-rankings"
+import { useRankings, type Activation } from "./state/use-rankings"
 import { WorkspaceNotice } from "@/workspace/shell"
 import { Badge } from "@/components/ui/badge"
 import { useStanding } from "./state/use-standing"
@@ -78,6 +87,7 @@ class PlotBoundary extends Component<
 }
 
 function InspectionSteps({
+  gesture,
   board,
   row,
   step,
@@ -85,6 +95,7 @@ function InspectionSteps({
 }: {
   board: Board
   row: Trader
+  gesture: Activation
   step: (next: Trader) => void
   close: () => void
 }) {
@@ -104,7 +115,10 @@ function InspectionSteps({
           pressed.current = undefined
         }}
         onClick={(event) => {
-          if (target && (!event.detail || pressed.current === target)) step(target)
+          if (target && (!event.detail || pressed.current === target)) {
+            gesture.clearFeedback()
+            step(target)
+          } else if (pressed.current && target) gesture.reject()
           pressed.current = undefined
         }}
       >
@@ -120,6 +134,7 @@ function InspectionSteps({
         </Button>
         <span role="status" className="text-caption text-muted-foreground tabular-nums">
           {index + 1} of {board.rows.length} on this page
+          {gesture.feedback && <span className="block text-warning">{gesture.feedback}</span>}
         </span>
       </div>
       <div className="flex flex-wrap gap-2">
@@ -169,7 +184,45 @@ export function Discovery({
   restoreInspection?: string
   build: (intent: Target) => void
 }) {
+  const [headingAbove, observeHeading] = useAboveViewport()
+  const sortMenu = useRef<HTMLDivElement>(null)
+  const [compactSort, setCompactSort] = useState(false)
+  const sortFocus = useRef<HTMLElement | null>(null)
+  const previousHeader = useRef<HTMLButtonElement | null>(null)
+  // Observe the actual column. The sidebar, table and view switch reflow independently.
+  const observeSort = useCallback((element: HTMLButtonElement) => {
+    const fit = () => {
+      if (element.id === "rank-by-volume") setCompactSort(!element.getClientRects().length)
+      if (!element.getClientRects().length && sortFocus.current === element)
+        sortMenu.current?.querySelector<HTMLElement>('[role="combobox"]')?.focus()
+    }
+    const observer = new ResizeObserver(fit)
+    observer.observe(element)
+    const remember = () => {
+      sortFocus.current = element
+      previousHeader.current = element
+    }
+    const forget = () => {
+      if (element.getClientRects().length) sortFocus.current = null
+    }
+    element.addEventListener("focus", remember)
+    element.addEventListener("blur", forget)
+    fit()
+    return () => {
+      observer.disconnect()
+      element.removeEventListener("focus", remember)
+      element.removeEventListener("blur", forget)
+      if (sortFocus.current === element) sortFocus.current = null
+    }
+  }, [])
   const [view, setView] = useState<View>("table")
+  const chartRequested = useRef(false)
+  const positionChart = useCallback((region: HTMLElement) => {
+    if (!chartRequested.current) return
+    chartRequested.current = false
+    region.focus({ preventScroll: true })
+    region.scrollIntoView({ block: "start" })
+  }, [])
   const [narrow, setNarrow] = useState(true)
   // The container query owns the breakpoint, including changes to root text size.
   const viewControls = useRef<HTMLDivElement | null>(null)
@@ -199,6 +252,7 @@ export function Discovery({
     scope,
     query,
     comparison,
+    activation,
     isStale,
     changed,
     inspect,
@@ -216,6 +270,27 @@ export function Discovery({
     close,
     compare,
   } = useRankings(savedPeriod, singlePane, visible, restoreComparison)
+  useLayoutEffect(() => {
+    const previous = sortFocus.current
+    if (
+      !previous ||
+      !visible ||
+      (document.activeElement !== document.body && document.activeElement !== previous)
+    )
+      return
+    // Entering the rail can change table fit twice before paint. If the
+    // intermediate target was already hidden, recover the original control.
+    if (previous.getClientRects().length) {
+      if (document.activeElement === document.body) previous.focus()
+      return
+    }
+    if (compactSort) sortMenu.current?.querySelector<HTMLElement>('[role="combobox"]')?.focus()
+    else
+      (previousHeader.current?.isConnected
+        ? previousHeader.current
+        : document.getElementById("rank-by-" + sort)
+      )?.focus()
+  }, [compactSort, sort, visible])
   const research = useStanding({ family, category, period, sort }, build)
   if (!visible)
     return research.pending.length ? (
@@ -240,6 +315,7 @@ export function Discovery({
         }
       : undefined
   function showList() {
+    chartRequested.current = false
     if (chartOnly) expand("chart")
     setView("table")
     requestAnimationFrame(() => {
@@ -250,6 +326,24 @@ export function Discovery({
   }
   const { rows, hidden, clear } = comparison
   const hasRows = !!board?.rows.length
+  const compareBelow =
+    headingAbove && rows.length > 1 && hasRows && !chartOnly && (!narrow || view === "table")
+  const compareAction = (
+    <Button
+      id="compare-traders"
+      variant="ghost"
+      className="px-2 @max-[36rem]:justify-self-end"
+      onClick={(event) => compare(event.currentTarget)}
+      disabled={!hasRows}
+    >
+      <GitCompareArrows /> Compare{" "}
+      <Badge variant={rows.length ? "default" : "secondary"}>
+        {rows.length}
+        <span aria-hidden="true">/{comparisonLimit}</span>
+      </Badge>
+      <span className="sr-only">selected {rows.length === 1 ? "trader" : "traders"}</span>
+    </Button>
+  )
   const missing = missingWallet && (
     <Alert>
       <span
@@ -276,7 +370,10 @@ export function Discovery({
   ) : null
   return (
     <>
-      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 mb-2 @max-[20rem]:grid-cols-1 @min-[55rem]:mb-3">
+      <div
+        ref={observeHeading}
+        className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 mb-2 @max-[20rem]:grid-cols-1 @min-[55rem]:mb-3"
+      >
         <h1 className="@max-[36rem]:text-[1.625rem]" ref={rankStart} tabIndex={-1}>
           Trader discovery
         </h1>
@@ -299,24 +396,11 @@ export function Discovery({
           {!board && (query.isPending ? "Loading rankings" : "Rankings unavailable")}
         </div>
         <div className="flex flex-wrap items-center justify-end @min-[55rem]:row-start-2 @min-[55rem]:col-start-2 gap-1 @max-[36rem]:contents">
-          <Button
-            id="compare-traders"
-            variant="ghost"
-            className="px-2 @max-[36rem]:justify-self-end"
-            onClick={(event) => compare(event.currentTarget)}
-            disabled={!hasRows}
-          >
-            <GitCompareArrows /> Compare{" "}
-            <Badge variant={rows.length ? "default" : "secondary"}>
-              {rows.length}
-              <span aria-hidden="true">/{comparisonLimit}</span>
-            </Badge>
-            <span className="sr-only">selected {rows.length === 1 ? "trader" : "traders"}</span>
-          </Button>
+          {compareBelow ? <span className="min-h-target" /> : compareAction}
         </div>
         <div className="col-span-full flex flex-wrap justify-between items-center gap-x-1 @min-[55rem]:row-start-1 @min-[55rem]:col-start-2 @min-[55rem]:col-span-1 @min-[55rem]:gap-x-4">
           {startBudget && startWallet && (
-            <div className="flex flex-wrap gap-x-3 text-sm text-primary @max-[26rem]:text-caption">
+            <div className="flex flex-wrap gap-x-3 text-sm text-muted-foreground @max-[26rem]:text-caption">
               <Button variant="plain" size="plain" onClick={startBudget}>
                 Plan a budget
               </Button>
@@ -417,48 +501,79 @@ export function Discovery({
             <EmptyMedia variant="icon">
               <ChartColumn />
             </EmptyMedia>
-            <EmptyTitle>No traders in this ranking</EmptyTitle>
-            <EmptyDescription>Try a different category or period.</EmptyDescription>
+            <EmptyTitle>
+              {isStale ? "Current results unknown" : "No traders in this ranking"}
+            </EmptyTitle>
+            <EmptyDescription>
+              {isStale
+                ? rankingLabel(board) + " · " + observationTime(board.observed_at, zone, true)
+                : "Try a different category or period."}
+            </EmptyDescription>
           </EmptyHeader>
-          <Button variant="outline" onClick={reset}>
-            Reset filters
-          </Button>
+          {isStale ? (
+            <Button variant="outline" disabled={query.isFetching} onClick={() => query.refetch()}>
+              Check this ranking again
+            </Button>
+          ) : (
+            <Button variant="outline" onClick={reset}>
+              Reset filters
+            </Button>
+          )}
         </Empty>
       )}
       {board && hasRows && (
         <>
-          <div
-            ref={observeViewControls}
-            className="flex flex-wrap gap-2 items-center mb-3 @min-[57rem]:hidden"
-          >
-            <Segments
-              className="flex-1 @max-[18rem]:basis-full"
-              label="View"
-              options={views}
-              value={view}
-              onChange={setView}
-              icons={{ table: <Table2 />, chart: <ChartColumn /> }}
-            />
-            {hasVolume(family) && (
-              <ChoiceMenu
-                label="Rank by"
-                options={metrics}
-                prefix="By "
-                className="min-w-[6.25rem] @max-[36rem]:text-xs @max-[18rem]:w-full"
-                value={sort}
-                onChange={sortBy}
+          <div className="flex flex-wrap items-center gap-2">
+            <div
+              ref={observeViewControls}
+              className="flex flex-1 mb-3 @max-[18rem]:basis-full @min-[57rem]:hidden"
+            >
+              <Segments
+                className="flex-1"
+                label="View"
+                options={views}
+                value={view}
+                onChange={(next) => {
+                  chartRequested.current = next === "chart" && view !== next
+                  setView(next)
+                }}
+                icons={{ table: <Table2 />, chart: <ChartColumn /> }}
               />
+            </div>
+            {hasVolume(family) && (
+              <div
+                ref={sortMenu}
+                hidden={!compactSort}
+                className="mb-3 @max-[18rem]:w-full"
+                onFocus={(event) => {
+                  sortFocus.current = event.target
+                }}
+                onBlur={(event) => {
+                  if (event.target.getClientRects().length) sortFocus.current = null
+                }}
+              >
+                <ChoiceMenu
+                  label="Rank by"
+                  options={metrics}
+                  prefix="By "
+                  className="min-w-[6.25rem] @max-[36rem]:text-xs @max-[18rem]:w-full"
+                  value={sort}
+                  onChange={sortBy}
+                />
+              </div>
             )}
           </div>
           <div className={chartOnly ? "grid min-w-0" : boardLayout}>
             <div hidden={chartOnly || (narrow && view === "chart")}>
               <Card>
                 <Rankings
+                  gesture={activation("table")}
                   board={board}
                   selection={comparison}
                   active={active?.address}
                   inspect={inspect}
                   sortBy={sortBy}
+                  observeSort={observeSort}
                 />
                 <footer className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-t text-caption text-muted-foreground @max-[36rem]:px-2 @max-[36rem]:text-xs [&>div]:flex [&>div]:gap-2">
                   <span>
@@ -467,6 +582,7 @@ export function Discovery({
                     {board.total === null ? "Total unknown" : board.total + " total"}
                     {cursor && <> · {paging.distinct} distinct wallets in loaded pages</>}
                   </span>
+                  {compareBelow && compareAction}
                   <div>
                     <Button
                       variant="outline"
@@ -506,6 +622,7 @@ export function Discovery({
                 <Card className="p-4 @container">
                   <h2 className="sr-only">Inspected trader</h2>
                   <TraderDetails
+                    chartFirst={narrow && view === "chart"}
                     reviewTarget={
                       panel !== "trader" && restoreInspection === "standing-" + active.address
                     }
@@ -520,6 +637,10 @@ export function Discovery({
                       <PlotBoundary returnToList={showList}>
                         <Suspense fallback={<Skeleton className="h-80" />}>
                           <RankChart
+                            position={positionChart}
+                            stale={!!isStale}
+                            refreshing={query.isFetching}
+                            gesture={activation("chart")}
                             key={scope}
                             board={board}
                             active={active.address}
@@ -568,7 +689,7 @@ export function Discovery({
             }
             finalFocus={returnFocus}
           >
-            {freshness}
+            {panel === "compare" && freshness}
             {panel === "compare" ? (
               <Comparison
                 expansion={
@@ -608,7 +729,16 @@ export function Discovery({
                     {providerTime(board.provider_at, zone)}
                   </SheetDescription>
                 </SheetHeader>
-                {active && <InspectionSteps board={board} row={active} step={step} close={close} />}
+                {active && (
+                  <InspectionSteps
+                    gesture={activation("sheet")}
+                    board={board}
+                    row={active}
+                    step={step}
+                    close={close}
+                  />
+                )}
+                {freshness}
                 {active ? (
                   <TraderDetails
                     reviewTarget={restoreInspection === "standing-" + active.address}

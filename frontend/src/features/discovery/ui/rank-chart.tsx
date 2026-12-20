@@ -1,3 +1,4 @@
+import type { Activation } from "../state/use-rankings"
 import { chartAmount, shortTick } from "@/financial/decimal"
 import { nameOf } from "@/domain/wallet"
 import { MetricValue } from "@/financial/values"
@@ -18,6 +19,10 @@ import {
 } from "@/features/discovery/model/markets"
 
 export default function RankChart({
+  position,
+  stale,
+  refreshing,
+  gesture,
   board,
   active,
   inspect,
@@ -25,6 +30,10 @@ export default function RankChart({
   toggle,
   returnToList,
 }: {
+  position: (region: HTMLElement) => void
+  stale: boolean
+  refreshing: boolean
+  gesture: Activation
   board: Board
   active: string
   inspect: (row: Trader) => void
@@ -45,13 +54,19 @@ export default function RankChart({
       row,
       value,
       rank: row.rank ?? "—",
+      address: row.address,
       amount: chartAmount(value),
       fill: row.address === active ? "var(--part-chart-current)" : "var(--part-chart-bar)",
     }
   })
   const missing = points.filter((p) => p.amount === null).length
   return (
-    <section aria-label="Rank profile" className="border-y py-4 mb-4">
+    <section
+      tabIndex={-1}
+      ref={position}
+      aria-label="Rank profile"
+      className={toggle ? "border-t pt-2 scroll-mt-3" : "border-b pb-3 mb-3 scroll-mt-3"}
+    >
       <div className="flex flex-wrap items-center justify-between gap-1 mb-1">
         <h2>Rank profile</h2>
         {toggle ? (
@@ -79,6 +94,8 @@ export default function RankChart({
         {metrics[metric]} in {def.unit} · This page only
       </p>
       <p className="text-caption text-muted-foreground">
+        {stale && <strong className="text-warning">Stale · </strong>}
+        {refreshing && "Refreshing · "}
         {rankingLabel(board, false)} · {observationTime(board.observed_at, "UTC")}
       </p>
       {current && (
@@ -90,13 +107,21 @@ export default function RankChart({
             value={active}
             onChange={(address) => {
               const selected = board.rows.find((row) => row.address === address)
-              if (selected) inspect(selected)
+              if (selected) {
+                gesture.clearFeedback()
+                inspect(selected)
+              }
             }}
           />
           <strong className="text-sm">
             <MetricValue kind={presentation[metric]} value={current[metric]} /> {def.unit}
           </strong>
         </div>
+      )}
+      {gesture.feedback && (
+        <p role="status" className="text-warning text-caption">
+          {gesture.feedback}
+        </p>
       )}
       {missing === points.length ? (
         <p className="text-caption text-muted-foreground">No values to plot for this page.</p>
@@ -105,7 +130,7 @@ export default function RankChart({
           className={
             expanded
               ? "w-full h-[clamp(16rem,48svh,32rem)] my-4"
-              : "w-full h-[clamp(11.25rem,14vw,14rem)] max-[960px]:h-48 my-4"
+              : "w-full h-[clamp(11.25rem,14vw,14rem)] max-[960px]:h-48 my-1"
           }
           role="group"
           aria-label={
@@ -129,7 +154,10 @@ export default function RankChart({
               tickCount={5}
             />
             <XAxis
-              dataKey="rank"
+              dataKey="address"
+              tickFormatter={(address) =>
+                String(points.find((p) => p.address === address)?.rank ?? "—")
+              }
               height="auto"
               interval="preserveStart"
               tick={{ fill: "var(--muted-foreground)" }}
@@ -154,6 +182,18 @@ export default function RankChart({
                 )
               }}
             />
+            <ReferenceLine
+              x={active}
+              shape={({ x1, y1, y2 }) => (
+                <path
+                  aria-hidden="true"
+                  data-rank-marker={metric}
+                  transform={`translate(${x1} ${Math.max(y1, y2) + 1})`}
+                  d="M-5 0 H5 L0 7 Z"
+                  fill="currentColor"
+                />
+              )}
+            />
             <ReferenceLine y={0} stroke="var(--part-chart-axis)" />
             <Bar
               dataKey="amount"
@@ -174,8 +214,10 @@ export default function RankChart({
                     (prior?.board === board &&
                       prior.metric === metric &&
                       prior.address === row.address))
-                )
+                ) {
+                  gesture.clearFeedback()
                   inspect(row)
+                } else if (prior && row) gesture.reject()
               }}
             />
           </BarChart>

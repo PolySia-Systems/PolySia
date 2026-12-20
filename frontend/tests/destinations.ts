@@ -419,7 +419,17 @@ export async function interruptedHistory(page: Page, name: string) {
   await expect(orders).toBeFocused()
   await expect(orders).toHaveAttribute("aria-expanded", "true")
   await button(page, "Back to cash and order risk").click()
-  await expect(button(page, "Review open orders")).toBeFocused()
+  const risk = button(page, "Review open orders")
+  await expect(risk).toBeFocused()
+  for (const item of [cash, page.getByText(/4 open buys may still fill/), risk]) {
+    await expect(item).toBeInViewport({ ratio: 1 })
+    expect(
+      await item.evaluate((el) => {
+        const r = el.getBoundingClientRect()
+        return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+      })
+    ).toBe(true)
+  }
   expect(reads.length).toBe(count)
   restored = true
   await retry.press("Enter")

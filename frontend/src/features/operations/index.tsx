@@ -1,3 +1,4 @@
+import type { VisitLink } from "@/workspace/navigation"
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible"
 import { ExactEvidence } from "@/financial/report"
 import { utc } from "@/platform/format/time"
@@ -16,7 +17,7 @@ export default function Operations({
   openShared,
   wallets,
 }: {
-  wallets: () => void
+  wallets: VisitLink
   active: boolean
   openRun: (id: string) => void
   openShared: (id: string) => void
@@ -157,9 +158,7 @@ export default function Operations({
                 Account controls require separate access. Check open commitments before stopping a
                 service.
               </p>
-              <Button id="account-controls" variant="outline" onClick={wallets}>
-                Review controls in Wallets
-              </Button>
+              <a {...wallets}>Review controls in Wallets</a>
             </div>
           </Card>
           <section className="grid gap-3">

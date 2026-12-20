@@ -1,3 +1,4 @@
+import { buttonVariants } from "@/components/ui/button"
 import { Monitor, Moon, Sun } from "lucide-react"
 import { ChoiceMenu } from "@/components/controls"
 import type { useTabAppearance } from "@/platform/preferences/settings"
@@ -31,6 +32,16 @@ function follow(event: MouseEvent<HTMLAnchorElement>, navigate: () => void) {
   event.preventDefault()
   navigate()
 }
+export function destinationLink(href: string, id: string, navigate: () => void) {
+  return {
+    id,
+    href,
+    className: buttonVariants({ variant: "outline" }),
+    onClick: (event: MouseEvent<HTMLAnchorElement>) => follow(event, navigate),
+  }
+}
+export type VisitLink = ReturnType<typeof destinationLink>
+
 function Logo({ home, compact }: { home: () => void; compact: boolean }) {
   return (
     <a

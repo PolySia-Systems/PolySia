@@ -5,7 +5,7 @@ import { ItemGroup, Item, ItemContent, ItemActions } from "@/components/ui/item"
 import { instant } from "@/domain/instant"
 import type { Standing } from "../state/use-standing"
 import { Profile } from "./standing"
-import { walletSet, type WalletSet } from "@/domain/wallet"
+import { nameOf, walletSet, type WalletSet } from "@/domain/wallet"
 import { comparisonLimit, type Selection } from "../state/comparison"
 import { observationTime, providerTime } from "@/platform/format/time"
 import { ArrowUpRight, CircleHelp, Info, Plus, Check, X } from "lucide-react"
@@ -21,7 +21,7 @@ import {
 import { rankingLabel } from "../model/scope"
 import { MetricValue } from "@/financial/values"
 import { WalletAddress, Identity } from "@/financial/identity"
-import type { ReactNode } from "react"
+import { useCallback, useState, type ReactNode } from "react"
 import {
   presentation,
   metrics,
@@ -31,6 +31,20 @@ import {
   type Trader,
 } from "@/features/discovery/model/markets"
 
+// Keep contextual actions identifiable when their original heading leaves the screen.
+export function useAboveViewport() {
+  const [above, setAbove] = useState(false)
+  const observe = useCallback((node: HTMLElement | null) => {
+    if (!node) return
+    const observer = new IntersectionObserver(([entry]) => {
+      setAbove(!entry.isIntersecting && entry.boundingClientRect.bottom < 0)
+    })
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [])
+  return [above, observe] as const
+}
+
 type Measures = Partial<Record<Board["sort"], number>>
 function TraderEvidence({
   board,
@@ -38,7 +52,9 @@ function TraderEvidence({
   action,
   wallets,
   scale,
+  observeIdentity,
 }: {
+  observeIdentity?: React.Ref<HTMLDivElement>
   board: Board
   row: Trader
   action?: ReactNode
@@ -47,7 +63,10 @@ function TraderEvidence({
 }) {
   return (
     <>
-      <div className="flex items-center min-h-target gap-2 [&>span:first-child]:me-auto">
+      <div
+        ref={observeIdentity}
+        className="flex items-center min-h-target gap-2 [&>span:first-child]:me-auto"
+      >
         <Identity row={row} />
         <Badge data-rank={row.rank}>Rank {row.rank ?? "unknown"}</Badge>
         {action}
@@ -115,6 +134,7 @@ export function TraderDetails({
   zone,
   tryBuy,
   reviewTarget,
+  chartFirst,
   children,
 }: {
   board: Board
@@ -124,22 +144,37 @@ export function TraderDetails({
   zone: string
   tryBuy?: () => void
   reviewTarget?: boolean
+  chartFirst?: boolean
   children?: React.ReactNode
 }) {
+  const [identityAbove, observeIdentity] = useAboveViewport()
   const { toggle, canToggle, rowSelection } = selection
   const added = !!rowSelection[row.address]
   const disabled = !canToggle(row.address)
   return (
     <>
-      <TraderEvidence board={board} row={row} />
+      {chartFirst && children}
+      <TraderEvidence board={board} row={row} observeIdentity={observeIdentity} />
       <p className="text-caption text-muted-foreground">{board.definitions[board.sort].meaning}</p>
       <p className="my-2 flex gap-2 items-start text-caption text-muted-foreground">
         <Info aria-hidden className="size-4 shrink-0 mt-0.5" />
         Rank reflects {metrics[board.sort]}. It does not measure copy suitability.
       </p>
       {tryBuy && (
-        <Button id={"try-" + row.address} className="w-full" onClick={tryBuy}>
+        <Button
+          id={"try-" + row.address}
+          aria-label="Try in Builder"
+          aria-describedby={identityAbove ? "target-" + row.address : undefined}
+          className="w-full flex-wrap gap-y-0"
+          onClick={tryBuy}
+        >
           Try in Builder <ArrowUpRight aria-hidden />
+          {identityAbove && (
+            <span id={"target-" + row.address} className="text-caption min-w-0">
+              <bdi>{nameOf(row)}</bdi> ·{" "}
+              <bdi>{walletSet(board.rows.map((r) => r.address)).short(row.address)}</bdi>
+            </span>
+          )}
         </Button>
       )}
       <Button
@@ -164,7 +199,7 @@ export function TraderDetails({
         zone={zone}
         address={row.address}
       />
-      {children}
+      {!chartFirst && children}
     </>
   )
 }

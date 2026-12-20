@@ -224,7 +224,11 @@ export function Exposure({
             <Button
               variant="plain"
               size="plain"
-              onClick={() => document.getElementById(orderId + "-risk")?.focus()}
+              onClick={() => {
+                const risk = document.getElementById(orderId + "-risk")
+                risk?.focus({ preventScroll: true })
+                risk?.scrollIntoView({ block: "center" })
+              }}
             >
               Back to cash and order risk
             </Button>

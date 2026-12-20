@@ -417,6 +417,12 @@ for (const width of [1440, 375])
       ).toBeVisible()
       await expect(page).toHaveTitle(label + " · PolySia")
       const empty = page.locator('main [data-slot="empty"]:visible')
+      if (id === "library") {
+        const open = page.getByRole("link", { name: "Open Discovery" })
+        await expect(open).toBeInViewport({ ratio: 1 })
+        await expect(open).toHaveAttribute("href", "/")
+        await expect(page.getByText("Revision", { exact: true })).toHaveCount(0)
+      }
       if (id === "independent") await expect(empty).toContainText("No simulations yet")
       if (id === "wallets") await expect(empty).toContainText("No watched wallets")
       if (id === "shared") {
@@ -953,11 +959,76 @@ test("application readiness leaves old polls and diagnostic loss visible", async
   await button(page, "Refresh status").click()
   await expect(holder).not.toContainText("Check the gap")
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Application ready")
-  const controls = button(page, "Review controls in Wallets")
+  const controls = page.getByRole("link", { name: "Review controls in Wallets" })
+  await expect(controls).toHaveAttribute("href", "/?tool=wallets")
   await controls.click()
   await expect(button(page, "Check account access")).toBeVisible()
   await page.goBack()
   await expect(controls).toBeFocused()
+  await page.getByRole("link", { name: "Settings", exact: true }).click()
+  const spacing = page.getByRole("group", { name: "Table spacing" })
+  const compact = spacing.getByRole("button", { name: "Compact" })
+  await compact.click()
+  for (const [name, path] of [
+    ["Edit strategy rules in Builder", "builder"],
+    ["Review shared allocations", "shared"],
+    ["Inspect public read limits in Operations", "operations"],
+  ]) {
+    await expect(page.getByRole("link", { name, exact: true })).toHaveAttribute(
+      "href",
+      "/?tool=" + path
+    )
+  }
+  const link = page.getByRole("link", { name: "Inspect public read limits in Operations" })
+  for (const options of [
+    { modifiers: ["ControlOrMeta" as const] },
+    { button: "middle" as const },
+  ]) {
+    const opened = page.context().waitForEvent("page")
+    await link.click(options)
+    const tab = await opened
+    await expect(tab).toHaveURL(/\/\?tool=operations$/)
+    await tab.close()
+    await expect(page).toHaveURL(/tool=settings/)
+    await expect(compact).toHaveAttribute("aria-pressed", "true")
+  }
+  await link.press("Enter")
+  await expect(controls).toBeVisible()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goBack()
+  await expect(link).toBeFocused()
+  await expect(link).toBeInViewport({ ratio: 1 })
+  await page.keyboard.press("Shift+Tab")
+  await expect(page.getByRole("link", { name: "Review shared allocations" })).toBeFocused()
+  await page.keyboard.press("Tab")
+  await expect(link).toBeFocused()
+  await expect(compact).toHaveAttribute("aria-pressed", "true")
+  await button(page, "Review changes").press("Enter")
+  await expect(page.getByRole("heading", { name: "One unsaved change" })).toBeFocused()
+  await expect(button(page, "Save defaults")).toBeInViewport({ ratio: 1 })
+  await button(page, "Back to table spacing").press("Enter")
+  await expect(compact).toBeFocused()
+  await page.locator("#default-entry").fill("4.25")
+  await button(page, "Review changes").press("Enter")
+  await expect(page.getByRole("heading", { name: "2 unsaved changes" })).toBeFocused()
+  await expect(page.getByRole("region", { name: "Table spacing change" })).toContainText("Compact")
+  await expect(page.getByRole("region", { name: "Per entry · USD change" })).toContainText("4.25")
+  await page.locator("#default-entry").fill("5.00")
+  const discard = button(page, "Discard changes")
+  const keep = button(page, "Keep editing")
+  await discard.press("Enter")
+  await expect(keep).toBeFocused()
+  await expect(keep).toBeInViewport()
+  await keep.press("Enter")
+  await expect(discard).toBeFocused()
+  await discard.press("Enter")
+  await page.keyboard.press("Tab")
+  await expect(button(page, "Confirm discard")).toBeFocused()
+  await page.keyboard.press("Enter")
+  const auto = spacing.getByRole("button", { name: "Auto" })
+  await expect(auto).toBeFocused()
+  await expect(auto).toBeInViewport({ ratio: 1 })
+  await expect(button(page, "Save defaults")).toBeDisabled()
   expect(writes).toBe(0)
 })
 test("position continuation keeps the selected watch, page and focus through Builder", async ({

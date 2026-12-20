@@ -9,6 +9,7 @@ export function Discovery({ savedPeriod, zone }: { savedPeriod: Period; zone: st
   const {
     query: { data: board },
     active,
+    activation,
     inspect,
     sortBy,
     comparison,
@@ -31,6 +32,7 @@ export function Discovery({ savedPeriod, zone }: { savedPeriod: Period; zone: st
             />
           </section>
           <Rankings
+            gesture={activation("table")}
             board={board}
             selection={comparison}
             active={active.address}

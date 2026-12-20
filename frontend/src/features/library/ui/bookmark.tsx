@@ -213,7 +213,18 @@ export function BookmarkView({
             <p className="whitespace-pre-wrap">{r.note || "No note"}</p>
           </div>
         )}
-        <EditActions state={s} title="Save bookmark changes" />
+        <EditActions
+          state={s}
+          title="Save bookmark changes"
+          afterDiscard={(form) => {
+            const field = s.changedFields[0]
+            form
+              .querySelector<HTMLElement>(
+                field === "visible" ? '[role="checkbox"]' : field === "note" ? "textarea" : "input"
+              )
+              ?.focus()
+          }}
+        />
       </form>
     </div>
   )
@@ -239,7 +250,7 @@ export function BookmarkSummary({
         ? "Unsaved"
         : ""
   const family = r.family[0].toUpperCase() + r.family.slice(1)
-  const revision = "Revision " + r.revision
+  const revision = (change ? "Saved · Revision " : "Revision ") + r.revision
   return (
     <CollapsibleTrigger className="w-full flex-row-reverse gap-2 py-4 font-normal">
       <span className="grid min-w-0 flex-1 items-center gap-x-3 gap-y-1.5 grid-cols-[1fr_auto] @min-[51rem]:grid-cols-[minmax(0,1fr)_21rem_8rem_8rem]">

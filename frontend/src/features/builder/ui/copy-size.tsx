@@ -24,7 +24,40 @@ const meaning = {
   mirror: "Target the same number of shares. A partial fill can leave you with fewer shares.",
 }
 
-export function CopySize({ state: s }: { state: BuilderState }) {
+export type EffectPlacement = {
+  state: BuilderState
+  recap: "size" | "rules" | null
+  showRecap: (at: EffectPlacement["recap"]) => void
+}
+
+export function EffectRecap({ state: s }: { state: BuilderState }) {
+  if (!s.exampleVisible || !s.validRules || !s.validSize || !s.plan) return null
+  return (
+    <div className="flex items-center flex-wrap gap-2 text-sm tabular-nums">
+      <span>Simulation · {s.selectedBuy} shares</span>
+      <DecisionLabel state={s} compact />
+      {s.example.data && (
+        <Button
+          variant="secondary"
+          type="button"
+          onClick={() => {
+            const result = document.getElementById("example-result")
+            result?.focus({ preventScroll: true })
+            result?.scrollIntoView({ block: "center" })
+          }}
+        >
+          Review effect
+        </Button>
+      )}
+    </div>
+  )
+}
+
+export function CopySize({ state: s, recap, showRecap }: EffectPlacement) {
+  function update(sizing: Sizing) {
+    showRecap("size")
+    s.change({ sizing })
+  }
   const sizing: Sizing = s.input.sizing ?? { mode: "fixed" }
   const { mode, percent } = sizing
   return (
@@ -39,10 +72,7 @@ export function CopySize({ state: s }: { state: BuilderState }) {
             disabled={s.locked}
             className="w-full justify-between whitespace-normal"
             onChange={(next) =>
-              s.change({
-                sizing:
-                  next === "percentage" ? { mode: next, percent: s.percentage } : { mode: next },
-              })
+              update(next === "percentage" ? { mode: next, percent: s.percentage } : { mode: next })
             }
           />
         </Field>
@@ -58,7 +88,7 @@ export function CopySize({ state: s }: { state: BuilderState }) {
                 : "Use more than 0% and less than 100%, up to six decimals. For 100%, choose 1:1."
             }
             disabled={s.locked}
-            onDecimalChange={(percent) => s.change({ sizing: { mode, percent } })}
+            onDecimalChange={(percent) => update({ mode, percent })}
           />
         )}
       </div>
@@ -76,7 +106,7 @@ export function CopySize({ state: s }: { state: BuilderState }) {
               variant="outline"
               disabled={s.locked || value === 100}
               aria-describedby={value === 100 ? "mirror-basis" : undefined}
-              onClick={() => s.change({ sizing: { mode, percent: String(value) } })}
+              onClick={() => update({ mode, percent: String(value) })}
             >
               {value}%
             </Button>
@@ -86,6 +116,7 @@ export function CopySize({ state: s }: { state: BuilderState }) {
           </span>
         </div>
       )}
+      {recap === "size" && <EffectRecap state={s} />}
       <FieldDescription className="text-pretty">
         {meaning[mode]}
         {(mode === "percentage" || mode === "mirror") &&
@@ -120,13 +151,7 @@ const reasons = {
   entry_cap: "Over per-buy limit",
 }
 
-export function DecisionLabel({
-  state: s,
-  compact = false,
-}: {
-  state: BuilderState
-  compact?: boolean
-}) {
+function DecisionLabel({ state: s, compact = false }: { state: BuilderState; compact?: boolean }) {
   const data = s.example.data
   const decision = data?.examples.find((row) => row.leader_shares === s.selectedBuy)?.decision
   const cause = decision?.cause

@@ -712,7 +712,14 @@ test("first read and restored controls require journal evidence before use", asy
   await expect(button("Pause entries")).toBeEnabled()
   const resumeDisplay = button("Resume journal updates")
   const pauseDisplay = button("Pause journal updates")
+  const held = page.getByText("Display paused · This affects the list only")
+  await expect(held).toBeVisible()
+  const stamp = new Date(actual.journal.at(-1).occurred_ms).toISOString()
+  await expect(page.locator("main ol time").first()).toHaveText(
+    stamp.replace("T", " ").replace("Z", " UTC")
+  )
   await resumeDisplay.press("Enter")
+  await expect(held).toHaveCount(0)
   await expect(pauseDisplay).toBeFocused()
   await pauseDisplay.press("Space")
   await expect(resumeDisplay).toBeFocused()
@@ -723,7 +730,10 @@ test("first read and restored controls require journal evidence before use", asy
   await evidence.press("Enter")
   await expect(resumeDisplay).toBeVisible()
   await expect(page.locator("main ol pre")).toContainText('"seq": ' + actual.journal.at(-1).seq)
-  await expect(page.getByText(/Journal paused · Through/)).toBeVisible()
+  await expect(held).toBeVisible()
+  await expect(page.getByText(/Journal · Through/)).toContainText(
+    stamp.replace("T", " ").replace("Z", " UTC")
+  )
   await expect(button("Pause entries")).toBeEnabled()
   expect(await independentDownload(page, "lifetime")).toEqual(actual)
 
@@ -746,6 +756,7 @@ test("first read and restored controls require journal evidence before use", asy
   await expect(resumeDisplay).toHaveCount(0)
   await expect(pauseDisplay).toHaveCount(0)
   await expect(button("Show latest activity")).toBeVisible()
+  await expect(held).toHaveCount(0)
   await expect(page.locator("main ol pre")).toContainText('"seq": ' + last.seq)
   expect(await independentDownload(page, "lifetime")).toEqual(restored)
   const bad = structuredClone(restored)
@@ -2686,7 +2697,7 @@ test("Forward keeps open evidence while the ledger and control version advance",
     if (r.method() === "POST") writes.push(r.url())
   })
   const firstUpdate = Promise.withResolvers<void>()
-  let count = 12,
+  let count = 7,
     reads = 0
   await page.route("**/api/joint-report?*", async (route) => {
     if (new URL(route.request().url()).searchParams.get("shared_account_id") !== id)
@@ -2789,9 +2800,12 @@ test("Forward keeps open evidence while the ledger and control version advance",
     await expect(confirm).toBeDisabled()
     await expect(page.getByText(/Controls changed/)).toBeVisible()
     await expect(resumeDisplay).toBeVisible()
-    await expect(page.getByText(/Journal paused · Through/)).toContainText(
-      "New activity available."
-    )
+    await expect(held).toBeVisible()
+    await expect(notice).toHaveText("New activity available.")
+    await expect(notice).toBeVisible()
+    await expect(
+      page.getByRole("alert").filter({ hasText: "New activity available." })
+    ).toHaveCount(0)
     await expect(evidence).toBeFocused()
     await expect(evidence).toBeInViewport()
     const detail = evidence.locator("..").locator("pre")
@@ -2815,22 +2829,44 @@ test("Forward keeps open evidence while the ledger and control version advance",
   const resumeDisplay = button("Resume journal updates")
   await pauseDisplay.click()
   await expect(resumeDisplay).toBeFocused()
-  const boundary = await page.getByText(/Journal paused · Through/).innerText()
+  const held = page.getByText("Display paused · This affects the list only")
+  const description = page.getByText(/Journal · Through/)
+  const notice = description.getByRole("status")
+  await expect(held).toBeVisible()
+  const boundary = (await description.innerText()).match(/Through .* UTC/)![0]
+  const transitions = await notice.evaluateHandle((node) => {
+    const seen: string[] = []
+    const changes = new MutationObserver(() => seen.push(node.textContent ?? ""))
+    changes.observe(node, { subtree: true, characterData: true, childList: true })
+    return { seen, changes }
+  })
   expect(reads).toBe(1)
   await expect(confirm).toBeEnabled()
   const top = await inspect()
+  await receive(8, "5.960000", top)
+  await expect(description).toContainText(boundary)
+  await receive(12, "5.960000", top)
   await receive(13, "9.960000", top)
   await receive(14, "9.960000", top)
   await receive(28, "13.960000", top)
-  await expect(
-    page.locator('[data-slot="collapsible-trigger"]').filter({ hasText: /^#\d+ ·/ })
-  ).toHaveCount(12)
-  expect((await page.getByText(/Journal paused · Through/).innerText()).split("\n")[0]).toBe(
-    boundary.split("\n")[0]
-  )
+  await receive(33, "13.960000", top)
+  const decisions = page.locator('[data-slot="collapsible-trigger"]').filter({ hasText: /^#\d+ ·/ })
+  await expect(decisions).toHaveCount(7)
+  await expect(decisions.first()).toContainText("#7 ·")
+  await expect(description).toContainText(boundary)
+  expect(
+    await transitions.evaluate(({ seen, changes }) => {
+      changes.disconnect()
+      return seen
+    })
+  ).toEqual(["New activity available."])
   await resumeDisplay.press("Enter")
   await expect(pauseDisplay).toBeFocused()
   await expect(confirm).toBeDisabled()
+  await expect(held).toHaveCount(0)
+  await expect(notice).toBeEmpty()
+  await expect(decisions).toHaveCount(12)
+  await expect(decisions.first()).toContainText("#33 ·")
   await expect(page.getByText(/#28 · Cash returned/)).toBeVisible()
   await button("Earlier decisions").click()
   await receive(48, "13.960000", await inspect())
@@ -2843,7 +2879,7 @@ test("Forward keeps open evidence while the ledger and control version advance",
   await expect(resumeDisplay).toHaveCount(0)
   await expect(confirm).toHaveCount(0)
   expect(writes).toEqual([])
-  expect(reads).toBe(5) // Initial read, then one per refresh at 13, 14, 28 and 48.
+  expect(reads).toBe(8) // Initial read, then one per refresh at 8, 12, 13, 14, 28, 33 and 48.
 })
 
 test("interrupted dispatch preserves one start, one decision and attributable controls", async ({

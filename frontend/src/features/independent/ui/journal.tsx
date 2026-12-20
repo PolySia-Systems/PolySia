@@ -308,9 +308,12 @@ export function Journal({ report }: { report: Report }) {
                   <span className="grow grid gap-1">
                     <strong className="font-semibold">{label}</strong>
                     <span className="text-muted-foreground">{detail}</span>
-                  </span>
-                  <span className="text-caption text-muted-foreground tabular-nums shrink-0 whitespace-nowrap">
-                    {utc(r.occurred_ms, "clock")}
+                    <time
+                      className="text-caption text-muted-foreground tabular-nums"
+                      dateTime={utc(r.occurred_ms, "iso")}
+                    >
+                      {utc(r.occurred_ms)}
+                    </time>
                   </span>
                 </ToggleGroupItem>
                 {active && (

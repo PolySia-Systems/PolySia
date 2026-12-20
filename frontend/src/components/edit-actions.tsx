@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from "react"
 import { Button } from "@/components/ui/button"
 import { Alert } from "@/components/ui/alert"
 type Editor = {
@@ -23,12 +24,26 @@ export function EditActions({
   title,
   valid = true,
   labels,
+  afterDiscard,
 }: {
   state: Editor
+  afterDiscard: (form: HTMLFormElement) => void
   title: string
   valid?: boolean
   labels?: Record<string, string>
 }) {
+  const keep = useRef<HTMLButtonElement>(null)
+  const ask = useRef<HTMLButtonElement>(null)
+  const restore = useRef<(() => void) | null>(null)
+  useLayoutEffect(() => {
+    if (s.discard) {
+      keep.current?.focus()
+      restore.current = () => ask.current?.focus()
+    } else {
+      restore.current?.()
+      restore.current = null
+    }
+  }, [s.discard])
   return (
     <div className="grid gap-3 text-sm">
       {s.error && <Alert>{s.error.message} Your input is retained.</Alert>}
@@ -78,10 +93,18 @@ export function EditActions({
       {s.discard ? (
         <Alert>
           Discard this edit and use the current saved record?
-          <Button type="button" onClick={s.keep}>
+          <Button ref={keep} type="button" onClick={s.keep}>
             Keep editing
           </Button>
-          <Button type="button" variant="outline" onClick={s.reset}>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={(event) => {
+              const form = event.currentTarget.form
+              if (form) restore.current = () => afterDiscard(form)
+              s.reset()
+            }}
+          >
             Confirm discard
           </Button>
         </Alert>
@@ -106,7 +129,7 @@ export function EditActions({
             </Button>
           )}
           {s.changed && !s.pending && (
-            <Button type="button" disabled={s.busy} variant="ghost" onClick={s.ask}>
+            <Button ref={ask} type="button" disabled={s.busy} variant="ghost" onClick={s.ask}>
               Discard changes
             </Button>
           )}

@@ -1,3 +1,4 @@
+import { useState } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import type { Board, Period } from "@/features/discovery/model/markets"
 import { search } from "../model/scope"
@@ -29,6 +30,20 @@ export function useRankings(
   // Only an untouched ranking may default to its first wallet.
   const active = focus ? board?.rows.find((r) => r.address === focus) : board?.rows[0]
   const comparison = useComparison(board)
+  const [rejected, setRejected] = useState<{ board: Board; surface: string; address?: string }>()
+  function activation(surface: "table" | "chart" | "sheet") {
+    return {
+      address: rejected?.address,
+      feedback:
+        rejected?.board === board && rejected?.surface === surface
+          ? "Rankings changed. Check the trader and try again."
+          : "",
+      reject: (address?: string) => {
+        if (board) setRejected({ board, surface, address })
+      },
+      clearFeedback: () => setRejected(undefined),
+    }
+  }
 
   const loaded = new Set(board?.rows.map((r) => r.address))
   for (const cursor of trail) {
@@ -40,6 +55,7 @@ export function useRankings(
   return {
     ...route,
     query,
+    activation,
     active,
     comparison,
     missingWallet: focus && !active ? focus : null,
@@ -56,3 +72,5 @@ export function useRankings(
     },
   }
 }
+
+export type Activation = ReturnType<ReturnType<typeof useRankings>["activation"]>

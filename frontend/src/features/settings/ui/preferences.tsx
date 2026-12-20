@@ -1,3 +1,4 @@
+import { useRef } from "react"
 import { Button } from "@/components/ui/button"
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible"
 import { formatDecimal } from "@/financial/decimal"
@@ -49,6 +50,19 @@ export function Preferences({
   }
   type Key = keyof typeof labels
   const changes = s.changedFields as Key[]
+  const review = useRef<HTMLHeadingElement>(null)
+  const fields: Record<Key, string> = {
+    entry_usd: "#default-entry",
+    budget_usd: "#default-budget",
+    time_zone: "#zone",
+    period: '[aria-label="Default period"]',
+    policy: '[aria-label="Default holding policy"]',
+    appearance: '[aria-label="Default appearance"]',
+    table_spacing: '[aria-label="Table spacing"] [aria-pressed=true]',
+  }
+  function focus(form: HTMLFormElement, key: Key) {
+    form.querySelector<HTMLElement>(fields[key])?.focus()
+  }
   function value(source: typeof saved, key: Key) {
     switch (key) {
       case "entry_usd":
@@ -171,6 +185,19 @@ export function Preferences({
               <p className="text-caption text-muted-foreground">
                 Auto fits the available space. Touch and narrow tables keep room to read and select.
               </p>
+              {changes.includes("table_spacing") && !disabled && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="@min-[49rem]:hidden"
+                  onClick={() => {
+                    review.current?.focus({ preventScroll: true })
+                    review.current?.scrollIntoView({ block: "start" })
+                  }}
+                >
+                  Review changes
+                </Button>
+              )}
             </Field>
             <InputField
               label="Time zone · IANA"
@@ -214,7 +241,7 @@ export function Preferences({
             : "")
         }
       >
-        <h2>
+        <h2 ref={review} tabIndex={-1} className="scroll-mt-4">
           {s.pending
             ? "Save awaiting readback"
             : s.conflict
@@ -266,7 +293,23 @@ export function Preferences({
               </div>
             ))}
         </dl>
-        <EditActions state={s} title="Save defaults" valid={s.valid} labels={labels} />
+        <EditActions
+          state={s}
+          title="Save defaults"
+          valid={s.valid}
+          labels={labels}
+          afterDiscard={(form) => focus(form, changes[0])}
+        />
+        {changes.includes("table_spacing") && !disabled && (
+          <Button
+            type="button"
+            variant="ghost"
+            className="@min-[49rem]:hidden"
+            onClick={(event) => focus(event.currentTarget.form!, "table_spacing")}
+          >
+            Back to table spacing
+          </Button>
+        )}
         <section className="border-t pt-4 grid gap-2">
           <h3 className="flex items-center gap-2">
             <Monitor aria-hidden className="size-4" />

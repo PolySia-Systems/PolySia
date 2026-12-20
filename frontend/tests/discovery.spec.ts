@@ -596,6 +596,25 @@ for (const [saved, system] of [
     }
   )
 }
+async function visiblePlot(page: Page) {
+  const chart = page.getByRole("region", { name: "Rank profile" })
+  await expect(chart).toBeFocused()
+  for (const item of [
+    chart.getByRole("button", { name: "Back to rankings" }),
+    chart.getByRole("combobox"),
+    chart.locator("strong").first(),
+    chart.locator('[data-slot="chart"]'),
+  ]) {
+    await expect(item).toBeInViewport({ ratio: 1 })
+    expect(
+      await item.evaluate((el) => {
+        const r = el.getBoundingClientRect()
+        return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+      })
+    ).toBe(true)
+  }
+}
+
 for (const appearance of ["Light", "Dark"]) {
   for (const size of ["desktop", "phone"]) {
     test(size + " " + appearance + " rankings and chart", async ({ page }, info) => {
@@ -620,6 +639,7 @@ for (const appearance of ["Light", "Dark"]) {
       await accessible(page)
       if (phone) await button(page, "Chart").click()
       await expect(bars).toHaveCount(12)
+      if (phone) await visiblePlot(page)
       await bars.nth(2).click()
       await expect(page.getByRole("complementary")).toContainText("Quasar")
       await page
@@ -701,6 +721,7 @@ test("system changes, shared tokens and restoration", async ({ page }) => {
     "descending"
   )
   await button(page, "Chart").press("Enter")
+  await visiblePlot(page)
   const chart = page.getByRole("region", { name: "Rank profile" })
   await expect(chart.getByRole("combobox", { name: "Inspect chart trader" })).toContainText(
     "Quasar"
@@ -775,12 +796,100 @@ test("system changes, shared tokens and restoration", async ({ page }) => {
   await page.keyboard.press("Enter")
   await expect(button(page, "Inspect Quasar")).toBeFocused()
   await expect(page.locator("aside")).toContainText("Quasar")
+  const marker = page.locator("[data-rank-marker]")
+  const marked = async (metric: string) => {
+    await expect(marker).toHaveAttribute("data-rank-marker", metric)
+    await expect(marker).toBeVisible()
+    const bar = page.locator(".recharts-bar-rectangle").nth(2)
+    const center = async (item: typeof marker) => {
+      const area = (await item.boundingBox())!
+      return area.x + area.width / 2
+    }
+    await expect
+      .poll(async () => Math.abs((await center(marker)) - (await center(bar))))
+      .toBeLessThan(1)
+  }
+  await marked("pnl")
+  await page.emulateMedia({ forcedColors: "active", colorScheme: "dark", reducedMotion: "reduce" })
+  await page
+    .getByRole("group", { name: "Chart metric" })
+    .getByRole("button", { name: "Volume" })
+    .click()
+  await marked("volume")
+  await button(page, "Expand chart").click()
+  await marked("volume")
+  await page.keyboard.press("Escape")
+  await expect(button(page, "Expand chart")).toBeFocused()
+  await marked("volume")
+  await button(page, "Inspect Quasar").focus()
   await expect(button(page, "Inspect Quasar")).toHaveCSS("outline-style", "solid")
   expect(
     await button(page, "Refresh rankings").evaluate((e) =>
       parseFloat(getComputedStyle(e).transitionDuration)
     )
   ).toBe(0)
+  const data = await (
+    await page.request.get(
+      sample + "/api/explore-board?family=predictions&period=week&sort=pnl&category=overall"
+    )
+  ).json()
+  await page.route(board, (r) => r.fulfill({ json: data }))
+  const changed = "Rankings changed. Check the trader and try again."
+  const north = button(page, "Inspect Northstar")
+  const refresh = button(page, "Refresh rankings")
+  const again = async (minute: number) => {
+    data.observed_at = "2026-12-13T14:" + minute + ":00Z"
+    await refresh.evaluate((el) => (el as HTMLButtonElement).click())
+    await expect(page.locator("main time").first()).toContainText("14:" + minute)
+  }
+  requests.length = 0
+  await north.focus()
+  await north.dispatchEvent("pointerdown")
+  await again(33)
+  await expect(table(page)).not.toContainText(changed)
+  await north.dispatchEvent("click", { detail: 1 })
+  await expect(table(page).getByRole("status")).toHaveText(changed)
+  await expect(north).toBeFocused()
+  await expect(chart).toContainText("Quasar")
+  await north.press("Enter")
+  await expect(table(page)).not.toContainText(changed)
+  const bar = page.locator(".recharts-bar-rectangle path").nth(2)
+  await bar.dispatchEvent("mousedown")
+  await again(34)
+  await bar.dispatchEvent("click", { detail: 1 })
+  await expect(chart.getByRole("status")).toHaveText(changed)
+  await expect(chart).toContainText("Northstar")
+  await bar.click()
+  await expect(chart).toContainText("Quasar")
+  await expect(chart).not.toContainText(changed)
+  const [, b, c] = data.rows
+  data.rows[1] = { ...c, rank: b.rank, pnl: b.pnl }
+  data.rows[2] = { ...b, rank: c.rank, pnl: c.pnl }
+  await again(35)
+  await expect(chart).toContainText("2 · Quasar")
+  const x = await marker.evaluate((el) => el.getBoundingClientRect().x)
+  for (const [minute, amount] of [
+    [36, "0"],
+    [37, null],
+  ] as const) {
+    data.rows[1].volume = amount
+    await again(minute)
+    await expect(chart).toContainText(amount === null ? "— shares" : "0 shares")
+    await expect(marker).toBeVisible()
+    await expect.poll(() => marker.evaluate((el) => el.getBoundingClientRect().x)).toBeCloseTo(x, 0)
+    const heights = await page
+      .locator(".recharts-bar-rectangle path")
+      .evaluateAll(
+        (bars, x) =>
+          bars
+            .map((bar) => bar.getBoundingClientRect())
+            .filter((box) => Math.abs(box.x + box.width / 2 - (x + 5)) < 1 && box.height > 0)
+            .length,
+        x
+      )
+    expect(heights).toBe(0)
+  }
+  expect(requests).toHaveLength(5)
 })
 test("keyboard and wallet selection stay scoped through pagination and history", async ({
   page,
@@ -795,6 +904,35 @@ test("keyboard and wallet selection stay scoped through pagination and history",
   await page.keyboard.press("Space")
   await expect(first).toBeChecked()
   await expect(first).toBeFocused()
+  const last = page.getByRole("checkbox", { name: "Compare Lyra" })
+  await page.setViewportSize({ width: 1440, height: 800 })
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+  await last.click()
+  await button(page, "Inspect Lyra").click()
+  const launch = button(page, "Try in Builder")
+  const pair = button(page, "Compare 2 selected traders")
+  await expect(launch).toHaveAccessibleDescription("Lyra · 0x7cd4…47e7")
+  for (const action of [launch, pair]) {
+    await expect(action).toBeInViewport({ ratio: 1 })
+    expect(
+      await action.evaluate((el) => {
+        const r = el.getBoundingClientRect()
+        return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+      })
+    ).toBe(true)
+  }
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+  await expect(launch).toBeInViewport({ ratio: 1 })
+  await expect(launch).toHaveAccessibleDescription("Lyra · 0x7cd4…47e7")
+  await expect(pair).toBeInViewport({ ratio: 1 })
+  await pair.press("Enter")
+  await expect(page.getByRole("dialog")).toContainText("Lyra")
+  await page.keyboard.press("Escape")
+  await expect(pair).toBeFocused()
+  await last.click()
+  await page.setViewportSize({ width: 1440, height: 980 })
+  await expect(first).toBeChecked()
   await button(page, "Next page").click()
   await expect(table(page)).toContainText("−0.00000001")
   await expect(table(page)).toContainText("0.00")
@@ -820,8 +958,33 @@ test("keyboard and wallet selection stay scoped through pagination and history",
           throw Error("Expected a visible decimal in every sample change")
         })
       )
-  for (const width of [320, 390, 1024, 1440, 1280]) {
+  const by = page.getByRole("combobox", { name: "Rank by", exact: true })
+  const volume = table(page).getByRole("button", { name: /Rank by Volume/ })
+  const cold: string[] = []
+  page.on("request", (r) => {
+    if (board.test(r.url())) cold.push(r.url())
+  })
+  await volume.focus()
+  for (const width of [1024, 1035, 1036, 320, 390, 1024, 1440, 1280]) {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 720 })
+    // Wait for the sidebar and the table container to both adopt this layout.
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+        )
+    )
+    const sorts = (await volume.isVisible()) ? volume : by
+    await expect(sorts).toBeVisible()
+    await expect(sorts, "Sort focus at " + width).toBeFocused()
+    if (sorts === by) {
+      await expect(by).toContainText("PnL")
+      await by.press("Enter")
+      await expect(page.getByRole("option", { name: "Volume" })).toBeVisible()
+      await expect(page.getByRole("option", { name: "PnL" })).toBeVisible()
+      await page.keyboard.press("Escape")
+      await expect(by).toBeFocused()
+    }
     const positions = await axes()
     expect(positions).toHaveLength(12)
     expect(
@@ -830,10 +993,12 @@ test("keyboard and wallet selection stay scoped through pagination and history",
     ).toBeLessThanOrEqual(1)
     await reflow(page)
   }
+  expect(cold).toEqual([])
   await page.getByRole("checkbox", { name: "Compare Nadir" }).click()
   await button(page, "Compare 2 selected traders").click()
   const dialog = page.getByRole("dialog")
   await expect(dialog).toContainText(/Northstar.*Nadir/)
+  await expect(dialog).not.toContainText("Earlier snapshot")
   await expect(dialog.locator("code")).toHaveCount(2)
   await capture(page, info, "two-traders")
   await page.keyboard.press("Escape")
@@ -853,11 +1018,85 @@ test("keyboard and wallet selection stay scoped through pagination and history",
   await button(page, "Combos").click()
   await expect(page.getByText(/another scope/)).toBeVisible()
   await expect(table(page).getByRole("columnheader", { name: /Volume/ })).toHaveCount(0)
+  await expect(by).toHaveCount(0)
   await button(page, "Perps").click()
   await expect(table(page)).toContainText("USD notional")
   await expect(table(page)).not.toContainText("USDC")
   await button(page, "Reset filters").click()
   await expect(first).toBeChecked()
+  await page.setViewportSize({ width: 1024, height: 720 })
+  await expect(by).toBeVisible()
+  const leaders = table(page).locator("tbody tr").first()
+  cold.length = 0
+  await page
+    .getByRole("group", { name: "Chart metric" })
+    .getByRole("button", { name: "Volume" })
+    .click()
+  await expect(leaders).toContainText("Northstar")
+  await expect(by).toContainText("PnL")
+  expect(cold).toEqual([])
+  await option(page, "Rank by", "Volume")
+  await expect(leaders).toContainText("meridian.eth")
+  await expect(by).toContainText("Volume")
+  expect(cold).toHaveLength(1)
+  await page.goBack()
+  await expect(by).toContainText("PnL")
+  await expect(first).toBeChecked()
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await page.goto("/")
+  const north = page.getByRole("checkbox", { name: "Compare Northstar" })
+  const second = page.getByRole("checkbox", { name: "Compare meridian.eth" })
+  await north.check()
+  await second.check()
+  await button(page, "Compare 2 selected traders").click()
+  await expect(dialog).not.toContainText("Earlier snapshot")
+  await expect(dialog).toContainText("14:32")
+  await page.keyboard.press("Escape")
+  const old = await (
+    await page.request.get(
+      sample + "/api/explore-board?family=predictions&period=week&sort=pnl&category=overall"
+    )
+  ).json()
+  const fresh = structuredClone(old)
+  const [a, b] = old.rows
+  fresh.rows[0] = { ...b, pnl: a.pnl, rank: a.rank }
+  fresh.rows[1] = { ...a, pnl: b.pnl, rank: b.rank }
+  fresh.observed_at = "2026-12-13T14:37:00+00:00"
+  await page.route(board, (r) => r.fulfill({ json: fresh }))
+  cold.length = 0
+  await button(page, "Refresh rankings").click()
+  await expect(leaders).toContainText("meridian.eth")
+  await button(page, "Compare 2 selected traders").click()
+  await expect(dialog).toContainText(/14:32.*Earlier snapshot.*14:37/)
+  await expect(dialog.locator("#choice-" + a.address)).toContainText("+284,730.58")
+  await expect(dialog).not.toContainText("Stale evidence")
+  await button(page, "Check budget in Builder").click()
+  await expect(page.getByText(/Earlier snapshot · Original picks retained/)).toContainText("14:37")
+  await expect(page.getByRole("group", { name: "Assessment 1" })).toContainText(/Northstar.*14:32/)
+  await page.goBack()
+  await expect(dialog).toContainText("Earlier snapshot")
+  await page.keyboard.press("Escape")
+  await second.uncheck()
+  await second.check()
+  await button(page, "Compare 2 selected traders").click()
+  await expect(dialog).toContainText("Observed at different times")
+  await expect(dialog).toContainText("Earlier snapshot")
+  await page.keyboard.press("Escape")
+  expect(cold).toHaveLength(1)
+  fresh.stale = true
+  await button(page, "Refresh rankings").click()
+  await expect(page.getByText(/Stale evidence/)).toBeVisible()
+  await button(page, "Compare 2 selected traders").click()
+  await expect(dialog).toContainText("Stale evidence")
+  await expect(dialog).toContainText("Earlier snapshot")
+  await page.keyboard.press("Escape")
+  fresh.rows = fresh.rows.filter((row: { address: string }) => row.address !== a.address)
+  await button(page, "Refresh rankings").click()
+  await expect(north).toHaveCount(0)
+  await button(page, "Compare 2 selected traders").click()
+  await expect(dialog).not.toContainText("Earlier snapshot")
+  await expect(dialog).toContainText("Observed at different times")
+  expect(cold).toHaveLength(3)
 })
 test("stale, unavailable, empty, retry and expired cursor recovery", async ({ page }, info) => {
   await page.goto("/")
@@ -865,6 +1104,19 @@ test("stale, unavailable, empty, retry and expired cursor recovery", async ({ pa
   await expect(page.getByText(/Stale evidence/)).toBeVisible()
   await expect(table(page)).toContainText("—")
   await option(page, "Period", "Day")
+  await expect(page.getByText("Current results unknown")).toBeVisible()
+  await expect(page.getByText("No traders in this ranking")).toHaveCount(0)
+  await page.route(
+    board,
+    async (r) => {
+      const response = await r.fetch()
+      const observed = await response.json()
+      expect(observed.stale).toBe(true)
+      await r.fulfill({ json: { ...observed, stale: false } })
+    },
+    { times: 1 }
+  )
+  await button(page, "Refresh rankings").click()
   await expect(page.getByText("No traders in this ranking")).toBeVisible()
   await expect(button(page, "Compare 0 selected traders")).toBeDisabled()
   await page.getByRole("main").getByRole("button", { name: "Reset filters" }).last().click()
@@ -980,6 +1232,53 @@ test.describe("touch and narrow layouts", () => {
     const load = page.waitForResponse(board)
     await page.goto("/")
     const original = await (await load).json()
+    const explanation = "Rankings changed. Check the trader and try again."
+    const fresh = structuredClone(original)
+    fresh.observed_at = "2026-12-13T14:33:01.001002+00:00"
+    const [, meridian, quasar] = original.rows
+    fresh.rows[1] = { ...quasar, rank: meridian.rank, pnl: meridian.pnl }
+    fresh.rows[2] = { ...meridian, rank: quasar.rank, pnl: quasar.pnl }
+    let reads = 0
+    page.on("request", (r) => {
+      if (board.test(r.url())) reads++
+    })
+    const update = Promise.withResolvers<void>()
+    await page.route(
+      board,
+      async (route) => {
+        await update.promise
+        await route.fulfill({ json: fresh })
+      },
+      { times: 1 }
+    )
+    await button(page, "Refresh rankings").tap()
+    await button(page, "Inspect Northstar").tap()
+    const forward = button(page, "Next trader")
+    const panel = page.getByRole("dialog")
+    await forward.dispatchEvent("pointerdown")
+    await forward.dispatchEvent("pointercancel")
+    await expect(panel).not.toContainText(explanation)
+    await forward.focus()
+    const position = (await forward.boundingBox())!
+    await page.mouse.move(position.x + position.width / 2, position.y + position.height / 2)
+    await page.mouse.down()
+    update.resolve()
+    try {
+      await expect(panel).toContainText("14:33:01")
+      await expect(panel).not.toContainText(explanation)
+    } finally {
+      await page.mouse.up()
+    }
+    await expect(panel.locator("code")).toHaveText(original.rows[0].address)
+    await expect(panel.getByRole("status").filter({ hasText: explanation })).toBeVisible()
+    await expect(forward).toBeFocused()
+    await forward.tap()
+    await expect(panel.locator("code")).toHaveText(quasar.address)
+    await expect(panel).not.toContainText(explanation)
+    await page.keyboard.press("Escape")
+    expect(reads).toBe(1)
+    await page.goto("/")
+    await expect(table(page)).toContainText("Northstar")
     const changed = structuredClone(original)
     changed.observed_at = "2026-12-13T14:33:15.001002+00:00"
     changed.stale = true
@@ -1014,6 +1313,7 @@ test.describe("touch and narrow layouts", () => {
       await page.mouse.up()
     }
     await expect(next).toBeFocused()
+    await expect(details).toContainText(explanation)
     await expect(details.locator("code")).toHaveText(firstRow.address)
     await next.press("Enter")
     await expect(details.locator("code")).toHaveText(third.address)
@@ -1048,6 +1348,7 @@ test.describe("touch and narrow layouts", () => {
     await button(page, "Close").tap()
     await expect(page.getByRole("heading", { name: "Trader discovery" })).toBeFocused()
     await expect(button(page, "Compare 0 selected traders")).toBeVisible()
+    await expect(button(page, "Compare 0 selected traders")).toContainText("0/3")
     await option(page, "Category", "Esports")
     const first = button(page, "Inspect Northstar")
     await first.tap()
@@ -1132,6 +1433,7 @@ test.describe("touch and narrow layouts", () => {
     await expect(button(page, "Inspect Boreal")).toBeFocused()
     expect(reads).toHaveLength(1)
     await expect(button(page, "Compare 0 selected traders")).toBeVisible()
+    await expect(button(page, "Compare 0 selected traders")).toContainText("0/3")
     await button(page, "Inspect Northstar").tap()
     await button(page, "Add to comparison").tap()
     await button(page, "Close").tap()
@@ -1143,12 +1445,14 @@ test.describe("touch and narrow layouts", () => {
       .tap()
     await page.getByRole("checkbox", { name: "Compare Atlas Capital" }).tap()
     await expect(page.getByRole("checkbox", { name: "Compare Tidal" })).toBeDisabled()
+    await expect(button(page, "Compare 3 selected traders")).toContainText("3/3")
     await button(page, "Compare 3 selected traders").tap()
     await capture(page, info, "phone-comparison")
     await expect(dialog.locator("code")).toHaveCount(3)
     await button(page, "Remove Northstar").tap()
     await expect(dialog.locator("code")).toHaveCount(2)
     await button(page, "Close").tap()
+    await expect(button(page, "Compare 2 selected traders")).toContainText("2/3")
     await expect(page.getByRole("checkbox", { name: "Compare Tidal" })).toBeEnabled()
     await button(page, "Inspect Tidal").tap()
     await page.context().grantPermissions([])

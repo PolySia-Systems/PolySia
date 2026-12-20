@@ -1,3 +1,4 @@
+import type { Activation } from "../state/use-rankings"
 import { Label } from "@/components/ui/label"
 import { Button } from "@/components/ui/button"
 import { walletSet } from "@/domain/wallet"
@@ -44,11 +45,13 @@ const features = tableFeatures({ rowSelectionFeature })
 const column = createColumnHelper<typeof features, Trader>()
 
 type Props = {
+  gesture: Activation
   board: Board
   selection: Selection
   active?: string
   inspect: (row: Trader, trigger: HTMLButtonElement) => void
   sortBy: (metric: Metric) => void
+  observeSort?: (element: HTMLButtonElement) => () => void
 }
 
 // Keep renderer identities stable when new evidence arrives or the host reflows.
@@ -63,10 +66,12 @@ function useRanking() {
 }
 function heading(metric: Metric) {
   function MetricHeading() {
-    const { board, sortBy } = useRanking()
+    const { board, sortBy, observeSort } = useRanking()
     const current = board.sort === metric
     return (
       <Button
+        id={"rank-by-" + metric}
+        ref={observeSort}
         variant="sort"
         size="plain"
         className="ms-auto"
@@ -114,28 +119,38 @@ function Pick({
   )
 }
 function Inspect({ row }: { row: { original: Trader } }) {
-  const { inspect, wallets, board } = useRanking()
+  const { inspect, wallets, board, gesture } = useRanking()
   const pressed = useRef<Board | null>(null)
   return (
-    <Button
-      id={"inspect-" + row.original.address}
-      variant="plain"
-      size="plain"
-      className="flex items-center min-h-target w-full justify-start text-start after:absolute after:inset-0"
-      onPointerDown={() => {
-        pressed.current = board
-      }}
-      onPointerCancel={() => {
-        pressed.current = null
-      }}
-      onClick={(event) => {
-        if (!event.detail || pressed.current === board) inspect(row.original, event.currentTarget)
-        pressed.current = null
-      }}
-    >
-      <span className="sr-only">Inspect</span>
-      <Identity row={row.original} compact wallets={wallets} />
-    </Button>
+    <>
+      <Button
+        id={"inspect-" + row.original.address}
+        variant="plain"
+        size="plain"
+        className="flex items-center min-h-target w-full justify-start text-start after:absolute after:inset-0"
+        onPointerDown={() => {
+          pressed.current = board
+        }}
+        onPointerCancel={() => {
+          pressed.current = null
+        }}
+        onClick={(event) => {
+          if (!event.detail || pressed.current === board) {
+            gesture.clearFeedback()
+            inspect(row.original, event.currentTarget)
+          } else if (pressed.current) gesture.reject(row.original.address)
+          pressed.current = null
+        }}
+      >
+        <span className="sr-only">Inspect</span>
+        <Identity row={row.original} compact wallets={wallets} />
+      </Button>
+      {gesture.feedback && gesture.address === row.original.address && (
+        <span role="status" className="text-warning text-caption wrap-anywhere">
+          {gesture.feedback}
+        </span>
+      )}
+    </>
   )
 }
 export const Rankings = memo(function Rankings(props: Props) {

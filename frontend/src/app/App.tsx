@@ -2,7 +2,7 @@ import { Alert } from "@/components/ui/alert"
 import { Component, type ReactNode, lazy, Suspense, useState, useRef, useLayoutEffect } from "react"
 import { useVisits } from "./visits"
 import { destinations, destinationUrl, home, type Destination } from "./destinations"
-import { Navigation } from "@/workspace/navigation"
+import { Navigation, destinationLink } from "@/workspace/navigation"
 import { Workspace } from "@/workspace/shell"
 import { ReadFailure } from "@/components/controls"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -124,7 +124,7 @@ export function App() {
   }
   const openRun = (id: string) => openAccount(id, "independent")
   const openShared = (id: string) => openAccount(id, "shared")
-  function navigate(tool: Destination, intent?: Target) {
+  function navigate(tool: Destination, intent?: Target, originId?: string) {
     if (tool === route && run) {
       push("?" + params.toString(), {
         ...entry.state,
@@ -141,13 +141,16 @@ export function App() {
         ? "comparison-budget"
         : (intent?.market?.anchor ??
           ((intent || operations) && trigger instanceof HTMLElement ? trigger.id : undefined))
-    const visit = next(tool, intent ?? target, undefined, anchor)
+    const visit = next(tool, intent ?? target, undefined, originId ?? anchor)
     push(destinationUrl(tool, entry.search), {
       ...entry.state,
       visit,
       context: true,
       backTo: route,
     })
+  }
+  function link(tool: Destination, id = "review-" + tool) {
+    return destinationLink(destinationUrl(tool), id, () => navigate(tool, undefined, id))
   }
   const open = (intent?: Target) => navigate("builder", intent)
   if (
@@ -200,7 +203,7 @@ export function App() {
             active={operations}
             openRun={openRun}
             openShared={openShared}
-            wallets={() => navigate("wallets")}
+            wallets={link("wallets", "account-controls")}
           />
         </Surface>
       )}
@@ -260,7 +263,7 @@ export function App() {
             <Surface active={preferences && !shield}>
               <Settings
                 theme={appearance}
-                inspect={navigate}
+                inspect={link}
                 active={preferences && !shield}
                 resume={() => navigate("settings")}
               />
@@ -282,6 +285,7 @@ export function App() {
           {(visited.library || library) && (
             <Surface active={library && !shield}>
               <Library
+                discovery={link(home, "find-trader")}
                 resume={() => navigate("library")}
                 active={library && !shield}
                 zone={settings.data.zone}

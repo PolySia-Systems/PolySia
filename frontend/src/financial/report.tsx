@@ -316,10 +316,10 @@ export function JournalUpdates({
         {view.held ? "Resume journal updates" : "Pause journal updates"}
       </Button>
       <p className="text-caption text-muted-foreground tabular-nums">
-        {view.held ? "Journal paused" : "Journal"} · Through {utc(through)}
-        <br />
-        <span role="status">
-          {view.latest ? "New activity available." : "Display only. Monitoring is unchanged."}
+        {view.held && <span className="block">Display paused · This affects the list only</span>}
+        Journal · Through {utc(through)}
+        <span role="status" className="block min-h-lh font-medium text-foreground">
+          {view.latest ? "New activity available." : ""}
         </span>
       </p>
     </div>

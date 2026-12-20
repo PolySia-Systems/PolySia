@@ -3,12 +3,12 @@ import { formatDecimal } from "@/financial/decimal"
 import type { BuilderState } from "../state/use-builder"
 import { Button } from "@/components/ui/button"
 import { Alert } from "@/components/ui/alert"
-import type { ReactNode } from "react"
+import { useState, type ReactNode } from "react"
 import { Field, FieldGroup, focusIssue, InputField, FieldDescription } from "@/components/ui/field"
 import { ChoiceMenu } from "@/components/controls"
 import { MarketChoice } from "./market"
 import { StrategyRules } from "./rules"
-import { CopySize, CopyPreview } from "./copy-size"
+import { CopySize, CopyPreview, type EffectPlacement } from "./copy-size"
 import { policies } from "@/domain/strategy"
 import { MetricValue, PriceComparison, QuoteCost } from "@/financial/values"
 import { Identity, WalletAddress, WalletReference } from "@/financial/identity"
@@ -40,6 +40,11 @@ function DraftChoice({ state: s, address }: { state: BuilderState; address: stri
 }
 
 export function Assessment({ state: s, children }: { state: BuilderState; children?: ReactNode }) {
+  const [recap, setRecap] = useState<EffectPlacement["recap"]>(null)
+  function showRecap(at: EffectPlacement["recap"]) {
+    const result = document.getElementById("example-result")?.getBoundingClientRect()
+    setRecap(!result || result.top < 0 || result.bottom > window.innerHeight ? at : null)
+  }
   const { input, assessment: data, addresses, preferences } = s
   const capacity = data?.entry_capacity
   const candidate = !s.single && s.request?.picks.length === 1 ? s.request.picks[0] : undefined
@@ -214,6 +219,12 @@ export function Assessment({ state: s, children }: { state: BuilderState; childr
                     </span>
                   </div>
                   <WalletAddress compact address={address} wallets={s.identities} />
+                  {s.request?.boardTime && pick && (
+                    <small className="text-caption text-muted-foreground">
+                      {pick.stale && "Stale · "}Picked from{" "}
+                      {observationTime(pick.observed_at, preferences.time_zone, true)}
+                    </small>
+                  )}
                 </div>
               )
             })}
@@ -273,7 +284,7 @@ export function Assessment({ state: s, children }: { state: BuilderState; childr
                 }
               >
                 <div className="grid gap-3 min-w-0">
-                  <CopySize state={s} />
+                  <CopySize state={s} recap={recap} showRecap={showRecap} />
                   <div className="grid gap-3 grid-cols-2 @max-[19rem]:grid-cols-1">
                     <InputField
                       label="Total budget · USD"
@@ -328,7 +339,7 @@ export function Assessment({ state: s, children }: { state: BuilderState; childr
                       Editing here leaves preferences unchanged.
                     </FieldDescription>
                   </Field>
-                  <StrategyRules state={s} />
+                  <StrategyRules state={s} recap={recap} showRecap={showRecap} />
                 </div>
                 {!budget && check}
               </FieldGroup>

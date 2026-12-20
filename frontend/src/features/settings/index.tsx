@@ -1,3 +1,4 @@
+import type { VisitLink } from "@/workspace/navigation"
 import { useRef } from "react"
 import { WorkspaceNotice } from "@/workspace/shell"
 import { Alert } from "@/components/ui/alert"
@@ -15,7 +16,7 @@ export default function Settings({
   active: boolean
   resume: () => void
   theme: DisplayAppearance
-  inspect: (tool: "operations" | "builder" | "shared") => void
+  inspect: (tool: "operations" | "builder" | "shared") => VisitLink
 }) {
   const defaults = useDefaults()
   const form = useRef<HTMLDivElement>(null)
@@ -63,15 +64,9 @@ export default function Settings({
         <h2>Reviewed choices</h2>
         <p>Changes apply to new runs after review. Active strategies keep their original terms.</p>
         <div className="flex flex-wrap gap-2">
-          <Button variant="outline" onClick={() => inspect("builder")}>
-            Edit strategy rules in Builder
-          </Button>
-          <Button variant="outline" onClick={() => inspect("shared")}>
-            Review shared allocations
-          </Button>
-          <Button variant="outline" onClick={() => inspect("operations")}>
-            Inspect public read limits in Operations
-          </Button>
+          <a {...inspect("builder")}> Edit strategy rules in Builder</a>
+          <a {...inspect("shared")}> Review shared allocations</a>
+          <a {...inspect("operations")}> Inspect public read limits in Operations</a>
         </div>
       </section>
     </section>
