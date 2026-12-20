@@ -1111,10 +1111,10 @@ def apply_readback(db,subject,identity,approved,reply,*,resolving=False):
             if not prior or prior["kind"]!=kind:
                 final = dict(row,kind=kind)
                 record(db,subject.wallet,posting_reference(final),final,identity)
-    result = dict(kind="order",terminal=reply.terminal,cumulative=reply.cumulative,
-                  venue_order=reply.venue_order)
-    if known != result:
-        record(db,subject.wallet,"order:"+str(uuid4()),result,identity)
+    if not known or known["terminal"] != reply.terminal or D(known["cumulative"]) != D(reply.cumulative):
+        record(db,subject.wallet,"order:"+str(uuid4()),
+               dict(kind="order",terminal=reply.terminal,cumulative=reply.cumulative,
+                    venue_order=reply.venue_order),identity)
     next_status,reserve_left = readback_balance(approved,cost,reply.terminal,reply.fills,awaiting)
     db.execute("UPDATE execution_intents SET status=%s,reserve=%s WHERE id=%s",
                (next_status,reserve_left,identity))

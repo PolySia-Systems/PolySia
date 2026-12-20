@@ -336,13 +336,39 @@ class StoppedSource(TestCase):
         check("4")
         fill("1.20", "0.006000", "0.005998", "0.582002")
         check("4", "reduction quantity")
-        for kind in ("approved", "fill", "settled", "order", "approved"):
+        sale_start = next(i for i, row in enumerate(events) if row["intent"] == identity)
+        events.insert(sale_start, observation)
+        check("4")
+        events.remove(observation)
+        for kind in ("fill", "settled", "order"):
             index = next(i for i, row in enumerate(events) if row["evidence"]["kind"] == kind
-                         and row["intent"] == (identity if kind == "approved" else key))
+                         and row["intent"] == key)
             events.insert(index, observation)
             with self.subTest(before=kind):
-                check("4", None if kind == "approved" else "Reconcile every outstanding order")
+                check("4", "Reconcile every outstanding order")
             events.remove(observation)
+        events.insert(sale_start, observation)
+        check("4")
+
+        # Older journals can contain equivalent terminal totals in different
+        # decimal formats. A dispute can reopen the order, a repeat cannot.
+        later = dict(prior, id="later", before_shares="2", source_ms=250, received_ms=251)
+        events.insert(-1, dict(observation, reference="leader-sale:"+str(uuid4()),
+                               evidence=dict(observation["evidence"], signal=later)))
+        check("4")
+        repeated = dict(events[-3], reference="order:"+str(uuid4()), evidence=dict(order, cumulative="1.2"))
+        events.insert(-2, repeated)
+        check("4")
+        dispute = str(uuid4())
+        events.insert(-2, dict(repeated, reference="conflict:"+dispute,
+            evidence=dict(kind="conflict", reference=dispute, reason="Foreign", reported=None,
+                          coverage=[True, True], requires_resolution=True)))
+        resolution = dict(repeated, reference="resolved:"+dispute, evidence=dict(kind="resolution", conflict=dispute))
+        events.insert(-1, resolution)
+        check("4", "Reconcile every outstanding order")
+        events.remove(resolution)
+        events.insert(-2, resolution)
+        check("4")
 
     def test_partial_terminal_dispute_and_void_preserve_trade_ownership(self):
         order = dict(side="BUY", size="4.00", limit="0.50", book=dict(tick="0.01"))

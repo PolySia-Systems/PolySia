@@ -192,10 +192,13 @@ def verify_admissions(events, intents, grant):
             continue
         current = key, a["draft"], status, reserve, a
         if sale and status == "closed":
+            # Absolute terminal observations may repeat. Only a transition out
+            # of active inventory realizes the sale, including after a dispute.
+            if active.pop(key, None) is None:
+                continue
             closed_fees += charge
             sold[a["opening"]] += sum(D(f["quantity"]) for f in fills[key].values() if f["kind"] == "settled")
             closed_turnover += orders.turnover([current], fills)
-            active.pop(key, None)
         else:
             active[key] = current
 

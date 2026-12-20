@@ -751,8 +751,18 @@ print(json.dumps([report.model_dump(),quote.model_dump()]))
             run.preview(p, offer("1", opening, before="5"))
         with self.assertRaisesRegex(run.Withheld, "before adding"):
             run.preview(p, offer("2"))
-        take(offer("2", opening, before="4"), "1.20")
+        sale = take(offer("2", opening, before="4"), "1.20")
         self.assertEqual(D(p.owned), D("0.80"))
+        with connect() as db:
+            def receipts():
+                return db.execute("SELECT reference FROM execution_events WHERE intent=%s ORDER BY seq", (sale,)).fetchall()
+            before = receipts()
+            for amount in ("1.200", "1.2"):
+                p.orders_seen[sale]["cumulative"] = amount
+                self.assertEqual(run.reconcile(p, s, sale)["status"], "closed")
+                self.assertEqual(receipts(), before)
+        with self.assertRaisesRegex(run.Withheld, "minimum"):
+            run.preview(p, offer("1", opening, before="2"))
         run.control(p, s, ref(), 1, "stop")
         valid = self.verify_stopped(p, s)
         early = deepcopy(valid)
