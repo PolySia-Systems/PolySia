@@ -531,10 +531,10 @@ class Execution(TestCase):
             execution_recovery.verify(db, subset, s.lifetime, 0, grants)
             return subset
 
-    def portfolio(self, *, repeat=True, proportional=True, exposure=None, maximum="30.00"):
+    def portfolio(self, *, repeat=True, proportional=True, exposure=None, maximum="30.00", **protection):
         draft = save_draft(dict(id=ref(),revision=0,name="Attributed buys",address=self.leader,
             budget_usd="30.00",entry_usd="10.00",policy="exit_on_later_sale",
-            sizing=dict(mode="mirror"),rules=dict(RULE,repeat=repeat,fraction_sold=proportional)))
+            sizing=dict(mode="mirror"),rules=dict(RULE,repeat=repeat,fraction_sold=proportional,**protection)))
         p = Receiver()
         p.cash,p.owned,p.other_asset = "50.00","0","76"
         drafts = [draft]
@@ -678,6 +678,8 @@ print(json.dumps([report.model_dump(),quote.model_dump()]))
             run.preview(p,offer("25",first,before="100",fragment="addition"))
         sale = take(offer("25",first,before="100",fragment="closed"),"3")
         self.assertEqual(D(p.owned),9)
+        with self.assertRaisesRegex(run.Withheld, "before adding"):
+            run.preview(p, offer("2"))
         report = run.inspect(p,s,activity=True)
         self.assertEqual(D(report.committed),D("6.06"))
         self.assertEqual([D(o.holding.remaining) for o in report.orders if o.holding],[9])
@@ -752,13 +754,88 @@ print(json.dumps([report.model_dump(),quote.model_dump()]))
                 run.control(p, s, ref(), 1, "stop")
                 self.verify_stopped(p, s, fractional=small.operation if minimum == "1" else None)
 
-    def test_deferred_sale_requires_settled_inventory_at_observation(self):
-        from contextlib import nullcontext
+    def test_withheld_reduction_preserves_source_and_opening_basis(self):
         from copy import deepcopy
-        from unittest.mock import patch
-        from psycopg.types.json import Jsonb
-        from polysia import execution_recovery, read_limits, read_recovery
-        from tests.recovery_fixture import held_snapshot
+
+        for protection in ({}, dict(stop_loss="2", sell_floor="0.35")):
+            with self.subTest(protection=protection):
+                p,s,offer,take = self.portfolio(proportional=not protection, **protection)
+                opening = take(offer("2"), "2")
+                sale = offer("2", opening, before="4", fragment="W")
+                venue = p.venue
+
+                def withhold(request):
+                    quote = run.preview(p, request)
+                    approval = run.Approval(**request.model_dump(), review=quote.review,
+                                            action="reduce" if request.opening else "dispatch")
+                    run.reserve(p, s, request.draft, p.venue, review=approval)
+                    if request.opening:
+                        with self.assertRaisesRegex(run.Withheld, "before adding"):
+                            run.preview(p, offer("2"))
+                        p.venue = venue
+                    p.after = lambda: setattr(p, "allowed", False)
+                    with self.assertRaisesRegex(run.Withheld, "Receiver rejected"):
+                        run.dispatch(p, s, request.operation)
+                    p.allowed, p.after = True, lambda: None
+                    return D(quote.quantity)
+
+                # Both approvals are genuine. Only the BUY can release its fragment.
+                addition = offer("2", fragment="X")
+                self.assertEqual(withhold(addition), 2)
+                p.venue = venue
+                self.assertEqual(withhold(sale), 2 if protection else 1)
+                before = run.inspect(p, s, activity=True)
+                for fragment, reason in (("X", "before adding"), ("W", "already claimed")):
+                    request = offer("2", fragment=fragment)
+                    with self.assertRaisesRegex(run.Withheld, reason):
+                        run.reserve(p, s, request.draft, p.venue)
+                with self.assertRaisesRegex(run.Withheld, "already claimed"):
+                    run.preview(p, offer("1", opening, before="2", fragment="W"))
+                self.assertEqual(D(run.preview(p, offer("2", other=True)).quantity), 2)
+                self.assertEqual(run.inspect(p, s, activity=True), before)
+                self.assertEqual((p.admissions, D(before.committed), D(p.owned)), ([opening], D("1.01"), 2))
+
+                # 2/4 followed by 1/2 leaves 1/4 of the original units. Protection exits all.
+                next_sale = offer("1", opening, before="2", fragment="X")
+                if protection:
+                    p.venue.book.bid, p.venue.book.ask = "0.50", "0.51"
+                report, quote = self.after_restart(p, next_sale)
+                if protection:
+                    self.assertEqual((quote.exit_reason, quote.basis.trigger_bid), ("stop loss", "0.49"))
+                remaining = D(0) if protection else D("0.50")
+                self.assertEqual(report, before)
+                self.assertEqual(D(quote.quantity), 2 - remaining)
+                take(next_sale, 2 - remaining)
+                self.assertEqual((D(p.owned), p.admissions), (remaining, [opening, next_sale.operation]))
+                if not remaining:
+                    with self.assertRaisesRegex(run.Withheld, "already claimed"):
+                        run.preview(p, offer("2", fragment="W"))
+                    fresh = run.preview(p, offer("2"))
+                    self.assertEqual((fresh.position_id, fresh.position_before), (fresh.operation, None))
+                run.control(p, s, ref(), 1, "stop")
+                valid = self.verify_stopped(p, s)
+
+                # Move the same approved addition past the withheld sale. Even
+                # a later refusal cannot legitimize its original reservation.
+                invalid = []
+                for change in ("addition", "parallel", "reuse"):
+                    changed = deepcopy(valid)
+                    events = changed["events"]
+                    start = next(i for i,row in enumerate(events) if row["intent"] == addition.operation)
+                    events[start:start+4] = events[start+2:start+4] + events[start:start+2]
+                    for row, original in zip(events, valid["events"], strict=True):
+                        row["seq"], row["booked_at"] = original["seq"], original["booked_at"]
+                    buy = next(r["approved"] for r in changed["intents"] if r["id"] == addition.operation)
+                    if change == "parallel":
+                        buy.update(position_id=addition.operation, position_before=None)
+                    elif change == "reuse":
+                        buy["venue"]["signal"]["fragments"][0]["id"] = "W"
+                    events[start+2]["evidence"]["review"] = run.approval_stamp(s.lifetime, buy)
+                    invalid.append((changed, "already claimed" if change == "reuse" else "before adding"))
+                self.check_transfer(s, opening, valid, invalid, remaining)
+
+    def test_deferred_sale_requires_settled_inventory_at_observation(self):
+        from copy import deepcopy
 
         p,s,offer,take = self.portfolio()
         opening = take(offer("2", fragment="A"), "2")
@@ -820,6 +897,15 @@ print(json.dumps([report.model_dump(),quote.model_dump()]))
                 receipt["review"] = run.approval_stamp(s.lifetime, approved)
             invalid.append((changed, "market identity" if change == "token" else "already claimed"))
 
+        self.check_transfer(s, opening, valid, invalid, D("0.80"))
+
+    def check_transfer(self, s, opening, valid, invalid, remaining):
+        from contextlib import nullcontext
+        from unittest.mock import patch
+        from psycopg.types.json import Jsonb
+        from polysia import execution_recovery, read_limits, read_recovery
+        from tests.recovery_fixture import held_snapshot
+
         # Isolate this wallet and its provision prefix on one disposable connection.
         with connect() as db, patch.object(read_limits, "connect", return_value=nullcontext(db)):
             for name in ("execution_accounts", "execution_intents", "execution_events", "account_access",
@@ -853,7 +939,7 @@ print(json.dumps([report.model_dump(),quote.model_dump()]))
                     restore(dict(record, execution=changed))
                 self.assertEqual(held_snapshot(db), prefix)
             restore(record)
-            self.assertEqual(run.inventory_by_opening(*run.usage(db, s.wallet))[opening].remaining, D("0.80"))
+            self.assertEqual(run.inventory_by_opening(*run.usage(db, s.wallet))[opening].remaining, remaining)
             self.assertEqual(read_recovery.seal()["execution"]["events"], valid["events"])
 
     def test_sibling_positions_share_a_token_but_never_each_others_inventory(self):

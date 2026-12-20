@@ -97,7 +97,7 @@ def verify_admissions(events, intents, grant):
     """
     active, terminal, disputed, triggers = {}, set(), set(), {}
     sales, targets = defaultdict(orders.SaleHistory), {}
-    claims, deferred = defaultdict(set), set()
+    claims = defaultdict(set)
     fills, sold = defaultdict(dict), defaultdict(D)
     closed_fees = closed_turnover = D(0)
     for row in events:
@@ -106,7 +106,8 @@ def verify_admissions(events, intents, grant):
         if kind in ("control", "withheld"):
             for cancelled in entry["withheld"] if kind == "control" else [key]:
                 *_, approval = active.pop(cancelled)
-                claims[approval["draft"]].difference_update(orders.policy.action_keys(approval["venue"]["signal"]))
+                if not orders.retained_reduction(approval):
+                    claims[approval["draft"]].difference_update(orders.policy.action_keys(approval["venue"]["signal"]))
             if kind == "control" and entry["request"]["action"] == "tighten":
                 grant = grant.model_copy(update={"maximum":entry["request"]["maximum"]})
             continue
@@ -133,7 +134,6 @@ def verify_admissions(events, intents, grant):
                         and signal["received_ms"] - signal["source_ms"] <= orders.pricing.MAX_DELAY_MS,
                         "Unverified deferred sale")
                 sales[key].add(signal, lot.purchased)
-                deferred.add(key)
                 continue
             venue = orders.Venue.model_validate(a["venue"])
             if kind == "approved":
@@ -169,7 +169,8 @@ def verify_admissions(events, intents, grant):
                 used = sum((orders.commitment(i, r, fills) for i, _, _, r, _ in others), D(0))
                 size, limit, debit, fee, window = orders.entry_cost(grant, a["terms"], venue, others, fills, lots,
                     D(a["available"]), used, closed_turnover=closed_turnover, closed_fees=closed_fees)
-                opening, basis = orders.entry_opening(lots, order["asset"], a["terms"], a["terms_id"], deferred)
+                opening, basis = orders.entry_opening(lots, order["asset"], a["terms"], a["terms_id"],
+                                                      sales.keys() | triggers.keys())
                 require(a["position_id"] == (opening or key) and a.get("position_before") == basis,
                         "Unverified entry inventory")
                 require(a["window"] == window and (D(order["size"]), D(order["limit"]), reserve, charge)
