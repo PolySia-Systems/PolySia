@@ -18,20 +18,27 @@ function decimalText(input: HTMLInputElement) {
   return text
 }
 
+// A semantic ID can double as the form name. Repeated controls without one
+// supply a stable, scoped name and leave label associations to their field.
+export type FieldIdentity = { name: string } | { id: string }
+
 function Input({
   className,
   type,
   onDecimalChange,
   ...props
-}: React.ComponentProps<"input"> & {
-  onDecimalChange?: (text: string) => void
-}) {
+}: React.ComponentProps<"input"> &
+  FieldIdentity & {
+    onDecimalChange?: (text: string) => void
+  }) {
   return (
     <InputPrimitive
       type={type}
       data-slot="input"
+      autoComplete="off"
       className={cn(field, className)}
       {...props}
+      name={props.name ?? props.id}
       inputMode={onDecimalChange ? "decimal" : props.inputMode}
       onChange={
         onDecimalChange
@@ -52,7 +59,7 @@ function Input({
   )
 }
 
-function Textarea({ className, ...props }: React.ComponentProps<"textarea">) {
+function Textarea({ className, ...props }: React.ComponentProps<"textarea"> & FieldIdentity) {
   return (
     <textarea
       data-slot="textarea"
@@ -60,6 +67,7 @@ function Textarea({ className, ...props }: React.ComponentProps<"textarea">) {
       autoComplete="off"
       className={cn(field, "p-3", className)}
       {...props}
+      name={props.name ?? props.id}
     />
   )
 }

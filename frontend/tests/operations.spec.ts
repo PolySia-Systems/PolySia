@@ -33,9 +33,7 @@ const health = {
 const readyHealth = { ...health, ready: true, database: "19", schema: 12 }
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true })
 async function signals(page: Page) {
-  await page.route("**/health", (route) =>
-    route.fulfill({ json: readyHealth, headers: header })
-  )
+  await page.route("**/health", (route) => route.fulfill({ json: readyHealth, headers: header }))
   await page.route("**/api/release-status", (route) =>
     route.fulfill({ json: { phase: "unconfigured" } })
   )
@@ -219,11 +217,7 @@ const sampleTasks = {
         if (w >= 1024) {
           const details = page.getByRole("complementary")
           await expect(details.getByText(/Rank reflects PnL/)).toBeInViewport({ ratio: 1 })
-          for (const name of [
-            "Remove from comparison",
-            "Review wallet standing",
-            "Public profile & positions",
-          ])
+          for (const name of ["Remove from comparison", "Standing & public profile"])
             await expect(details.getByRole("button", { name })).toBeInViewport({ ratio: 1 })
         }
       }
@@ -353,12 +347,18 @@ for (const width of [1440, 375])
     expect(destinations.map((d) => d.id).sort()).toEqual(Object.keys(pages).sort())
     await page.setViewportSize({ width, height: 900 })
     await signals(page)
+    const reads: string[] = []
     for (const [path, json] of Object.entries({
       runs: { runs: [], next_cursor: null },
       "joint-list": { accounts: [], next_cursor: null },
       watched: { wallets: [] },
     }))
-      await page.route("**/api/" + path + "*", (route) => route.fulfill({ json }))
+      await page.route("**/api/" + path + "*", (route) => {
+        reads.push(path)
+        if (path === "joint-list" && reads.filter((v) => v === path).length === 1)
+          return route.fulfill({ status: 403 })
+        return route.fulfill({ json })
+      })
     await page.goto("/")
     const menu = page.getByRole("button", { name: /Workspace menu/ })
     const phone = width === 375
@@ -367,12 +367,14 @@ for (const width of [1440, 375])
       const nav = phone
         ? page.getByRole("dialog")
         : page.getByRole("navigation", { name: "Workspace" })
-      const link = nav.getByRole("button", { name: new RegExp(label, "i") })
+      const link = nav.getByRole("link", { name: new RegExp(label, "i") })
       const caption = link
         .locator("span")
         .getByText(label, { exact: true })
         .or(link.getByText(label, { exact: true }))
       await expect(link).toBeVisible()
+      await expect(link).toHaveAttribute("href", id === "discovery" ? "/" : "/?tool=" + id)
+      await expect(link.locator("a, button, input, [role=button]")).toHaveCount(0)
       await expect(link).toHaveAccessibleName(new RegExp(label, "i"))
       await expect(caption).toBeVisible()
       const readable = () =>
@@ -403,6 +405,20 @@ for (const width of [1440, 375])
         page.getByRole("heading", { level: 1, name: pages[id].title, exact: true })
       ).toBeVisible()
       await expect(page).toHaveTitle(label + " · PolySia")
+      const empty = page.locator('main [data-slot="empty"]:visible')
+      if (id === "independent") await expect(empty).toContainText("No simulations yet")
+      if (id === "wallets") await expect(empty).toContainText("No watched wallets")
+      if (id === "shared") {
+        const denied = page.getByRole("alert").filter({ hasText: "Access denied" })
+        await expect(denied).toBeVisible()
+        await expect(empty).toHaveCount(0)
+        const prior = [...reads]
+        const retry = denied.getByRole("button", { name: "Retry", exact: true })
+        await retry.press("Enter")
+        await expect(empty).toContainText("No shared accounts yet")
+        await expect(denied).toHaveCount(0)
+        expect(reads).toEqual([...prior, "joint-list"])
+      }
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
         width
       )
@@ -435,7 +451,7 @@ for (const width of [1440, 375])
         return text.getBoundingClientRect().right
       })
       expect(ink).toBeLessThan((await close.boundingBox())!.x)
-      const current = dialog.getByRole("button", { name: "Settings" })
+      const current = dialog.getByRole("link", { name: "Settings" })
       await current.focus()
       await expect(current).toBeInViewport()
       await expect(current).toHaveAttribute("aria-current", "page")
@@ -574,7 +590,7 @@ test("wallet valuation and held positions stay with the original directory", asy
   expect(views).toBe(2)
   await expect(page.getByLabel("Watch label")).toHaveValue("Watch 2")
   await page.getByLabel("Watch label").fill("Private second edit")
-  await button(page, "Settings").click()
+  await page.getByRole("link", { name: "Settings", exact: true }).click()
   await button(page, "Review watch").click()
   await expect(page.getByLabel("Watch label")).toHaveValue("Private second edit")
   await button(page, "Discard label edit").click()

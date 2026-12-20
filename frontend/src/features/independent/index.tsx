@@ -6,7 +6,7 @@ import { utc } from "@/platform/format/time"
 import { Card } from "@/components/ui/card"
 import { useControlActivity, type ControlActivity } from "./state/use-controls"
 import { ControlNotices } from "@/workspace/control-notices"
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { ArrowLeft, ArrowRight, RefreshCw, Radio } from "lucide-react"
 import {
   ExportReport,
@@ -18,7 +18,7 @@ import {
   type Interval,
 } from "@/financial/report"
 import { Button } from "@/components/ui/button"
-import { ReadFailure, Pages, focusHeading } from "@/components/controls"
+import { ReadFailure, EmptyPage, Pages, focusHeading } from "@/components/controls"
 import { InputField } from "@/components/ui/field"
 import { ItemGroup, Item } from "@/components/ui/item"
 import { TriangleAlert } from "lucide-react"
@@ -39,6 +39,7 @@ import { Journal } from "./ui/journal"
 function Directory({ open, ...restore }: Browse & { open: (id: string) => void }) {
   const paging = usePage(restore)
   const { text, filter, lookup, exactId } = paging
+  const filterInput = useRef<HTMLInputElement>(null)
   const list = useDirectory(paging.cursor)
   const data = list.data
   const matches = data?.runs.filter((r) =>
@@ -54,6 +55,8 @@ function Directory({ open, ...restore }: Browse & { open: (id: string) => void }
           </p>
         </div>
         <InputField
+          ref={filterInput}
+          name="run-filter"
           label="Filter this page"
           containerClass="max-w-sm text-sm gap-1"
           type="search"
@@ -77,14 +80,21 @@ function Directory({ open, ...restore }: Browse & { open: (id: string) => void }
             ? matches?.length + " matching simulations on this page"
             : null}
       </p>
-      {data && !matches?.length && (
-        <p>
-          {text
-            ? "No match on this page."
-            : "No simulations here. Open a saved draft in Builder to review it."}
-        </p>
+      {data && !list.error && !list.isFetching && !matches?.length && (
+        <EmptyPage
+          records={data.runs.length}
+          page={paging.page}
+          next={data.next_cursor}
+          clear={() => {
+            filter("")
+            filterInput.current?.focus()
+          }}
+          title="No simulations yet"
+        >
+          Open a saved draft in Builder to review it.
+        </EmptyPage>
       )}
-      {exactId && !list.isPending && !matches?.some((r) => r.id === lookup) && (
+      {exactId && !list.error && !list.isPending && !matches?.some((r) => r.id === lookup) && (
         <Button
           id={"row-" + lookup}
           variant="outline"

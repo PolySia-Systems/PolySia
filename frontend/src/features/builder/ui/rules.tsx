@@ -285,6 +285,7 @@ export function StrategyRules({ state: s }: { state: BuilderState }) {
                     ([key, label]) =>
                       (r.scope === "selected" || key.startsWith("exclude_")) && (
                         <InputField
+                          name={"rule-" + key}
                           key={key}
                           label={label}
                           issue={s.issues[key]}
@@ -390,6 +391,7 @@ export function StrategyRules({ state: s }: { state: BuilderState }) {
                     <div className="flex flex-wrap gap-2 items-end">
                       {(["lower", "upper"] as const).map((k) => (
                         <InputField
+                          name={"timing-" + i + "-" + k}
                           key={k}
                           containerClass="flex-1 min-w-24"
                           label={k === "lower" ? "From %" : "Until %"}

@@ -375,12 +375,21 @@ test("a partial purchase remains visible through resize and a canceled monitorin
     const response = page.waitForResponse((r) => r.url().includes("/api/joint-list?"))
     await page.keyboard.press("Tab")
     const previous = page.getByRole("button", { name: "Previous page", exact: true })
+    const clear = page.getByRole("button", { name: "Clear filter", exact: true })
     if (await previous.isEnabled()) {
+      if (await clear.isVisible()) {
+        await expect(clear).toBeFocused()
+        await page.keyboard.press("Tab")
+      }
       await expect(previous).toBeFocused()
     } else {
       await expect(page.getByRole("button", { name: "Open account", exact: true })).toBeFocused()
       await page.keyboard.press("Tab")
       await expect(page.getByRole("button", { name: "New simulation", exact: true })).toBeFocused()
+      if (await clear.isVisible()) {
+        await page.keyboard.press("Tab")
+        await expect(clear).toBeFocused()
+      }
     }
     await page.keyboard.press("Tab")
     await expect(next).toBeFocused()
@@ -529,13 +538,13 @@ test("a restored snapshot without the linked run cannot turn a review into a new
   })
   const menu = page.getByRole("button", { name: /Workspace menu/ })
   await menu.click()
-  await button("Settings").click()
+  await page.getByRole("link", { name: "Settings", exact: true }).click()
   const zone = page.getByLabel("Time zone · IANA")
   await zone.fill((await zone.inputValue()) === "UTC" ? "Europe/Helsinki" : "UTC")
   await button("Save defaults").click()
   await expect(page.getByText(/Save unconfirmed/)).toBeVisible()
   await menu.click()
-  await button("Builder").click()
+  await page.getByRole("link", { name: "Builder", exact: true }).click()
   await expect(recovery).toBeVisible()
   await expect(name).toHaveValue("Retained local edit")
   await expect(find).toHaveCount(0)
@@ -573,7 +582,7 @@ test("saved work, frozen cash decision and both interrupted activations", async 
     await route.abort("connectionreset")
   })
   await page.goto("/")
-  await button("Builder").click()
+  await page.getByRole("link", { name: "Builder", exact: true }).click()
   await row(primary).getByText("Reopen").click()
   await page.getByLabel("Draft name").fill("PRIVATE-TEST-MARKER")
   const link = row(primary).getByRole("button", { name: /View Shadow/ })
@@ -738,7 +747,7 @@ test("retain verified cash and focus when evidence, dates or the connection fail
     (link: { draft_id: string }) => link.draft_id === "550abb4a-116e-49b6-9f8b-b47e7987e921"
   ).run_id
   await page.goto("/")
-  await page.getByRole("button", { name: "Independent", exact: true }).click()
+  await page.getByRole("link", { name: "Independent", exact: true }).click()
   const filter = page.getByLabel("Filter this page")
   await filter.fill(run)
   const open = page.locator("#row-" + run)
@@ -1279,7 +1288,7 @@ test("one Replay decision, interrupted commit and a match later than the JSON de
     await route.fulfill({ response: result })
   })
   await page.goto("/")
-  await button("Forward & Replay").click()
+  await page.getByRole("link", { name: "Forward & Replay", exact: true }).click()
   await button("Replay JSON").click()
   await selectMembers(page, primary, other)
   await page.getByLabel("Shared cash").fill("10.00")
@@ -1310,7 +1319,7 @@ test("one Replay decision, interrupted commit and a match later than the JSON de
   await page.route("**/api/joint-report?*", (route) => route.abort(), { times: 1 })
   await button("Advance one step").click()
   await expect(page.getByText(/Outcome unknown. Check the same step/)).toBeVisible()
-  await button("Operations").click()
+  await page.getByRole("link", { name: "Operations", exact: true }).click()
   await expect(page.getByText(/Replay step unconfirmed/)).toContainText(steps[0])
   await button("Review Replay step").click()
   await expect(button("Advance one step")).toHaveCount(0)
@@ -1778,7 +1787,7 @@ test("each leader retains ref-8 in Forward and Replay decisions, matches and exp
     const params = { shared_account_id: id }
     const report = await (await page.request.get("/api/joint-report", { params })).json()
     await page.goto("/")
-    await button("Forward & Replay").click()
+    await page.getByRole("link", { name: "Forward & Replay", exact: true }).click()
     await page.getByLabel("Shared account ID").fill(id)
     await button("Open account").click()
     const risk = page.getByRole("region", { name: "Shared exposure" })
@@ -2023,7 +2032,7 @@ test("an overwritten save is identifiable after closing every tab", async ({
   }
   await save(draft)
   await page.goto("/")
-  await page.getByRole("button", { name: "Builder", exact: true }).click()
+  await page.getByRole("link", { name: "Builder", exact: true }).click()
   const row = page.getByRole("group", { name: new RegExp(draft.id) })
   await row.getByText("Reopen").click()
   await page.getByLabel("Draft name").fill("Revised")
@@ -2072,7 +2081,7 @@ test("an overwritten save is identifiable after closing every tab", async ({
     if (r.method() === "POST") writes++
   })
   await fresh.goto("/")
-  await fresh.getByRole("button", { name: "Builder", exact: true }).click()
+  await fresh.getByRole("link", { name: "Builder", exact: true }).click()
   const target = fresh.getByRole("group", { name: new RegExp(draft.id) })
   await expect(target.getByText(/Archive sample · revision 3/)).toBeVisible()
   await target.getByText("Check earlier saves").click()
@@ -2159,7 +2168,7 @@ test("competing controls distinguish a committed request from the later state", 
   })
   await press("Pause entries")
   await committed.promise
-  await button("Operations").click()
+  await page.getByRole("link", { name: "Operations", exact: true }).click()
   const notice = page.getByRole("region", { name: "Needs review" }).filter({ hasText: run })
   await expect(notice).toContainText("pause")
   interrupt.resolve()
@@ -2190,7 +2199,7 @@ test("competing controls distinguish a committed request from the later state", 
     await deliver.promise
     await route.fulfill({ response })
   })
-  await button("Forward & Replay").click()
+  await page.getByRole("link", { name: "Forward & Replay", exact: true }).click()
   await page.getByLabel("Shared account ID").fill(joint)
   await button("Open account").click()
   const resume = page.getByRole("button", { name: /^Resume member / }).first()
@@ -2200,7 +2209,7 @@ test("competing controls distinguish a committed request from the later state", 
   await expect(page.getByText(/2 readers needed.*1 of 2 in use/)).toBeVisible()
   await button("Confirm change").click()
   await refused.promise
-  await button("Operations").click()
+  await page.getByRole("link", { name: "Operations", exact: true }).click()
   await expect(page.getByRole("region", { name: "Needs review" })).toHaveCount(2)
   deliver.resolve()
   const sharedNotice = page.getByRole("region", { name: "Needs review" }).filter({ hasText: joint })
@@ -2829,7 +2838,7 @@ test("interrupted dispatch preserves one start, one decision and attributable co
       await route.fulfill({ response })
     })
   }
-  await button("Forward & Replay").click()
+  await page.getByRole("link", { name: "Forward & Replay", exact: true }).click()
   await button("Replay JSON").click()
   await selectMembers(page, primary, other)
   await page.getByLabel("Shared cash").fill("10.00")
@@ -3196,7 +3205,7 @@ test("copy size explains two buys and Live review leaves the linked Shadow uncha
     await page.emulateMedia({ colorScheme: width === 390 ? "dark" : "light" })
     await page.goto("/")
     if (width === 390) await page.getByRole("button", { name: /Workspace menu/ }).click()
-    await page.getByRole("button", { name: "Builder", exact: true }).click()
+    await page.getByRole("link", { name: "Builder", exact: true }).click()
     await expect(page.getByRole("heading", { name: "Strategy Builder" })).toBeInViewport()
     await expect(rows).toHaveCount(2)
     expect(await page.evaluate(() => window.scrollY)).toBe(0)
@@ -3610,7 +3619,7 @@ test("a named outcome keeps one edited draft and the current server verdict thro
   }
   await responded.promise
   await expect(verdict).toContainText("Trader price 0.50 exceeds 0.40")
-  await button("Wallets").click()
+  await page.getByRole("link", { name: "Wallets", exact: true }).click()
   await page.getByText("Public scope", { exact: true }).click()
   const inspect = button("Inspect market rules")
   await expect(inspect).toHaveCount(2)
@@ -3863,7 +3872,7 @@ test("installed copy rules follow the reviewed revision through a timed Replay",
   const condition = "0x0164c30e431c93fd34dc10cf7879d25103000000000000000000000000000000"
   for (const [mode, shares, size, debit, cost] of cases) {
     await page.goto("/")
-    await button("Builder").click()
+    await page.getByRole("link", { name: "Builder", exact: true }).click()
     await row("550abb4a-116e-49b6-9f8b-b47e7987e921").getByText("Duplicate").click()
     await page.getByLabel("Draft name").fill("Interval · " + mode)
     await page.locator("#budget").fill("50")
@@ -3967,7 +3976,7 @@ test("installed copy rules follow the reviewed revision through a timed Replay",
       "0 USD authorized"
     )
     await button("Back to saved drafts").click()
-    await button("Forward & Replay").click()
+    await page.getByRole("link", { name: "Forward & Replay", exact: true }).click()
     await button("Replay JSON").click()
     await selectMembers(page, key, "78f23215-80e1-4ad3-9bc5-b17b5d994610")
     if (mode === cases[0][0]) {

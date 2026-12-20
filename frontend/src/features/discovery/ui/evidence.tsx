@@ -153,7 +153,13 @@ export function TraderDetails({
             ? comparisonLimit + " traders selected"
             : "Add to comparison"}
       </Button>
-      <Profile research={research} zone={zone} address={row.address} />
+      <Profile
+        key={research.scope.family + row.address}
+        inspector
+        research={research}
+        zone={zone}
+        address={row.address}
+      />
       {children}
     </>
   )

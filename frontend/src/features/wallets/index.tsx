@@ -7,6 +7,8 @@ import { MetricValue } from "@/financial/values"
 import { formatDecimal } from "@/financial/decimal"
 import { utc } from "@/platform/format/time"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import { Empty, EmptyTitle, EmptyDescription } from "@/components/ui/empty"
+import { ItemGroup, Item } from "@/components/ui/item"
 import { Card } from "@/components/ui/card"
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
@@ -63,7 +65,9 @@ function Holdings({
         <p role="status">Last verified page. The requested page could not be verified.</p>
       )}
       {cursor && page.error && <Button onClick={paging.first}>Return to first positions</Button>}
-      {view.error && <ReadFailure error={view.error} retry={() => view.refetch()} />}
+      {view.error && (
+        <ReadFailure retained={!!view.data} error={view.error} retry={() => view.refetch()} />
+      )}
       {portfolio && (
         <p>
           {"unavailable" in portfolio
@@ -87,36 +91,52 @@ function Holdings({
               {data.source} · {utc(data.observed_at)} {data.stale && " · Stale"} · Page{" "}
               {retained ? last.page : paging.page}
             </p>
-            {!data.items.length && <p>No positions on this page.</p>}
-            {data.items.map((row) => (
-              <div key={row.asset_id} className="border-t py-3 grid gap-1">
-                <strong>
-                  {row.title} · {row.outcome ?? "Outcome unknown"}
-                </strong>
-                <p>
-                  {row.status} · {row.shares} shares · {formatDecimal(row.value_usdc)} USDC
-                </p>
-                <p>Token {row.asset_id}</p>
-                {row.market_identity && row.outcome ? (
-                  <RulesLink
-                    identity={row.market_identity}
-                    outcome={row.outcome}
-                    anchor={
-                      retained || page.error || view.error || page.isFetching || view.isFetching
-                        ? undefined
-                        : "position-" + wallet.id + "-" + row.asset_id
-                    }
-                    choose={
-                      data.stale || view.error || view.isFetching || page.error || page.isFetching
-                        ? undefined
-                        : choose
-                    }
-                  />
-                ) : (
-                  <p>Matching rules unavailable.</p>
-                )}
-              </div>
-            ))}
+            {!data.items.length && !retained && !page.error && !view.error && (
+              <Empty>
+                <EmptyTitle>
+                  {cursor || data.more || data.limit_reached
+                    ? "No positions on this page"
+                    : "No public positions reported"}
+                </EmptyTitle>
+              </Empty>
+            )}
+            {!!data.items.length && (
+              <ItemGroup className="gap-0">
+                {data.items.map((row) => (
+                  <Item key={row.asset_id} className="border-t py-3 grid gap-1">
+                    <strong>
+                      {row.title} · {row.outcome ?? "Outcome unknown"}
+                    </strong>
+                    <p>
+                      {row.status} · {row.shares} shares · {formatDecimal(row.value_usdc)} USDC
+                    </p>
+                    <p>Token {row.asset_id}</p>
+                    {row.market_identity && row.outcome ? (
+                      <RulesLink
+                        identity={row.market_identity}
+                        outcome={row.outcome}
+                        anchor={
+                          retained || page.error || view.error || page.isFetching || view.isFetching
+                            ? undefined
+                            : "position-" + wallet.id + "-" + row.asset_id
+                        }
+                        choose={
+                          data.stale ||
+                          view.error ||
+                          view.isFetching ||
+                          page.error ||
+                          page.isFetching
+                            ? undefined
+                            : choose
+                        }
+                      />
+                    ) : (
+                      <p>Matching rules unavailable.</p>
+                    )}
+                  </Item>
+                ))}
+              </ItemGroup>
+            )}
             {data.limit_reached && (
               <Alert>Provider limit reached. Later positions may be missing.</Alert>
             )}
@@ -167,6 +187,7 @@ function Detail({
         <FieldLabel stacked>
           Watch label
           <Input
+            name={"watch-label-" + w.id}
             maxLength={60}
             disabled={busy || !!conflict}
             value={label}
@@ -315,7 +336,9 @@ export default function Wallets({
         View only · Public holdings do not prove ownership or available cash. Watching a wallet
         leaves research and simulations unchanged.
       </p>
-      {s.records.error && <ReadFailure error={s.records.error} retry={() => s.records.refetch()} />}
+      {s.records.error && (
+        <ReadFailure retained={!!rows} error={s.records.error} retry={() => s.records.refetch()} />
+      )}
       {s.save.error && <Alert>{s.save.error.message}</Alert>}
       {s.notice && <p role="status">{s.notice}</p>}
       {s.pending.map((record) => (
@@ -356,11 +379,14 @@ export default function Wallets({
       ))}
       <div className="grid gap-6 grid-cols-2 items-start @max-[52rem]:grid-cols-1">
         <div className="grid gap-4 min-w-0 text-sm">
-          <h2>Watching · {rows?.length ?? "Checking"}</h2>
-          {!rows?.length && rows && (
-            <p>
-              Paste a public address to verify a trading wallet, then choose a label and watch it.
-            </p>
+          <h2>Watching · {rows?.length ?? (s.records.error ? "Unavailable" : "Checking")}</h2>
+          {!rows?.length && rows && !s.records.error && !s.records.isFetching && (
+            <Empty className="gap-2 border">
+              <EmptyTitle>No watched wallets</EmptyTitle>
+              <EmptyDescription>
+                Paste a public address to verify a trading wallet, then choose a label and watch it.
+              </EmptyDescription>
+            </Empty>
           )}
           {!!rows?.length && (
             <Button variant="outline" onClick={() => (s.page ? s.totals.refetch() : s.setPage(1))}>
@@ -368,7 +394,11 @@ export default function Wallets({
             </Button>
           )}
           {s.totals.error && (
-            <ReadFailure error={s.totals.error} retry={() => s.totals.refetch()} />
+            <ReadFailure
+              retained={!!totals}
+              error={s.totals.error}
+              retry={() => s.totals.refetch()}
+            />
           )}
           {s.totals.isFetching && <p role="status">Checking values…</p>}
           {s.totals.data && !totals && (
@@ -482,6 +512,7 @@ export default function Wallets({
               <FieldLabel stacked>
                 Public signer or profile address
                 <Input
+                  name="watch-address"
                   value={text}
                   autoComplete="off"
                   placeholder="0x…"
@@ -521,6 +552,7 @@ export default function Wallets({
                       <FieldLabel stacked>
                         Private label
                         <Input
+                          name="new-watch-label"
                           maxLength={60}
                           value={label}
                           onChange={(e) => name(e.target.value)}

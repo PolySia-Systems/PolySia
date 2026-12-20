@@ -70,7 +70,7 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   const recipient = (await (await page.request.get("/api/connections")).json()).accounts[0].wallet
   await page.setViewportSize({ width: 1280, height: 720 })
   await page.goto("/")
-  await button("Wallets").click()
+  await page.getByRole("link", { name: "Wallets", exact: true }).click()
   await button("Connect account").click()
   await expect(activity).toContainText("2.777500 pUSD still reserved")
   await button("Cancel queued entry").press("Enter")

@@ -1,7 +1,7 @@
 import { Alert } from "@/components/ui/alert"
 import { Component, type ReactNode, lazy, Suspense, useState, useRef, useLayoutEffect } from "react"
 import { useVisits } from "./visits"
-import { destinations, home, type Destination } from "./destinations"
+import { destinations, destinationUrl, home, type Destination } from "./destinations"
 import { Navigation } from "@/workspace/navigation"
 import { Workspace } from "@/workspace/shell"
 import { ReadFailure } from "@/components/controls"
@@ -102,8 +102,12 @@ export function App() {
   }, [route, current, building])
   function openAccount(id: string, destination: "shared" | "independent") {
     const visit = next(destination, target, id, (building ? "linked-" : "row-") + id)
-    params.set("tool", destination)
-    push("?" + params.toString(), { ...entry.state, visit, context: true, backTo: route })
+    push(destinationUrl(destination, entry.search), {
+      ...entry.state,
+      visit,
+      context: true,
+      backTo: route,
+    })
   }
   const openRun = (id: string) => openAccount(id, "independent")
   const openShared = (id: string) => openAccount(id, "shared")
@@ -125,9 +129,12 @@ export function App() {
         : (intent?.market?.anchor ??
           ((intent || operations) && trigger instanceof HTMLElement ? trigger.id : undefined))
     const visit = next(tool, intent ?? target, undefined, anchor)
-    if (tool === home) params.delete("tool")
-    else params.set("tool", tool)
-    push("?" + params.toString(), { ...entry.state, visit, context: true, backTo: route })
+    push(destinationUrl(tool, entry.search), {
+      ...entry.state,
+      visit,
+      context: true,
+      backTo: route,
+    })
   }
   const open = (intent?: Target) => navigate("builder", intent)
   if (
@@ -150,6 +157,7 @@ export function App() {
           theme={appearance}
           route={route}
           items={destinations}
+          href={destinationUrl}
           home={home}
           navigate={navigate}
         />

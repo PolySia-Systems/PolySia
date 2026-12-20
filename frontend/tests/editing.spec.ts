@@ -158,8 +158,8 @@ test("a draft wallet and ordered comparison remain distinct across history and r
   await expect(page.getByLabel("Draft name")).toHaveValue("Plan C")
   await button(page, "Back to comparison").click()
   await page.keyboard.press("Escape")
-  await button(page, "Settings").click()
-  await button(page, "Builder").click()
+  await page.getByRole("link", { name: "Settings", exact: true }).click()
+  await page.getByRole("link", { name: "Builder", exact: true }).click()
   await expect(page.getByRole("article")).toContainText(c.address)
   await expect(entry).toHaveValue("6.00")
   await button(page, "Assess budget").click()
@@ -247,6 +247,36 @@ async function compareExamples(page: Page, wallet: string) {
     sizing: { mode: "percentage", percent: "50" },
   })
   const name = await draft.inputValue()
+  await expect(ratio).toHaveAttribute("name", "copy-ratio")
+  await expect(ratio).toHaveAttribute("autocomplete", "off")
+  await expect(ratio).toHaveAttribute("inputmode", "decimal")
+  await ratio.fill("75.50")
+  const settings = page.getByRole("link", { name: "Settings", exact: true })
+  for (const gesture of [
+    { modifiers: ["ControlOrMeta" as const] },
+    { button: "middle" as const },
+  ]) {
+    const target = page.context().waitForEvent("page")
+    await settings.click(gesture)
+    const tab = await target
+    try {
+      await expect(tab).toHaveURL(new URL("/?tool=settings", page.url()).href)
+      await expect(tab.getByRole("heading", { name: "Settings", level: 1 })).toBeVisible()
+      expect(await tab.evaluate(() => history.state.context)).toBeUndefined()
+    } finally {
+      await tab.close()
+    }
+    await expect(page).toHaveURL(/tool=builder$/)
+    await expect(ratio).toHaveValue("75.50")
+  }
+  await settings.press("Enter")
+  const defaults = page.getByLabel("Budget · USD", { exact: true })
+  await expect(defaults).toHaveAttribute("name", "default-budget")
+  await expect(defaults).toHaveAttribute("autocomplete", "off")
+  await page.goBack()
+  await expect(ratio).toHaveValue("75.50")
+  await expect(draft).toHaveValue(name)
+  await button(page, "50%").press("Enter")
   await button(page, "9 shares").press("Enter")
   await expect(verdict).toContainText("Skip · Below minimum")
   await expect(verdict).toContainText("0 USD debit")
@@ -491,7 +521,7 @@ test("a late commit stays recoverable after negative readback, discard and navig
   await page.unroute("**/api/workspace")
   await button(page, "Discard changes").click()
   await button(page, "Confirm discard").click()
-  await button(page, "Research library").click()
+  await page.getByRole("link", { name: "Research library", exact: true }).click()
   await expect(page.getByText(/Save unconfirmed/)).toBeVisible()
   const { review, ...fields } = create!
   expect(review).toBe("c".repeat(64))
@@ -502,7 +532,7 @@ test("a late commit stays recoverable after negative readback, discard and navig
     preview: saved.preview,
     terms_id: saved.terms_id,
   })
-  await button(page, "Builder").click()
+  await page.getByRole("link", { name: "Builder", exact: true }).click()
   await expect(
     page.locator("#save-" + create!.id).getByText(create!.id, { exact: true })
   ).toBeVisible()
@@ -581,7 +611,7 @@ test("a concurrent default already saved is not a change to save again", async (
     await expect(page.getByRole("heading", { name: "Saved defaults" })).toBeVisible()
     await expect(choice(label)).toHaveAttribute("aria-pressed", "true")
     expect(changes).toHaveLength(before + 1)
-    await button(page, "Discovery").click()
+    await page.getByRole("link", { name: "Discovery", exact: true }).click()
     await expect(row).toHaveCSS("height", height)
     if (label === "Compact") {
       await page.setViewportSize({ width: 1440, height: 980 })
@@ -593,7 +623,7 @@ test("a concurrent default already saved is not a change to save again", async (
       await expect(row).toHaveCSS("height", "54px")
       await page.setViewportSize({ width: 1280, height: 720 })
     }
-    await button(page, "Settings").click()
+    await page.getByRole("link", { name: "Settings", exact: true }).click()
     await expect(choice(label)).toHaveAttribute("aria-pressed", "true")
   }
   expect(changes).toEqual(["standard", "compact", "auto"])
@@ -607,8 +637,8 @@ test("a concurrent default already saved is not a change to save again", async (
   const failed = page.waitForEvent("requestfailed", (r) => r.url().endsWith("/api/workspace"))
   await button(page, "Check current settings").click()
   await failed
-  await button(page, "Discovery").click()
-  await button(page, "Settings").click()
+  await page.getByRole("link", { name: "Discovery", exact: true }).click()
+  await page.getByRole("link", { name: "Settings", exact: true }).click()
   await expect(page.getByText(/Current settings could not be verified/)).toBeVisible()
   await expect(save).toBeDisabled()
   expect(changes).toHaveLength(3)
@@ -641,7 +671,7 @@ test("one visible shell preserves a dirty private edit through both independent 
   const note = page.getByLabel("Private note")
   const marker = "Synthetic private edit 602"
   await note.fill(marker)
-  await button(page, "Builder").click()
+  await page.getByRole("link", { name: "Builder", exact: true }).click()
   await expect(page.locator("main")).toHaveCount(1)
   await expect(page.locator("#workspace")).toHaveCount(1)
   await page.goBack()
@@ -963,16 +993,16 @@ for (const first of ["defaults", "draft"])
       } else await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")))
       await ready.promise
       const saveDraft = async () => {
-        await button(page, "Builder").click()
+        await page.getByRole("link", { name: "Builder", exact: true }).click()
         await button(page, "Reopen").click()
         await page.getByLabel("Total budget · USD").fill("61")
         await button(page, "Preview draft").click()
         await button(page, "Save inactive draft").click()
         await expect(page.getByText(/Inactive draft saved/)).toBeVisible()
-        await button(page, "Research library").click()
+        await page.getByRole("link", { name: "Research library", exact: true }).click()
       }
       const saveDefaults = async () => {
-        await button(page, "Settings").click()
+        await page.getByRole("link", { name: "Settings", exact: true }).click()
         await page.getByLabel("Time zone · IANA").fill("Europe/Helsinki")
         await button(page, "Save defaults").click()
         await expect(page.getByText(/Saved. Confirmed revision 1/)).toBeVisible()
@@ -988,12 +1018,12 @@ for (const first of ["defaults", "draft"])
       } finally {
         hold.resolve()
       }
-      await button(page, "Research library").click()
+      await page.getByRole("link", { name: "Research library", exact: true }).click()
       await expect(page.getByText(/Showing the last verified records/)).toBeVisible()
       await expect(note).toHaveValue(marker)
-      await button(page, "Settings").click()
+      await page.getByRole("link", { name: "Settings", exact: true }).click()
       await expect(page.getByLabel("Time zone · IANA")).toHaveValue("Europe/Helsinki")
-      await button(page, "Builder").click()
+      await page.getByRole("link", { name: "Builder", exact: true }).click()
       await expect(page.getByRole("heading", { name: "Plan C · revision 2" })).toBeVisible()
       await expect(page.getByLabel("Total budget · USD")).toHaveValue("61.00")
       expect([reads, defaults, writes.length]).toEqual([2, 1, 1])
@@ -1018,7 +1048,7 @@ test("retarget a pending assessment without carrying its result or changing the 
   await button(page, "Reopen").click()
   await button(page, "Assess budget").click()
   await start.promise
-  await button(page, "Discovery").click()
+  await page.getByRole("link", { name: "Discovery", exact: true }).click()
   for (const wallet of [a, b])
     await page.getByRole("checkbox", { name: "Compare " + wallet.name, exact: true }).click()
   await button(page, "Compare 2 selected traders").click()
@@ -1284,6 +1314,7 @@ for (const kind of ["standing", "budget"] as const) {
       })
       await page.goto(standing ? "/" : "/?tool=builder")
       if (standing) {
+        await button(page, "Standing & public profile").click()
         await button(page, "Review wallet standing").click()
         await button(page, "Save research").click()
       } else {
@@ -1305,7 +1336,7 @@ for (const kind of ["standing", "budget"] as const) {
       const check = button(page, standing ? "Check saved research" : "Check saved decision").first()
       await expect(check).toBeEnabled()
       await expect(page.getByText(/Saved · revision|Decision on file/)).toHaveCount(0)
-      await button(page, "Research library").click()
+      await page.getByRole("link", { name: "Research library", exact: true }).click()
       if (standing) await expect(page.getByText("Saved research · 2")).toBeVisible()
       else {
         await page.locator('[data-slot="collapsible-trigger"]').filter({ hasText: c.name }).click()
@@ -1319,7 +1350,7 @@ for (const kind of ["standing", "budget"] as const) {
       await expect(
         page.getByText(standing ? /Saved · revision 1/ : /Decision on file · bookmark revision 2/)
       ).toBeVisible()
-      await button(page, "Research library").click()
+      await page.getByRole("link", { name: "Research library", exact: true }).click()
       if (standing)
         await page.locator('[data-slot="collapsible-trigger"]').filter({ hasText: a.name }).click()
       else await page.getByText("Recorded decision", { exact: true }).click()
@@ -1341,7 +1372,7 @@ test("history preserves a targetless Builder, ordered picks and lost transient c
   await page.goto("/?tool=builder")
   await expect(button(page, "Assess budget")).toBeDisabled()
   await page.getByLabel("Draft name").fill("Typed locally")
-  await button(page, "Discovery").click()
+  await page.getByRole("link", { name: "Discovery", exact: true }).click()
   for (const name of [a.name, b.name])
     await page.getByRole("checkbox", { name: "Compare " + name, exact: true }).click()
   await button(page, "Compare 2 selected traders").click()
@@ -1441,7 +1472,7 @@ for (const defaults of [false, true])
       await page.goto("/?tool=library")
       const summary = page.locator('[data-slot="collapsible-trigger"]').filter({ hasText: a.name })
       if (defaults) {
-        await button(page, "Settings").click()
+        await page.getByRole("link", { name: "Settings", exact: true }).click()
         await page.getByLabel("Time zone · IANA").fill("Europe/Helsinki")
       } else {
         await summary.click()
@@ -1451,10 +1482,10 @@ for (const defaults of [false, true])
       await button(page, defaults ? "Save defaults" : "Save bookmark changes").click()
       await expect(button(page, "Retry identical edit")).toBeEnabled()
       if (!defaults) await summary.click()
-      await button(page, "Discovery").click()
+      await page.getByRole("link", { name: "Discovery", exact: true }).click()
       const resume = button(page, defaults ? "Review pending defaults" : "Review pending bookmark")
       await expect(resume).toBeVisible()
-      await button(page, "Builder").click()
+      await page.getByRole("link", { name: "Builder", exact: true }).click()
       await expect(resume).toBeVisible()
       await expect(page.locator("body")).not.toContainText(marker)
       expect(
@@ -1481,7 +1512,7 @@ for (const defaults of [false, true])
           page.getByRole("checkbox", { name: "Show in saved research" })
         ).not.toBeChecked()
       }
-      await button(page, "Builder").click()
+      await page.getByRole("link", { name: "Builder", exact: true }).click()
       await expect(resume).toHaveCount(0)
       expect(writes).toBe(1)
     }
@@ -1559,7 +1590,7 @@ for (const concurrent of [false, true]) {
         await expect(check).toBeEnabled()
         await expect(review).toHaveCount(0)
         await expect(field).toHaveValue("6")
-        await button(page, "Research library").click()
+        await page.getByRole("link", { name: "Research library", exact: true }).click()
         await expect(page.getByText(/Save unconfirmed/)).toBeVisible()
         data.drafts[0].terms_id = saved.terms_id
         await page.goBack()
@@ -1870,13 +1901,62 @@ for (const first of ["standing", "budget", "pending budget", "pending standing"]
       })
     })
     await page.goto("/")
+    const options = button(page, "Standing & public profile")
     const review = button(page, "Review wallet standing")
     const refresh = button(page, "Refresh standing")
     const assess = button(page, "Assess budget")
     const again = button(page, "Assess again")
     const retain = button(page, "Save budget evidence")
     if (first.endsWith("standing")) {
-      await review.click()
+      if (first === "standing") {
+        const reads: string[] = []
+        const inspector = page.getByRole("complementary")
+        const retry = button(page, "Retry standing")
+        const alert = inspector.getByRole("alert")
+        await expect(inspector).toContainText(a.address)
+        await page.route("**/api/explore-wallet?*", (route) => route.fulfill({ status: 503 }), {
+          times: 1,
+        })
+        page.on("request", (r) => {
+          const url = new URL(r.url())
+          if (url.pathname.startsWith("/api/"))
+            reads.push(url.pathname + (url.searchParams.get("address") ?? ""))
+        })
+        await options.press("Enter")
+        await options.press("Space")
+        await expect(options).toBeFocused()
+        await expect(review).toHaveCount(0)
+        expect(reads).toEqual([])
+        await options.press("Enter")
+        await review.press("Enter")
+        await expect(alert).toBeVisible()
+        await options.press("Enter")
+        await expect(options).toBeFocused()
+        await expect(retry).toBeEnabled()
+        await expect(alert).toBeVisible()
+        await expect(inspector.getByRole("button", { name: "Try in Builder" })).toBeEnabled()
+        await page
+          .getByRole("button", { name: "Inspect " + b.name })
+          .first()
+          .click()
+        await expect(inspector).toContainText(b.address)
+        await expect(alert).toHaveCount(0)
+        await expect(retry).toHaveCount(0)
+        await expect(options).toHaveAttribute("aria-expanded", "false")
+        await page
+          .getByRole("button", { name: "Inspect " + a.name })
+          .first()
+          .click()
+        await expect(inspector).toContainText(a.address)
+        await retry.press("Enter")
+        await expect(inspector.getByText(/PnL standing/)).toBeVisible()
+        await expect(alert).toHaveCount(0)
+        await expect(options).toHaveAttribute("aria-expanded", "false")
+        expect(reads).toEqual(Array(2).fill("/api/explore-wallet" + a.address))
+      } else {
+        await options.click()
+        await review.click()
+      }
       await expect(refresh).toBeEnabled()
       await refresh.click()
       await expect(button(page, "Assess this wallet")).toBeEnabled()
@@ -1899,7 +1979,7 @@ for (const first of ["standing", "budget", "pending budget", "pending standing"]
       await expect(again).toBeEnabled()
       await expect(retain).toHaveCount(1)
     } else {
-      await button(page, "Builder").click()
+      await page.getByRole("link", { name: "Builder", exact: true }).click()
       await button(page, "Reopen").click()
       await assess.click()
       await expect(retain).toBeEnabled()
@@ -1932,11 +2012,12 @@ for (const first of ["standing", "budget", "pending budget", "pending standing"]
         await expect(retain).toHaveCount(0)
       }
       await button(page, "Back to Discovery").click()
+      await options.click()
       await review.click()
       await expect(page.getByText(/conflicts with this standing/)).toBeVisible()
       await expect(button(page, "Assess this wallet")).toHaveCount(0)
       standing = "6".repeat(64)
-      await review.click()
+      await button(page, "Retry standing").click()
       await expect(button(page, "Assess this wallet")).toBeEnabled()
       standingRow = { ...a, pnl: "100.00" }
       await refresh.click()
@@ -1980,6 +2061,15 @@ test("separate run visits restore their own page, filter and row across origins"
   })
   await page.goto("/?tool=independent")
   const filter = page.getByLabel("Filter this page")
+  await filter.fill("absent name")
+  const empty = page.locator('[data-slot="empty"]:visible')
+  await expect(empty).toContainText("No match on this page")
+  await expect(empty).not.toContainText("No simulations yet")
+  await button(page, "Clear filter").press("Enter")
+  await expect(filter).toBeFocused()
+  await page.keyboard.type("North")
+  await expect(filter).toHaveValue("North")
+  await expect(empty).toHaveCount(0)
   await filter.fill(rows[21].id)
   const lookup = button(page, "Open by exact run ID")
   await expect(lookup).toBeVisible()
@@ -1992,9 +2082,9 @@ test("separate run visits restore their own page, filter and row across origins"
   const one = page.locator("#row-" + rows[10].id)
   await one.click()
   await expect(button(page, "Back to simulations")).toBeVisible()
-  await button(page, "Builder").click()
+  await page.getByRole("link", { name: "Builder", exact: true }).click()
   await page.getByLabel("Draft name").fill("Kept change")
-  await button(page, "Independent").click()
+  await page.getByRole("link", { name: "Independent", exact: true }).click()
   await button(page, "Next page").click()
   await filter.fill("South")
   const two = page.locator("#row-" + rows[21].id)
@@ -2034,8 +2124,8 @@ test("Builder handoffs expire as whole visits without losing the live edit", asy
   await page.goto("/")
   for (let i = 0; i < 11; i++) {
     if (i > 0) {
-      await button(page, "Settings").click()
-      await button(page, "Discovery").click()
+      await page.getByRole("link", { name: "Settings", exact: true }).click()
+      await page.getByRole("link", { name: "Discovery", exact: true }).click()
     }
     if (i > 0)
       await page
@@ -2049,8 +2139,8 @@ test("Builder handoffs expire as whole visits without losing the live edit", asy
     if (i === 0) await page.getByLabel("Draft name").fill("Never evict this edit")
     await expect(page.getByRole("article")).toContainText((i % 2 ? b : a).address)
   }
-  await button(page, "Settings").click()
-  await button(page, "Discovery").click()
+  await page.getByRole("link", { name: "Settings", exact: true }).click()
+  await page.getByRole("link", { name: "Discovery", exact: true }).click()
   // The first Builder is now 32 visits back. The second is still inside the bound.
   await page.evaluate(() => history.go(-29))
   await expect(page.getByRole("article")).toContainText(b.address)
@@ -2106,8 +2196,8 @@ for (const [count, per] of [
       expected.map((r) => "View Shadow · revision " + r.draft_revision + " · " + r.source)
     )
     await expect(links).toHaveCount(per + count - 1)
-    await button(page, "Settings").click()
-    await button(page, "Builder").click()
+    await page.getByRole("link", { name: "Settings", exact: true }).click()
+    await page.getByRole("link", { name: "Builder", exact: true }).click()
     await expect(links).toHaveCount(per + count - 1)
     await expect(page.getByLabel("Draft name")).toHaveValue("Unsaved benchmark")
     expect(reads).toEqual(["/api/workspace"])
@@ -2138,14 +2228,14 @@ test("a missing release chunk leaves the current edit and other destinations usa
     },
     { times: 1 }
   )
-  await button(page, "Operations").click()
+  await page.getByRole("link", { name: "Operations", exact: true }).click()
   const failure = page.getByText(/This view could not open/)
   await expect(failure).toBeVisible()
   expect(missing).toHaveLength(1)
-  await button(page, "Settings").click()
+  await page.getByRole("link", { name: "Settings", exact: true }).click()
   await expect(page.getByRole("heading", { name: "Settings", exact: true })).toBeVisible()
   await expect(failure).toHaveCount(0)
-  await button(page, "Builder").click()
+  await page.getByRole("link", { name: "Builder", exact: true }).click()
   await expect(page.getByLabel("Draft name")).toHaveValue("Unsaved in original tab")
   expect(documents).toBe(1)
   expect(writes).toEqual([])
@@ -2242,7 +2332,7 @@ for (const budget of ["50.00", "80.00"])
       })
     const reconnect = budget === "50.00"
     if (reconnect) {
-      await button(page, "Research library").click()
+      await page.getByRole("link", { name: "Research library", exact: true }).click()
       await page.context().setOffline(true)
     } else await suspend()
     data.drafts[0] = {

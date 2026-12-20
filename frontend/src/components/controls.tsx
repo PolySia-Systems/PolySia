@@ -1,3 +1,4 @@
+import { Empty, EmptyTitle, EmptyDescription } from "@/components/ui/empty"
 import { Button } from "@/components/ui/button"
 import { CircleAlert, ArrowLeft, ArrowRight } from "lucide-react"
 import { Alert } from "@/components/ui/alert"
@@ -175,6 +176,42 @@ export function ReadFailure({
         Retry
       </Button>
     </Alert>
+  )
+}
+
+// An empty response describes the directory only when there is no other page.
+// A filtered page still has records, so clearing must keep its cursor.
+export function EmptyPage({
+  records,
+  page,
+  next,
+  clear,
+  title,
+  children,
+}: {
+  records: number
+  page: number
+  next?: string | null
+  clear: () => void
+  title: string
+  children: ReactNode
+}) {
+  const hasPages = page > 1 || !!next
+  return (
+    <Empty className="gap-2 border">
+      <EmptyTitle>
+        {records ? "No match on this page" : hasPages ? "No records on this page" : title}
+      </EmptyTitle>
+      {records ? (
+        <Button variant="outline" onClick={clear}>
+          Clear filter
+        </Button>
+      ) : (
+        <EmptyDescription>
+          {hasPages ? "Choose another page to continue." : children}
+        </EmptyDescription>
+      )}
+    </Empty>
   )
 }
 

@@ -1,7 +1,7 @@
 import * as React from "react"
 import { PanelLeftClose, PanelLeftOpen, Menu } from "lucide-react"
 import { cn } from "cn"
-import { Button } from "./button"
+import { Button, buttonVariants } from "./button"
 import {
   Sheet,
   SheetTitle,
@@ -224,28 +224,27 @@ function SidebarMenuItem({ className, ...props }: React.ComponentProps<"li">) {
   )
 }
 
-function SidebarMenuButton({
+function SidebarMenuLink({
   isActive,
   tooltip,
   children,
   ...props
-}: React.ComponentProps<typeof Button> & { isActive: boolean; tooltip: string }) {
+}: React.ComponentProps<"a"> & { href: string; isActive: boolean; tooltip: string }) {
   const { collapsed } = useSidebar()
   const control = (
-    <Button
-      data-sidebar="menu-button"
+    <a
+      data-sidebar="menu-link"
       data-active={isActive}
-      variant="ghost"
-      size={collapsed ? "icon" : "default"}
       aria-current={isActive ? "page" : undefined}
       className={cn(
+        buttonVariants({ variant: "ghost", size: collapsed ? "icon" : "default" }),
         "w-full gap-3 text-foreground data-[active=true]:font-semibold data-[active=true]:text-nav-current data-[active=true]:bg-sidebar-active data-[active=true]:shadow-current",
         !collapsed && "justify-start px-2 text-start"
       )}
       {...props}
     >
       {children}
-    </Button>
+    </a>
   )
   if (!collapsed) return control
   return (
@@ -263,7 +262,7 @@ export {
   SidebarGroup,
   SidebarMenu,
   SidebarMenuItem,
-  SidebarMenuButton,
+  SidebarMenuLink,
   SidebarFooter,
   SidebarTrigger,
   useSidebar,

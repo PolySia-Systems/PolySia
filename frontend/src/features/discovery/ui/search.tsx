@@ -55,6 +55,7 @@ export function SearchWallet({ research, zone }: { research: Standing; zone: str
             <FieldLabel htmlFor="find">Name, @handle, Polymarket profile URL or address</FieldLabel>
             <div className="flex gap-2">
               <Input
+                name="wallet-search"
                 id="find"
                 autoComplete="off"
                 maxLength={150}

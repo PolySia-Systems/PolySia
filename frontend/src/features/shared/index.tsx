@@ -5,7 +5,9 @@ import { walletSet } from "@/domain/wallet"
 import { utc } from "@/platform/format/time"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
-import { ReadFailure, Pages } from "@/components/controls"
+import { useRef } from "react"
+import { ItemGroup, Item } from "@/components/ui/item"
+import { ReadFailure, EmptyPage, Pages } from "@/components/controls"
 import { ControlNotices } from "@/workspace/control-notices"
 import { WorkspaceNotice } from "@/workspace/shell"
 import { Alert } from "@/components/ui/alert"
@@ -74,6 +76,7 @@ export default function Shared({
   visit: string
   resume: () => void
 }) {
+  const filterInput = useRef<HTMLInputElement>(null)
   const paging = usePage({ directory, remember }, active && !id ? visit : undefined)
   const { text: reference, lookup, exactId: exact } = paging
   const offline = useReportOffline()
@@ -145,6 +148,8 @@ export default function Shared({
                 <FieldLabel stacked>
                   Shared account ID or name on this page · Wallet
                   <Input
+                    ref={filterInput}
+                    name="account-reference"
                     required
                     autoComplete="off"
                     placeholder="Filter by name or enter the full ID"
@@ -179,48 +184,62 @@ export default function Shared({
                   ? `Page ${paging.page} · ${matches?.length} matching accounts`
                   : "Accounts unavailable"}
             </p>
-            {list.data && !list.data.accounts.length && (
-              <p>No shared accounts here. Choose two saved drafts to review a simulation.</p>
-            )}
-            {!!list.data?.accounts.length && !matches?.length && (
-              <p>No match on this page. Open by full ID or try another page.</p>
-            )}
-            {matches?.map((row) => (
-              <Button
-                variant="record"
-                key={row.id}
-                id={"row-" + row.id}
-                onClick={() => open(row.id)}
+            {list.data && !list.error && !list.isFetching && !matches?.length && (
+              <EmptyPage
+                records={list.data.accounts.length}
+                page={paging.page}
+                next={list.data.next_cursor}
+                clear={() => {
+                  paging.filter("")
+                  filterInput.current?.focus()
+                }}
+                title="No shared accounts yet"
               >
-                <strong>
-                  {row.mode === "joint_shadow_forward" ? "Forward" : "Replay"} ·{" "}
-                  {pairName(row.members)}
-                </strong>
-                <span>
-                  Shadow · {utc(row.start_ms)} ·{" "}
-                  {row.restore_hold
-                    ? "Restore hold"
-                    : row.supervised === null
-                      ? "Manual steps"
-                      : row.supervised
-                        ? "Monitoring requested"
-                        : "Monitoring off"}
-                </span>
-                {Object.entries(row.members).map(([key, member]) => (
-                  <span key={key}>
-                    {memberLabel(key, row.members)} ·{" "}
-                    <WalletReference wallets={wallets} address={member.leader} abbreviate /> ·{" "}
-                    {row.paused[key]
-                      ? "Entries paused"
-                      : row.interrupted?.[key] !== undefined
-                        ? "Entries held"
-                        : "Entries allowed"}
-                    {row.interrupted?.[key] !== undefined && " · Read interrupted"}
-                  </span>
+                Choose two saved drafts to review a simulation.
+              </EmptyPage>
+            )}
+            {!!matches?.length && (
+              <ItemGroup>
+                {matches.map((row) => (
+                  <Item key={row.id}>
+                    <Button
+                      variant="record"
+                      className="w-full"
+                      id={"row-" + row.id}
+                      onClick={() => open(row.id)}
+                    >
+                      <strong>
+                        {row.mode === "joint_shadow_forward" ? "Forward" : "Replay"} ·{" "}
+                        {pairName(row.members)}
+                      </strong>
+                      <span>
+                        Shadow · {utc(row.start_ms)} ·{" "}
+                        {row.restore_hold
+                          ? "Restore hold"
+                          : row.supervised === null
+                            ? "Manual steps"
+                            : row.supervised
+                              ? "Monitoring requested"
+                              : "Monitoring off"}
+                      </span>
+                      {Object.entries(row.members).map(([key, member]) => (
+                        <span key={key}>
+                          {memberLabel(key, row.members)} ·{" "}
+                          <WalletReference wallets={wallets} address={member.leader} abbreviate /> ·{" "}
+                          {row.paused[key]
+                            ? "Entries paused"
+                            : row.interrupted?.[key] !== undefined
+                              ? "Entries held"
+                              : "Entries allowed"}
+                          {row.interrupted?.[key] !== undefined && " · Read interrupted"}
+                        </span>
+                      ))}
+                      <span className="text-caption text-muted-foreground">{row.id}</span>
+                    </Button>
+                  </Item>
                 ))}
-                <span className="text-caption text-muted-foreground">{row.id}</span>
-              </Button>
-            ))}
+              </ItemGroup>
+            )}
             <Pages
               resultsId="shared-results"
               paging={paging}

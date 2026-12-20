@@ -1,5 +1,5 @@
 import { Field as BaseField } from "@base-ui/react/field"
-import { Input } from "./input"
+import { Input, type FieldIdentity } from "./input"
 import { cn } from "cn"
 import { Label } from "./label"
 function FieldGroup({ className, ...props }: React.ComponentProps<"div">) {
@@ -98,12 +98,13 @@ export function InputField({
   issue,
   containerClass,
   ...input
-}: Omit<React.ComponentProps<typeof Input>, "children" | "aria-invalid"> & {
-  label: string
-  description?: React.ReactNode
-  issue?: string
-  containerClass?: string
-}) {
+}: Omit<React.ComponentProps<typeof Input>, "children" | "aria-invalid"> &
+  FieldIdentity & {
+    label: string
+    description?: React.ReactNode
+    issue?: string
+    containerClass?: string
+  }) {
   return (
     <BaseField.Root
       invalid={!!issue}

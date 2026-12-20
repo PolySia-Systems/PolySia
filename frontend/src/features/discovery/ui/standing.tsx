@@ -1,3 +1,4 @@
+import { useState } from "react"
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible"
 import { WalletPanels } from "./profile"
 import { metricOptions, metrics, presentation } from "../model/markets"
@@ -14,8 +15,10 @@ export function Profile({
   address,
   zone,
   compact = false,
+  inspector = false,
 }: {
   compact?: boolean
+  inspector?: boolean
   research: Standing
   address: string
   zone: string
@@ -25,44 +28,61 @@ export function Profile({
   const row = data?.rows[0]
   const record = research.existing(address)
   const pending = research.unresolved(address)
+  const [open, setOpen] = useState(false)
+  const review = (
+    <Button
+      className="w-full px-1 py-1.5 text-caption"
+      variant="outline"
+      disabled={research.busy}
+      onClick={() => research.review(address)}
+    >
+      <ScanSearch data-icon="inline-start" />
+      {selected && research.busy ? (
+        "Checking…"
+      ) : selected && research.error ? (
+        "Retry standing"
+      ) : data ? (
+        "Refresh standing"
+      ) : compact ? (
+        <>
+          <span className="sr-only">Review wallet </span>Standing
+        </>
+      ) : (
+        "Review wallet standing"
+      )}
+    </Button>
+  )
+  const actions = (
+    <div className="grid grid-cols-2 gap-1 @max-[18rem]:grid-cols-1">
+      {review}
+      <WalletPanels
+        compact={compact}
+        key={research.scope.family + address}
+        address={address}
+        family={research.scope.family}
+        zone={zone}
+        attributed={
+          !!row &&
+          !research.error &&
+          !data?.stale &&
+          data?.family === "predictions" &&
+          data.source_id === "data_standing" &&
+          data.source_version === 2
+        }
+      />
+    </div>
+  )
   return (
     <div className={compact ? "text-caption wrap-anywhere" : "mt-2 text-caption wrap-anywhere"}>
-      <div className="grid grid-cols-2 gap-1 @max-[18rem]:grid-cols-1">
-        <Button
-          className="w-full px-1 py-1.5 text-caption"
-          variant="outline"
-          disabled={research.busy}
-          onClick={() => research.review(address)}
-        >
-          <ScanSearch data-icon="inline-start" />
-          {selected && research.busy ? (
-            "Checking…"
-          ) : data ? (
-            "Refresh standing"
-          ) : compact ? (
-            <>
-              <span className="sr-only">Review wallet </span>Standing
-            </>
-          ) : (
-            "Review wallet standing"
-          )}
-        </Button>
-        <WalletPanels
-          compact={compact}
-          key={research.scope.family + address}
-          address={address}
-          family={research.scope.family}
-          zone={zone}
-          attributed={
-            !!row &&
-            !research.error &&
-            !data?.stale &&
-            data?.family === "predictions" &&
-            data.source_id === "data_standing" &&
-            data.source_version === 2
-          }
-        />
-      </div>
+      {inspector ? (
+        <Collapsible open={open} onOpenChange={setOpen}>
+          <CollapsibleTrigger>Standing &amp; public profile</CollapsibleTrigger>
+          <CollapsibleContent>{actions}</CollapsibleContent>
+          {!open && selected && (research.busy || research.error || data) && review}
+        </Collapsible>
+      ) : (
+        actions
+      )}
       {selected && research.error && (
         <Alert>
           {research.error.message} {data ? "Showing the last verified standing." : ""}

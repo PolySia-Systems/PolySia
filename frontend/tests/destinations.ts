@@ -51,7 +51,7 @@ export function checkDestinations<T extends Partial<Record<Destination, Task>>>(
             if (width === 390) await menu.click()
             await page
               .getByRole("navigation", { name: "Workspace" })
-              .getByRole("button", { name, exact: true })
+              .getByRole("link", { name, exact: true })
               .press("Enter")
             await expect(page.getByRole("dialog")).toHaveCount(0)
           }
@@ -91,7 +91,7 @@ export function checkDestinations<T extends Partial<Record<Destination, Task>>>(
             await expect(
               page
                 .getByRole("navigation", { name: "Workspace" })
-                .getByRole("button", { name, exact: true })
+                .getByRole("link", { name, exact: true })
             ).toHaveAttribute("aria-current", "page")
           await expect(page.locator("main h1:visible")).toHaveCount(1)
         }
@@ -324,7 +324,7 @@ export async function interruptedHistory(page: Page, name: string) {
       },
     })
   })
-  await button(page, "Wallets").click()
+  await page.getByRole("link", { name: "Wallets", exact: true }).click()
   await button(page, "Connect account").click()
   const cash = page.getByRole("group", { name: "Available cash in pUSD" })
   await expect(cash).toHaveText("126.20 pUSD")

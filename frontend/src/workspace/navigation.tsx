@@ -4,7 +4,7 @@ import type { useTabAppearance } from "@/platform/preferences/settings"
 import { modes } from "@/domain/preferences"
 import signal from "../../../brand/signal.svg"
 import type { LucideIcon } from "lucide-react"
-import { useLayoutEffect } from "react"
+import { useLayoutEffect, type MouseEvent } from "react"
 import {
   Sidebar,
   SidebarHeader,
@@ -12,23 +12,31 @@ import {
   SidebarGroup,
   SidebarMenu,
   SidebarMenuItem,
-  SidebarMenuButton,
+  SidebarMenuLink,
   SidebarFooter,
   SidebarTrigger,
   useSidebar,
 } from "@/components/ui/sidebar"
 const signs = { system: <Monitor />, light: <Sun />, dark: <Moon /> }
+function follow(event: MouseEvent<HTMLAnchorElement>, navigate: () => void) {
+  if (
+    event.defaultPrevented ||
+    event.button !== 0 ||
+    event.metaKey ||
+    event.ctrlKey ||
+    event.shiftKey ||
+    event.altKey
+  )
+    return
+  event.preventDefault()
+  navigate()
+}
 function Logo({ home, compact }: { home: () => void; compact: boolean }) {
   return (
     <a
       className="inline-flex min-w-target min-h-target items-center justify-center gap-2 shrink-0 text-foreground"
       href="/"
-      onClick={(event) => {
-        if (!event.metaKey && !event.ctrlKey && !event.shiftKey) {
-          event.preventDefault()
-          home()
-        }
-      }}
+      onClick={(event) => follow(event, home)}
       aria-label="PolySia home"
     >
       <img alt="PolySia" className={compact ? "size-7" : "size-8"} src={signal} />
@@ -49,12 +57,14 @@ type Link<T> = {
 }
 export function Navigation<T extends string>({
   items,
+  href,
   home,
   theme,
   route,
   navigate,
 }: {
   items: readonly Link<T>[]
+  href: (id: T) => string
   home: T
   theme: ReturnType<typeof useTabAppearance>
   route: T
@@ -79,18 +89,21 @@ export function Navigation<T extends string>({
           .filter((item) => item.group === name)
           .map(({ id, label, Icon }) => (
             <SidebarMenuItem key={id}>
-              <SidebarMenuButton
+              <SidebarMenuLink
                 tooltip={label}
                 isActive={route === id}
                 aria-label={id === "library" ? "Research library" : label}
-                onClick={() => {
-                  setOpenMobile(false)
-                  navigate(id)
-                }}
+                href={href(id)}
+                onClick={(event) =>
+                  follow(event, () => {
+                    setOpenMobile(false)
+                    navigate(id)
+                  })
+                }
               >
                 <Icon aria-hidden />
                 {!collapsed && <span>{label}</span>}
-              </SidebarMenuButton>
+              </SidebarMenuLink>
             </SidebarMenuItem>
           ))}
       </SidebarMenu>
