@@ -111,11 +111,19 @@ class FocusedFeedback(unittest.TestCase):
                     agents = config["agents"]
                     self.assertEqual(settings(role), (agents["default_subagent_model"],
                                                       agents["default_subagent_reasoning_effort"]))
-        for path in check.GUIDANCE | {"frontend/src/features/builder/ui/DESIGN.md",
-                                      "frontend/PRODUCT.md", "frontend/.agents/skills/dev/SKILL.md"}:
+        for path in check.GUIDANCE:
             commands, _, pending = check.select({path})
             self.assertEqual(commands[-1], ("root", *check.PYTHON, "tools/tests", "test_check.py"))
             self.assertNotIn(check.INCOMPLETE, pending)
+        with tempfile.TemporaryDirectory() as folder, patch.object(check, "ROOT", Path(folder)):
+            for path in ("frontend/src/features/builder/ui/DESIGN.md", "frontend/PRODUCT.md",
+                         "frontend/.agents/skills/dev/SKILL.md"):
+                target = Path(folder) / path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text("Conflicting instructions", encoding="utf-8")
+                commands, _, pending = check.select({path})
+                self.assertIn(("root", *check.PYTHON, "tools/tests", "test_check.py"), commands)
+                self.assertNotIn(check.INCOMPLETE, pending)
 
     def test_consumers_follow_real_imports_and_configuration_broadens(self):
         commands, consumers, pending = check.select({"polysia/pricing.py"})
