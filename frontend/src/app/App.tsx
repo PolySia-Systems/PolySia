@@ -109,8 +109,14 @@ export function App() {
   }, [route])
   const previous = useRef(route)
   useLayoutEffect(() => {
-    if (previous.current !== route && !current.anchor && !building)
-      document.getElementById("workspace")?.focus({ preventScroll: true })
+    if (previous.current !== route && !current.anchor && !building) {
+      // A returning view may already have focused its own verified recovery
+      // action or heading during this commit. Main is only the fallback.
+      const workspace = document.getElementById("workspace")
+      const focused = document.activeElement
+      if (!workspace?.contains(focused) || !focused?.getClientRects().length)
+        workspace?.focus({ preventScroll: true })
+    }
     previous.current = route
   }, [route, current, building])
   function openAccount(id: string, destination: "shared" | "independent") {

@@ -3,7 +3,7 @@ import { formatDecimal } from "@/financial/decimal"
 import type { BuilderState } from "../state/use-builder"
 import { Button } from "@/components/ui/button"
 import { Alert } from "@/components/ui/alert"
-import { useState, type ReactNode } from "react"
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { Field, FieldGroup, focusIssue, InputField, FieldDescription } from "@/components/ui/field"
 import { ChoiceMenu } from "@/components/controls"
 import { MarketChoice } from "./market"
@@ -46,6 +46,15 @@ export function Assessment({ state: s, children }: { state: BuilderState; childr
     setRecap(!result || result.top < 0 || result.bottom > window.innerHeight ? at : null)
   }
   const { input, assessment: data, addresses, preferences } = s
+  const answer = useRef<HTMLDivElement>(null)
+  const readingAt = useRef<number | null>(null)
+  useLayoutEffect(() => {
+    const result = answer.current
+    if (!result || document.activeElement !== result || readingAt.current !== window.scrollY) return
+    // Follow this explicit assessment only while the reader stays with its answer.
+    result.scrollIntoView({ block: "nearest" })
+    readingAt.current = s.checking ? window.scrollY : null
+  }, [s.checking, data, s.assessError])
   const capacity = data?.entry_capacity
   const candidate = !s.single && s.request?.picks.length === 1 ? s.request.picks[0] : undefined
   const budget = !!s.request && !s.single && !s.exampleVisible && s.fixed
@@ -80,7 +89,13 @@ export function Assessment({ state: s, children }: { state: BuilderState; childr
             ? "Choose a wallet to assess recent buys."
             : "Records a sample. No cash is reserved."}
       </p>
-      <div id="assessment-answer" tabIndex={-1} aria-live="polite">
+      <div
+        ref={answer}
+        id="assessment-answer"
+        tabIndex={-1}
+        aria-live="polite"
+        className="scroll-my-4"
+      >
         {s.checking && <p>Checking selected wallets…</p>}
         {s.assessError && (
           <Alert>
@@ -273,7 +288,8 @@ export function Assessment({ state: s, children }: { state: BuilderState; childr
                 event.preventDefault()
                 if (focusIssue(event.currentTarget)) return
                 s.assess()
-                document.getElementById("assessment-answer")?.focus()
+                answer.current?.focus({ preventScroll: true })
+                readingAt.current = window.scrollY
               }}
             >
               <FieldGroup

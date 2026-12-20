@@ -223,8 +223,12 @@ test("ordered cross-page picks, explicit standing, denied save and lost reply UI
   await context.setOffline(false)
   await expect(button("Assess budget")).toBeEnabled()
   expect(assessments).toBe(0)
-  await button("Assess budget").click()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await button("Assess budget").press("Enter")
+  const answer = page.locator("#assessment-answer")
   try {
+    await expect(answer).toBeFocused()
+    await expect(answer).toBeInViewport({ ratio: 1 })
     await expect(button("Assessing…")).toBeDisabled()
     await expect.poll(() => assessments).toBe(1)
   } finally {
@@ -233,7 +237,17 @@ test("ordered cross-page picks, explicit standing, denied save and lost reply UI
   await expect(
     page.getByRole("status").filter({ hasText: "2 insufficient evidence" })
   ).toBeVisible()
+  await expect(answer).toBeFocused()
+  await expect(answer).toBeInViewport({ ratio: 1 })
+  const counts = answer.getByText(/0 observed fit.*2 insufficient evidence/)
+  expect(
+    await counts.evaluate((el) => {
+      const r = el.getBoundingClientRect()
+      return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+    })
+  ).toBe(true)
   expect(assessments).toBe(1)
+  await page.setViewportSize({ width: 1280, height: 720 })
   await button("Use for draft").first().click()
   await page.getByLabel("Draft name").fill("Synthetic plan")
   await button("Preview draft").click()

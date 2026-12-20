@@ -1006,6 +1006,7 @@ test("one visible shell preserves a dirty private edit through both independent 
   await expect(page.locator("main")).toHaveCount(1)
   await expect(page.locator("#workspace")).toHaveCount(1)
   await page.goBack()
+  await expect(page.getByRole("heading", { name: "Research library", level: 1 })).toBeFocused()
   await expect(note).toHaveValue(marker)
   await context.setOffline(true)
   item.visible = false
