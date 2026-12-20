@@ -53,7 +53,8 @@ test("features can move views and share navigation while peer, history and hook 
   }
   const graph = () =>
     check("dependency-cruiser/bin/dependency-cruiser.mjs", "--config", ".dependency-cruiser.mjs")
-  const lint = () => check("oxlint/bin/oxlint", "--deny-warnings", "tests")
+  // Verify the diagnostic independently of terminal width, color and CI output wrapping.
+  const lint = () => check("oxlint/bin/oxlint", "--format", "json", "--deny-warnings", "tests")
   const alternate = "tests/alternate.tsx"
   put(alternate, "export const Alternate = () => <button>Review</button>")
   const raw = lint()

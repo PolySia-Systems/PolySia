@@ -46,7 +46,15 @@ if (import.meta.main) {
   const count = [...totals.values()].reduce((sum, size) => sum + size);
   totals.set(undefined, count); // The aggregate follows the individual file summaries.
   for await (const {type, data} of run({files, forbidOnly:true})) {
-    if (type === "test:fail") throw data.details.error;
+    if (type === "test:fail") {
+      // The test runner can terminate before an uncaught error reaches stderr.
+      // Report only a reviewed title and source location, never assertion values.
+      const error = data.details.error;
+      const location = error.cause?.stack?.match(/^\s+at .*[/\\]([\w.-]+\.(?:mjs|js):\d+:\d+)\)?$/m);
+      console.error("Failed", required.get(data.file)?.has(data.name) ? data.name : "native suite",
+                    location?.[1] ?? "at line " + data.line);
+      throw error;
+    }
     if (type === "test:pass") {
       assert.ok(!data.skip && !data.todo && data.details.type === "test" &&
                 data.file === data.entryFile && required.get(data.file)?.delete(data.name),

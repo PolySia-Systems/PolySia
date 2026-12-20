@@ -32,3 +32,6 @@ class RequiredHost(unittest.TestCase):
                 result = subprocess.run(["node", "required-host.js"], cwd=root, capture_output=True,
                                         text=True, timeout=15)
                 self.assertEqual(result.returncode == 0, name == "valid", result.stderr)
+                if name == "failure":
+                    self.assertIn("Failed case", result.stderr)
+                    self.assertIn("sample.test.js:2:", result.stderr)
