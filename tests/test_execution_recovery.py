@@ -43,6 +43,55 @@ class StoppedSource(TestCase):
             actual = execution_recovery.commitment(row, events, {})
             self.assertEqual(actual[:2], (status, Decimal(balance)))
 
+        # Order completion, venue coverage and final settlement are independent.
+        native = events[1]
+        submitted, filled, cancelled = result["events"]
+        executed = result["fills"][0]
+        closed = [trade, dict(trade, kind="settled"), terminal]
+        for status, sequence, flag in (
+            ("FILLED", result["events"], True),
+            ("FILLED", [submitted, filled], False),
+            ("CANCELED", [submitted, filled], False),
+            ("CANCELED", result["events"], False),
+            (None, result["events"], True),
+            ("ACCEPTED", result["events"], True),
+            ("CANCELED", [submitted, cancelled, filled], True),
+            ("CANCELED", [submitted, filled, cancelled, cancelled], True),
+            ("CANCELED", [submitted, "OrderRejected", filled, cancelled], True),
+            ("CANCELED", [submitted, filled, filled, cancelled], True),
+        ):
+            changed = dict(result, status=status, events=sequence)
+            if status is None:
+                del changed["status"]
+            with self.subTest(status=status, events=sequence, flag=flag), self.assertRaises(ValueError):
+                execution_recovery.commitment(row, [events[0], dict(native, result=changed, cancelled=flag), *closed], {})
+
+        def verify(receipt, flag, posted, expected):
+            proof = [events[0], dict(native, result=receipt, cancelled=flag), *posted]
+            self.assertEqual(execution_recovery.commitment(row, proof, {})[:2], expected)
+
+        verify(result, True, closed, ("closed", Decimal(0)))
+        verify(dict(result, events=[submitted, cancelled], fills=[]), True,
+               [dict(terminal, cumulative="0")], ("closed", Decimal(0)))
+        full = dict(status="FILLED", events=["OrderInitialized", submitted, "OrderAccepted", filled, filled],
+                    fills=[executed, dict(executed, trade_id="u")])
+        verify(full, False, [], ("uncertain", Decimal("2.02")))
+        verify(full, False, [trade, partial], ("partial", Decimal("1.01")))
+        verify(full, False, [trade, dict(trade, trade="u"), dict(terminal, cumulative="4")],
+               ("settling", Decimal(0)))
+        with self.assertRaises(ValueError):
+            verify(dict(full, fills=[executed, executed]), False, [], None)
+        with self.assertRaises(ValueError):
+            verify(dict(full, status="CANCELED", events=full["events"] + [cancelled]), True, [], None)
+        first = dict(trade, quantity="1", fee="0.005", cost="0.505")
+        second = dict(first, trade="more")
+        verify(result, True, [first, second, partial, terminal], ("settling", Decimal(0)))
+        for parts in ([dict(first, trade="unknown"), second],
+                      [dict(first, fee="0.004", cost="0.504"), dict(second, fee="0.006", cost="0.506")],
+                      [first, dict(partial, cumulative="1"), second]):
+            with self.subTest(parts=parts), self.assertRaises(ValueError):
+                verify(result, True, [*parts, terminal], None)
+
         check("uncertain", "2.02")
         events.extend([trade, partial])
         check("partial", "1.01")

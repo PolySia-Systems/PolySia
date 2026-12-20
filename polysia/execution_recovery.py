@@ -1,6 +1,7 @@
 """Private stopped-source receipts. Only the operator's recovery transaction imports them."""
 from collections import defaultdict
 from decimal import Decimal as D
+from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
@@ -26,12 +27,9 @@ def commitment(row, events, venues):
     order = approval["order"]
     key = row["id"]
     dispatched = native = latest = conflict = None
-    fills = {}
+    fills, posted = {}, {}
     for entry in events:
         kind = entry["kind"]
-        if kind == "withheld":
-            require(len(events) == 1 and entry["reason"], "Only unsent orders can be withheld.")
-            return "withheld", D(0), {}
         if kind == "dispatch":
             route = entry["route_check"]
             require(not dispatched and entry["generation"] == approval["generation"]
@@ -42,24 +40,16 @@ def commitment(row, events, venues):
             continue
         require(dispatched, "Missing dispatch.")
         if kind == "native":
-            result = entry["result"]
-            require(native is None and result["events"].count("OrderSubmitted") == 1
-                    and entry["cancelled"] == ("OrderCanceled" in result["events"])
-                    and result["events"].count("OrderFilled") == len(result["fills"]),
-                    "Missing or conflicting native receipt.")
-            native = {f["trade_id"]: (D(f["size"]), D(f["price"]), D(f["fee"])) for f in result["fills"]}
-            require(len(native) == len(result["fills"]) and sum(f[0] for f in native.values()) <= D(order["size"])
-                    and sum(f[2] for f in native.values()) <= D(approval["max_fee"]),
-                    "Inconsistent native fills.")
-            for quantity, price, fee in native.values():
-                orders.trade_cost(order, quantity, price, fee)
+            require(native is None, "Duplicate native receipt.")
+            native = orders.native_fills(approval, entry)
         elif kind in ("fill", "settled", "void"):
             trade = entry["trade"]
             if kind == "fill":
                 fill = orders.MatchedTrade.model_validate(entry)
                 values = D(fill.quantity), D(fill.price), D(fill.fee)
-                require(trade not in fills and fill.side == order["side"]
+                require(native is not None and trade not in fills and fill.side == order["side"]
                         and orders.trade_cost(order, *values) == D(fill.cost), "Invalid posting.")
+                posted[trade] = values
             else:
                 require(fills.get(trade) == dict(entry, kind="fill"), "Missing or repeated trade.")
             fills[trade] = entry
@@ -70,6 +60,7 @@ def commitment(row, events, venues):
                         or entry["terminal"] and D(latest["cumulative"]) == D(entry["cumulative"])))
                     and D(entry["cumulative"]) == sum(D(f["quantity"]) for f in fills.values()),
                     "Inconsistent absolute order coverage.")
+            orders.verify_coverage(native, posted, entry["terminal"])
             latest = entry
         elif kind == "conflict":
             conflict = entry["reference"]
@@ -80,12 +71,9 @@ def commitment(row, events, venues):
             require(kind in ("leader_sale", "reconcile"), "Unexpected execution evidence.")
     require(native is not None and (latest or not fills), "Missing native or order receipt.")
     terminal = latest and latest["terminal"]
-    require((not terminal or native.keys() == fills.keys())
-            and all(f["venue_order"] == latest["venue_order"]
-                    and native.get(trade) == (D(f["quantity"]), D(f["price"]), D(f["fee"]))
-                    for trade, f in fills.items())
-            and (not latest or D(latest["cumulative"]) == sum(D(f["quantity"]) for f in fills.values())),
-            "Posted trades differ from native or order evidence.")
+    require(not latest or (all(f["venue_order"] == latest["venue_order"] for f in fills.values())
+            and D(latest["cumulative"]) == sum(D(f["quantity"]) for f in fills.values())),
+            "Posted trades differ from order evidence.")
     cost = sum((D(f["cost"]) for f in fills.values()), D(0))
     require(order["side"] == "SELL" or cost <= D(approval["reserve"]), "Excess cost.")
     status, balance = orders.readback_balance(approval, cost, terminal, fills,
@@ -117,8 +105,6 @@ def verify_account(account, events, intents, receipts, grants, depth):
             require(key is None and request["revision"] == revision and entry["revision"] == revision + 1
                     and request["session"] == grant.session and entry["withheld"] == sorted(pending),
                     "Financial control gap.")
-            for withheld in pending:
-                history[withheld].append(dict(kind="withheld", reason=request["action"]))
             pending.clear()
             revision += 1
             if request["action"] == "tighten":
@@ -153,13 +139,35 @@ def verify_account(account, events, intents, receipts, grants, depth):
             if kind in ("dispatch", "withheld"):
                 require(key in pending and not stopped, "Claim no longer available.")
                 pending.remove(key)
+            if kind == "withheld":
+                reason = entry.get("reason")
+                require(isinstance(reason, str) and reason.strip(), "Missing refusal reason.")
+                if "operation" in entry:
+                    operation = entry["operation"]
+                    require(isinstance(operation, str) and str(UUID(operation)) == operation
+                            and row["reference"] == "cancel:" + operation and "cancel" in grant.actions
+                            and type(entry.get("control")) is int and entry["control"] == revision
+                            and intents[key]["approved"]["order"]["side"] == "BUY"
+                            and reason == orders.CANCEL_REASON, "Invalid queued cancellation.")
+                else:
+                    require(row["reference"] == "withheld:" + key and reason != orders.CANCEL_REASON
+                            and set(entry) == {"kind", "reason"},
+                            "Invalid receiver refusal.")
+                continue
+            if kind in ("dispatch", "native"):
+                require(row["reference"] == kind + ":" + key, "Misattributed execution receipt.")
             history[key].append(entry)
     require(not pending and history.keys() == intents.keys(), "Unresolved or missing claims.")
     require(stopped and (maximum, revision, generation + depth) ==
             (grant.maximum, account["revision"], account["generation"]), "Incomplete financial restrictions.")
     venues, postings, entries = {}, {}, []
     for key, row in intents.items():
-        status, reserve, fills = commitment(row, history[key], venues)
+        # Only a verified control, cancellation or receiver refusal consumes
+        # a pending claim without a dispatch history.
+        if history[key]:
+            status, reserve, fills = commitment(row, history[key], venues)
+        else:
+            status, reserve, fills = "withheld", D(0), {}
         require((row["status"], D(row["reserve"])) == (status, reserve), "Unexplained change in commitments.")
         postings[key] = fills
         entries.append((key, row["draft"], status, reserve, row["approved"]))

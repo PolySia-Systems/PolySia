@@ -15,7 +15,7 @@ Fresh workspaces use schema 12 on PostgreSQL 19. Keep populated workspaces on th
 
 ## Preview Discovery
 
-Use a fresh development checkout on Linux x86_64 with uv, CPython 3.14.11, Node 26.15.1 and npm 12.2.3. See [runtime pins](docs/technical-baseline.md). From the repository root install the locked dependencies and build once.
+Use a fresh development checkout on Linux x86_64 with uv, CPython 3.14.11, Node 26.15.1 and npm 12.2.3. See [runtime pins](docs/technical-baseline.md). The first browser test needs Chromium system libraries. On a clean Linux host with setup permission, add `--with-deps` to the Playwright install command below, as in [CI](.github/workflows/ci.yml). From the repository root install the locked dependencies and build once.
 
 ```sh
 uv sync --locked --no-dev --group test --no-build
@@ -53,7 +53,7 @@ Public research requires no trading credentials. Private account access and fund
 
 Open Wallets for public research. Connect account explains the current permission gap. The shipped service does not initiate private consent. Only the isolated test peer offers simulated reading. Check the trading wallet and signer separately. A pause hides private readings. Revocation does not settle commitments.
 
-For a lost intervention reply, keep the original operation and order. Recheck access for that trading wallet. Reconcile the original receipt before issuing a new command. A refusal, an unknown outcome and a verified effect require different action.
+For a lost intervention reply, keep the original operation and order. Recheck access for that trading wallet. Reconcile the original receipt before issuing a new command. If receipts disagree, keep the reservation and original conflict reference. Do not retry the order or seal a contradictory ledger. Obtain authoritative evidence for the original order and follow [recovery](docs/recovery.md).
 
 During an explicitly delegated **isolated exercise** use Wallets → Operator recovery for the nonsecret target. On the verified host run `python3 tools/ops.py execution inspect --target TARGET --operation ORIGINAL --json`. A missing receipt leaves the outcome unknown. Check the original control before intervening. With host intervention rights, use `python3 tools/ops.py execution pause --target TARGET --lifetime INSTALLATION --revision CONTROL --operation NEW_UUID` with the inspected values and a fresh UUID. Inspect that same UUID if the reply is lost. No command grants account access or trading rights. A pause prevents new entries and preserves unresolved requests. Use authorized Wallets readback to reconcile. If the authority is unreachable escalate to the designated host operator.
 

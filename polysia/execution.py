@@ -724,8 +724,18 @@ def dispatch(peer,subject,identity):
 
 
 
+TradeId = Annotated[str, Field(pattern=r"^[a-zA-Z0-9._:-]{1,120}$")]
+
+
+class NativeFill(Strict):
+    trade_id: TradeId
+    size: access.Money
+    price: access.Money
+    fee: access.Money
+
+
 class Fill(Strict):
-    trade: Annotated[str,Field(pattern=r"^[a-zA-Z0-9._:-]{1,120}$")]
+    trade: TradeId
     size: access.Money
     price: access.Money
     fee: access.Money
@@ -804,7 +814,9 @@ def post_readback(db,subject,identity,original_order,reply,operation=None):
         scoped = (subject.wallet,subject.session,identity)==(reply.wallet,reply.session,reply.identity)
         reported = reply.model_dump() if scoped else None
         hard = bool(hold and hold["requires_resolution"]) or (reply.authoritative and reply.complete)
-        if not hold or (hold["reported"],hold["reason"])!=(reported,str(error)):
+        # A failed correction must not replace the original hard dispute.
+        if not hold or (not hold["requires_resolution"] and
+                        (hold["reported"],hold["reason"]) != (reported,str(error))):
             record(db,subject.wallet,"conflict:"+reference,dict(kind="conflict",reason=str(error),
                    reference=reference,reported=reported,requires_resolution=hard),identity)
         db.execute("UPDATE execution_intents SET status='disputed' WHERE id=%s",(identity,))
@@ -827,6 +839,68 @@ def trade_cost(order, quantity, price, charge):
     require(debit>=0,"Negative proceeds require reconciliation")
     require(debit == debit.quantize(pricing.MICRO), "Unsupported settlement precision")
     return debit.quantize(pricing.MICRO)
+
+
+def native_fills(approved, receipt):
+    """Check the isolated IOC lifecycle. Its completion is not a settlement receipt."""
+    order = approved["order"]
+    try:
+        result = receipt["result"]
+        events = result["events"]
+        if not isinstance(events, list) or not isinstance(result["fills"], list):
+            raise Withheld("Invalid native receipt")
+        fills = [NativeFill.model_validate(f) for f in result["fills"]]
+    except (KeyError, TypeError, ValueError) as error:
+        raise Withheld("Invalid native receipt") from error
+    trades = {f.trade_id: (D(f.size), D(f.price), D(f.fee)) for f in fills}
+    quantity = sum(q for q, _, _ in trades.values())
+    size = D(order["size"])
+    cancelled = quantity < size
+    expected = ["OrderSubmitted"]
+    if events[:1] == ["OrderInitialized"]:
+        expected.insert(0, "OrderInitialized")
+    if events[len(expected):len(expected)+1] == ["OrderAccepted"]:
+        expected.append("OrderAccepted")
+    expected.extend(["OrderFilled"] * len(fills))
+    if cancelled:
+        expected.append("OrderCanceled")
+    require(len(trades) == len(fills) and quantity <= size
+            and sum(fee for _, _, fee in trades.values()) <= D(approved["max_fee"])
+            and events == expected and receipt.get("cancelled") is cancelled
+            and result.get("status") == ("CANCELED" if cancelled else "FILLED"),
+            "Inconsistent native IOC receipt")
+    for values in trades.values():
+        trade_cost(order, *values)
+    return trades
+
+
+def verify_coverage(native, posted, terminal):
+    """An observed trade must cover a whole native fill, possibly in exact parts.
+
+    A split retains its original ID on one part. Additional keys must have one
+    unambiguous parent at that price and the same fee per unit. A nonterminal
+    observation may omit whole fills. Settlement state is checked separately.
+    """
+    reason = "Posted trades differ from native evidence"
+    require(native is not None and (not terminal or native.keys() <= posted.keys()), reason)
+    remaining = {}
+    for key in native.keys() & posted.keys():
+        size, price, fee = native[key]
+        quantity, actual, charge = posted[key]
+        require(actual == price and quantity <= size and charge * size == fee * quantity, reason)
+        if quantity < size:
+            require(price not in remaining, "Ambiguous split of native fills")
+            remaining[price] = key, size - quantity
+    for key in posted.keys() - native.keys():
+        quantity, price, charge = posted[key]
+        require(price in remaining, reason)
+        parent, left = remaining[price]
+        size, _, fee = native[parent]
+        require(charge * size == fee * quantity, reason)
+        remaining[price] = parent, left - quantity
+    require(all(left == 0 for _, left in remaining.values())
+            and sum(fee for _, _, fee in posted.values()) ==
+            sum(native[k][2] for k in native.keys() & posted.keys()), reason)
 
 
 def readback_balance(approved, cost, terminal, matched, awaiting):
@@ -853,21 +927,29 @@ def apply_readback(db,subject,identity,approved,reply):
     require(not owner,"Venue order already owned by another intent")
     previous = postings(db, subject.wallet, identity).get(identity, {})
     require(previous.keys() <= {f.trade for f in reply.fills}, "Missing previously matched trade")
-    known = db.execute("""SELECT evidence FROM execution_events WHERE wallet=%s AND intent=%s
-                          AND evidence->>'kind'='order' ORDER BY seq DESC LIMIT 1""",
-                       (subject.wallet,identity)).fetchone()
+    # Read the original IOC and latest absolute observation in one wallet-locked query.
+    known = native = None
+    for reference, event in db.execute("""
+            SELECT reference,evidence FROM execution_events
+            WHERE wallet=%s AND intent=%s AND evidence->>'kind' IN ('native','order') ORDER BY seq""",
+            (subject.wallet, identity)):
+        if event["kind"] == "native":
+            require(native is None and reference == "native:"+identity, "Conflicting native receipt")
+            native = native_fills(approved, event)
+        else:
+            known = event
     if known:
-        require(known[0]["venue_order"]==reply.venue_order,"Order identity changed")
-        require(not known[0]["terminal"] or (reply.terminal and
-                D(known[0]["cumulative"])==D(reply.cumulative)), "Terminal order evidence changed")
-    sale = order["side"]=="SELL"
-    cost = fees = D(0)
+        require(known["venue_order"]==reply.venue_order,"Order identity changed")
+        require(not known["terminal"] or (reply.terminal and
+                D(known["cumulative"])==D(reply.cumulative)), "Terminal order evidence changed")
+    posted = {f.trade: (D(f.size), D(f.price), D(f.fee)) for f in reply.fills}
+    costs = {key: trade_cost(order, *values) for key, values in posted.items()}
+    verify_coverage(native, posted, reply.terminal)
+    cost = sum(costs.values(), D(0))
+    require(order["side"] == "SELL" or cost <= D(approved["reserve"]), "Excess charge requires review")
     awaiting = False
     for fill in reply.fills:
-        quantity,price,charge = D(fill.size),D(fill.price),D(fill.fee)
-        debit = trade_cost(order,quantity,price,charge)
-        cost += debit
-        fees += charge
+        debit = costs[fill.trade]
         row = dict(kind="fill",side=order["side"],trade=fill.trade,cost=stamp(debit),quantity=fill.size,
                    price=fill.price,fee=fill.fee,venue_order=reply.venue_order)
         prior = previous.get(fill.trade)
@@ -889,10 +971,9 @@ def apply_readback(db,subject,identity,approved,reply):
             if not prior or prior["kind"]!=kind:
                 record(db,subject.wallet,kind+":"+reply.venue_order+":"+fill.trade,
                        dict(row,kind=kind),identity)
-    require((sale or cost<=D(approved["reserve"])) and fees<=D(approved["max_fee"]),"Excess charge requires review")
     result = dict(kind="order",terminal=reply.terminal,cumulative=reply.cumulative,
                   venue_order=reply.venue_order)
-    if not known or known[0]!=result:
+    if known != result:
         record(db,subject.wallet,"order:"+str(uuid4()),result,identity)
     next_status,reserve_left = readback_balance(approved,cost,reply.terminal,reply.fills,awaiting)
     db.execute("UPDATE execution_intents SET status=%s,reserve=%s WHERE id=%s",
@@ -1016,6 +1097,9 @@ class Intervention(Strict):
     action: Literal["pause","stop"]
 
 
+CANCEL_REASON = "Cancelled before dispatch"
+
+
 class Cancel(Strict):
     subject: access.Subject
     operation: Identifier
@@ -1043,7 +1127,7 @@ def cancel(peer,request):
                 and revision==request.control and peer.owns(grant),
                 "Cancellation authority changed")
         db.execute("UPDATE execution_intents SET status='withheld',reserve=0 WHERE id=%s",(request.intent,))
-        record(db,subject.wallet,"cancel:"+request.operation,dict(kind="withheld",reason="Cancelled before dispatch",
+        record(db,subject.wallet,"cancel:"+request.operation,dict(kind="withheld",reason=CANCEL_REASON,
                operation=request.operation,control=revision),request.intent)
 
 

@@ -1037,7 +1037,7 @@ print(json.dumps([report.model_dump(),quote.model_dump()]))
         def readback(subject,key):
             result = p.orders_seen[key]
             first_reads.wait(10)
-            return dict(result,venue_order=common,fills=[dict(result["fills"][0],trade=key)])
+            return dict(result,venue_order=common)
         p.readback = readback
         def check(key):
             try:
@@ -1203,12 +1203,17 @@ print(json.dumps([report.model_dump(),quote.model_dump()]))
         other = p.orders_seen[second]
         distinct = other["venue_order"]
         other.update(venue_order=reply["venue_order"])
+        original_trade = other["fills"][0]["trade"]
         other["fills"][0].update(trade="different")
         with self.assertRaisesRegex(run.Withheld,"owned"):
             run.reconcile(p,s,second)
         held = run.inspect(p,s,activity=True).orders[0]
         self.assertEqual((held.status,held.fills),("disputed",[]))
         other.update(venue_order=distinct,resolves=held.conflict)
+        with self.assertRaisesRegex(run.Withheld, "native"):
+            run.reconcile(p,s,second)
+        self.assertEqual(run.inspect(p,s,activity=True).orders[0].conflict,held.conflict)
+        other["fills"][0].update(trade=original_trade)
         self.assertEqual(run.reconcile(p,s,second)["status"],"partial")
         self.assertEqual(p.admissions,[identity,second])
 
@@ -1234,6 +1239,24 @@ print(json.dumps([report.model_dump(),quote.model_dump()]))
         run.reconcile(p,s,identity)
         self.assertEqual(len(run.inspect(p,s,activity=True).orders[0].fills),2)
         self.assertEqual(run.reconcile(p,s,identity)["reserved"],"1.767500")
+        from polysia import execution_recovery
+        for terminal, expected in ((False, ("partial", D("1.7675"))), (True, ("closed", D(0)))):
+            if terminal:
+                reply.update(terminal=True)
+                for part in reply["fills"]:
+                    part.update(state="confirmed", balance_verified=True)
+                run.reconcile(p,s,identity)
+            with connect() as db:
+                ledger = execution_recovery.ledger(db)
+            row = next(r for r in ledger["intents"] if r["id"] == identity)
+            events = [r["evidence"] for r in ledger["events"] if r["intent"] == identity
+                      and r["evidence"]["kind"] != "approved"]
+            status, balance, postings = execution_recovery.commitment(row, events, {})
+            self.assertEqual((status, balance), expected)
+            self.assertEqual((row["status"], D(row["reserve"])), expected)
+            self.assertEqual(set(postings), {fill["trade"], "more"})
+            self.assertEqual(sum(D(f["cost"]) for f in postings.values()), D("1.01"))
+        self.assertEqual(p.admissions, [identity])
 
     def test_comparison_codes_preserve_side_depth_and_book_identity(self):
         from polysia.execution_report import index_reference, reference
