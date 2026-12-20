@@ -3623,7 +3623,11 @@ test("a named outcome keeps one edited draft and the current server verdict thro
   await button("Use this market").click()
   await expect(name).toHaveValue("Morning trades")
   await expect(verdict).toContainText("Trader price 0.50 exceeds 0.40")
-  await button("Which buys to copy").click()
+  // Returning from Wallets preserves both disclosures. The correction must
+  // reach the same field without toggling the open group closed.
+  await expect(button("Which buys to copy")).toHaveAttribute("aria-expanded", "true")
+  await button("Edit price ceiling").press("Enter")
+  await expect(cap).toBeFocused()
   await expect(cap).toHaveValue("0.40")
   await button("Exclude market").click()
   await expect(button("Only Yes")).toBeDisabled()

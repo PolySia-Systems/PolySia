@@ -170,7 +170,11 @@ export function useBuilder(
     requested ||
     !!sizing ||
     !!input.rules ||
-    (!input.address && !!plan && samePlan(plan, initialExample.plan))
+    // Reviewing a saved wallet must not dispatch an implicit example request.
+    (!input.address &&
+      (!request || request.origin === "Rankings") &&
+      !!plan &&
+      samePlan(plan, initialExample.plan))
   // One comparison candidate may supply a wallet for the illustration.
   // Never silently retarget an edit that already belongs to another wallet.
   const exampleWallet = input.address || (addresses.length === 1 ? addresses[0] : undefined)

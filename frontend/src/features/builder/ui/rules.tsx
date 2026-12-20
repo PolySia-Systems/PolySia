@@ -312,7 +312,7 @@ export function StrategyRules({ state: s }: { state: BuilderState }) {
                     caret.current = [e.target.selectionStart ?? 0, e.target.selectionEnd ?? 0]
                   }
                 }}
-                className="grid gap-2 scroll-mt-4"
+                className="grid gap-2 scroll-mt-4 @min-[49rem]/workbench:scroll-mt-12"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="text-lg font-semibold">Entry timing</h3>
