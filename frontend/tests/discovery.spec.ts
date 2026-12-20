@@ -1,8 +1,8 @@
+import { sample } from "./observations.ts"
 import { test, expect, type Page, type TestInfo } from "@playwright/test"
 import { AxeBuilder } from "@axe-core/playwright"
 import { substitute } from "./substitution.ts"
 
-const sample = "http://127.0.0.1:18791"
 const board = /\/api\/explore-board\?/
 const button = (p: Page, name: string) =>
   p.getByRole("button", { name, exact: !name.startsWith("Inspect ") })

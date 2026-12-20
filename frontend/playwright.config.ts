@@ -1,7 +1,7 @@
+import { sample } from "./tests/observations.ts"
 import partitions from "./tests/partitions.json" with { type: "json" }
 import { defineConfig } from "@playwright/test"
 
-const sample = "http://127.0.0.1:18791"
 const installed = process.env.POLYSIA_TEST_URL
 const effects = process.env.POLYSIA_TEST_EFFECTS === "1"
 const mode = process.env.POLYSIA_TEST_SHADOW !== "1"
@@ -34,7 +34,7 @@ export default defineConfig({
           cwd: "..",
           command:
             (process.platform === "win32" ? "python" : "python3") +
-            " -B -m tests.discovery_preview --port 18791",
+            " -B -m tests.discovery_preview --port " + new URL(sample).port,
           url: sample,
           reuseExistingServer: false,
         },

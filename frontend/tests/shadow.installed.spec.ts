@@ -7,6 +7,24 @@ import { AxeBuilder } from "@axe-core/playwright"
 import { checkDestinations, shadowTasks } from "./destinations.ts"
 checkDestinations(shadowTasks, "shadow")
 
+async function resolveWallet(page: Page, fixed?: string) {
+  await page.route("**/api/resolve-wallet?*", (route) => {
+    const address = fixed ?? new URL(route.request().url()).searchParams.get("address")
+    return route.fulfill({
+      json: {
+        requested_address: address,
+        trading_wallet: address,
+        wallet_type: null,
+        access: "view_only",
+        source: "Polymarket Gamma public profile",
+        observed_at: new Date().toISOString(),
+        stale: false,
+      },
+    })
+  })
+  await page.route("**/api/watch-view?*", (route) => route.abort())
+}
+
 async function independentDownload(page: Page, scope: "lifetime" | "period") {
   const file = page.waitForEvent("download")
   await page
@@ -1436,20 +1454,7 @@ test("interrupted watch changes and re-add retain independent records", async ({
   const before = await workspace()
   expect(await directory()).toHaveLength(0)
   const sent: string[] = []
-  await page.route("**/api/resolve-wallet?*", (route) =>
-    route.fulfill({
-      json: {
-        requested_address: address,
-        trading_wallet: address,
-        wallet_type: null,
-        access: "view_only",
-        source: "Polymarket Gamma public profile",
-        observed_at: new Date().toISOString(),
-        stale: false,
-      },
-    })
-  )
-  await page.route("**/api/watch-view?*", (route) => route.abort())
+  await resolveWallet(page, address)
   for (const path of ["watch", "unwatch"])
     await page.route("**/api/" + path, async (route) => {
       const command = route.request().postDataJSON()
@@ -2434,21 +2439,7 @@ test("an absent watch stays uncertain without blocking another address", async (
     finish = Promise.withResolvers<void>()
   const attempts: { id: string; label: string; address: string }[] = []
   let produced = 0
-  await page.route("**/api/resolve-wallet?*", (route) => {
-    const address = new URL(route.request().url()).searchParams.get("address")
-    return route.fulfill({
-      json: {
-        requested_address: address,
-        trading_wallet: address,
-        wallet_type: null,
-        access: "view_only",
-        source: "Polymarket Gamma public profile",
-        observed_at: new Date().toISOString(),
-        stale: false,
-      },
-    })
-  })
-  await page.route("**/api/watch-view?*", (route) => route.abort())
+  await resolveWallet(page)
   await page.route("**/api/watch", async (route) => {
     const input = route.request().postDataJSON()
     if (input.address !== a) return route.continue()

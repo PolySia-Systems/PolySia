@@ -5,6 +5,9 @@ import type {
   StandingEvidence,
 } from "../src/generated/api/types.gen.ts"
 
+// Sample reads remain on the controlled server even with an installed page URL.
+export const sample = "http://127.0.0.1:18791"
+
 export function standingFacts(
   board: ResearchBoard,
   row: Ranking,

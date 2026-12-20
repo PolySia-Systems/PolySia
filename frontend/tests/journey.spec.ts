@@ -1,12 +1,11 @@
 import rules from "../src/generated/entry.json" with { type: "json" }
-import { unknownShortlist, standingFacts, rejection } from "./observations.ts"
+import { sample, unknownShortlist, standingFacts, rejection } from "./observations.ts"
 import { test, expect } from "@playwright/test"
 import { AxeBuilder } from "@axe-core/playwright"
 import type { WorkspaceResponse as Workspace } from "../src/generated/api/types.gen.ts"
 import type { ExploreBoardResponse as Board } from "../src/generated/api/types.gen.ts"
 import type { DraftData as Draft } from "../src/generated/api/types.gen.ts"
 
-const sample = "http://127.0.0.1:18791"
 // Deliberately isolated browser controls. Intercept every internal route, never claim storage effects here.
 test("ordered cross-page picks, explicit standing, denied save and lost reply UI", async ({
   page,

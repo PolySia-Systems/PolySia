@@ -1,3 +1,4 @@
+import { sample } from "./observations.ts"
 import { expect, test, type Page } from "@playwright/test"
 import { destinations, type Destination } from "../src/app/destinations.js"
 
@@ -27,7 +28,7 @@ export function checkDestinations<T extends Partial<Record<Destination, Task>>>(
           await page.route("**/api/explore-board?*", async (r) => {
             const u = new URL(r.request().url())
             return r.fulfill({
-              response: await page.request.get("http://127.0.0.1:18791" + u.pathname + u.search),
+              response: await page.request.get(sample + u.pathname + u.search),
             })
           })
         }

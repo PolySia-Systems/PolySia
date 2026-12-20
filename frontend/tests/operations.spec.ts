@@ -30,10 +30,11 @@ const health = {
     release: revision,
   },
 }
+const readyHealth = { ...health, ready: true, database: "19", schema: 12 }
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true })
 async function signals(page: Page) {
   await page.route("**/health", (route) =>
-    route.fulfill({ json: { ...health, ready: true, database: "19", schema: 8 }, headers: header })
+    route.fulfill({ json: readyHealth, headers: header })
   )
   await page.route("**/api/release-status", (route) =>
     route.fulfill({ json: { phase: "unconfigured" } })
@@ -168,7 +169,7 @@ test("empty backup request verifies actual bytes before offering a file", async 
   await expect(page.getByText(/cannot confirm the file/)).toBeVisible()
   await page.route("**/health", (route) =>
     route.fulfill({
-      json: { ...health, ready: true, database: "19", schema: 8, environment: "polysia-qa-other" },
+      json: { ...readyHealth, environment: "polysia-qa-other" },
       headers: header,
     })
   )
@@ -684,7 +685,7 @@ test("restriction evidence expires and cannot travel with a changed installation
   await expect(panel.getByText("Restricted", { exact: true })).toHaveCount(0)
   await page.route("**/health", (route) =>
     route.fulfill({
-      json: { ...health, ready: true, database: "19", schema: 8, environment: "polysia-qa-other" },
+      json: { ...readyHealth, environment: "polysia-qa-other" },
       headers: header,
     })
   )
@@ -738,10 +739,7 @@ test("staged approval is withdrawn on a different offer or running revision", as
   await page.route("**/health", (route) =>
     route.fulfill({
       json: {
-        ...health,
-        ready: true,
-        database: "19",
-        schema: 8,
+        ...readyHealth,
         release: { ...health.release, source_revision: changed },
         diagnostic: { ...health.diagnostic, release: changed },
       },
@@ -769,10 +767,7 @@ test("application readiness leaves old polls and diagnostic loss visible", async
   await page.route("**/health", (route) =>
     route.fulfill({
       json: {
-        ...health,
-        ready: true,
-        database: "19",
-        schema: 8,
+        ...readyHealth,
         diagnostic: {
           ...health.diagnostic,
           ...(degraded ? { telemetry: "degraded", next_action: "PRIVATE-MARKER" } : {}),

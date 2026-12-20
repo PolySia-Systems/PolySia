@@ -1,13 +1,12 @@
 import { researchPick, savedTarget } from "../src/domain/target.ts"
 import rules from "../src/generated/entry.json" with { type: "json" }
-import { initialPlan, unknownShortlist, standingFacts, budgetFacts, rejection } from "./observations.ts"
+import { sample, initialPlan, unknownShortlist, standingFacts, budgetFacts, rejection } from "./observations.ts"
 import { exerciseWorkbench } from "./substitution.ts"
 import { test, expect, type Page } from "@playwright/test"
 import { AxeBuilder } from "@axe-core/playwright"
 import type { WorkspaceResponse as Workspace } from "../src/generated/api/types.gen.ts"
 import type { ExploreBoardResponse as Board } from "../src/generated/api/types.gen.ts"
 import type { DraftData as Draft } from "../src/generated/api/types.gen.ts"
-const sample = "http://127.0.0.1:18791"
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true })
 async function setup(page: Page) {
   const data: Workspace = await (await page.request.get(sample + "/api/workspace")).json()
