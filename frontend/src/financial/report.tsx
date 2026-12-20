@@ -241,8 +241,9 @@ export function useJournalWindow<T>(
   return {
     rows,
     end,
+    held: boundary !== undefined,
+    resume: () => pin(undefined),
     inspect: () => pin(boundary ?? newest),
-    newest,
     latest: end < journal.length ? () => pin(inspectInitially ? newest : undefined) : undefined,
     earlier:
       end > limit
@@ -252,4 +253,52 @@ export function useJournalWindow<T>(
           }
         : undefined,
   }
+}
+
+// Only the sequence boundary moves. Authority, risk, exports and the reader stay current.
+export function JournalUpdates({
+  view,
+  automatic,
+  through,
+  onLatest,
+}: {
+  view: ReturnType<typeof useJournalWindow>
+  automatic: boolean
+  through: number | undefined
+  onLatest?: () => void
+}) {
+  if (!automatic || through === undefined)
+    return view.latest ? (
+      <Button
+        variant="outline"
+        onClick={() => {
+          view.latest?.()
+          onLatest?.()
+        }}
+      >
+        Show latest activity
+      </Button>
+    ) : null
+  return (
+    <div className="flex flex-wrap gap-2 items-center">
+      <Button
+        variant="outline"
+        onClick={() => {
+          if (view.held) {
+            view.resume()
+            onLatest?.()
+          } else view.inspect()
+        }}
+      >
+        {view.held ? "Resume journal updates" : "Pause journal updates"}
+      </Button>
+      <p className="text-caption text-muted-foreground tabular-nums">
+        {view.held ? "Journal paused" : "Journal"} · Through {utc(through)}
+        <br />
+        <span role="status">
+          {view.latest ? "New activity available." : "Display only. Monitoring is unchanged."}
+        </span>
+      </p>
+    </div>
+  )
 }

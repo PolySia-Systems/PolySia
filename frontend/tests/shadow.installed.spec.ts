@@ -710,6 +710,14 @@ test("first read and restored controls require journal evidence before use", asy
   }
   await button("Retry").click()
   await expect(button("Pause entries")).toBeEnabled()
+  const resumeDisplay = button("Resume journal updates")
+  const pauseDisplay = button("Pause journal updates")
+  await resumeDisplay.press("Enter")
+  await expect(pauseDisplay).toBeFocused()
+  await pauseDisplay.press("Space")
+  await expect(resumeDisplay).toBeFocused()
+  await expect(page.getByText(/Journal paused · Through/)).toBeVisible()
+  await expect(button("Pause entries")).toBeEnabled()
   expect(await independentDownload(page, "lifetime")).toEqual(actual)
 
   const restored = structuredClone(actual)
@@ -728,6 +736,9 @@ test("first read and restored controls require journal evidence before use", asy
   await button("Refresh").click()
   await expect(button("Resume entries")).toBeEnabled()
   await expect(page.getByText("Monitoring off", { exact: true })).toBeVisible()
+  await expect(resumeDisplay).toHaveCount(0)
+  await expect(pauseDisplay).toHaveCount(0)
+  await expect(button("Show latest activity")).toBeVisible()
   expect(await independentDownload(page, "lifetime")).toEqual(restored)
   const bad = structuredClone(restored)
   bad.state.last_poll_ms = last.occurred_ms
@@ -2755,7 +2766,10 @@ test("Forward keeps open evidence while the ledger and control version advance",
     await expect(page.getByText(amount, { exact: true })).toBeVisible()
     await expect(confirm).toBeDisabled()
     await expect(page.getByText(/Controls changed/)).toBeVisible()
-    await expect(button("Show latest activity")).toBeVisible()
+    await expect(resumeDisplay).toBeVisible()
+    await expect(page.getByText(/Journal paused · Through/)).toContainText(
+      "New activity available."
+    )
     await expect(evidence).toBeFocused()
     await expect(evidence).toBeInViewport()
     const detail = evidence.locator("..").locator("pre")
@@ -2775,6 +2789,13 @@ test("Forward keeps open evidence while the ledger and control version advance",
     expect(received.state.journal).toHaveLength(n)
     await expect(evidence).toBeFocused()
   }
+  const pauseDisplay = button("Pause journal updates")
+  const resumeDisplay = button("Resume journal updates")
+  await pauseDisplay.click()
+  await expect(resumeDisplay).toBeFocused()
+  const boundary = await page.getByText(/Journal paused · Through/).innerText()
+  expect(reads).toBe(1)
+  await expect(confirm).toBeEnabled()
   const top = await inspect()
   await receive(13, "9.960000", top)
   await receive(14, "9.960000", top)
@@ -2782,7 +2803,12 @@ test("Forward keeps open evidence while the ledger and control version advance",
   await expect(
     page.locator('[data-slot="collapsible-trigger"]').filter({ hasText: /^#\d+ ·/ })
   ).toHaveCount(12)
-  await button("Show latest activity").click()
+  expect((await page.getByText(/Journal paused · Through/).innerText()).split("\n")[0]).toBe(
+    boundary.split("\n")[0]
+  )
+  await resumeDisplay.press("Enter")
+  await expect(pauseDisplay).toBeFocused()
+  await expect(confirm).toBeDisabled()
   await expect(page.getByText(/#28 · Cash returned/)).toBeVisible()
   await button("Earlier decisions").click()
   await receive(48, "13.960000", await inspect())
@@ -2792,6 +2818,7 @@ test("Forward keeps open evidence while the ledger and control version advance",
   await expect(row).toBeVisible()
   await expect(evidence).not.toBeVisible()
   await expect(button("Show latest activity")).toHaveCount(0)
+  await expect(resumeDisplay).toHaveCount(0)
   await expect(confirm).toHaveCount(0)
   expect(writes).toEqual([])
   expect(reads).toBe(5) // Initial read, then one per refresh at 13, 14, 28 and 48.

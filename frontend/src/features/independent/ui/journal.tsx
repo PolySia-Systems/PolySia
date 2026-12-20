@@ -1,7 +1,7 @@
 import { cashChange, matchLabel, reservationLabel } from "@/domain/run"
 import { ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Button } from "@/components/ui/button"
-import { ExactEvidence, useJournalWindow } from "@/financial/report"
+import { ExactEvidence, JournalUpdates, useJournalWindow } from "@/financial/report"
 import { MetricValue } from "@/financial/values"
 import { formatDecimal } from "@/financial/decimal"
 import { utc } from "@/platform/format/time"
@@ -246,13 +246,14 @@ function Evidence({
 export function Journal({ report }: { report: Report }) {
   const intents = new Map(report.intents.map(({ intent }) => [intent.id, intent]))
   const journal = report.journal
-  const { rows, newest, earlier, latest } = useJournalWindow(journal, (row) => row.seq, true)
+  const view = useJournalWindow(journal, (row) => row.seq, true)
+  const { rows, earlier, inspect } = view
   const [selected, select] = useState<number | undefined>(
     () =>
       rows.find((r) => r.kind === "skipped" || r.kind === "approved" || r.kind === "matched")
         ?.seq ?? rows[0]?.seq
   )
-  const current = rows.find((r) => r.seq === selected)
+  const current = selected === undefined ? rows[0] : rows.find((r) => r.seq === selected)
   if (!journal.length)
     return (
       <p className="py-6">
@@ -263,30 +264,26 @@ export function Journal({ report }: { report: Report }) {
     <section className="grid gap-4">
       <div className="flex items-center justify-between flex-wrap gap-2">
         <h2>Activity & decisions</h2>
-        {latest && (
-          <Button
-            variant="ghost"
-            className="text-primary min-h-target"
-            onClick={() => {
-              latest()
-              select(newest)
-            }}
-          >
-            Show latest activity
-          </Button>
-        )}
+        <JournalUpdates
+          view={view}
+          automatic={!("period" in report) && report.state.supervised}
+          through={rows[0]?.occurred_ms}
+          onLatest={() => select(undefined)}
+        />
         <span className="text-caption text-muted-foreground">Newest first · UTC</span>
       </div>
       <div className="grid grid-cols-[1.4fr_1fr] @max-[49rem]:grid-cols-1 items-start gap-5">
         <Card as="ol" className="block divide-y overflow-clip min-w-0">
           {rows.map((r) => {
             const { Icon, label, detail } = summary(r, intents)
-            const active = r.seq === selected
+            const active = r.seq === current?.seq
             return (
               <li key={r.seq}>
                 <ToggleGroupItem
                   variant="journal"
                   pressed={active}
+                  onFocus={inspect}
+                  onPointerDown={inspect}
                   onClick={(e) => {
                     const anchor = e.currentTarget
                     const top = anchor.getBoundingClientRect().top

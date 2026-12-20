@@ -14,6 +14,7 @@ import { ReadFailure, focusHeading, useReviewFocus } from "@/components/controls
 import {
   reportCount,
   ReadInterruption,
+  JournalUpdates,
   useJournalWindow,
   ExactEvidence,
   ExportReport,
@@ -109,10 +110,8 @@ export function Detail({
   const forward = "supervised" in state
   const paused = state.restore_hold
   const disabled = blocked || controls.busy || !!review || !!controls.pending
-  const { rows, end, inspect, latest, earlier } = useJournalWindow(
-    state.journal,
-    (_, index) => index + 1
-  )
+  const view = useJournalWindow(state.journal, (_, index) => index + 1)
+  const { rows, end, inspect, earlier } = view
   const { lookup } = controls
   const label = (key: string) => memberLabel(key, config.members)
   const lastMatch = state.journal.findLast((row) => row.financial_effect === "match")
@@ -494,11 +493,11 @@ export function Detail({
       )}
       <section>
         <h2>Decisions · newest first</h2>
-        {latest && (
-          <Button variant="outline" onClick={latest}>
-            Show latest activity
-          </Button>
-        )}
+        <JournalUpdates
+          view={view}
+          automatic={forward && state.supervised}
+          through={rows[0]?.booked_ms}
+        />
         {!state.journal.length && (
           <p>No decisions recorded. This does not prove complete coverage.</p>
         )}
@@ -512,7 +511,7 @@ export function Detail({
                 if (open) inspect()
               }}
             >
-              <CollapsibleTrigger>
+              <CollapsibleTrigger onFocus={inspect} onPointerDown={inspect}>
                 #{end - index} · {decisionLabel(row)} · {row.member && label(row.member) + " · "}
                 {utc(row.booked_ms)}
               </CollapsibleTrigger>

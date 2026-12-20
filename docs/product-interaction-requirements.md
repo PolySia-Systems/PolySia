@@ -14,6 +14,8 @@ Use a link for each destination. A modified click must open a clean destination 
 
 Differentiate an empty directory, an empty page, no local matches and a failed read. A failed next page cannot erase matching prior evidence or change its timestamp. Keep one scoped retry and prevent repeat requests. Clear a filter in place and focus it for immediate typing.
 
+In monitored reports, pause or resume the journal display independently of monitoring. Identify the last visible observation in UTC. Keep the inspected record anchored, announce newer activity once and resume at the latest verified record. Do not pause risk, access checks or control invalidation. Static reports need only the action to show newer records when present.
+
 Wallets activity filters apply to rows. Always retain the scoped Live status, verified commitment and unresolved count, permitted interventions and a keyboard and touch path to the original order or operator recovery. Navigation cannot send commands, change their subject or revive a review. Hide private data and dependent actions on lost scope. Confirm interventions only by matching readback. Neither pause nor stop implies closed positions.
 
 Use the [adaptive Sidebar](../frontend/src/workspace/navigation.tsx) with labels on wide displays, the compact rail before a task loses space, and one labelled Sheet on phones. Research, Simulations, Operations, Settings and appearance share one destination registry, location owner and focus model. Keep navigation operable at zoom and through data loss. Scope, evidence, selection count and actions belong with the active task.
