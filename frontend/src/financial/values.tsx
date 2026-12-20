@@ -28,14 +28,14 @@ export function MetricValue({
       : value.startsWith("-")
         ? "loss"
         : "gain"
-  // Reserve only empty space. Copy and speech retain the original precision.
+  // Measure the actual tabular glyphs. A browser's ch unit can differ from
+  // a rendered digit. Generated spacing stays out of text, speech and copy.
   const tail = value === null || !decimals ? 0 : decimals - scale(value)
   const formatted = formatDecimal(value, tone === "gain")
   return (
     <bdi
       dir="ltr"
       data-metric={kind}
-      style={tail > 0 ? { paddingInlineEnd: tail + "ch" } : undefined}
       className={
         "tabular-nums wrap-anywhere " +
         (decimals ? "inline-block max-w-full text-end tracking-normal " : "tracking-[-.012em] ") +
@@ -51,6 +51,13 @@ export function MetricValue({
               {group}
             </Fragment>
           ))}
+      {tail > 0 && (
+        <span
+          aria-hidden="true"
+          data-reserve={(scale(value) ? "" : ".") + "0".repeat(tail)}
+          className="invisible select-none after:content-[attr(data-reserve)]"
+        />
+      )}
     </bdi>
   )
 }

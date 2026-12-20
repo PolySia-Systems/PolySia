@@ -677,7 +677,10 @@ test("keyboard and wallet selection stay scoped through pagination and history",
     await page.setViewportSize({ width, height: width === 390 ? 844 : 720 })
     const positions = await axes()
     expect(positions).toHaveLength(12)
-    expect(Math.max(...positions) - Math.min(...positions)).toBeLessThanOrEqual(1)
+    expect(
+      Math.max(...positions) - Math.min(...positions),
+      JSON.stringify({ width, positions })
+    ).toBeLessThanOrEqual(1)
     await reflow(page)
   }
   await page.getByRole("checkbox", { name: "Compare Nadir" }).click()
