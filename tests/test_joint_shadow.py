@@ -433,6 +433,32 @@ class JointReplay(unittest.TestCase):
             self.assertEqual(joint.report(run),committed)
             self.assertEqual(post(dict(posting,step_id=str(uuid4()))).status_code,409)
 
+            # Count only the account and lifetime queries through the installed API.
+            execute = psycopg.Connection.execute
+            calls = []
+            def observed(db, query, *args, **kwargs):
+                if isinstance(query, str) and ("shadow_shared_accounts" in query or "schema_metadata" in query):
+                    calls.append(query)
+                return execute(db, query, *args, **kwargs)
+
+            command = dict(request, version=committed["version"], step_id=str(uuid4()), compact=True)
+            with patch.object(psycopg.Connection, "execute", observed):
+                first = post(command).json()
+                self.assertEqual(first["decision"], "approved")
+                self.assertLessEqual(len(calls), 5)
+                self.assertEqual(sum("UPDATE shadow_shared_accounts" in q for q in calls), 1)
+                calls.clear()
+                # The pending matcher may be occupied even though this step already committed.
+                with joint_workspace.MATCH_SLOT:
+                    self.assertEqual(post(command).json(), first)
+                    self.assertLessEqual(len(calls), 2)
+                    self.assertEqual(post(dict(command, version=first["current"]["version"],
+                                               step_id=str(uuid4()))).status_code, 409)
+            actual = joint.report(run)
+            self.assertEqual(actual["version"], first["current"]["version"])
+            self.assertEqual([r.get("step_id") for r in actual["state"]["journal"]],
+                             [request["step_id"], posting["step_id"], command["step_id"]])
+
     def test_weighted_timed_repeat_and_fraction_follow_the_reviewed_action(self):
         from tests.test_strategy_policy import RULE, window
         strategy = dict(RULE,windows=[window(80,100)],repeat=True,fraction_sold=True,max_entries=2)

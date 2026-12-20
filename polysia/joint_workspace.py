@@ -20,13 +20,13 @@ def replay_progress(run):
     with connect() as db:
         row = db.execute("""
             SELECT state, CASE WHEN config->>'mode' = 'joint_shadow_replay'
-                               THEN jsonb_array_length(config->'schedule') END
-            FROM shadow_shared_accounts WHERE id=%s
+                               THEN jsonb_array_length(config->'schedule') END, instance_id::text
+            FROM shadow_shared_accounts CROSS JOIN public.schema_metadata WHERE id=%s
         """, (run,)).fetchone()
         if row is None:
             raise joint_shadow.SharedAccountMissing("Joint replay not found")
-        state, steps = row
-        version = joint_shadow.state_version(db, run, state)
+        state, steps, instance = row
+        version = joint_shadow.instance_version(instance, run, state)
     return state, version, steps is not None and state["cursor"] == steps and not state["pending"]
 
 

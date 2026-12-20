@@ -13,7 +13,7 @@ from polysia.shadow_evidence import require_sale_terms
 from polysia import shadow_store
 from polysia.public_identity import compatible_outcome, same_condition, outcome_key
 from polysia.strategy_policy import EXIT_ON_LATER_SALE, EXIT_POLICIES, HOLD_TO_RESOLUTION
-from polysia.foundation import connect, control_stamp, required_package_version, validate_mode
+from polysia.foundation import connect, control_stamp, database_instance, instance_stamp, required_package_version, validate_mode
 from polysia.joint_tape import PRIORITY, SALE_PRIORITY, canonical_request, current_book, schedule
 from polysia.pricing import MAX_DELAY_MS, executable_price, fee, entry_target
 from polysia.shadow_cycle import sale_policy_identity
@@ -184,6 +184,10 @@ def _read(db, run, lock=False):
 
 
 def state_version(db, run, state):
+    return instance_version(database_instance(db), run, state)
+
+
+def instance_version(instance, run, state):
     if "generation" in state:
         # A routine poll cannot invalidate a control. Changes to entry holds and pending orders can.
         state = {key:state.get(key) for key in ("generation", "supervised", "restore_hold", "controls",
@@ -191,7 +195,7 @@ def state_version(db, run, state):
             "members": {key:[member["paused"], member["gap"], member["floor_ms"],
                              member.get("interrupted_ms"), member.get("recovered_ms")]
                         for key,member in state["members"].items()}}
-    return control_stamp(db, "shared", run, state)
+    return instance_stamp(instance, "shared", run, state)
 
 
 def check_view(version, expected):
@@ -392,10 +396,17 @@ def _claim(run, cfg, state, member_id, event, book, request, *, checked_ms=None)
     last = state["last_fills"].get(asset)
     if last and key != last.get(field + "_key") and book["source_ms"] <= last["decision_ms"]:
         return "new snapshot predates or coincides with prior simulated consumption"
-    if depth_model and any(j["kind"] == "matched" and j["member"] == member_id
-                           and j["order"]["asset"] == asset and j["order"]["book"]["source_ms"] == book["source_ms"]
-                           for j in state["journal"]):
-        return "snapshot already allocated; wait for fresh follower liquidity"
+    check_capacity = not sale and (rules or any("rules" in m for m in cfg["members"].values()))
+    buys = []
+    if depth_model or check_capacity:
+        for row in state["journal"]:
+            if row["kind"] != "matched" or row["member"] != member_id:
+                continue
+            order = row["order"]
+            if depth_model and order["asset"] == asset and order["book"]["source_ms"] == book["source_ms"]:
+                return "snapshot already allocated; wait for fresh follower liquidity"
+            if check_capacity and order["side"] == "BUY":
+                buys.append(row)
     depth = state["remaining_" + field + "s"].get(key, book[field + "_size"])
     if D(depth) <= 0:
         return f"shared {field} depth exhausted"
@@ -413,15 +424,13 @@ def _claim(run, cfg, state, member_id, event, book, request, *, checked_ms=None)
                                              event.get("shares"), available)
         if reason:
             return "rounded IOC below market minimum" if reason == "rounded size below market minimum" else reason
-        if rules or any("rules" in m for m in cfg["members"].values()):
-            orders = [j for j in state["journal"] if j["kind"]=="matched" and j["member"]==member_id
-                      and j["order"]["side"]=="BUY"]
-            spent = sum((D(j["gross_usd"])+D(j["fee_usd"]) for j in orders),D(0))
+        if check_capacity:
+            spent = sum((D(j["gross_usd"])+D(j["fee_usd"]) for j in buys),D(0))
             exposure = [(l.get("condition"),a,joint_exposure.open_cost(l))
                         for m in state["members"].values() for a,l in m["lots"].items()]
             ceiling = policy_rules.account_ceiling(cfg["members"].values())
             effective = dict(rules, account_usd=str(ceiling)) if ceiling is not None else rules
-            issue = policy_rules.capacity_issue(effective,event.get("condition"),asset,reserve,len(orders),exposure,spent=spent)
+            issue = policy_rules.capacity_issue(effective,event.get("condition"),asset,reserve,len(buys),exposure,spent=spent)
             if issue:
                 return issue
             issue = policy_rules.protection_issue(rules,reserve,size,D(book["tick"]))
