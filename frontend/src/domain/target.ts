@@ -17,7 +17,7 @@ export type NamedMarket = Pick<
 }
 export type Target = {
   market?: NamedMarket
-  origin: "Comparison" | "Public position" | "Saved research" | "Wallet standing"
+  origin: "Rankings" | "Comparison" | "Public position" | "Saved research" | "Wallet standing"
   picks: (ReturnType<typeof researchPick> & { name?: string | null })[]
 }
 

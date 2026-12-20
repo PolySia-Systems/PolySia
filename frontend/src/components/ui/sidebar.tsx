@@ -95,8 +95,8 @@ function Sidebar({
           mobile
             ? "static border-e-0 border-b w-full h-auto p-0"
             : mode === "rail" || collapsed
-              ? "w-16 px-2"
-              : "w-56"
+              ? "w-[4.625rem] px-3"
+              : "w-[13.25rem]"
         )}
       >
         {header}
@@ -141,12 +141,20 @@ function SidebarTrigger({ location }: { location: string }) {
   return (
     <Button
       variant="ghost"
-      size="icon"
+      size={collapsed ? "icon" : "default"}
+      className="justify-start px-2 text-muted-foreground"
       aria-expanded={!collapsed}
       aria-label={collapsed ? "Expand navigation" : "Collapse navigation"}
       onClick={toggleSidebar}
     >
-      {collapsed ? <PanelLeftOpen /> : <PanelLeftClose />}
+      {collapsed ? (
+        <PanelLeftOpen />
+      ) : (
+        <>
+          <PanelLeftClose />
+          Collapse navigation
+        </>
+      )}
     </Button>
   )
 }
@@ -177,7 +185,7 @@ function SidebarContent({ className, ...props }: React.ComponentProps<"div">) {
     <div
       data-slot="sidebar-content"
       data-sidebar="content"
-      className={cn("flex flex-col gap-4", className)}
+      className={cn("flex flex-col gap-6", className)}
       {...props}
     />
   )
@@ -231,7 +239,7 @@ function SidebarMenuButton({
       size={collapsed ? "icon" : "default"}
       aria-current={isActive ? "page" : undefined}
       className={cn(
-        "w-full gap-3 text-muted-foreground data-[active=true]:font-semibold data-[active=true]:text-nav-current data-[active=true]:bg-sidebar-active data-[active=true]:border-nav-current/25",
+        "w-full gap-3 text-foreground data-[active=true]:font-semibold data-[active=true]:text-nav-current data-[active=true]:bg-sidebar-active data-[active=true]:shadow-current",
         !collapsed && "justify-start px-2 text-start"
       )}
       {...props}

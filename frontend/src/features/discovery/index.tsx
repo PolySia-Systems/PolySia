@@ -108,7 +108,7 @@ function InspectionSteps({
   )
 }
 const boardLayout =
-  "grid grid-cols-[minmax(0,2fr)_minmax(21rem,1fr)] items-start gap-(--gap) @max-[68rem]:gap-4 @max-[57rem]:grid-cols-1"
+  "grid grid-cols-[minmax(0,1.75fr)_minmax(21rem,1fr)] items-start gap-(--gap) @max-[68rem]:gap-4 @max-[57rem]:grid-cols-1"
 function Loading() {
   return (
     <div className={boardLayout} aria-hidden="true">
@@ -192,6 +192,14 @@ export function Discovery({
       </WorkspaceNotice>
     ) : null
   const { data: board } = query
+  const tryBuy =
+    board && active && family === "predictions" && !isStale && !query.isFetching && !board.stale
+      ? () =>
+          build({
+            origin: "Rankings",
+            picks: [{ ...researchPick(active.address, board), name: active.name }],
+          })
+      : undefined
   const { rows, hidden, clear } = comparison
   const hasRows = !!board?.rows.length
   const missing = missingWallet && (
@@ -447,6 +455,7 @@ export function Discovery({
                 <Card className="p-4 @container">
                   <h2 className="sr-only">Inspected trader</h2>
                   <TraderDetails
+                    tryBuy={tryBuy}
                     board={board}
                     row={active}
                     selection={comparison}
@@ -516,6 +525,7 @@ export function Discovery({
                 {active && <InspectionSteps board={board} row={active} step={step} close={close} />}
                 {active ? (
                   <TraderDetails
+                    tryBuy={tryBuy}
                     board={board}
                     row={active}
                     selection={comparison}

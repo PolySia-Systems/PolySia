@@ -109,7 +109,7 @@ test("recompose inspection first, swap the avatar and brand, retain the same rea
     .poll(() =>
       page.locator("header img:visible").evaluate((el) => (el as HTMLImageElement).currentSrc)
     )
-    .toContain("symbol-on-light")
+    .toContain("data:image/svg+xml,")
   const inspector = page.getByRole("region", { name: "Inspection" })
   await expect(inspector.locator("[data-initials]")).toHaveText("N")
   await expect(table(page).locator("[data-initials]")).toHaveCount(12)
@@ -478,6 +478,27 @@ test("system changes, shared tokens and restoration", async ({ page }) => {
   await page.goto("/")
   await expect(table(page)).toBeVisible()
   const root = page.locator("html")
+  const fit = () =>
+    table(page)
+      .locator("tbody tr")
+      .evaluateAll(
+        (rows) =>
+          rows.filter((r) => r.getBoundingClientRect().bottom + scrollY <= innerHeight).length
+      )
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await page.evaluate(() => document.fonts.ready)
+  await expect.poll(fit).toBeGreaterThanOrEqual(8)
+  const rank = table(page).locator("tbody tr").first()
+  const original = await rank.evaluate((row) => getComputedStyle(row).fontSize)
+  await expect(rank).toHaveCSS("height", "54px")
+  await button(page, "Collapse navigation").click()
+  await expect(button(page, "Expand navigation")).toBeFocused()
+  await expect.poll(fit).toBeGreaterThanOrEqual(8)
+  await button(page, "Expand navigation").press("Enter")
+  await expect(button(page, "Collapse navigation")).toBeFocused()
+  await page.setViewportSize({ width: 1440, height: 980 })
+  await expect(rank).toHaveCSS("height", "62px")
+  await expect(rank).toHaveCSS("font-size", original)
   await expect(root).toHaveCSS("color-scheme", "dark")
   await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" })
   await expect(root).toHaveCSS("color-scheme", "light")
@@ -497,11 +518,11 @@ test("system changes, shared tokens and restoration", async ({ page }) => {
   })
   await expect.poll(styles).toEqual(Array(3).fill(["rgb(133, 22, 156)", "monospace"]))
   await expect(page.locator("main [data-slot=card]").first()).toHaveCSS("border-radius", "0px")
-  await expect(button(page, "Add to comparison")).toHaveCSS("background-color", "rgb(0, 111, 86)")
+  await expect(button(page, "Try in Builder")).toHaveCSS("background-color", "rgb(0, 114, 86)")
   await expect(page.getByRole("combobox", { name: "Period" })).toHaveCSS("border-radius", "0px")
   await probe.evaluate((node) => (node as Element).remove())
   await expect.poll(styles).toEqual(before)
-  await expect(button(page, "Add to comparison")).toHaveCSS("background-color", before[0][0])
+  await expect(button(page, "Try in Builder")).toHaveCSS("background-color", before[0][0])
   await expect(page.locator("main [data-slot=card]").first()).not.toHaveCSS("border-radius", "0px")
   await page.emulateMedia({ forcedColors: "active", reducedMotion: "reduce" })
   await button(page, "Inspect Quasar").focus()
@@ -762,7 +783,9 @@ test.describe("touch and narrow layouts", () => {
     await button(page, "Inspect Tidal").tap()
     await page.context().grantPermissions([])
     await button(page, "Copy full wallet address").tap()
-    await expect(dialog.getByRole("status").filter({hasText:"Copy unavailable"})).toContainText("Select the full address")
+    await expect(dialog.getByRole("status").filter({ hasText: "Copy unavailable" })).toContainText(
+      "Select the full address"
+    )
   })
   test("extreme decimals, fractional clock, 320 reflow and doubled text", async ({
     page,

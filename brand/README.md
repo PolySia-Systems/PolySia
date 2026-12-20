@@ -1,8 +1,7 @@
 # PolySia web identity
 
-The owner supplied the selected vector signatures, compact marks and browser icon on 13 December 2026. Preserve their original colors, lettering, geometry and aspect ratios. The artwork belongs to the PolySia identity. No license for unrelated reuse is granted here.
+Use the supplied [Signal](signal.svg) unchanged for navigation, narrow headers and the application icon. The expanded wordmark uses Inter from the qualified frontend lock. Vite resolves one source. Signal red carries no financial meaning.
 
-- Use the full lockup on wide headers and the symbol on narrow headers. Match the suffix to the surface underneath the artwork.
-- Use `favicon-32.png` for the browser tab. Keep the red accent in the supplied paths separate from financial signs and selection states.
+The owner supplied the editable vector in the design assignment. Its path matches the study approved for the two Discovery views on 17 December 2026. Authorship, redistribution clearance and use at icon sizes still need confirmation before shipping. Approval of a design does not transfer rights.
 
-The frontend imports these originals. Vite fingerprints the delivered files. No tracing, recoloring or runtime font is required for the logo.
+The earlier owner-supplied artwork of 13 December remains subject to its original notice. No license for unrelated reuse is granted.

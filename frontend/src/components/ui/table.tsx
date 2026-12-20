@@ -1,12 +1,28 @@
 import * as React from "react"
 import { cn } from "cn"
 
-function Table({ className, ...props }: React.ComponentProps<"table">) {
+// Let controls and wrapped content grow the row. The compact two-line
+// rhythm applies only to opted-in tables with room for both measures.
+function Table({
+  className,
+  spacing,
+  ...props
+}: React.ComponentProps<"table"> & {
+  spacing?: "auto" | "standard" | "compact"
+}) {
   return (
-    <div data-slot="table-container" className="relative w-full overflow-x-auto">
+    <div data-slot="table-container" className="relative w-full overflow-x-auto @container/density">
       <table
         data-slot="table"
-        className={cn("w-full caption-bottom text-sm", className)}
+        data-spacing={spacing}
+        className={cn(
+          "w-full caption-bottom text-sm",
+          spacing && "@min-[36rem]/density:[&_tbody_td]:h-row",
+          spacing === "auto" &&
+            "[@media(height<50rem)_and_(pointer:fine)]:@min-[36rem]/density:[&_tbody_td]:h-dense-row",
+          spacing === "compact" && "pointer-fine:@min-[36rem]/density:[&_tbody_td]:h-dense-row",
+          className
+        )}
         {...props}
       />
     </div>

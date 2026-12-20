@@ -2,11 +2,7 @@ import { Monitor, Moon, Sun } from "lucide-react"
 import { ChoiceMenu } from "@/components/controls"
 import type { useTabAppearance } from "@/platform/preferences/settings"
 import { modes } from "@/domain/preferences"
-import lightLogo from "../../../brand/lockup-on-light.svg"
-import darkLogo from "../../../brand/lockup-on-dark.svg"
-import lightMark from "../../../brand/symbol-on-light.svg"
-import darkMark from "../../../brand/symbol-on-dark.svg"
-
+import signal from "../../../brand/signal.svg"
 import type { LucideIcon } from "lucide-react"
 import { useLayoutEffect } from "react"
 import {
@@ -25,7 +21,7 @@ const signs = { system: <Monitor />, light: <Sun />, dark: <Moon /> }
 function Logo({ home, compact }: { home: () => void; compact: boolean }) {
   return (
     <a
-      className="inline-flex min-w-target min-h-target items-center shrink-0 [&_img]:h-target [&_img]:w-auto [&_img]:object-contain"
+      className="inline-flex min-w-target min-h-target items-center justify-center gap-2 shrink-0 text-foreground"
       href="/"
       onClick={(event) => {
         if (!event.metaKey && !event.ctrlKey && !event.shiftKey) {
@@ -35,14 +31,12 @@ function Logo({ home, compact }: { home: () => void; compact: boolean }) {
       }}
       aria-label="PolySia home"
     >
-      <picture className="dark:hidden">
-        <source media="(max-width: 760px)" srcSet={lightMark} />
-        <img alt="PolySia" src={compact ? lightMark : lightLogo} />
-      </picture>
-      <picture className="hidden dark:block">
-        <source media="(max-width: 760px)" srcSet={darkMark} />
-        <img alt="PolySia" src={compact ? darkMark : darkLogo} />
-      </picture>
+      <img alt="PolySia" className={compact ? "size-7" : "size-8"} src={signal} />
+      {!compact && (
+        <span aria-hidden className="text-[1.4375rem] font-bold tracking-tight">
+          PolySia
+        </span>
+      )}
     </a>
   )
 }
@@ -73,13 +67,13 @@ export function Navigation<T extends string>({
   useLayoutEffect(() => setOpenMobile(false), [route, setOpenMobile])
   const group = (name: Link<T>["group"]) => (
     <SidebarGroup>
-      {name !== "Workspace" && (
+      {
         <span
           className={collapsed ? "sr-only" : "text-caption font-medium px-2 text-muted-foreground"}
         >
           {name}
         </span>
-      )}
+      }
       <SidebarMenu aria-label={name}>
         {items
           .filter((item) => item.group === name)
@@ -107,7 +101,7 @@ export function Navigation<T extends string>({
       className={
         collapsed || mobile
           ? "justify-center px-0 w-target border-transparent shadow-none [&>span]:hidden [&>svg:last-child]:hidden"
-          : "border-transparent w-full shadow-none"
+          : "border-transparent w-full shadow-none px-1.5 text-caption"
       }
       label="Appearance for this tab"
       icon={signs[theme.value]}
@@ -123,7 +117,7 @@ export function Navigation<T extends string>({
         <header>
           <SidebarHeader className={mobile ? "px-3 py-1.5" : "justify-center"}>
             <Logo compact={mobile || collapsed || mode === "rail"} home={() => navigate(home)} />
-            <SidebarTrigger location={location} />
+            {mode !== "wide" && <SidebarTrigger location={location} />}
             {mobile && appearance}
           </SidebarHeader>
         </header>
@@ -133,9 +127,10 @@ export function Navigation<T extends string>({
         <SidebarContent>
           {group("Research")}
           {group("Simulations")}
+          {group("Workspace")}
         </SidebarContent>
         <SidebarFooter>
-          {group("Workspace")}
+          {mode === "wide" && <SidebarTrigger location={location} />}
           {!mobile && appearance}
         </SidebarFooter>
       </nav>

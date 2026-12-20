@@ -111,8 +111,8 @@ export async function substitute(
                 : [
                     { find: "@/components/ui/avatar", replacement: resolve("tests/initials.tsx") },
                     {
-                      find: "../../../brand/lockup-on-light.svg",
-                      replacement: resolve("../brand/symbol-on-light.svg"),
+                      find: "../../../brand/signal.svg",
+                      replacement: resolve("tests/initials.tsx"),
                     },
                   ]),
             ],

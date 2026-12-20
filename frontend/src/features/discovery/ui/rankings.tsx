@@ -169,7 +169,11 @@ export function Rankings({ board, selection, active, inspect, sortBy }: Props) {
     enableRowSelection: (row) => canToggle(row.id),
   })
   return (
-    <Table aria-label="Trader rankings" className="table-fixed tabular-nums @max-[18rem]:block">
+    <Table
+      spacing="auto"
+      aria-label="Trader rankings"
+      className="table-fixed tabular-nums @max-[18rem]:block"
+    >
       <TableHeader className="@max-[18rem]:hidden">
         {table.getHeaderGroups().map((group) => (
           <TableRow key={group.id} className="bg-background/70">
@@ -197,7 +201,7 @@ export function Rankings({ board, selection, active, inspect, sortBy }: Props) {
               <TableCell
                 key={cell.id}
                 className={
-                  "h-row @max-[36rem]:h-16 @max-[36rem]:text-caption @max-[18rem]:h-auto @max-[18rem]:min-w-0 " +
+                  "@max-[36rem]:h-16 @max-[36rem]:text-caption @max-[18rem]:h-auto @max-[18rem]:min-w-0 " +
                   columnLayout[cell.column.id]
                 }
               >

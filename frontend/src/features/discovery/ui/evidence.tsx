@@ -57,34 +57,51 @@ function TraderEvidence({
         className={
           action
             ? "grid gap-x-3 grid-cols-2 @max-[18rem]:grid-cols-1 @min-[54rem]:grid-cols-1 @min-[54rem]:divide-y"
-            : "grid grid-cols-2 gap-3 @max-[18rem]:grid-cols-1 mt-2 border-t pt-2 mb-2"
+            : "grid gap-2 mt-3 mb-2"
         }
       >
-        {metricOptions(board.family).map((metric) => {
-          const maximum = scale?.[metric]
-          const amount = chartAmount(row[metric])
-          return (
-            <div key={metric} className={action ? "min-w-0 @min-[54rem]:py-3" : "min-w-0"}>
-              <dt className="text-caption text-muted-foreground">
-                {metrics[metric]} · {board.definitions[metric].unit}
-              </dt>
-              <dd className="font-semibold text-base tabular-nums wrap-anywhere @min-[54rem]:text-2xl">
-                <MetricValue kind={presentation[metric]} value={row[metric]} />
-                {maximum !== undefined && amount !== null && (
-                  <span
-                    aria-hidden
-                    className="block h-1 rounded-full bg-muted @max-[22rem]:hidden @min-[54rem]:mt-2"
-                  >
+        {metricOptions(board.family)
+          .toSorted((a, b) => Number(b === board.sort) - Number(a === board.sort))
+          .map((metric) => {
+            const maximum = scale?.[metric]
+            const amount = chartAmount(row[metric])
+            return (
+              <div
+                key={metric}
+                className={
+                  action
+                    ? "min-w-0 @min-[54rem]:py-3"
+                    : metric === board.sort
+                      ? "min-w-0"
+                      : "flex items-baseline gap-1 flex-wrap justify-between border-t pt-2 min-w-0"
+                }
+              >
+                <dt className="text-caption text-muted-foreground">
+                  {metrics[metric]} · {board.definitions[metric].unit}
+                </dt>
+                <dd
+                  className={
+                    !action && metric === board.sort
+                      ? "font-semibold tabular-nums mt-1 text-2xl @min-[19rem]:text-3xl @min-[24rem]:text-4xl tracking-tight wrap-anywhere"
+                      : "font-semibold text-base tabular-nums wrap-anywhere @min-[54rem]:text-2xl"
+                  }
+                >
+                  <MetricValue kind={presentation[metric]} value={row[metric]} />
+                  {maximum !== undefined && amount !== null && (
                     <span
-                      className="block rounded-full h-full bg-primary"
-                      style={{ width: (amount / maximum) * 100 + "%" }}
-                    />
-                  </span>
-                )}
-              </dd>
-            </div>
-          )
-        })}
+                      aria-hidden
+                      className="block h-1 rounded-full bg-muted @max-[22rem]:hidden @min-[54rem]:mt-2"
+                    >
+                      <span
+                        className="block rounded-full h-full bg-primary"
+                        style={{ width: (amount / maximum) * 100 + "%" }}
+                      />
+                    </span>
+                  )}
+                </dd>
+              </div>
+            )
+          })}
       </dl>
     </>
   )
@@ -96,6 +113,7 @@ export function TraderDetails({
   selection,
   research,
   zone,
+  tryBuy,
   children,
 }: {
   board: Board
@@ -103,6 +121,7 @@ export function TraderDetails({
   selection: Selection
   research: Standing
   zone: string
+  tryBuy?: () => void
   children?: React.ReactNode
 }) {
   const { toggle, canToggle, rowSelection } = selection
@@ -112,12 +131,18 @@ export function TraderDetails({
     <>
       <TraderEvidence board={board} row={row} />
       <p className="text-caption text-muted-foreground">{board.definitions[board.sort].meaning}</p>
-      <Alert tone="info" className="my-1 gap-1.5 py-1.5 px-2 text-caption">
+      <p className="my-2 flex gap-2 items-start text-caption text-muted-foreground">
+        <Info aria-hidden className="size-4 shrink-0 mt-0.5" />
         Rank reflects {metrics[board.sort]}. It does not measure copy suitability.
-      </Alert>
+      </p>
+      {tryBuy && (
+        <Button id={"try-" + row.address} className="w-full" onClick={tryBuy}>
+          Try in Builder <ArrowUpRight aria-hidden />
+        </Button>
+      )}
       <Button
         className="mt-1 w-full"
-        variant={added ? "outline" : "default"}
+        variant={tryBuy || added ? "outline" : "default"}
         disabled={disabled}
         onClick={() => toggle(row.address)}
       >
