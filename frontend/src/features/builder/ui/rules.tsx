@@ -191,6 +191,12 @@ export function StrategyRules({ state: s }: { state: BuilderState }) {
     const next = { ...(r ?? defaults), ...update }
     for (const key of Object.keys(next) as (keyof Rules)[])
       if (next[key] === undefined) delete next[key]
+    if ((next.windows?.length ?? 0) < (r?.windows?.length ?? 0)) {
+      // Removing a row can also give its index to a different range. Leave
+      // the disappearing control before React reuses its DOM node.
+      editing.current = null
+      timing.current?.focus()
+    }
     s.change({ rules: next })
   }
   function fields(labels: Partial<typeof numeric>) {
