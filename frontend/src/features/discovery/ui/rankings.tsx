@@ -206,7 +206,9 @@ export const Rankings = memo(function Rankings(props: Props) {
               )
             return (
               <>
-                <span className="hidden @max-[18rem]:inline">Events or all-time PnL · USDC </span>
+                <span className="hidden @max-[18rem]:inline">
+                  {metrics[metric]} · {board.definitions[metric].unit}{" "}
+                </span>
                 <MetricValue
                   kind={presentation[metric]}
                   decimals={scales.get(metric)}

@@ -5,18 +5,47 @@ import { walletSet } from "@/domain/wallet"
 import { MetricValue } from "@/financial/values"
 import { Button } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
-export function FollowerDifference({ a, b }: { a: Result; b: Result }) {
-  if (!a.facts || !b.facts) return <p>Difference unavailable. Inspect the missing result below.</p>
+function FollowerDifference({ a, b, dates }: { a: Result; b: Result; dates: Dates }) {
+  const [previous, remember] = useState("")
+  const historical = previous && (
+    <p className="text-muted-foreground">Previous comparison only · {previous}</p>
+  )
+  if (!a.facts || !b.facts)
+    return (
+      <>
+        <p>Difference unavailable. Inspect the missing result below.</p>
+        {historical}
+      </>
+    )
   if (
     !matchingTerms(a.report.config, b.report.config) ||
     a.report.period.start_ms !== b.report.period.start_ms ||
     a.report.period.end_exclusive_ms !== b.report.period.end_exclusive_ms ||
     a.report.config.leader === b.report.config.leader
   )
-    return <p>Separate results only. The wallets, terms or dates do not support this comparison.</p>
+    return (
+      <>
+        <p>Separate results only. The wallets, terms or dates do not support this comparison.</p>
+        {historical}
+      </>
+    )
   const gross = a.facts.gross - b.facts.gross
   const net = a.facts.net - b.facts.net
   const cost = a.facts.fees - b.facts.fees
+  const dated =
+    dates.from +
+    " to " +
+    dates.through +
+    " UTC · " +
+    (net === 0n
+      ? "Tie"
+      : (net > 0n ? "A" : "B") + " ahead by " + signed(net < 0n ? -net : net) + " USD") +
+    " after fees · A " +
+    signed(a.facts.net) +
+    " USD · B " +
+    signed(b.facts.net) +
+    " USD"
+  if (previous !== dated) remember(dated)
   const lead = (v: bigint) =>
     v === 0n ? "a tie" : (v > 0n ? "A" : "B") + " led by " + signed(v < 0n ? -v : v) + " USD"
   return (
@@ -41,7 +70,7 @@ function Pair({ addresses, dates }: { addresses: string[]; dates: Dates }) {
       <p>
         {dates.from} through {dates.through} UTC
       </p>
-      <FollowerDifference a={left} b={right} />
+      <FollowerDifference a={left} b={right} dates={dates} />
       {[left, right].map(({ facts, gap, report, retry }, index) => (
         <div key={addresses[index]}>
           <strong>

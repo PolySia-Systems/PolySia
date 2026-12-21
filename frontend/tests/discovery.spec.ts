@@ -1,4 +1,4 @@
-import { sample } from "./observations.ts"
+import { frozenPair, sample, standingFacts } from "./observations.ts"
 import { test, expect, type Page, type TestInfo } from "@playwright/test"
 import { AxeBuilder } from "@axe-core/playwright"
 import { substitute } from "./substitution.ts"
@@ -1844,6 +1844,46 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
     reads++
     return route.fulfill({ json: receipt })
   })
+  const workspace = await (await page.request.get(sample + "/api/workspace")).json()
+  const drafts = ["a", "b"].map((digit) => ({
+    id: digit + "73016db-a050-453d-8201-930b575c4224",
+    address: address(digit),
+    revision: 1,
+    name: "Namesake",
+    budget_usd: "10.00",
+    entry_usd: "1.00",
+    policy: "hold_to_resolution",
+    preview: "Inactive draft",
+    edit_base: digit.repeat(64),
+    terms_id: digit.repeat(64),
+  }))
+  const linked_runs = drafts.map(({ id, address, name, revision }, i) => ({
+    run_id: (i ? "b" : "a") + "53016db-a050-453d-8201-930b575c4224",
+    address,
+    name,
+    draft_id: id,
+    draft_revision: revision,
+    source: "public",
+    start_ms: Math.floor(Date.now() / 86400000) * 86400000 - 14 * 86400000 - 1,
+  }))
+  const selections = drafts.map(({ address, name }, i) => ({
+    address,
+    name,
+    family: "predictions",
+    revision: 1,
+    visible: true,
+    label: "",
+    note: "",
+    saved_at: observed_at,
+    evidence: standingFacts(
+      ranked,
+      { ...ranked.rows[i], address, name },
+      (i ? "c" : "d").repeat(64)
+    ),
+  }))
+  await page.route("**/api/workspace", (r) =>
+    r.fulfill({ json: { ...workspace, drafts, linked_runs, selections } })
+  )
   await substitute(page, info, "follower")
   await button(page, "Find traders").click()
   expect(reads).toBe(0)
@@ -1870,11 +1910,12 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
     await reflow(page)
     await capture(page, info, "costs-" + width)
     await page.evaluate(() => {
-      Object.assign(window, { withdrawn: true })
       window.dispatchEvent(new Event("coverage"))
     })
     await expect(result).toContainText("Closing receipt unavailable")
     await expect(result).not.toContainText("led by")
+    await expect(result).toContainText("Previous comparison")
+    await expect(result).toContainText("B ahead by 0.30 USD")
     await expect(result).toContainText("0.50")
     await button(page, "Check report again").click()
     await expect(result).toContainText("B led by 0.30 USD")
@@ -1885,4 +1926,175 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
   await button(page, "Find traders").click()
   await expect(button(page, "Compare 2 selected traders")).toBeEnabled()
   expect(reads).toBe(1)
+  await checkFrozenPair(page, ranked, workspace)
 })
+
+async function checkFrozenPair(
+  page: Page,
+  board: import("../src/generated/api/types.gen.ts").ResearchBoard,
+  workspace: import("../src/generated/api/types.gen.ts").WorkspaceResponse
+) {
+  const { records, basis, revision, buyer } = frozenPair
+  const [a, b] = records
+  let crossed = false,
+    writes = 0,
+    lookups = 0
+  const row = (who: typeof a, values = who) => ({
+    address: who.user_id,
+    name: who.user_name,
+    rank: values.rank_pnl,
+    pnl: values.pnl,
+    volume: values.volume,
+  })
+  const ranked = {
+    ...board,
+    observed_at: basis.boards[0].observed_at,
+    next_cursor: null,
+    rows: [row(a), ...board.rows.slice(1, 12)],
+  }
+  const frame = {
+    ranked,
+    revision,
+    basis,
+    buyers: [
+      buyer,
+      ...Array.from({ length: 11 }, (_, i) => ({
+        ...buyer,
+        address: "0x" + (i + 101).toString(16).padStart(40, "0"),
+      })),
+    ],
+  }
+  let current = frame
+  await page.route("**/api/explore-sample", (r) => r.fulfill({ json: current }))
+  let mismatch = false
+  function standing(who: typeof a) {
+    const item = row(who, crossed ? (who === a ? b : a) : who)
+    const { next_cursor: _, ...rest } = ranked
+    const { observed_at, observation_id } = who
+    return {
+      ...rest,
+      observed_at,
+      address: item.address,
+      observation_id,
+      rows: [item],
+      projection: {
+        ...standingFacts({ ...ranked, observed_at }, item, observation_id),
+        ...(who === b ? { discovery: { revision, basis, buyer } } : {}),
+      },
+    }
+  }
+  await page.route("**/api/explore-wallet?*", (r) => {
+    const q = new URL(r.request().url()).searchParams
+    const who = records.find((rec) => rec.user_id === q.get("address"))!
+    expect(q.get("discovery")).toBe(who === b ? revision : null)
+    lookups++
+    return r.fulfill({ json: standing(who) })
+  })
+  await page.route("**/api/workspace", (r) => {
+    const evidence = standing(b).projection
+    return r.fulfill({
+      json: mismatch
+        ? {
+            ...workspace,
+            selections: [
+              {
+                address: b.user_id,
+                name: b.user_name,
+                family: "predictions",
+                revision: 1,
+                visible: true,
+                label: "",
+                note: "Different receipt",
+                saved_at: b.observed_at,
+                evidence: {
+                  ...evidence,
+                  observation_id: "e".repeat(64),
+                  discovery: { ...evidence.discovery, revision: "d".repeat(64) },
+                },
+              },
+            ],
+          }
+        : workspace,
+    })
+  })
+  await page.route("**/api/selection", (r) => {
+    expect(r.request().postDataJSON().observation_id).toBe(b.observation_id)
+    writes++
+    return r.abort()
+  })
+  await page.reload()
+  await button(page, "Find traders").click()
+  await button(page, "Search once").click()
+  const grid = page.getByRole("table", { name: "Traders in the sample" })
+  const boxes = grid.getByRole("checkbox")
+  await boxes.nth(1).check()
+  const compare = button(page, "Compare 2 selected traders")
+  for (const [width, height] of [
+    [1280, 720],
+    [390, 844],
+  ]) {
+    await page.setViewportSize({ width, height })
+    for (const i of [12, 22]) {
+      await boxes.nth(i).check()
+      await expect(compare).toBeInViewport({ ratio: 1 })
+      expect(
+        await compare.evaluate((el) => {
+          const r = el.getBoundingClientRect()
+          return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+        })
+      ).toBe(true)
+      await boxes.nth(i).uncheck()
+    }
+  }
+  await boxes.first().check()
+  current = {
+    ...frame,
+    revision: "c".repeat(64),
+    buyers: [{ ...buyer, at: "2027-01-03T00:00:00Z" }, ...frame.buyers.slice(1)],
+    ranked: { ...ranked, rows: ranked.rows.slice(1) },
+  }
+  await button(page, "Check again").click()
+  await expect(page.getByText(/buyer records withheld/)).toBeVisible()
+  await expect(boxes).toHaveCount(frame.buyers.length + ranked.rows.length - 2)
+  await expect(button(page, "Try in Builder")).toHaveCount(0)
+  await compare.click()
+  const sheet = page.getByRole("dialog")
+  await expect(sheet).toContainText("Earlier sample")
+  const review = async (who: typeof a) => {
+    const item = sheet.locator('[id="choice-' + who.user_id + '"]')
+    await item
+      .getByRole("button", { name: /standing/i })
+      .first()
+      .click()
+    if (crossed) {
+      await expect(item).toContainText("An observation conflicts")
+      await expect(
+        sheet.getByRole("button", { name: /Save research|Assess this wallet/ })
+      ).toHaveCount(0)
+    } else {
+      const expected = who.user_id === b.user_id ? "17,728.225424" : "22,053,933.752321"
+      const standing = item
+        .locator("div")
+        .filter({ has: page.getByRole("heading", { name: /PnL standing/ }) })
+        .last()
+      await expect(standing).toContainText(expected)
+      await expect(standing).toContainText("Rank " + who.rank_pnl)
+    }
+  }
+  for (const who of [b, a]) await review(who)
+  crossed = true
+  for (const who of [b, a]) await review(who)
+  crossed = false
+  for (const who of [a, b]) await review(who)
+  await sheet.getByRole("button", { name: "Save research" }).click()
+  const check = sheet.getByRole("button", { name: "Check saved research" })
+  await expect(check).toBeFocused()
+  await expect(check).toBeInViewport({ ratio: 1 })
+  await expect(sheet).toContainText("Save unconfirmed")
+  mismatch = true
+  await check.click()
+  await expect(sheet).toContainText("A different standing is on file")
+  await expect(check).toBeEnabled()
+  await expect(sheet.getByText(/Saved · revision|Retry identical bookmark/)).toHaveCount(0)
+  expect([lookups, writes]).toEqual([6, 1])
+}

@@ -4,17 +4,19 @@ import { useState } from "react"
 import { useReviewedEvidence } from "@/platform/workspace/evidence"
 import { workspaceQuery, readBack } from "@/platform/workspace/query"
 import { useAction, readbackConflict, useProtect } from "@/platform/workspace/action"
-import { inspect, saveObservation, type Observation } from "../data/standing"
+import { inspect, saveObservation, matchesObservation, type Observation } from "../data/standing"
 import type { Scope } from "../model/scope"
 import type { Board } from "../model/markets"
 import type { Target } from "@/domain/target"
+import type { Selection } from "./comparison"
 const identity = ({ family, period, category }: Scope | Observation, address: string) =>
   JSON.stringify([family, category, period, address])
 type Pending = { data: Observation; conflict: boolean; retry?: boolean }
 export function useStanding(
   scope: Scope,
   build?: (intent: Target) => void,
-  discovery?: Board["discovery"]
+  discovery?: Board["discovery"],
+  picks: Selection["picks"] = []
 ) {
   const client = useQueryClient()
   const records = useQuery({ ...workspaceQuery, select: (w) => w.selections })
@@ -25,11 +27,9 @@ export function useStanding(
   const [receipt, setReceipt] = useState<Observation>()
   const [inspected, setInspected] = useState("")
   const [pending, setPending] = useState<Pending[]>([])
+  const [compared, setCompared] = useState<Observation[]>([])
   const [status, setStatus] = useState<{ key: string; text: string }>()
-  const verify = useReviewedEvidence(
-    client,
-    pending.map((p) => p.data)
-  )
+  const verify = useReviewedEvidence(client, [...pending.map((p) => p.data), ...compared])
   const capture = useAction(async (args: Parameters<typeof inspect>[0]) => {
     const verified = await inspect(args)
     verify(verified, client.getQueryData(workspaceQuery.queryKey)!)
@@ -63,7 +63,8 @@ export function useStanding(
         (durable.revision === response.revision && durable.visible !== response.visible))
     )
       throw new Error("Check saved research again.")
-    const same = durable?.evidence.observation_id === data.observation_id
+    const same = !!durable && matchesObservation(durable.evidence, data)
+    if (!response && !conflict && !same) return
     setPending(without)
     setStatus({
       key,
@@ -80,8 +81,11 @@ export function useStanding(
   })
   const busy = capture.isPending || save.isPending
   useProtect(save.isPending || !!pending.length)
-  const origin = discovery?.buyers.some((r) => r.address === receipt?.address)
-    ? discovery.revision
+  const source = (address: string) =>
+    picks.find((p) => p.row.address === address)?.board.discovery ?? discovery
+  const frame = receipt && source(receipt.address)
+  const origin = frame?.buyers.some((r) => r.address === receipt?.address)
+    ? frame.revision
     : undefined
   const standing =
     receipt &&
@@ -119,8 +123,17 @@ export function useStanding(
       save.clear()
       setInspected(identity(scope, address))
       setStatus(undefined)
-      const data = await capture.run({ scope, address, discovery })
-      if (data) setReceipt(data)
+      const data = await capture.run({ scope, address, discovery: source(address) })
+      if (data) {
+        setReceipt(data)
+        const selected = (value: Observation) =>
+          picks.some((p) => p.row.address === value.address && p.board.family === value.family)
+        if (selected(data))
+          setCompared((history) => [
+            ...history.filter((v) => selected(v) && v.address !== address),
+            data,
+          ])
+      }
     },
     assess:
       build &&

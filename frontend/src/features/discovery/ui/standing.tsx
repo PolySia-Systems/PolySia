@@ -35,6 +35,25 @@ export function Profile({
   const [open, setOpen] = useState(reviewTarget)
   const reviewButton = useRef<HTMLButtonElement>(null)
   const bookmark = useRef<HTMLButtonElement>(null)
+  const check = useRef<HTMLButtonElement>(null)
+  const outcome = useRef<HTMLParagraphElement>(null)
+  const saving = useRef(false)
+  useLayoutEffect(() => {
+    if (!saving.current || research.busy) return
+    saving.current = false
+    const target = check.current ?? outcome.current ?? bookmark.current
+    const active = document.activeElement
+    if (
+      target &&
+      (active === document.body ||
+        active === target.closest('[role="dialog"]') ||
+        active === bookmark.current ||
+        active === check.current)
+    ) {
+      target.focus({ preventScroll: true })
+      target.scrollIntoView({ block: "center" })
+    }
+  }, [research.busy, pending, research.status])
   const requested = useRef(false)
   useLayoutEffect(() => {
     if (!requested.current || research.busy) return
@@ -153,18 +172,30 @@ export function Profile({
               <code>{data.observation_id ?? "No receipt available"}</code>
             </CollapsibleContent>
           </Collapsible>
-          {record ? (
+          {pending ? (
+            <Alert>
+              Save unconfirmed · {periods[pending.data.period]} ·{" "}
+              {observationTime(pending.data.observed_at, zone, true)}.
+              {record
+                ? " A different standing is on file. This request is still unresolved."
+                : " Check the workspace before trying again."}
+            </Alert>
+          ) : record ? (
             <p>
               Saved{!record.visible ? " · hidden" : ""} · revision {record.revision}. First evidence
               from {observationTime(record.evidence.observed_at, zone, true)} retained.
             </p>
-          ) : data.observation_id && !data.stale ? (
+          ) : data.observation_id && !data.stale && !research.error ? (
             <>
               <Button
-                disabled={research.busy || !!pending || !!research.error}
+                disabled={research.busy}
                 className="scroll-mb-6"
                 ref={bookmark}
-                onClick={research.save}
+                focusableWhenDisabled
+                onClick={() => {
+                  saving.current = true
+                  void research.save()
+                }}
               >
                 <Bookmark data-icon="inline-start" /> Save research
               </Button>
@@ -179,19 +210,37 @@ export function Profile({
             <p>Refresh for a current recorded standing before saving.</p>
           )}
           {research.saveError && <Alert>{research.saveError.message}</Alert>}
-          {research.status && <p role="status">{research.status}</p>}
+          {research.status && (
+            <p ref={outcome} tabIndex={-1} role="status">
+              {research.status}
+            </p>
+          )}
           {research.assess && (
             <Button variant="outline" disabled={research.busy} onClick={research.assess}>
               Assess this wallet
             </Button>
           )}
           {pending?.retry && !record && (
-            <Button disabled={research.busy} onClick={() => research.retry(pending)}>
+            <Button
+              disabled={research.busy}
+              onClick={() => {
+                saving.current = true
+                void research.retry(pending)
+              }}
+            >
               Retry identical bookmark
             </Button>
           )}
           {pending && (
-            <Button disabled={research.busy} onClick={() => research.check(pending)}>
+            <Button
+              ref={check}
+              focusableWhenDisabled
+              disabled={research.busy}
+              onClick={() => {
+                saving.current = true
+                void research.check(pending)
+              }}
+            >
               Check saved research
             </Button>
           )}

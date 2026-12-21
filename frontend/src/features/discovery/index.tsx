@@ -296,7 +296,12 @@ export function Discovery({
         : document.getElementById("rank-by-" + sort)
       )?.focus()
   }, [compactSort, sort, visible])
-  const research = useStanding({ family, category, period, sort }, build, board?.discovery)
+  const research = useStanding(
+    { family, category, period, sort },
+    build,
+    board?.discovery,
+    comparison.picks
+  )
   if (!visible)
     return research.pending.length ? (
       <WorkspaceNotice>
@@ -310,7 +315,13 @@ export function Discovery({
     ) : null
   const sample = board?.discovery
   const tryBuy =
-    board && active && family === "predictions" && !isStale && !query.isFetching && !board.stale
+    board &&
+    active &&
+    family === "predictions" &&
+    !isStale &&
+    !query.isFetching &&
+    !discovery.pending &&
+    !board.stale
       ? () => {
           highlight(active)
           build({
@@ -382,7 +393,7 @@ export function Discovery({
         <h1 className="@max-[36rem]:text-[1.625rem]" ref={rankStart} tabIndex={-1}>
           Trader discovery
         </h1>
-        <div className="ms-auto flex justify-end">
+        <div className="ms-auto flex max-w-full flex-wrap justify-end">
           {!chartOnly && (
             <Button
               variant="ghost"
@@ -475,6 +486,12 @@ export function Discovery({
               trades from the last 21 days. One search uses up to three pages, six attempts
               including retries. No monitoring or trading.
             </p>
+          )}
+          {!!sample?.withheld && (
+            <Alert>
+              {sample.withheld} buyer records withheld. Event details or timing could not be
+              verified.
+            </Alert>
           )}
           {discovery.error && (
             <Alert>
@@ -642,7 +659,7 @@ export function Discovery({
         <>
           <div className={chartOnly ? "grid min-w-0" : boardLayout}>
             <div hidden={chartOnly || (narrow && view === "chart")}>
-              <Card>
+              <Card className={sample ? "overflow-clip" : undefined}>
                 <Rankings
                   gesture={activation("table")}
                   board={board}
@@ -652,7 +669,12 @@ export function Discovery({
                   sortBy={sortBy}
                   observeSort={observeSort}
                 />
-                <footer className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-t text-caption text-muted-foreground @max-[36rem]:px-2 @max-[36rem]:text-xs [&>div]:flex [&>div]:gap-2">
+                <footer
+                  className={
+                    (sample && compareBelow ? "sticky bottom-0 z-10 bg-card " : "") +
+                    "flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-t text-caption text-muted-foreground @max-[36rem]:px-2 @max-[36rem]:text-xs [&>div]:flex [&>div]:gap-2"
+                  }
+                >
                   <span>
                     {board.rows.length} {board.rows.length === 1 ? "trader" : "traders"}{" "}
                     {paging.number === null ? "on this page" : "on page " + paging.number} ·{" "}

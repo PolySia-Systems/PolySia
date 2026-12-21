@@ -82,7 +82,10 @@ export function useRankings(
       error: acquisition.error,
       async scan() {
         const found = await acquisition.run(undefined)
-        if (found) setSample(found)
+        if (found) {
+          setSubject((current) => current ?? found.rows[0]?.address)
+          setSample(found)
+        }
       },
     },
     board,

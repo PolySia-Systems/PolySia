@@ -659,7 +659,7 @@ export function reportQuery(id: string, dates?: Interval) {
 }
 
 function terms(config: RunResponse["config"]) {
-  const { leader, draft, start_ms, ...policy } = config
+  const { leader: _leader, draft: _draft, start_ms: _start, ...policy } = config
   return policy
 }
 export function matchingTerms(left: RunResponse["config"], right: RunResponse["config"]) {

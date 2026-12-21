@@ -34,11 +34,20 @@ export function useClosed(address: string, dates: Dates) {
     !report ||
     !("period" in report) ||
     !ledger ||
+    report.run !== link.run_id ||
     report.config.leader !== address ||
+    report.config.start_ms !== link.start_ms ||
+    report.period.start_ms !== Date.parse(dates.from) ||
+    report.period.end_exclusive_ms !== Date.parse(dates.through) + 86400000 ||
     report.config.draft?.id !== link.draft_id ||
     report.config.draft.revision !== link.draft_revision
   )
     return { gap: "A matching report could not be verified.", retry: query.refetch }
+  if (report.period.equity.boundaries.at(-1)?.at_ms !== report.period.end_exclusive_ms)
+    return {
+      gap: "Closing receipt unavailable. Check the last UTC boundary.",
+      retry: query.refetch,
+    }
   const facts = closedResult(report, ledger)
   return facts
     ? { facts, report }

@@ -4,7 +4,7 @@ export { hasVolume }
 import { metricKeys } from "@/domain/ranking"
 export { metricKeys }
 export type Sample = import("@/generated/api/types.gen").ExploreSampleResponse
-export type Board = ResearchBoard & { discovery?: Omit<Sample, "ranked"> }
+export type Board = ResearchBoard & { discovery?: Omit<Sample, "ranked"> & { withheld: number } }
 export type Trader = Board["rows"][number]
 export type Market = Board["family"]
 export type Period = Board["period"]

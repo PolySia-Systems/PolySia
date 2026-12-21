@@ -35,6 +35,9 @@ export function useComparison(board: Board | undefined) {
     return {
       rowSelection,
       picks: available,
+      earlierSample: available.some(
+        (p) => p.board.discovery && p.board.discovery.revision !== board?.discovery?.revision
+      ),
       earlier:
         !!board &&
         available.some(

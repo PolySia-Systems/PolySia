@@ -360,6 +360,12 @@ export function Comparison({
           <span className="inline-block">Picks stay in this tab.</span>
         </SheetDescription>
         {shared && provenance(first)}
+        {selection.earlierSample && (
+          <p className="text-caption text-warning">
+            Earlier sample · Picks keep their original evidence. Remove and reselect to use the
+            current sample. An expired sample cannot verify a new standing.
+          </p>
+        )}
         {selection.earlier && (
           <p className="text-caption text-warning">
             Earlier snapshot · Picks keep their original rankings. The board was observed at{" "}
@@ -378,7 +384,7 @@ export function Comparison({
           </p>
         )}
       </SheetHeader>
-      {board.discovery && picks.length === 2 && (
+      {picks.some((p) => p.board.discovery) && picks.length === 2 && (
         <FollowerCheck
           key={picks.map((p) => p.row.address).join("/")}
           addresses={picks.map((p) => p.row.address)}

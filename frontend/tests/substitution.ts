@@ -15,20 +15,17 @@ export async function substitute(
     // Controlled receipt boundary only. Keep the actual comparison, exact money
     // projection, request paths, disclosure and selection owners in the build.
     targets.set(
-      "features/discovery/state/use-closed.ts",
+      "platform/workspace/independent.ts",
       `
-      import {useSyncExternalStore} from "react"
-      import {closedResult} from "@/domain/follower"
-      export {matchingTerms} from "@/platform/workspace/independent"
-      function subscribe(listener) {
-        window.addEventListener("coverage", listener)
-        return () => window.removeEventListener("coverage", listener)
-      }
-      export function useClosed(address, dates) {
-        const missing = useSyncExternalStore(subscribe,()=>window.withdrawn)
+      export * from "./independent.ts?qualified"
+      export function reportQuery(id, dates) {
+        const queryKey=["runExport",id,dates]
+        return {queryKey,retry:false,queryFn:({client})=>{
+        const link=client.getQueryData(["workspace"]).linked_runs.find(r=>r.run_id===id)
+        const address=link.address
         const a = address[12] === "a"
         const day=86400000, start=Date.parse(dates.from), stop=start+14*day
-        const config={leader:address,source:"public",start_ms:start-1,budget:"10",latency_limit_ms:30000}
+        const config={leader:address,source:"public",start_ms:link.start_ms,draft:{id:link.draft_id,revision:link.draft_revision},budget:"10",latency_limit_ms:30000}
         const point=(at_ms,equity_usd)=>({at_ms,equity_usd,allocation_usd:"10",status:"verified flat"})
         const journal=[]
         for(let t=start;t<=stop;t+=30000)
@@ -37,10 +34,13 @@ export async function substitute(
           equity:{boundaries:[point(start,"10"),point(stop,a?"9.80":"10.10")]},
           activity:{allocated_usd:"0",fees_usd:a?"0.50":"0.10"},cash_receipts:{missing:0},
           decision_summary:{filled_orders:1,follower_result_usd:a?"-0.20":"0.10"}}
-        const report={period,config,run:address}
-        if(missing && !a) journal.pop()
-        const facts=closedResult(report,{config,run:address,journal})
-        return facts ? {facts,report} : {gap:"Closing receipt unavailable",retry:()=>{window.withdrawn=false; window.dispatchEvent(new Event("coverage"))}}
+        const report={period,config,run:id}
+        client.setQueryData(["runExport",id,undefined],{config,run:id,journal})
+        if(!a) window.addEventListener("coverage",()=>{
+          client.setQueryData(queryKey, {...report,period:{...period,equity:{boundaries:period.equity.boundaries.slice(0,1)}}})
+        },{once:true})
+        return report
+        }}
       }
     `
     )

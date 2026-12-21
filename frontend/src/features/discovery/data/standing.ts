@@ -6,9 +6,16 @@ import { policy, ReadError } from "@/platform/transport/client"
 import { matchingDefinitions } from "@/domain/ranking"
 import { checkRanking } from "./board"
 import { identical } from "@/platform/transport/values"
+import { observation } from "@/domain/observation"
 import type { Board } from "../model/markets"
 import type { Scope } from "../model/scope"
 export type Observation = import("@/generated/api/types.gen").ExploreWalletResponse
+export function matchesObservation(
+  saved: import("@/generated/api/types.gen").WorkspaceResponse["selections"][number]["evidence"],
+  data: Observation
+) {
+  return !!data.projection && identical(observation(saved), observation(data.projection))
+}
 export async function inspect({
   scope,
   address,

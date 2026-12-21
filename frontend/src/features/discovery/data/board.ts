@@ -2,32 +2,34 @@ import { exploreBoard as callExploreBoard, exploreSample } from "@/generated/api
 import type { Board } from "../model/markets"
 import { defaultScope } from "../model/scope"
 import { policy, ReadError } from "@/platform/transport/client"
-import { validDefinitions, validStanding, validOrigin } from "@/domain/ranking"
+import {
+  validDefinitions,
+  validStanding,
+  validOrigin,
+  validSample,
+  validBuyer,
+} from "@/domain/ranking"
 import { type Page } from "../model/scope"
 
 export async function findTraders(): Promise<Board> {
   const {
     data: { ranked, ...discovery },
   } = await exploreSample({ ...policy(undefined, 40000) })
-  const { basis, buyers } = discovery
+  const { basis, buyers: returned } = discovery
   checkRanking(ranked, defaultScope("all"))
-  const [all, week] = basis.boards
+  const [all] = basis.boards
   if (
     ranked.stale ||
-    basis.boards.length !== 2 ||
-    all.period !== "all" ||
-    week.period !== "week" ||
+    !validSample(basis) ||
     all.observed_at !== ranked.observed_at ||
-    all.size < ranked.rows.length ||
-    !week.size ||
-    basis.additional > basis.buyers ||
-    basis.buyers > basis.participants ||
-    buyers.length > basis.additional ||
-    buyers.some((b) => b.events < 1 || !b.event.trim() || b.address !== b.address.toLowerCase()) ||
-    new Set([...ranked.rows, ...buyers].map((r) => r.address)).size !==
-      ranked.rows.length + buyers.length
+    !ranked.rows.length ||
+    ranked.rows.length > Math.min(12, all.size) ||
+    returned.length > Math.min(12, basis.additional) ||
+    new Set([...ranked.rows, ...returned].map((r) => r.address)).size !==
+      ranked.rows.length + returned.length
   )
     throw new ReadError("The sources disagree. Check the sample again before choosing a wallet.")
+  const buyers = returned.filter((b) => validBuyer(b, basis))
   const entries = buyers.map(({ address, name }) => ({
     address,
     name,
@@ -36,7 +38,11 @@ export async function findTraders(): Promise<Board> {
     volume: null,
   }))
   const [leader, ...others] = ranked.rows
-  return { ...ranked, discovery, rows: leader ? [leader, ...entries, ...others] : entries }
+  return {
+    ...ranked,
+    discovery: { ...discovery, buyers, withheld: returned.length - buyers.length },
+    rows: leader ? [leader, ...entries, ...others] : entries,
+  }
 }
 export async function fetchBoard(page: Page, signal: AbortSignal) {
   const { category: topic, ...rest } = page
