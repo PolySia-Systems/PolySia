@@ -1,6 +1,6 @@
 import { useLayoutEffect, useState } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { hasVolume, type Board, type Period } from "@/features/discovery/model/markets"
+import type { Board, Period } from "@/features/discovery/model/markets"
 import { search } from "../model/scope"
 import { fetchBoard } from "../data/board"
 import { useRankingPage } from "../navigation/use-ranking-page"
@@ -27,15 +27,6 @@ export function useRankings(
     queryFn: ({ signal }) => fetchBoard(page, signal),
   })
   const board = query.data
-  // Only the sibling sort can supply the intrinsic header layout during a
-  // cold sort. It is never a result for the new ranking or an action source.
-  const pendingSort =
-    visible && query.isPending && hasVolume(page.family)
-      ? client.getQueryData<Board>([
-          "rankings",
-          search({ ...page, sort: page.sort === "volume" ? "pnl" : "volume" }),
-        ])
-      : undefined
   // A displayed default is an inspection too. Pin it to this history entry
   // before a refresh can transfer open evidence or a command to a new leader.
   const active = focus ? board?.rows.find((r) => r.address === focus) : board?.rows[0]
@@ -69,7 +60,6 @@ export function useRankings(
   return {
     ...route,
     query,
-    pendingSort,
     activation,
     active,
     comparison,

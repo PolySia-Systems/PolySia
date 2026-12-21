@@ -37,12 +37,15 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   const start = choices.filter({ hasText: leader })
   const sibling = choices.filter({ hasNotText: leader })
   const review = activity.getByRole("region", { name: "Isolated order review" })
-  const checkReview = async (choice = chosen) => {
-    await expect(review).toBeFocused()
+  const checkFrame = async () => {
     for (const target of [review, button("Pause new entries"), button("Stop this exercise")]) {
       await expect(target).toBeInViewport({ ratio: 1 })
       await expect(target).toBeEnabled()
     }
+  }
+  const checkReview = async (choice = chosen) => {
+    await expect(review).toBeFocused()
+    await checkFrame()
     await expect(review).toContainText("Live exercise · Interval · Percentage of trader shares r1")
     await expect(review).toContainText(choice.id)
     await expect(review).toContainText(choice.address)
@@ -105,6 +108,28 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   await checkReview(other)
   await button("Cancel review").press("Escape")
   await expect(review).toHaveCount(0)
+  await expect(activity.getByRole("heading", { name: "Strategy activity" })).toBeFocused()
+  // A proposal may arrive after the operator has moved to an urgent control.
+  const proposal = Promise.withResolvers<void>()
+  await page.route(
+    "**/api/account-proposal",
+    async (route) => {
+      await proposal.promise
+      await route.continue()
+    },
+    { times: 1 }
+  )
+  const requested = page.waitForRequest("**/api/account-proposal")
+  await start.press("Enter")
+  await requested
+  const safety = button("Stop this exercise")
+  await safety.focus()
+  proposal.resolve()
+  await expect(review).toContainText(chosen.id)
+  await expect(safety).toBeFocused()
+  await expect(safety).toBeInViewport({ ratio: 1 })
+  await button("Cancel review").press("Escape")
+  await expect(review).toHaveCount(0)
   expect(actions).toEqual(["cancel"])
   const cash = page.getByRole("group", { name: "Available cash in pUSD" })
   await expect(cash).toBeVisible()
@@ -164,6 +189,8 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   await expect(review).toContainText("Taker rate 0.02")
   await button("Price and fee basis").click()
   await page.setViewportSize({ width: 390, height: 844 })
+  await checkFrame()
+  await expect(button("Price and fee basis")).toBeFocused()
   await button("Cancel review").click()
   await expect(review).toHaveCount(0)
   expect(actions).toEqual(["cancel"])

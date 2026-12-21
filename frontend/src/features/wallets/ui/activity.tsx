@@ -137,6 +137,7 @@ export function Activity({
   const focus = useReviewFocus(view.prepare, view.close, "activity-title", view.expired)
   const { actions } = focus
   const recovery = useRef<HTMLButtonElement>(null)
+  const protection = useRef<HTMLDivElement>(null)
   const interrupted = view.controls.findLast((item) => item.phase === "unconfirmed")?.operation
   // Only scoped readback can expose this action. Leave deliberate focus elsewhere alone.
   useLayoutEffect(() => {
@@ -153,9 +154,35 @@ export function Activity({
     }
   }, [interrupted])
   useLayoutEffect(() => {
-    if (review && actions.current) {
-      actions.current.focus({ preventScroll: true })
-      actions.current.scrollIntoView({ block: "center" })
+    const panel = actions.current
+    if (!review || !panel) return
+    // The trigger unmounts on arrival. Respect a user who has since moved to Stop or another control.
+    if (document.activeElement === document.body) panel.focus({ preventScroll: true })
+    // Frame the decision from the first protective action through Cancel.
+    // When it cannot fit, keep the review readable from its beginning.
+    const viewport = window.visualViewport
+    const frame = () => {
+      if (!panel.contains(document.activeElement)) return
+      const { top, bottom } = panel.getBoundingClientRect()
+      const start = protection.current?.getBoundingClientRect().top ?? top
+      const height = viewport?.height ?? window.innerHeight
+      const offset = viewport?.offsetTop ?? 0
+      const first = bottom - start <= height ? start : top
+      if (first >= offset && bottom <= offset + height) return
+      if (bottom - first > height) {
+        const active = document.activeElement
+        active?.scrollIntoView({ block: active === panel ? "start" : "nearest" })
+        return
+      }
+      window.scrollBy({ top: (first + bottom - height) / 2 - offset, behavior: "instant" })
+    }
+    // The navigation rail can finish reflowing after the viewport resize.
+    const layout = new ResizeObserver(frame)
+    layout.observe(panel)
+    viewport?.addEventListener("resize", frame)
+    return () => {
+      layout.disconnect()
+      viewport?.removeEventListener("resize", frame)
     }
   }, [review, actions])
   if (!data)
@@ -198,7 +225,7 @@ export function Activity({
           {!review && <WalletAddress address={data.wallet} />}
         </div>
         {data.can_control && !data.stopped && (
-          <div className="flex gap-2 flex-wrap">
+          <div ref={protection} className="flex gap-2 flex-wrap">
             {!data.paused && (
               <Button
                 variant="outline"
@@ -362,7 +389,7 @@ export function Activity({
             {view.error && <Alert>{view.error.message}</Alert>}
             {review ? (
               <div
-                className="scroll-mt-24"
+                className="[&_button]:scroll-my-2"
                 role="region"
                 tabIndex={-1}
                 ref={focus.actions}

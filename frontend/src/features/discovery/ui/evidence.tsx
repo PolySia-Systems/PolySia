@@ -215,10 +215,11 @@ export function TraderDetails({
   )
 }
 
-export function EvidenceSheet({ board, zone }: { board: Board; zone: string }) {
+export function EvidenceSheet({ board, zone }: { board: Board | undefined; zone: string }) {
   return (
     <Sheet>
       <SheetTrigger
+        disabled={!board}
         render={
           <Button
             variant="ghost"
@@ -233,37 +234,39 @@ export function EvidenceSheet({ board, zone }: { board: Board; zone: string }) {
         <span>How rankings work</span>
         <ArrowUpRight data-icon="inline-end" />
       </SheetTrigger>
-      <SheetContent className="w-full max-w-[30rem]" side="right">
-        <SheetHeader>
-          <SheetTitle>How rankings work</SheetTitle>
-          <SheetDescription>{rankingLabel(board)}</SheetDescription>
-        </SheetHeader>
-        <div className="text-sm text-muted-foreground leading-relaxed wrap-anywhere [&>h3]:mt-5 [&>h3]:mb-1">
-          <Alert tone="info">
-            <Info aria-hidden="true" size={18} />
-            Rank measures reported performance or activity. It cannot tell you whether copying a
-            trader fits your budget.
-          </Alert>
-          {metricOptions(board.family).map((key) => (
-            <section className="mt-5" key={key}>
-              <h3 className="mb-1">
-                {metricNames[key]} ({board.definitions[key].unit})
-              </h3>
-              <p>{board.definitions[key].meaning}</p>
-            </section>
-          ))}
-          <h3>Coverage</h3>
-          <p>{board.coverage} A dash means the source supplied no value.</p>
-          <h3>Source</h3>
-          <p>{board.source}</p>
-          <h3>Observed</h3>
-          <p>{observationTime(board.observed_at, zone, true)}</p>
-          <h3>Provider timestamp</h3>
-          <p>
-            {board.provider_at ? observationTime(board.provider_at, zone, true) : "Unavailable"}
-          </p>
-        </div>
-      </SheetContent>
+      {board && (
+        <SheetContent className="w-full max-w-[30rem]" side="right">
+          <SheetHeader>
+            <SheetTitle>How rankings work</SheetTitle>
+            <SheetDescription>{rankingLabel(board)}</SheetDescription>
+          </SheetHeader>
+          <div className="text-sm text-muted-foreground leading-relaxed wrap-anywhere [&>h3]:mt-5 [&>h3]:mb-1">
+            <Alert tone="info">
+              <Info aria-hidden="true" size={18} />
+              Rank measures reported performance or activity. It cannot tell you whether copying a
+              trader fits your budget.
+            </Alert>
+            {metricOptions(board.family).map((key) => (
+              <section className="mt-5" key={key}>
+                <h3 className="mb-1">
+                  {metricNames[key]} ({board.definitions[key].unit})
+                </h3>
+                <p>{board.definitions[key].meaning}</p>
+              </section>
+            ))}
+            <h3>Coverage</h3>
+            <p>{board.coverage} A dash means the source supplied no value.</p>
+            <h3>Source</h3>
+            <p>{board.source}</p>
+            <h3>Observed</h3>
+            <p>{observationTime(board.observed_at, zone, true)}</p>
+            <h3>Provider timestamp</h3>
+            <p>
+              {board.provider_at ? observationTime(board.provider_at, zone, true) : "Unavailable"}
+            </p>
+          </div>
+        </SheetContent>
+      )}
     </Sheet>
   )
 }

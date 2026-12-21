@@ -1326,8 +1326,8 @@ test.describe("touch and narrow layouts", () => {
     const touch = await page.context().newCDPSession(page)
     const by = page.getByRole("combobox", { name: "Rank by", exact: true })
     const leader = table(page).locator("tbody tr").first()
-    for (const width of [390, 320]) {
-      await page.setViewportSize({ width, height: 844 })
+    const switchSort = async (width: number, reply: "rows" | "empty" | "error") => {
+      await page.setViewportSize({ width, height: width === 320 ? 740 : 844 })
       await page.goto("/")
       await expect(leader).toContainText("Northstar")
       const releaseSort = Promise.withResolvers<void>()
@@ -1340,6 +1340,14 @@ test.describe("touch and narrow layouts", () => {
         board,
         async (route) => {
           await releaseSort.promise
+          if (reply === "error") return route.fulfill({ status: 503 })
+          if (reply === "empty") {
+            const url = new URL(route.request().url())
+            const response = await page.request.get(sample + url.pathname + url.search)
+            return route.fulfill({
+              json: { ...(await response.json()), rows: [], next_cursor: null },
+            })
+          }
           await route.fallback()
         },
         { times: 1 }
@@ -1348,12 +1356,25 @@ test.describe("touch and narrow layouts", () => {
       await page.getByRole("option", { name: "Volume" }).tap()
       await expect(page.getByText("Loading rankings").first()).toBeVisible()
       await expect(by).toBeFocused()
+      await expect(table(page)).toHaveCount(0)
+      await expect(button(page, "How rankings work")).toBeDisabled()
       const box = (await by.boundingBox())!
       const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
       await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] })
       releaseSort.resolve()
       try {
-        await expect(leader).toContainText("meridian.eth")
+        if (reply === "rows") await expect(leader).toContainText("meridian.eth")
+        else {
+          await expect(
+            reply === "error" ? button(page, "Retry") : page.getByText("No traders in this ranking")
+          ).toBeVisible()
+          await expect(table(page)).toHaveCount(0)
+          await expect(button(page, "Try in Builder")).toHaveCount(0)
+        }
+        expect(
+          await by.evaluate((el, p) => el.contains(document.elementFromPoint(p.x, p.y)), point),
+          `${reply} at ${width}px must preserve the touch target`
+        ).toBe(true)
       } finally {
         await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
       }
@@ -1364,15 +1385,25 @@ test.describe("touch and narrow layouts", () => {
       await expect(page.getByRole("option", { name: "PnL" })).toBeVisible()
       await page.keyboard.press("Escape")
       await expect(by).toBeFocused()
-      await page.keyboard.press("Tab")
-      await expect(page.locator("#rank-by-pnl")).toBeFocused()
+      expect(requests).toHaveLength(1)
+      if (reply === "rows") {
+        await page.keyboard.press("Tab")
+        await expect(page.locator("#rank-by-pnl")).toBeFocused()
+      } else {
+        await button(page, reply === "error" ? "Retry" : "Refresh rankings").tap()
+        await expect(leader).toContainText("meridian.eth")
+      }
+      await expect(button(page, "How rankings work")).toBeEnabled()
       await option(page, "Rank by", "PnL")
       await expect(leader).toContainText("Northstar")
       await option(page, "Rank by", "Volume")
       await expect(leader).toContainText("meridian.eth")
       await expect(by).toBeFocused()
-      expect(requests).toHaveLength(1)
+      expect(requests).toHaveLength(reply === "rows" ? 1 : 2)
       page.off("request", record)
+    }
+    for (const width of [390, 320]) {
+      for (const reply of ["error", "empty", "rows"] as const) await switchSort(width, reply)
     }
     await touch.detach()
     await page.setViewportSize({ width: 375, height: 812 })

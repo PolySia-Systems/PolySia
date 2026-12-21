@@ -254,7 +254,6 @@ export function Discovery({
     returnFocus,
     scope,
     query,
-    pendingSort,
     comparison,
     activation,
     isStale,
@@ -308,7 +307,6 @@ export function Discovery({
       </WorkspaceNotice>
     ) : null
   const { data: board } = query
-  const header = board ?? pendingSort
   const tryBuy =
     board && active && family === "predictions" && !isStale && !query.isFetching && !board.stale
       ? () => {
@@ -377,39 +375,15 @@ export function Discovery({
     <>
       <div
         ref={observeHeading}
-        className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 mb-2 @max-[20rem]:grid-cols-1 @min-[55rem]:mb-3"
+        className="flex flex-wrap items-center gap-x-2 gap-y-1 mb-2 @min-[55rem]:mb-3"
       >
         <h1 className="@max-[36rem]:text-[1.625rem]" ref={rankStart} tabIndex={-1}>
           Trader discovery
         </h1>
-        <div
-          className="relative row-start-2 col-span-full @min-[55rem]:col-span-1 flex flex-wrap items-center gap-x-3 text-caption text-muted-foreground @max-[26rem]:text-xs"
-          role="status"
-        >
-          {header && (
-            <span className={board ? "contents" : "contents invisible"} aria-hidden={!board}>
-              <span className="inline-flex items-center gap-1.5">
-                <Database className="size-4" />
-                {header.source}
-              </span>
-              <span>
-                {board && query.isFetching ? "Refreshing" : isStale ? "Last observed" : "Observed"}{" "}
-                <time dateTime={header.observed_at}>
-                  {observationTime(header.observed_at, zone)}
-                </time>
-              </span>
-            </span>
-          )}
-          {!board && (
-            <span className={pendingSort ? "absolute" : undefined}>
-              {query.isPending ? "Loading rankings…" : "Rankings unavailable"}
-            </span>
-          )}
-        </div>
-        <div className="flex flex-wrap items-center justify-end @min-[55rem]:row-start-2 @min-[55rem]:col-start-2 gap-1 @max-[36rem]:contents">
+        <div className="ms-auto flex justify-end">
           {compareBelow ? <span className="min-h-target" /> : compareAction}
         </div>
-        <div className="col-span-full flex flex-wrap justify-between items-center gap-x-1 @min-[55rem]:row-start-1 @min-[55rem]:col-start-2 @min-[55rem]:col-span-1 @min-[55rem]:gap-x-4">
+        <div className="flex flex-wrap basis-full justify-between items-center gap-x-1 @min-[55rem]:basis-auto @min-[55rem]:gap-x-4">
           {startBudget && startWallet && (
             <div className="flex flex-wrap gap-x-3 text-sm text-muted-foreground @max-[26rem]:text-caption">
               <Button variant="plain" size="plain" onClick={startBudget}>
@@ -434,11 +408,7 @@ export function Discovery({
               </Button>
             )}
             <SearchWallet research={research} zone={zone} />
-            {header && (
-              <div className={board ? "contents" : "invisible"} inert={!board}>
-                <EvidenceSheet board={header} zone={zone} />
-              </div>
-            )}
+            <EvidenceSheet board={board} zone={zone} />
             <Button
               size="icon"
               variant="outline"
@@ -481,26 +451,24 @@ export function Discovery({
             onChange={(period) => adjust({ period })}
           />
         </div>
-        {(hasRows || !!pendingSort?.rows.length) && (
-          <div
-            ref={observeViewControls}
-            className="flex flex-1 @max-[18rem]:basis-full @min-[57rem]:hidden"
-          >
-            <Segments
-              className="flex-1"
-              label="View"
-              disabled={!hasRows}
-              options={views}
-              value={view}
-              onChange={(next) => {
-                setNarrow(singlePane())
-                chartRequested.current = next === "chart" && view !== next
-                setView(next)
-              }}
-              icons={{ table: <Table2 />, chart: <ChartColumn /> }}
-            />
-          </div>
-        )}
+        <div
+          ref={observeViewControls}
+          className="flex flex-1 @max-[18rem]:basis-full @min-[57rem]:hidden"
+        >
+          <Segments
+            className="flex-1"
+            label="View"
+            disabled={!hasRows}
+            options={views}
+            value={view}
+            onChange={(next) => {
+              setNarrow(singlePane())
+              chartRequested.current = next === "chart" && view !== next
+              setView(next)
+            }}
+            icons={{ table: <Table2 />, chart: <ChartColumn /> }}
+          />
+        </div>
         {hasVolume(family) && (
           <div
             ref={sortMenu}
@@ -522,6 +490,28 @@ export function Discovery({
               onChange={sortBy}
             />
           </div>
+        )}
+      </div>
+      {/* Only results reflow when a response arrives under a held filter or sort. */}
+      <div
+        className="mb-2 flex flex-wrap items-center gap-x-3 text-caption text-muted-foreground @max-[26rem]:text-xs"
+        role="status"
+      >
+        {board ? (
+          <>
+            <span className="inline-flex items-center gap-1.5">
+              <Database className="size-4" />
+              {board.source}
+            </span>
+            <span>
+              {query.isFetching ? "Refreshing" : isStale ? "Last observed" : "Observed"}{" "}
+              <time dateTime={board.observed_at}>{observationTime(board.observed_at, zone)}</time>
+            </span>
+          </>
+        ) : query.isPending ? (
+          "Loading rankings…"
+        ) : (
+          "Rankings unavailable"
         )}
       </div>
       {hidden > 0 && (
