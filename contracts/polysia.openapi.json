@@ -4386,6 +4386,100 @@
         "title": "Funds",
         "type": "object"
       },
+      "HistoricalTiming": {
+        "additionalProperties": false,
+        "properties": {
+          "address": {
+            "pattern": "^0x[0-9a-fA-F]{40}$",
+            "title": "Address",
+            "type": "string"
+          },
+          "clock": {
+            "enum": [
+              "recorded",
+              "execution"
+            ],
+            "title": "Clock",
+            "type": "string"
+          },
+          "cutoff": {
+            "pattern": "^[1-9][0-9]{0,18}$",
+            "title": "Cutoff",
+            "type": "string"
+          },
+          "expired_on_arrival": {
+            "maximum": 512.0,
+            "minimum": 0.0,
+            "title": "Expired On Arrival",
+            "type": "integer"
+          },
+          "inside": {
+            "maximum": 512.0,
+            "minimum": 0.0,
+            "title": "Inside",
+            "type": "integer"
+          },
+          "outside": {
+            "maximum": 512.0,
+            "minimum": 0.0,
+            "title": "Outside",
+            "type": "integer"
+          },
+          "run": {
+            "format": "uuid",
+            "title": "Run",
+            "type": "string"
+          },
+          "start_ms": {
+            "title": "Start Ms",
+            "type": "integer"
+          },
+          "terms_id": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Terms Id",
+            "type": "string"
+          },
+          "through_ms": {
+            "title": "Through Ms",
+            "type": "integer"
+          },
+          "total": {
+            "maximum": 512.0,
+            "minimum": 0.0,
+            "title": "Total",
+            "type": "integer"
+          },
+          "unknown": {
+            "maximum": 512.0,
+            "minimum": 0.0,
+            "title": "Unknown",
+            "type": "integer"
+          },
+          "unlinked": {
+            "maximum": 512.0,
+            "minimum": 0.0,
+            "title": "Unlinked",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "address",
+          "terms_id",
+          "run",
+          "cutoff",
+          "start_ms",
+          "through_ms",
+          "clock",
+          "total",
+          "inside",
+          "outside",
+          "unknown",
+          "unlinked",
+          "expired_on_arrival"
+        ],
+        "title": "HistoricalTiming",
+        "type": "object"
+      },
       "Holder": {
         "additionalProperties": false,
         "properties": {
@@ -6396,6 +6490,9 @@
             "pattern": "^[a-f0-9]{64}$",
             "title": "Terms Id",
             "type": "string"
+          },
+          "timing": {
+            "$ref": "#/components/schemas/HistoricalTiming"
           }
         },
         "required": [

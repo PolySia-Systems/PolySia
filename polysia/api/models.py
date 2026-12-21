@@ -609,7 +609,27 @@ class InactiveProposal(Strict):
     account: None
 
 
+TapeCount = Annotated[int, Field(ge=0, le=512)]
+
+
+class HistoricalTiming(Strict):
+    address: Address
+    terms_id: ObservationId
+    run: Identifier
+    cutoff: Annotated[str, Field(pattern="^[1-9][0-9]{0,18}$")]
+    start_ms: int
+    through_ms: int
+    clock: Literal["recorded", "execution"]
+    total: TapeCount
+    inside: TapeCount
+    outside: TapeCount
+    unknown: TapeCount
+    unlinked: TapeCount
+    expired_on_arrival: TapeCount
+
+
 class Preview(Strict):
+    timing: HistoricalTiming = None
     live: InactiveProposal = None
     base: DraftCreate | DraftEdit
     rules: ReviewRules

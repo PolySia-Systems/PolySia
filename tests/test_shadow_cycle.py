@@ -156,6 +156,33 @@ class ShadowCycle(unittest.TestCase):
             return create(db, leader=LEADER, budget=Decimal("20"), entry=Decimal("10"),
                           policy=policy, source="replay", start_ms=START)
 
+    def test_timing_preview_reads_one_tape_without_replaying(self):
+        from polysia.discovery_timing import retained
+        from polysia.api.models import HistoricalTiming
+        leader = "0x" + uuid4().hex + "abcdef12"
+        def new_run(db):
+            return create(db, leader=leader, budget=Decimal("20"), entry=Decimal("10"),
+                          policy="hold_to_resolution", source="replay", start_ms=START)
+        draft = dict(address=leader, rules=dict(version=1, scope="all", clock="recorded",
+                                              windows=[dict(lower="80", upper="100")]))
+        with foundation.connect() as db:
+            run = new_run(db)
+            self.assertIsNone(retained(db, draft, "a"*64))
+        buy = event("one", asset="77", leader=leader, offset=300000, source_ms=START+250000,
+                    complete=True, clock="recorded")
+        buy["market"] = dict(condition=buy["condition"], cycle="five", revision="r1",
+                             start_ms=START, end_ms=START+300000, status="open", basis="fixed",
+                             verified=True, known_ms=START)
+        observe(run, buy)
+        with foundation.connect() as db:
+            first = retained(db, draft, "a"*64)
+            receipt = HistoricalTiming.model_validate(first)
+            self.assertEqual((receipt.run, receipt.inside, receipt.total, receipt.expired_on_arrival),
+                             (str(run), 1, 1, 1))
+            self.assertEqual(retained(db, draft, "a"*64), first)
+            new_run(db)
+            self.assertIsNone(retained(db, draft, "a"*64))
+
     def test_ignored_input_is_validated_before_any_replay_or_public_posting(self):
         run = self.run_id()
         with foundation.connect() as db:

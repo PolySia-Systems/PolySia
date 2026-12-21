@@ -1,3 +1,4 @@
+import { utc } from "@/platform/format/time"
 import { useState } from "react"
 import { Bar, ComposedChart, CartesianGrid, Line, ReferenceLine, XAxis, YAxis } from "recharts"
 import { ChartContainer } from "@/components/ui/chart"
@@ -33,7 +34,7 @@ export default function HistoryChart({
   )
     return <p>Cannot verify a single daily series. Inspect the dated observations below.</p>
   const days = Array.from({ length: 1 + (end - first) / 86400000 }, (_, i) =>
-    new Date(first + i * 86400000).toISOString().slice(0, 10)
+    utc(first + i * 86400000, "iso").slice(0, 10)
   )
   const current = chosen && days.includes(chosen) ? chosen : days.at(-1)!
   const index = days.indexOf(current)

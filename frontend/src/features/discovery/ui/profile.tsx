@@ -14,7 +14,7 @@ import {
 import { WalletAddress } from "@/financial/identity"
 import { MetricValue } from "@/financial/values"
 import { ReadFailure, Segments, Pages } from "@/components/controls"
-import { observationTime } from "@/platform/format/time"
+import { observationTime, utc } from "@/platform/format/time"
 import { usePanel, type Panel } from "../state/use-profile"
 
 import type { Market } from "../model/markets"
@@ -127,7 +127,7 @@ function PanelRows({
                   {
                     name: address,
                     points: data.rows.map((row) => ({
-                      date: new Date(row.at!).toISOString().slice(0, 10),
+                      date: utc(row.at!, "iso").slice(0, 10),
                       value: row.value,
                       source: row.at!,
                     })),

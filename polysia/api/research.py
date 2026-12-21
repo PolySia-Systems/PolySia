@@ -8,6 +8,7 @@ from polysia import (
     discovery_data,
     discovery_detail,
     discovery_search,
+    discovery_timing,
     discovery_schema as store,
     explore,
     selection_review,
@@ -134,6 +135,9 @@ def preview(body: DraftCreate | DraftEdit):
         store.check_edit(db, instance, draft)
         review = review_stamp(instance, "save", draft, rendered["terms_id"])
         proposal = {}
+        timing = discovery_timing.retained(db, draft, rendered["terms_id"])
+        if timing is not None:
+            proposal["timing"] = timing
         if body.revision:
             from polysia.foundation import validate_mode
             validate_mode()

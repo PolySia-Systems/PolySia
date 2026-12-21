@@ -89,6 +89,21 @@ export async function assess({ addresses, plan }: { addresses: string[]; plan: P
 }
 export async function describe(input: Draft): Promise<Proposal> {
   const result = (await callPreview({ ...policy(), body: input })).data
+  const t = result.timing
+  if (
+    t &&
+    (t.address !== input.address ||
+      t.terms_id !== result.terms_id ||
+      t.clock !== input.rules?.clock ||
+      !(input.rules?.windows || input.rules?.first_seconds || input.rules?.last_seconds) ||
+      t.total !== t.inside + t.outside + t.unknown ||
+      t.expired_on_arrival > t.inside ||
+      t.total + t.unlinked > 512 ||
+      t.start_ms < 0 ||
+      t.through_ms < t.start_ms ||
+      !Number.isFinite(new Date(t.through_ms).getTime()))
+  )
+    throw new ReadError("Timing evidence changed. Preview the same terms again.")
   if (!identical(result.base, input) || !identical(result.rules, reviewRules[input.policy]))
     throw new ReadError(
       "The reviewed strategy or cost model changed. Refresh and check your draft."
