@@ -254,6 +254,7 @@ export function Discovery({
     returnFocus,
     scope,
     query,
+    pendingSort,
     comparison,
     activation,
     isStale,
@@ -307,6 +308,7 @@ export function Discovery({
       </WorkspaceNotice>
     ) : null
   const { data: board } = query
+  const header = board ?? pendingSort
   const tryBuy =
     board && active && family === "predictions" && !isStale && !query.isFetching && !board.stale
       ? () => {
@@ -381,22 +383,28 @@ export function Discovery({
           Trader discovery
         </h1>
         <div
-          className="row-start-2 col-span-full @min-[55rem]:col-span-1 flex flex-wrap items-center gap-x-3 text-caption text-muted-foreground @max-[26rem]:text-xs"
+          className="relative row-start-2 col-span-full @min-[55rem]:col-span-1 flex flex-wrap items-center gap-x-3 text-caption text-muted-foreground @max-[26rem]:text-xs"
           role="status"
         >
-          {board && (
-            <>
+          {header && (
+            <span className={board ? "contents" : "contents invisible"} aria-hidden={!board}>
               <span className="inline-flex items-center gap-1.5">
                 <Database className="size-4" />
-                {board.source}
+                {header.source}
               </span>
               <span>
-                {query.isFetching ? "Refreshing" : isStale ? "Last observed" : "Observed"}{" "}
-                <time dateTime={board.observed_at}>{observationTime(board.observed_at, zone)}</time>
+                {board && query.isFetching ? "Refreshing" : isStale ? "Last observed" : "Observed"}{" "}
+                <time dateTime={header.observed_at}>
+                  {observationTime(header.observed_at, zone)}
+                </time>
               </span>
-            </>
+            </span>
           )}
-          {!board && (query.isPending ? "Loading rankings" : "Rankings unavailable")}
+          {!board && (
+            <span className={pendingSort ? "absolute" : undefined}>
+              {query.isPending ? "Loading rankings…" : "Rankings unavailable"}
+            </span>
+          )}
         </div>
         <div className="flex flex-wrap items-center justify-end @min-[55rem]:row-start-2 @min-[55rem]:col-start-2 gap-1 @max-[36rem]:contents">
           {compareBelow ? <span className="min-h-target" /> : compareAction}
@@ -426,7 +434,11 @@ export function Discovery({
               </Button>
             )}
             <SearchWallet research={research} zone={zone} />
-            {board && <EvidenceSheet board={board} zone={zone} />}
+            {header && (
+              <div className={board ? "contents" : "invisible"} inert={!board}>
+                <EvidenceSheet board={header} zone={zone} />
+              </div>
+            )}
             <Button
               size="icon"
               variant="outline"
@@ -469,7 +481,7 @@ export function Discovery({
             onChange={(period) => adjust({ period })}
           />
         </div>
-        {hasRows && (
+        {(hasRows || !!pendingSort?.rows.length) && (
           <div
             ref={observeViewControls}
             className="flex flex-1 @max-[18rem]:basis-full @min-[57rem]:hidden"
@@ -477,6 +489,7 @@ export function Discovery({
             <Segments
               className="flex-1"
               label="View"
+              disabled={!hasRows}
               options={views}
               value={view}
               onChange={(next) => {

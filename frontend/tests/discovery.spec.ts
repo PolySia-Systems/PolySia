@@ -1323,6 +1323,59 @@ for (const width of [375, 720, 1440]) {
 test.describe("touch and narrow layouts", () => {
   test.use({ hasTouch: true, viewport: { width: 375, height: 812 } })
   test("refresh cannot redirect an open inspection to another wallet", async ({ page }) => {
+    const touch = await page.context().newCDPSession(page)
+    const by = page.getByRole("combobox", { name: "Rank by", exact: true })
+    const leader = table(page).locator("tbody tr").first()
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 844 })
+      await page.goto("/")
+      await expect(leader).toContainText("Northstar")
+      const releaseSort = Promise.withResolvers<void>()
+      const requests: string[] = []
+      const record = (request: import("@playwright/test").Request) => {
+        if (board.test(request.url())) requests.push(request.url())
+      }
+      page.on("request", record)
+      await page.route(
+        board,
+        async (route) => {
+          await releaseSort.promise
+          await route.fallback()
+        },
+        { times: 1 }
+      )
+      await by.tap()
+      await page.getByRole("option", { name: "Volume" }).tap()
+      await expect(page.getByText("Loading rankings").first()).toBeVisible()
+      await expect(by).toBeFocused()
+      const box = (await by.boundingBox())!
+      const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+      await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] })
+      releaseSort.resolve()
+      try {
+        await expect(leader).toContainText("meridian.eth")
+      } finally {
+        await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
+      }
+      await expect(by, "The original contact must still open Rank by").toHaveAttribute(
+        "aria-expanded",
+        "true"
+      )
+      await expect(page.getByRole("option", { name: "PnL" })).toBeVisible()
+      await page.keyboard.press("Escape")
+      await expect(by).toBeFocused()
+      await page.keyboard.press("Tab")
+      await expect(page.locator("#rank-by-pnl")).toBeFocused()
+      await option(page, "Rank by", "PnL")
+      await expect(leader).toContainText("Northstar")
+      await option(page, "Rank by", "Volume")
+      await expect(leader).toContainText("meridian.eth")
+      await expect(by).toBeFocused()
+      expect(requests).toHaveLength(1)
+      page.off("request", record)
+    }
+    await touch.detach()
+    await page.setViewportSize({ width: 375, height: 812 })
     let chartFailures = 0
     await page.route("**/assets/rank-chart-*.js", (r) => {
       chartFailures++
