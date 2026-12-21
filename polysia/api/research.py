@@ -44,7 +44,7 @@ def history(query: Annotated[m.SearchLookup, Query()]):
 
 
 @router.post("/explore-sample", **operation("exploreSample", "save", response_model=m.SearchHistory))
-def sample(body: m.StartSearch | m.ChangeSearch):
+def sample(body: m.StartSearch | m.ChangeSearch | m.LimitSearch):
     if isinstance(body, m.StartSearch) and (body.units < 3 * body.cycles or body.minutes < 2 * body.cycles - 1):
         raise WorkspaceError(Failure.INVALID, "Allow three units per cycle and enough time for the second check.")
     search, dispatch = discovery_search.submit(body)

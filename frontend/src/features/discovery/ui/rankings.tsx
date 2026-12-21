@@ -3,12 +3,35 @@ import { Label } from "@/components/ui/label"
 import { Button } from "@/components/ui/button"
 import { walletSet } from "@/domain/wallet"
 import { comparisonLimit, type Selection } from "../state/comparison"
-import { createContext, memo, useContext, useMemo, useRef } from "react"
+import {
+  createContext,
+  memo,
+  useContext,
+  useMemo,
+  useRef,
+  useCallback,
+  useState,
+  type CSSProperties,
+} from "react"
+import {
+  fields,
+  ids,
+  observed,
+  readingOrder,
+  size,
+  visible,
+  type FieldId,
+  type TableLayout,
+} from "../model/columns"
 import { ArrowDown, ArrowDownUp, ChevronRight } from "lucide-react"
 import {
   createColumnHelper,
   FlexRender,
   rowSelectionFeature,
+  columnVisibilityFeature,
+  columnOrderingFeature,
+  columnPinningFeature,
+  columnSizingFeature,
   tableFeatures,
   useTable,
 } from "@tanstack/react-table"
@@ -41,10 +64,17 @@ const columnLayout: Record<string, string> = {
   detail:
     "w-10 text-muted-foreground @max-[43rem]:w-7 @max-[43rem]:px-0 @max-[36rem]:hidden group-data-[current=true]:text-primary",
 }
-const features = tableFeatures({ rowSelectionFeature })
+const features = tableFeatures({
+  rowSelectionFeature,
+  columnVisibilityFeature,
+  columnOrderingFeature,
+  columnPinningFeature,
+  columnSizingFeature,
+})
 const column = createColumnHelper<typeof features, Trader>()
 
 type Props = {
+  layout?: TableLayout
   gesture: Activation
   board: Board
   selection: Selection
@@ -120,7 +150,8 @@ function Pick({
   )
 }
 function Inspect({ row }: { row: { original: Trader } }) {
-  const { inspect, wallets, board, gesture } = useRanking()
+  const { inspect, wallets, board, gesture, layout } = useRanking()
+  const buyer = board.discovery?.buyers.find((r) => r.address === row.original.address)
   const pressed = useRef<Board | null>(null)
   return (
     <>
@@ -145,10 +176,20 @@ function Inspect({ row }: { row: { original: Trader } }) {
       >
         <span className="sr-only">Inspect</span>
         <span className="min-w-0">
-          <Identity row={row.original} compact wallets={wallets} />
+          {layout?.hidden.includes("wallet") ? (
+            <bdi className="wrap-anywhere">{wallets.short(row.original.address)}</bdi>
+          ) : (
+            <Identity row={row.original} compact wallets={wallets} />
+          )}
           {board.discovery && (
             <small className="block text-xs text-muted-foreground">
-              {row.original.rank === null ? "Event buyer" : "All-time board"}
+              {buyer
+                ? "Event buyer · " +
+                  buyer.events +
+                  " sampled " +
+                  (buyer.events === 1 ? "event" : "events") +
+                  " · Rank unchecked"
+                : "All-time board · #" + row.original.rank}
             </small>
           )}
         </span>
@@ -161,13 +202,106 @@ function Inspect({ row }: { row: { original: Trader } }) {
     </>
   )
 }
+function measure(id: FieldId) {
+  return function Reading({ row }: { row: { original: Trader } }) {
+    const { board } = useRanking()
+    const result = observed(board, row.original, id)
+    if (result.value === undefined)
+      return <span className="text-muted-foreground text-caption">Unavailable</span>
+    return (
+      <>
+        <span className="font-medium tabular-nums">{result.value}</span>
+        <small className="block text-xs text-muted-foreground">{result.unit}</small>
+      </>
+    )
+  }
+}
+const measures = ids
+  .filter((id) => id !== "wallet")
+  .map((id) => column.display({ id, header: fields[id][0], cell: measure(id) }))
+
+function presentationState(layout: TableLayout | undefined, room: number, rem: number) {
+  const order = layout ? visible(layout).filter((k) => k !== "wallet") : []
+  const narrow = room < rem * 29
+  const fixed: Record<string, number> = {
+    pick: Math.ceil(rem * 3.375),
+    name: layout && !layout.hidden.includes("wallet") ? size(layout, "wallet") : 148,
+  }
+  const pin = layout?.pinned
+  const anchored =
+    layout &&
+    pin &&
+    pin !== "wallet" &&
+    order.includes(pin) &&
+    room > fixed.pick + fixed.name + size(layout, pin) + rem * 11
+      ? pin
+      : null
+  const start = layout && !narrow ? ["pick", "name", ...(anchored ? [anchored] : [])] : []
+  const columnVisibility: Record<string, boolean> = { rank: !layout, detail: !layout }
+  if (layout)
+    for (const id of layout.order) {
+      if (id === "wallet") continue
+      columnVisibility[id] = order.includes(id) && !narrow
+      if (columnVisibility[id]) fixed[id] = size(layout, id)
+    }
+  const width = Object.values(fixed).reduce((a, b) => a + b, 0)
+  const shift = layout && !narrow && width > room
+  const style = (id: string): CSSProperties | undefined => {
+    if (!layout) return
+    if (narrow) return id === "pick" ? { width: fixed.pick } : undefined
+    const offset = start.indexOf(id)
+    return {
+      width: fixed[id],
+      ...(shift && offset >= 0
+        ? {
+            position: "sticky",
+            zIndex: offset === 0 ? 3 : 2,
+            insetInlineStart: start.slice(0, offset).reduce((sum, key) => sum + fixed[key], 0),
+          }
+        : {}),
+    }
+  }
+  return {
+    style,
+    shift,
+    start,
+    width,
+    anchored,
+    narrow,
+    columnVisibility,
+    columnOrder: layout ? ["pick", "name", ...order] : [],
+    columnPinning: { start, end: [] },
+    columnSizing: layout ? fixed : {},
+  }
+}
 export const Rankings = memo(function Rankings(props: Props) {
-  const { board, selection, active } = props
+  const { board, selection, active, layout } = props
+  const [[room, rem], setRoom] = useState([0, 16])
+  const measureHost = useCallback((el: HTMLTableElement) => {
+    const host = el.parentElement!
+    const scan = () =>
+      setRoom([host.clientWidth, parseFloat(getComputedStyle(document.documentElement).fontSize)])
+    const observer = new ResizeObserver(scan)
+    observer.observe(host)
+    observer.observe(el)
+    scan()
+    return () => observer.disconnect()
+  }, [])
+  const view = presentationState(layout, room, rem)
+  const cellClass = (key: string) => {
+    if (!layout) return columnLayout[key]
+    return (
+      (key === "name" || key === "pick" ? columnLayout[key] : "text-end wrap-anywhere") +
+      " " +
+      (view.shift && view.start.includes(key)
+        ? "bg-card group-data-[current=true]:bg-picked border-e"
+        : "")
+    )
+  }
   const { rowSelection, canToggle } = selection
   const wallets = useMemo(() => walletSet(board.rows.map((r) => r.address)), [board.rows])
   const columns = useMemo(() => {
-    const available = board.discovery ? (["pnl"] as const) : metricOptions(board.family)
-    const buyers = new Map(board.discovery?.buyers.map((b) => [b.address, b]))
+    const available = board.discovery ? [] : metricOptions(board.family)
     const scales = new Map(
       available.map((metric) => [metric, columnScale(board.rows.map((row) => row[metric]))])
     )
@@ -190,20 +324,11 @@ export const Rankings = memo(function Rankings(props: Props) {
         header: "Trader",
         cell: Inspect,
       }),
+      ...(board.discovery ? measures : []),
       ...available.map((metric, index) =>
         column.accessor(metric, {
           header: heading(metric),
           cell: ({ row }) => {
-            const buyer = buyers.get(row.original.address)
-            if (buyer)
-              return (
-                <span className="text-caption">
-                  <strong>
-                    {buyer.events} sampled {buyer.events === 1 ? "event" : "events"}
-                  </strong>
-                  <small className="block text-muted-foreground">Rank unchecked</small>
-                </span>
-              )
             return (
               <>
                 <span className="hidden @max-[18rem]:inline">
@@ -242,15 +367,31 @@ export const Rankings = memo(function Rankings(props: Props) {
   }, [board])
   const table = useTable({
     features,
-    data: board.rows,
+    data: layout ? readingOrder(layout, board) : board.rows,
     columns,
     getRowId: (row) => row.address,
-    state: { rowSelection },
+    state: {
+      rowSelection,
+      columnVisibility: view.columnVisibility,
+      columnOrder: view.columnOrder,
+      columnPinning: view.columnPinning,
+      columnSizing: view.columnSizing,
+    },
     enableRowSelection: (row) => canToggle(row.id),
   })
   return (
     <RankingContext.Provider value={{ ...props, wallets }}>
+      {layout && (view.narrow || (layout.pinned && !view.anchored)) && (
+        <p className="px-3 py-1 text-caption text-muted-foreground">
+          {view.narrow && "Inspect a trader for all selected measures. "}
+          {layout.pinned &&
+            !view.anchored &&
+            fields[layout.pinned][0] + " pin paused until there is room."}
+        </p>
+      )}
       <Table
+        ref={layout ? measureHost : undefined}
+        style={layout && !view.narrow ? { minWidth: view.width } : undefined}
         density="rankings"
         aria-label={board.discovery ? "Traders in the sample" : "Trader rankings"}
         className="table-fixed tabular-nums @max-[18rem]:block"
@@ -261,14 +402,16 @@ export const Rankings = memo(function Rankings(props: Props) {
               {group.headers.map((header) => (
                 <TableHead
                   key={header.id}
-                  className={
-                    "h-12 text-compact " +
-                    (board.discovery && header.column.id === "pnl"
-                      ? "w-[42%] text-end"
-                      : columnLayout[header.column.id])
-                  }
+                  style={view.style(header.column.id)}
+                  className={"h-12 text-compact " + cellClass(header.column.id)}
                   aria-sort={
-                    !board.discovery && header.column.id === board.sort ? "descending" : undefined
+                    layout?.sort === header.column.id
+                      ? layout.descending
+                        ? "descending"
+                        : "ascending"
+                      : !board.discovery && header.column.id === board.sort
+                        ? "descending"
+                        : undefined
                   }
                   scope="col"
                 >
@@ -286,12 +429,13 @@ export const Rankings = memo(function Rankings(props: Props) {
               aria-current={row.id === active ? "true" : undefined}
               className="group relative isolate @max-[18rem]:grid @max-[18rem]:grid-cols-[auto_minmax(0,1fr)] @max-[18rem]:items-center @max-[18rem]:gap-x-1 @max-[18rem]:gap-y-1 @max-[18rem]:p-2"
             >
-              {row.getAllCells().map((cell) => (
+              {row.getVisibleCells().map((cell) => (
                 <TableCell
                   key={cell.id}
+                  style={view.style(cell.column.id)}
                   className={
                     "@max-[36rem]:text-caption @max-[18rem]:h-auto @max-[18rem]:min-w-0 " +
-                    columnLayout[cell.column.id]
+                    cellClass(cell.column.id)
                   }
                 >
                   <FlexRender cell={cell} />

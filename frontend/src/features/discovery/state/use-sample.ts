@@ -89,6 +89,16 @@ export function useSample(visible: boolean) {
         action: "start",
         ...limits,
       }),
+    limit: (search: string, generation: number, ceiling: number) =>
+      status &&
+      submit({
+        lifetime: status.lifetime,
+        reference: crypto.randomUUID(),
+        action: "limit",
+        search,
+        generation,
+        ceiling,
+      }),
     change: (action: "stop" | "resume", search: string, generation: number) =>
       status &&
       submit({

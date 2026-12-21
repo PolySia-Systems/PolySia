@@ -4905,6 +4905,53 @@
         "title": "LimitReceipt",
         "type": "object"
       },
+      "LimitSearch": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "limit",
+            "title": "Action",
+            "type": "string"
+          },
+          "ceiling": {
+            "maximum": 12.0,
+            "minimum": 0.0,
+            "title": "Ceiling",
+            "type": "integer"
+          },
+          "generation": {
+            "exclusiveMaximum": 2147483647.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Generation",
+            "type": "integer"
+          },
+          "lifetime": {
+            "format": "uuid",
+            "title": "Lifetime",
+            "type": "string"
+          },
+          "reference": {
+            "format": "uuid",
+            "title": "Reference",
+            "type": "string"
+          },
+          "search": {
+            "format": "uuid",
+            "title": "Search",
+            "type": "string"
+          }
+        },
+        "required": [
+          "lifetime",
+          "reference",
+          "action",
+          "search",
+          "generation",
+          "ceiling"
+        ],
+        "title": "LimitSearch",
+        "type": "object"
+      },
       "LinkedRun": {
         "additionalProperties": false,
         "properties": {
@@ -8899,6 +8946,10 @@
             "title": "Available",
             "type": "boolean"
           },
+          "ceiling": {
+            "title": "Ceiling",
+            "type": "integer"
+          },
           "completed": {
             "title": "Completed",
             "type": "integer"
@@ -8972,6 +9023,7 @@
           "phase",
           "reason",
           "units",
+          "ceiling",
           "minutes",
           "cycles",
           "completed",
@@ -9012,6 +9064,9 @@
               },
               {
                 "$ref": "#/components/schemas/ChangeSearch"
+              },
+              {
+                "$ref": "#/components/schemas/LimitSearch"
               },
               {
                 "type": "null"
@@ -12665,6 +12720,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/ChangeSearch"
+                  },
+                  {
+                    "$ref": "#/components/schemas/LimitSearch"
                   }
                 ],
                 "title": "Body"

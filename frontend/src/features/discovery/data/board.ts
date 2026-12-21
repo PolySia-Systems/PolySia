@@ -36,6 +36,9 @@ function history(data: SearchHistoryResponse, reference?: string, submitted?: Co
         r.completed < 0 ||
         r.units < 3 ||
         r.units > 12 ||
+        r.ceiling < 0 ||
+        r.ceiling > r.units ||
+        (r.resumable && r.used >= r.ceiling) ||
         r.minutes < 1 ||
         r.minutes > 30 ||
         ![1, 2].includes(r.cycles) ||
@@ -55,6 +58,9 @@ function history(data: SearchHistoryResponse, reference?: string, submitted?: Co
           selected.minutes !== command.minutes
         : selected.search !== command.search ||
           selected.generation <= command.generation ||
+          (command.action === "limit" &&
+            selected.generation === command.generation + 1 &&
+            (selected.ceiling !== command.ceiling || selected.phase !== "paused")) ||
           (command.action === "stop" && selected.phase !== "stopped")) ||
       (submitted
         ? !selected.current ||

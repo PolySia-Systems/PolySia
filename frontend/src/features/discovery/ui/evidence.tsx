@@ -150,7 +150,11 @@ function TraderEvidence({
   )
 }
 
+import type { Columns } from "../state/use-columns"
+import { ColumnEvidence } from "./columns"
+
 export function TraderDetails({
+  columns,
   board,
   row,
   selection,
@@ -169,6 +173,7 @@ export function TraderDetails({
   tryBuy?: () => void
   reviewTarget?: boolean
   chartFirst?: boolean
+  columns?: Columns
   children?: React.ReactNode
 }) {
   const [identityAbove, observeIdentity] = useAboveViewport(true)
@@ -179,6 +184,7 @@ export function TraderDetails({
     <>
       {chartFirst && children}
       <TraderEvidence board={board} row={row} observeIdentity={observeIdentity} />
+      {columns && <ColumnEvidence columns={columns} subjects={[{ board, row }]} />}
       <p className="text-caption text-muted-foreground">{board.definitions[board.sort].meaning}</p>
       <p className="my-2 flex gap-2 items-start text-caption text-muted-foreground">
         <Info aria-hidden className="size-4 shrink-0 mt-0.5" />
@@ -286,6 +292,7 @@ export function EvidenceSheet({ board, zone }: { board: Board | undefined; zone:
 }
 
 export function Comparison({
+  columns,
   expansion,
   board,
   selection,
@@ -299,6 +306,7 @@ export function Comparison({
   research: Standing
   build: () => void
   expansion: ReactNode
+  columns?: Columns
 }) {
   const { picks, toggle } = selection
   const wallets = walletSet(picks.map((p) => p.row.address))
@@ -455,6 +463,7 @@ export function Comparison({
               {[...sorts].map((sort) => first.definitions[sort].meaning).join(" ")}
             </p>
           </div>
+          {columns && <ColumnEvidence columns={columns} subjects={picks} />}
           {!follow && budget}
         </>
       )}

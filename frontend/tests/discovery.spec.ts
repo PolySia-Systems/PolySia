@@ -1828,6 +1828,16 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
         address: address("b"),
         name: "Namesake",
         at: observed_at,
+        activity: {
+          days: 2,
+          markets: 2,
+          purchases: 3,
+          purchased_markets: 2,
+          bought_usdc: "18",
+          turnover_usdc: "22",
+          ambiguous: 0,
+          latest: observed_at,
+        },
         events: 1,
         event: "Final",
         condition: "0x" + "a".repeat(64),
@@ -1952,10 +1962,122 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
   await expect(table(page)).toBeVisible()
   await button(page, "Find traders").click()
   await expect(button(page, "Compare 2 selected traders")).toBeEnabled()
+  await exerciseColumns(page, info, { ...workspace, drafts, linked_runs, selections })
   expect(reads).toBe(1)
   await checkFrozenPair(page, ranked, workspace)
 })
 
+async function exerciseColumns(
+  page: Page,
+  info: TestInfo,
+  workspace: import("../src/generated/api/types.gen.ts").WorkspaceResponse
+) {
+  const grid = page.getByRole("table", { name: "Traders in the sample" })
+  const boxes = grid.getByRole("checkbox")
+  let writes = 0,
+    readback = 0
+  let current = workspace
+  const save = async (route: import("@playwright/test").Route) => {
+    const body = route.request().postDataJSON()
+    expect(body.revision).toBe(current.revision)
+    expect(Object.keys(body.preferences)).toEqual(["discovery_layout"])
+    const view = body.preferences.discovery_layout.predictions_advanced
+    expect(view.pinned).toBe(writes === 0 ? "markets" : null)
+    expect(view.widths).toEqual(writes === 0 ? { markets: 224 } : {})
+    writes++
+    current = {
+      ...current,
+      revision: current.revision + 1,
+      preferences: { ...current.preferences, ...body.preferences },
+    }
+    if (writes === 1) return route.abort()
+    return route.fulfill({
+      json: {
+        period: current.period,
+        preferences: current.preferences,
+        revision: current.revision,
+      },
+    })
+  }
+  const read = async (route: import("@playwright/test").Route) => {
+    readback++
+    return route.fulfill({ json: current })
+  }
+  await page.route("**/api/settings", save)
+  await page.route("**/api/workspace", read)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const keys = () => boxes.evaluateAll((nodes) => nodes.map((el) => el.getAttribute("aria-label")))
+  const original = await keys()
+  expect(new Set(original).size).toBe(2)
+  for (const name of ["Trader evidence", "Risk", "My copy", "My layout"]) {
+    await option(page, "Research view", name)
+    expect(await keys()).toEqual(original)
+    await expect(grid.getByRole("checkbox", { checked: true })).toHaveCount(2)
+    if (name === "Risk") {
+      await expect(grid).toContainText("9.00")
+      await button(page, "Customize").click()
+      await button(page, "Hide Two-sided exposure").click()
+      await button(page, "Cancel").click()
+      await expect(grid.getByRole("columnheader", { name: "Two-sided exposure" })).toHaveCount(1)
+    }
+  }
+  expect(writes).toBe(0)
+  await button(page, "Customize").click()
+  const editor = page.getByRole("dialog", { name: "Research columns" })
+  await expect(editor).toContainText("4 of 17 selected")
+  for (const name of [
+    "Review priority",
+    "Daily copy PnL",
+    "Leader PnL history",
+    "Simulated net PnL",
+    "Copy win rate",
+    "Copy profit gap",
+    "Copy profit factor",
+    "Recent copy PnL",
+    "Recent copy win rate",
+    "Recent copy profit gap",
+    "PnL / cash turnover",
+    "Average bought per market",
+    "Two-sided exposure",
+  ])
+    await button(page, "Show " + name).click()
+  await expect(editor).toContainText("17 of 17 selected")
+  await button(page, "Move Markets traded earlier").click()
+  await button(page, "Pin Markets traded").click()
+  await option(page, "Markets traded width", "224 px")
+  await button(page, "Apply layout").click()
+  await expect(editor).toContainText("Matching values found")
+  await button(page, "Done").click()
+  await expect(grid.getByRole("columnheader")).toHaveCount(18)
+  expect([writes, readback]).toEqual([1, 1])
+  const markets = grid.getByRole("columnheader", { name: "Markets traded" })
+  await expect(markets).toHaveCSS("position", "sticky")
+  await expect(markets).toHaveCSS("width", "224px")
+  await capture(page, info, "columns-wide")
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(page.getByText(/pin paused/)).toBeVisible()
+  await expect(grid.getByRole("checkbox", { checked: true })).toHaveCount(2)
+  await reflow(page)
+  await capture(page, info, "columns-narrow")
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await expect(markets).toHaveCSS("position", "sticky")
+  await button(page, "Customize").click()
+  await option(page, "Markets traded width", "Auto · 162 px")
+  await button(page, "Hide Markets traded").click()
+  await button(page, "Hide Trader").click()
+  await button(page, "Apply layout").click()
+  await expect(editor).toContainText("Saved.")
+  await button(page, "Done").click()
+  await expect(markets).toHaveCount(0)
+  await expect(grid.getByRole("button", { name: /Inspect/ })).toHaveCount(2)
+  await button(page, "Customize").click()
+  await button(page, "Show Markets traded").click()
+  await expect(button(page, "Pin Markets traded")).toBeVisible()
+  await button(page, "Cancel").click()
+  expect([writes, readback]).toEqual([2, 1])
+  await page.unroute("**/api/settings", save)
+  await page.unroute("**/api/workspace", read)
+}
 async function searchReplies(page: Page, response: () => unknown, loseFirst = false) {
   const lifetime = "f025abd3-938e-40f5-8561-6bf1041da911"
   let stored: { reference: string; [key: string]: unknown } | undefined
@@ -1996,6 +2118,7 @@ async function searchReplies(page: Page, response: () => unknown, loseFirst = fa
             phase: "complete",
             reason: "",
             units,
+            ceiling: units,
             minutes: 5,
             cycles: 1,
             completed: 1,

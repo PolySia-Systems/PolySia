@@ -47,6 +47,9 @@ BEGIN
             WHERE s.scope->>'method' IS DISTINCT FROM 'overall-buyers.v1'
                OR (s.scope->>'units' IN ('3','4','5','6','7','8','9','10','11','12')) IS DISTINCT FROM true
                OR (s.scope->>'cycles' IN ('1','2')) IS DISTINCT FROM true
+               OR (s.scope ? 'ceiling' AND
+                   (jsonb_typeof(s.scope->'ceiling')='number' AND (s.scope->>'ceiling')::int
+                       BETWEEN 0 AND (s.scope->>'units')::int) IS DISTINCT FROM true)
                OR NOT EXISTS (SELECT FROM public.discovery_requests r WHERE r.search_id=s.id AND r.reference=s.id)
                OR EXISTS (SELECT FROM jsonb_array_elements_text(s.published || s.checkpoint) AS ref(id)
                           WHERE NOT EXISTS (SELECT FROM public.discovery_pages p WHERE p.id=ref.id)))

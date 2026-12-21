@@ -14,6 +14,7 @@ const durationChoices = {
 const cycleChoices = { "1": "Once", "2": "Twice · 90 s apart" }
 const reasons: Record<string, string> = {
   storage: "Storage margin reached. Check the latest backup.",
+  adjusted: "Limit changed. Work remains paused until you resume within the original grant.",
   expired: "The grant expired. Start a new search to update it.",
   restored: "The original grant is inactive after restore.",
   limit: "The grant has no remaining time or attempts.",
@@ -34,10 +35,28 @@ export function SearchControls({
   return (
     <Collapsible>
       <CollapsibleTrigger>
-        Limits and history · {limits.units} attempts · {limits.cycles === 1 ? "once" : "two checks"}
+        Scope and limits · {limits.units} attempts · {limits.cycles === 1 ? "once" : "two checks"}
       </CollapsibleTrigger>
       <CollapsibleContent>
         <div className="grid gap-3 pt-2">
+          {d.sample?.discovery && (
+            <p className="text-caption">
+              {d.sample.discovery.basis.boards
+                .map(
+                  (b) =>
+                    b.size +
+                    " " +
+                    (b.period === "week" ? "weekly" : "all-time") +
+                    " at " +
+                    observationTime(b.observed_at, zone, true)
+                )
+                .join(" · ")}{" "}
+              · {d.sample.discovery.basis.overlap} on both boards.{" "}
+              {d.sample.discovery.basis.rejected} records excluded. Trades sampled{" "}
+              {observationTime(d.sample.discovery.basis.observed_at, zone, true)}. Partial history.
+              Unseen activity is unknown.
+            </p>
+          )}
           <div className="flex flex-wrap gap-2">
             <ChoiceMenu
               label="Cycles"
@@ -79,8 +98,8 @@ export function SearchControls({
                     {g.completed}/{g.cycles} complete · {g.used} of {g.units} attempts
                   </strong>
                   <p>
-                    {g.pages} pages in progress · {g.units - g.used} attempts left · Expires{" "}
-                    {format(g.expires_ms)}
+                    {g.pages} pages in progress · {Math.max(0, g.ceiling - g.used)} attempts left ·
+                    Expires {format(g.expires_ms)}
                   </p>
                   {g.reason && (
                     <p>
@@ -90,6 +109,24 @@ export function SearchControls({
                   )}
                   {g.phase === "ready" && <p>Next check due {format(g.due_ms)}</p>}
                   <div className="flex flex-wrap gap-2">
+                    {g.current &&
+                      g.expires_ms > status.now_ms &&
+                      g.phase !== "complete" &&
+                      g.phase !== "stopped" && (
+                        <ChoiceMenu
+                          label={"Pause and change limit for search " + (status.history.length - i)}
+                          options={Object.fromEntries(
+                            Array.from({ length: g.units + 1 }, (_, n) => [
+                              String(n),
+                              n + " attempts",
+                            ])
+                          )}
+                          disabled={blocked}
+                          value={String(g.ceiling)}
+                          prefix="Pause and cap · "
+                          onChange={(v) => d.limit(g.search, g.generation, Number(v))}
+                        />
+                      )}
                     <Button variant="outline" disabled={blocked} onClick={() => d.check(g.search)}>
                       {!g.current || g.expires_ms <= status.now_ms
                         ? "Check closed grant"

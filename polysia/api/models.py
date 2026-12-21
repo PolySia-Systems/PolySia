@@ -214,12 +214,20 @@ class ChangeSearch(SearchReference):
     generation: ExistingRevision
 
 
+class LimitSearch(SearchReference):
+    action: Literal["limit"]
+    search: Identifier
+    generation: ExistingRevision
+    ceiling: Annotated[int, Field(ge=0, le=12)]
+
+
 class SearchGrant(Strict):
     search: Identifier
     generation: ExistingRevision
     phase: Literal["ready", "running", "paused", "stopped", "complete"]
     reason: str
     units: int
+    ceiling: int
     minutes: int
     cycles: int
     completed: int
@@ -237,7 +245,7 @@ class SearchHistory(Strict):
     now_ms: int
     history: list[SearchGrant]
     selected: Identifier | None
-    request: StartSearch | ChangeSearch | None
+    request: StartSearch | ChangeSearch | LimitSearch | None
     sample: DiscoverySample | None
 
 

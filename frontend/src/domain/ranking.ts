@@ -105,6 +105,28 @@ export function validBuyer(buyer: Frame["buyer"], basis: Frame["basis"]) {
   if (at === undefined || received === undefined) return false
   const age = received - at
   const day = 86_400_000_000_000n
+  const facts = buyer.activity
+  if (facts) {
+    const last = instant(facts.latest)
+    if (
+      last === undefined ||
+      last < at ||
+      last > received ||
+      facts.days < 1 ||
+      facts.days > 22 ||
+      facts.markets < 1 ||
+      facts.markets > 500 ||
+      facts.purchases < 1 ||
+      facts.purchases > 500 ||
+      facts.purchased_markets < 1 ||
+      facts.purchased_markets > Math.min(facts.markets, facts.purchases) ||
+      facts.ambiguous < 0 ||
+      [facts.bought_usdc, facts.turnover_usdc].some((v) =>
+        facts.ambiguous > 0 ? v !== null : !v || !/^\d{1,23}(?:\.\d{1,36})?$/.test(v)
+      )
+    )
+      return false
+  }
   return (
     buyer.address === buyer.address.toLowerCase() &&
     !!buyer.event.trim() &&

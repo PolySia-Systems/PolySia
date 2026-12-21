@@ -67,7 +67,7 @@ class Limits(TestCase):
         from datetime import UTC, datetime
         from functools import partial
         from polysia import discovery_search as jobs, backup_contract
-        from polysia.api.models import StartSearch, ChangeSearch
+        from polysia.api.models import StartSearch, ChangeSearch, LimitSearch
         from polysia.errors import WorkspaceError
 
         lifetime = self.initial["lifetime"]
@@ -127,6 +127,28 @@ class Limits(TestCase):
                         source=discovery_data.SOURCE,stale=False)
         events = dict(observed_at=clock, rows=[], stale=False, more=False, rejected=0)
         self.assertTrue(jobs.checkpoint(search,generation,0,page("all")))
+        def clamp(value,epoch):
+            command = LimitSearch(action="limit", lifetime=lifetime, reference=str(uuid4()),
+                                  search=str(search),generation=epoch,ceiling=value)
+            self.assertEqual(jobs.submit(command),(search,False))
+            receipt = jobs.inspect(command.reference)
+            self.assertEqual(receipt["request"],command.model_dump())
+            grant = next(r for r in receipt["history"] if r["search"]==str(search))
+            self.assertEqual((grant["phase"],grant["used"],grant["pages"],grant["ceiling"]),("paused",1,1,value))
+            self.assertEqual(grant["resumable"],value>1)
+            return grant["generation"]
+        blocked = clamp(0,generation)
+        with self.assertRaises(WorkspaceError):
+            jobs.checkpoint(search,generation,1,page("week"))
+        self.assertIs(send(search,generation),limits.Refusal.EXPIRED)
+        with self.assertRaises(WorkspaceError):
+            clamp(6,blocked)
+        raised = clamp(4,blocked)
+        self.assertIsNone(jobs.claim(search))
+        jobs.submit(ChangeSearch(action="resume",lifetime=lifetime,reference=str(uuid4()),search=str(search),
+                                 generation=raised))
+        generation, resumed = jobs.claim(search)
+        self.assertEqual(resumed,1)
         other_generation, _ = jobs.claim(other)
         self.assertTrue(jobs.checkpoint(other,other_generation,0,page("all")))
         stop(other,other_generation)

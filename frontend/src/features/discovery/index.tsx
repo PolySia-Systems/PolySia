@@ -42,6 +42,8 @@ import {
 import { Skeleton } from "@/components/ui/skeleton"
 import { ChoiceMenu, Segments, ReadFailure } from "@/components/controls"
 import { Rankings } from "./ui/rankings"
+import { useColumns } from "./state/use-columns"
+import { ColumnTools } from "./ui/columns"
 import { Comparison, EvidenceSheet, TraderDetails, useAboveViewport } from "./ui/evidence"
 import {
   hasVolume,
@@ -276,6 +278,7 @@ export function Discovery({
     close,
     compare,
   } = useRankings(savedPeriod, singlePane, visible, restoreComparison)
+  const columns = useColumns()
   useLayoutEffect(() => {
     const previous = sortFocus.current
     if (
@@ -455,7 +458,9 @@ export function Discovery({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2>
               {sample
-                ? sample.basis.additional + " buyers outside both samples"
+                ? sample.basis.additional +
+                  (sample.basis.additional === 1 ? " buyer" : " buyers") +
+                  " outside both samples"
                 : "Find buyers beyond the rankings"}
             </h2>
             <Button
@@ -476,16 +481,13 @@ export function Discovery({
           {sample ? (
             <>
               <p>
-                Showing {sample.buyers.length} of {sample.basis.additional} additional buyers and{" "}
-                {(board?.rows.length ?? 0) - sample.buyers.length} all-time leaders. Select two to
-                compare, then check their standings.
+                Showing {sample.buyers.length} outside the lists alongside{" "}
+                {(board?.rows.length ?? 0) - sample.buyers.length} from the all-time board. Select
+                two to compare.
               </p>
               <p className="text-caption text-muted-foreground">
-                {sample.basis.participants} participants · {sample.basis.boards[0].size} all-time
-                and {sample.basis.boards[1].size} weekly entries · {sample.basis.overlap} on both
-                lists. Activity sampled {observationTime(sample.basis.observed_at, zone, true)}.
-                Recent activity alone cannot establish skill. Compare two wallets to check Shadow
-                results.
+                Sampled {observationTime(sample.basis.observed_at, zone)} · Activity alone cannot
+                establish skill.
               </p>
             </>
           ) : (
@@ -495,6 +497,7 @@ export function Discovery({
             </p>
           )}
           <SearchControls discovery={discovery} zone={zone} />
+          {sample && board && <ColumnTools columns={columns} board={board} />}
           {discovery.historical && (
             <Alert role="status">
               This grant is closed. Review saved evidence in Library or start a new search.
@@ -693,6 +696,7 @@ export function Discovery({
             <div hidden={chartOnly || (narrow && view === "chart")}>
               <Card className={sample ? "overflow-clip" : undefined}>
                 <Rankings
+                  layout={sample ? columns.applied : undefined}
                   gesture={activation("table")}
                   board={board}
                   selection={comparison}
@@ -708,10 +712,19 @@ export function Discovery({
                   }
                 >
                   <span>
-                    {board.rows.length} {board.rows.length === 1 ? "trader" : "traders"}{" "}
-                    {paging.number === null ? "on this page" : "on page " + paging.number} ·{" "}
-                    {board.total === null ? "Total unknown" : board.total + " total"}
-                    {cursor && <> · {paging.distinct} distinct wallets in loaded pages</>}
+                    {sample ? (
+                      board.rows.length +
+                      " shown · " +
+                      sample.basis.participants +
+                      " observed participants"
+                    ) : (
+                      <>
+                        {board.rows.length} {board.rows.length === 1 ? "trader" : "traders"}{" "}
+                        {paging.number === null ? "on this page" : "on page " + paging.number} ·{" "}
+                        {board.total === null ? "Total unknown" : board.total + " total"}
+                        {cursor && <> · {paging.distinct} distinct wallets in loaded pages</>}
+                      </>
+                    )}
                   </span>
                   {compareBelow && compareAction}
                   {!sample && (
@@ -755,6 +768,7 @@ export function Discovery({
                 <Card className="p-4 @container">
                   <h2 className="sr-only">Inspected trader</h2>
                   <TraderDetails
+                    columns={sample ? columns : undefined}
                     chartFirst={narrow && view === "chart"}
                     reviewTarget={
                       panel !== "trader" && restoreInspection === "standing-" + active.address
@@ -825,6 +839,7 @@ export function Discovery({
             {panel === "compare" && freshness}
             {panel === "compare" ? (
               <Comparison
+                columns={sample ? columns : undefined}
                 expansion={
                   <Button
                     type="button"
@@ -874,6 +889,7 @@ export function Discovery({
                 {freshness}
                 {active ? (
                   <TraderDetails
+                    columns={sample ? columns : undefined}
                     reviewTarget={restoreInspection === "standing-" + active.address}
                     tryBuy={panel === "trader" ? tryBuy : undefined}
                     board={board}

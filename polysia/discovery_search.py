@@ -75,10 +75,14 @@ def prune(cur):
         SELECT FROM public.discovery_searches s WHERE s.checkpoint ? p.id OR s.published ? p.id)""")
 
 
+def ceiling(scope):
+    return min(scope["units"],scope.get("ceiling",scope["units"]))
+
+
 def authorized(row, state):
     return (not state["held"] and str(row["lifetime"]) == state["lifetime"]
             and row["created_ms"] <= state["now"] < row["expires_ms"]
-            and row["attempts"] < row["scope"]["units"]
+            and row["attempts"] < ceiling(row["scope"])
             and row["cycles"] < row["scope"]["cycles"])
 
 
@@ -127,7 +131,16 @@ def submit(command):
                     or row["phase"] == "stopped"):
                 raise conflict()
             dispatch = command.action == "resume"
-            if dispatch:
+            if command.action=="limit":
+                if (state["held"] or row["phase"]=="complete" or row["expires_ms"]<=now
+                        or row["generation"]>=MAX_ACTIONS or command.ceiling>row["scope"]["units"]):
+                    raise conflict()
+                # The original grant remains the absolute maximum. An edit
+                # revokes every outstanding lease, including an increase.
+                cur.execute("""UPDATE public.discovery_searches SET scope=%s,
+                    phase='paused', reason='adjusted',generation=generation+1,lease_ms=0 WHERE id=%s""",
+                    (Jsonb(row["scope"] | dict(ceiling=command.ceiling)),search))
+            elif dispatch:
                 if (row["phase"] != "paused" or not authorized(row, state)
                         or row["generation"] >= MAX_ACTIONS):
                     raise conflict()
@@ -146,7 +159,8 @@ def debit(search, generation, db, lifetime, now, cost):
     # Called only by the installation's shared physical admission transaction.
     return db.execute("""UPDATE public.discovery_searches SET attempts=attempts+%s
         WHERE id=%s AND lifetime=%s AND generation=%s AND phase='running' AND created_ms<=%s
-          AND expires_ms>%s AND lease_ms>%s AND attempts+%s<=(scope->>'units')::int
+          AND expires_ms>%s AND lease_ms>%s
+          AND attempts+%s<=least((scope->>'units')::int,(scope->>'ceiling')::int)
           AND cycles<(scope->>'cycles')::int RETURNING attempts""",
         (cost, search, lifetime, generation, now, now, now, cost)).fetchone() is not None
 
@@ -209,7 +223,7 @@ def checkpoint(search, generation, index, page):
         if not current_pages([all_time, weekly, events], now):
             raise WorkspaceError(Failure.CONFLICT, "The search opened on an expired page.")
         sample.cohort([all_time, weekly], events)
-        repeat = row["cycles"] + 1 < row["scope"]["cycles"] and row["attempts"] < row["scope"]["units"]
+        repeat = row["cycles"] + 1 < row["scope"]["cycles"] and row["attempts"] < ceiling(row["scope"])
         cur.execute("""UPDATE public.discovery_searches SET phase=%s,lease_ms=0,due_ms=%s,
             checkpoint='[]',published=%s,cycles=cycles+1 WHERE id=%s""",
             ("ready" if repeat else "complete", now + INTERVAL_MS, Jsonb(keys), search))
@@ -301,7 +315,8 @@ def inspect(reference=None):
                 all_time, weekly, events = pages(cur, row["published"])
                 result = sample_projection(all_time, sample.cohort([all_time, weekly], events))
             history.append(dict(search=str(row["id"]), generation=row["generation"], phase=phase, reason=reason,
-                                units=scope["units"], minutes=scope["minutes"], cycles=scope["cycles"], completed=row["cycles"],
+                                units=scope["units"], ceiling=ceiling(scope), minutes=scope["minutes"],
+                                cycles=scope["cycles"], completed=row["cycles"],
                                 used=row["attempts"], due_ms=row["due_ms"], expires_ms=row["expires_ms"],
                                 pages=len(row["checkpoint"]), available=bool(row["published"]),
                                 resumable=phase=="paused" and authorized(row, state), current=active))
