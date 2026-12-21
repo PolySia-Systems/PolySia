@@ -1,9 +1,10 @@
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { useAction, useProtect, refused } from "@/platform/workspace/action"
 import {
   savedSearch,
   searchView,
+  trackCommand,
   findTraders,
   missingReceipt,
   browseBuyers,
@@ -43,35 +44,41 @@ export function useSample(visible: boolean) {
     else setVisit({ prior: sample, cursor: sample.discovery.revision + ":" + order + ":" + page })
   }
   const [limits, setLimits] = useState({ units: 6, cycles: 1 as 1 | 2, minutes: 5 })
+  const operation = useRef<ReturnType<typeof trackCommand> | undefined>(undefined)
   const directory = useQuery({
     enabled: visible && advanced,
     queryKey: ["discovery", "searches"],
-    queryFn: ({ signal }) => savedSearch(undefined, signal),
+    queryFn: ({ signal }) => {
+      const read = savedSearch(undefined, signal)
+      operation.current?.observe(read, signal)
+      return read
+    },
     retry: false,
     refetchOnWindowFocus: false,
   })
   const [seen, setSeen] = useState<typeof directory.data>()
   const acquisition = useAction(async (input: Command | string) => {
     setRetryable(false)
-    if (typeof input === "string") {
-      try {
-        const reply = await savedSearch(input, undefined, uncertain)
-        return { ...reply, state: searchView(reply.data, status, uncertain) }
-      } catch (error) {
-        if (uncertain && missingReceipt(error)) setRetryable(true)
-        throw error
-      }
-    }
+    if (typeof input !== "string" && status) operation.current ??= trackCommand(input, status)
+    const active = operation.current
     try {
-      const reply = await findTraders(input)
-      return { ...reply, state: searchView(reply.data, status, input) }
+      const reply =
+        typeof input === "string"
+          ? await savedSearch(input, undefined, active?.command)
+          : await findTraders(input)
+      const state = active ? await active.confirm(reply.data) : searchView(reply.data, status)
+      operation.current = undefined
+      return { ...reply, state }
     } catch (error) {
-      if (!refused(error) && status) setUnresolved(input)
+      if (active) {
+        if (typeof input === "string") setRetryable(missingReceipt(error))
+        else if (!uncertain && refused(error)) operation.current = undefined
+        else setUnresolved(active.command)
+      }
       throw error
     }
   })
-  // Freeze the command's original basis through readback. A directory that
-  // overtakes the reply is reconciled only after the operation is resolved.
+  // Freshness chooses current controls only. It never selects command evidence.
   if (!uncertain && !acquisition.isPending && directory.data && seen !== directory.data) {
     setSeen(directory.data)
     const next = directory.data.data

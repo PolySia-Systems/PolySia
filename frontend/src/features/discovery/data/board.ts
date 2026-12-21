@@ -97,6 +97,39 @@ function matchesSnapshot(old: Observation, next: Grant) {
   )
 }
 
+// A tab has one unresolved write. A directory can witness its exact control
+// without acknowledging the write or remaining the newest directory. Keep
+// that evidence with the command until its direct reply or explicit readback.
+export function trackCommand(command: Command, before: SearchState) {
+  let checkpoint: Grant | undefined
+  let conflict = false
+  let reading: Promise<void> | undefined
+  return {
+    command,
+    observe(directory: Promise<{ data: Ledger }>, signal: AbortSignal) {
+      reading = directory.then(
+        ({ data }) => {
+          if (signal.aborted || data.lifetime !== command.lifetime) return
+          const search = command.action === "start" ? command.reference : command.search
+          const grant = data.history.find((row) => row.search === search)
+          if (grant?.current && grant.actions && grant.control === command.reference) {
+            if (checkpoint && !matchesSnapshot(checkpoint, grant)) conflict = true
+            checkpoint ??= grant
+          }
+        },
+        () => undefined
+      ) // The directory query reports its own error.
+    },
+    async confirm(data: Ledger) {
+      // Include a re-entry read already in flight, in either delivery order.
+      if (reading) await reading
+      if (conflict || (checkpoint && (!data.applied || !matchesSnapshot(data.applied, checkpoint))))
+        mismatch()
+      return searchView(data, before, command)
+    },
+  }
+}
+
 export function searchView(data: Ledger, before?: SearchState, submitted?: Command): SearchState {
   const prior = before?.lifetime === data.lifetime ? before : undefined
   const verified = new Map<string, Evidence>()

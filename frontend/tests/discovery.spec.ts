@@ -2475,7 +2475,15 @@ async function checkRunningLimit(page: Page) {
     expires_ms: Date.now() + 300000,
   }
   const route = /\/api\/explore-sample(?:\?.*)?$/
-  for (const later of [false, true]) {
+  for (const mode of ["same", "later", "directory-first", "receipt-first", "no-debit"]) {
+    const later = mode !== "same"
+    const overlap = mode.endsWith("-first")
+    const spent = mode === "no-debit" ? 3 : 4
+    const reading = Promise.withResolvers<void>()
+    const listing = Promise.withResolvers<void>()
+    const receipt = Promise.withResolvers<void>()
+    const directory = Promise.withResolvers<void>()
+    const now = Date.now()
     const basis = {
       ...terms,
       control: "0a3de50a-42f2-4c20-ac4a-0a1c796fa83f",
@@ -2492,22 +2500,50 @@ async function checkRunningLimit(page: Page) {
       due_ms: Date.now(),
       actions: ["stop", "limit"],
     }
-    const replies = [later ? 5 : 3, 4]
+    const replies = overlap ? [3, 4] : mode === "no-debit" ? [3] : [later ? 5 : 3, 4]
     const writes: string[] = []
     const handler = async (r: import("@playwright/test").Route) => {
       const request = r.request()
       const lookup = new URL(request.url()).searchParams.get("reference")
-      const base = { lifetime, now_ms: Date.now(), sample: null, can_start: true }
-      if (request.method() === "GET" && !lookup)
+      const base = { lifetime, now_ms: now, sample: null, can_start: true }
+      const checkpoint = {
+        ...basis,
+        phase: "paused",
+        settled: true,
+        reason: "adjusted",
+        used: spent,
+        control: writes[0],
+        generation: 6,
+        ceiling: 2,
+      }
+      if (request.method() === "GET" && !lookup) {
+        if (writes.length) {
+          listing.resolve()
+          await directory.promise
+        }
         return r.fulfill({
-          json: { ...base, request: null, applied: null, selected: null, history: [basis] },
+          json: {
+            ...base,
+            now_ms: now + writes.length,
+            request: null,
+            applied: null,
+            selected: null,
+            history: [writes.length ? checkpoint : basis],
+          },
         })
+      }
       const command = { search, lifetime, action: "limit", generation: 5, ceiling: 2 }
-      if (lookup) expect(writes).toEqual([lookup])
-      else {
+      if (lookup) {
+        expect(writes).toEqual([lookup])
+        if (overlap) {
+          reading.resolve()
+          await receipt.promise
+        }
+      } else {
         const body = request.postDataJSON()
         expect(body).toEqual({ ...command, reference: body.reference })
         writes.push(body.reference)
+        if (overlap) return r.abort()
       }
       const reference = writes[0]
       const applied = {
@@ -2523,7 +2559,7 @@ async function checkRunningLimit(page: Page) {
         ...basis,
         phase: "paused",
         settled: true,
-        used: later ? 5 : 4,
+        used: later ? 5 : spent,
         control: later ? "243be9f5-ca49-4711-a91e-25908b648322" : reference,
         generation: later ? 10 : 6,
         ceiling: later ? 6 : 2,
@@ -2533,6 +2569,7 @@ async function checkRunningLimit(page: Page) {
       return r.fulfill({
         json: {
           ...base,
+          now_ms: now + 2,
           selected: search,
           request: { ...command, reference },
           applied,
@@ -2545,15 +2582,37 @@ async function checkRunningLimit(page: Page) {
     await button(page, "Find traders").click()
     await page.getByRole("button", { name: /Scope and limits/ }).click()
     await option(page, "Pause and change limit for search 1", "2 attempts")
-    await expect(page.getByText(/Search receipt mismatch/)).toBeVisible()
-    await expect(page.getByText(/Confirmed cap/)).toHaveCount(0)
-    await expect(button(page, "Check search receipt")).toBeFocused()
-    await button(page, "Check search receipt").click()
+    const check = button(page, "Check search receipt")
+    if (overlap) {
+      await check.click()
+      await reading.promise
+      await button(page, "Back to Standard").click()
+      await button(page, "Find traders").click()
+      await listing.promise
+      // The settled edit is older than the current directory and newer than
+      // submission. Neither delivery order can erase it or acknowledge a write.
+      const first = mode === "directory-first" ? directory : receipt
+      const arrived = page.waitForResponse(
+        (r) =>
+          r.url().includes("/api/explore-sample") &&
+          new URL(r.url()).searchParams.has("reference") === (first === receipt)
+      )
+      first.resolve()
+      await (await arrived).finished()
+      await expect(page.getByText(/Confirmed cap/)).toHaveCount(0)
+      ;(first === receipt ? directory : receipt).resolve()
+    }
+    if (mode !== "no-debit") {
+      await expect(page.getByText(/Search receipt mismatch/)).toBeVisible()
+      await expect(page.getByText(/Confirmed cap/)).toHaveCount(0)
+      await expect(check).toBeFocused()
+      await check.click()
+    }
     const current = later
       ? "A later edit applies. Current cap 6 · 5 spent."
       : "Current cap 2 · 4 spent."
     await expect(
-      page.getByText("Confirmed cap 2 · 4 spent at change. " + current, { exact: true })
+      page.getByText("Confirmed cap 2 · " + spent + " spent at change. " + current, { exact: true })
     ).toBeVisible()
     await expect(button(page, "Resume within grant")).toHaveCount(later ? 1 : 0)
     expect(writes).toHaveLength(1)
