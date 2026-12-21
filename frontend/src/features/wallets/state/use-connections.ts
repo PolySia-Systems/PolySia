@@ -1,9 +1,27 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { useContext, useState, useEffect, useLayoutEffect } from "react"
+import { useContext, useState, useEffect, useLayoutEffect, useSyncExternalStore } from "react"
 import { usePage } from "@/platform/workspace/paging"
 import { useAction } from "@/platform/workspace/action"
 import { ActivityRequests, useActivityRead } from "./use-activity"
 import * as api from "../data/connections"
+
+// Read the deadline synchronously on cache hits. Timers only wake the view, never renew evidence.
+function useCurrent(deadline?: number) {
+  return useSyncExternalStore(
+    (wake) => {
+      if (deadline === undefined) return () => {}
+      let timer: ReturnType<typeof setTimeout>
+      function schedule(end: number) {
+        const remaining = end - performance.now()
+        if (remaining <= 0) wake()
+        else timer = setTimeout(() => schedule(end), Math.min(2147483647, Math.ceil(remaining)))
+      }
+      schedule(deadline)
+      return () => clearTimeout(timer)
+    },
+    () => deadline !== undefined && performance.now() < deadline
+  )
+}
 
 export function useConnections(id: string | null, select: (id: string | null) => void) {
   const client = useQueryClient()
@@ -17,7 +35,6 @@ export function useConnections(id: string | null, select: (id: string | null) =>
   const [, updateRequests] = useContext(ActivityRequests)!
   const [rechecking, setRechecking] = useState(false)
   const [present, setPresent] = useState(navigator.onLine)
-  const [clock, tick] = useState(() => Date.now())
   useEffect(() => {
     function clear() {
       setPresent(false)
@@ -27,11 +44,9 @@ export function useConnections(id: string | null, select: (id: string | null) =>
     function reconnect() {
       setPresent(true)
     }
-    const timer = setInterval(() => tick(Date.now()), 1000)
     window.addEventListener("offline", clear)
     window.addEventListener("online", reconnect)
     return () => {
-      clearInterval(timer)
       window.removeEventListener("offline", clear)
       window.removeEventListener("online", reconnect)
     }
@@ -63,11 +78,9 @@ export function useConnections(id: string | null, select: (id: string | null) =>
     if (id === "" && selected) select(selected.wallet)
     else if (id && !selected) select(null)
   }, [scope, selected, id, select])
+  const current = useCurrent(selected?.deadline)
   const row =
-    selected &&
-    selected.status !== "pending" &&
-    selected.status !== "revoking" &&
-    clock >= Date.parse(selected.expires)
+    selected && selected.status !== "pending" && selected.status !== "revoking" && !current
       ? { ...selected, status: "expired" as const }
       : selected
   const action = useAction(api.decide)
@@ -96,7 +109,6 @@ export function useConnections(id: string | null, select: (id: string | null) =>
   }
   return {
     scope,
-    clock,
     present,
     row,
     busy,
@@ -140,13 +152,7 @@ function useSection(
     refetchInterval: 15000,
   })
 }
-export function useAccount(
-  lifetime: string,
-  row: api.Access,
-  clock: number,
-  enabled: boolean,
-  exercise = false
-) {
+export function useAccount(lifetime: string, row: api.Access, enabled: boolean, exercise = false) {
   const client = useQueryClient()
   const funds = useSection(lifetime, row, "funds", enabled)
   const positions = useSection(lifetime, row, "positions", enabled)
@@ -164,17 +170,18 @@ export function useAccount(
       void client.invalidateQueries({ queryKey: ["connections"] })
     }
   }, [blocked, client, enabled])
-  function latest(query: typeof funds) {
-    if (!enabled || query.error || !query.data || blocked) return
-    const now = Math.max(clock, query.dataUpdatedAt)
-    if (now < query.data.validUntil) return query.data
+  const freshFunds = useCurrent(funds.data?.validUntil)
+  const freshPositions = useCurrent(positions.data?.validUntil)
+  const freshHistory = useCurrent(history.data?.validUntil)
+  function latest(query: typeof funds, current: boolean) {
+    if (enabled && current && !query.error && !blocked) return query.data
   }
   return {
     activity,
     blocked: enabled && blocked,
-    cash: latest(funds),
-    held: latest(positions),
-    past: latest(history),
+    cash: latest(funds, freshFunds),
+    held: latest(positions, freshPositions),
+    past: latest(history, freshHistory),
     waiting: funds.isPending,
     reading: positions.isPending,
     checking: history.isPending,

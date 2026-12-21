@@ -269,6 +269,26 @@ class ShadowCycle(unittest.TestCase):
                 self.assertEqual(saved_skip["evidence"], at_skip["evidence"])
                 self.assertEqual(saved_skip["occurred_ms"], at_skip["occurred_ms"])
 
+    def test_variable_entry_shortage_preserves_actual_cost_and_prefix(self):
+        with foundation.connect() as db:
+            run = create(db, leader=LEADER, budget=Decimal("5.04"), entry=Decimal("5.00"),
+                         policy="hold_to_resolution", source="replay", start_ms=START, sizing={"mode":"minimum"})
+        for i, asset in enumerate(("YES01", "NO02"), 1):
+            buy = event("buy"+str(i), asset=asset, offset=i*1000, price="0.50")
+            buy["book"].update(bid="0.49", ask="0.50", minimum="5")
+            replay(run, [buy])
+        ledger = report(run, export=True)
+        self.assertIsNone(ledger["resume_blocker"])
+        self.assertEqual(len(ledger["intents"]), 1)
+        self.assertEqual(ledger["state"]["reserved"], "0")
+        skip = ledger["latest_decision"]["evidence"]
+        self.assertEqual(Decimal(skip["spendable_usd"]), Decimal("2.515000"))
+        self.assertEqual(Decimal(skip["required_entry_usd"]), Decimal("2.525000"))
+        from datetime import UTC, datetime
+        date = datetime.fromtimestamp(START/1000, UTC).date().isoformat()
+        period = report(run, export=True, dates=(date,date))
+        self.assertEqual(period["journal"][-1]["evidence"], skip)
+
     def test_payout_example_reconciles_filled_quantity_fee_and_deferred_return(self):
         for policy in ("hold_to_resolution", "exit_on_later_sale"):
             for payout, depth in (("1", "25"), ("0", "7.37")):

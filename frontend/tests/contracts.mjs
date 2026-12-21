@@ -212,7 +212,7 @@ test("wire identities, status variants and independently owned representations s
   assert.equal(digest(edited), actual)
   delete schema.properties.address.pattern
   assert.notEqual(digest(edited), actual)
-  assert.equal(actual, "829e1cc1810a5e50e045e57fba1d89361fd844e220461d67b8d67c96992f9a92")
+  assert.equal(actual, "5aa9e7522ce084ce27b31cac13966528a1addb5a6a60986e74ba8e6398c38e56")
 })
 
 test("comparison reasons permit future tokens but never prose", () => {
@@ -393,6 +393,28 @@ test("all JSON representations and local references compile in strict mode", () 
 })
 
 test("directory, nullable wallet kind, exact initial capacity and command errors", () => {
+  const decision = ajv.getSchema(new URL("independent-run.schema.json#/$defs/Decision", base).href)
+  const fixed = "fixed entry exceeds remaining spendable cash"
+  const target = "target exceeds remaining spendable cash"
+  function skipped(reason, spendable_usd, required_entry_usd) {
+    return decision({
+      kind: "skipped",
+      occurred_ms: 1798000000000,
+      evidence: { reason, source_id: "buy", spendable_usd, required_entry_usd },
+    })
+  }
+  assert.ok(skipped(target))
+  assert.ok(skipped(fixed, "2.524999", "5.00"))
+  assert.ok(skipped(target, "2.524999", "2.525000"))
+  for (const [reason, available, cost] of [
+    [fixed, "2.524999", "2.525000"],
+    [target, "2.52"],
+    [target, undefined, "2.525000"],
+    [target, "2.52", "2.5250001"],
+    [target, "0", "0"],
+    ["missing quote", "0", "2.525000"],
+  ])
+    assert.equal(skipped(reason, available, cost), false)
   const directory = ajv.getSchema(new URL("run-directory-v1.schema.json", base).href)
   assert.ok(directory({ runs: [], next_cursor: null }))
   assert.equal(directory({ runs: [] }), false)
@@ -446,4 +468,113 @@ test("directory, nullable wallet kind, exact initial capacity and command errors
   const settings = validator("settings")
   assert.equal(settings.request({ body: { revision: 1 } }), false)
   assert.ok(settings.request({ body: { revision: 1, period: "week" } }))
+})
+
+test("verified cutoffs, paired ordering and elapsed display bounds keep independent facts", async () => {
+  const { createServer } = await import("vite")
+  const server = await createServer({
+    configFile: false,
+    resolve: { alias: { "@": resolve("src") } },
+    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
+    optimizeDeps: { noDiscovery: true },
+  })
+  try {
+    const { entryHistory, completedDays, ratio } =
+      await server.ssrLoadModule("/src/domain/follower.ts")
+    const { readingOrder } = await server.ssrLoadModule("/src/features/discovery/model/columns.ts")
+    const { displayDeadline } = await server.ssrLoadModule("/src/domain/instant.ts")
+    const { independentStatus } = await server.ssrLoadModule("/src/domain/run.ts")
+    const day = 86400000,
+      start = Date.UTC(2026, 11, 1)
+    assert.equal(completedDays(start - 1).through, "2026-11-29")
+    assert.equal(completedDays(start).through, "2026-11-30")
+    assert.equal(ratio(1n, 0n, 2), undefined)
+    const point = (at_ms) => ({
+      at_ms,
+      status: "verified flat",
+      equity_usd: "5",
+      allocation_usd: "5",
+    })
+    function coverage(kind, offset = 1, recovery = false) {
+      const stop = start + 14 * day,
+        config = { source: "public", start_ms: start, latency_limit_ms: 30000 }
+      const period = {
+        start_ms: start,
+        end_exclusive_ms: stop,
+        journal_through_seq: 0,
+        equity: { boundaries: [point(start), point(stop)] },
+      }
+      const rows = []
+      const emit = (kind, occurred_ms, evidence = {}) =>
+        rows.push({ kind, occurred_ms, evidence, seq: rows.length + 1 })
+      const when = start + day + offset
+      for (let t = start; t <= stop; t += 30000) {
+        if (t <= when && t + 30000 > when && kind === "clipped")
+          emit("public_poll", t, { floor_ms: t - 30000, clipped: true })
+        else if (!(kind === "missing" && t === start + day + 30000))
+          emit("public_poll", t, { floor_ms: t - 30000 })
+        if (t <= when && t + 30000 > when && kind && !["clipped", "missing"].includes(kind))
+          emit(kind, when, { intent_limit: kind === "skipped", reason: "funding", status: "gap" })
+        if (recovery && t === start + 2 * day) emit("resume", t, { floor_ms: t })
+        if (recovery && t === start + 4 * day) emit("pause", t + 1)
+      }
+      period.journal_through_seq = rows.length
+      emit("conflicting_identity", start + 1)
+      const entries = entryHistory({ config, period })
+      for (const row of rows) entries.record(row)
+      return entries.finish().map((d) => !d.gap)
+    }
+    const count = (rows) => rows.filter(Boolean).length
+    assert.equal(count(coverage()), 14)
+    for (const kind of [
+      "gap",
+      "pause",
+      "restored_paused",
+      "subscription_stopped",
+      "public_continuity",
+      "conflicting_identity",
+      "observation_capacity",
+      "settlement_disputed",
+      "skipped",
+      "missing",
+      "clipped",
+    ]) {
+      assert.equal(count(coverage(kind)), kind === "clipped" ? 0 : 1, kind)
+    }
+    assert.equal(count(coverage("gap", -1)), 0)
+    assert.equal(count(coverage("gap", 0)), 1)
+    assert.equal(count(coverage("gap", 1)), 1)
+    assert.deepEqual(coverage("gap", 1, true).slice(0, 5), [true, false, true, true, false])
+    const board = { rows: [{ address: "a" }, { address: "b" }] }
+    const results = new Map([
+      ["a", { copy_net: { value: "1" } }],
+      ["b", { copy_net: { value: "2" } }],
+    ])
+    const sort = { sort: "copy_net", descending: true }
+    assert.deepEqual(readingOrder(sort, board, results, true), [board.rows[1], board.rows[0]])
+    assert.equal(readingOrder(sort, board, results, false), board.rows)
+    results.delete("a")
+    assert.equal(readingOrder(sort, board, results, true), board.rows)
+    const base = 1_800_000_000_000_000_000n,
+      end = base + 60_000_000_000n
+    assert.equal(displayDeadline(100, base, end, base - 29_999_000_000n), 101)
+    assert.equal(displayDeadline(100, base, end, base - 30_000_000_000n), 100)
+    assert.equal(displayDeadline(100, base, end, base + 1n), 100)
+    assert.equal(displayDeadline(100, base, base + 999_999n, base), 100)
+    assert.equal(displayDeadline(100, base, end), 60100)
+    const run = {
+      state: { paused: false },
+      entry_capacity: { remaining_approvals: 1 },
+      resume_blocker: null,
+    }
+    assert.equal(independentStatus(run), "Entries enabled")
+    for (const hold of ["gap", "interrupted", "disputes", "pending"])
+      assert.equal(
+        independentStatus({ ...run, entry_capacity: { hold, remaining_approvals: 1 } }),
+        "Entries held"
+      )
+    assert.equal(independentStatus({ ...run, resume_blocker: "Capacity" }), "Entries held")
+  } finally {
+    await server.close()
+  }
 })

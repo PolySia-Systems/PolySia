@@ -267,10 +267,11 @@ export async function interruptedHistory(page: Page, name: string) {
     permission: "read",
     paused: false,
     revision: 3,
-    expires: new Date(Date.now() + 3600_000).toISOString(),
+    expires: "2026-12-14T01:00:00Z",
   }
   const scope = {
     mode: "isolated",
+    verified_at: "2026-12-14T00:00:03Z",
     lifetime: crypto.randomUUID(),
     accounts: [account],
     exercises: [] as string[],

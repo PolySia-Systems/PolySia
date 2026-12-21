@@ -17,6 +17,7 @@ import {
   groups,
   ids,
   observed,
+  orderHeld,
   preset,
   questions,
   visible,
@@ -28,7 +29,7 @@ import type { Columns } from "../state/use-columns"
 import type { Board, Trader } from "../model/markets"
 import { walletSet } from "@/domain/wallet"
 
-export function QuestionMenu({ columns }: { columns: Columns }) {
+function QuestionMenu({ columns }: { columns: Columns }) {
   return (
     <ChoiceMenu
       label="Research view"
@@ -135,9 +136,11 @@ export function ColumnTools({ columns: c, board }: { columns: Columns; board: Bo
   const { staged: t, editor: e } = c
   const selected = visible(t)
   const held = !!e.pending || e.busy
+  const inactive = (key: FieldId) => orderHeld(board, key, c.pair.results, c.pair.compatible)
   const sortOptions: Record<string, string> = { none: "Original order" }
   for (const key of ids)
-    if (coverage(board, key, c) || t.sort === key) sortOptions[key] = fields[key][0]
+    if (t.sort === key || (coverage(board, key, c) && !inactive(key)))
+      sortOptions[key] = fields[key][0] + (inactive(key) ? " · Inactive" : "")
   return (
     <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
       <QuestionMenu columns={c} />
@@ -164,7 +167,10 @@ export function ColumnTools({ columns: c, board }: { columns: Columns; board: Bo
                 value={t.sort ?? "none"}
                 onChange={(v) => c.change({ ...t, sort: v === "none" ? null : (v as FieldId) })}
               />
-              {t.sort && (
+              {t.sort && inactive(t.sort) && (
+                <p>Original order · Need two comparable results for the same dates and terms.</p>
+              )}
+              {t.sort && !inactive(t.sort) && (
                 <Button
                   variant="outline"
                   onClick={() => c.change({ ...t, descending: !t.descending })}
@@ -262,8 +268,17 @@ export function ColumnTools({ columns: c, board }: { columns: Columns; board: Bo
       </Sheet>
       {c.applied.sort && (
         <p className="text-caption">
-          Displayed sample · {fields[c.applied.sort][0]} {c.applied.descending ? "↓" : "↑"} ·
-          Missing last
+          {inactive(c.applied.sort) ? (
+            <>
+              {fields[c.applied.sort][0]} inactive · Original order. Need two comparable results for
+              the same dates and terms.
+            </>
+          ) : (
+            <>
+              Displayed sample · {fields[c.applied.sort][0]} {c.applied.descending ? "↓" : "↑"} ·
+              Missing last
+            </>
+          )}
         </p>
       )}
     </div>

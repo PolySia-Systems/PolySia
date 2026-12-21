@@ -1,3 +1,4 @@
+import { independentStatus } from "@/domain/run"
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible"
 import { Identity, WalletAddress, WalletReference } from "@/financial/identity"
 import { formatDecimal } from "@/financial/decimal"
@@ -153,7 +154,7 @@ export function ActivationReview({
               {editor.input.id === saved.id && (
                 <p>
                   Unsubmitted · {editor.input.name || "Unnamed"} ·{" "}
-                  {editor.input.budget_usd || "Unset"} USD budget ·{" "}
+                  {editor.input.budget_usd || "Unset"} USD budget · Max{" "}
                   {editor.input.entry_usd || "Unset"} USD per entry · {exitLabel(editor.input)} ·{" "}
                   <WalletReference address={editor.input.address} wallets={editor.identities} />
                 </p>
@@ -213,7 +214,12 @@ export function ActivationReview({
             </p>
             <p>
               {step.report.state.supervised ? "Monitoring requested" : "Monitoring off"} ·{" "}
-              {step.report.state.paused ? "Entries paused" : "Entries enabled"} at last check
+              {independentStatus(step.report)} at last check
+              {step.report.state.gap
+                ? " · Observation gap"
+                : step.report.state.interrupted_ms !== undefined
+                  ? " · Read interrupted"
+                  : ""}
             </p>
             <p>
               Run <bdi>{step.report.run}</bdi>

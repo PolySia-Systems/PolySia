@@ -91,8 +91,14 @@ function TraderEvidence({
           <strong>Outside both sampled lists. Rank not checked in this sample.</strong>
           <p>
             Buy observed in {buyer.event} · {observationTime(buyer.at, "UTC", true)}. {buyer.events}{" "}
-            sampled {buyer.events === 1 ? "event" : "events"}. Check the official standing before
-            saving.
+            sampled {buyer.events === 1 ? "event" : "events"} identified.{" "}
+            {buyer.unattributed_buy_at && (
+              <>
+                Event unknown for a buy at {observationTime(buyer.unattributed_buy_at, "UTC", true)}
+                .{" "}
+              </>
+            )}
+            Check the official standing before saving.
           </p>
         </div>
       )}

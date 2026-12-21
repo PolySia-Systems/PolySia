@@ -1,5 +1,6 @@
 import { queryOptions } from "@tanstack/react-query"
 import { workspaceQuery } from "./query"
+import { entryHistory, closedResult } from "@/domain/follower"
 export type Report = RunExportResponse
 import { runs, runExport } from "@/generated/api/sdk.gen"
 import {
@@ -89,7 +90,7 @@ function verifiedBoundary(balance: Balance, allocation: string) {
 }
 
 // Compare the facts bound by shadow_store.control_version, excluding transient poll attempts.
-function controls({ state }: RunResponse) {
+function controls({ state, resume_blocker }: RunResponse) {
   const {
     generation,
     supervised,
@@ -103,6 +104,7 @@ function controls({ state }: RunResponse) {
     disputes,
   } = state
   return {
+    resume_blocker,
     generation,
     supervised,
     paused,
@@ -189,17 +191,16 @@ function verifyJournal(ledger: RunExportResponse, snapshot: RunResponse, dated?:
     index = 0,
     generation = 0,
     floor = config.start_ms
-  let supervised = false,
-    paused = false,
-    gap = false,
-    capacityReached = false,
-    intentLimit = false
+  let supervised = false
+  const entries = entryHistory(dated)
+  const admission = entries.state
   const conflict = () => new ReadError("The export snapshot conflicts with the verified journal.")
   const first = ledger.journal[0]
   if (first?.kind !== "activated" || first.occurred_ms !== floor) throw conflict()
   for (const row of ledger.journal) {
     if (row.seq > through) break
     const { kind, occurred_ms: when, evidence } = row
+    entries.record(row)
     const inWindow = period && when >= period.start_ms && when < period.end_exclusive_ms
     if (dated && inWindow && !identical(row, dated.journal[index++]))
       throw new ReadError("The period conflicts with the verified journal.")
@@ -263,44 +264,34 @@ function verifyJournal(ledger: RunExportResponse, snapshot: RunResponse, dated?:
         const enabled = kind === "subscription_started"
         if (config.source !== "public" || enabled === supervised) throw conflict()
         supervised = enabled
-        if (!enabled) paused = true
         floor = Math.max(floor, when)
         generation++
-        if (evidence.generation !== generation || evidence.paused !== paused) throw conflict()
+        if (evidence.generation !== generation || evidence.paused !== admission.paused)
+          throw conflict()
         break
       }
       case "restored_paused":
         supervised = false
-        gap = paused = true
         generation++
         if (evidence.generation !== generation || evidence.pending !== (pending?.id ?? null))
           throw conflict()
         break
       case "resume":
-        if (capacityReached || intentLimit || Object.keys(disputes).length) throw conflict()
-        paused = gap = false
+        if (admission.capacityReached || admission.intentLimit || Object.keys(disputes).length)
+          throw conflict()
         floor = when
         if (evidence.floor_ms !== floor) throw conflict()
         break
       case "pause":
-        paused = true
         if (evidence.floor_ms !== floor) throw conflict()
         break
       case "gap":
         if ("floor_ms" in evidence && evidence.floor_ms !== floor) throw conflict()
-        gap = true
         lastGap = row
-        break
-      case "conflicting_identity":
-        gap = true
         break
       case "settlement_disputed":
         mark.dispute = true
-        gap = paused = true
         disputes[evidence.asset] = evidence
-        break
-      case "observation_capacity":
-        capacityReached = paused = true
         break
       case "skipped":
         if (
@@ -314,7 +305,6 @@ function verifyJournal(ledger: RunExportResponse, snapshot: RunResponse, dated?:
             approvals !== snapshot.entry_approvals
           )
             throw conflict()
-          intentLimit = paused = true
         }
         break
       case "approved":
@@ -465,11 +455,11 @@ function verifyJournal(ledger: RunExportResponse, snapshot: RunResponse, dated?:
     exact(pending?.reserve ?? "0") !== exact(state.reserved) ||
     generation !== state.generation ||
     supervised !== state.supervised ||
-    paused !== state.paused ||
-    gap !== state.gap ||
+    admission.paused !== state.paused ||
+    admission.gap !== state.gap ||
     floor !== state.floor_ms ||
-    capacityReached !== !!state.capacity_reached ||
-    intentLimit !== !!state.intent_limit ||
+    admission.capacityReached !== !!state.capacity_reached ||
+    admission.intentLimit !== !!state.intent_limit ||
     !identical(disputes, state.disputes ?? {}) ||
     (poll?.occurred_ms ?? null) !== state.last_poll_ms ||
     interrupted !== state.interrupted_ms ||
@@ -480,16 +470,20 @@ function verifyJournal(ledger: RunExportResponse, snapshot: RunResponse, dated?:
     !matches(lastGap, snapshot.last_gap)
   )
     throw conflict()
+  const days = entries.finish()
+  return { days, facts: dated && days ? closedResult(dated, ledger, days) : undefined }
 }
 
-export async function report(
+type VerifiedReport = { raw: Report } & ReturnType<typeof verifyJournal>
+
+async function report(
   signal: AbortSignal,
   run: string,
   dates: Interval | undefined,
   link: import("@/generated/api/types.gen").WorkspaceResponse["linked_runs"][number] | undefined,
   cached: () => RunExportResponse | undefined,
   refresh: () => Promise<RunExportResponse>
-): Promise<RunExportResponse> {
+): Promise<VerifiedReport> {
   const result = (await runExport({ ...policy(signal), query: { run, ...dates } })).data
   const prior = cached()
   const snapshot = "period" in result ? result.snapshot_at_export : result
@@ -570,11 +564,19 @@ export async function report(
         if (event && event.received_ms !== row.occurred_ms) return true
       }
       if (row.kind === "activated") return !identical(row.evidence, result.config)
-      if (row.kind === "skipped" && row.evidence.required_entry_usd !== undefined)
+      if (row.kind === "skipped" && row.evidence.required_entry_usd !== undefined) {
+        const { required_entry_usd: need, spendable_usd: available, reason } = row.evidence
+        const fixed = (result.config.sizing?.mode ?? "fixed") === "fixed"
         return (
-          row.evidence.required_entry_usd !== result.config.entry ||
-          exact(row.evidence.spendable_usd) >= exact(result.config.entry)
+          available === undefined ||
+          exact(available) >= exact(need) ||
+          (fixed
+            ? need !== result.config.entry ||
+              reason !== "fixed entry exceeds remaining spendable cash"
+            : exact(need) > exact(result.config.entry) ||
+              reason !== "target exceeds remaining spendable cash")
         )
+      }
       if (row.kind === "observed") {
         const event = events.get(row.evidence.source_id)
         return (
@@ -633,16 +635,16 @@ export async function report(
       )
     if (!consistentVersion(ledger, snapshot, ledger.journal.at(-1)?.seq === end))
       throw new ReadError("The export snapshot conflicts with the verified journal.")
-    verifyJournal(ledger, snapshot, result)
-  } else verifyJournal(result, snapshot)
-  return result
+    return { raw: result, ...verifyJournal(ledger, snapshot, result) }
+  }
+  return { raw: result, ...verifyJournal(result, snapshot) }
 }
 
 export function reportQuery(id: string, dates?: Interval) {
   const lifetime = ["runExport", id, undefined] as const
   return queryOptions({
     queryKey: dates ? ["runExport", id, dates] : lifetime,
-    queryFn: ({ signal, client }): Promise<Report> =>
+    queryFn: ({ signal, client }): Promise<VerifiedReport> =>
       report(
         signal,
         id,
@@ -650,8 +652,8 @@ export function reportQuery(id: string, dates?: Interval) {
         client
           .getQueryData(workspaceQuery.queryKey)
           ?.linked_runs.find((link) => link.run_id === id),
-        () => client.getQueryData<Report>(lifetime),
-        () => client.fetchQuery(reportQuery(id))
+        () => client.getQueryData<VerifiedReport>(lifetime)?.raw,
+        async () => (await client.fetchQuery(reportQuery(id))).raw
       ),
     retry: false,
     staleTime: 0,

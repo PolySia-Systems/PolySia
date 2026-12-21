@@ -154,7 +154,6 @@
   --color-button: var(--part-button-fill);
   --color-input: var(--input);
   --color-check: var(--part-check-border);
-  --spacing-band: var(--row-height);
   --spacing-dense-row: var(--part-dense-row-size);
   --spacing-row: var(--part-row-size);
   --spacing-record: var(--record-height);

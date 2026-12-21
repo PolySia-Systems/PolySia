@@ -1448,6 +1448,11 @@
             "pattern": "^0x[0-9a-fA-F]{64}$",
             "title": "Transaction",
             "type": "string"
+          },
+          "unattributed_buy_at": {
+            "format": "date-time",
+            "title": "Unattributed Buy At",
+            "type": "string"
           }
         },
         "required": [
@@ -2970,9 +2975,15 @@
             "const": "isolated",
             "title": "Mode",
             "type": "string"
+          },
+          "verified_at": {
+            "format": "date-time",
+            "title": "Verified At",
+            "type": "string"
           }
         },
         "required": [
+          "verified_at",
           "lifetime",
           "mode",
           "accounts"

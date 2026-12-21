@@ -21,3 +21,17 @@ export function validZone(timeZone: string) {
     return false
   }
 }
+
+// Start before transport and round down. Neither a rerender nor a calendar adjustment
+// can extend the grant or the independent 30-second freshness window.
+export function displayDeadline(
+  started: number,
+  verified: bigint,
+  expires: bigint,
+  observed?: bigint
+) {
+  if (observed !== undefined && observed > verified) return started
+  const fresh = observed === undefined ? expires : observed + 30_000_000_000n
+  const remaining = (fresh < expires ? fresh : expires) - verified
+  return started + Number((remaining > 0n ? remaining : 0n) / 1_000_000n)
+}

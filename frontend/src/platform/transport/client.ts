@@ -64,6 +64,9 @@ export function policy(cancel?: AbortSignal, deadline = 18000) {
     signal,
     throwOnError: true,
   })
+  // Only an opaque transport reference can help with an unreadable body.
+  // Never attach diagnostic authority, refusal semantics or arbitrary server text.
+  let hint = ""
   let validate: Checks
   let operation: string
   let privateRead = false
@@ -120,14 +123,16 @@ export function policy(cancel?: AbortSignal, deadline = 18000) {
     return request
   })
   client.interceptors.response.use((response) => {
+    const reference = response.headers.get("X-PolySia-Reference")
+    if (reference && /^[a-f0-9]{32}$/.test(reference)) hint = " Support reference " + reference
     if (privateRead && [401, 403, 409].includes(response.status)) {
       void response.body?.cancel()
-      throw new UnverifiedScope("Account access must be checked again.")
+      throw new UnverifiedScope("Account access must be checked again." + hint)
     }
     if (operation === "prepareBackup" && response.status === 200) {
       if (response.headers.get("content-type") !== "application/octet-stream") {
         void response.body?.cancel()
-        throw new ReadError("Backup format was not verified.")
+        throw new ReadError("Backup format was not verified." + hint)
       }
       return response
     }
@@ -139,8 +144,8 @@ export function policy(cancel?: AbortSignal, deadline = 18000) {
     )
       throw new ReadError(
         response.status === 403
-          ? "Access denied. The error response could not be verified."
-          : "The response format could not be verified."
+          ? "Access denied. The error response could not be verified." + hint
+          : "The response format could not be verified." + hint
       )
     return response
   })

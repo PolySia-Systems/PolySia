@@ -14,7 +14,7 @@ from polysia.shadow_capacity import omitted_sale, ordinary_room, quarantined_fut
 from polysia.shadow_evidence import require_sale_terms, validate_observation
 from polysia.shadow_store import PollOwner, append, cancel_unsent, check_control, check_generation, control_version, now_ms, read, save
 
-from polysia.pricing import SIZE_PLACES, MAX_DELAY_MS, MAX_INTENTS, fresh_evidence, executable_price, fee, entry_target, number, timestamp
+from polysia.pricing import TARGET_SHORTFALL, SIZE_PLACES, MAX_DELAY_MS, MAX_INTENTS, fresh_evidence, executable_price, fee, entry_target, number, timestamp
 
 D = Decimal
 MAX_OBSERVATIONS = 512
@@ -23,6 +23,7 @@ MAX_OBSERVATIONS = 512
 class CashShortfall(NamedTuple):
     spendable_usd: str
     required_entry_usd: str
+    reason: str = "fixed entry exceeds remaining spendable cash"
 
 
 def journal_skip(db, run_id, event, decision, *, intent_limit=False):
@@ -30,7 +31,7 @@ def journal_skip(db, run_id, event, decision, *, intent_limit=False):
     if intent_limit:
         evidence["intent_limit"] = True
     if isinstance(decision, CashShortfall):
-        reason = "fixed entry exceeds remaining spendable cash"
+        reason = decision.reason
         evidence.update(spendable_usd=decision.spendable_usd, required_entry_usd=decision.required_entry_usd)
     else:
         reason = decision
@@ -59,6 +60,14 @@ def omit_delivery(db, run_id, state, event, reason):
     return reason
 
 
+def resume_blocker(state):
+    if state.get("disputes"):
+        return "New entries are held while a terminal payout is disputed."
+    if state.get("capacity_reached") or state.get("intent_limit"):
+        return "This bounded run has finished admitting entries. Inspect remaining obligations."
+    return None
+
+
 def control(run_id, action, replay_ms=None, reason=None, *, generation=None, public_only=False, expected=None, receipt=False):
     validate_mode()
     with connect() as db:
@@ -76,10 +85,8 @@ def control(run_id, action, replay_ms=None, reason=None, *, generation=None, pub
             state["gap" if action == "gap" else "paused"] = True
         elif action == "resume":
             # Never trade observations collected before this new cutoff.
-            if state.get("disputes"):
-                raise ValueError("New entries are held while a terminal payout is disputed.")
-            if state.get("capacity_reached") or state.get("intent_limit"):
-                raise ValueError("This bounded run has finished admitting entries. Inspect remaining obligations.")
+            if blocker := resume_blocker(state):
+                raise ValueError(blocker)
             state.update(paused=False, gap=False, floor_ms=when)
         else:
             raise ValueError("Unknown run control")
@@ -437,6 +444,8 @@ def decide(db, run_id, cfg, state, event, superseded):
             return "public activity cannot verify a complete executed action for share sizing"
         size, reserve, reason = entry_target(sizing, D(cfg["entry"]), limit, minimum,
                                              event.get("shares"), D(state["cash"]))
+        if reason == TARGET_SHORTFALL:
+            return CashShortfall(state["cash"], format(reserve, "f"), reason)
         if reason:
             return reason
     else:

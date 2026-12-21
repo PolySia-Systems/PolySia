@@ -43,6 +43,51 @@ class ShadowProperties(unittest.TestCase):
         with self.assertRaises(ValueError):
             CopySize(mode="other")
 
+    def test_independent_execution_terms_and_exact_shortage(self):
+        from unittest.mock import Mock, patch
+        from polysia import shadow_cycle as cycle, shadow_store as store
+
+        db = Mock()
+        terms = dict(leader="0x"+"1"*40, budget=Decimal("10"), entry=Decimal("5.00"),
+                     policy="hold_to_resolution", start_ms=1000)
+        with patch.object(store, "validate_mode"), patch.object(store, "required_package_version", return_value="test"):
+            for source in ("public", "replay"):
+                with self.assertRaisesRegex(ValueError, "advanced rules"):
+                    store.create(db, **terms, source=source,
+                                 rules=dict(version=1, scope="all", clock="recorded", price_max="0.40"))
+            for sizing in (dict(mode="percentage", percent="50"), dict(mode="mirror")):
+                with self.assertRaisesRegex(ValueError, "recorded"):
+                    store.create(db, **terms, source="public", sizing=sizing)
+            db.execute.assert_not_called()
+            run = store.create(db, **terms, source="replay", sizing=dict(mode="minimum"))
+        config, initial = [v.obj for v in db.execute.call_args_list[0].args[1][1:]]
+        book = dict(source_ms=2000, received_ms=2000, ask="0.50", ask_size="20", bid="0.49",
+                    bid_size="20", minimum="5", tick="0.01")
+        event = dict(id="buy", asset="77", side="BUY", received_ms=2000, source_ms=2000,
+                     price="0.50", shares="10", book=book)
+        db.execute.side_effect = lambda sql, params: Mock(fetchone=lambda: (0,) if "count(*)" in sql else None)
+        for cash in ("3.00", "2.525000", "2.524999"):
+            state = dict(initial, cash=cash)
+            db.reset_mock()
+            result = cycle.decide(db, run, config, state, event, False)
+            if cash != "2.524999":
+                self.assertIsNone(result)
+                self.assertEqual(Decimal(state["reserved"]), Decimal("2.525000"))
+                continue
+            self.assertEqual(result, cycle.CashShortfall(cash, "2.525000", "target exceeds remaining spendable cash"))
+            self.assertIsNone(state["pending"])
+            self.assertEqual(state["reserved"], "0")
+            self.assertFalse(any("INSERT" in call.args[0] for call in db.execute.call_args_list))
+            cycle.journal_skip(db, run, event, result)
+            self.assertEqual(db.execute.call_args.args[1][-1].obj, dict(source_id="buy", **result._asdict()))
+        for mask in range(32):
+            state = dict(disputes={"a": 1} if mask & 1 else {}, intent_limit=bool(mask & 2),
+                         capacity_reached=bool(mask & 4), paused=bool(mask & 8), gap=bool(mask & 16))
+            reason = cycle.resume_blocker(state)
+            self.assertEqual(bool(reason), bool(mask & 7))
+            if mask & 1:
+                self.assertIn("disputed", reason)
+
     def test_each_observed_level_is_wholly_present_or_unavailable(self):
         metadata = dict(source_ms=1000, received_ms=1001, minimum="1", tick="0.01")
         event = dict(id="trade", asset="11", leader="0x" + "1" * 40, side="BUY", price="0.50",

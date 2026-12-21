@@ -1,3 +1,4 @@
+import { buyerPageSize } from "@/domain/ranking"
 import { useLayoutEffect, useRef, useState } from "react"
 import { Alert } from "@/components/ui/alert"
 import type { useSample } from "../state/use-sample"
@@ -19,7 +20,7 @@ export function BuyerPages({ discovery: d }: { discovery: ReturnType<typeof useS
   const frame = d.sample?.discovery
   if (!frame || !frame.basis.additional) return null
   const { order, page, total } = frame.window
-  const last = Math.max(1, Math.ceil(total / 12))
+  const last = Math.max(1, Math.ceil(total / buyerPageSize))
   const pending = d.pending || !!d.uncertain
   return (
     <div className="space-y-2">

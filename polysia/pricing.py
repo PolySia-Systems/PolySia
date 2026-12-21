@@ -122,6 +122,9 @@ def fixed_entry(cap, limit, *, rate=FEE_RATE):
     return size, reserve
 
 
+TARGET_SHORTFALL = "target exceeds remaining spendable cash"
+
+
 def entry_target(sizing, cap, price, minimum, shares, available, *, rate=FEE_RATE, cash_min=D(0)):
     """Shadow IOC. The modeled venue has a share minimum and no cash minimum."""
     mode = sizing["mode"] if sizing is not None else "fixed"
@@ -155,7 +158,7 @@ def entry_target(sizing, cap, price, minimum, shares, available, *, rate=FEE_RAT
     elif debit > cap:
         reason = "target exceeds all-in entry ceiling"
     elif (cap if mode == "fixed" else debit) > available:
-        reason = "target exceeds remaining spendable cash"
+        reason = TARGET_SHORTFALL
     else:
         reason = None
     return size, debit, reason

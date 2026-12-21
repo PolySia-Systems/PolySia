@@ -18,6 +18,7 @@ export async function substitute(
       "platform/workspace/independent.ts",
       `
       export * from "./independent.ts?qualified"
+      import { entryHistory, closedResult } from "@/domain/follower"
       export function reportQuery(id, dates) {
         const queryKey=["runExport",id,dates]
         return {queryKey,retry:false,queryFn:({client})=>{
@@ -64,22 +65,33 @@ export async function substitute(
           activity:{allocated_usd:"0",fees_usd:a?"0.50":"0.10"},cash_receipts:{missing:0},
           decision_summary:{filled_orders:4,unfilled_orders:0,skipped:[{reason:"No qualifying quote",count:18}],follower_result_usd:a?"-0.20":"0.10"}}
         const report={period,config,run:id}
-        client.setQueryData(["runExport",id,undefined],{config,run:id,journal,observations})
+        // The lifetime query is deliberately absent. Updates must carry their own dated evidence.
+        function verified(raw) {
+          const entries = entryHistory(raw)
+          for (const row of journal) entries.record(row)
+          const days=entries.finish()
+          return {raw,days,facts:days && closedResult(raw,{config,run:id,journal,observations},days)}
+        }
+        const publish=raw=>client.setQueryData(queryKey,verified(raw))
+        if(!a) window.addEventListener("different-terms",()=>{
+          publish({...report,config:{...config,entry:"5.00"}})
+          window.addEventListener("same-terms",()=>publish(report),{once:true})
+        },{once:true})
         if(!a) window.addEventListener("coverage",()=>{
-          client.setQueryData(queryKey, {...report,period:{...period,equity:{boundaries:period.equity.boundaries.slice(0,1)}}})
+          publish({...report,period:{...period,equity:{boundaries:period.equity.boundaries.slice(0,1)}}})
         },{once:true})
         if(!a) window.addEventListener("allocation-example",()=>{
           const known=d=>({...point(start+d*day,"115"),allocation_usd:"110"})
           const opening={...point(start,"100"),allocation_usd:"100"}
-          const change=boundaries=>client.setQueryData(queryKey,{...report,period:{...period,
+          const change=boundaries=>publish({...report,period:{...period,
             activity:{...period.activity,allocated_usd:"10"},equity:{boundaries}}})
           change([opening,known(5),known(14)])
           window.addEventListener("unmarked",()=>{
             change([opening,known(5),{...known(8),status:"unmarked",equity_usd:null},known(9),known(14)])
           },{once:true})
-          window.addEventListener("original",()=>client.setQueryData(queryKey,report),{once:true})
+          window.addEventListener("original",()=>publish(report),{once:true})
         },{once:true})
-        return report
+        return verified(report)
         }}
       }
     `

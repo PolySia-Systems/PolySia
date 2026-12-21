@@ -338,7 +338,7 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
           <p>Keep this ID. After an interruption, open it before starting another simulation.</p>
           {Object.entries(reviewed.review.members).map(([id, m]) => (
             <p key={id}>
-              {m.name} · revision {m.revision} · {sizeLabel(m.sizing)} · {exitLabel(m)} ·{" "}
+              {m.name} · revision {m.revision} · {sizeLabel(m.sizing)} · {exitLabel(m)} · Max{" "}
               {formatDecimal(m.entry_usd)} USD per entry · {id} · {m.leader}
               {m.allocation_usd && (
                 <strong className="block">

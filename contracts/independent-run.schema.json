@@ -500,10 +500,16 @@
                 "reason": {"type": "string", "minLength": 1},
                 "source_id": {"$ref": "shadow-evidence.schema.json#/$defs/SourceId"},
                 "spendable_usd": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"},
-                "required_entry_usd": {"$ref": "shadow-evidence.schema.json#/$defs/Stake"},
+                "required_entry_usd": {"$ref": "shadow-evidence.schema.json#/$defs/BuyReserve"},
                 "intent_limit": {"const": true}
               },
               "required": ["reason", "source_id"],
+              "if": {"properties": {"required_entry_usd": {}}, "required": ["required_entry_usd"]},
+              "then": {
+                "properties": {"reason": {"enum": ["fixed entry exceeds remaining spendable cash", "target exceeds remaining spendable cash"]}},
+                "if": {"properties": {"reason": {"const": "fixed entry exceeds remaining spendable cash"}}},
+                "then": {"properties": {"required_entry_usd": {"$ref": "shadow-evidence.schema.json#/$defs/Stake"}}}
+              },
               "dependentRequired": {"spendable_usd": ["required_entry_usd"], "required_entry_usd": ["spendable_usd"]},
               "additionalProperties": false
             }
@@ -516,6 +522,7 @@
       "type": "object",
       "properties": {
         "run": {"type": "string", "format": "uuid"},
+        "resume_blocker": {"anyOf": [{"type": "string", "minLength": 1}, {"type": "null"}]},
         "control_version": {"$ref": "shadow-evidence.schema.json#/$defs/Digest"},
         "config": {"$ref": "#/$defs/Config"},
         "state": {"$ref": "#/$defs/State"},
@@ -584,6 +591,7 @@
       },
       "required": [
         "run",
+        "resume_blocker",
         "control_version",
         "config",
         "state",

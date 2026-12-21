@@ -1,5 +1,5 @@
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible"
-import { cashChange } from "@/domain/run"
+import { cashChange, entryStatus } from "@/domain/run"
 import { decisionLabel, memberLabel, pairName, allocationNote } from "../model/decision"
 import { WalletAddress } from "@/financial/identity"
 import { MetricValue } from "@/financial/values"
@@ -109,6 +109,15 @@ export function Detail({
   const { config, state, shared_account_id: id } = run
   const forward = "supervised" in state
   const paused = state.restore_hold
+  function memberStatus(key: string) {
+    const member = state.members[key]
+    return entryStatus(
+      member.paused,
+      paused ||
+        ("gap" in member && !!member.gap) ||
+        ("interrupted_ms" in member && member.interrupted_ms !== undefined)
+    )
+  }
   const disabled = blocked || controls.busy || !!review || !!controls.pending
   const view = useJournalWindow(state.journal, (_, index) => index + 1)
   const { rows, end, inspect, earlier } = view
@@ -171,17 +180,9 @@ export function Detail({
           </p>
           {forward && (
             <p>
-              {Object.values(state.members).some(
-                (m) => "interrupted_ms" in m && m.interrupted_ms !== undefined
-              )
-                ? "Reading interrupted · Check affected members"
-                : Object.values(state.members).every((m) => m.paused)
-                  ? "Both entries paused"
-                  : "Entries enabled for " +
-                    Object.keys(state.members)
-                      .filter((key) => !state.members[key].paused)
-                      .map(label)
-                      .join(" and ")}
+              {Object.keys(state.members)
+                .map((key) => label(key) + " · " + memberStatus(key))
+                .join(" · ")}
             </p>
           )}
           <p className="empty:hidden">
@@ -362,7 +363,7 @@ export function Detail({
               </p>
               <WalletAddress address={m.leader} />
               <p>
-                {exitLabel(m)} · {formatDecimal(m.entry_usd)}&nbsp;USD per buy ·{" "}
+                {exitLabel(m)} · Max {formatDecimal(m.entry_usd)}&nbsp;USD per buy ·{" "}
                 {formatDecimal(m.budget_usd)}&nbsp;USD budget
                 {m.allocation_usd && (
                   <>
@@ -373,11 +374,7 @@ export function Detail({
               </p>
               <strong>
                 {formatDecimal(member.available_usd)}&nbsp;USD member allowance ·{" "}
-                {member.paused
-                  ? "Paused"
-                  : "interrupted_ms" in member && member.interrupted_ms !== undefined
-                    ? "Entries held"
-                    : "Entries enabled"}
+                {memberStatus(key)}
               </strong>
               {"interrupted_ms" in member && member.interrupted_ms !== undefined && (
                 <ReadInterruption

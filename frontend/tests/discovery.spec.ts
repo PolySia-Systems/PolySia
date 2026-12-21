@@ -1220,12 +1220,25 @@ test("stale, unavailable, empty, retry and expired cursor recovery", async ({ pa
   await expect(button(page, "Compare 0 selected traders")).toBeDisabled()
   await page.getByRole("main").getByRole("button", { name: "Reset filters" }).last().click()
   await expect(table(page)).toContainText("Northstar")
-  await page.route(board, (r) => r.fulfill({ status: 503 }), { times: 1 })
+  const reference = "ae".repeat(16)
+  await page.route(
+    board,
+    (r) =>
+      r.fulfill({
+        status: 503,
+        headers: { "X-PolySia-Reference": reference },
+        contentType: "text/plain",
+        body: "private upstream detail",
+      }),
+    { times: 1 }
+  )
   await button(page, "Refresh rankings").click()
   await expect(page.getByRole("alert")).toContainText("Showing the last verified page")
+  await expect(page.getByRole("alert")).toContainText("Support reference " + reference)
+  await expect(page.getByRole("alert")).not.toContainText("private upstream detail")
   await expect(table(page)).toContainText("Northstar")
   await capture(page, info, "last-verified")
-  await button(page, "Retry").click()
+  await button(page, "Retry").press("Enter")
   await expect(page.getByRole("alert")).toHaveCount(0)
   await page.goto("/?cursor=expired")
   await expect(page.getByRole("alert")).toContainText("expired")
@@ -2069,6 +2082,7 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
   await button(page, "Compare 2 selected traders").click()
   const sheet = page.getByRole("dialog")
   await expect(sheet).toContainText("Outside both sampled lists")
+  await expect(sheet.getByText(/Device dates .* UTC/)).toBeVisible()
   await button(page, "Compare 14 days of Shadow results").click()
   const result = page.getByRole("region", { name: "Shadow comparison" })
   for (const width of [1440, 320]) {
@@ -2111,6 +2125,15 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
     await button(page, "Check report again").click()
     await expect(result).toContainText("B led by 0.30 USD")
   }
+  await test.step("Separate valid results when the frozen terms differ", async () => {
+    await page.evaluate(() => window.dispatchEvent(new Event("different-terms")))
+    await expect(result).toContainText("Separate results only")
+    await expect(result).not.toContainText("led by")
+    await expect(button(page, "Compare daily changes")).toHaveCount(0)
+    await expect(result.getByRole("button", { name: "Daily changes and receipt" })).toHaveCount(2)
+    await page.evaluate(() => window.dispatchEvent(new Event("same-terms")))
+    await expect(result).toContainText("B led by 0.30 USD")
+  })
   const receipts = result.getByRole("button", { name: "Daily changes and receipt" })
   for (const [i, amount] of ["−0.24", "0.02"].entries()) {
     await receipts.nth(i).click()
@@ -2153,10 +2176,12 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
   await expect(table(page)).toBeVisible()
   await button(page, "Find traders").click()
   await expect(button(page, "Compare 2 selected traders")).toBeEnabled()
-  await exerciseColumns(page, info, { ...workspace, drafts, linked_runs, selections })
+  await test.step("Persist and reopen the same column choices", () =>
+    exerciseColumns(page, info, { ...workspace, drafts, linked_runs, selections }))
   expect(reads).toBe(1)
-  await checkRunningLimit(page)
-  await checkFrozenPair(page, ranked, workspace)
+  await test.step("Read the remaining grant without resubmitting", () => checkRunningLimit(page))
+  await test.step("Reopen the original buyer and board evidence", () =>
+    checkFrozenPair(page, ranked, workspace))
 })
 
 async function exerciseColumns(

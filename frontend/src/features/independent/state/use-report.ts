@@ -4,8 +4,8 @@ import { useVerifiedReport } from "@/platform/workspace/reports"
 
 import { useQuery } from "@tanstack/react-query"
 import type { Interval } from "@/domain/interval"
-import { directory, reportQuery, type report } from "@/platform/workspace/independent"
-export type Report = Awaited<ReturnType<typeof report>>
+import { directory, reportQuery, type Report } from "@/platform/workspace/independent"
+export type { Report }
 export type Snapshot = import("@/generated/api/types.gen").RunResponse
 export type Entry = Report["journal"][number]
 export function useDirectory(cursor?: string) {
@@ -19,6 +19,7 @@ export function useDirectory(cursor?: string) {
 export function useReport(id: string, dates?: Interval, enabled = true) {
   const query = useQuery({
     ...reportQuery(id, dates),
+    select: (verified) => verified.raw,
     enabled,
     refetchOnWindowFocus: "always",
     refetchOnReconnect: "always",
@@ -26,8 +27,8 @@ export function useReport(id: string, dates?: Interval, enabled = true) {
       enabled &&
       !dates &&
       query.state.data &&
-      !("period" in query.state.data) &&
-      query.state.data.state.supervised
+      !("period" in query.state.data.raw) &&
+      query.state.data.raw.state.supervised
         ? 30000
         : false,
   })

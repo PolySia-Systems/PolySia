@@ -134,7 +134,7 @@ def submit(command):
         now = state["now"]
         if command.action == "start":
             scope = dict(method=sample.METHOD, units=command.units, cycles=command.cycles,
-                         minutes=command.minutes, seed="576455e")
+                         minutes=command.minutes, seed=sample.SEED)
             if state["held"]:
                 raise conflict()
             retire_expired(cur, now)

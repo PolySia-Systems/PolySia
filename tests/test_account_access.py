@@ -52,6 +52,10 @@ class Lifecycle(TestCase):
 
     def subject(self):
         response = self.client.get("/api/connections").json()
+        verified = datetime.fromisoformat(response["verified_at"])
+        for account in response["accounts"]:
+            if account["status"] == "readable":
+                self.assertGreater(datetime.fromisoformat(account["expires"]), verified)
         row = response["accounts"][0]
         return dict(wallet=row["wallet"], revision=row["revision"], session=row["session"],
                     lifetime=response["lifetime"])

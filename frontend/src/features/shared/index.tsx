@@ -1,3 +1,4 @@
+import { entryStatus } from "@/domain/run"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { memberLabel, pairName } from "./model/decision"
 import { WalletReference } from "@/financial/identity"
@@ -237,11 +238,10 @@ export default function Shared({
                         <span key={key}>
                           {memberLabel(key, row.members)} ·{" "}
                           <WalletReference wallets={wallets} address={member.leader} abbreviate /> ·{" "}
-                          {row.paused[key]
-                            ? "Entries paused"
-                            : row.interrupted?.[key] !== undefined
-                              ? "Entries held"
-                              : "Entries allowed"}
+                          {entryStatus(
+                            row.paused[key],
+                            row.restore_hold || row.interrupted?.[key] !== undefined
+                          )}
                           {row.interrupted?.[key] !== undefined && " · Read interrupted"}
                         </span>
                       ))}

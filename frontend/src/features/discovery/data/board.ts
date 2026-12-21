@@ -13,6 +13,7 @@ import {
   validStanding,
   validOrigin,
   validSample,
+  buyerPageSize,
   validBuyer,
 } from "@/domain/ranking"
 import { type Page } from "../model/scope"
@@ -242,7 +243,7 @@ function sampleBoard({ ranked, ...discovery }: Sample, cursor?: string): Board {
   const { basis, buyers: returned } = discovery
   const { page, order, total } = discovery.window
   const first = page === 1 && order === "seed"
-  const offset = (page - 1) * 12
+  const offset = (page - 1) * buyerPageSize
   checkRanking(ranked, defaultScope("all"))
   const [all] = basis.boards
   if (
@@ -254,8 +255,9 @@ function sampleBoard({ ranked, ...discovery }: Sample, cursor?: string): Board {
     total > basis.additional ||
     (order !== "sparse" && order !== "light" && total !== basis.additional) ||
     (offset > 0 && offset >= total) ||
-    returned.length !== Math.min(12, total - offset) ||
-    (order === "sparse" && returned.some((b) => b.events !== 1)) ||
+    returned.length !== Math.min(buyerPageSize, total - offset) ||
+    (order === "sparse" &&
+      returned.some((b) => b.events !== 1 || b.unattributed_buy_at !== undefined)) ||
     (order === "light" && returned.some((b) => b.priority !== "light")) ||
     ranked.rows.length > Math.min(12, all.size) ||
     new Set([...ranked.rows, ...returned].map((r) => r.address)).size !==

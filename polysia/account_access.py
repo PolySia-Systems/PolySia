@@ -34,6 +34,7 @@ class Access(Identity):
 
 
 class Directory(Strict):
+    verified_at: Time
     exercises: Annotated[list[Address], Field(max_length=16)] = None
     lifetime: Identifier
     mode: Literal["isolated"]
@@ -149,10 +150,13 @@ def directory(peer, db, *, locked=False):
                                    paused=entry.paused, revision=entry.revision)
             if entry.status == "readable" and not peer.active(entry):
                 entry.status = "revoked"
-            if datetime.fromisoformat(entry.expires) <= datetime.now(UTC):
-                entry.status = "expired"
         accounts[wallet] = entry
-    return Directory(lifetime=instance, mode="isolated", accounts=list(accounts.values()))
+    verified_at = datetime.now(UTC)
+    for entry in accounts.values():
+        if entry.status not in ("pending", "revoking") and datetime.fromisoformat(entry.expires) <= verified_at:
+            entry.status = "expired"
+    return Directory(verified_at=verified_at.isoformat(), lifetime=instance, mode="isolated",
+                     accounts=list(accounts.values()))
 
 
 def selected(peer, db, subject, *, locked=False):
@@ -316,6 +320,8 @@ def read(peer, subject, section, *, identified=None):
         pass
     check()
     verified_at = datetime.now(UTC)
+    if datetime.fromisoformat(row.expires) <= verified_at:
+        conflict()
     if base["coverage"] == "complete" and not fresh(base["observed"],verified_at):
         base.update(coverage="partial", available=None, orders=None, sell_commitments=None, holdings=[], history_count=None)
     if len({item["asset"] for item in base["holdings"]}) != len(base["holdings"]):
