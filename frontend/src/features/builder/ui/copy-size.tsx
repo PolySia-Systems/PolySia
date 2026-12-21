@@ -1,7 +1,7 @@
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Field, InputField, FieldDescription } from "@/components/ui/field"
 import { Button } from "@/components/ui/button"
-import { ChoiceMenu, Segments } from "@/components/controls"
+import { ChoiceMenu, ReadingSection, Segments } from "@/components/controls"
 import { sizes, type Sizing } from "@/domain/strategy"
 import {
   Table,
@@ -61,7 +61,7 @@ export function CopySize({ state: s, recap, showRecap }: EffectPlacement) {
   const sizing: Sizing = s.input.sizing ?? { mode: "fixed" }
   const { mode, percent } = sizing
   return (
-    <div className="grid gap-2">
+    <ReadingSection className="grid gap-2">
       <div className="flex items-start gap-2 flex-wrap">
         <Field className="flex-1 min-w-[min(100%,12.75rem)]">
           <span className="font-medium">Copy size</span>
@@ -122,7 +122,7 @@ export function CopySize({ state: s, recap, showRecap }: EffectPlacement) {
         {(mode === "percentage" || mode === "mirror") &&
           " Supplied Replay only. Public data can miss buys."}
       </FieldDescription>
-    </div>
+    </ReadingSection>
   )
 }
 

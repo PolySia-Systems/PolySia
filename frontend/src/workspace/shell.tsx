@@ -34,10 +34,13 @@ export function Workspace({
   const content = useRef<HTMLElement>(null)
   useLayoutEffect(() => {
     const root = content.current!
-    let width = root.clientWidth
+    // The sidebar resolves its initial mode before the first observation.
+    // That first delivery must not undo a scroll to another row.
+    let width: number | undefined
     const resize = new ResizeObserver(() => {
-      if (width === root.clientWidth) return
+      const previous = width
       width = root.clientWidth
+      if (previous === undefined || previous === width) return
       const focused = document.activeElement
       if (
         !(focused instanceof HTMLElement) ||

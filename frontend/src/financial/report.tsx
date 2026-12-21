@@ -2,7 +2,7 @@ import { Field, FieldLabel } from "@/components/ui/field"
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible"
 import { download } from "@/platform/format/download"
 import type { Interval } from "@/domain/interval"
-import { Component, createRef, useState, type ReactNode } from "react"
+import { useState, type ReactNode } from "react"
 import { Input } from "@/components/ui/input"
 import { Alert } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
@@ -220,29 +220,6 @@ export function Coverage({
       )}
     </div>
   )
-}
-
-type JournalProps = { children: ReactNode; className?: string }
-type ReadingPosition = { control: Element; top: number } | null
-
-// A verification notice can change height above either journal. Measure the
-// focused control before React commits the notice, then compensate before paint.
-export class JournalSection extends Component<JournalProps, unknown, ReadingPosition> {
-  private area = createRef<HTMLElement>()
-  getSnapshotBeforeUpdate() {
-    const control = document.activeElement
-    if (!control || !this.area.current?.contains(control)) return null
-    const { top, bottom } = control.getBoundingClientRect()
-    return top >= 0 && bottom <= innerHeight + 1 ? { control, top } : null
-  }
-  componentDidUpdate(_props: JournalProps, _state: unknown, position: ReadingPosition) {
-    if (!position || position.control !== document.activeElement) return
-    const offset = position.control.getBoundingClientRect().top - position.top
-    if (Math.abs(offset) >= 1) window.scrollBy({ top: offset, behavior: "instant" })
-  }
-  render() {
-    return <section ref={this.area} {...this.props} />
-  }
 }
 
 // Follow new decisions until inspection starts. A pinned boundary is a sequence, never a copy of the report.

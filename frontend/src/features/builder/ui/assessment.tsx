@@ -72,9 +72,11 @@ export function Assessment({ state: s, children }: { state: BuilderState; childr
       const extra = link
         ? link.getBoundingClientRect().height + parseFloat(getComputedStyle(group).rowGap)
         : 0
-      setNeedsJump(
+      const needed =
         note.getBoundingClientRect().bottom + window.scrollY - extra > window.innerHeight
-      )
+      if (!needed && link && document.activeElement === link)
+        document.getElementById("budget-check")?.focus()
+      setNeedsJump(needed)
     }
     fit()
     const observer = new ResizeObserver(fit)

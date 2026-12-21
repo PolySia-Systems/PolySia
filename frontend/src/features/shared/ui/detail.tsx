@@ -10,11 +10,10 @@ import { Exposure } from "./exposure"
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Alert } from "@/components/ui/alert"
-import { ReadFailure, focusHeading, useReviewFocus } from "@/components/controls"
+import { ReadingSection, ReadFailure, focusHeading, useReviewFocus } from "@/components/controls"
 import {
   reportCount,
   ReadInterruption,
-  JournalSection,
   JournalUpdates,
   useJournalWindow,
   ExactEvidence,
@@ -492,7 +491,7 @@ export function Detail({
           </div>
         </Card>
       )}
-      <JournalSection>
+      <ReadingSection>
         <h2>Decisions · newest first</h2>
         <JournalUpdates
           view={view}
@@ -549,7 +548,7 @@ export function Detail({
             Earlier decisions
           </Button>
         )}
-      </JournalSection>
+      </ReadingSection>
       <p>
         {config.valuation} · {config.fee_model} · {config.settlement_model}
       </p>

@@ -372,10 +372,16 @@ async function contradictoryPairs(page: Page) {
 
 async function compareExamples(page: Page, wallet: string) {
   const calls: unknown[] = []
+  const heldSize = Promise.withResolvers<void>()
+  const started = Promise.withResolvers<void>()
   const scenario = { wrong: false, contradiction: false, replay: false }
   await page.route("**/api/entry-example", async (route) => {
     const body = route.request().postDataJSON()
     calls.push(body)
+    if (body.sizing.mode === "percentage") {
+      started.resolve()
+      await heldSize.promise
+    }
     if (
       !scenario.wrong &&
       !scenario.replay &&
@@ -400,9 +406,45 @@ async function compareExamples(page: Page, wallet: string) {
     }
     await route.fulfill({ response, json: data })
   })
-  await page.getByRole("combobox", { name: "Copy size" }).click()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await button(page, "Compare two example buys").click()
+  await button(page, "9 shares").click()
+  const mode = page.getByRole("combobox", { name: "Copy size" })
+  await mode.evaluate((el) => scrollBy(0, el.getBoundingClientRect().top - 105))
+  await mode.click()
   await page.getByRole("option", { name: "Percentage of trader shares" }).click()
+  await expect(mode).toBeFocused()
+  const preset = button(page, "25%")
+  await expect(preset).toBeInViewport({ ratio: 1 })
+  await started.promise
+  const point = await preset.evaluate((el) => {
+    const r = el.getBoundingClientRect()
+    return [r.x + r.width / 2, r.y + r.height / 2]
+  })
+  heldSize.resolve()
+  await expect(page.locator("#example-result")).toContainText("Below minimum")
+  await expect(mode).toBeFocused()
+  expect(
+    await preset.evaluate((el, [x, y]) => el.contains(document.elementFromPoint(x, y)), point)
+  ).toBe(true)
   const ratio = page.getByLabel("Share %")
+  await expect(ratio).toHaveValue("50")
+  expect(calls.at(-1)).toMatchObject({
+    address: wallet,
+    revision: 1,
+    sizing: { mode: "percentage", percent: "50" },
+  })
+  const priorCalls = calls.length
+  await page.mouse.click(point[0], point[1])
+  await expect(page.getByRole("listbox")).toHaveCount(0)
+  await expect(ratio).toHaveValue("25")
+  await expect(page.locator("#example-result")).toContainText("2.25 shares")
+  expect(calls.slice(priorCalls)).toEqual([
+    expect.objectContaining({ sizing: { mode: "percentage", percent: "25" } }),
+  ])
+  await button(page, "50%").press("Enter")
+  await button(page, "11 shares").click()
+  await page.setViewportSize({ width: 1280, height: 720 })
   const verdict = page.getByRole("region", { name: "Strategy example" })
   const box = page.getByRole("region", { name: "Copy size example" })
   const result = page.locator("#example-result")
@@ -410,11 +452,7 @@ async function compareExamples(page: Page, wallet: string) {
   const save = button(page, "Save inactive draft")
   const advanced = button(page, "Advanced · Entry rules and protection")
   await expect(result).toContainText("2.777500 USD debit")
-  expect(calls.at(-1)).toMatchObject({
-    address: wallet,
-    revision: 1,
-    sizing: { mode: "percentage", percent: "50" },
-  })
+  expect(calls).toHaveLength(priorCalls + 1)
   const name = await draft.inputValue()
   await expect(ratio).toHaveAttribute("name", "copy-ratio")
   await expect(ratio).toHaveAttribute("autocomplete", "off")
@@ -2131,8 +2169,13 @@ test("ranking source and provider clock must belong to the requested board", asy
       (r) => r.fulfill({ json: { ...board, ...changed } }),
       { times: 1 }
     )
-    await page.goto("/")
+    if (page.url() === "about:blank") await page.goto("/")
+    else await page.reload()
+    await expect(page.getByRole("alert")).toContainText(
+      "These results do not match the requested ranking."
+    )
     await expect(page.getByRole("alert")).toBeVisible()
+    await expect(page.getByText(/inspected wallet is no longer/)).toHaveCount(0)
     await expect(
       page.getByRole("checkbox", { name: "Compare " + a.name, exact: true })
     ).toHaveCount(0)

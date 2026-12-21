@@ -2,7 +2,7 @@ import { Empty, EmptyTitle, EmptyDescription } from "@/components/ui/empty"
 import { Button } from "@/components/ui/button"
 import { CircleAlert, ArrowLeft, ArrowRight } from "lucide-react"
 import { Alert } from "@/components/ui/alert"
-import { useRef, useLayoutEffect, type ReactNode } from "react"
+import { Component, createRef, useRef, useLayoutEffect, type ReactNode } from "react"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import {
   Select,
@@ -12,6 +12,29 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
+
+type ReadingProps = { children: ReactNode; className?: string }
+type ReadingPosition = { control: Element; top: number } | null
+
+// A response can change the height of content above a focused control. Measure the
+// control before React commits the response, then compensate before paint.
+export class ReadingSection extends Component<ReadingProps, unknown, ReadingPosition> {
+  private area = createRef<HTMLElement>()
+  getSnapshotBeforeUpdate() {
+    const control = document.activeElement
+    if (!control || !this.area.current?.contains(control)) return null
+    const { top, bottom } = control.getBoundingClientRect()
+    return top >= 0 && bottom <= innerHeight + 1 ? { control, top } : null
+  }
+  componentDidUpdate(_props: ReadingProps, _state: unknown, position: ReadingPosition) {
+    if (!position || position.control !== document.activeElement) return
+    const offset = position.control.getBoundingClientRect().top - position.top
+    if (Math.abs(offset) >= 1) window.scrollBy({ top: offset, behavior: "instant" })
+  }
+  render() {
+    return <section ref={this.area} {...this.props} />
+  }
+}
 
 export function focusHeading(node: HTMLElement | null) {
   node?.focus()

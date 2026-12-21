@@ -63,7 +63,7 @@ export function useRankings(
     activation,
     active,
     comparison,
-    missingWallet: focus && !active ? focus : null,
+    missingWallet: board && focus && !active ? focus : null,
     isStale: board?.stale || query.isError,
     paging: {
       cycle,
