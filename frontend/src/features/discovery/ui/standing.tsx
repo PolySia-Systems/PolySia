@@ -156,7 +156,7 @@ export function Profile({
           {(pending || (!record && data.observation_id && !data.stale && !research.error)) && (
             <Button
               disabled={research.busy}
-              className="scroll-mb-6"
+              className="scroll-mb-48"
               ref={bookmark}
               focusableWhenDisabled
               onClick={() => (pending ? research.check(pending) : research.save())}

@@ -2144,13 +2144,38 @@ async function checkFrozenPair(
   const original = await saveButton.elementHandle()
   await saveButton.click()
   const check = sheet.getByRole("button", { name: "Check saved research" })
+  const notice = sheet.getByRole("alert").filter({ hasText: "Save unconfirmed" })
+  async function visibleOutcome() {
+    await expect(notice).toBeInViewport({ ratio: 1 })
+    expect(
+      await notice.evaluate((el) => {
+        const range = new Range()
+        range.selectNodeContents(el)
+        const lines = [...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0)
+        return (
+          lines.length > 0 &&
+          lines.every(
+            (r) =>
+              r.top >= 0 &&
+              r.bottom <= innerHeight &&
+              r.left >= 0 &&
+              r.right <= innerWidth &&
+              el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))
+          )
+        )
+      })
+    ).toBe(true)
+  }
   await expect(check).toBeFocused()
   expect(await check.evaluate((el, original) => el === original, original)).toBe(true)
   await expect(check).toBeInViewport({ ratio: 1 })
   await expect(sheet).toContainText("Save unconfirmed")
+  await visibleOutcome()
   mismatch = true
   await check.click()
   await expect(sheet).toContainText("A different standing is on file")
+  await visibleOutcome()
+  await expect(check).toBeInViewport({ ratio: 1 })
   await expect(check).toBeEnabled()
   await expect(sheet.getByText(/Saved · revision|Retry identical bookmark/)).toHaveCount(0)
   expect([lookups, writes]).toEqual([6, 1])
