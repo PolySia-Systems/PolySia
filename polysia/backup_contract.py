@@ -95,6 +95,12 @@ BEGIN
               OR (successor IS NULL AND (
                   cap<>coalesce(s.scope->>'ceiling',s.scope->>'units')::int
                   OR s.attempts>greatest(spent,cap)
+                  OR (action IN ('start','resume') AND s.generation>gen AND (
+                      s.cycles-done>s.generation-gen-(s.phase IN ('paused','stopped','running'))::integer
+                      OR (s.phase IN ('ready','complete') AND s.cycles=done)
+                      OR (s.phase='paused' AND s.reason NOT IN ('storage','limit')
+                          AND s.generation-gen<=1+s.cycles-done)
+                      OR (s.phase IN ('paused','stopped') AND s.generation=gen+1 AND s.attempts<>spent)))
                   OR ((gen=s.generation OR action IN ('stop','limit'))
                       AND (spent<>s.attempts OR done<>s.cycles))
                   OR (gen=s.generation AND s.phase<>CASE action WHEN 'limit' THEN 'paused'

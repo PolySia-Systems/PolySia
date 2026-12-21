@@ -173,11 +173,24 @@ export function SearchControls({
 }) {
   const { limits, status, setLimits } = d
   const blocked = d.pending || !!d.uncertain
-  const receipt = status?.applied
+  const receipt = d.confirmed?.effect ?? status?.applied
   const latest = status?.history.find((g) => g.search === receipt?.search)
   const recovering = useRef(false)
   const restored = useRef<HTMLDivElement>(null)
   const [open, setOpen] = useState(false)
+  const action = d.confirmed?.action
+  const summary = !d.uncertain && receipt && latest && action && action !== "start" && (
+    <p role="status" className="text-caption">
+      {action === "limit"
+        ? "Confirmed cap "
+        : action === "resume"
+          ? "Confirmed resume · cap "
+          : "Confirmed stop · cap "}
+      {receipt.ceiling} · {receipt.used} spent at change.{" "}
+      {latest.last_change.reference !== receipt.reference && "A later edit applies. "}
+      Current cap {latest.ceiling} · {latest.used} spent.
+    </p>
+  )
   useLayoutEffect(() => {
     if (d.uncertain) recovering.current = true
     else if (recovering.current && !d.pending && latest) {
@@ -191,6 +204,12 @@ export function SearchControls({
     <>
       {" "}
       {d.uncertain && <Unconfirmed discovery={d} reveal={() => setOpen(true)} />}
+      {!open && summary && status && latest && (
+        <div className="text-caption">
+          Search {status.history.length - status.history.indexOf(latest)} · {latest.phase}
+          {summary}
+        </div>
+      )}
       <Collapsible open={open} onOpenChange={setOpen}>
         <CollapsibleTrigger disabled={!!d.uncertain && d.pending}>
           Scope and limits · {limits.units} attempts · {limits.cycles === 1 ? "once" : "two checks"}
@@ -258,26 +277,7 @@ export function SearchControls({
                     tabIndex={-1}
                     ref={g === latest ? restored : undefined}
                   >
-                    {!d.uncertain &&
-                      receipt &&
-                      g === latest &&
-                      status.request &&
-                      status.request.action !== "start" && (
-                        <p role="status">
-                          {status.request.action === "limit"
-                            ? "Confirmed cap "
-                            : status.request.action === "resume"
-                              ? "Confirmed resume · cap "
-                              : "Confirmed stop · cap "}
-                          {receipt.ceiling} · {receipt.used} spent at change.
-                          {g.last_change.reference !== receipt.reference &&
-                            " A later edit applies. Current cap " +
-                              g.ceiling +
-                              " · " +
-                              g.used +
-                              " spent."}
-                        </p>
-                      )}
+                    {open && g === latest && summary}
                     <strong>
                       {d.uncertain && "Last confirmed · "}
                       {!g.current && "Historical · "}Search {status.history.length - i} · {g.phase}{" "}

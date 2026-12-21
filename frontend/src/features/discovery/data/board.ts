@@ -24,7 +24,7 @@ export function missingReceipt(error: unknown) {
 export type Ledger = SearchHistoryResponse
 type Grant = Ledger["history"][number]
 type Effect = Grant["last_change"]
-function sameGrant(a: Grant | Effect, b: Grant | Effect) {
+export function sameGrant(a: Grant | Effect, b: Grant | Effect) {
   return (
     a.search === b.search &&
     a.units === b.units &&
@@ -108,9 +108,27 @@ function currentGrant(g: Grant, lifetime: string, now: number) {
   )
     return false
   if (change.generation !== g.generation) {
-    if (change.phase === "ready") return g.used <= g.ceiling
-    // Restore and expiry can retire a paused search without another command.
-    return g.phase === "stopped" && change.used === g.used && change.completed === g.completed
+    // Restore and expiry retire work without granting another lease.
+    if (change.phase !== "ready")
+      return g.phase === "stopped" && change.used === g.used && change.completed === g.completed
+    // A worker can debit repeatedly, then publish one cycle in its claim.
+    // A stored pause or retirement consumes a separate generation. An
+    // expiry/restore overlay can also cover a still running claim.
+    const paused = g.phase === "paused" && !(!active && ["expired", "restored"].includes(g.reason))
+    const ended = paused || g.phase === "stopped"
+    const claims = g.generation - change.generation - Number(ended)
+    const published = g.completed - change.completed
+    if (g.used > g.ceiling || claims < published || (claims === 0 && g.used !== change.used))
+      return false
+    if (g.phase === "running") return claims > published && g.completed < g.cycles
+    if (g.phase === "ready" || g.phase === "complete")
+      return (
+        published > 0 && (g.phase === "ready" || g.completed === g.cycles || g.used === g.ceiling)
+      )
+    if (paused && (g.reason === "adjusted" || g.completed >= g.cycles)) return false
+    // Source failures occur after admission, unlike pre-claim limit and
+    // capacity refusals, which may pause without any new worker.
+    return !paused || claims > published || ["limit", "storage"].includes(g.reason)
   }
   return (
     change.used === g.used &&

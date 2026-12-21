@@ -1850,7 +1850,7 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
     ],
   }
   let reads = 0
-  await searchReplies(
+  const grantFlow = await searchReplies(
     page,
     () => {
       reads++
@@ -1919,7 +1919,7 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
   const warning = page.getByRole("alert").filter({ hasText: "Requested cap" })
   await expect(warning).toBeInViewport({ ratio: 1 })
   await expect(button(page, "Check search receipt")).toBeFocused()
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < 9; i++) {
     await button(page, "Check search receipt").click()
     await expect(page.getByText(/Search receipt mismatch/)).toBeVisible()
     await expect(button(page, "Start two checks")).toBeDisabled()
@@ -1937,9 +1937,30 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
   await expect(button(page, "Open dated result")).toBeInViewport({ ratio: 1 })
   await expect(page.getByText(/1 attempts left/)).toBeVisible()
   await expect(button(page, "Resume within grant")).toBeInViewport({ ratio: 1 })
+  // The directory arrives after a verified receipt. It cannot acknowledge
+  // a command, replace the tab's evidence or change its identity.
+  const back = button(page, "Back to Standard")
+  const enter = button(page, "Find traders")
+  await back.click()
+  await enter.click()
+  await expect(button(page, "Start two checks")).toBeEnabled()
+  await expect(
+    page.getByText(/Confirmed cap 2 · 3 spent at change.*Current cap 5 · 4 spent/)
+  ).toBeVisible()
+  expect(grantFlow.writes).toEqual(["start", "limit"])
+  await limits.click()
   await button(page, "Resume within grant").click()
   await expect(page.getByText(/Resume requested/)).toBeInViewport({ ratio: 1 })
   await button(page, "Check search receipt").click()
+  await grantFlow.requested.promise
+  await back.click()
+  await expect(enter).toBeVisible()
+  grantFlow.release.resolve()
+  await grantFlow.delivered.promise
+  await enter.click()
+  await expect(button(page, "Start two checks")).toBeEnabled()
+  await limits.click()
+  expect(grantFlow.writes).toEqual(["start", "limit", "resume"])
   await expect(
     page.getByText(/Confirmed resume · cap 5 · 4 spent at change.*Current cap 1 · 5 spent/)
   ).toBeVisible()
@@ -2167,10 +2188,17 @@ async function searchReplies(
   const lifetime = "f025abd3-938e-40f5-8561-6bf1041da911"
   let stored: { reference: string; [key: string]: unknown } | undefined
   let sample: unknown
+  const flow = {
+    requested: Promise.withResolvers<void>(),
+    release: Promise.withResolvers<void>(),
+    delivered: Promise.withResolvers<void>(),
+    writes: [] as string[],
+  }
+  let listed: unknown[] = []
   let committed: unknown[] = []
   let checks = 0
   let expires = 0
-  await page.route(/\/api\/explore-sample(?:\?.*)?$/, (route) => {
+  await page.route(/\/api\/explore-sample(?:\?.*)?$/, async (route) => {
     const now_ms = Date.now()
     const lookup = new URL(route.request().url()).searchParams.get("reference")
     if (route.request().method() === "GET" && !lookup)
@@ -2183,10 +2211,11 @@ async function searchReplies(
           applied: null,
           controls: [],
           sample: null,
-          history: [],
+          history: listed,
         },
       })
     if (!lookup) {
+      flow.writes.push(route.request().postDataJSON().action)
       if (loseFirst && stored) {
         if (stored.action === "limit") {
           stored = route.request().postDataJSON()
@@ -2269,81 +2298,100 @@ async function searchReplies(
       phase: "ready",
     }
     const advanced = editing && !resuming && checks >= 7
-    const last_change = resuming
-      ? {
-          ...applied,
-          reference: "5cbcaff6-a805-4fb6-add6-9678dab70934",
-          generation: 10,
-          phase: "paused",
-          ceiling: 1,
-          used: 5,
-        }
-      : advanced
+    const worker = advanced && checks >= 9
+    const last_change = worker
+      ? resume
+      : resuming
         ? {
-            ...raised,
-            reference: "cf31472d-f1be-4547-bf08-77b49282df5e",
-            generation: checks === 7 ? 6 : 7,
-            used: 4,
+            ...applied,
+            reference: "5cbcaff6-a805-4fb6-add6-9678dab70934",
+            generation: 10,
+            phase: "paused",
+            ceiling: 1,
+            used: 5,
           }
-        : later
-          ? raised
-          : editing
-            ? applied
-            : previous
+        : advanced
+          ? {
+              ...raised,
+              reference: "cf31472d-f1be-4547-bf08-77b49282df5e",
+              generation: checks === 7 ? 6 : 7,
+              used: 4,
+            }
+          : later
+            ? raised
+            : editing
+              ? applied
+              : previous
     const controls = resuming
       ? [...committed, applied, last_change]
-      : advanced
-        ? [previous, applied, raised, ...(checks === 8 ? [] : [resume]), last_change]
-        : later
-          ? [previous, applied, last_change]
-          : editing
-            ? [previous, applied]
-            : [previous]
-    if (advanced && checks === 9) committed = controls
+      : worker
+        ? [previous, applied, raised, resume]
+        : advanced
+          ? [previous, applied, raised, ...(checks === 8 ? [] : [resume]), last_change]
+          : later
+            ? [previous, applied, last_change]
+            : editing
+              ? [previous, applied]
+              : [previous]
+    if (worker && checks === 10) committed = controls
     if (!editing) expect(terms).toEqual({ lifetime, action: "start", minutes: 5, cycles, units: 6 })
-    return route.fulfill({
-      json: {
-        lifetime: restored ? "e036293b-4b19-4a47-8576-97854e35c243" : lifetime,
-        now_ms,
-        selected,
-        applied,
-        controls,
-        request: editing ? stored : { ...stored, units },
-        sample:
-          lookup && !loseFirst
-            ? response(new URL(route.request().url()).searchParams.get("cursor") ?? undefined)
-            : sample,
-        history: [
-          {
-            search: selected,
-            last_change,
-            generation: editing ? (checks === 6 ? 5 : last_change.generation) : 2,
-            phase: editing ? last_change.phase : loseFirst ? "ready" : "complete",
-            reason: editing && !release ? "adjusted" : "",
-            units,
-            ceiling: later ? last_change.ceiling : editing ? (checks === 1 ? 5 : 2) : units,
-            minutes: editing && checks === 2 ? 30 : 5,
-            cycles,
-            completed: 1,
-            used:
-              editing && checks === 3
-                ? 1
-                : resuming
-                  ? 5
-                  : advanced || (later && [4, 6].includes(checks))
-                    ? 4
-                    : 3,
-            due_ms: now_ms + 90000,
-            expires_ms: expires + (editing && checks === 2 ? 1500000 : 0),
-            pages: 0,
-            available: true,
-            resumable: editing && !resuming && !release && checks !== 2,
-            current: !restored,
-          },
-        ],
-      },
-    })
+    const json = {
+      lifetime: restored ? "e036293b-4b19-4a47-8576-97854e35c243" : lifetime,
+      now_ms,
+      selected,
+      applied,
+      controls,
+      request: editing ? stored : { ...stored, units },
+      sample:
+        lookup && !loseFirst
+          ? response(new URL(route.request().url()).searchParams.get("cursor") ?? undefined)
+          : sample,
+      history: [
+        {
+          search: selected,
+          last_change,
+          generation: worker
+            ? checks === 9
+              ? 6
+              : 7
+            : editing
+              ? checks === 6
+                ? 5
+                : last_change.generation
+              : 2,
+          phase: worker ? "paused" : editing ? last_change.phase : loseFirst ? "ready" : "complete",
+          reason: worker ? "rate_limited" : editing && !release ? "adjusted" : "",
+          units,
+          ceiling: later ? last_change.ceiling : editing ? (checks === 1 ? 5 : 2) : units,
+          minutes: editing && checks === 2 ? 30 : 5,
+          cycles,
+          completed: 1,
+          used:
+            editing && checks === 3
+              ? 1
+              : resuming
+                ? 5
+                : advanced || (later && [4, 6].includes(checks))
+                  ? 4
+                  : 3,
+          due_ms: now_ms + 90000,
+          expires_ms: expires + (editing && checks === 2 ? 1500000 : 0),
+          pages: 0,
+          available: true,
+          resumable: editing && !resuming && !release && checks !== 2,
+          current: !restored,
+        },
+      ],
+    }
+    if (resuming) {
+      flow.requested.resolve()
+      await flow.release.promise
+    }
+    if (resuming || (worker && checks === 10)) listed = json.history
+    await route.fulfill({ json })
+    if (resuming) flow.delivered.resolve()
   })
+  return flow
 }
 async function checkFrozenPair(
   page: Page,

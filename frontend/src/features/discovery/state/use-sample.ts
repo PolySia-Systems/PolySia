@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query"
 import { useAction, useProtect, refused } from "@/platform/workspace/action"
 import {
   savedSearch,
+  sameGrant,
   findTraders,
   missingReceipt,
   browseBuyers,
@@ -23,6 +24,12 @@ export function useSample(visible: boolean) {
   const [historical, setHistorical] = useState(false)
   const [opened, setOpened] = useState<string>()
   const [last, setLast] = useState<Ledger>()
+  // A directory refresh carries current eligibility, never the acknowledgement
+  // of a particular tab's command. Keep only the verified operation itself.
+  const [confirmed, setConfirmed] = useState<{
+    effect: NonNullable<Ledger["applied"]>
+    action: Command["action"]
+  }>()
   const window = useQuery({
     queryKey: ["discovery", "page", opened, visit?.cursor],
     queryFn: ({ signal }) => browseBuyers(opened!, first!, visit!.cursor, signal),
@@ -55,6 +62,20 @@ export function useSample(visible: boolean) {
     (directory.data && (!last || directory.data.data.now_ms > last.now_ms)
       ? directory.data.data
       : last)
+  const matched =
+    confirmed &&
+    status?.history.find(
+      (g) =>
+        g.current &&
+        status.lifetime === confirmed.effect.lifetime &&
+        sameGrant(g, confirmed.effect) &&
+        g.last_change.generation >= confirmed.effect.generation &&
+        g.used >= confirmed.effect.used &&
+        g.completed >= confirmed.effect.completed &&
+        (g.last_change.generation !== confirmed.effect.generation ||
+          g.last_change.reference === confirmed.effect.reference)
+    )
+  if (confirmed && status && !matched) setConfirmed(undefined)
   const acquisition = useAction(async (input: Command | string) => {
     setRetryable(false)
     if (typeof input === "string") {
@@ -82,6 +103,13 @@ export function useSample(visible: boolean) {
     const reply = await acquisition.run(input)
     if (!reply) return
     setLast(reply.data)
+    const { request, applied } = reply.data
+    if (
+      request &&
+      applied &&
+      (request.action !== "start" || uncertain || typeof input !== "string")
+    )
+      setConfirmed({ effect: applied, action: request.action })
     setUnresolved(undefined)
     setHistorical(reply.historical)
     if (reply.historical && reply.data.selected === opened) {
@@ -109,6 +137,7 @@ export function useSample(visible: boolean) {
     browsing: !!visit && window.isFetching,
     pageError: visit && window.error,
     status,
+    confirmed: matched ? confirmed : undefined,
     limits,
     setLimits,
     pending: acquisition.isPending || directory.isFetching || (!!visit && window.isFetching),

@@ -178,6 +178,19 @@ class Limits(TestCase):
                             (changes[1]["reference"],))
                     db.execute(backup_contract.CHECK)
             db.execute(backup_contract.CHECK)
+        # A refusal before admission can pause without a debit. The same
+        # pause after charging needs both a claim and a pause generation.
+        for steps,spent,reason,valid in [(1,1,"storage",True),(1,2,"rate_limited",False),
+                                         (2,2,"rate_limited",True),(2,3,"rate_limited",True)]:
+            with connect() as db:
+                db.execute("""UPDATE discovery_searches SET phase='paused',reason=%s,
+                    attempts=%s,generation=generation+%s WHERE id=%s""",(reason,spent,steps,search))
+                if valid:
+                    db.execute(backup_contract.CHECK)
+                else:
+                    with self.assertRaises(psycopg.errors.RaiseException):
+                        db.execute(backup_contract.CHECK)
+                db.rollback()
         generation, resumed = jobs.claim(search)
         self.assertEqual(resumed,1)
         other_generation, _ = jobs.claim(other)
