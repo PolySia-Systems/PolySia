@@ -142,6 +142,10 @@ The [decision trace](../polysia/execution_report.py) links a specific simulated 
 
 ## Decision rights
 
+The current locked server decision, a command's original receipt and a later observation answer different questions. Do not infer success from a compatible current state. Project the Independent Resume refusal from the same predicate checked under lock. A paused or interrupted reader does not establish entry permission. Keep the affected member, grant, revision, receipt and any unresolved operation distinct.
+
+Private account reads use the directory verification instant and each section's server observation and verification instants. Charge the entire monotonic request duration against the grant and the 30-second freshness window, including on cache hits. Mask the view during scope revalidation. A header-only support reference helps locate a failed response but grants no access and proves no effect.
+
 Preferences belong to Settings. They preserve explicit drafts and active terms. Account Connections owns scoped access, never strategy policy. Python derives economic results and admission. PostgreSQL owns revisions and durable receipts. Operations owns discretionary ceilings with host operator authority. The transport adapts below them. Adapters establish external facts. Accounting, authority, protected slots, cadence, deadlines and hard ceilings require release qualification. No setting arms trading. [Acceptance checks](acceptance.md#account-reads)
 
 [Strategy inputs](../polysia/research.py), [shared allocations](../polysia/api/shared.py) and [preferences](../polysia/api/models.py) declare setting metadata on their actual request fields. The [generator](../frontend/generator/registry.mjs) follows each reviewed input variant, including nested choices. Settings links to the editors. Reset restores one shipped value in the editor without saving it. Preview and save pin a new revision. Shared activation freezes weights and terms. Neither can authorize an order. Exposure admission uses the exact rational open cost, independent of the displayed decimal proportion.

@@ -105,7 +105,7 @@ class OperatorContract(unittest.TestCase):
                                   capture_output=True, text=True, timeout=5)
         human = run("status")
         self.assertEqual(human.returncode, 0)
-        self.assertEqual(human.stdout.strip(), "OK  Ready | Shadow | PostgreSQL 19.0 | schema 12")
+        self.assertEqual(human.stdout.strip(), "OK  HTTP ready | Shadow | PostgreSQL 19.0 | schema 12")
         state.update(ready=False, error="database_unavailable", components=["private-fixture"])
         machine = run("status", "--json")
         self.assertEqual(machine.returncode, 1)
@@ -169,7 +169,7 @@ class OperatorContract(unittest.TestCase):
                     patch.object(ops, "interactive", return_value=True), patch.object(ops, "status", return_value=state) as read, \
                     patch.object(sys, "argv", ["ops", "status"]), redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()):
                 self.assertEqual(ops.main(), 0)
-                self.assertIn("Workspace ready", out.getvalue())
+                self.assertIn("Workspace HTTP ready", out.getvalue())
                 self.assertIn("a" * 40, out.getvalue())
                 read.assert_called_once()
 
@@ -190,7 +190,7 @@ class OperatorContract(unittest.TestCase):
                 if expected:
                     self.assertIn("unexpected_service", err.getvalue())
                     self.assertIn("--project-name polysia-operator-qa", err.getvalue())
-                    self.assertNotIn("Workspace ready", out.getvalue())
+                    self.assertNotIn("Workspace HTTP ready", out.getvalue())
                 else:
                     self.assertIn("a" * 40, out.getvalue())
                     self.assertIn("Shadow / Live disabled", out.getvalue())

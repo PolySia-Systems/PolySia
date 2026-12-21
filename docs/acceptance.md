@@ -33,6 +33,16 @@ Start with the map. A result applies only to its stated milestone, release and e
 
 ## Block 06
 
+### Decision consistency before continuation
+
+| Decision | Exercised boundary and continuing proof |
+| --- | --- |
+| Frozen sizing and control | [Producer cases](../tests/test_shadow_properties.py) exercise the 2.525000 funding threshold, no reservation at 2.524999, unsupported terms before insert and blocker precedence. [Journal and period](../tests/test_shadow_cycle.py) require exact readback on the isolated target. Whole allowances remain illustrative for variable sizes. |
+| Research eligibility | [Sample cases](../tests/test_explore.py) keep the known example when an unattributed purchase changes recency. [Contract checks](../frontend/tests/contracts.mjs) exercise interruption, UTC recovery, inactive sort and permission deadlines. [Discovery](../frontend/tests/discovery.spec.ts) pairs separate results with a comparable control and retains partial evidence. |
+| Feedback and operations | [Local selector](../tools/tests/test_check.py) and [browser runner](../frontend/tests/required.mjs) cover scope, invalidation and early rejection. [Operator output](../tools/tests/test_operator_output.py) distinguishes HTTP readiness from collection. [Builder](../frontend/tests/editing.spec.ts) observes a fresh rejected request before a single manual retry. |
+
+Use the exact revision's required run and independent PR review for disposition. Schema 13 remains unchanged. Protected pricing and construction sources differ from the integrated Discovery release. In-place compatibility and installed telemetry are unverified. No migration, operation on an owner host or new public exercise is included.
+
 [Development integration #67](https://github.com/PolySia-Systems/PolySia/pull/67) at `e5905d6` has the same source tree as `cf121cf`. [Candidate CI](https://github.com/PolySia-Systems/PolySia/actions/runs/50804787743) passed. [Main CI](https://github.com/PolySia-Systems/PolySia/actions/runs/50809085355) stopped at Builder retry, 100/101 controlled cases. See [field gates](#evidence-by-decision) and [current authority](project-state.md). Positive producers and paired evidence for 02, 08, 13, 15 and 17, full histories, references, unseen evaluation, human tasks and owner approval remain open.
 
 [Original measurements, corrections and independent rulings](https://github.com/PolySia-Systems/PolySia/blob/e5905d6b0325ede16ff6c5d81f0e72696cc93053/docs/acceptance.md#block-06) retain the exact chronology. On 21 December 2026 the ceiling increased from 360 to 430 active minutes. About 374 were recorded at 12:45 UTC before final qualification. No later usage or remaining permission is inferred. Preserve the two-round stops on grant readback, client authority and two-snapshot reconciliation. A superseding directory cannot identify a command. The service owns search permission and cumulative debit. The browser checks contradictory observations and never replays an unknown write.

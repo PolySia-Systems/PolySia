@@ -150,7 +150,7 @@ def check_install(project, port):
     if not sys.platform.startswith("linux") or platform.machine() not in ("x86_64", "amd64"):
         raise InstallError("Open the trusted release on the supported Linux x86_64 host.")
     if not shutil.which("docker"):
-        raise InstallError("Install Docker Engine and its Compose plugin, then repeat Quick Install.")
+        raise InstallError("Install Docker Engine and its Compose plugin, then run python3 tools/ops.py monitoring start.")
     for args, repair in (
             (["docker", "compose", "version"], "Install the Docker Compose plugin."),
             (["docker", "info", "--format", "{{.OSType}}"], "Check Docker daemon status and your access to it.")):
@@ -181,7 +181,7 @@ def install(project, port, view):
             monitor_port, sign_in = provision(project, port, image, quiet=bool(view))
     except (OSError, ValueError, subprocess.SubprocessError, InstallError) as exc:
         monitoring_failure = str(exc) if isinstance(exc, InstallError) else (
-            f"Monitoring setup failed ({type(exc).__name__}). Read its status and repeat Quick Install.")
+            f"Monitoring setup failed ({type(exc).__name__}). Read its status and run python3 tools/ops.py monitoring start.")
     with phase(view, "Start workspace and Shadow worker"):
         start(project, port, view)
     with phase(view, "Verify both images and workspace readiness"):
@@ -190,9 +190,9 @@ def install(project, port, view):
         facts = status_facts(state)
         if not monitoring_failure:
             facts.append(("Monitoring", f"Port {monitor_port} / sign-in file {literal(sign_in)}"))
-        view.report("Workspace ready", open_workspace(port), facts)
+        view.report("Workspace HTTP ready", open_workspace(port), facts)
     else:
-        present("OK", f"{project} ready in {monotonic()-started:.1f} s | Shadow | schema {state['schema']} | {revision}")
+        present("OK", f"{project} HTTP ready in {monotonic()-started:.1f} s | Shadow | schema {state['schema']} | {revision}")
         present("OK", open_workspace(port))
         if not monitoring_failure:
             present("OK", f"Grafana is on loopback port {monitor_port}. Operator sign-in file: {sign_in}")
@@ -218,7 +218,8 @@ def verify_install(project, port, revision, state=None):
 
 
 def open_workspace(port):
-    return f"Check http://127.0.0.1:{port}/health through the workspace SSH tunnel."
+    return (f"Check http://127.0.0.1:{port}/health through the workspace SSH tunnel. "
+            "Check worker progress and telemetry separately.")
 
 
 def status_facts(state):
@@ -254,7 +255,9 @@ def returning_command(args, project, port):
                 title, action = "Monitoring stopped", "Monitoring data is retained. Check /health or run python3 tools/ops.py status."
             else:
                 monitor_port, _ = result
-                title, action = "Monitoring ready", f"Open Grafana at http://127.0.0.1:{monitor_port}/ through the SSH tunnel."
+                title = "Grafana reachable"
+                action = (f"Open http://127.0.0.1:{monitor_port}/ through the SSH tunnel. "
+                          "Verify fresh app and worker heartbeats for this release. Collection is unverified.")
                 facts.append(("Grafana", f"Loopback port {monitor_port}"))
         elif args.action == "setup":
             setup(project, view)
@@ -278,7 +281,7 @@ def returning_command(args, project, port):
                     reason = detail if isinstance(detail, str) and detail in HEALTH_ERRORS else "unavailable"
                     raise InstallError(f"Readiness check failed ({reason}). {repair}")
                 verify_install(project, port, revision, state)
-            title, action, facts = "Workspace ready", open_workspace(port), status_facts(state)
+            title, action, facts = "Workspace HTTP ready", open_workspace(port), status_facts(state)
     except (KeyboardInterrupt, InstallError, OSError, subprocess.SubprocessError, ValueError) as error:
         if not view:
             raise
@@ -403,11 +406,11 @@ def dispatch(args, project, port):
             if args.json:
                 print(json.dumps(state, sort_keys=True))
             elif view and state["ready"]:
-                view.report("Workspace ready", open_workspace(port), status_facts(state))
+                view.report("Workspace HTTP ready", open_workspace(port), status_facts(state))
             elif state["ready"]:
                 database = re.match(r"[0-9]+(?:\.[0-9]+)*", str(state.get("database", "")))
                 schema = state.get("schema")
-                present("OK", f"Ready | Shadow | PostgreSQL {database[0] if database else 'unknown'} "
+                present("OK", f"HTTP ready | Shadow | PostgreSQL {database[0] if database else 'unknown'} "
                         f"| schema {schema if isinstance(schema, int) else 'unknown'}")
             else:
                 reason = state.get("error")

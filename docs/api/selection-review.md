@@ -23,6 +23,10 @@ Clients that need market rules request `X-PolySia-Position-Identity: 1` on the P
 
 ## Research evidence and selection
 
+The latest attributable example keeps its own time and event. Count every observed buy in the sample window for recency. An additional buy without an event supplies only its time in `unattributed_buy_at`. Never infer a single event from incomplete identities or cash from ambiguous trades. Preserve saved findings as dated evidence.
+
+The dated Independent reader validates the exact journal prefix before publishing its daily evidence with the report. The raw download is unchanged. The retained projection does not depend on a second cached ledger. A poll cannot cancel an entry hold. A resume affects future intervals only. Only distinct subjects with identical frozen terms and UTC bounds support a comparative view. Require both measures for a comparative sort. Keep individual values and explain inactive preferences in original order.
+
 Use the [loopback contract](../../contracts/polysia.openapi.json) for units, scope and receipts. Choose family and window, then load panels on demand. Predictions topics differ from instrument families. Overall includes Combos.
 
 Save with the server observation ID, wallet, period, family and category. Reinspect after ten minutes or a newer receipt for the same scope. A repeated committed save returns the original. Labels, notes and visibility require revisions. Hiding keeps first evidence, drafts and simulations. Predictions drafts require saved Predictions wallets.
