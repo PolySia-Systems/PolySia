@@ -3463,7 +3463,23 @@ test("copy size explains two buys and Live review leaves the linked Shadow uncha
     if (width === 1280)
       await page.route("**/api/entry-example", (route) => route.abort(), { times: 1 })
     await page.getByLabel("Share %").fill("60.1")
-    if (width === 1280) await box.getByRole("button", { name: "Retry example" }).click()
+    if (width === 1280) {
+      // The one retry can sit beside the edit. It must still belong to this preview.
+      const status = box.getByRole("status")
+      const retry = page.getByRole("button", { name: "Retry example", exact: true })
+      await expect(status).toContainText("Cannot verify · Debit unknown")
+      await expect(status).toHaveAttribute("id", "example-error")
+      await expect(retry).toHaveAttribute("aria-describedby", "example-error")
+      await expect(retry).toHaveAccessibleDescription(/Cannot verify · Debit unknown/)
+      await expect(page.getByLabel("Share %")).toBeFocused()
+      await expect(retry).toBeInViewport({ ratio: 1 })
+      const attempts = writes.filter((path) => path === "/api/entry-example").length
+      await retry.click()
+      await expect(status).toHaveAttribute("id", "example-result")
+      await expect(status).toBeFocused()
+      await expect(status).toHaveAttribute("aria-busy", "false")
+      expect(writes.filter((path) => path === "/api/entry-example")).toHaveLength(attempts + 1)
+    }
     await expect(box).toContainText("6.61 shares")
     await choice.click()
     await page.getByRole("option", { name: "1:1 share target" }).click()
