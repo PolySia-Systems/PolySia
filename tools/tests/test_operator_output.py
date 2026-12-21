@@ -27,6 +27,23 @@ class Terminal(StringIO):
 
 
 class OperatorContract(unittest.TestCase):
+    def test_missing_docker_requires_install_not_companion_repair(self):
+        with (patch.object(sys, "platform", "linux"), patch("ops.platform.machine", return_value="x86_64"),
+              patch("ops.shutil.which", return_value=None), self.assertRaisesRegex(ops.InstallError, "repeat Quick Install")):
+            ops.check_install("example", 9100)
+
+    def test_failed_companion_has_a_separate_repair_after_http_readiness(self):
+        with (patch("ops.terminal") as terminal, patch("ops.setup", return_value=("a"*40, "image")),
+              patch("monitor.provision", side_effect=ops.InstallError("Check monitoring logs.")),
+              patch("ops.start") as start, patch("ops.verify_install", return_value=READY)):
+            self.assertEqual(ops.install_entry("example", 9100), 1)
+            start.assert_called_once()
+            output = str(terminal.return_value.report.call_args_list)
+            self.assertIn("Workspace HTTP ready", output)
+            self.assertIn("monitoring start", output)
+            self.assertIn("Collection is unverified", output)
+            self.assertNotIn("Quick Install", output)
+
     def test_wallet_import_reconciles_identity_without_reposting(self):
         from http.client import RemoteDisconnected
         from io import BytesIO

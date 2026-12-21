@@ -32,6 +32,7 @@ def poll_one(row):
             sample.result("deferred")
         elif result.get("error"):
             sample.result("failed")
+            result["reference"] = sample.reference
         return dict(run=str(run_id), **result)
 
 

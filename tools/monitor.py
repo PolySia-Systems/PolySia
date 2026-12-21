@@ -145,7 +145,7 @@ def provision(project, port, image, *, stop=False, quiet=False):
         subprocess.run(command + ["build", "grafana"], env=env, check=True, timeout=600, stdout=output, stderr=output)
         subprocess.run(command + ["up", "-d", "--wait", "--wait-timeout", "130"], env=env, check=True, timeout=600, stdout=output, stderr=output)
     except (OSError, subprocess.SubprocessError) as exc:
-        raise InstallError("Monitoring setup is incomplete. Check the monitoring project's service logs and repeat Quick Install.") from exc
+        raise InstallError("Monitoring setup is incomplete. Check the monitoring project's service logs.") from exc
     connection = HTTPConnection("127.0.0.1", int(monitor_port), timeout=6)
     try:
         # Probe the browser-facing port and a real provisioned query. Never print the credential.

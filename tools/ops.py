@@ -146,11 +146,15 @@ class InstallError(Exception):
     """Safe repair guidance for an incomplete install."""
 
 
+class MonitoringError(InstallError):
+    """The workspace passed its HTTP check but monitoring still needs repair."""
+
+
 def check_install(project, port):
     if not sys.platform.startswith("linux") or platform.machine() not in ("x86_64", "amd64"):
         raise InstallError("Open the trusted release on the supported Linux x86_64 host.")
     if not shutil.which("docker"):
-        raise InstallError("Install Docker Engine and its Compose plugin, then run python3 tools/ops.py monitoring start.")
+        raise InstallError("Install Docker Engine and its Compose plugin, then repeat Quick Install.")
     for args, repair in (
             (["docker", "compose", "version"], "Install the Docker Compose plugin."),
             (["docker", "info", "--format", "{{.OSType}}"], "Check Docker daemon status and your access to it.")):
@@ -181,7 +185,7 @@ def install(project, port, view):
             monitor_port, sign_in = provision(project, port, image, quiet=bool(view))
     except (OSError, ValueError, subprocess.SubprocessError, InstallError) as exc:
         monitoring_failure = str(exc) if isinstance(exc, InstallError) else (
-            f"Monitoring setup failed ({type(exc).__name__}). Read its status and run python3 tools/ops.py monitoring start.")
+            f"Monitoring setup failed ({type(exc).__name__}). Read its status.")
     with phase(view, "Start workspace and Shadow worker"):
         start(project, port, view)
     with phase(view, "Verify both images and workspace readiness"):
@@ -197,7 +201,8 @@ def install(project, port, view):
         if not monitoring_failure:
             present("OK", f"Grafana is on loopback port {monitor_port}. Operator sign-in file: {sign_in}")
     if monitoring_failure:
-        raise InstallError(monitoring_failure)
+        raise MonitoringError(monitoring_failure + " After repair run python3 tools/ops.py monitoring start. "
+                              "Verify fresh app and worker heartbeats. Collection is unverified.")
 
 
 def start(project, port, view):
@@ -313,7 +318,8 @@ def install_entry(project, port):
         facts = [("Completed", ", ".join(view.completed) or "No confirmed phases")]
         if view.current:
             facts.append(("Unfinished", view.current))
-        facts.append(("Retry", "Repeat Quick Install from this release after checking its state."))
+        if not isinstance(error, MonitoringError):
+            facts.append(("Retry", "Repeat Quick Install from this release after checking its state."))
         view.report("Install interrupted" if interrupted else "Install incomplete", action, facts, failed=True)
         return 130 if interrupted else 1
     return 0
