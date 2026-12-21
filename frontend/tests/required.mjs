@@ -13,6 +13,7 @@ import { spawnSync } from "node:child_process"
 import Required from "./required.ts"
 import {
   identities,
+  verifyInventory,
   reviewed,
   digest,
   checkMode,
@@ -31,6 +32,10 @@ test("the complete title path and partition survive discovery, selection and exe
   assert.throws(() => identities(all, "selected", [other[2]]), /Missing selected/)
   const local = ["components.spec.ts", "editing.spec.ts"].map((file) => ["", "", file, "local"])
   const mixed = [...all, ...local]
+  const complete = [...mixed, ["", "", "execution.installed.spec.ts", "submit"]]
+  const hashes = Object.fromEntries(Object.keys(reviewed).map((mode) => [mode, digest(identities(complete, mode))]))
+  verifyInventory(complete, hashes)
+  assert.throws(() => verifyInventory([...mixed, ["", "", "execution.installed.spec.ts", "changed"]], hashes), /changed execution inventory/)
   for (const files of [local, local.toReversed()]) {
     reconcile(local, identities(mixed, "selected", files.map((row) => row[2])), "selected")
   }

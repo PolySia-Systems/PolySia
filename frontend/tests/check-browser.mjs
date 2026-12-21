@@ -98,6 +98,12 @@ export function reconcile(actual, expected, mode) {
   )
 }
 
+export function verifyInventory(listed, expected = reviewed) {
+  for (const [mode, hash] of Object.entries(expected)) {
+    assert.equal(digest(identities(listed, mode)), hash, "Incomplete or changed " + mode + " inventory. Review npm run required -- inventory.")
+  }
+}
+
 function run(mode, ...files) {
   if (mode === "selected") {
     assert(files.length && files.length === new Set(files).size)
@@ -131,7 +137,8 @@ function run(mode, ...files) {
     )
   // Local additions should run immediately. No changed partition can pass
   // until its identity changes are accounted for, even on a selected run.
-  if (mode !== "selected") verify()
+  if (mode === "controlled") verifyInventory(listed)
+  else if (mode !== "selected") verify()
   if (files.length === 1 && files[0] === "components.spec.ts")
     process.env.POLYSIA_SAMPLE_CONTAINER = "1"
   const actual = playwright(
