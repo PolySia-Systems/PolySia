@@ -509,23 +509,7 @@ export function Discovery({
               verified.
             </Alert>
           )}
-          {discovery.uncertain && (
-            <Alert>
-              Search request unconfirmed. Checking the receipt uses no public reads.
-              <Button
-                disabled={discovery.pending}
-                onClick={() => discovery.check(discovery.uncertain!.reference)}
-              >
-                Check search receipt
-              </Button>
-              {discovery.retry && (
-                <Button disabled={discovery.pending} onClick={discovery.retry}>
-                  Retry identical request
-                </Button>
-              )}
-            </Alert>
-          )}
-          {discovery.error && (
+          {discovery.error && !discovery.uncertain && (
             <Alert>
               {discovery.error.message} {sample && "Previous sample retained."}
               {!discovery.status && (

@@ -33,7 +33,7 @@ class Page:
         return self.continuation
 
     async def first_page(self):
-        return Record(items=self.items, next_cursor="next" if self.continuation else None,
+        return Record(items=self.items, next_cursor="next" if self.continuation else None, has_more=bool(self.continuation),
                       limit_reached=False)
 
 
@@ -46,6 +46,20 @@ class PublicObservations:
 
     async def __aexit__(self, *exc):
         pass
+
+    def list_trades(self, *, taker_only, page_size):
+        if taker_only is not False or page_size != 500:
+            raise ValueError("Unexpected participant scope")
+        # Cedar also occurs on the second ranking page. The two samples stop
+        # at their first pages. A standing must be verified separately.
+        when = datetime.now(UTC)
+        def purchase(index, wallet, name, shares, instrument):
+            return Record(wallet=wallet, name=name, timestamp=when, size=Decimal(shares),
+                          price=Decimal("0.5"), side="BUY", event_slug="winter-"+str(instrument),
+                          condition_id=f"0x{instrument:064x}", asset_id=str(instrument),
+                          transaction_hash=f"0x{index:064x}")
+        return Page([purchase(1,A,"Aspen","10",10),purchase(2,WALLETS[2],"Cedar","12",11),
+                     purchase(3,WALLETS[2],"Cedar","8",11),purchase(4,WALLETS[2],"Cedar","16",12)])
 
     def list_trader_leaderboard(self, *, category, window, sort_by, page_size):
         rows = [Record(wallet=address, user_name=name, pnl=Decimal(pnl), volume=Decimal(volume))

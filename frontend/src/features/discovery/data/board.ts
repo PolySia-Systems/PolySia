@@ -20,7 +20,53 @@ export type Command = ExploreSampleData["body"]
 export function missingReceipt(error: unknown) {
   return error instanceof ReadError && error.status === 404 && !!error.diagnostic
 }
-function history(data: SearchHistoryResponse, reference?: string, submitted?: Command) {
+export type Ledger = SearchHistoryResponse
+function transitions(data: Ledger, before: Ledger | undefined, submitted?: Command) {
+  const grant = data.history.find((r) => r.search === data.selected)
+  if (!grant || !before) return !submitted || submitted.action === "start"
+  const prior = before.history.find((r) => r.search === grant.search)
+  if (!prior) return !submitted || submitted.action === "start"
+  if (
+    grant.units !== prior.units ||
+    grant.minutes !== prior.minutes ||
+    grant.cycles !== prior.cycles ||
+    grant.expires_ms !== prior.expires_ms ||
+    grant.used < prior.used ||
+    grant.completed < prior.completed ||
+    grant.generation < prior.generation ||
+    data.now_ms < before.now_ms ||
+    (grant.generation === prior.generation && grant.ceiling !== prior.ceiling) ||
+    (prior.phase === "stopped" && grant.phase !== "stopped") ||
+    (prior.available && !grant.available && grant.phase !== "stopped")
+  )
+    return false
+  if (!submitted || submitted.action === "start") return true
+  if (
+    !prior.current ||
+    prior.generation !== submitted.generation ||
+    prior.search !== submitted.search ||
+    before.lifetime !== submitted.lifetime ||
+    grant.generation <= prior.generation
+  )
+    return false
+  if (submitted.action === "limit")
+    return (
+      grant.ceiling === submitted.ceiling &&
+      (grant.generation > prior.generation + 1 || grant.phase === "paused")
+    )
+  if (submitted.action === "stop")
+    return grant.phase === "stopped" && grant.ceiling === prior.ceiling
+  return (
+    grant.ceiling === prior.ceiling &&
+    (grant.generation > prior.generation + 1 || grant.phase === "ready")
+  )
+}
+function history(
+  data: SearchHistoryResponse,
+  reference?: string,
+  submitted?: Command,
+  before?: Ledger
+) {
   const selected = data.history.find((r) => r.search === data.selected)
   const command = data.request
   if (
@@ -42,7 +88,13 @@ function history(data: SearchHistoryResponse, reference?: string, submitted?: Co
         r.minutes < 1 ||
         r.minutes > 30 ||
         ![1, 2].includes(r.cycles) ||
-        (r.resumable && (!r.current || r.phase !== "paused"))
+        r.expires_ms - data.now_ms > r.minutes * 60000 ||
+        (r.phase !== "stopped" && r.available !== r.completed > 0) ||
+        (r.resumable &&
+          (!r.current ||
+            r.phase !== "paused" ||
+            r.completed >= r.cycles ||
+            r.expires_ms <= data.now_ms))
     ) ||
     new Set(data.history.map((r) => r.search)).size !== data.history.length
   )
@@ -52,16 +104,12 @@ function history(data: SearchHistoryResponse, reference?: string, submitted?: Co
     // reference, while a later stop/resume must name that exact shared job.
     if (
       command.reference !== reference ||
+      !transitions(data, before, submitted) ||
       (command.action === "start"
         ? selected.units !== command.units ||
           selected.cycles !== command.cycles ||
           selected.minutes !== command.minutes
-        : selected.search !== command.search ||
-          selected.generation <= command.generation ||
-          (command.action === "limit" &&
-            selected.generation === command.generation + 1 &&
-            (selected.ceiling !== command.ceiling || selected.phase !== "paused")) ||
-          (command.action === "stop" && selected.phase !== "stopped")) ||
+        : selected.search !== command.search) ||
       (submitted
         ? !selected.current ||
           data.lifetime !== submitted.lifetime ||
@@ -80,13 +128,18 @@ function history(data: SearchHistoryResponse, reference?: string, submitted?: Co
     board: data.sample && !historical ? sampleBoard(data.sample) : undefined,
   }
 }
-export async function savedSearch(reference?: string, signal?: AbortSignal, submitted?: Command) {
+export async function savedSearch(
+  reference?: string,
+  signal?: AbortSignal,
+  submitted?: Command,
+  before?: Ledger
+) {
   const result = await searchHistory({ ...policy(signal), query: reference ? { reference } : {} })
-  return history(result.data, reference, submitted)
+  return history(result.data, reference, submitted, before)
 }
-export async function findTraders(body: Command) {
+export async function findTraders(body: Command, before?: Ledger) {
   const { data } = await exploreSample({ ...policy(undefined, 40000), body })
-  return history(data, body.reference, body)
+  return history(data, body.reference, body, before)
 }
 function sampleBoard({ ranked, ...discovery }: Sample): Board {
   const { basis, buyers: returned } = discovery

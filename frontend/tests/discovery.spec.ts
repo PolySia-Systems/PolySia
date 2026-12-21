@@ -1900,16 +1900,37 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
   await substitute(page, info, "follower")
   await button(page, "Find traders").click()
   expect(reads).toBe(0)
-  await button(page, "Search once").click()
+  const limits = page.getByRole("button", { name: /Scope and limits/ })
+  await limits.click()
+  await option(page, "Cycles", "Twice · 90 s apart")
+  await button(page, "Start two checks").click()
   for (let i = 0; i < 2; i++) {
     await button(page, "Check search receipt").click()
     await expect(page.getByText(/Search receipt mismatch/)).toBeVisible()
-    await expect(button(page, "Search once")).toBeDisabled()
+    await expect(button(page, "Start two checks")).toBeDisabled()
     await expect(page.getByRole("table", { name: "Traders in the sample" })).toHaveCount(0)
   }
   await button(page, "Check search receipt").click()
   const grid = page.getByRole("table", { name: "Traders in the sample" })
   await expect(grid).toContainText("Rank unchecked")
+  await page.setViewportSize({ width: 390, height: 844 })
+  await option(page, "Pause and change limit for search 1", "2 attempts")
+  const warning = page.getByRole("alert").filter({ hasText: "Requested cap" })
+  await expect(warning).toBeInViewport({ ratio: 1 })
+  await expect(button(page, "Check search receipt")).toBeFocused()
+  for (let i = 0; i < 3; i++) {
+    await button(page, "Check search receipt").click()
+    await expect(page.getByText(/Search receipt mismatch/)).toBeVisible()
+    await expect(button(page, "Start two checks")).toBeDisabled()
+    await expect(button(page, "Resume within grant")).toHaveCount(0)
+    await expect(warning).toContainText("3 of 6 attempts spent")
+  }
+  await button(page, "Check search receipt").click()
+  await expect(page.getByText(/0 attempts left/)).toBeVisible()
+  await expect(button(page, "Resume within grant")).toHaveCount(0)
+  await expect(button(page, "Start two checks")).toBeEnabled()
+  await limits.click()
+  await page.setViewportSize({ width: 1440, height: 900 })
   await grid.getByRole("checkbox").nth(0).check()
   await grid.getByRole("checkbox").nth(1).check()
   await button(page, "Compare 2 selected traders").click()
@@ -2083,6 +2104,7 @@ async function searchReplies(page: Page, response: () => unknown, loseFirst = fa
   let stored: { reference: string; [key: string]: unknown } | undefined
   let sample: unknown
   let checks = 0
+  let expires = 0
   await page.route(/\/api\/explore-sample(?:\?.*)?$/, (route) => {
     const now_ms = Date.now()
     const lookup = new URL(route.request().url()).searchParams.get("reference")
@@ -2091,8 +2113,21 @@ async function searchReplies(page: Page, response: () => unknown, loseFirst = fa
         json: { lifetime, now_ms, selected: null, request: null, sample: null, history: [] },
       })
     if (!lookup) {
-      if (loseFirst) expect(stored).toBeUndefined()
+      if (loseFirst && stored) {
+        expect(stored.action).toBe("start")
+        stored = route.request().postDataJSON()
+        expect(stored).toMatchObject({
+          lifetime,
+          action: "limit",
+          search: "ab154ac3-4ba8-4a47-8df9-52ac155f1381",
+          generation: 2,
+          ceiling: 2,
+        })
+        checks = 0
+        return route.abort()
+      }
       stored = route.request().postDataJSON()
+      expires = now_ms + 300000
       sample = response()
       if (loseFirst) return route.abort()
     } else {
@@ -2101,33 +2136,35 @@ async function searchReplies(page: Page, response: () => unknown, loseFirst = fa
     }
     const { reference, ...terms } = stored!
     const selected = loseFirst ? "ab154ac3-4ba8-4a47-8df9-52ac155f1381" : reference
-    const restored = checks === 1
+    const editing = terms.action === "limit"
+    const restored = !editing && checks === 1
     const units = checks === 2 ? 12 : 6
-    expect(terms).toEqual({ lifetime, action: "start", minutes: 5, cycles: 1, units: 6 })
+    const cycles = loseFirst ? 2 : 1
+    if (!editing) expect(terms).toEqual({ lifetime, action: "start", minutes: 5, cycles, units: 6 })
     return route.fulfill({
       json: {
         lifetime: restored ? "e036293b-4b19-4a47-8576-97854e35c243" : lifetime,
         now_ms,
         selected,
-        request: { ...stored, units },
+        request: editing ? stored : { ...stored, units },
         sample,
         history: [
           {
             search: selected,
-            generation: 2,
-            phase: "complete",
-            reason: "",
+            generation: editing ? 3 : 2,
+            phase: editing ? "paused" : loseFirst ? "ready" : "complete",
+            reason: editing ? "adjusted" : "",
             units,
-            ceiling: units,
-            minutes: 5,
-            cycles: 1,
+            ceiling: editing ? (checks === 1 ? 5 : 2) : units,
+            minutes: editing && checks === 2 ? 30 : 5,
+            cycles,
             completed: 1,
-            used: 3,
+            used: editing && checks === 3 ? 1 : 3,
             due_ms: now_ms + 90000,
-            expires_ms: now_ms + 300000,
+            expires_ms: expires + (editing && checks === 2 ? 1500000 : 0),
             pages: 0,
             available: true,
-            resumable: false,
+            resumable: editing && (checks === 1 || checks === 3),
             current: !restored,
           },
         ],
