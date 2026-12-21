@@ -15,6 +15,7 @@ import { WalletAddress } from "@/financial/identity"
 import { MetricValue } from "@/financial/values"
 import { ReadFailure, Segments, Pages } from "@/components/controls"
 import { observationTime, utc } from "@/platform/format/time"
+import { historyReading } from "../model/columns"
 import { usePanel, type Panel } from "../state/use-profile"
 
 import type { Market } from "../model/markets"
@@ -101,6 +102,7 @@ function PanelRows({
   const { result, paging, when } = usePanel(address, family, panel)
   const { data, error, isFetching } = result
   const at = (d: string) => observationTime(d, zone, true)
+  const change = panel === "history" && data && historyReading(data)
   return (
     <>
       {isFetching && <p role="status">Loading {panels[panel]}…</p>}
@@ -121,7 +123,14 @@ function PanelRows({
           </div>
           {panel === "history" && data.rows.length > 0 && (
             <Suspense fallback={<p>Loading chart…</p>}>
+              {change && (
+                <p className="wrap-anywhere">
+                  {change.value !== undefined && <strong>Change {change.value} USDC · </strong>}
+                  {change.detail} No trade attribution.
+                </p>
+              )}
               <HistoryChart
+                key={address + data.observed_at}
                 kind="Leader PnL history"
                 series={[
                   {

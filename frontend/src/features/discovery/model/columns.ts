@@ -3,6 +3,8 @@ import type { TableLayout } from "@/generated/api/types.gen"
 import type { Board, Trader } from "./markets"
 export type { TableLayout }
 import { scaled } from "@/domain/strategy"
+import { instant } from "@/domain/instant"
+import type { ExploreDetailResponse } from "@/generated/api/types.gen"
 export type FieldId = TableLayout["order"][number]
 export const groups = ["Identity", "Leader performance", "Behavior", "Copy results"] as const
 export const fields = {
@@ -84,7 +86,51 @@ export function layoutKey(l: TableLayout) {
     widths,
   })
 }
-export type Reading = { value?: string; unit?: string; detail: string; fraction?: [bigint, bigint] }
+export type Reading = {
+  value?: string
+  unit?: string
+  detail: string
+  fraction?: [bigint, bigint]
+  revision?: string
+}
+const signedScale = (value: string) =>
+  value.startsWith("-") ? -scaled(value.slice(1)) : scaled(value)
+export function historyReading(data: ExploreDetailResponse): Reading {
+  const rows = data.rows,
+    first = rows[0],
+    last = rows.at(-1)
+  const stamps = rows.map((r) => instant(r.at))
+  const observed = instant(data.observed_at)
+  if (
+    !last ||
+    rows.length < 2 ||
+    !first.value ||
+    !last.value ||
+    observed === undefined ||
+    stamps.some((t, i) => t === undefined || t > observed || (i > 0 && t <= stamps[i - 1]!)) ||
+    rows.some((r) => r.value !== null && !/^-?\d{1,512}(?:\.\d{1,256})?$/.test(r.value))
+  )
+    return { detail: "Need two ordered cumulative endpoints known at observation." }
+  const diff = signedScale(last.value) - signedScale(first.value)
+  const text = (diff < 0n ? -diff : diff).toString().padStart(257, "0")
+  const value =
+    (diff < 0n ? "-" : "") + text.slice(0, -256) + "." + text.slice(-256).replace(/0{1,254}$/, "")
+  return {
+    value,
+    unit: "USDC",
+    detail:
+      "Cumulative change · " +
+      first.at +
+      " to " +
+      last.at +
+      " · " +
+      rows.length +
+      " points. " +
+      data.coverage +
+      " Observed " +
+      data.observed_at,
+  }
+}
 export type OutcomesByWallet = Map<string, Partial<Record<FieldId, Reading>>>
 export function copyReadings(facts: NonNullable<ReturnType<typeof closedResult>>, window: string) {
   const values: Partial<Record<FieldId, Reading>> = {}
@@ -156,7 +202,7 @@ export function observed(
   results?: OutcomesByWallet
 ): Reading {
   const known = results?.get(row.address)?.[id]
-  if (known) return known
+  if (known && (!known.revision || known.revision === board.discovery?.revision)) return known
   const buyer = board.discovery?.buyers.find((r) => r.address === row.address)
   const facts = buyer?.activity
   switch (id) {

@@ -842,6 +842,61 @@ class Limits(TestCase):
 class MixedLoad(TestCase):
     """Same arrivals and costs for the fixed alternatives and actual admission logic."""
 
+    def test_discovery_uses_the_remainder_after_interactive_reads(self):
+        def replay(arrivals, share, reserve=2):
+            traffic, debits, intervals = {}, [], []
+            @contextmanager
+            def row(*, write):
+                self.assertTrue(write)
+                yield None, "qa", 0, limits.ReadCaps(concurrency=None,budget=None), traffic, False, now
+            def attempt(key, protected=False):
+                delay = limits.admit(key,"data",protected)
+                if delay == 0:
+                    limits.finish(key,200,size=512)
+                return delay
+            def charge(db, lifetime, when, cost):
+                self.assertEqual((lifetime,when,cost),("qa",now,1))
+                debits.append(key)
+                return True
+            with (patch.object(limits,"locked",row), patch.object(limits,"update"),
+                  patch.object(limits,"MAX_UNITS",12-reserve), patch.object(limits,"PROTECTED",reserve)):
+                for step in range(12):
+                    now = step*limits.WINDOW_MS
+                    for i in range(arrivals[step%len(arrivals)]):
+                        self.assertEqual(attempt(f"foreground-{step}-{i}"),0)
+                    initial = len(debits)
+                    with limits.research_debit.set(charge):
+                        while len(debits) < 24 and len(debits)-initial < share:
+                            key = f"fact-{len(debits)}"
+                            if attempt(key):
+                                break
+                    intervals.append(len(debits)-initial)
+                    # The next two protected readers are unknown at dispatch.
+                    # The prior urgent pair is still in the rolling window for
+                    # one millisecond. Keep both reserved slots through rollover.
+                    self.assertLessEqual(sum(not c[2] for c in traffic["charges"]),10,
+                                         "spent urgent reserve")
+                    now += 1
+                    for i in range(2):
+                        self.assertEqual(attempt(f"urgent-{step}-{i}",True),0)
+                    self.assertLessEqual(len(traffic["charges"]),12)
+                    if len(debits)==24:
+                        break
+            self.assertEqual(debits,[f"fact-{i}" for i in range(24)],"unfinished work")
+            return intervals
+
+        mixed = (8,2,2,8,2,2)
+        self.assertEqual(replay(mixed,24),[2,8,8,2,4])
+        self.assertEqual(replay(mixed,2),[2]*12)
+        for share in (2,24):
+            self.assertEqual(replay((8,),share),[2]*12)
+        # A stranded queue misses the deadline. Stealing one reserved slot
+        # fails before the urgent arrivals even if all research would fit.
+        with self.assertRaisesRegex(AssertionError,"unfinished work"):
+            replay(mixed,1)
+        with self.assertRaisesRegex(AssertionError,"spent urgent reserve"):
+            replay(mixed,24,reserve=1)
+
     def replay(self, fixed=None):
         from contextlib import contextmanager
         from heapq import heappop, heappush

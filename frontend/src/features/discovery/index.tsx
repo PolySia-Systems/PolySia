@@ -278,9 +278,6 @@ export function Discovery({
     close,
     compare,
   } = useRankings(savedPeriod, singlePane, visible, restoreComparison)
-  const columns = useColumns(
-    comparison.picks.some((p) => p.board.discovery) ? comparison.rows.map((r) => r.address) : []
-  )
   useLayoutEffect(() => {
     const previous = sortFocus.current
     if (
@@ -307,6 +304,11 @@ export function Discovery({
     build,
     board?.discovery,
     comparison.picks
+  )
+  const columns = useColumns(
+    comparison.picks.some((p) => p.board.discovery) ? comparison.rows.map((r) => r.address) : [],
+    board?.discovery ? active?.address : undefined,
+    research.compared
   )
   if (!visible)
     return research.pending.length ? (

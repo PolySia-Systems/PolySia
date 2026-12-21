@@ -4,7 +4,15 @@ import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useRecord } from "@/platform/workspace/use-record"
 import { workspaceQuery, publishPreferences, disputedPreferences } from "@/platform/workspace/query"
 import { saveOptions, type Options } from "@/platform/workspace/options"
-import { preset, layoutKey, type TableLayout, type Question } from "../model/columns"
+import {
+  preset,
+  layoutKey,
+  historyReading,
+  type TableLayout,
+  type Question,
+} from "../model/columns"
+import { useRetainedHistory } from "./use-profile"
+import type { Observation } from "../data/standing"
 function selection(record?: Options) {
   const saved = record?.preferences.discovery_layout?.predictions_advanced
   return { revision: record?.revision ?? 0, key: layoutKey(preset("personal", saved)) }
@@ -12,8 +20,44 @@ function selection(record?: Options) {
 function decode(key: string): TableLayout {
   return JSON.parse(key)
 }
-export function useColumns(addresses: string[]) {
+export function useColumns(
+  addresses: string[],
+  active: string | undefined,
+  standings: Observation[]
+) {
   const pair = useFollowerPair(addresses)
+  const retained = [
+    useRetainedHistory(active),
+    useRetainedHistory(addresses[0]),
+    useRetainedHistory(addresses[1]),
+    useRetainedHistory(addresses[2]),
+  ]
+  for (const data of retained)
+    if (data)
+      pair.results.set(data.address, {
+        ...pair.results.get(data.address),
+        leader_curve: historyReading(data),
+      })
+  for (const data of standings) {
+    const e = data.projection
+    if (
+      e?.discovery &&
+      e.family === "predictions" &&
+      e.category === "overall" &&
+      e.period === "all" &&
+      !e.stale &&
+      e.pnl !== null
+    )
+      pair.results.set(data.address, {
+        ...pair.results.get(data.address),
+        realized: {
+          value: e.pnl,
+          unit: "USDC",
+          revision: e.discovery.revision,
+          detail: "Separate all-time standing · " + e.standing_observed_at,
+        },
+      })
+  }
   const client = useQueryClient()
   const records = useQuery({ ...workspaceQuery, enabled: false })
   const now = records.data

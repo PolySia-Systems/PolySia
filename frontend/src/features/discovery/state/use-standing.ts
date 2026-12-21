@@ -105,6 +105,7 @@ export function useStanding(
     unresolved,
     current,
     standing,
+    compared,
     existing,
     scope,
     status: status?.key === inspected ? status.text : "",
