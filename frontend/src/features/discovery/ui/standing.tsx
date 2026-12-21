@@ -153,26 +153,43 @@ export function Profile({
               <code>{data.observation_id ?? "No receipt available"}</code>
             </CollapsibleContent>
           </Collapsible>
-          {record ? (
+          {(pending || (!record && data.observation_id && !data.stale && !research.error)) && (
+            <Button
+              disabled={research.busy}
+              className="scroll-mb-48"
+              ref={bookmark}
+              focusableWhenDisabled
+              onClick={() => (pending ? research.check(pending) : research.save())}
+            >
+              {pending ? (
+                "Check saved research"
+              ) : (
+                <>
+                  <Bookmark data-icon="inline-start" /> Save research
+                </>
+              )}
+            </Button>
+          )}
+          {pending ? (
+            <Alert>
+              Save unconfirmed · {periods[pending.data.period]} ·{" "}
+              {observationTime(pending.data.observed_at, zone, true)}.
+              {record
+                ? " A different standing is on file. This request is still unresolved."
+                : " Check the workspace before trying again."}
+            </Alert>
+          ) : record ? (
             <p>
               Saved{!record.visible ? " · hidden" : ""} · revision {record.revision}. First evidence
               from {observationTime(record.evidence.observed_at, zone, true)} retained.
             </p>
-          ) : data.observation_id && !data.stale ? (
-            <>
-              <Button
-                disabled={research.busy || !!pending || !!research.error}
-                className="scroll-mb-6"
-                ref={bookmark}
-                onClick={research.save}
-              >
-                <Bookmark data-icon="inline-start" /> Save research
-              </Button>
-              <p className="text-muted-foreground">
-                Bookmarks this standing only. A newer observation or expiry may require another
-                review.
-              </p>
-            </>
+          ) : data.observation_id && !data.stale && !research.error ? (
+            <p className="text-muted-foreground">
+              {data.projection?.discovery
+                ? "Saves this standing with the original event and sampled lists."
+                : "Bookmarks this standing only."}{" "}
+              A newer observation or expiry may require another review.
+            </p>
           ) : (
             <p>Refresh for a current recorded standing before saving.</p>
           )}
@@ -186,11 +203,6 @@ export function Profile({
           {pending?.retry && !record && (
             <Button disabled={research.busy} onClick={() => research.retry(pending)}>
               Retry identical bookmark
-            </Button>
-          )}
-          {pending && (
-            <Button disabled={research.busy} onClick={() => research.check(pending)}>
-              Check saved research
             </Button>
           )}
         </div>

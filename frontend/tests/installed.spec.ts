@@ -714,7 +714,102 @@ test("budget-first replacement verifies the inactive save after losing its reply
   await page.goto("/?tool=builder")
   await expect(button("Budget planner")).toHaveCount(0)
   await expect(page.getByRole("heading", { name: "Strategy Builder", exact: true })).toBeVisible()
+  await discoveryReturn(page, after)
 })
+
+async function discoveryReturn(page: Page, prior: Workspace) {
+  const button = (name: string) => page.getByRole("button", { name, exact: true })
+  const grid = page.getByRole("table", { name: "Traders in the sample" })
+  const external: string[] = []
+  page.on("request", (r) => {
+    const url = new URL(r.url())
+    if (url.pathname.startsWith("/api/explore-") || r.method() === "POST")
+      external.push(r.method() + " " + url.pathname)
+  })
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await page.goto("/")
+  await button("Find traders").click()
+  const acquisition = page.waitForResponse(
+    (r) => r.request().method() === "POST" && r.url().endsWith("/api/explore-sample")
+  )
+  await button("Search once").click()
+  const batch = await (await acquisition).json()
+  expect(batch.sample.basis).toMatchObject({
+    participants: 2,
+    buyers: 2,
+    overlap: 2,
+    additional: 1,
+  })
+  expect(batch.sample.buyers).toHaveLength(1)
+  expect(batch.sample.buyers[0]).toMatchObject({
+    address: cedar,
+    events: 2,
+    activity: { markets: 2, purchases: 3, bought_usdc: "18", purchased_markets: 2 },
+  })
+  await expect(grid.getByRole("checkbox")).toHaveCount(3)
+  for (const name of ["Cedar", "Aspen"])
+    await grid.getByRole("checkbox", { name: "Compare " + name, exact: true }).check()
+  const count = external.length
+  await page.getByRole("combobox", { name: "Research view" }).click()
+  await page.getByRole("option", { name: "Risk", exact: true }).click()
+  await expect(grid.getByRole("row").filter({ hasText: "Cedar" })).toContainText("9.00")
+  await button("Customize").click()
+  await button("Pin Markets traded").click()
+  await button("Apply layout").click()
+  const editor = page.getByRole("dialog", { name: "Research columns" })
+  await expect(editor).toContainText("Saved. Confirmed revision " + (prior.revision + 1))
+  await button("Done").click()
+  expect(external.slice(count)).toEqual(["POST /api/settings"])
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(page.getByText(/pin paused/)).toBeVisible()
+  await button("Compare 2 selected traders").click()
+  const pair = page.getByRole("dialog")
+  await expect(pair.locator("code")).toHaveText([cedar, aspen])
+  const buyer = pair.locator('[id="choice-' + cedar + '"]')
+  await buyer
+    .getByRole("button", { name: /standing/i })
+    .first()
+    .click()
+  await expect(buyer).toContainText("12.30")
+  await buyer.getByRole("button", { name: "Save research" }).click()
+  await expect(buyer).toContainText("Saved research verified")
+  await page.keyboard.press("Escape")
+  const saved = await snapshot(page)
+  expect(saved.drafts).toEqual(prior.drafts)
+  expect(saved.linked_runs).toEqual(prior.linked_runs)
+  expect(saved.selections.filter((s) => s.address !== cedar)).toEqual(prior.selections)
+  expect(saved.selections.filter((s) => s.address === cedar)).toMatchObject([
+    {
+      revision: 1,
+      visible: true,
+      evidence: {
+        address: cedar,
+        rank: 3,
+        pnl: "-12.30",
+        discovery: { revision: batch.sample.revision, buyer: batch.sample.buyers[0] },
+      },
+    },
+  ])
+  expect(saved.preferences).toMatchObject({
+    ...prior.preferences,
+    discovery_layout: { predictions_advanced: { pinned: "markets" } },
+  })
+  await page.goto("/?tool=library")
+  await page.locator('[data-slot="collapsible-trigger"]').filter({ hasText: "Cedar" }).click()
+  await expect(page.getByText(/Found through a buy in winter-/)).toBeVisible()
+  await page.goto("/")
+  await button("Find traders").click()
+  await page.getByRole("button", { name: /Scope and limits/ }).click()
+  await button("Open dated result").click()
+  await expect(grid).toContainText("Cedar")
+  await expect(page.getByText(/pin paused/)).toBeVisible()
+  expect(external.filter((c) => c.startsWith("POST"))).toEqual([
+    "POST /api/explore-sample",
+    "POST /api/settings",
+    "POST /api/selection",
+  ])
+  expect(await snapshot(page)).toEqual(saved)
+}
 
 test("disconnected operator fixture recovers a request and verifies a private transfer", async ({
   page,

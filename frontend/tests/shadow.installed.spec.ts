@@ -3773,6 +3773,7 @@ test("a named outcome keeps one edited draft and the current server verdict thro
   await expect(preview).not.toContainText(positions[0].condition_id)
   await expect(preview).toContainText("Include outcome tokens · 76")
   await expect(preview).toContainText("80–100%")
+  await expect(preview).toContainText("Timing history unavailable")
   await page.setViewportSize({ width: 390, height: 844 })
   await expect(preview).toBeFocused()
   await expect(preview.getByRole("heading", { name: "Server preview" })).toBeInViewport({

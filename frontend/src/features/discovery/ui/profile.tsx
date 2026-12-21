@@ -14,12 +14,14 @@ import {
 import { WalletAddress } from "@/financial/identity"
 import { MetricValue } from "@/financial/values"
 import { ReadFailure, Segments, Pages } from "@/components/controls"
-import { observationTime } from "@/platform/format/time"
+import { observationTime, utc } from "@/platform/format/time"
+import { historyReading } from "../model/columns"
 import { usePanel, type Panel } from "../state/use-profile"
 
 import type { Market } from "../model/markets"
 import { markets } from "../model/scope"
 
+import { HistoryChart } from "./plot"
 const publicPanels = {
   activity: "Activity",
   positions: "Open positions",
@@ -100,6 +102,7 @@ function PanelRows({
   const { result, paging, when } = usePanel(address, family, panel)
   const { data, error, isFetching } = result
   const at = (d: string) => observationTime(d, zone, true)
+  const change = panel === "history" && data && historyReading(data)
   return (
     <>
       {isFetching && <p role="status">Loading {panels[panel]}…</p>}
@@ -118,6 +121,30 @@ function PanelRows({
             {data.reason && <p>{data.reason}</p>}
             {!data.rows.length && !data.reason && <p>No rows returned for this page.</p>}
           </div>
+          {panel === "history" && data.rows.length > 0 && (
+            <>
+              {change && (
+                <p className="wrap-anywhere">
+                  {change.value !== undefined && <strong>Change {change.value} USDC · </strong>}
+                  {change.detail} No trade attribution.
+                </p>
+              )}
+              <HistoryChart
+                key={address + data.observed_at}
+                kind="Leader PnL history"
+                series={[
+                  {
+                    name: address,
+                    points: data.rows.map((row) => ({
+                      date: utc(row.at!, "iso").slice(0, 10),
+                      value: row.value,
+                      source: row.at!,
+                    })),
+                  },
+                ]}
+              />
+            </>
+          )}
           {data.rows.map((row, i) => (
             <article key={i} className="border-t pt-4 grid gap-2">
               <h3>{row.label}</h3>

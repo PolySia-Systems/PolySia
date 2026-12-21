@@ -58,6 +58,13 @@ export function BookmarkView({
           {e.stale ? "Stale · " : ""}
           {e.source} · observed {at(e.observed_at)} · saved {at(r.saved_at)}
         </p>
+        {e.discovery && (
+          <p className="wrap-anywhere">
+            Found through a buy in {e.discovery.buyer.event} at {at(e.discovery.buyer.at)}. Outside
+            the {e.discovery.basis.boards[0].size} all-time and {e.discovery.basis.boards[1].size}{" "}
+            weekly entries checked. The standing was checked separately.
+          </p>
+        )}
         <Collapsible>
           <CollapsibleTrigger>Definition &amp; original receipt</CollapsibleTrigger>
           <CollapsibleContent>
@@ -67,6 +74,12 @@ export function BookmarkView({
             </p>
             <p>Provider clock {e.provider_at ? at(e.provider_at) : "unavailable"}</p>
             <code>{e.observation_id ?? "Receipt unavailable"}</code>
+            {e.discovery && (
+              <p className="wrap-anywhere">
+                Sample {e.discovery.revision} · observed {at(e.discovery.basis.observed_at)} ·
+                transaction {e.discovery.buyer.transaction}
+              </p>
+            )}
           </CollapsibleContent>
         </Collapsible>
       </div>

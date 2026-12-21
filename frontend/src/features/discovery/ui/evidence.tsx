@@ -5,6 +5,7 @@ import { ItemGroup, Item, ItemContent, ItemActions } from "@/components/ui/item"
 import { instant } from "@/domain/instant"
 import type { Standing } from "../state/use-standing"
 import { Profile } from "./standing"
+import { FollowerCheck } from "./follower"
 import { nameOf, walletSet, type WalletSet } from "@/domain/wallet"
 import { comparisonLimit, type Selection } from "../state/comparison"
 import { observationTime, providerTime } from "@/platform/format/time"
@@ -71,6 +72,7 @@ function TraderEvidence({
   wallets?: WalletSet
   scale?: Measures
 }) {
+  const buyer = board.discovery?.buyers.find((b) => b.address === row.address)
   return (
     <>
       <div
@@ -78,10 +80,22 @@ function TraderEvidence({
         className="flex items-center min-h-target gap-2 [&>span:first-child]:me-auto"
       >
         <Identity row={row} />
-        <Badge data-rank={row.rank}>Rank {row.rank ?? "unknown"}</Badge>
+        <Badge data-rank={row.rank}>
+          {buyer ? "Event buyer" : <>Rank {row.rank ?? "unknown"}</>}
+        </Badge>
         {action}
       </div>
       <WalletAddress compact wallets={wallets} key={row.address} address={row.address} />
+      {buyer && (
+        <div className="text-caption mt-2 wrap-anywhere">
+          <strong>Outside both sampled lists. Rank not checked in this sample.</strong>
+          <p>
+            Buy observed in {buyer.event} · {observationTime(buyer.at, "UTC", true)}. {buyer.events}{" "}
+            sampled {buyer.events === 1 ? "event" : "events"}. Check the official standing before
+            saving.
+          </p>
+        </div>
+      )}
       <dl
         className={
           action
@@ -136,7 +150,11 @@ function TraderEvidence({
   )
 }
 
+import type { Columns } from "../state/use-columns"
+import { ColumnEvidence } from "./columns"
+
 export function TraderDetails({
+  columns,
   board,
   row,
   selection,
@@ -155,6 +173,7 @@ export function TraderDetails({
   tryBuy?: () => void
   reviewTarget?: boolean
   chartFirst?: boolean
+  columns?: Columns
   children?: React.ReactNode
 }) {
   const [identityAbove, observeIdentity] = useAboveViewport(true)
@@ -165,6 +184,7 @@ export function TraderDetails({
     <>
       {chartFirst && children}
       <TraderEvidence board={board} row={row} observeIdentity={observeIdentity} />
+      {columns && <ColumnEvidence columns={columns} subjects={[{ board, row }]} />}
       <p className="text-caption text-muted-foreground">{board.definitions[board.sort].meaning}</p>
       <p className="my-2 flex gap-2 items-start text-caption text-muted-foreground">
         <Info aria-hidden className="size-4 shrink-0 mt-0.5" />
@@ -272,6 +292,7 @@ export function EvidenceSheet({ board, zone }: { board: Board | undefined; zone:
 }
 
 export function Comparison({
+  columns,
   expansion,
   board,
   selection,
@@ -285,6 +306,7 @@ export function Comparison({
   research: Standing
   build: () => void
   expansion: ReactNode
+  columns?: Columns
 }) {
   const { picks, toggle } = selection
   const wallets = walletSet(picks.map((p) => p.row.address))
@@ -325,6 +347,18 @@ export function Comparison({
     toggle(picks[index].row.address)
     document.getElementById(peer ? "choice-" + peer.row.address : "comparison-title")?.focus()
   }
+  const follow = !!columns && picks.some((p) => p.board.discovery) && picks.length === 2
+  const budget =
+    board.family === "predictions" ? (
+      <div className="flex flex-col items-center gap-1 @min-[40rem]:flex-row-reverse @min-[40rem]:justify-between @min-[54rem]:border-t @min-[54rem]:pt-3">
+        <Button id="comparison-budget" className="w-full @min-[40rem]:w-auto" onClick={build}>
+          Check budget in Builder
+        </Button>
+        <span className="text-caption text-muted-foreground">Sizing only. No order is placed.</span>
+      </div>
+    ) : (
+      <p>Budget checks and drafts are available for Predictions only.</p>
+    )
   return (
     <>
       <SheetHeader className="gap-0.5 @min-[54rem]:gap-1">
@@ -346,6 +380,12 @@ export function Comparison({
           <span className="inline-block">Picks stay in this tab.</span>
         </SheetDescription>
         {shared && provenance(first)}
+        {selection.earlierSample && (
+          <p className="text-caption text-warning">
+            Earlier sample · Picks keep their original evidence. Remove and reselect to use the
+            current sample. An expired sample cannot verify a new standing.
+          </p>
+        )}
         {selection.earlier && (
           <p className="text-caption text-warning">
             Earlier snapshot · Picks keep their original rankings. The board was observed at{" "}
@@ -364,6 +404,14 @@ export function Comparison({
           </p>
         )}
       </SheetHeader>
+      {follow && (
+        <FollowerCheck
+          pair={columns.pair}
+          key={picks.map((p) => p.row.address).join("/")}
+          addresses={picks.map((p) => p.row.address)}
+          action={budget}
+        />
+      )}
       {!picks.length ? (
         <p>Use the checkboxes next to traders to compare them here.</p>
       ) : (
@@ -416,18 +464,8 @@ export function Comparison({
               {[...sorts].map((sort) => first.definitions[sort].meaning).join(" ")}
             </p>
           </div>
-          {board.family === "predictions" ? (
-            <div className="flex flex-col items-center gap-1 @min-[40rem]:flex-row-reverse @min-[40rem]:justify-between @min-[54rem]:border-t @min-[54rem]:pt-3">
-              <Button id="comparison-budget" className="w-full @min-[40rem]:w-auto" onClick={build}>
-                Check budget in Builder
-              </Button>
-              <span className="text-caption text-muted-foreground">
-                Sizing only. No order is placed.
-              </span>
-            </div>
-          ) : (
-            <p>Budget checks and drafts are available for Predictions only.</p>
-          )}
+          {columns && <ColumnEvidence columns={columns} subjects={picks} />}
+          {!follow && budget}
         </>
       )}
       <span role="status" className="sr-only">

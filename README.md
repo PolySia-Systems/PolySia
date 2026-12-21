@@ -2,7 +2,7 @@
 
 Research Polymarket traders, save drafts and simulate Predictions strategies in a self-hosted [NautilusTrader V2 workspace](docs/acceptance.md). Browse Predictions, Combos and Perps standings, monitor public wallets or run Independent Shadow, Shared Forward and Recorded Replay. Funded trading is disabled.
 
-Fresh workspaces use schema 12 on PostgreSQL 19. Keep populated workspaces on their [matching release and recovery tools](docs/recovery.md#match-the-release-before-recovery). Check [current installation status and open gates](docs/project-state.md) before acting.
+Fresh workspaces use schema 13 on PostgreSQL 19. Keep populated workspaces on their [matching release and recovery tools](docs/recovery.md#match-the-release-before-recovery). Check [current installation status and open gates](docs/project-state.md) before acting.
 
 | Goal | Start here |
 | --- | --- |
@@ -48,6 +48,17 @@ Leave the terminal open. The launcher forwards the workspace on port 18765 and m
 3. Compare up to three Predictions wallets, assess a simulated budget and preview a draft in Builder. Saving an inactive draft requires a saved wallet and starts no run. If interrupted, keep the tab open and verify the exact record before retrying.
 
 Public research requires no trading credentials. Private account access and funded trading require separate authorization.
+
+## Find and revisit a trader
+
+On a verified, authorized research workspace open **Discovery → Find traders**. Review **Scope and limits** before starting. The first check compares up to 100 all-time and 100 weekly Predictions entries with up to 500 public trade records. “Outside” means absent from both observed lists. An empty view tells you only what those samples covered. A name or an event never identifies a wallet by itself.
+
+- Choose **Search once** for one check. Choosing two checks allows the supervisor to start the second 90 seconds after the first completes, including after you leave. The installation limits and original expiry still apply. In **Scope and limits**, a cap change pauses future work and preserves prior charges. Use **Check search receipt** after an interruption. If a later edit applies, use its current allowance. **Resume within grant** is explicit. **Stop & retire** releases the search result and keeps saved decisions.
+- Browse outside buyers by sample order, observed dates, distinct markets or average purchase amount per market. Try one-event buyers or buyers last seen buying more than seven days ago. These use the retained sample. **Customize** changes the displayed measures and local order. Temporary questions leave your saved layout intact. A standing, profile or budget check can make additional public reads.
+- Select up to three wallets and compare addresses, units and observation dates. Open a standing to verify a wallet separately. Choose **Save research**, then reopen the dated evidence in **Library**. A missing rank is not a zero. To compare two compatible Independent Shadow histories, check the last 14 completed UTC days. Missing coverage, different terms or a missing valuation limit what can be concluded.
+- Use **Check budget in Builder** to review fit. Preview an inactive draft before saving. For custom entry windows a single retained Replay can show historical purchase timing. An arrival already outside a valid window is too late. An in-window observation alone cannot establish a fill. Saving, previewing and comparing leave execution inactive.
+
+The ranking preview above has no research database. It cannot grant a search or persist a decision.
 
 ## Account and public read decisions
 

@@ -71,6 +71,20 @@ def _seed(account, events):
     reviewed(joint_forward.create, uuid5(account, "forward"), forward, "4.04", "4.04")
     if joint_shadow.advance(account) != "approved":
         raise RuntimeError("The shared reservation was not created.")
+    # A simulated interrupted grant is already expired before any worker can
+    # observe it. The restored catalog must also revoke its original owner.
+    from psycopg.types.json import Jsonb
+    reference = str(uuid5(account, "public-search"))
+    with connect() as db:
+        scope = dict(method="overall-buyers.v1", cycles=1, units=3, minutes=1, seed="576455e")
+        db.execute("""INSERT INTO discovery_searches(id,lifetime,scope,phase,created_ms,expires_ms,due_ms,lease_ms,attempts,generation)
+                      VALUES (%s,%s,%s,'running',1000,61000,1000,46000,1,2)""",
+                   (reference,state.lifetime,Jsonb(scope)))
+        request = dict(reference=reference,lifetime=str(state.lifetime),action="start",cycles=1,units=3,minutes=1)
+        applied = dict(reference=reference,lifetime=str(state.lifetime),search=reference,generation=1,phase="ready",
+                       used=0,completed=0,ceiling=3,units=3,minutes=1,cycles=1,expires_ms=61000)
+        db.execute("INSERT INTO discovery_requests VALUES (%s,%s,%s)",
+                   (reference,reference,Jsonb(dict(command=request,applied=applied))))
 
 
 HISTORY_LEADER = "0x" + "8" * 40
@@ -176,6 +190,14 @@ def capture(action, marker, *, measure=False):
             raise AssertionError("Restored read authority or stale receipt.")
         if limits.admit("stale", "data", False) is not limits.Refusal.RESTORE:
             raise AssertionError("Missing later restrictions did not block public work.")
+        from polysia import discovery_search
+        from unittest.mock import patch
+        reference = str(uuid5(account, "public-search"))
+        with patch.object(discovery_search.sample, "read_page", side_effect=AssertionError("Resurrected search")):
+            discovery_search.execute(UUID(reference))
+            receipt = discovery_search.inspect(reference)["history"][0]
+            if (receipt["phase"], receipt["reason"], receipt["current"], receipt["used"]) != ("stopped","restored",False,1):
+                raise AssertionError("Restore did not fence the interrupted search.")
         with connect() as db:
             try:
                 access.directory(Peer(), db)

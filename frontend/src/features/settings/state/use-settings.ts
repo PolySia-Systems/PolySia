@@ -8,7 +8,7 @@ import {
   type ResearchWorkspace,
 } from "@/platform/workspace/query"
 import { useRecord } from "@/platform/workspace/use-record"
-import { saveOptions, type Options } from "../data/options"
+import { saveOptions, type Options } from "@/platform/workspace/options"
 import { assessAmounts } from "@/domain/strategy"
 function options({ period, revision, preferences }: ResearchWorkspace | Options) {
   return {

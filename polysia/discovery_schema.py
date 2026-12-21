@@ -11,6 +11,7 @@ import psycopg
 
 from psycopg.types.json import Jsonb
 
+from polysia import research
 from polysia.strategy_policy import EXIT_POLICIES
 from polysia.storage_schema import DEFAULT_PREFERENCES
 from polysia.foundation import connect, control_stamp, database_instance
@@ -37,6 +38,29 @@ class RetainedSelection(SelectionReceipt):
 
 def create_schema(db):
     db.execute("""
+        CREATE TABLE discovery_searches (
+            id uuid PRIMARY KEY, lifetime uuid NOT NULL, scope jsonb NOT NULL,
+            generation integer NOT NULL DEFAULT 1 CHECK(generation>0),
+            phase text NOT NULL CHECK(phase IN ('ready','running','paused','complete','stopped')),
+            reason text NOT NULL DEFAULT '',
+            attempts integer NOT NULL DEFAULT 0 CHECK(attempts BETWEEN 0 AND 12),
+            cycles integer NOT NULL DEFAULT 0 CHECK(cycles BETWEEN 0 AND 2),
+            created_ms bigint NOT NULL, expires_ms bigint NOT NULL CHECK(expires_ms>created_ms),
+            due_ms bigint NOT NULL, lease_ms bigint NOT NULL DEFAULT 0,
+            checkpoint jsonb NOT NULL DEFAULT '[]' CHECK(jsonb_array_length(checkpoint)<=3),
+            published jsonb NOT NULL DEFAULT '[]' CHECK(jsonb_array_length(published) IN (0,3)),
+            CHECK (jsonb_typeof(scope)='object' AND attempts<=(scope->>'units')::integer
+                   AND cycles<=(scope->>'cycles')::integer)
+        );
+        CREATE TABLE discovery_requests (
+            reference uuid PRIMARY KEY, search_id uuid NOT NULL REFERENCES discovery_searches(id),
+            request jsonb NOT NULL
+        );
+        CREATE INDEX discovery_requests_search ON discovery_requests(search_id);
+        CREATE TABLE discovery_pages (
+            id text PRIMARY KEY CHECK(id ~ '^[0-9a-f]{64}$'), facts jsonb NOT NULL
+            CHECK(jsonb_typeof(facts)='object' AND octet_length(facts::text)<=1048576)
+        );
         CREATE TABLE discovery_selections (
             family text NOT NULL CHECK (family IN ('predictions','combos','perps')),
             address text NOT NULL CHECK (address ~ '^0x[0-9a-f]{40}$'),
@@ -168,6 +192,8 @@ def workspace():
             ORDER BY start_ms DESC, r.id
         """))
         prefs.setdefault("table_spacing", DEFAULT_PREFERENCES["table_spacing"])
+        if "discovery_layout" in prefs:
+            prefs["discovery_layout"] = research.stored_layout(prefs["discovery_layout"])
         return dict(period=period, revision=settings_revision, preferences=prefs, selections=saved_selections(db),
                     drafts=drafts, linked_runs=linked_runs)
 
@@ -355,8 +381,13 @@ def update_settings(body):
         raise WorkspaceError(Failure.INVALID, "Supply the changed preferences and current revision.")
     revision = revision_value(body.get("revision"))
     updates = body.get("preferences", {})
-    if not isinstance(updates,dict) or set(updates) - DEFAULT_PREFERENCES.keys():
+    if not isinstance(updates,dict) or set(updates) - (DEFAULT_PREFERENCES.keys() | {"discovery_layout"}):
         raise WorkspaceError(Failure.INVALID, "Unknown research preference.")
+    if "discovery_layout" in updates:
+        try:
+            research.DiscoveryLayout.model_validate(updates["discovery_layout"])
+        except ValueError:
+            raise WorkspaceError(Failure.INVALID,"Check the research column layout.") from None
     with connect() as db:
         current = db.execute("SELECT period,preferences FROM discovery_settings WHERE singleton AND revision=%s "
                              "FOR UPDATE", (revision,)).fetchone()
@@ -364,6 +395,9 @@ def update_settings(body):
             raise WorkspaceError(Failure.CONFLICT, "Settings revision changed. Read back the current settings before retrying.")
         period = period_value(body.get("period", current[0]))
         prefs = current[1] | updates
+        if "discovery_layout" in prefs:
+            views = research.stored_layout(current[1].get("discovery_layout"))
+            prefs["discovery_layout"] = research.stored_layout(views | updates.get("discovery_layout", {}))
         if prefs.setdefault("table_spacing", DEFAULT_PREFERENCES["table_spacing"]) not in ("auto", "standard", "compact"):
             raise WorkspaceError(Failure.INVALID, "Choose a supported table spacing.")
         for field in ("budget_usd","entry_usd"):

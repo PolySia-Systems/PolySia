@@ -27,6 +27,35 @@ START = 1_800_000_000_000
 LEADER = "0x" + "1" * 40
 
 
+class ProtectedWorker(unittest.TestCase):
+    def test_discretionary_failure_cannot_end_polling(self):
+        from concurrent.futures import Future
+        # Complete each task before the next scan, including an unexpected dependency failure.
+        def finish(operation, *args):
+            result = Future()
+            try:
+                result.set_result(operation(*args))
+            except Exception as error:
+                result.set_exception(error)
+            return result
+        with (patch.object(shadow_worker,"subscriptions",return_value=[("protected",1,False)]),
+              patch.object(shadow_worker,"scheduled_poll",return_value={}) as poll,
+              patch.object(shadow_worker,"sleep"), patch.object(shadow_worker,"ThreadPoolExecutor") as executor,
+              redirect_stdout(StringIO()) as output):
+            executor.return_value.__enter__.return_value.submit.side_effect = finish
+            sequence=iter(["checked","deferred",RuntimeError("provider detail"),"checked"])
+            def cycle():
+                outcome=next(sequence)
+                if isinstance(outcome,Exception):
+                    raise outcome
+                return outcome
+            shadow_worker.run(4,discretionary=cycle)
+        self.assertEqual(poll.call_count,4)
+        self.assertNotIn("provider detail",output.getvalue())
+        self.assertEqual([entry["research"] for entry in map(json.loads,output.getvalue().splitlines())
+                          if "research" in entry],["deferred","interrupted"])
+
+
 def event(name, side="BUY", asset="YES01", offset=1000, **changes):
     when = START + offset
     result = dict(id=name, leader=LEADER, asset=asset, side=side, source_ms=when - 100,
@@ -126,6 +155,33 @@ class ShadowCycle(unittest.TestCase):
         with foundation.connect() as db:
             return create(db, leader=LEADER, budget=Decimal("20"), entry=Decimal("10"),
                           policy=policy, source="replay", start_ms=START)
+
+    def test_timing_preview_reads_one_tape_without_replaying(self):
+        from polysia.discovery_timing import retained
+        from polysia.api.models import HistoricalTiming
+        leader = "0x" + uuid4().hex + "abcdef12"
+        def new_run(db):
+            return create(db, leader=leader, budget=Decimal("20"), entry=Decimal("10"),
+                          policy="hold_to_resolution", source="replay", start_ms=START)
+        draft = dict(address=leader, rules=dict(version=1, scope="all", clock="recorded",
+                                              windows=[dict(lower="80", upper="100")]))
+        with foundation.connect() as db:
+            run = new_run(db)
+            self.assertIsNone(retained(db, draft, "a"*64))
+        buy = event("one", asset="77", leader=leader, offset=300000, source_ms=START+250000,
+                    complete=True, clock="recorded")
+        buy["market"] = dict(condition=buy["condition"], cycle="five", revision="r1",
+                             start_ms=START, end_ms=START+300000, status="open", basis="fixed",
+                             verified=True, known_ms=START)
+        observe(run, buy)
+        with foundation.connect() as db:
+            first = retained(db, draft, "a"*64)
+            receipt = HistoricalTiming.model_validate(first)
+            self.assertEqual((receipt.run, receipt.inside, receipt.total, receipt.expired_on_arrival),
+                             (str(run), 1, 1, 1))
+            self.assertEqual(retained(db, draft, "a"*64), first)
+            new_run(db)
+            self.assertIsNone(retained(db, draft, "a"*64))
 
     def test_ignored_input_is_validated_before_any_replay_or_public_posting(self):
         run = self.run_id()

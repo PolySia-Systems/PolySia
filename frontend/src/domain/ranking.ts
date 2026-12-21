@@ -78,10 +78,82 @@ export function matchingScope(
     scope.metric === "pnl_rank"
   )
 }
+type Frame = NonNullable<Saved["evidence"]["discovery"]>
+export function validSample(basis: Frame["basis"]) {
+  const [all, week] = basis.boards
+  return (
+    basis.boards.length === 2 &&
+    all.period === "all" &&
+    week.period === "week" &&
+    basis.boards.every(
+      (b) => b.size >= 1 && b.size <= 100 && instant(b.observed_at) !== undefined
+    ) &&
+    basis.overlap >= 0 &&
+    basis.overlap <= Math.min(all.size, week.size) &&
+    basis.rejected >= 0 &&
+    basis.participants + basis.rejected <= 500 &&
+    basis.participants >= basis.buyers &&
+    basis.buyers >= basis.additional &&
+    basis.buyers - basis.additional <= all.size + week.size - basis.overlap &&
+    basis.additional >= 0 &&
+    instant(basis.observed_at) !== undefined
+  )
+}
+export function validBuyer(buyer: Frame["buyer"], basis: Frame["basis"]) {
+  const at = instant(buyer.at)
+  const received = instant(basis.observed_at)
+  if (at === undefined || received === undefined) return false
+  const age = received - at
+  const day = 86_400_000_000_000n
+  const facts = buyer.activity
+  if (facts) {
+    const last = instant(facts.latest)
+    if (
+      last === undefined ||
+      last < at ||
+      last > received ||
+      facts.days < 1 ||
+      facts.days > 22 ||
+      facts.markets < 1 ||
+      facts.markets > 500 ||
+      facts.purchases < 1 ||
+      facts.purchases > 500 ||
+      facts.purchased_markets < 1 ||
+      facts.purchased_markets > Math.min(facts.markets, facts.purchases) ||
+      facts.ambiguous < 0 ||
+      [facts.bought_usdc, facts.turnover_usdc].some((v) =>
+        facts.ambiguous > 0 ? v !== null : !v || !/^\d{1,23}(?:\.\d{1,36})?$/.test(v)
+      )
+    )
+      return false
+  }
+  return (
+    buyer.address === buyer.address.toLowerCase() &&
+    !!buyer.event.trim() &&
+    buyer.events >= 1 &&
+    buyer.events <= 500 &&
+    age >= 0n &&
+    age <= 21n * day &&
+    buyer.priority === (age <= 7n * day ? "recent" : "light")
+  )
+}
 export function validOriginal({ family, address, name, saved_at, evidence: e }: Saved) {
   const observed = instant(e.observed_at)
   const standing = instant(e.standing_observed_at)
   const category = e.category
+  if (e.discovery) {
+    const { buyer, basis } = e.discovery
+    if (
+      family !== "predictions" ||
+      category !== "overall" ||
+      e.period !== "all" ||
+      buyer.address !== address ||
+      !validSample(basis) ||
+      !validBuyer(buyer, basis) ||
+      basis.additional < 1
+    )
+      return false
+  }
   if (observed === undefined || instant(saved_at) === undefined || standing !== observed)
     return false
   return (

@@ -59,24 +59,34 @@ def subscriptions():
                           "AND state->>'restore_hold'='false' ORDER BY id LIMIT %s", (READER_LIMIT,)).fetchall()
 
 
-def serve(cycles, enable_monitoring):
+def serve(cycles, enable_monitoring, *, discretionary=None):
     stopping = Event()
     previous = signal.signal(signal.SIGTERM, lambda *_: stopping.set())
     try:
         providers = enable_monitoring("polysia-shadow-worker")
         try:
-            return run(cycles, stopping=stopping)
+            return run(cycles, stopping=stopping, discretionary=discretionary)
         finally:
             diagnostics.flush_before_exit(providers or ())
     finally:
         signal.signal(signal.SIGTERM, previous)
 
 
-def run(cycles=1, *, stopping=None):
+def run(cycles=1, *, stopping=None, discretionary=None):
     if not 1 <= cycles <= 24:
         raise ValueError("Choose between one and 24 worker cycles")
     def log(result):
         print(json.dumps(result, sort_keys=True), flush=True)
+
+    def observe_research(future):
+        try:
+            result = future.result()
+        except Exception:
+            # A discretionary failure cannot terminate supervision or expose
+            # provider content. The durable lease owns any subsequent recovery.
+            result = "interrupted"
+        if result in ("interrupted","deferred"):
+            log(dict(research=result))
 
     active = {}
     from contextlib import ExitStack
@@ -87,7 +97,8 @@ def run(cycles=1, *, stopping=None):
         with guard:
             resources.enter_context(worker_connections())
 
-    with ExitStack() as resources, ThreadPoolExecutor(max_workers=READER_LIMIT, initializer=initialize) as pool:
+    research = None
+    with ExitStack() as resources, ThreadPoolExecutor(max_workers=READER_LIMIT+int(discretionary is not None), initializer=initialize) as pool:
         while (cycles > 0 if stopping is None else not stopping.is_set()):
             started = monotonic()
             completed = [active.pop(key).result() for key in list(active) if active[key].done()]
@@ -108,6 +119,11 @@ def run(cycles=1, *, stopping=None):
                         break
                     if len(active) < READER_LIMIT and row[0] not in active:
                         active[row[0]] = pool.submit(scheduled_poll, row, started + CADENCE, stopping)
+                if discretionary is not None and (research is None or research.done()):
+                    if research is not None:
+                        observe_research(research)
+                    if stopping is None or not stopping.is_set():
+                        research = pool.submit(discretionary)
                 log(dict(subscriptions=len(rows), in_flight=len(active), polls=completed))
             except MaintenanceActive:
                 log(dict(deferred="workspace update in progress", polls=completed))
@@ -123,3 +139,5 @@ def run(cycles=1, *, stopping=None):
                 sleep(delay)
         if active:
             log(dict(polls=[future.result() for future in active.values()]))
+        if research is not None:
+            observe_research(research)

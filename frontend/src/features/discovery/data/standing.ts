@@ -5,14 +5,38 @@ import {
 import { policy, ReadError } from "@/platform/transport/client"
 import { matchingDefinitions } from "@/domain/ranking"
 import { checkRanking } from "./board"
+import { identical } from "@/platform/transport/values"
+import { observation } from "@/domain/observation"
+import type { Board } from "../model/markets"
 import type { Scope } from "../model/scope"
 export type Observation = import("@/generated/api/types.gen").ExploreWalletResponse
-export async function inspect({ scope, address }: { scope: Scope; address: string }) {
+export function matchesObservation(
+  saved: import("@/generated/api/types.gen").WorkspaceResponse["selections"][number]["evidence"],
+  data: Observation
+) {
+  return !!data.projection && identical(observation(saved), observation(data.projection))
+}
+export async function inspect({
+  scope,
+  address,
+  discovery,
+}: {
+  scope: Scope
+  address: string
+  discovery?: Board["discovery"]
+}) {
   const { family, period, category } = scope
+  const buyer = discovery?.buyers.find((row) => row.address === address)
   const data = (
     await callExploreWallet({
       ...policy(),
-      query: { family, address, period, ...(category ? { category } : {}) },
+      query: {
+        family,
+        address,
+        period,
+        ...(category ? { category } : {}),
+        ...(buyer ? { discovery: discovery?.revision } : {}),
+      },
     })
   ).data
   checkRanking(data, { ...scope, sort: "pnl" })
@@ -22,6 +46,9 @@ export async function inspect({ scope, address }: { scope: Scope; address: strin
     data.observation_id !== (e?.observation_id ?? null) ||
     (e &&
       (e.address !== address ||
+        (buyer && discovery
+          ? !identical(e.discovery, { revision: discovery.revision, basis: discovery.basis, buyer })
+          : !!e.discovery) ||
         e.family !== family ||
         e.period !== period ||
         e.category !== category ||

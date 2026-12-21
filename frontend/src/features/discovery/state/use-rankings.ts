@@ -3,6 +3,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query"
 import type { Board, Period } from "@/features/discovery/model/markets"
 import { search } from "../model/scope"
 import { fetchBoard } from "../data/board"
+import { useSample } from "./use-sample"
+import { defaultScope } from "../model/scope"
 import { useRankingPage } from "../navigation/use-ranking-page"
 import { useComparison } from "./comparison"
 
@@ -26,14 +28,18 @@ export function useRankings(
     queryKey: ["rankings", search(page)],
     queryFn: ({ signal }) => fetchBoard(page, signal),
   })
-  const board = query.data
+  const discovery = useSample(visible)
+  const { advanced, sample, subject, setSubject } = discovery
+  const result = advanced ? sample : undefined
+  const board: Board | undefined = result ?? query.data
   // A displayed default is an inspection too. Pin it to this history entry
   // before a refresh can transfer open evidence or a command to a new leader.
-  const active = focus ? board?.rows.find((r) => r.address === focus) : board?.rows[0]
+  const inspected = result ? subject : focus
+  const active = inspected ? board?.rows.find((r) => r.address === inspected) : board?.rows[0]
   const { highlight } = route
   useLayoutEffect(() => {
-    if (visible && !focus && active) highlight(active)
-  }, [visible, focus, active, highlight])
+    if (visible && !result && !focus && active) highlight(active)
+  }, [visible, result, focus, active, highlight])
   const comparison = useComparison(board)
   const [rejected, setRejected] = useState<{ board: Board; surface: string; address?: string }>()
   function activation(surface: "table" | "chart" | "sheet") {
@@ -59,12 +65,21 @@ export function useRankings(
   const cycle = !!next && trail.includes(next)
   return {
     ...route,
+    page: result ? { ...defaultScope("all"), cursor: undefined } : page,
+    inspect(row: Board["rows"][number], trigger: HTMLButtonElement) {
+      if (result) setSubject(row.address)
+      if (!result || singlePane()) route.inspect(row, trigger)
+    },
+    step: result ? (row: Board["rows"][number]) => setSubject(row.address) : route.step,
+    highlight: result ? (row: Board["rows"][number]) => setSubject(row.address) : highlight,
+    discovery,
+    board,
     query,
     activation,
     active,
     comparison,
-    missingWallet: board && focus && !active ? focus : null,
-    isStale: board?.stale || query.isError,
+    missingWallet: board && inspected && !active ? inspected : null,
+    isStale: result ? !!(discovery.error || discovery.pageError) : board?.stale || query.isError,
     paging: {
       cycle,
       distinct: loaded.size,

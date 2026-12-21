@@ -1,10 +1,12 @@
 import { settings as callSettings } from "@/generated/api/sdk.gen"
 import { policy, ReadError } from "@/platform/transport/client"
 import { amounts, samePlan } from "@/domain/strategy"
+import { identical } from "@/platform/transport/values"
 export type Options = import("@/generated/api/types.gen").SettingsResponse
 const sameSettings = (a: Options, b: Options) =>
   a.period === b.period &&
   samePlan(a.preferences, b.preferences) &&
+  identical(a.preferences.discovery_layout, b.preferences.discovery_layout) &&
   a.preferences.appearance === b.preferences.appearance &&
   (a.preferences.table_spacing ?? "auto") === (b.preferences.table_spacing ?? "auto") &&
   a.preferences.time_zone === b.preferences.time_zone
@@ -14,7 +16,7 @@ export async function saveOptions(body: Options, current: Options) {
   const normalized = { ...body, preferences: { ...body.preferences, ...plan } }
   const changes = Object.fromEntries(
     Object.entries(normalized.preferences).filter(
-      ([key, value]) => current.preferences[key as keyof Options["preferences"]] !== value
+      ([key, value]) => !identical(current.preferences[key as keyof Options["preferences"]], value)
     )
   )
   const request =

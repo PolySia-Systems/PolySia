@@ -1,7 +1,7 @@
 import { isWalletAddress } from "@/domain/wallet"
 import { usePage } from "@/platform/workspace/paging"
-import { useQuery } from "@tanstack/react-query"
-import { useState } from "react"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { useState, useSyncExternalStore } from "react"
 import { searchProfiles, loadPanel, options, type PanelQuery } from "../data/profile"
 import { instant } from "@/domain/instant"
 import type { Market } from "../model/markets"
@@ -63,12 +63,39 @@ export function useLookup([input, setInput]: import("./use-standing").Standing["
     },
   }
 }
+const panelKey = (query: PanelQuery) => ["wallet-panel", query, options]
+export function useRetainedHistory(address?: string) {
+  const client = useQueryClient()
+  const cache = client.getQueryCache()
+  const state = useSyncExternalStore(
+    (notify) =>
+      cache.subscribe((event) => {
+        if (event.query.queryKey[0] === "wallet-panel") notify()
+      }),
+    () =>
+      address
+        ? client.getQueryState<Awaited<ReturnType<typeof loadPanel>>>(
+            panelKey({ address, family: "predictions", panel: "history" })
+          )
+        : undefined
+  )
+  return state?.status === "success" &&
+    state.data &&
+    !state.isInvalidated &&
+    state.fetchStatus === "idle" &&
+    state.data.address === address &&
+    state.data.family === "predictions" &&
+    state.data.panel === "history" &&
+    !state.data.stale
+    ? state.data
+    : undefined
+}
 export function usePanel(address: string, family: Market, panel: Panel) {
   const paging = usePage()
   const { cursor } = paging
   const query = { address, family, panel, ...(cursor ? { cursor } : {}) }
   const result = useQuery({
-    queryKey: ["wallet-panel", query, options],
+    queryKey: panelKey(query),
     queryFn: ({ signal }) => loadPanel(query, signal),
     staleTime: 30000,
   })

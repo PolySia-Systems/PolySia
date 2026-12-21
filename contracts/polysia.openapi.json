@@ -758,6 +758,100 @@
         "title": "Activity",
         "type": "object"
       },
+      "AppliedSearch": {
+        "additionalProperties": false,
+        "properties": {
+          "ceiling": {
+            "maximum": 12.0,
+            "minimum": 0.0,
+            "title": "Ceiling",
+            "type": "integer"
+          },
+          "completed": {
+            "maximum": 2.0,
+            "minimum": 0.0,
+            "title": "Completed",
+            "type": "integer"
+          },
+          "cycles": {
+            "enum": [
+              1,
+              2
+            ],
+            "title": "Cycles",
+            "type": "integer"
+          },
+          "expires_ms": {
+            "title": "Expires Ms",
+            "type": "integer"
+          },
+          "generation": {
+            "exclusiveMaximum": 2147483647.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Generation",
+            "type": "integer"
+          },
+          "lifetime": {
+            "format": "uuid",
+            "title": "Lifetime",
+            "type": "string"
+          },
+          "minutes": {
+            "maximum": 30.0,
+            "minimum": 1.0,
+            "title": "Minutes",
+            "type": "integer"
+          },
+          "phase": {
+            "enum": [
+              "ready",
+              "running",
+              "paused",
+              "stopped"
+            ],
+            "title": "Phase",
+            "type": "string"
+          },
+          "reference": {
+            "format": "uuid",
+            "title": "Reference",
+            "type": "string"
+          },
+          "search": {
+            "format": "uuid",
+            "title": "Search",
+            "type": "string"
+          },
+          "units": {
+            "maximum": 12.0,
+            "minimum": 3.0,
+            "title": "Units",
+            "type": "integer"
+          },
+          "used": {
+            "maximum": 12.0,
+            "minimum": 0.0,
+            "title": "Used",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "lifetime",
+          "reference",
+          "search",
+          "generation",
+          "phase",
+          "units",
+          "ceiling",
+          "minutes",
+          "cycles",
+          "completed",
+          "used",
+          "expires_ms"
+        ],
+        "title": "AppliedSearch",
+        "type": "object"
+      },
       "Approval": {
         "additionalProperties": false,
         "properties": {
@@ -1299,6 +1393,114 @@
         "title": "BudgetEvidence",
         "type": "object"
       },
+      "Buyer": {
+        "additionalProperties": false,
+        "properties": {
+          "activity": {
+            "$ref": "#/components/schemas/ObservedActivity"
+          },
+          "address": {
+            "pattern": "^0x[0-9a-fA-F]{40}$",
+            "title": "Address",
+            "type": "string"
+          },
+          "asset": {
+            "pattern": "^[0-9]{1,78}$",
+            "title": "Asset",
+            "type": "string"
+          },
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "condition": {
+            "pattern": "^0x[0-9a-fA-F]{64}$",
+            "title": "Condition",
+            "type": "string"
+          },
+          "event": {
+            "title": "Event",
+            "type": "string"
+          },
+          "events": {
+            "title": "Events",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "priority": {
+            "enum": [
+              "recent",
+              "light"
+            ],
+            "title": "Priority",
+            "type": "string"
+          },
+          "side": {
+            "const": "BUY",
+            "title": "Side",
+            "type": "string"
+          },
+          "transaction": {
+            "pattern": "^0x[0-9a-fA-F]{64}$",
+            "title": "Transaction",
+            "type": "string"
+          }
+        },
+        "required": [
+          "address",
+          "name",
+          "side",
+          "event",
+          "condition",
+          "transaction",
+          "asset",
+          "at",
+          "events",
+          "priority"
+        ],
+        "title": "Buyer",
+        "type": "object"
+      },
+      "BuyerWindow": {
+        "additionalProperties": false,
+        "properties": {
+          "order": {
+            "enum": [
+              "seed",
+              "days",
+              "markets",
+              "small",
+              "sparse",
+              "light"
+            ],
+            "title": "Order",
+            "type": "string"
+          },
+          "page": {
+            "maximum": 42.0,
+            "minimum": 1.0,
+            "title": "Page",
+            "type": "integer"
+          },
+          "total": {
+            "maximum": 500.0,
+            "minimum": 0.0,
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "page",
+          "total",
+          "order"
+        ],
+        "title": "BuyerWindow",
+        "type": "object"
+      },
       "Cancel": {
         "additionalProperties": false,
         "properties": {
@@ -1394,6 +1596,49 @@
           "preferences"
         ],
         "title": "ChangePreferences",
+        "type": "object"
+      },
+      "ChangeSearch": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "stop",
+              "resume"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "generation": {
+            "exclusiveMaximum": 2147483647.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Generation",
+            "type": "integer"
+          },
+          "lifetime": {
+            "format": "uuid",
+            "title": "Lifetime",
+            "type": "string"
+          },
+          "reference": {
+            "format": "uuid",
+            "title": "Reference",
+            "type": "string"
+          },
+          "search": {
+            "format": "uuid",
+            "title": "Search",
+            "type": "string"
+          }
+        },
+        "required": [
+          "lifetime",
+          "reference",
+          "action",
+          "search",
+          "generation"
+        ],
+        "title": "ChangeSearch",
         "type": "object"
       },
       "Compare": {
@@ -2733,6 +2978,107 @@
           "accounts"
         ],
         "title": "Directory",
+        "type": "object"
+      },
+      "DiscoveryEvidence": {
+        "additionalProperties": false,
+        "properties": {
+          "basis": {
+            "$ref": "#/components/schemas/SampleScope"
+          },
+          "buyer": {
+            "$ref": "#/components/schemas/Buyer"
+          },
+          "revision": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Revision",
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision",
+          "basis",
+          "buyer"
+        ],
+        "title": "DiscoveryEvidence",
+        "type": "object"
+      },
+      "DiscoveryLayout": {
+        "additionalProperties": false,
+        "properties": {
+          "combos_advanced": {
+            "$ref": "#/components/schemas/TableLayout",
+            "x-setting": {
+              "category": "preference",
+              "default": "Unchanged",
+              "operation": "apply preference",
+              "owner": "Settings",
+              "scope": "workspace",
+              "timing": "After save",
+              "unit": "combos columns"
+            }
+          },
+          "perps_advanced": {
+            "$ref": "#/components/schemas/TableLayout",
+            "x-setting": {
+              "category": "preference",
+              "default": "Unchanged",
+              "operation": "apply preference",
+              "owner": "Settings",
+              "scope": "workspace",
+              "timing": "After save",
+              "unit": "perps columns"
+            }
+          },
+          "predictions_advanced": {
+            "$ref": "#/components/schemas/TableLayout",
+            "x-setting": {
+              "category": "preference",
+              "default": "Unchanged",
+              "operation": "apply preference",
+              "owner": "Settings",
+              "scope": "workspace",
+              "timing": "After save",
+              "unit": "predictions columns"
+            }
+          }
+        },
+        "title": "DiscoveryLayout",
+        "type": "object"
+      },
+      "DiscoverySample": {
+        "additionalProperties": false,
+        "properties": {
+          "basis": {
+            "$ref": "#/components/schemas/SampleScope"
+          },
+          "buyers": {
+            "items": {
+              "$ref": "#/components/schemas/Buyer"
+            },
+            "title": "Buyers",
+            "type": "array"
+          },
+          "ranked": {
+            "$ref": "#/components/schemas/ResearchBoard"
+          },
+          "revision": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Revision",
+            "type": "string"
+          },
+          "window": {
+            "$ref": "#/components/schemas/BuyerWindow"
+          }
+        },
+        "required": [
+          "window",
+          "revision",
+          "basis",
+          "ranked",
+          "buyers"
+        ],
+        "title": "DiscoverySample",
         "type": "object"
       },
       "DispatchWindow": {
@@ -4174,6 +4520,100 @@
         "title": "Funds",
         "type": "object"
       },
+      "HistoricalTiming": {
+        "additionalProperties": false,
+        "properties": {
+          "address": {
+            "pattern": "^0x[0-9a-fA-F]{40}$",
+            "title": "Address",
+            "type": "string"
+          },
+          "clock": {
+            "enum": [
+              "recorded",
+              "execution"
+            ],
+            "title": "Clock",
+            "type": "string"
+          },
+          "cutoff": {
+            "pattern": "^[1-9][0-9]{0,18}$",
+            "title": "Cutoff",
+            "type": "string"
+          },
+          "expired_on_arrival": {
+            "maximum": 512.0,
+            "minimum": 0.0,
+            "title": "Expired On Arrival",
+            "type": "integer"
+          },
+          "inside": {
+            "maximum": 512.0,
+            "minimum": 0.0,
+            "title": "Inside",
+            "type": "integer"
+          },
+          "outside": {
+            "maximum": 512.0,
+            "minimum": 0.0,
+            "title": "Outside",
+            "type": "integer"
+          },
+          "run": {
+            "format": "uuid",
+            "title": "Run",
+            "type": "string"
+          },
+          "start_ms": {
+            "title": "Start Ms",
+            "type": "integer"
+          },
+          "terms_id": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Terms Id",
+            "type": "string"
+          },
+          "through_ms": {
+            "title": "Through Ms",
+            "type": "integer"
+          },
+          "total": {
+            "maximum": 512.0,
+            "minimum": 0.0,
+            "title": "Total",
+            "type": "integer"
+          },
+          "unknown": {
+            "maximum": 512.0,
+            "minimum": 0.0,
+            "title": "Unknown",
+            "type": "integer"
+          },
+          "unlinked": {
+            "maximum": 512.0,
+            "minimum": 0.0,
+            "title": "Unlinked",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "address",
+          "terms_id",
+          "run",
+          "cutoff",
+          "start_ms",
+          "through_ms",
+          "clock",
+          "total",
+          "inside",
+          "outside",
+          "unknown",
+          "unlinked",
+          "expired_on_arrival"
+        ],
+        "title": "HistoricalTiming",
+        "type": "object"
+      },
       "Holder": {
         "additionalProperties": false,
         "properties": {
@@ -4693,6 +5133,53 @@
         "title": "LimitReceipt",
         "type": "object"
       },
+      "LimitSearch": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "limit",
+            "title": "Action",
+            "type": "string"
+          },
+          "ceiling": {
+            "maximum": 12.0,
+            "minimum": 0.0,
+            "title": "Ceiling",
+            "type": "integer"
+          },
+          "generation": {
+            "exclusiveMaximum": 2147483647.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Generation",
+            "type": "integer"
+          },
+          "lifetime": {
+            "format": "uuid",
+            "title": "Lifetime",
+            "type": "string"
+          },
+          "reference": {
+            "format": "uuid",
+            "title": "Reference",
+            "type": "string"
+          },
+          "search": {
+            "format": "uuid",
+            "title": "Search",
+            "type": "string"
+          }
+        },
+        "required": [
+          "lifetime",
+          "reference",
+          "action",
+          "search",
+          "generation",
+          "ceiling"
+        ],
+        "title": "LimitSearch",
+        "type": "object"
+      },
       "LinkedRun": {
         "additionalProperties": false,
         "properties": {
@@ -5089,6 +5576,72 @@
           "version"
         ],
         "title": "Observed",
+        "type": "object"
+      },
+      "ObservedActivity": {
+        "additionalProperties": false,
+        "properties": {
+          "ambiguous": {
+            "title": "Ambiguous",
+            "type": "integer"
+          },
+          "bought_usdc": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]+(?:\\.[0-9]+)?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bought Usdc"
+          },
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "latest": {
+            "format": "date-time",
+            "title": "Latest",
+            "type": "string"
+          },
+          "markets": {
+            "title": "Markets",
+            "type": "integer"
+          },
+          "purchased_markets": {
+            "title": "Purchased Markets",
+            "type": "integer"
+          },
+          "purchases": {
+            "title": "Purchases",
+            "type": "integer"
+          },
+          "turnover_usdc": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]+(?:\\.[0-9]+)?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turnover Usdc"
+          }
+        },
+        "required": [
+          "days",
+          "markets",
+          "purchases",
+          "purchased_markets",
+          "bought_usdc",
+          "turnover_usdc",
+          "ambiguous",
+          "latest"
+        ],
+        "title": "ObservedActivity",
         "type": "object"
       },
       "OpenOrder": {
@@ -5748,6 +6301,18 @@
               "unit": "USD per strategy"
             }
           },
+          "discovery_layout": {
+            "$ref": "#/components/schemas/DiscoveryLayout",
+            "x-setting": {
+              "category": "preference",
+              "default": "Unchanged",
+              "operation": "apply preference",
+              "owner": "Settings",
+              "scope": "workspace",
+              "timing": "After save",
+              "unit": "research columns"
+            }
+          },
           "entry_usd": {
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
             "title": "Entry Usd",
@@ -5830,6 +6395,9 @@
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
             "title": "Budget Usd",
             "type": "string"
+          },
+          "discovery_layout": {
+            "$ref": "#/components/schemas/DiscoveryLayout"
           },
           "entry_usd": {
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
@@ -6056,6 +6624,9 @@
             "pattern": "^[a-f0-9]{64}$",
             "title": "Terms Id",
             "type": "string"
+          },
+          "timing": {
+            "$ref": "#/components/schemas/HistoricalTiming"
           }
         },
         "required": [
@@ -8302,6 +8873,99 @@
         "title": "Sample",
         "type": "object"
       },
+      "SampleBoard": {
+        "additionalProperties": false,
+        "properties": {
+          "more": {
+            "title": "More",
+            "type": "boolean"
+          },
+          "observed_at": {
+            "format": "date-time",
+            "title": "Observed At",
+            "type": "string"
+          },
+          "period": {
+            "enum": [
+              "all",
+              "week"
+            ],
+            "title": "Period",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "period",
+          "observed_at",
+          "size",
+          "more"
+        ],
+        "title": "SampleBoard",
+        "type": "object"
+      },
+      "SampleScope": {
+        "additionalProperties": false,
+        "properties": {
+          "additional": {
+            "title": "Additional",
+            "type": "integer"
+          },
+          "boards": {
+            "items": {
+              "$ref": "#/components/schemas/SampleBoard"
+            },
+            "title": "Boards",
+            "type": "array"
+          },
+          "buyers": {
+            "title": "Buyers",
+            "type": "integer"
+          },
+          "method": {
+            "const": "overall-buyers.v1",
+            "title": "Method",
+            "type": "string"
+          },
+          "more": {
+            "title": "More",
+            "type": "boolean"
+          },
+          "observed_at": {
+            "format": "date-time",
+            "title": "Observed At",
+            "type": "string"
+          },
+          "overlap": {
+            "title": "Overlap",
+            "type": "integer"
+          },
+          "participants": {
+            "title": "Participants",
+            "type": "integer"
+          },
+          "rejected": {
+            "title": "Rejected",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "method",
+          "observed_at",
+          "participants",
+          "buyers",
+          "additional",
+          "overlap",
+          "more",
+          "rejected",
+          "boards"
+        ],
+        "title": "SampleScope",
+        "type": "object"
+      },
       "SaveDecision": {
         "additionalProperties": false,
         "properties": {
@@ -8504,6 +9168,229 @@
           "depth_limited"
         ],
         "title": "Search",
+        "type": "object"
+      },
+      "SearchGrant": {
+        "additionalProperties": false,
+        "properties": {
+          "actions": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "limit",
+                    "resume",
+                    "stop"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actions"
+          },
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "ceiling": {
+            "title": "Ceiling",
+            "type": "integer"
+          },
+          "closed": {
+            "title": "Closed",
+            "type": "boolean"
+          },
+          "completed": {
+            "title": "Completed",
+            "type": "integer"
+          },
+          "control": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Control"
+          },
+          "current": {
+            "title": "Current",
+            "type": "boolean"
+          },
+          "cycles": {
+            "title": "Cycles",
+            "type": "integer"
+          },
+          "due_ms": {
+            "title": "Due Ms",
+            "type": "integer"
+          },
+          "expires_ms": {
+            "title": "Expires Ms",
+            "type": "integer"
+          },
+          "generation": {
+            "exclusiveMaximum": 2147483647.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Generation",
+            "type": "integer"
+          },
+          "minutes": {
+            "title": "Minutes",
+            "type": "integer"
+          },
+          "pages": {
+            "title": "Pages",
+            "type": "integer"
+          },
+          "phase": {
+            "enum": [
+              "ready",
+              "running",
+              "paused",
+              "stopped",
+              "complete"
+            ],
+            "title": "Phase",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "search": {
+            "format": "uuid",
+            "title": "Search",
+            "type": "string"
+          },
+          "settled": {
+            "title": "Settled",
+            "type": "boolean"
+          },
+          "units": {
+            "title": "Units",
+            "type": "integer"
+          },
+          "used": {
+            "title": "Used",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "control",
+          "settled",
+          "closed",
+          "search",
+          "generation",
+          "phase",
+          "reason",
+          "units",
+          "ceiling",
+          "minutes",
+          "cycles",
+          "completed",
+          "used",
+          "due_ms",
+          "expires_ms",
+          "pages",
+          "available",
+          "actions",
+          "current"
+        ],
+        "title": "SearchGrant",
+        "type": "object"
+      },
+      "SearchHistory": {
+        "additionalProperties": false,
+        "properties": {
+          "applied": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AppliedSearch"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "can_start": {
+            "title": "Can Start",
+            "type": "boolean"
+          },
+          "history": {
+            "items": {
+              "$ref": "#/components/schemas/SearchGrant"
+            },
+            "title": "History",
+            "type": "array"
+          },
+          "lifetime": {
+            "format": "uuid",
+            "title": "Lifetime",
+            "type": "string"
+          },
+          "now_ms": {
+            "title": "Now Ms",
+            "type": "integer"
+          },
+          "request": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StartSearch"
+              },
+              {
+                "$ref": "#/components/schemas/ChangeSearch"
+              },
+              {
+                "$ref": "#/components/schemas/LimitSearch"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request"
+          },
+          "sample": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DiscoverySample"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "selected": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selected"
+          }
+        },
+        "required": [
+          "can_start",
+          "lifetime",
+          "now_ms",
+          "history",
+          "selected",
+          "applied",
+          "request",
+          "sample"
+        ],
+        "title": "SearchHistory",
         "type": "object"
       },
       "Selection": {
@@ -9509,6 +10396,9 @@
           "definitions": {
             "$ref": "#/components/schemas/Definitions"
           },
+          "discovery": {
+            "$ref": "#/components/schemas/DiscoveryEvidence"
+          },
           "family": {
             "enum": [
               "predictions",
@@ -9747,6 +10637,56 @@
           "review"
         ],
         "title": "StartReview",
+        "type": "object"
+      },
+      "StartSearch": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "start",
+            "title": "Action",
+            "type": "string"
+          },
+          "cycles": {
+            "enum": [
+              1,
+              2
+            ],
+            "title": "Cycles",
+            "type": "integer"
+          },
+          "lifetime": {
+            "format": "uuid",
+            "title": "Lifetime",
+            "type": "string"
+          },
+          "minutes": {
+            "maximum": 30.0,
+            "minimum": 1.0,
+            "title": "Minutes",
+            "type": "integer"
+          },
+          "reference": {
+            "format": "uuid",
+            "title": "Reference",
+            "type": "string"
+          },
+          "units": {
+            "maximum": 12.0,
+            "minimum": 3.0,
+            "title": "Units",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "lifetime",
+          "reference",
+          "action",
+          "units",
+          "cycles",
+          "minutes"
+        ],
+        "title": "StartSearch",
         "type": "object"
       },
       "Statistics": {
@@ -10086,6 +11026,224 @@
           "restore_hold"
         ],
         "title": "Summary",
+        "type": "object"
+      },
+      "TableLayout": {
+        "additionalProperties": false,
+        "properties": {
+          "descending": {
+            "title": "Descending",
+            "type": "boolean",
+            "x-setting": {
+              "category": "preference",
+              "default": "Required",
+              "operation": "apply preference",
+              "owner": "Settings",
+              "scope": "workspace",
+              "timing": "After save",
+              "unit": "descending order"
+            }
+          },
+          "hidden": {
+            "items": {
+              "enum": [
+                "wallet",
+                "priority",
+                "daily_copy",
+                "realized",
+                "leader_curve",
+                "copy_net",
+                "copy_wins",
+                "profit_gap",
+                "profit_factor",
+                "active_days",
+                "recent_net",
+                "recent_wins",
+                "recent_gap",
+                "markets",
+                "turnover_return",
+                "average_buy",
+                "opposite_inventory"
+              ],
+              "type": "string"
+            },
+            "maxItems": 17,
+            "title": "Hidden",
+            "type": "array",
+            "x-setting": {
+              "category": "preference",
+              "default": "Required",
+              "operation": "apply preference",
+              "owner": "Settings",
+              "scope": "workspace",
+              "timing": "After save",
+              "unit": "hidden columns"
+            }
+          },
+          "order": {
+            "items": {
+              "enum": [
+                "wallet",
+                "priority",
+                "daily_copy",
+                "realized",
+                "leader_curve",
+                "copy_net",
+                "copy_wins",
+                "profit_gap",
+                "profit_factor",
+                "active_days",
+                "recent_net",
+                "recent_wins",
+                "recent_gap",
+                "markets",
+                "turnover_return",
+                "average_buy",
+                "opposite_inventory"
+              ],
+              "type": "string"
+            },
+            "maxItems": 17,
+            "title": "Order",
+            "type": "array",
+            "x-setting": {
+              "category": "preference",
+              "default": "Required",
+              "operation": "apply preference",
+              "owner": "Settings",
+              "scope": "workspace",
+              "timing": "After save",
+              "unit": "column sequence"
+            }
+          },
+          "pinned": {
+            "anyOf": [
+              {
+                "enum": [
+                  "wallet",
+                  "priority",
+                  "daily_copy",
+                  "realized",
+                  "leader_curve",
+                  "copy_net",
+                  "copy_wins",
+                  "profit_gap",
+                  "profit_factor",
+                  "active_days",
+                  "recent_net",
+                  "recent_wins",
+                  "recent_gap",
+                  "markets",
+                  "turnover_return",
+                  "average_buy",
+                  "opposite_inventory"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pinned",
+            "x-setting": {
+              "category": "preference",
+              "default": "Required",
+              "operation": "apply preference",
+              "owner": "Settings",
+              "scope": "workspace",
+              "timing": "After save",
+              "unit": "fixed measure"
+            }
+          },
+          "sort": {
+            "anyOf": [
+              {
+                "enum": [
+                  "wallet",
+                  "priority",
+                  "daily_copy",
+                  "realized",
+                  "leader_curve",
+                  "copy_net",
+                  "copy_wins",
+                  "profit_gap",
+                  "profit_factor",
+                  "active_days",
+                  "recent_net",
+                  "recent_wins",
+                  "recent_gap",
+                  "markets",
+                  "turnover_return",
+                  "average_buy",
+                  "opposite_inventory"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sort",
+            "x-setting": {
+              "category": "preference",
+              "default": "Required",
+              "operation": "apply preference",
+              "owner": "Settings",
+              "scope": "workspace",
+              "timing": "After save",
+              "unit": "sort column"
+            }
+          },
+          "widths": {
+            "additionalProperties": {
+              "maximum": 480.0,
+              "minimum": 128.0,
+              "type": "integer"
+            },
+            "maxProperties": 17,
+            "propertyNames": {
+              "enum": [
+                "wallet",
+                "priority",
+                "daily_copy",
+                "realized",
+                "leader_curve",
+                "copy_net",
+                "copy_wins",
+                "profit_gap",
+                "profit_factor",
+                "active_days",
+                "recent_net",
+                "recent_wins",
+                "recent_gap",
+                "markets",
+                "turnover_return",
+                "average_buy",
+                "opposite_inventory"
+              ]
+            },
+            "title": "Widths",
+            "type": "object",
+            "x-setting": {
+              "category": "preference",
+              "default": "Required",
+              "operation": "apply preference",
+              "owner": "Settings",
+              "scope": "workspace",
+              "timing": "After save",
+              "unit": "CSS pixels per column"
+            }
+          }
+        },
+        "required": [
+          "order",
+          "hidden",
+          "widths",
+          "pinned",
+          "sort",
+          "descending"
+        ],
+        "title": "TableLayout",
         "type": "object"
       },
       "Trader": {
@@ -11759,6 +12917,177 @@
         "x-effect": "read"
       }
     },
+    "/api/explore-sample": {
+      "get": {
+        "operationId": "searchHistory",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "reference",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "title": "Reference",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "pattern": "^[a-f0-9]{64}:(seed|days|markets|small|sparse|light):([1-9]|[1-3][0-9]|4[0-2])$",
+              "title": "Cursor",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchHistory"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-PolySia-Reference": {
+                "$ref": "#/components/headers/Reference"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "414": {
+            "$ref": "#/components/responses/Problem414"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Problem502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "History",
+        "tags": [
+          "Research",
+          "Browser"
+        ],
+        "x-access": "loopback",
+        "x-effect": "read"
+      },
+      "post": {
+        "operationId": "exploreSample",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/StartSearch"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ChangeSearch"
+                  },
+                  {
+                    "$ref": "#/components/schemas/LimitSearch"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchHistory"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-PolySia-Reference": {
+                "$ref": "#/components/headers/Reference"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "414": {
+            "$ref": "#/components/responses/Problem414"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Problem502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "Sample",
+        "tags": [
+          "Research",
+          "Browser"
+        ],
+        "x-access": "same-origin",
+        "x-effect": "save"
+      }
+    },
     "/api/explore-search": {
       "get": {
         "operationId": "exploreSearch",
@@ -11903,6 +13232,16 @@
                 "combos"
               ],
               "title": "Category",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "discovery",
+            "required": false,
+            "schema": {
+              "pattern": "^[a-f0-9]{64}$",
+              "title": "Discovery",
               "type": "string"
             }
           }

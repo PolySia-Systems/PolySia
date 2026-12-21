@@ -1,0 +1,167 @@
+"""Point-in-time Predictions research. No lookup, capture or ranking per participant."""
+from datetime import UTC, datetime, timedelta
+from hashlib import sha256
+from decimal import Decimal, localcontext
+import json
+import re
+
+from polymarket.errors import UnexpectedResponseError
+
+from polysia import discovery_data as data
+from polysia.errors import Failure, WorkspaceError
+from polysia.public_identity import condition_key, decimal_text, public_trade_key, token_id
+
+BOARD_LIMIT = 100
+TRADE_LIMIT = 500
+EVENTS = ("participants", TRADE_LIMIT, False)
+PERIODS = ("all", "week")
+METHOD = "overall-buyers.v1"
+RECENT_DAYS, LIGHT_DAYS = (7, 21)
+
+
+def priority(cutoff, last_buy, *, complete=False):
+    """Missing coverage precludes a conclusion of inactivity."""
+    if last_buy is not None:
+        age = cutoff - last_buy
+        if age < timedelta():
+            raise ValueError("An observation cannot precede the purchase.")
+        if age <= timedelta(days=RECENT_DAYS):
+            return "recent"
+        if age <= timedelta(days=LIGHT_DAYS):
+            return "light"
+    return "audit" if complete else "unknown"
+
+
+def digest(facts):
+    return sha256(json.dumps(facts, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def member(value):
+    return isinstance(value, str) and re.fullmatch("0x[0-9a-f]{40}", value)
+
+
+async def participants(client):
+    page = await client.list_trades(taker_only=False, page_size=TRADE_LIMIT).first_page()
+    if len(page.items) > TRADE_LIMIT:
+        raise UnexpectedResponseError("Too many participant records.")
+    rows = []
+    for trade in page.items:
+        address = trade.wallet.lower()
+        condition = condition_key(trade.condition_id)
+        if not (member(address) and condition and trade.timestamp.tzinfo and trade.size > 0
+                and 0 <= trade.price <= 1 and trade.side in ("BUY", "SELL")):
+            continue
+        label = getattr(trade, "name", None)
+        name = label if label and label.isprintable() and len(label) <= 80 else address
+        row = dict(address=address, name=name, side=str(trade.side), condition=condition,
+                   event=trade.event_slug, transaction=trade.transaction_hash.lower(),
+                   shares=decimal_text(trade.size),price=decimal_text(trade.price),
+                   asset=str(trade.asset_id), at=trade.timestamp.astimezone(UTC).isoformat())
+        if (token_id(row["asset"]) and public_trade_key(row)
+                and all(re.fullmatch(r"[0-9]{1,20}(?:[.][0-9]{1,18})?", row[k]) for k in ("shares","price"))):
+            rows.append(row)
+    return dict(rows=rows, rejected=len(page.items)-len(rows), more=page.has_more)
+
+
+def activity(records):
+    """Counts describe this page only. Identical legs without an ordinal cannot establish cash."""
+    seen = set()
+    days, markets, bought = set(), set(), set()
+    purchases = ambiguous = 0
+    latest = max(row["at"] for row in records)
+    with localcontext() as context:
+        context.prec = 84
+        purchases_usdc = turnover = Decimal(0)
+        for row in records:
+            days.add(row["at"][:10])
+            markets.add(row["condition"])
+            key = public_trade_key(row)
+            if not key or key in seen:
+                ambiguous += 1
+                continue
+            seen.add(key)
+            cash = Decimal(row["shares"]) * Decimal(row["price"])
+            turnover += cash
+            if row["side"] == "BUY":
+                purchases += 1
+                bought.add(row["condition"])
+                purchases_usdc += cash
+    return dict(days=len(days), markets=len(markets), purchases=purchases,
+                purchased_markets=len(bought), bought_usdc=None if ambiguous else decimal_text(purchases_usdc),
+                turnover_usdc=None if ambiguous else decimal_text(turnover), ambiguous=ambiguous, latest=latest)
+
+
+def cohort(boards, events):
+    """Resolve membership before slicing. Only source rows can supply a board rank."""
+    if not events or events["stale"] or any(
+        not board or board["stale"] or board["period"] != period for board, period in zip(boards, PERIODS, strict=True)
+    ):
+        raise WorkspaceError(Failure.UNAVAILABLE, "The two boards and participant sample need fresh evidence.")
+    scopes = []
+    for board in boards:
+        ids = {row["address"] for row in board["rows"]}
+        if (not ids or len(ids) != len(board["rows"]) or not all(map(member, ids))
+                or len(ids) > BOARD_LIMIT):
+            raise WorkspaceError(Failure.INCOMPATIBLE, "Board membership could not be verified.")
+        scopes.append(ids)
+    union = scopes[0] | scopes[1]
+    cutoff = datetime.fromisoformat(events["observed_at"])
+    buyers = {}
+    seen = {}
+    for row in events["rows"]:
+        at = datetime.fromisoformat(row["at"])
+        if not cutoff-timedelta(days=LIGHT_DAYS) <= at <= cutoff:
+            continue
+        address = row["address"]
+        seen.setdefault(address, []).append(row)
+        if row["side"] == "BUY" and row["event"]:
+            grouped = buyers.setdefault(address, {})
+            old = grouped.get(row["event"])
+            if old is None or (row["at"],row["transaction"],row["asset"]) > (old["at"],old["transaction"],old["asset"]):
+                grouped[row["event"]] = row
+    outside = sorted(buyers.keys()-union, key=lambda a: sha256(("576455e:"+a).encode()).digest())
+    basis = dict(method=METHOD, participants=len(seen), buyers=len(buyers), additional=len(outside),
+                 overlap=len(scopes[0] & scopes[1]), rejected=events["rejected"],
+                 observed_at=events["observed_at"], more=events["more"],
+                 boards=[dict(period=b["period"], observed_at=b["observed_at"], size=len(b["rows"]),
+                              more=bool(b["next_cursor"])) for b in boards])
+    revision = digest([basis, boards, events])
+    findings = {}
+    for address in outside:
+        group = buyers[address]
+        latest = max(group.values(), key=lambda r: (r["at"],r["transaction"],r["asset"]))
+        facts = {key:value for key,value in latest.items() if key not in ("price","shares")}
+        findings[address] = dict(**facts, events=len(group), activity=activity(seen[address]),
+                                 priority=priority(cutoff,datetime.fromisoformat(latest["at"])))
+    return dict(revision=revision, basis=basis, findings=findings)
+
+
+def ordered_buyers(frame, order):
+    """Sort one frozen population before paging. Never promote on later outcomes."""
+    from fractions import Fraction
+
+    rows = list(frame["findings"].values())
+    if order == "seed":
+        return rows
+    if order in ("sparse","light"):
+        return [r for r in rows if (r["events"] == 1 if order == "sparse" else r["priority"] == "light")]
+    if order == "small":
+        def average(r):
+            facts = r["activity"]
+            n = facts["purchased_markets"]
+            cash = facts["bought_usdc"]
+            return (not cash or not n, Fraction(cash)/n if cash and n else 0, r["address"])
+        return sorted(rows, key=average)
+    return sorted(rows, key=lambda r: (-r["activity"][order], r["address"]))
+
+
+def read_page(index):
+    if index == len(PERIODS):
+        return data.public_read(EVENTS, participants)
+    return data.leaderboard(PERIODS[index], batch=BOARD_LIMIT)
+
+
+def evidence(frame, revision, address):
+    if frame and frame["revision"] == revision and address in frame["findings"]:
+        return dict(revision=revision, basis=frame["basis"], buyer=frame["findings"][address])
+    raise WorkspaceError(Failure.CONFLICT, "This sample changed or expired. Review the search before checking this wallet.")

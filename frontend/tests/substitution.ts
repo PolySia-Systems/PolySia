@@ -3,7 +3,7 @@ import { resolve } from "node:path"
 export async function substitute(
   page: Page,
   info: TestInfo,
-  mode: "isolated" | "inspection" | "edit" | "planner" | "statement",
+  mode: "isolated" | "inspection" | "edit" | "planner" | "statement" | "follower",
   probe = false
 ) {
   const isolated = mode === "isolated"
@@ -11,6 +11,80 @@ export async function substitute(
   const { build, normalizePath } = await import("vite")
   const dir = info.outputPath(probe ? "perturbed" : "substitution")
   const targets = new Map<string, string>()
+  if (mode === "follower") {
+    // Controlled receipt boundary only. Keep the actual comparison, exact money
+    // projection, request paths, disclosure and selection owners in the build.
+    targets.set(
+      "platform/workspace/independent.ts",
+      `
+      export * from "./independent.ts?qualified"
+      export function reportQuery(id, dates) {
+        const queryKey=["runExport",id,dates]
+        return {queryKey,retry:false,queryFn:({client})=>{
+        const link=client.getQueryData(["workspace"]).linked_runs.find(r=>r.run_id===id)
+        const address=link.address
+        const a = address[12] === "a"
+        const day=86400000, start=Date.parse(dates.from), stop=start+14*day
+        const config={leader:address,source:"public",start_ms:link.start_ms,draft:{id:link.draft_id,revision:link.draft_revision},budget:"10",latency_limit_ms:30000}
+        const point=(at_ms,equity_usd)=>({at_ms,equity_usd,allocation_usd:"10",status:"verified flat"})
+        const journal=[]
+        for(let t=start;t<stop;t+=30000)
+          journal.push({kind:"public_poll",occurred_ms:t,evidence:{floor_ms:t-30000,clipped:false},seq:journal.length+1})
+        const observations=[]
+        const add=(kind,evidence)=>journal.push({seq:journal.length+1,kind,evidence,occurred_ms:stop-100})
+        // Four independent conditions. Two wins, a loss and a flat at a half payout.
+        const outcomes=a?[["1.08","0.54","1.08"],["0.04","0.02","0.04"],["0.52","0.26","0"],["2","1","1"]]:
+                         [["0.36","0.18","0.36"],["0.08","0.04","0.08"],["0.04","0.02","0"],["2","1","1"]]
+        for(const [i,[size,gross,amount]] of outcomes.entries()){
+          const asset=String(i+1),condition="0x"+asset.repeat(64)
+          const event={asset,condition,id:"buy-"+asset,side:"BUY",leader:address,source_ms:stop-5000+i,received_ms:stop-100}
+          observations.push({event})
+          add("observed",{source_id:event.id,asset,action:"BUY"})
+          add("approved",{id:event.id,source_id:event.id,asset,condition,side:"BUY"})
+          const fee=i===0?(a?"0.50":"0.10"):"0.00"
+          add("matched",{intent_id:event.id,fee_usd:fee,gross_usd:gross,result:{fills:[{size,price:"0.50"}]}})
+        }
+        // Seventeen additional distinct markets missed, then another buy of
+        // the oldest winner. Its original purchase must stay outside the 20.
+        for(let i=5;i<=22;i++){
+          const asset=String(i===22?1:i)
+          const event={asset,condition:i===22?"0x"+"1".repeat(64):"0x"+i.toString(16).padStart(64,"0"),id:"skip-"+i,side:"BUY",leader:address,source_ms:stop-5000+i,received_ms:stop-100}
+          observations.push({event})
+          add("observed",{source_id:event.id,asset,action:"BUY"})
+          add("skipped",{source_id:event.id,reason:"No qualifying quote"})
+        }
+        for(const [i,[,,amount]] of outcomes.entries()){
+          const asset=String(i+1)
+          add("modeled_resolution",{asset,payout:i===3?"0.5":i===2?"0":"1",value:amount})
+          add("modeled_capital_return",{asset,amount})
+        }
+        journal.push({kind:"public_poll",occurred_ms:stop,evidence:{floor_ms:stop-30000,clipped:false},seq:journal.length+1})
+        const period={start_ms:start,end_exclusive_ms:stop,journal_through_seq:journal.length,
+          equity:{boundaries:[point(start,"10"),point(stop,a?"9.80":"10.10")]},
+          activity:{allocated_usd:"0",fees_usd:a?"0.50":"0.10"},cash_receipts:{missing:0},
+          decision_summary:{filled_orders:4,unfilled_orders:0,skipped:[{reason:"No qualifying quote",count:18}],follower_result_usd:a?"-0.20":"0.10"}}
+        const report={period,config,run:id}
+        client.setQueryData(["runExport",id,undefined],{config,run:id,journal,observations})
+        if(!a) window.addEventListener("coverage",()=>{
+          client.setQueryData(queryKey, {...report,period:{...period,equity:{boundaries:period.equity.boundaries.slice(0,1)}}})
+        },{once:true})
+        if(!a) window.addEventListener("allocation-example",()=>{
+          const known=d=>({...point(start+d*day,"115"),allocation_usd:"110"})
+          const opening={...point(start,"100"),allocation_usd:"100"}
+          const change=boundaries=>client.setQueryData(queryKey,{...report,period:{...period,
+            activity:{...period.activity,allocated_usd:"10"},equity:{boundaries}}})
+          change([opening,known(5),known(14)])
+          window.addEventListener("unmarked",()=>{
+            change([opening,known(5),{...known(8),status:"unmarked",equity_usd:null},known(9),known(14)])
+          },{once:true})
+          window.addEventListener("original",()=>client.setQueryData(queryKey,report),{once:true})
+        },{once:true})
+        return report
+        }}
+      }
+    `
+    )
+  }
   if (mode === "inspection") {
     targets.set(
       "app/destinations.ts",
@@ -84,38 +158,44 @@ export async function substitute(
       },
     ],
     resolve: {
-      alias: alternate
-        ? [{ find: /^\.\/App$/, replacement: resolve("tests/alternate.tsx") }]
-        : mode === "edit"
-          ? [
-              {
-                find: "@/features/builder/ui/workbench",
-                replacement: resolve("tests/workbench.tsx"),
-              },
-            ]
-          : [
-              {
-                find: /^@\/features\/discovery$/,
-                replacement: resolve(
-                  isolated ? "tests/preferences-only.tsx" : "tests/recompose.tsx"
-                ),
-              },
-              ...(isolated
-                ? [
-                    {
-                      find: /^@\/features\/(builder|library|independent|settings|operations|shared|wallets)$/,
-                      replacement: resolve("tests/preferences-only.tsx"),
-                    },
-                    { find: "@/features", replacement: resolve(dir, "absent") },
-                  ]
-                : [
-                    { find: "@/components/ui/avatar", replacement: resolve("tests/initials.tsx") },
-                    {
-                      find: "../../../brand/signal.svg",
-                      replacement: resolve("tests/initials.tsx"),
-                    },
-                  ]),
-            ],
+      alias:
+        mode === "follower"
+          ? []
+          : alternate
+            ? [{ find: /^\.\/App$/, replacement: resolve("tests/alternate.tsx") }]
+            : mode === "edit"
+              ? [
+                  {
+                    find: "@/features/builder/ui/workbench",
+                    replacement: resolve("tests/workbench.tsx"),
+                  },
+                ]
+              : [
+                  {
+                    find: /^@\/features\/discovery$/,
+                    replacement: resolve(
+                      isolated ? "tests/preferences-only.tsx" : "tests/recompose.tsx"
+                    ),
+                  },
+                  ...(isolated
+                    ? [
+                        {
+                          find: /^@\/features\/(builder|library|independent|settings|operations|shared|wallets)$/,
+                          replacement: resolve("tests/preferences-only.tsx"),
+                        },
+                        { find: "@/features", replacement: resolve(dir, "absent") },
+                      ]
+                    : [
+                        {
+                          find: "@/components/ui/avatar",
+                          replacement: resolve("tests/initials.tsx"),
+                        },
+                        {
+                          find: "../../../brand/signal.svg",
+                          replacement: resolve("tests/initials.tsx"),
+                        },
+                      ]),
+                ],
     },
   })
   const serve = (route: Route) => {

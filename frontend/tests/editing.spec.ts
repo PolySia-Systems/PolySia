@@ -1161,16 +1161,24 @@ test("public searches distinguish names and wallets and verify rules for just th
       action: "OPEN",
     }
     const rows =
-      panel === "positions"
-        ? [{ ...row, asset_id: position.asset_id, market_identity: position }]
-        : [at, at, null, "2026-12-09T14:00:00.010101Z"].map((time, i) => ({
+      panel === "history"
+        ? ["5", "8", "7"].map((value, i) => ({
             ...row,
-            label: "Observation " + i,
+            value,
             unit: "USDC",
-            event_kind: "TRADE",
-            action: "BUY",
-            at: time,
+            label: "Cumulative realized PnL",
+            at: "2026-12-0" + [2, 3, 5][i] + "T00:00:00Z",
           }))
+        : panel === "positions"
+          ? [{ ...row, asset_id: position.asset_id, market_identity: position }]
+          : [at, at, null, "2026-12-09T14:00:00.010101Z"].map((time, i) => ({
+              ...row,
+              label: "Observation " + i,
+              unit: "USDC",
+              event_kind: "TRADE",
+              action: "BUY",
+              at: time,
+            }))
     return r.fulfill({
       json: {
         source:
@@ -1277,6 +1285,17 @@ test("public searches distinguish names and wallets and verify rules for just th
   await page.keyboard.press("Escape")
   await expect(inspect).toBeFocused()
   expect(calls).toEqual(["activity", "activity", "positions", "rules", "rules"])
+  await choices.getByRole("button", { name: "PnL history" }).click()
+  await expect(page.getByText("Change 2.00 USDC", { exact: false })).toBeVisible()
+  const series = page.getByRole("region", { name: "Leader PnL history" })
+  await expect(series).toContainText("2026-12-05 UTC")
+  await series.getByRole("button", { name: "Previous UTC day" }).click()
+  await expect(series).toContainText("Missing")
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await expect(series).toContainText("2026-12-04 UTC")
+  await series.getByRole("button", { name: "Previous UTC day" }).press("Enter")
+  await expect(series).toContainText("2026-12-03T00:00:00Z")
+  expect(calls).toEqual(["activity", "activity", "positions", "rules", "rules", "history"])
 })
 test("copy result follows both wallet and attempt even when an earlier promise settles late", async ({
   page,

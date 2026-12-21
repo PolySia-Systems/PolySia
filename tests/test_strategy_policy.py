@@ -24,6 +24,31 @@ def window(a,b):
 
 
 class Strategy(TestCase):
+    def test_retained_timing_preserves_the_economic_denominator(self):
+        from polysia.discovery_timing import counts
+        leaders = ["0x" + str(i)*40 for i in range(10)]
+        late = dict(RULE, windows=[window(80,100)])
+        rows = [action(START+(250000 if i < 23 else 220000), id=str(i),
+                       leader=leaders[i%10], outcome_index=1, complete=True)
+                for i in range(100)]
+        for row in rows[-5:]:
+            del row["source_ms"]
+        rows[0]["received_ms"] = END
+        part = dict(id="fill", source_ms=START+250000, shares="11.02", price="0.40")
+        rows[1]["fragments"] = [part, part.copy()]
+        original = counts(late, leaders, rows + rows[::-1])
+        self.assertEqual(original, dict(inside=23, outside=72, unknown=5, total=100, unlinked=0,
+                                        expired_on_arrival=1))
+        revised = [*rows]
+        revised[2] = action(START+1000, id="2", leader=leaders[2], outcome_index=1, complete=True)
+        self.assertEqual(counts(late, leaders, revised), dict(original, inside=22, outside=73))
+        self.assertEqual(counts(late, leaders, rows), original)
+        self.assertEqual(counts(dict(late, clock="execution"), leaders, rows)["unknown"], 100)
+        self.assertEqual(counts(dict(late, outcomes=["78"]), leaders, rows)["total"], 0)
+        alias = dict(rows[1], id="alias")
+        self.assertEqual(counts(late, leaders, rows+[alias]),
+                         dict(original, total=99, inside=22, unlinked=2))
+
     def test_total_quote_and_signal_age_at_decision(self):
         for one_sided in (False, True):
             for source, age in product(("quote", "signal"), (29999, 30000, 30001, 32999, 34000, 59000)):

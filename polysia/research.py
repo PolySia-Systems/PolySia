@@ -22,6 +22,80 @@ class Strict(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
 
 
+def choice(unit, absent=None, *, owner="Builder", timing=None):
+    """Describe the same field used for strict input, review and generated editor guidance."""
+    shared = owner == "Shared"
+    preferences = owner == "Settings"
+    metadata = dict(category="preference" if preferences else "financial", owner=owner, unit=unit,
+                    scope="workspace" if preferences else "shared simulation" if shared else "strategy revision",
+                    operation="apply preference" if preferences else "review and confirm" if shared else "preview and save",
+                    timing=timing or ("After save" if preferences else "At shared start" if shared else
+                                      "New runs only. Existing runs keep their reviewed terms."),
+                    default=absent if absent is not None else "Required")
+    return Field(... if absent is None else None, json_schema_extra={"x-setting": metadata})
+
+
+DiscoveryField = Literal[
+    "wallet", "priority", "daily_copy", "realized", "leader_curve", "copy_net", "copy_wins",
+    "profit_gap", "profit_factor", "active_days", "recent_net", "recent_wins", "recent_gap",
+    "markets", "turnover_return", "average_buy", "opposite_inventory"
+]
+DiscoveryWidth = Annotated[int, Field(ge=128,le=480)]
+
+
+class TableLayout(Strict):
+    order: Annotated[list[DiscoveryField], Field(max_length=17)] = choice("column sequence", owner="Settings")
+    hidden: Annotated[list[DiscoveryField], Field(max_length=17)] = choice("hidden columns", owner="Settings")
+    widths: Annotated[dict[DiscoveryField,DiscoveryWidth], Field(max_length=17)] = choice("CSS pixels per column", owner="Settings")
+    pinned: DiscoveryField | None = choice("fixed measure", owner="Settings")
+    sort: DiscoveryField | None = choice("sort column", owner="Settings")
+    descending: bool = choice("descending order", owner="Settings")
+
+    @model_validator(mode="after")
+    def consistent(self):
+        keys = set(self.order)
+        if (len(keys) != len(self.order) or len(self.hidden) != len(set(self.hidden))
+                or not (set(self.hidden)|set(self.widths)) <= keys
+                or self.pinned and (self.pinned not in keys or self.pinned in self.hidden or self.pinned=="wallet")
+                or self.sort and self.sort not in keys):
+            raise ValueError("Check columns, widths and the pinned measure.")
+        return self
+
+
+class DiscoveryLayout(Strict):
+    predictions_advanced: TableLayout = choice("predictions columns", "Unchanged", owner="Settings")
+    combos_advanced: TableLayout = choice("combos columns", "Unchanged", owner="Settings")
+    perps_advanced: TableLayout = choice("perps columns", "Unchanged", owner="Settings")
+
+
+def stored_layout(raw):
+    """Project supported presentation IDs only. Preserve an explicit empty visible set."""
+    from typing import get_args
+    result = {}
+    if not isinstance(raw,dict):
+        return result
+    fields = get_args(DiscoveryField)
+    for key in DiscoveryLayout.model_fields:
+        if key not in raw:
+            continue
+        try:
+            saved = raw[key]
+            original = saved["order"]
+            if not isinstance(original,list) or not isinstance(saved["hidden"],list):
+                continue
+            order = list(dict.fromkeys(k for k in original if k in fields))
+            hidden = [k for k in order if k in saved["hidden"]]
+            new = [k for k in fields if k not in order]
+            layout = TableLayout(order=order+new, hidden=hidden+new,
+                widths={k:v for k,v in saved["widths"].items() if k in order},
+                pinned=saved.get("pinned") if saved.get("pinned") in order and saved.get("pinned") not in hidden else None,
+                sort=saved.get("sort") if saved.get("sort") in order else None,descending=saved["descending"])
+        except (KeyError,AttributeError,TypeError,ValidationError):
+            continue
+        result[key] = layout.model_dump()
+    return result
+
+
 def printable(value):
     if not value.isprintable() or not value.strip():
         raise ValueError("Expected printable text")
@@ -78,19 +152,6 @@ def revision_value(raw):
 
 def money(raw, label):
     return checked(_MONEY, raw, f"Enter {label} as a positive dollar amount with up to two decimal places.")
-
-
-def choice(unit, absent=None, *, owner="Builder", timing=None):
-    """Describe the same field used for strict input, review and generated editor guidance."""
-    shared = owner == "Shared"
-    preferences = owner == "Settings"
-    metadata = dict(category="preference" if preferences else "financial", owner=owner, unit=unit,
-                    scope="workspace" if preferences else "shared simulation" if shared else "strategy revision",
-                    operation="apply preference" if preferences else "review and confirm" if shared else "preview and save",
-                    timing=timing or ("After save" if preferences else "At shared start" if shared else
-                                      "New runs only. Existing runs keep their reviewed terms."),
-                    default=absent if absent is not None else "Required")
-    return Field(... if absent is None else None, json_schema_extra={"x-setting": metadata})
 
 
 class Allocation(Strict):

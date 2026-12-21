@@ -2,12 +2,96 @@
 
 from polysia.strategy_policy import EXIT_POLICIES, HOLD_TO_RESOLUTION
 
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 REQUIRED_PREFERENCES = dict(budget_usd="50.00", entry_usd="5.00", policy=HOLD_TO_RESOLUTION,
                            appearance="system", time_zone="UTC")
 # Schema 12 snapshots can predate the optional display choice.
 DEFAULT_PREFERENCES = dict(REQUIRED_PREFERENCES, table_spacing="auto")
 DEFAULT_READ_CAPS = dict(concurrency=None, budget=None)
+
+# Correlated with discovery_searches AS s. Only immutable operation effects
+# establish control. A worker pause pins its exact generation and usage until
+# the next command. Joining an existing search confers no authority.
+INVALID_SEARCH = """
+NOT EXISTS (SELECT FROM public.discovery_requests r WHERE r.search_id=s.id AND r.reference=s.id)
+OR EXISTS (SELECT FROM public.discovery_requests r
+     CROSS JOIN LATERAL (SELECT r.request->'command' AS cmd,r.request->'applied' AS effect) e
+     WHERE r.search_id=s.id AND (cmd->>'lifetime' IS DISTINCT FROM s.lifetime::text
+        OR cmd->>'reference' IS DISTINCT FROM r.reference::text
+        OR effect->>'lifetime' IS DISTINCT FROM s.lifetime::text
+        OR effect->>'reference' IS DISTINCT FROM r.reference::text
+        OR effect->>'search' IS DISTINCT FROM s.id::text
+        OR effect->>'expires_ms' IS DISTINCT FROM s.expires_ms::text
+        OR effect->'units' IS DISTINCT FROM s.scope->'units'
+        OR effect->'cycles' IS DISTINCT FROM s.scope->'cycles'
+        OR effect->'minutes' IS DISTINCT FROM s.scope->'minutes'
+        OR ((effect->>'generation')::int BETWEEN 1 AND s.generation
+            AND (effect->>'used')::int BETWEEN 0 AND s.attempts
+            AND (effect->>'completed')::int BETWEEN 0 AND s.cycles
+            AND (effect->>'ceiling')::int BETWEEN 0 AND (s.scope->>'units')::int
+            AND (CASE cmd->>'action'
+                WHEN 'start' THEN cmd->'units'=effect->'units' AND cmd->'minutes'=effect->'minutes'
+                    AND cmd->'cycles'=effect->'cycles' AND effect->>'phase' IN ('ready','running')
+                    AND effect->'ceiling'=effect->'units'
+                    AND (r.reference<>s.id OR effect->>'phase'='ready')
+                WHEN 'limit' THEN effect->>'phase'='paused' AND cmd->'ceiling'=effect->'ceiling'
+                WHEN 'resume' THEN effect->>'phase'='ready'
+                WHEN 'stop' THEN effect->>'phase'='stopped'
+                ELSE false END)
+            AND (cmd->>'action'='start' OR (cmd->>'search'=s.id::text
+                AND (cmd->>'generation')::int+1=(effect->>'generation')::int))) IS DISTINCT FROM true))
+OR EXISTS (
+    -- Join receipts never transfer authority. Only the original start and
+    -- subsequent controls can change the cap or release a paused worker.
+    WITH changes AS (
+        SELECT r.request->'pause' AS pause, r.request->'command'->>'action' AS action,
+               (e->>'generation')::int AS gen, (e->>'ceiling')::int AS cap,
+               (e->>'used')::int AS spent, (e->>'completed')::int AS done
+        FROM public.discovery_requests r
+        CROSS JOIN LATERAL (SELECT r.request->'applied' AS e) a
+        WHERE r.search_id=s.id AND (r.reference=r.search_id OR r.request->'command'->>'action'<>'start')
+    ), ordered AS (
+        SELECT *, lag(action) OVER w AS prior, lag(cap) OVER w AS prior_cap,
+               lag(gen) OVER w AS epoch, lag(spent) OVER w AS used, lag(done) OVER w AS completed,
+               lead(gen) OVER w AS successor, lag(pause) OVER w AS prior_pause
+        FROM changes WINDOW w AS (ORDER BY gen)
+    )
+    SELECT FROM ordered o
+    WHERE (prior IS NULL AND (action<>'start' OR gen<>1 OR spent<>0 OR done<>0))
+       OR (prior IS NOT NULL AND (gen<=epoch OR prior='stop' OR spent<used OR done<completed
+           OR spent>greatest(used,prior_cap)
+           OR (action<>'limit' AND cap<>prior_cap)
+           OR ((gen=epoch+1 OR prior='limit') AND (spent<>used OR done<>completed))
+           OR (prior='limit' AND gen<>epoch+1)
+           OR (prior<>'limit' AND (done-completed>gen-epoch-1-(action='resume')::integer
+               OR (action='resume' AND gen=epoch+2 AND spent<>used)))))
+       OR (pause IS NOT NULL AND action NOT IN ('start','resume'))
+       OR (prior_pause IS NOT NULL AND prior_pause IS DISTINCT FROM
+           jsonb_build_array(gen-1,spent,done))
+       OR (action='resume' AND prior<>'limit' AND prior_pause IS NULL)
+       OR (action='resume' AND (spent>=cap OR done>=(s.scope->>'cycles')::int))
+       OR (successor IS NULL AND (
+           (s.phase<>'stopped' AND pause IS DISTINCT FROM
+              CASE WHEN s.phase='paused' AND action IN ('start','resume')
+                   THEN jsonb_build_array(s.generation,s.attempts,s.cycles) END)
+           OR cap<>coalesce(s.scope->>'ceiling',s.scope->>'units')::int
+           OR s.attempts>greatest(spent,cap)
+           OR (action IN ('start','resume') AND s.generation>gen AND (
+               s.cycles-done>s.generation-gen-(s.phase IN ('paused','stopped','running'))::integer
+               OR (s.phase IN ('ready','complete') AND s.cycles=done)
+               OR (s.phase='paused' AND s.reason='adjusted')
+               OR (s.phase='paused' AND s.reason NOT IN ('storage','limit')
+                   AND s.generation-gen<=1+s.cycles-done)
+               OR (s.phase IN ('paused','stopped') AND s.generation=gen+1 AND s.attempts<>spent)))
+           OR ((gen=s.generation OR action IN ('stop','limit'))
+               AND (spent<>s.attempts OR done<>s.cycles))
+           OR (s.phase='complete' AND s.cycles<>(s.scope->>'cycles')::int AND s.attempts<>cap)
+           OR (s.phase IN ('ready','paused','running') AND s.cycles>=(s.scope->>'cycles')::int)
+           OR (s.phase='ready' AND s.attempts>=cap)
+           OR (gen=s.generation AND s.phase<>CASE action WHEN 'limit' THEN 'paused'
+               WHEN 'stop' THEN 'stopped' ELSE 'ready' END)
+           OR (gen<s.generation AND action IN ('stop','limit') AND s.phase<>'stopped'))))
+"""
 
 STRATEGY_CONSTRAINT = f"""
 EXISTS (SELECT FROM pg_constraint
@@ -18,6 +102,12 @@ EXISTS (SELECT FROM pg_constraint
 
 # Match the columns used by installed workspace queries.
 REQUIRED_COLUMNS = {
+    "discovery_searches": dict(id="uuid", lifetime="uuid", scope="jsonb", generation="integer",
+                               phase="text", reason="text", attempts="integer", cycles="integer",
+                               created_ms="bigint", expires_ms="bigint", due_ms="bigint", lease_ms="bigint",
+                               checkpoint="jsonb", published="jsonb"),
+    "discovery_requests": dict(reference="uuid", search_id="uuid", request="jsonb"),
+    "discovery_pages": dict(id="text", facts="jsonb"),
     "execution_accounts": dict(wallet="text", lifetime="uuid", owner_ref="text", revision="bigint", policy="jsonb",
                                paused="boolean", generation="bigint", stopped="boolean"),
     "execution_intents": dict(id="uuid", wallet="text", draft="uuid", source_action="text", status="text",
@@ -51,6 +141,9 @@ REQUIRED_COLUMNS = {
 
 # Keys used by workspace upserts, single-row lookups, replay ordering and deduplication.
 REQUIRED_KEYS = {
+    ("discovery_searches", ("id",)),
+    ("discovery_requests", ("reference",)),
+    ("discovery_pages", ("id",)),
     ("execution_accounts", ("wallet",)),
     ("execution_intents", ("id",)),
     ("execution_intents", ("draft","source_action","wallet")),
@@ -78,6 +171,7 @@ REQUIRED_KEYS = {
 
 # A deferred duplicate can also be inferred for ON CONFLICT and break the upsert.
 CONFLICT_KEYS = {
+    ("discovery_pages", ("id",)),
     ("discovery_selections", ("address","family")),
     ("discovery_observations", ("id",)),
     ("discovery_drafts", ("id",)),

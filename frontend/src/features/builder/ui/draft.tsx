@@ -1,3 +1,4 @@
+import { utc } from "@/platform/format/time"
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible"
 import { formatDecimal } from "@/financial/decimal"
 import { DraftReference, DraftSummary, Terms } from "./terms"
@@ -165,6 +166,44 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
             )}
             <MarketLabel value={proposal.input.rules} market={s.request?.market} />
             <Terms wallets={s.identities} draft={proposal.input} />
+            {"timing" in proposal && proposal.timing ? (
+              <section aria-label="Historical timing" className="my-3 space-y-1">
+                <h4>Timing of {proposal.timing.total} recorded purchases · supplied Replay</h4>
+                <p className="tabular-nums">
+                  In window {proposal.timing.inside} · Outside window {proposal.timing.outside} ·
+                  Timing unknown {proposal.timing.unknown}
+                </p>
+                <p>
+                  {proposal.timing.expired_on_arrival} in-window signals expired by arrival.
+                  Dispatch and fills need a run with these terms.
+                </p>
+                <Collapsible>
+                  <CollapsibleTrigger>History and missing evidence</CollapsibleTrigger>
+                  <CollapsibleContent className="wrap-anywhere">
+                    <p>
+                      {proposal.timing.unlinked} unlinked. Missing or disputed clocks and market
+                      schedules leave timing unknown. Coverage between supplied events is
+                      unverified.
+                    </p>
+                    <p>
+                      {utc(proposal.timing.start_ms)} to {utc(proposal.timing.through_ms)} ·{" "}
+                      {proposal.timing.clock} time
+                    </p>
+                    <p>
+                      Run {proposal.timing.run} · journal through {proposal.timing.cutoff}
+                    </p>
+                  </CollapsibleContent>
+                </Collapsible>
+              </section>
+            ) : proposal.review &&
+              (proposal.input.rules?.windows ||
+                proposal.input.rules?.first_seconds ||
+                proposal.input.rules?.last_seconds) ? (
+              <p>
+                Timing history unavailable. A single retained Replay with attributable purchases is
+                needed. Public activity alone cannot verify whole purchases.
+              </p>
+            ) : null}
             {proposal.review && (
               <Collapsible className="wrap-anywhere">
                 <CollapsibleTrigger>

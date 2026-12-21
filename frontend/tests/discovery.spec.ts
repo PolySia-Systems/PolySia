@@ -1,4 +1,4 @@
-import { sample } from "./observations.ts"
+import { frozenPair, sample, standingFacts } from "./observations.ts"
 import { test, expect, type Page, type TestInfo } from "@playwright/test"
 import { AxeBuilder } from "@axe-core/playwright"
 import { substitute } from "./substitution.ts"
@@ -1797,3 +1797,1054 @@ test("a long RTL reading keeps the signed amount, unit and clipboard identity", 
   await page.keyboard.press("Escape")
   await expect(button(page, "Workspace menu · Discovery")).toBeFocused()
 })
+
+test("one search retains an event buyer and a leader through interrupted Shadow comparison", async ({
+  page,
+}, info) => {
+  const ranked = await (
+    await page.request.get(
+      sample + "/api/explore-board?family=predictions&category=overall&period=all&sort=pnl"
+    )
+  ).json()
+  const address = (digit: string) => "0x" + "1".repeat(10) + digit + "1".repeat(29)
+  const leader = { ...ranked.rows[0], address: address("a"), name: "Namesake" }
+  const observed_at = ranked.observed_at
+  const receipt = {
+    revision: "b".repeat(64),
+    window: { page: 1, order: "seed", total: 1 },
+    ranked: { ...ranked, rows: [leader], next_cursor: null },
+    basis: {
+      method: "overall-buyers.v1",
+      observed_at,
+      participants: 5,
+      buyers: 3,
+      additional: 1,
+      overlap: 2,
+      rejected: 0,
+      more: true,
+      boards: ["all", "week"].map((period) => ({ period, observed_at, size: 13, more: true })),
+    },
+    buyers: [
+      {
+        address: address("b"),
+        name: "Namesake",
+        at: observed_at,
+        activity: {
+          days: 2,
+          markets: 2,
+          purchases: 3,
+          purchased_markets: 2,
+          bought_usdc: "18",
+          turnover_usdc: "22",
+          ambiguous: 0,
+          latest: observed_at,
+        },
+        events: 1,
+        event: "Final",
+        condition: "0x" + "a".repeat(64),
+        asset: "1",
+        transaction: "0x" + "b".repeat(64),
+        side: "BUY",
+        priority: "recent",
+      },
+    ],
+  }
+  let reads = 0
+  const grantFlow = await searchReplies(
+    page,
+    () => {
+      reads++
+      return receipt
+    },
+    true
+  )
+  const workspace = await (await page.request.get(sample + "/api/workspace")).json()
+  const drafts = ["a", "b"].map((digit) => ({
+    id: digit + "73016db-a050-453d-8201-930b575c4224",
+    address: address(digit),
+    revision: 1,
+    name: "Namesake",
+    budget_usd: "10.00",
+    entry_usd: "1.00",
+    policy: "hold_to_resolution",
+    preview: "Inactive draft",
+    edit_base: digit.repeat(64),
+    terms_id: digit.repeat(64),
+  }))
+  const linked_runs = drafts.map(({ id, address, name, revision }, i) => ({
+    run_id: (i ? "b" : "a") + "53016db-a050-453d-8201-930b575c4224",
+    address,
+    name,
+    draft_id: id,
+    draft_revision: revision,
+    source: "public",
+    start_ms: Math.floor(Date.now() / 86400000) * 86400000 - 14 * 86400000 - 1,
+  }))
+  const selections = drafts.map(({ address, name }, i) => ({
+    address,
+    name,
+    family: "predictions",
+    revision: 1,
+    visible: true,
+    label: "",
+    note: "",
+    saved_at: observed_at,
+    evidence: standingFacts(
+      ranked,
+      { ...ranked.rows[i], address, name },
+      (i ? "c" : "d").repeat(64)
+    ),
+  }))
+  await page.route("**/api/workspace", (r) =>
+    r.fulfill({ json: { ...workspace, drafts, linked_runs, selections } })
+  )
+  await substitute(page, info, "follower")
+  await button(page, "Find traders").click()
+  expect(reads).toBe(0)
+  const limits = page.getByRole("button", { name: /Scope and limits/ })
+  await limits.click()
+  await option(page, "Cycles", "Twice · 90 s apart")
+  await button(page, "Start two checks").click()
+  for (let i = 0; i < 2; i++) {
+    await button(page, "Check search receipt").click()
+    await expect(page.getByText(/Search receipt mismatch/)).toBeVisible()
+    await expect(button(page, "Start two checks")).toBeDisabled()
+    await expect(page.getByRole("table", { name: "Traders in the sample" })).toHaveCount(0)
+  }
+  await button(page, "Check search receipt").click()
+  const grid = page.getByRole("table", { name: "Traders in the sample" })
+  await expect(grid).toContainText("Rank unchecked")
+  await page.setViewportSize({ width: 390, height: 844 })
+  await option(page, "Pause and change limit for search 1", "2 attempts")
+  const warning = page.getByRole("alert").filter({ hasText: "Requested cap" })
+  await expect(warning).toBeInViewport({ ratio: 1 })
+  await expect(button(page, "Check search receipt")).toBeFocused()
+  for (let i = 0; i < 13; i++) {
+    await button(page, "Check search receipt").click()
+    await expect(page.getByText(/Search receipt mismatch/)).toBeVisible()
+    await expect(button(page, "Start two checks")).toBeDisabled()
+    await expect(button(page, "Resume within grant")).toHaveCount(0)
+    await expect(warning).toContainText("3 of 6 attempts spent")
+  }
+  await limits.click()
+  await expect(limits).toHaveAttribute("aria-expanded", "false")
+  await button(page, "Check search receipt").click()
+  await expect(limits).toHaveAttribute("aria-expanded", "true")
+  await expect(
+    page.getByText(/Confirmed cap 2 · 3 spent at change.*Current cap 5 · 4 spent/)
+  ).toBeVisible()
+  await expect(page.getByRole("group", { name: "Search allowance 1" })).toBeFocused()
+  await expect(button(page, "Open dated result")).toBeInViewport({ ratio: 1 })
+  await expect(page.getByText(/1 attempts left/)).toBeVisible()
+  await expect(button(page, "Resume within grant")).toBeInViewport({ ratio: 1 })
+  // The directory arrives after a verified receipt. It cannot acknowledge
+  // a command, replace the tab's evidence or change its identity.
+  const back = button(page, "Back to Standard")
+  const enter = button(page, "Find traders")
+  type Grant = import("../src/generated/api/types.gen.ts").SearchGrant
+  const retry = button(page, "Check search history")
+  const conflict = page.getByRole("alert").filter({ hasText: "Current allowance unknown" })
+  // A settled pause cannot be rewritten under the same server control, even
+  // if a contradictory directory also offers an action. No mutation follows.
+  grantFlow.refresh = (rows) => [{ ...(rows[0] as Grant), generation: 8, used: 5 }]
+  await back.click()
+  await enter.click()
+  await expect(conflict).toContainText("Confirmed cap 2 · 3 spent at change.")
+  await limits.click()
+  await expect(button(page, "Resume within grant")).toHaveCount(0)
+  await expect(page.getByText(/Current cap 5 · 5 spent/)).toHaveCount(0)
+  expect(grantFlow.writes).toEqual(["start", "limit"])
+  // The same paused state can be read-only. Only the server grants actions.
+  grantFlow.refresh = (rows) => [{ ...(rows[0] as Grant), actions: [] }]
+  await retry.click()
+  await expect(conflict).toHaveCount(0)
+  await expect(button(page, "Resume within grant")).toHaveCount(0)
+  await expect(button(page, "Stop & retire")).toHaveCount(0)
+  await expect(page.getByRole("combobox", { name: /Pause and change/ })).toHaveCount(0)
+  await expect(button(page, "Open dated result")).toBeEnabled()
+  grantFlow.refresh = (rows) => rows
+  await back.click()
+  await enter.click()
+  await expect(button(page, "Start two checks")).toBeEnabled()
+  await expect(
+    page.getByText(/Confirmed cap 2 · 3 spent at change.*Current cap 5 · 4 spent/)
+  ).toBeVisible()
+  expect(grantFlow.writes).toEqual(["start", "limit"])
+  await limits.click()
+  await button(page, "Resume within grant").click()
+  await expect(page.getByText(/Resume requested/)).toBeInViewport({ ratio: 1 })
+  await button(page, "Check search receipt").click()
+  await grantFlow.requested.promise
+  await back.click()
+  await expect(enter).toBeVisible()
+  grantFlow.release.resolve()
+  await grantFlow.delivered.promise
+  await enter.click()
+  await expect(button(page, "Start two checks")).toBeEnabled()
+  await limits.click()
+  expect(grantFlow.writes).toEqual(["start", "limit", "resume"])
+  await expect(
+    page.getByText(/Confirmed resume · cap 5 · 4 spent at change.*Current cap 1 · 5 spent/)
+  ).toBeVisible()
+  await expect(page.getByText(/0 attempts left/)).toBeVisible()
+  await expect(button(page, "Resume within grant")).toHaveCount(0)
+  await expect(button(page, "Start two checks")).toBeEnabled()
+  await limits.click()
+
+  // A directory cannot rewrite the latest control, even if it is newer than
+  // this tab's command. A separate grant remains usable throughout.
+  const other = "417bcdb3-a3f1-4d4a-9c95-510a40645698"
+  const newer = "4b5a06ec-5276-40c3-8de6-532d36289baf"
+  const changeDirectory = (generation: number, distinct: boolean, spent = 5, invalid = false) => {
+    grantFlow.refresh = (rows) => {
+      const original = rows[0] as Grant
+      const sibling: Grant = {
+        ...original,
+        search: other,
+        control: other,
+        generation: 2,
+        used: 3,
+        ceiling: 6,
+        phase: "ready",
+        reason: "",
+        settled: false,
+        actions: ["limit", "stop"],
+      }
+      return [
+        sibling,
+        {
+          ...original,
+          generation,
+          used: spent,
+          ceiling: 6,
+          control: distinct ? newer : original.control,
+          actions: invalid ? null : ["limit", "resume", "stop"],
+        },
+      ]
+    }
+  }
+  changeDirectory(10, false)
+  await back.click()
+  await enter.click()
+  await expect(conflict).toContainText("Search 1 · Confirmed resume · cap 5 · 4 spent at change.")
+  await expect(conflict).toBeInViewport()
+  await limits.click()
+  async function withheld() {
+    await expect(retry).toBeEnabled()
+    await expect(conflict).toBeVisible()
+    await expect(button(page, "Resume within grant")).toHaveCount(0)
+    await expect(page.getByRole("group", { name: "Search allowance 1" })).toHaveCount(0)
+    await expect(
+      page.getByRole("group", { name: "Search allowance 2" }).getByRole("combobox")
+    ).toBeEnabled()
+    await expect(page.getByText(/Current cap 6/)).toHaveCount(0)
+    await expect(grid).toBeVisible()
+  }
+  await withheld()
+  for (const [generation, distinct, spent, invalid] of [
+    [10, true, 5, false],
+    [11, false, 5, false],
+    [11, true, 4, false],
+    [11, true, 5, true],
+  ] as const) {
+    changeDirectory(generation, distinct, spent, invalid)
+    await retry.click()
+    await withheld()
+  }
+  changeDirectory(11, true)
+  await retry.click()
+  await expect(conflict).toHaveCount(0)
+  await expect(page.getByRole("group", { name: "Search allowance 1" })).toBeFocused()
+  await expect(
+    page.getByText(
+      /Confirmed resume · cap 5 · 4 spent at change.*A later edit applies.*Current cap 6 · 5 spent/
+    )
+  ).toBeVisible()
+  await expect(button(page, "Resume within grant")).toBeEnabled()
+  expect(grantFlow.writes).toEqual(["start", "limit", "resume"])
+  await limits.click()
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await grid.getByRole("checkbox").nth(0).check()
+  await grid.getByRole("checkbox").nth(1).check()
+  await button(page, "Compare 2 selected traders").click()
+  const sheet = page.getByRole("dialog")
+  await expect(sheet).toContainText("Outside both sampled lists")
+  await button(page, "Compare 14 days of Shadow results").click()
+  const result = page.getByRole("region", { name: "Shadow comparison" })
+  for (const width of [1440, 320]) {
+    await page.setViewportSize({ width, height: 844 })
+    await expect(result).toContainText("After fees, B led by 0.30 USD")
+    await expect(result).toContainText("Before fees, A led by 0.10 USD")
+    await expect(result).toContainText("A paid 0.40 USD more in fees")
+    const budget = sheet.getByRole("button", { name: "Check budget in Builder" })
+    await expect(budget).toHaveCount(1)
+    await expect(budget).toBeInViewport({ ratio: 1 })
+    expect(
+      await budget.evaluate((el) => {
+        const r = el.getBoundingClientRect()
+        return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+      })
+    ).toBe(true)
+    const keyFigure = result.getByText("After fees, B led by 0.30 USD.", { exact: true })
+    await expect(keyFigure).toBeInViewport({ ratio: 1 })
+    const controls = await keyFigure.evaluate((el) => parseFloat(getComputedStyle(el).fontSize))
+    const rankedSize = await sheet
+      .locator("dd")
+      .first()
+      .evaluate((el) => parseFloat(getComputedStyle(el).fontSize))
+    expect(controls).toBeGreaterThan(rankedSize)
+    for (const [id, digit] of [
+      ["A", "a"],
+      ["B", "b"],
+    ])
+      await expect(result).toContainText(id + " · " + address(digit))
+    await reflow(page)
+    await capture(page, info, "costs-" + width)
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event("coverage"))
+    })
+    await expect(result).toContainText("Closing receipt unavailable")
+    await expect(result).not.toContainText("led by")
+    await expect(result).toContainText("Previous comparison")
+    await expect(result).toContainText("B ahead by 0.30 USD")
+    await expect(result).toContainText("0.50")
+    await button(page, "Check report again").click()
+    await expect(result).toContainText("B led by 0.30 USD")
+  }
+  const receipts = result.getByRole("button", { name: "Daily changes and receipt" })
+  for (const [i, amount] of ["−0.24", "0.02"].entries()) {
+    await receipts.nth(i).click()
+    const recent = result.getByText(/Latest 20 of 21 observed markets/)
+    await expect(recent).toContainText(amount)
+    await expect(recent).toContainText("17 missed")
+    await receipts.nth(i).click()
+  }
+  await button(page, "Compare daily changes").click()
+  const series = page.getByRole("region", { name: "Daily copy PnL", exact: true })
+  await expect(series).toContainText("14/14 days covered")
+  await expect(series).toContainText("0.20")
+  await expect(series).toContainText("0.10")
+  await button(page, "Previous UTC day").click()
+  await expect(series).toContainText("0.00")
+  await option(page, "Chart range", "±1 day")
+  await expect(series).toContainText("3/3 days covered")
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await expect(series).toContainText("3/3 days covered")
+  await button(page, "Next UTC day").click()
+  await expect(series).toContainText("0.20")
+  await option(page, "Chart range", "Full period")
+  await expect(series).toContainText("14/14 days covered")
+  await button(page, "Day evidence · A").click()
+  await expect(series).toContainText("Same-day matches · fees included once.")
+  await expect(series).toContainText("buy-1 · 1 fill · gross 0.54 USD · fee 0.50 USD")
+  await page.evaluate(() => window.dispatchEvent(new Event("allocation-example")))
+  await expect(result).toContainText("Difference unavailable")
+  for (let i = 0; i < 9; i++) await button(page, "Previous UTC day").click()
+  await button(page, "Day evidence · B").click()
+  await expect(series).toContainText("Equity 100.00 → 115.00 USD · net inflow 10.00 USD")
+  await expect(series.locator("p").filter({ hasText: /^\+?5\.00 USD$/ })).toHaveCount(1)
+  await expect(series).toContainText("No match recorded this day.")
+  await page.evaluate(() => window.dispatchEvent(new Event("unmarked")))
+  await expect(series).toContainText("12/14 days covered")
+  await page.evaluate(() => window.dispatchEvent(new Event("original")))
+  await expect(result).toContainText("B led by 0.30 USD")
+  await page.keyboard.press("Escape")
+  await button(page, "Back to Standard").click()
+  await expect(table(page)).toBeVisible()
+  await button(page, "Find traders").click()
+  await expect(button(page, "Compare 2 selected traders")).toBeEnabled()
+  await exerciseColumns(page, info, { ...workspace, drafts, linked_runs, selections })
+  expect(reads).toBe(1)
+  await checkRunningLimit(page)
+  await checkFrozenPair(page, ranked, workspace)
+})
+
+async function exerciseColumns(
+  page: Page,
+  info: TestInfo,
+  workspace: import("../src/generated/api/types.gen.ts").WorkspaceResponse
+) {
+  const grid = page.getByRole("table", { name: "Traders in the sample" })
+  const boxes = grid.getByRole("checkbox")
+  let writes = 0,
+    readback = 0
+  let current = workspace
+  const save = async (route: import("@playwright/test").Route) => {
+    const body = route.request().postDataJSON()
+    expect(body.revision).toBe(current.revision)
+    expect(Object.keys(body.preferences)).toEqual(["discovery_layout"])
+    const view = body.preferences.discovery_layout.predictions_advanced
+    expect(view.pinned).toBe(writes === 0 ? "markets" : null)
+    expect(view.widths).toEqual(writes === 0 ? { markets: 224 } : {})
+    writes++
+    current = {
+      ...current,
+      revision: current.revision + 1,
+      preferences: { ...current.preferences, ...body.preferences },
+    }
+    if (writes === 1) return route.abort()
+    return route.fulfill({
+      json: {
+        period: current.period,
+        preferences: current.preferences,
+        revision: current.revision,
+      },
+    })
+  }
+  const read = async (route: import("@playwright/test").Route) => {
+    readback++
+    return route.fulfill({ json: current })
+  }
+  await page.route("**/api/settings", save)
+  await page.route("**/api/workspace", read)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const keys = () => boxes.evaluateAll((nodes) => nodes.map((el) => el.getAttribute("aria-label")))
+  const original = await keys()
+  expect(new Set(original).size).toBe(2)
+  for (const name of ["Trader evidence", "Risk", "My copy", "My layout"]) {
+    await option(page, "Research view", name)
+    expect(await keys()).toEqual(original)
+    await expect(grid.getByRole("checkbox", { checked: true })).toHaveCount(2)
+    if (name === "My copy") {
+      await expect(grid.getByText("66.7", { exact: true })).toHaveCount(2)
+      await expect(grid.getByText("0.23", { exact: true })).toHaveCount(1)
+      await expect(grid.getByText("6.00", { exact: true })).toHaveCount(1)
+      await expect(grid).toContainText("-0.20")
+    }
+    if (name === "Risk") {
+      await expect(grid).toContainText("9.00")
+      await button(page, "Customize").click()
+      await button(page, "Hide Two-sided exposure").click()
+      await button(page, "Cancel").click()
+      await expect(grid.getByRole("columnheader", { name: "Two-sided exposure" })).toHaveCount(1)
+    }
+  }
+  expect(writes).toBe(0)
+  await button(page, "Customize").click()
+  const editor = page.getByRole("dialog", { name: "Research columns" })
+  await expect(editor).toContainText("4 of 17 selected")
+  for (const name of [
+    "Review priority",
+    "Daily copy PnL",
+    "Leader PnL history",
+    "Simulated net PnL",
+    "Copy win rate",
+    "Copy profit gap",
+    "Copy profit factor",
+    "Recent copy PnL",
+    "Recent copy win rate",
+    "Recent copy profit gap",
+    "PnL / cash turnover",
+    "Average bought per market",
+    "Two-sided exposure",
+  ])
+    await button(page, "Show " + name).click()
+  await expect(editor).toContainText("17 of 17 selected")
+  await button(page, "Move Markets traded earlier").click()
+  await button(page, "Pin Markets traded").click()
+  await option(page, "Markets traded width", "224 px")
+  await button(page, "Apply layout").click()
+  await expect(editor).toContainText("Matching values found")
+  await button(page, "Done").click()
+  await expect(grid.getByRole("columnheader")).toHaveCount(18)
+  expect([writes, readback]).toEqual([1, 1])
+  const markets = grid.getByRole("columnheader", { name: "Markets traded" })
+  await expect(markets).toHaveCSS("position", "sticky")
+  await expect(markets).toHaveCSS("width", "224px")
+  await capture(page, info, "columns-wide")
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(page.getByText(/pin paused/)).toBeVisible()
+  await expect(grid.getByRole("checkbox", { checked: true })).toHaveCount(2)
+  // The heading observer can move Compare during resize. Verify the one
+  // actionable target before measuring every control on the settled layout.
+  const compare = button(page, "Compare 2 selected traders")
+  await expect(compare).toHaveCount(1)
+  await expect(compare).toBeInViewport({ ratio: 1 })
+  await compare.click({ trial: true })
+  await reflow(page)
+  await capture(page, info, "columns-narrow")
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await expect(markets).toHaveCSS("position", "sticky")
+  await button(page, "Customize").click()
+  await option(page, "Markets traded width", "Auto · 162 px")
+  await button(page, "Hide Markets traded").click()
+  await button(page, "Hide Trader").click()
+  await button(page, "Apply layout").click()
+  await expect(editor).toContainText("Saved.")
+  await button(page, "Done").click()
+  await expect(markets).toHaveCount(0)
+  await expect(grid.getByRole("button", { name: /Inspect/ })).toHaveCount(2)
+  await button(page, "Customize").click()
+  await button(page, "Show Markets traded").click()
+  await expect(button(page, "Pin Markets traded")).toBeVisible()
+  await button(page, "Cancel").click()
+  expect([writes, readback]).toEqual([2, 1])
+  await page.unroute("**/api/settings", save)
+  await page.unroute("**/api/workspace", read)
+}
+async function searchReplies(
+  page: Page,
+  response: (cursor?: string) => unknown,
+  loseFirst = false
+) {
+  const lifetime = "f025abd3-938e-40f5-8561-6bf1041da911"
+  let stored: { reference: string; [key: string]: unknown } | undefined
+  let sample: unknown
+  const flow = {
+    requested: Promise.withResolvers<void>(),
+    release: Promise.withResolvers<void>(),
+    delivered: Promise.withResolvers<void>(),
+    writes: [] as string[],
+    refresh: (rows: unknown[]) => rows,
+  }
+  let listed: unknown[] = []
+  let checks = 0
+  let expires = 0
+  await page.route(/\/api\/explore-sample(?:\?.*)?$/, async (route) => {
+    const now_ms = Date.now()
+    const lookup = new URL(route.request().url()).searchParams.get("reference")
+    if (route.request().method() === "GET" && !lookup)
+      return route.fulfill({
+        json: {
+          lifetime,
+          now_ms,
+          selected: null,
+          request: null,
+          applied: null,
+          can_start: true,
+          sample: null,
+          history: flow.refresh(listed),
+        },
+      })
+    if (!lookup) {
+      flow.writes.push(route.request().postDataJSON().action)
+      if (loseFirst && stored) {
+        if (stored.action === "limit") {
+          stored = route.request().postDataJSON()
+          expect(stored).toMatchObject({
+            lifetime,
+            action: "resume",
+            generation: 7,
+            search: "ab154ac3-4ba8-4a47-8df9-52ac155f1381",
+          })
+          checks = 0
+          return route.abort()
+        }
+        expect(stored.action).toBe("start")
+        stored = route.request().postDataJSON()
+        expect(stored).toMatchObject({
+          lifetime,
+          action: "limit",
+          search: "ab154ac3-4ba8-4a47-8df9-52ac155f1381",
+          generation: 2,
+          ceiling: 2,
+        })
+        checks = 0
+        return route.abort()
+      }
+      stored = route.request().postDataJSON()
+      expires = now_ms + 300000
+      sample = response()
+      if (loseFirst) return route.abort()
+    } else {
+      expect(lookup).toBe(stored?.reference)
+      checks++
+    }
+    const { reference, ...terms } = stored!
+    const selected = loseFirst ? "ab154ac3-4ba8-4a47-8df9-52ac155f1381" : reference
+    const resuming = terms.action === "resume"
+    const editing = terms.action === "limit" || resuming
+    const restored = loseFirst && !editing && checks === 1
+    const units = loseFirst && checks === 2 ? 12 : 6
+    const cycles = loseFirst ? 2 : 1
+    const previous = {
+      reference: selected,
+      lifetime,
+      search: selected,
+      generation: 1,
+      phase: "ready",
+      units: 6,
+      ceiling: 6,
+      minutes: 5,
+      expires_ms: expires,
+      cycles,
+      used: 0,
+      completed: 0,
+    }
+    const applied = editing
+      ? {
+          ...previous,
+          reference,
+          phase: resuming ? "ready" : "paused",
+          generation: resuming ? 8 : 3,
+          used: resuming ? 4 : 3,
+          completed: 1,
+          ceiling: resuming ? 5 : 2,
+        }
+      : { ...previous, reference }
+    // Exercise broken identity, changed terms, a refunded charge and an
+    // explicit refusal. Worker/control history is tested at its database owner.
+    const verifying = editing && !resuming
+    const worker = "3199a856-80a3-4f34-963b-be0c8ff6aa35"
+    const control = resuming
+      ? "5cbcaff6-a805-4fb6-add6-9678dab70934"
+      : verifying
+        ? checks === 1
+          ? reference
+          : worker
+        : selected
+    const json = {
+      lifetime: restored ? "e036293b-4b19-4a47-8576-97854e35c243" : lifetime,
+      can_start: true,
+      now_ms,
+      selected,
+      applied: verifying
+        ? {
+            ...applied,
+            ...(checks === 4 && { reference: worker }),
+            ...(checks === 5 && { search: worker }),
+            ...(checks === 6 && { lifetime: worker }),
+            ...(checks === 7 && { ceiling: 5 }),
+            ...(checks === 8 && { used: 5 }),
+            // An authentic current state cannot repair a contradictory receipt.
+            ...(checks === 10 && { used: 2 }),
+            ...(checks === 11 && { completed: 0 }),
+            ...(checks === 12 && { generation: 4 }),
+            ...(checks === 13 && { used: 4 }),
+          }
+        : applied,
+      request: editing ? stored : { ...stored, units },
+      sample:
+        lookup && !loseFirst
+          ? response(new URL(route.request().url()).searchParams.get("cursor") ?? undefined)
+          : sample,
+      history: [
+        {
+          search: selected,
+          control,
+          closed: restored,
+          settled: editing || !loseFirst,
+          generation: resuming ? 10 : editing ? 7 : 2,
+          phase: editing ? "paused" : loseFirst ? "ready" : "complete",
+          reason: resuming ? "adjusted" : editing ? "rate_limited" : "",
+          units,
+          ceiling: resuming ? 1 : editing ? 5 : units,
+          minutes: verifying && checks === 2 ? 30 : 5,
+          cycles,
+          completed: 1,
+          used: resuming ? 5 : editing ? (checks === 3 ? 1 : 4) : 3,
+          due_ms: now_ms + 90000,
+          expires_ms: expires + (verifying && checks === 2 ? 1500000 : 0),
+          pages: 0,
+          available: true,
+          actions:
+            verifying && checks === 9
+              ? null
+              : verifying
+                ? ["stop", "limit", "resume"]
+                : restored
+                  ? []
+                  : loseFirst
+                    ? ["stop", "limit"]
+                    : ["stop"],
+          current: !restored,
+        },
+      ],
+    }
+    if (resuming) {
+      flow.requested.resolve()
+      await flow.release.promise
+    }
+    if (resuming || (verifying && checks === 14)) listed = json.history
+    await route.fulfill({ json })
+    if (resuming) flow.delivered.resolve()
+  })
+  return flow
+}
+// A direct reply and a later readback must name the same interrupted edit.
+// Check both the original settled command and one superseded by another tab.
+async function checkRunningLimit(page: Page) {
+  const lifetime = "45780194-c35a-49e3-9a7a-f14c91b0a7b3"
+  const search = "c1abbcdb-42f3-4986-abfc-165314c8f477"
+  const terms = {
+    search,
+    units: 6,
+    minutes: 5,
+    cycles: 2,
+    completed: 0,
+    expires_ms: Date.now() + 300000,
+  }
+  const route = /\/api\/explore-sample(?:\?.*)?$/
+  for (const mode of ["same", "later", "directory-first", "receipt-first", "no-debit"]) {
+    const later = mode !== "same"
+    const overlap = mode.endsWith("-first")
+    const spent = mode === "no-debit" ? 3 : 4
+    const reading = Promise.withResolvers<void>()
+    const listing = Promise.withResolvers<void>()
+    const receipt = Promise.withResolvers<void>()
+    const directory = Promise.withResolvers<void>()
+    const now = Date.now()
+    const basis = {
+      ...terms,
+      control: "0a3de50a-42f2-4c20-ac4a-0a1c796fa83f",
+      generation: 5,
+      phase: "running",
+      reason: "",
+      used: 3,
+      ceiling: 4,
+      current: true,
+      closed: false,
+      settled: false,
+      available: false,
+      pages: 0,
+      due_ms: Date.now(),
+      actions: ["stop", "limit"],
+    }
+    const replies = overlap ? [3, 4] : mode === "no-debit" ? [3] : [later ? 5 : 3, 4]
+    const writes: string[] = []
+    const handler = async (r: import("@playwright/test").Route) => {
+      const request = r.request()
+      const lookup = new URL(request.url()).searchParams.get("reference")
+      const base = { lifetime, now_ms: now, sample: null, can_start: true }
+      const checkpoint = {
+        ...basis,
+        phase: "paused",
+        settled: true,
+        reason: "adjusted",
+        used: spent,
+        control: writes[0],
+        generation: 6,
+        ceiling: 2,
+      }
+      if (request.method() === "GET" && !lookup) {
+        if (writes.length) {
+          listing.resolve()
+          await directory.promise
+        }
+        return r.fulfill({
+          json: {
+            ...base,
+            now_ms: now + writes.length,
+            request: null,
+            applied: null,
+            selected: null,
+            history: [writes.length ? checkpoint : basis],
+          },
+        })
+      }
+      const command = { search, lifetime, action: "limit", generation: 5, ceiling: 2 }
+      if (lookup) {
+        expect(writes).toEqual([lookup])
+        if (overlap) {
+          reading.resolve()
+          await receipt.promise
+        }
+      } else {
+        const body = request.postDataJSON()
+        expect(body).toEqual({ ...command, reference: body.reference })
+        writes.push(body.reference)
+        if (overlap) return r.abort()
+      }
+      const reference = writes[0]
+      const applied = {
+        ...terms,
+        lifetime,
+        reference,
+        phase: "paused",
+        generation: 6,
+        ceiling: 2,
+        used: replies.shift(),
+      }
+      const current = {
+        ...basis,
+        phase: "paused",
+        settled: true,
+        used: later ? 5 : spent,
+        control: later ? "243be9f5-ca49-4711-a91e-25908b648322" : reference,
+        generation: later ? 10 : 6,
+        ceiling: later ? 6 : 2,
+        reason: later ? "rate_limited" : "adjusted",
+        actions: later ? ["stop", "limit", "resume"] : ["stop", "limit"],
+      }
+      return r.fulfill({
+        json: {
+          ...base,
+          now_ms: now + 2,
+          selected: search,
+          request: { ...command, reference },
+          applied,
+          history: [current],
+        },
+      })
+    }
+    await page.route(route, handler)
+    await page.reload()
+    await button(page, "Find traders").click()
+    await page.getByRole("button", { name: /Scope and limits/ }).click()
+    await option(page, "Pause and change limit for search 1", "2 attempts")
+    const check = button(page, "Check search receipt")
+    if (overlap) {
+      await check.click()
+      await reading.promise
+      await button(page, "Back to Standard").click()
+      await button(page, "Find traders").click()
+      await listing.promise
+      // The settled edit is older than the current directory and newer than
+      // submission. Neither delivery order can erase it or acknowledge a write.
+      const first = mode === "directory-first" ? directory : receipt
+      const arrived = page.waitForResponse(
+        (r) =>
+          r.url().includes("/api/explore-sample") &&
+          new URL(r.url()).searchParams.has("reference") === (first === receipt)
+      )
+      first.resolve()
+      await (await arrived).finished()
+      await expect(page.getByText(/Confirmed cap/)).toHaveCount(0)
+      ;(first === receipt ? directory : receipt).resolve()
+    }
+    if (mode !== "no-debit") {
+      await expect(page.getByText(/Search receipt mismatch/)).toBeVisible()
+      await expect(page.getByText(/Confirmed cap/)).toHaveCount(0)
+      await expect(check).toBeFocused()
+      await check.click()
+    }
+    const current = later
+      ? "A later edit applies. Current cap 6 · 5 spent."
+      : "Current cap 2 · 4 spent."
+    await expect(
+      page.getByText("Confirmed cap 2 · " + spent + " spent at change. " + current, { exact: true })
+    ).toBeVisible()
+    await expect(button(page, "Resume within grant")).toHaveCount(later ? 1 : 0)
+    expect(writes).toHaveLength(1)
+    expect(replies).toEqual([])
+    await page.unroute(route, handler)
+  }
+}
+
+async function checkFrozenPair(
+  page: Page,
+  board: import("../src/generated/api/types.gen.ts").ResearchBoard,
+  workspace: import("../src/generated/api/types.gen.ts").WorkspaceResponse
+) {
+  const { records, basis, revision, buyer } = frozenPair
+  const [a, b] = records
+  let crossed = false,
+    writes = 0,
+    lookups = 0
+  const row = (who: typeof a, values = who) => ({
+    address: who.user_id,
+    name: who.user_name,
+    rank: values.rank_pnl,
+    pnl: values.pnl,
+    volume: values.volume,
+  })
+  const ranked = {
+    ...board,
+    observed_at: basis.boards[0].observed_at,
+    next_cursor: null,
+    rows: [row(a), ...board.rows.slice(1, 12)],
+  }
+  const frame = {
+    ranked,
+    revision,
+    basis,
+    window: { page: 1, order: "seed", total: basis.additional },
+    buyers: [
+      buyer,
+      ...Array.from({ length: 11 }, (_, i) => ({
+        ...buyer,
+        address: "0x" + (i + 101).toString(16).padStart(40, "0"),
+      })),
+    ],
+  }
+  let current = frame
+  const walks: string[] = []
+  await searchReplies(page, (cursor) => {
+    if (!cursor) return current
+    walks.push(cursor)
+    const n = walks.length + 1
+    expect(cursor).toBe(revision + ":seed:" + n)
+    return {
+      ...frame,
+      revision: n === 3 ? "f".repeat(64) : revision,
+      window: { ...frame.window, page: n },
+      ranked: { ...ranked, rows: [] },
+      buyers: frame.buyers.map((r, i) => ({
+        ...r,
+        name: "Later buyer " + i,
+        address: "0x" + (i + 201).toString(16).padStart(40, "0"),
+      })),
+    }
+  })
+  let mismatch = false
+  function standing(who: typeof a) {
+    const item = row(who, crossed ? (who === a ? b : a) : who)
+    const { next_cursor: _, ...rest } = ranked
+    const { observed_at, observation_id } = who
+    return {
+      ...rest,
+      observed_at,
+      address: item.address,
+      observation_id,
+      rows: [item],
+      projection: {
+        ...standingFacts({ ...ranked, observed_at }, item, observation_id),
+        ...(who === b ? { discovery: { revision, basis, buyer } } : {}),
+      },
+    }
+  }
+  await page.route("**/api/explore-wallet?*", (r) => {
+    const q = new URL(r.request().url()).searchParams
+    const who = records.find((rec) => rec.user_id === q.get("address"))!
+    expect(q.get("discovery")).toBe(who === b ? revision : null)
+    lookups++
+    return r.fulfill({ json: standing(who) })
+  })
+  await page.route("**/api/workspace", (r) => {
+    const evidence = standing(b).projection
+    return r.fulfill({
+      json: mismatch
+        ? {
+            ...workspace,
+            selections: [
+              {
+                address: b.user_id,
+                name: b.user_name,
+                family: "predictions",
+                revision: 1,
+                visible: true,
+                label: "",
+                note: "Different receipt",
+                saved_at: b.observed_at,
+                evidence: {
+                  ...evidence,
+                  observation_id: "e".repeat(64),
+                  discovery: { ...evidence.discovery, revision: "d".repeat(64) },
+                },
+              },
+            ],
+          }
+        : workspace,
+    })
+  })
+  await page.route("**/api/selection", (r) => {
+    expect(r.request().postDataJSON().observation_id).toBe(b.observation_id)
+    writes++
+    return r.abort()
+  })
+  await page.reload()
+  await button(page, "Find traders").click()
+  await button(page, "Search once").click()
+  const grid = page.getByRole("table", { name: "Traders in the sample" })
+  const boxes = grid.getByRole("checkbox")
+  await boxes.nth(1).check()
+  const compare = button(page, "Compare 2 selected traders")
+  for (const [width, height] of [
+    [1280, 720],
+    [390, 844],
+  ]) {
+    await page.setViewportSize({ width, height })
+    for (const i of [12, 22]) {
+      await boxes.nth(i).check()
+      await expect(compare).toBeInViewport({ ratio: 1 })
+      expect(
+        await compare.evaluate((el) => {
+          const r = el.getBoundingClientRect()
+          return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+        })
+      ).toBe(true)
+      await boxes.nth(i).uncheck()
+    }
+  }
+  await button(page, "Next buyers").click()
+  await expect(grid).toContainText("Later buyer 0")
+  await expect(boxes).toHaveCount(12)
+  await boxes.first().check()
+  await expect(compare).toBeVisible()
+  await boxes.first().uncheck()
+  await button(page, "Next buyers").click()
+  await expect(page.getByText(/Could not verify the next page/)).toBeVisible()
+  await expect(grid).toContainText("Later buyer 0")
+  await button(page, "Back to first sample page").click()
+  await expect(boxes.nth(1)).toBeChecked()
+  expect(walks).toHaveLength(2)
+  await boxes.first().check()
+  current = {
+    ...frame,
+    revision: "c".repeat(64),
+    buyers: [{ ...buyer, at: "2027-01-03T00:00:00Z" }, ...frame.buyers.slice(1)],
+    ranked: { ...ranked, rows: ranked.rows.slice(1) },
+  }
+  await button(page, "Check again").click()
+  await expect(page.getByText(/buyer records withheld/)).toBeVisible()
+  await expect(boxes).toHaveCount(frame.buyers.length + ranked.rows.length - 2)
+  await expect(button(page, "Try in Builder")).toHaveCount(0)
+  await compare.click()
+  const sheet = page.getByRole("dialog")
+  await expect(sheet).toContainText("Earlier sample")
+  const review = async (who: typeof a) => {
+    const item = sheet.locator('[id="choice-' + who.user_id + '"]')
+    await item
+      .getByRole("button", { name: /standing/i })
+      .first()
+      .click()
+    if (crossed) {
+      await expect(item).toContainText("An observation conflicts")
+      await expect(
+        sheet.getByRole("button", { name: /Save research|Assess this wallet/ })
+      ).toHaveCount(0)
+    } else {
+      const expected = who.user_id === b.user_id ? "17,728.225424" : "22,053,933.752321"
+      const standing = item
+        .locator("div")
+        .filter({ has: page.getByRole("heading", { name: /PnL standing/ }) })
+        .last()
+      await expect(standing).toContainText(expected)
+      await expect(standing).toContainText("Rank " + who.rank_pnl)
+    }
+  }
+  for (const who of [b, a]) await review(who)
+  crossed = true
+  for (const who of [b, a]) await review(who)
+  crossed = false
+  for (const who of [a, b]) await review(who)
+  const saveButton = sheet.getByRole("button", { name: "Save research" })
+  const original = await saveButton.elementHandle()
+  await saveButton.click()
+  const check = sheet.getByRole("button", { name: "Check saved research" })
+  const notice = sheet.getByRole("alert").filter({ hasText: "Save unconfirmed" })
+  async function visibleOutcome() {
+    await expect(notice).toBeInViewport({ ratio: 1 })
+    expect(
+      await notice.evaluate((el) => {
+        const range = new Range()
+        range.selectNodeContents(el)
+        const lines = [...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0)
+        return (
+          lines.length > 0 &&
+          lines.every(
+            (r) =>
+              r.top >= 0 &&
+              r.bottom <= innerHeight &&
+              r.left >= 0 &&
+              r.right <= innerWidth &&
+              el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))
+          )
+        )
+      })
+    ).toBe(true)
+  }
+  await expect(check).toBeFocused()
+  expect(await check.evaluate((el, original) => el === original, original)).toBe(true)
+  await expect(check).toBeInViewport({ ratio: 1 })
+  await expect(sheet).toContainText("Save unconfirmed")
+  await visibleOutcome()
+  mismatch = true
+  await check.click()
+  await expect(sheet).toContainText("A different standing is on file")
+  await visibleOutcome()
+  await expect(check).toBeInViewport({ ratio: 1 })
+  await expect(check).toBeEnabled()
+  await expect(sheet.getByText(/Saved · revision|Retry identical bookmark/)).toHaveCount(0)
+  expect([lookups, writes]).toEqual([6, 1])
+}

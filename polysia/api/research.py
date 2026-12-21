@@ -7,6 +7,8 @@ from fastapi import APIRouter, Depends, Header, Query
 from polysia import (
     discovery_data,
     discovery_detail,
+    discovery_search,
+    discovery_timing,
     discovery_schema as store,
     explore,
     selection_review,
@@ -37,9 +39,24 @@ def board(query: Annotated[m.BoardQuery, Query()], load=Depends(rankings)):
     return load(**query.model_dump(exclude_none=True))
 
 
+@router.get("/explore-sample", **operation("searchHistory", response_model=m.SearchHistory))
+def history(query: Annotated[m.SearchLookup, Query()]):
+    return discovery_search.inspect(query.reference, cursor=query.cursor)
+
+
+@router.post("/explore-sample", **operation("exploreSample", "save", response_model=m.SearchHistory))
+def sample(body: m.StartSearch | m.ChangeSearch | m.LimitSearch):
+    if isinstance(body, m.StartSearch) and (body.units < 3 * body.cycles or body.minutes < 2 * body.cycles - 1):
+        raise WorkspaceError(Failure.INVALID, "Allow three units per cycle and enough time for the second check.")
+    search, dispatch = discovery_search.submit(body)
+    if dispatch:
+        discovery_search.execute(search)
+    return discovery_search.inspect(body.reference)
+
+
 @router.get("/explore-wallet", **operation("exploreWallet", "capture", response_model=m.Standing))
 def standing(query: Annotated[m.StandingQuery, Query()]):
-    return explore.wallet(**query.model_dump(exclude_none=True))
+    return explore.wallet(**query.model_dump(exclude_none=True), resolve=discovery_search.origin)
 
 
 @router.get("/explore-detail", **operation("exploreDetail", response_model=m.Detail))
@@ -118,6 +135,9 @@ def preview(body: DraftCreate | DraftEdit):
         store.check_edit(db, instance, draft)
         review = review_stamp(instance, "save", draft, rendered["terms_id"])
         proposal = {}
+        timing = discovery_timing.retained(db, draft, rendered["terms_id"])
+        if timing is not None:
+            proposal["timing"] = timing
         if body.revision:
             from polysia.foundation import validate_mode
             validate_mode()

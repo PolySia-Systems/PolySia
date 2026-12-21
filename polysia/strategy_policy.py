@@ -49,13 +49,31 @@ def intervals(rules, duration):
 
 def entry_window(rules, event, earliest, latest, *, schedule=None):
     """Bounds are closed uncertainty intervals, wholly inside one half-open window."""
-    facts = event.get("market", {})
     source = event["source_ms"]
     end_source = event.get("source_until_ms", source)
     if not source <= end_source <= earliest <= latest:
         return None, "uncertain source or dispatch order"
     if latest - source > rules.get("age_seconds", 30)*1000:
         return None, "signal expired before dispatch"
+    return _selected_window(rules, event, earliest, latest, schedule)
+
+
+OUTSIDE_WINDOW = "source and dispatch must fit the same entry window"
+
+
+def source_window(rules, event):
+    """Source only. No age or dispatch inference from a historical purchase."""
+    source = event.get("source_ms")
+    end = event.get("source_until_ms", source)
+    if not source or not end or end < source:
+        return None, "source time unknown"
+    return _selected_window(rules, event, end, end, None)
+
+
+def _selected_window(rules, event, earliest, latest, schedule):
+    facts = event.get("market", {})
+    source = event["source_ms"]
+    end_source = event.get("source_until_ms", source)
     if not any(k in rules for k in ("windows", "first_seconds", "last_seconds")):
         return None, None
     basis = rules["clock"]
@@ -78,7 +96,7 @@ def entry_window(rules, event, earliest, latest, *, schedule=None):
         if left <= 100*(source-start) and 100*(latest-start) < right:
             return dict(clock=basis, cycle=facts["cycle"], revision=facts["revision"],
                         start_ms=start, end_ms=end, lower_ms_x100=str(left), upper_ms_x100=str(right)), None
-    return None, "source and dispatch must fit the same entry window"
+    return None, OUTSIDE_WINDOW
 
 
 def account_ceiling(strategies, inherited=None):
@@ -124,11 +142,7 @@ def source_terms(event):
     return shares, gross
 
 
-def entry_issue(rules, event, earliest, latest, *, schedule=None):
-    if not rules:
-        return None
-    if event.get("market") and event["market"].get("status") != "open":
-        return "market not open for increases"
+def scope_issue(rules, event):
     for field, value in (("tags",event.get("tags")), ("conditions",[condition_key(event.get("condition"))]),
                          ("outcomes",[event.get("asset")])):
         include, exclude = rules.get(field), rules.get("exclude_"+field)
@@ -144,6 +158,16 @@ def entry_issue(rules, event, earliest, latest, *, schedule=None):
             return "excluded " + field
         if include and not set(include).intersection(value):
             return "outside selected " + field
+
+
+def entry_issue(rules, event, earliest, latest, *, schedule=None):
+    if not rules:
+        return None
+    if event.get("market") and event["market"].get("status") != "open":
+        return "market not open for increases"
+    issue = scope_issue(rules, event)
+    if issue:
+        return issue
     _, issue = entry_window(rules, event, earliest, latest, schedule=schedule)
     if issue:
         return issue

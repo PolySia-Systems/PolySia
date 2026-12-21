@@ -12,6 +12,7 @@ from polysia.research import (
     EntryExample,
     DraftCreate,
     DraftEdit,
+    DiscoveryLayout,
     ExistingRevision,
     Family,
     Identifier,
@@ -56,7 +57,56 @@ class BoardQuery(RankingQuery):
 
 
 class StandingQuery(RankingQuery, AddressQuery):
-    pass
+    discovery: ObservationId = None
+
+
+class SampleBoard(Strict):
+    period: Literal["all","week"]
+    observed_at: Instant
+    size: int
+    more: bool
+
+
+class SampleScope(Strict):
+    method: Literal["overall-buyers.v1"]
+    observed_at: Instant
+    participants: int
+    buyers: int
+    additional: int
+    overlap: int
+    more: bool
+    rejected: int
+    boards: list[SampleBoard]
+
+
+class ObservedActivity(Strict):
+    days: int
+    markets: int
+    purchases: int
+    purchased_markets: int
+    bought_usdc: Amount | None
+    turnover_usdc: Amount | None
+    ambiguous: int
+    latest: Instant
+
+
+class Buyer(AddressQuery):
+    activity: ObservedActivity = None
+    name: str
+    side: Literal["BUY"]
+    event: str
+    condition: Hash
+    transaction: Hash
+    asset: Asset
+    at: Instant
+    events: int
+    priority: Literal["recent","light"]
+
+
+class DiscoveryEvidence(Strict):
+    revision: ObservationId
+    basis: SampleScope
+    buyer: Buyer
 
 
 class DetailQuery(AddressQuery):
@@ -139,6 +189,96 @@ class ResearchBoard(Page):
     next_cursor: Cursor | None
 
 
+class BuyerWindow(Strict):
+    page: Annotated[int, Field(ge=1,le=42)]
+    total: Annotated[int, Field(ge=0,le=500)]
+    order: Literal["seed","days","markets","small","sparse","light"]
+
+
+class DiscoverySample(Strict):
+    window: BuyerWindow
+    revision: ObservationId
+    basis: SampleScope
+    ranked: ResearchBoard
+    buyers: list[Buyer]
+
+
+class SearchReference(Strict):
+    lifetime: Identifier
+    reference: Identifier
+
+
+class StartSearch(SearchReference):
+    action: Literal["start"]
+    units: Annotated[int, Field(ge=3, le=12)]
+    cycles: Literal[1, 2]
+    minutes: Annotated[int, Field(ge=1, le=30)]
+
+
+class ChangeSearch(SearchReference):
+    action: Literal["stop", "resume"]
+    search: Identifier
+    generation: ExistingRevision
+
+
+class LimitSearch(SearchReference):
+    action: Literal["limit"]
+    search: Identifier
+    generation: ExistingRevision
+    ceiling: Annotated[int, Field(ge=0, le=12)]
+
+
+class AppliedSearch(SearchReference):
+    search: Identifier
+    generation: ExistingRevision
+    phase: Literal["ready","running","paused","stopped"]
+    units: Annotated[int, Field(ge=3,le=12)]
+    ceiling: Annotated[int, Field(ge=0,le=12)]
+    minutes: Annotated[int, Field(ge=1,le=30)]
+    cycles: Literal[1,2]
+    completed: Annotated[int, Field(ge=0,le=2)]
+    used: Annotated[int, Field(ge=0,le=12)]
+    expires_ms: int
+
+
+class SearchGrant(Strict):
+    control: Identifier | None
+    settled: bool
+    closed: bool
+    search: Identifier
+    generation: ExistingRevision
+    phase: Literal["ready", "running", "paused", "stopped", "complete"]
+    reason: str
+    units: int
+    ceiling: int
+    minutes: int
+    cycles: int
+    completed: int
+    used: int
+    due_ms: int
+    expires_ms: int
+    pages: int
+    available: bool
+    actions: list[Literal["limit", "resume", "stop"]] | None
+    current: bool
+
+
+class SearchHistory(Strict):
+    can_start: bool
+    lifetime: Identifier
+    now_ms: int
+    history: list[SearchGrant]
+    selected: Identifier | None
+    applied: AppliedSearch | None
+    request: StartSearch | ChangeSearch | LimitSearch | None
+    sample: DiscoverySample | None
+
+
+class SearchLookup(Strict):
+    reference: Identifier = None
+    cursor: Annotated[str, Field(pattern="^[a-f0-9]{64}:(seed|days|markets|small|sparse|light):([1-9]|[1-3][0-9]|4[0-2])$")] = None
+
+
 class Scope(Strict):
     family: Family
     category: str | None
@@ -146,6 +286,7 @@ class Scope(Strict):
 
 
 class StandingEvidence(RankedSource, Ranking):
+    discovery: DiscoveryEvidence = None
     period: Period
     family: Family
     observation_id: ObservationId
@@ -370,12 +511,14 @@ class Selection(SelectionReceipt):
 
 
 class Preferences(Allocation):
+    discovery_layout: DiscoveryLayout = None
     appearance: Appearance
     table_spacing: TableSpacing = "auto"
     time_zone: str
 
 
 class PreferenceChanges(Strict):
+    discovery_layout: DiscoveryLayout = choice("research columns", "Unchanged", owner="Settings")
     budget_usd: Money = choice("USD per strategy", "Unchanged", owner="Settings", timing="New draft defaults after save")
     entry_usd: Money = choice("USD per entry including costs", "Unchanged", owner="Settings", timing="New draft defaults after save")
     policy: Policy = choice("base exit", "Unchanged", owner="Settings", timing="New draft defaults after save")
@@ -492,7 +635,27 @@ class InactiveProposal(Strict):
     account: None
 
 
+TapeCount = Annotated[int, Field(ge=0, le=512)]
+
+
+class HistoricalTiming(Strict):
+    address: Address
+    terms_id: ObservationId
+    run: Identifier
+    cutoff: Annotated[str, Field(pattern="^[1-9][0-9]{0,18}$")]
+    start_ms: int
+    through_ms: int
+    clock: Literal["recorded", "execution"]
+    total: TapeCount
+    inside: TapeCount
+    outside: TapeCount
+    unknown: TapeCount
+    unlinked: TapeCount
+    expired_on_arrival: TapeCount
+
+
 class Preview(Strict):
+    timing: HistoricalTiming = None
     live: InactiveProposal = None
     base: DraftCreate | DraftEdit
     rules: ReviewRules

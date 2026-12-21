@@ -19,6 +19,7 @@ def verify_storage(after):
         if not after:
             if db.execute("""SELECT EXISTS (SELECT FROM discovery_selections) OR EXISTS (SELECT FROM discovery_drafts)
                             OR EXISTS (SELECT FROM discovery_observations)
+                            OR EXISTS (SELECT FROM discovery_searches) OR EXISTS (SELECT FROM discovery_pages)
                             OR EXISTS (SELECT FROM discovery_settings WHERE revision <> 0)""").fetchone()[0]:
                 raise RuntimeError("Expected fresh disposable research storage")
             return
@@ -48,8 +49,25 @@ def verify_storage(after):
               AND EXISTS (SELECT FROM discovery_observations b WHERE b.kind='budget' AND b.address=s.address
                           AND b.id=s.evidence->'budget_review'->>'observation_id')
         """).fetchall()
-        if saved != [(8, True, True, "65.00", "70.00", 1, "dark", "Europe/Helsinki")]:
+        if saved != [(8, True, True, "65.00", "70.00", 2, "dark", "Europe/Helsinki")]:
             raise RuntimeError("Unexpected bookmark, preference or retained budget effect")
+        joined = db.execute("""
+            SELECT s.address,s.revision,s.visible,o.address,s.evidence->>'pnl',
+                   s.evidence #>> '{discovery,buyer,address}',
+                   s.evidence #>> '{discovery,buyer,activity,bought_usdc}',
+                   s.evidence #>> '{discovery,buyer,activity,purchased_markets}'
+            FROM discovery_selections s JOIN discovery_observations o
+              ON o.id=s.evidence->>'observation_id' AND o.kind='standing'
+            WHERE s.evidence ? 'discovery'""").fetchall()
+        if (joined != [(WALLETS[2],1,True,WALLETS[2],"-12.30",WALLETS[2],"18","2")]
+                or db.execute("SELECT count(*) FROM discovery_selections").fetchone() != (2,)):
+            raise RuntimeError("Unexpected independent event standing or duplicate save")
+        state = db.execute("""SELECT phase,cycles,jsonb_array_length(published),
+            (SELECT count(*) FROM discovery_pages),(SELECT count(*) FROM discovery_requests),
+            preferences #>> '{discovery_layout,predictions_advanced,pinned}', preferences->>'table_spacing'
+            FROM discovery_searches CROSS JOIN discovery_settings""").fetchall()
+        if state != [("complete",1,3,3,1,"markets","compact")]:
+            raise RuntimeError("Search or column preferences did not survive re-entry")
         print("Verified draft, standing, private edit, visibility, decisions, defaults and protected storage.")
 
 

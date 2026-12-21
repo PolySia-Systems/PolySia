@@ -1,6 +1,6 @@
 """Owner archive format and restore validation."""
 
-from polysia.storage_schema import CATALOG_ISSUES, CONTROLS, SCHEMA_VERSION, TABLES
+from polysia.storage_schema import CATALOG_ISSUES, CONTROLS, INVALID_SEARCH, SCHEMA_VERSION, TABLES
 
 MAX_BYTES = 256 * 1024 * 1024
 POSTGRES_MAJOR = 19
@@ -40,6 +40,16 @@ BEGIN
        OR EXISTS (SELECT FROM public.read_changes
             WHERE evidence->'request'->>'reference' IS DISTINCT FROM reference::text
                OR evidence->>'resulting_revision' IS DISTINCT FROM revision::text)
+       OR EXISTS (SELECT FROM public.discovery_searches s
+            WHERE s.scope->>'method' IS DISTINCT FROM 'overall-buyers.v1'
+               OR (s.scope->>'units' IN ('3','4','5','6','7','8','9','10','11','12')) IS DISTINCT FROM true
+               OR (s.scope->>'cycles' IN ('1','2')) IS DISTINCT FROM true
+               OR (s.scope ? 'ceiling' AND
+                   (jsonb_typeof(s.scope->'ceiling')='number' AND (s.scope->>'ceiling')::int
+                       BETWEEN 0 AND (s.scope->>'units')::int) IS DISTINCT FROM true)
+               OR ({INVALID_SEARCH})
+               OR EXISTS (SELECT FROM jsonb_array_elements_text(s.published || s.checkpoint) AS ref(id)
+                          WHERE NOT EXISTS (SELECT FROM public.discovery_pages p WHERE p.id=ref.id)))
        OR EXISTS (SELECT FROM public.discovery_drafts d
           LEFT JOIN public.draft_receipts r ON r.draft_id=d.id
           GROUP BY d.id, d.revision
