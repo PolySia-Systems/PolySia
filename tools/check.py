@@ -23,6 +23,7 @@ ROUTING = {p for p in GUIDANCE if p.startswith(".codex/")} | {"POLYSIA_EXECUTION
 ENTRY = {"docs/acceptance.md", "docs/project-state.md", "docs/architecture.md",
          "docs/product-interaction-requirements.md", "POLYSIA_MASTER_PLAN.md", "README.md"}
 INCOMPLETE = "unknown, shared or removed input"
+NEEDS_TARGET = "installed browser evidence required"
 PYTHON = (sys.executable, "-B", "-m", "tests.required_unittest")
 NPM = "npm.cmd" if os.name == "nt" else "npm"
 
@@ -171,7 +172,7 @@ def select(edits):
         local = specs.difference(partitions.values())
         for mode, file in partitions.items():
             if file in specs:
-                pending.add(f"{mode} on verified target ({file})")
+                pending.update((NEEDS_TARGET, f"{mode} on verified target ({file})"))
         if any(p.startswith("frontend/src/") for p in ui):
             pending.add("application wiring and installed journeys")
         component = "components.spec.ts"
@@ -211,7 +212,7 @@ def select(edits):
             if re.fullmatch(r"frontend/tests/installed-[\w.-]+\.mjs", path):
                 workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
                 if f"node {path.removeprefix('frontend/')}" in workflow:
-                    pending.add(f"installed samples on verified target ({path})")
+                    pending.update((NEEDS_TARGET, f"installed samples on verified target ({path})"))
                     other.remove(path)
     wire = any(p.startswith(("contracts/", "frontend/generator/")) for p in other)
     if wire:
@@ -394,7 +395,7 @@ def check(preview, since=None):
     if snapshot() != before:
         raise ValueError("Inputs changed during execution")
     record.unlink()
-    if INCOMPLETE in pending or (all("on verified target" in item for item in pending) and bool(pending)):
+    if pending & {INCOMPLETE, NEEDS_TARGET}:
         raise ValueError("Impact exceeds safe local coverage")
     if not dirty and branch and (not since or branch <= edits):
         write_hint(record, dict(head=head, base=base, branch=git("symbolic-ref", "--short", "HEAD").decode().strip()))

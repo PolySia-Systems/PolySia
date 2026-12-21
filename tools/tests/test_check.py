@@ -101,7 +101,13 @@ class FocusedFeedback(unittest.TestCase):
                 self.assertEqual(re.findall(r"POLYSIA_EXECUTION_SETUP\.md#[\w-]+", role["developer_instructions"]),
                                  [guide + "#" + target.lower()], name)
                 link = path.relative_to(check.ROOT).as_posix()
-                self.assertEqual(text.count(f"]({link})"), 1)
+                responsibility = {
+                    "polysia_executor": "Complex or high-risk implementation",
+                    "polysia_routine_executor": "Routine implementation",
+                    "polysia_reviewer": "Independent review, including consequential and final acceptance",
+                }[name]
+                self.assertEqual([row.split("|")[1].strip() for row in text.splitlines()
+                                  if f"]({link})" in row], [responsibility])
                 # Independent acceptance pins. Rendering the guide is not configuration.
                 expected = {
                     "polysia_executor": ("gpt-6.3-astra", "high"),
@@ -175,6 +181,18 @@ class FocusedFeedback(unittest.TestCase):
             run.assert_not_called()
             check.write_hint(hint, previous)
             self.assertEqual(check.progress(hint), previous)
+
+    def test_installed_coverage_cannot_be_credited_by_an_unrelated_edit(self):
+        for other in (set(), {"docs/recovery.md"}):
+            edited = {"frontend/tests/installed.spec.ts"} | other
+            snapshot = ("a"*40, "b"*40, set(), edited, b"")
+            with tempfile.TemporaryDirectory() as d, patch.object(os, "environ", {}), \
+                    patch.object(check, "git", return_value=os.fsencode(d)), patch.object(check, "browser_graph", return_value={}), \
+                    patch.object(check, "snapshot", return_value=snapshot), patch.object(check, "run_stage") as run, patch("builtins.print"):
+                run.return_value.returncode = 0
+                with self.assertRaisesRegex(ValueError, "exceeds safe local coverage"):
+                    check.check(False)
+                self.assertFalse((Path(d) / "polysia-check.json").exists())
 
     def test_frontend_contract_and_theme_gates(self):
         with patch.object(check, "browser_graph", return_value={}):
@@ -295,7 +313,7 @@ class FocusedFeedback(unittest.TestCase):
             for spec, mode in ((research, "research"), (shadow, "shadow"), (execution, "execution")):
                 commands, _, due = check.select({spec})
                 self.assertEqual([c[-1] for c in commands], ["typecheck", "lint"])
-                self.assertEqual(due, {f"{mode} on verified target ({Path(spec).name})"})
+                self.assertEqual(due, {check.NEEDS_TARGET, f"{mode} on verified target ({Path(spec).name})"})
                 commands, _, due = check.select({component, spec})
                 self.assertEqual([c[-1] for c in commands if "selected" in c], ["components.spec.ts"])
                 self.assertTrue(any(mode in d for d in due))
