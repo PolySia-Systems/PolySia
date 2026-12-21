@@ -1,19 +1,47 @@
 import { useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { useAction, useProtect, refused } from "@/platform/workspace/action"
-import { savedSearch, findTraders, missingReceipt, type Command, type Ledger } from "../data/board"
+import {
+  savedSearch,
+  findTraders,
+  missingReceipt,
+  browseBuyers,
+  type BuyerOrder,
+  type Command,
+  type Ledger,
+} from "../data/board"
 import type { Board } from "../model/markets"
 
 export function useSample(visible: boolean) {
   const [advanced, setAdvanced] = useState(false)
-  const [sample, setSample] = useState<Board>()
-  const [subject, setSubject] = useState<string>()
+  const [first, setSample] = useState<Board>()
+  const [visit, setVisit] = useState<{ cursor: string; prior: Board }>()
+  const [anchors, setAnchors] = useState<Record<string, string | undefined>>({})
   const [unresolved, setUnresolved] = useState<{ command: Command; before: Ledger }>()
   const uncertain = unresolved?.command
   const [retryable, setRetryable] = useState(false)
   const [historical, setHistorical] = useState(false)
   const [opened, setOpened] = useState<string>()
   const [last, setLast] = useState<Ledger>()
+  const window = useQuery({
+    queryKey: ["discovery", "page", opened, visit?.cursor],
+    queryFn: ({ signal }) => browseBuyers(opened!, first!, visit!.cursor, signal),
+    enabled: !!(visible && advanced && visit && first && opened),
+    retry: false,
+    staleTime: Infinity,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  })
+  const sample = visit ? (window.data ?? visit.prior) : first
+  const view = sample?.discovery?.window
+  const pageKey = view ? view.order + ":" + view.page : "seed:1"
+  const subject = anchors[pageKey] ?? sample?.rows[0]?.address
+  const setSubject = (address: string) => setAnchors((prev) => ({ ...prev, [pageKey]: address }))
+  function browse(order: BuyerOrder, page: number) {
+    if (!sample?.discovery || !first || !opened || uncertain || acquisition.isPending) return
+    if (order === "seed" && page === 1) setVisit(undefined)
+    else setVisit({ prior: sample, cursor: sample.discovery.revision + ":" + order + ":" + page })
+  }
   const [limits, setLimits] = useState({ units: 6, cycles: 1 as 1 | 2, minutes: 5 })
   const directory = useQuery({
     enabled: visible && advanced,
@@ -57,13 +85,17 @@ export function useSample(visible: boolean) {
     setUnresolved(undefined)
     setHistorical(reply.historical)
     if (reply.historical && reply.data.selected === opened) {
+      setVisit(undefined)
       setSample(undefined)
-      setSubject(undefined)
+      setAnchors({})
       setOpened(undefined)
     }
     if (reply.board) {
+      setVisit(undefined)
       setOpened(reply.data.selected!)
-      setSubject((current) => current ?? reply.board?.rows[0]?.address)
+      // Retain the inspected identity, including an implicit first row. A
+      // replacement sample cannot hand its actions to another participant.
+      setAnchors({ "seed:1": subject ?? reply.board.rows[0]?.address })
       setSample(reply.board)
     }
   }
@@ -73,10 +105,13 @@ export function useSample(visible: boolean) {
     advanced,
     setAdvanced,
     sample,
+    browse,
+    browsing: !!visit && window.isFetching,
+    pageError: visit && window.error,
     status,
     limits,
     setLimits,
-    pending: acquisition.isPending || directory.isFetching,
+    pending: acquisition.isPending || directory.isFetching || (!!visit && window.isFetching),
     error: acquisition.error ?? directory.error,
     uncertain,
     historical,

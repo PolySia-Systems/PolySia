@@ -189,7 +189,14 @@ class ResearchBoard(Page):
     next_cursor: Cursor | None
 
 
+class BuyerWindow(Strict):
+    page: Annotated[int, Field(ge=1,le=42)]
+    total: Annotated[int, Field(ge=0,le=500)]
+    order: Literal["seed","days","markets","small","sparse","light"]
+
+
 class DiscoverySample(Strict):
+    window: BuyerWindow
     revision: ObservationId
     basis: SampleScope
     ranked: ResearchBoard
@@ -221,7 +228,21 @@ class LimitSearch(SearchReference):
     ceiling: Annotated[int, Field(ge=0, le=12)]
 
 
+class AppliedSearch(SearchReference):
+    search: Identifier
+    generation: ExistingRevision
+    phase: Literal["ready","running","paused","stopped"]
+    units: Annotated[int, Field(ge=3,le=12)]
+    ceiling: Annotated[int, Field(ge=0,le=12)]
+    minutes: Annotated[int, Field(ge=1,le=30)]
+    cycles: Literal[1,2]
+    completed: Annotated[int, Field(ge=0,le=2)]
+    used: Annotated[int, Field(ge=0,le=12)]
+    expires_ms: int
+
+
 class SearchGrant(Strict):
+    last_change: AppliedSearch
     search: Identifier
     generation: ExistingRevision
     phase: Literal["ready", "running", "paused", "stopped", "complete"]
@@ -245,12 +266,14 @@ class SearchHistory(Strict):
     now_ms: int
     history: list[SearchGrant]
     selected: Identifier | None
+    applied: AppliedSearch | None
     request: StartSearch | ChangeSearch | LimitSearch | None
     sample: DiscoverySample | None
 
 
 class SearchLookup(Strict):
     reference: Identifier = None
+    cursor: Annotated[str, Field(pattern="^[a-f0-9]{64}:(seed|days|markets|small|sparse|light):([1-9]|[1-3][0-9]|4[0-2])$")] = None
 
 
 class Scope(Strict):

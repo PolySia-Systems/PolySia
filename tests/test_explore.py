@@ -46,6 +46,31 @@ class ExploreTests(TestCase):
             explore.perps_row(dict(account=wallet, rank=1, pnl="NaN", notional="0"))
 
 class DiscoverySampleTests(TestCase):
+    def test_retained_pages_preserve_exact_groups_and_stop_at_a_new_revision(self):
+        from polysia.discovery_sample import ordered_buyers
+        from polysia.errors import WorkspaceError
+        def wallet(i):
+            return f"0x{i:040x}"
+        buyers = {wallet(i):dict(address=wallet(i),events=1 if i%2 else 3,
+                    priority="light" if i%3==0 else "recent",
+                    activity=dict(markets=2,days=i//2,purchased_markets=1,
+                                  bought_usdc=str(120-i))) for i in range(120,0,-1)}
+        frame = dict(revision="a"*64, basis={}, findings=buyers)
+        board = dict(rows=[],source="local",observed_at="2026-12-01T00:00:00Z")
+        def page(index,order="markets"):
+            return explore.sample_projection(board,frame,"a"*64+":"+order+":"+str(index))
+        ordered = [r["address"] for i in range(1,11) for r in page(i)["buyers"]]
+        self.assertEqual(ordered,[wallet(i) for i in range(1,121)])
+        self.assertEqual(page(1,"small")["buyers"][0]["address"],wallet(120))
+        self.assertEqual(page(1,"sparse")["window"]["total"],60)
+        self.assertEqual(page(1,"light")["window"]["total"],40)
+        self.assertEqual(len(ordered_buyers(frame,"seed")),120)
+        with self.assertRaises(WorkspaceError):
+            page(11)
+        frame["revision"]="b"*64
+        with self.assertRaises(WorkspaceError):
+            page(2)
+
     def test_outside_both_boards_and_saving_a_verified_empty_standing(self):
         from datetime import UTC, datetime, timedelta
         from decimal import Decimal

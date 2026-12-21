@@ -81,7 +81,10 @@ def _seed(account, events):
                       VALUES (%s,%s,%s,'running',1000,61000,1000,46000,1)""",
                    (reference,state.lifetime,Jsonb(scope)))
         request = dict(reference=reference,lifetime=str(state.lifetime),action="start",cycles=1,units=3,minutes=1)
-        db.execute("INSERT INTO discovery_requests VALUES (%s,%s,%s)",(reference,reference,Jsonb(request)))
+        applied = dict(reference=reference,lifetime=str(state.lifetime),search=reference,generation=1,phase="ready",
+                       used=0,completed=0,ceiling=3,units=3,minutes=1,cycles=1,expires_ms=61000)
+        db.execute("INSERT INTO discovery_requests VALUES (%s,%s,%s)",
+                   (reference,reference,Jsonb(dict(command=request,applied=applied))))
 
 
 HISTORY_LEADER = "0x" + "8" * 40

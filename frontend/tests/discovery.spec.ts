@@ -1811,6 +1811,7 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
   const observed_at = ranked.observed_at
   const receipt = {
     revision: "b".repeat(64),
+    window: { page: 1, order: "seed", total: 1 },
     ranked: { ...ranked, rows: [leader], next_cursor: null },
     basis: {
       method: "overall-buyers.v1",
@@ -1918,7 +1919,7 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
   const warning = page.getByRole("alert").filter({ hasText: "Requested cap" })
   await expect(warning).toBeInViewport({ ratio: 1 })
   await expect(button(page, "Check search receipt")).toBeFocused()
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < 4; i++) {
     await button(page, "Check search receipt").click()
     await expect(page.getByText(/Search receipt mismatch/)).toBeVisible()
     await expect(button(page, "Start two checks")).toBeDisabled()
@@ -1926,6 +1927,11 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
     await expect(warning).toContainText("3 of 6 attempts spent")
   }
   await button(page, "Check search receipt").click()
+  await expect(
+    page.getByText(/Confirmed cap 2 · 3 spent at change.*Current cap 1 · 3 spent/)
+  ).toBeVisible()
+  await expect(page.getByRole("group", { name: "Search allowance 1" })).toBeFocused()
+  await expect(button(page, "Open dated result")).toBeInViewport({ ratio: 1 })
   await expect(page.getByText(/0 attempts left/)).toBeVisible()
   await expect(button(page, "Resume within grant")).toHaveCount(0)
   await expect(button(page, "Start two checks")).toBeEnabled()
@@ -2120,7 +2126,11 @@ async function exerciseColumns(
   await page.unroute("**/api/settings", save)
   await page.unroute("**/api/workspace", read)
 }
-async function searchReplies(page: Page, response: () => unknown, loseFirst = false) {
+async function searchReplies(
+  page: Page,
+  response: (cursor?: string) => unknown,
+  loseFirst = false
+) {
   const lifetime = "f025abd3-938e-40f5-8561-6bf1041da911"
   let stored: { reference: string; [key: string]: unknown } | undefined
   let sample: unknown
@@ -2131,7 +2141,15 @@ async function searchReplies(page: Page, response: () => unknown, loseFirst = fa
     const lookup = new URL(route.request().url()).searchParams.get("reference")
     if (route.request().method() === "GET" && !lookup)
       return route.fulfill({
-        json: { lifetime, now_ms, selected: null, request: null, sample: null, history: [] },
+        json: {
+          lifetime,
+          now_ms,
+          selected: null,
+          request: null,
+          applied: null,
+          sample: null,
+          history: [],
+        },
       })
     if (!lookup) {
       if (loseFirst && stored) {
@@ -2158,29 +2176,65 @@ async function searchReplies(page: Page, response: () => unknown, loseFirst = fa
     const { reference, ...terms } = stored!
     const selected = loseFirst ? "ab154ac3-4ba8-4a47-8df9-52ac155f1381" : reference
     const editing = terms.action === "limit"
-    const restored = !editing && checks === 1
-    const units = checks === 2 ? 12 : 6
+    const restored = loseFirst && !editing && checks === 1
+    const units = loseFirst && checks === 2 ? 12 : 6
     const cycles = loseFirst ? 2 : 1
+    const previous = {
+      reference: selected,
+      lifetime,
+      search: selected,
+      generation: 1,
+      phase: "ready",
+      units: 6,
+      ceiling: 6,
+      minutes: 5,
+      expires_ms: expires,
+      cycles,
+      used: 0,
+      completed: 0,
+    }
+    const applied = editing
+      ? {
+          ...previous,
+          reference,
+          phase: "paused",
+          generation: 3,
+          used: 3,
+          completed: 1,
+          ceiling: 2,
+        }
+      : { ...previous, reference }
+    const later = editing && checks >= 4
+    const last_change = later
+      ? { ...applied, reference: "14c25b35-3874-4a2d-b9ea-4ba66afe7da2", generation: 4, ceiling: 1 }
+      : editing
+        ? applied
+        : previous
     if (!editing) expect(terms).toEqual({ lifetime, action: "start", minutes: 5, cycles, units: 6 })
     return route.fulfill({
       json: {
         lifetime: restored ? "e036293b-4b19-4a47-8576-97854e35c243" : lifetime,
         now_ms,
         selected,
+        applied,
         request: editing ? stored : { ...stored, units },
-        sample,
+        sample:
+          lookup && !loseFirst
+            ? response(new URL(route.request().url()).searchParams.get("cursor") ?? undefined)
+            : sample,
         history: [
           {
             search: selected,
-            generation: editing ? 3 : 2,
+            last_change,
+            generation: later ? 4 : editing ? 3 : 2,
             phase: editing ? "paused" : loseFirst ? "ready" : "complete",
             reason: editing ? "adjusted" : "",
             units,
-            ceiling: editing ? (checks === 1 ? 5 : 2) : units,
+            ceiling: later ? 1 : editing ? (checks === 1 ? 5 : 2) : units,
             minutes: editing && checks === 2 ? 30 : 5,
             cycles,
             completed: 1,
-            used: editing && checks === 3 ? 1 : 3,
+            used: editing && checks === 3 ? 1 : later && checks === 4 ? 4 : 3,
             due_ms: now_ms + 90000,
             expires_ms: expires + (editing && checks === 2 ? 1500000 : 0),
             pages: 0,
@@ -2220,6 +2274,7 @@ async function checkFrozenPair(
     ranked,
     revision,
     basis,
+    window: { page: 1, order: "seed", total: basis.additional },
     buyers: [
       buyer,
       ...Array.from({ length: 11 }, (_, i) => ({
@@ -2229,7 +2284,24 @@ async function checkFrozenPair(
     ],
   }
   let current = frame
-  await searchReplies(page, () => current)
+  const walks: string[] = []
+  await searchReplies(page, (cursor) => {
+    if (!cursor) return current
+    walks.push(cursor)
+    const n = walks.length + 1
+    expect(cursor).toBe(revision + ":seed:" + n)
+    return {
+      ...frame,
+      revision: n === 3 ? "f".repeat(64) : revision,
+      window: { ...frame.window, page: n },
+      ranked: { ...ranked, rows: [] },
+      buyers: frame.buyers.map((r, i) => ({
+        ...r,
+        name: "Later buyer " + i,
+        address: "0x" + (i + 201).toString(16).padStart(40, "0"),
+      })),
+    }
+  })
   let mismatch = false
   function standing(who: typeof a) {
     const item = row(who, crossed ? (who === a ? b : a) : who)
@@ -2310,6 +2382,18 @@ async function checkFrozenPair(
       await boxes.nth(i).uncheck()
     }
   }
+  await button(page, "Next buyers").click()
+  await expect(grid).toContainText("Later buyer 0")
+  await expect(boxes).toHaveCount(12)
+  await boxes.first().check()
+  await expect(compare).toBeVisible()
+  await boxes.first().uncheck()
+  await button(page, "Next buyers").click()
+  await expect(page.getByText(/Could not verify the next page/)).toBeVisible()
+  await expect(grid).toContainText("Later buyer 0")
+  await button(page, "Back to first sample page").click()
+  await expect(boxes.nth(1)).toBeChecked()
+  expect(walks).toHaveLength(2)
   await boxes.first().check()
   current = {
     ...frame,

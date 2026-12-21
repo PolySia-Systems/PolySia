@@ -5,6 +5,74 @@ import { Button } from "@/components/ui/button"
 import { ChoiceMenu } from "@/components/controls"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { observationTime } from "@/platform/format/time"
+import { ArrowLeft, ArrowRight } from "lucide-react"
+
+const orders = {
+  seed: "Sample order",
+  sparse: "One event only",
+  light: "Last buy over 7 days ago",
+  small: "Lowest average bought per market",
+  days: "Most active days",
+  markets: "Most markets traded",
+}
+export function BuyerPages({ discovery: d }: { discovery: ReturnType<typeof useSample> }) {
+  const frame = d.sample?.discovery
+  if (!frame || !frame.basis.additional) return null
+  const { order, page, total } = frame.window
+  const last = Math.max(1, Math.ceil(total / 12))
+  const pending = d.pending || !!d.uncertain
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap gap-2 items-center">
+        <ChoiceMenu
+          label="Outside buyers"
+          options={orders}
+          disabled={pending}
+          value={order}
+          onChange={(v) => d.browse(v, 1)}
+        />
+        <div className="flex gap-2 items-center">
+          <Button
+            size="icon"
+            variant="outline"
+            aria-label="Previous buyers"
+            disabled={pending || page <= 1}
+            onClick={() => d.browse(order, page - 1)}
+          >
+            <ArrowLeft />
+          </Button>
+          <span aria-live="polite" className="text-caption tabular-nums">
+            {d.browsing ? "Loading…" : "Page " + page + " of " + last}
+          </span>
+          <Button
+            size="icon"
+            variant="outline"
+            aria-label="Next buyers"
+            disabled={pending || page >= last}
+            onClick={() => d.browse(order, page + 1)}
+          >
+            <ArrowRight />
+          </Button>
+        </div>
+      </div>
+      <p className="text-caption text-muted-foreground">
+        {total} of {frame.basis.additional} outside buyers in this view ·{" "}
+        {frame.basis.additional - total} excluded.
+        {order === "seed"
+          ? " Fixed order, independent of profit."
+          : " Based on observed trades only."}
+      </p>
+      {d.pageError && (
+        <Alert>
+          Could not verify the next page. Previous results retained.
+          <Button variant="outline" onClick={() => d.browse("seed", 1)}>
+            Back to first sample page
+          </Button>
+        </Alert>
+      )}
+    </div>
+  )
+}
 
 const unitChoices = { "3": "3 attempts", "6": "6 attempts", "9": "9 attempts", "12": "12 attempts" }
 const durationChoices = {
@@ -90,13 +158,29 @@ export function SearchControls({
 }) {
   const { limits, status, setLimits } = d
   const blocked = d.pending || !!d.uncertain
+  const receipt = status?.applied
+  const latest = status?.history.find((g) => g.search === receipt?.search)
+  const recovering = useRef(false)
+  const restored = useRef<HTMLDivElement>(null)
+  const disclosure = useRef<HTMLButtonElement>(null)
+  useLayoutEffect(() => {
+    if (d.uncertain) recovering.current = true
+    else if (recovering.current && !d.pending && latest) {
+      recovering.current = false
+      const target = restored.current?.getClientRects().length
+        ? restored.current
+        : disclosure.current
+      target?.focus({ preventScroll: true })
+      target?.scrollIntoView({ block: "center" })
+    }
+  }, [d.uncertain, d.pending, latest])
   const format = (ms: number) => observationTime(ms, zone, true)
   return (
     <>
       {" "}
       {d.uncertain && <Unconfirmed discovery={d} />}
       <Collapsible>
-        <CollapsibleTrigger>
+        <CollapsibleTrigger ref={disclosure}>
           Scope and limits · {limits.units} attempts · {limits.cycles === 1 ? "once" : "two checks"}
         </CollapsibleTrigger>
         <CollapsibleContent>
@@ -154,7 +238,28 @@ export function SearchControls({
             {!!status?.history.length && (
               <div className="divide-y border-y">
                 {status.history.map((g, i) => (
-                  <div key={g.search} className="grid gap-1 py-2 text-caption">
+                  <div
+                    key={g.search}
+                    className="grid gap-1 py-2 text-caption scroll-my-4"
+                    role="group"
+                    aria-label={"Search allowance " + (status.history.length - i)}
+                    tabIndex={-1}
+                    ref={g === latest ? restored : undefined}
+                  >
+                    {!d.uncertain &&
+                      receipt &&
+                      g === latest &&
+                      status.request?.action === "limit" && (
+                        <p role="status">
+                          Confirmed cap {receipt.ceiling} · {receipt.used} spent at change.
+                          {g.last_change.reference !== receipt.reference &&
+                            " A later edit applies. Current cap " +
+                              g.ceiling +
+                              " · " +
+                              g.used +
+                              " spent."}
+                        </p>
+                      )}
                     <strong>
                       {d.uncertain && "Last confirmed · "}
                       {!g.current && "Historical · "}Search {status.history.length - i} · {g.phase}{" "}

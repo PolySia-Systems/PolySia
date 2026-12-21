@@ -373,13 +373,24 @@ def ranking_scope(family, period, category, sort):
                 definitions=metric_definitions(family, period, category))
 
 
-def sample_projection(page, frame):
-    ranked = dict(ranking_scope("predictions","all","overall","pnl"), rows=page["rows"][:data.PAGE_SIZE],
+def sample_projection(page, frame, cursor=None):
+    order, index = "seed", 1
+    if cursor:
+        revision, order, number_text = cursor.split(":")
+        if revision != frame["revision"]:
+            raise WorkspaceError(Failure.CONFLICT, "The sample changed. Reopen the search before continuing.")
+        index = int(number_text)
+    rows = discovery_sample.ordered_buyers(frame, order)
+    offset = (index-1)*data.PAGE_SIZE
+    if offset and offset >= len(rows):
+        raise WorkspaceError(Failure.CONFLICT, "This page is outside the retained sample.")
+    leaders = page["rows"][:data.PAGE_SIZE] if index == 1 and order == "seed" else []
+    ranked = dict(ranking_scope("predictions","all","overall","pnl"), rows=leaders,
                   observed_at=page["observed_at"], stale=False, source=page["source"],
                   provider_at=None, total=None, next_cursor=None,
                   coverage="First all-time PnL entries from the sampled board.")
     return dict(revision=frame["revision"],basis=frame["basis"],ranked=ranked,
-                buyers=list(frame["findings"].values())[:data.PAGE_SIZE])
+                window=dict(order=order,page=index,total=len(rows)), buyers=rows[offset:offset+data.PAGE_SIZE])
 
 
 def wallet(family, period, address, category=None, discovery=None, *, resolve=None):

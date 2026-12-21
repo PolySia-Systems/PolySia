@@ -1,6 +1,6 @@
 import { researchPick } from "@/domain/target"
 import { SearchWallet } from "./ui/search"
-import { SearchControls } from "./ui/search-controls"
+import { SearchControls, BuyerPages } from "./ui/search-controls"
 import { Alert } from "@/components/ui/alert"
 import { Empty, EmptyHeader, EmptyTitle, EmptyDescription, EmptyMedia } from "@/components/ui/empty"
 import { observationTime, providerTime } from "@/platform/format/time"
@@ -485,9 +485,13 @@ export function Discovery({
           {sample ? (
             <>
               <p>
-                Showing {sample.buyers.length} outside the lists alongside{" "}
-                {(board?.rows.length ?? 0) - sample.buyers.length} from the all-time board. Select
-                two to compare.
+                Showing {sample.buyers.length} outside the lists
+                {(board?.rows.length ?? 0) > sample.buyers.length
+                  ? " alongside " +
+                    ((board?.rows.length ?? 0) - sample.buyers.length) +
+                    " from the all-time board"
+                  : ""}
+                . Select two to compare.
               </p>
               <p className="text-caption text-muted-foreground">
                 Sampled {observationTime(sample.basis.observed_at, zone)} · Activity alone cannot
@@ -501,6 +505,7 @@ export function Discovery({
             </p>
           )}
           <SearchControls discovery={discovery} zone={zone} />
+          {sample && <BuyerPages discovery={discovery} />}
           {sample && board && <ColumnTools columns={columns} board={board} />}
           {discovery.historical && (
             <Alert role="status">
@@ -652,7 +657,26 @@ export function Discovery({
       {freshness}
       {missing}
       {!sample && query.isPending && <Loading />}
-      {board && !hasRows && (
+      {board && !hasRows && sample && (
+        <Empty className="bg-surface border">
+          <EmptyHeader>
+            <EmptyTitle>
+              {isStale
+                ? "Current count unknown"
+                : sample.withheld
+                  ? "Buyer records unavailable"
+                  : "No buyers match this view"}
+            </EmptyTitle>
+            <EmptyDescription>
+              Return to the first page without starting another search.
+            </EmptyDescription>
+          </EmptyHeader>
+          <Button variant="outline" onClick={() => discovery.browse("seed", 1)}>
+            Show original sample
+          </Button>
+        </Empty>
+      )}
+      {board && !hasRows && !sample && (
         <Empty className="bg-surface border">
           <EmptyHeader>
             <EmptyMedia variant="icon">

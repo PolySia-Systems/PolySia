@@ -41,8 +41,29 @@ BEGIN
             WHERE evidence->'request'->>'reference' IS DISTINCT FROM reference::text
                OR evidence->>'resulting_revision' IS DISTINCT FROM revision::text)
        OR EXISTS (SELECT FROM public.discovery_requests r JOIN public.discovery_searches s ON s.id=r.search_id
-            WHERE r.request->>'lifetime' IS DISTINCT FROM s.lifetime::text
-               OR r.request->>'reference' IS DISTINCT FROM r.reference::text)
+            CROSS JOIN LATERAL (SELECT r.request->'command' AS cmd,r.request->'applied' AS effect) e
+            WHERE cmd->>'lifetime' IS DISTINCT FROM s.lifetime::text
+               OR cmd->>'reference' IS DISTINCT FROM r.reference::text
+               OR effect->>'lifetime' IS DISTINCT FROM s.lifetime::text
+               OR effect->>'reference' IS DISTINCT FROM r.reference::text
+               OR effect->>'search' IS DISTINCT FROM s.id::text
+               OR effect->>'expires_ms' IS DISTINCT FROM s.expires_ms::text
+               OR effect->'units' IS DISTINCT FROM s.scope->'units'
+               OR effect->'cycles' IS DISTINCT FROM s.scope->'cycles'
+               OR effect->'minutes' IS DISTINCT FROM s.scope->'minutes'
+               OR ((effect->>'generation')::int BETWEEN 1 AND s.generation
+                   AND (effect->>'used')::int BETWEEN 0 AND s.attempts
+                   AND (effect->>'completed')::int BETWEEN 0 AND s.cycles
+                   AND (effect->>'ceiling')::int BETWEEN 0 AND (s.scope->>'units')::int
+                   AND (CASE cmd->>'action'
+                       WHEN 'start' THEN cmd->'units'=effect->'units' AND cmd->'minutes'=effect->'minutes'
+                           AND cmd->'cycles'=effect->'cycles' AND effect->>'phase' IN ('ready','running')
+                       WHEN 'limit' THEN effect->>'phase'='paused' AND cmd->'ceiling'=effect->'ceiling'
+                       WHEN 'resume' THEN effect->>'phase'='ready'
+                       WHEN 'stop' THEN effect->>'phase'='stopped'
+                       ELSE false END)
+                   AND (cmd->>'action'='start' OR (cmd->>'search'=s.id::text
+                       AND (cmd->>'generation')::int+1=(effect->>'generation')::int))) IS DISTINCT FROM true)
        OR EXISTS (SELECT FROM public.discovery_searches s
             WHERE s.scope->>'method' IS DISTINCT FROM 'overall-buyers.v1'
                OR (s.scope->>'units' IN ('3','4','5','6','7','8','9','10','11','12')) IS DISTINCT FROM true

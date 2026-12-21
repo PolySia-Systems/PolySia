@@ -136,6 +136,25 @@ def cohort(boards, events):
     return dict(revision=revision, basis=basis, findings=findings)
 
 
+def ordered_buyers(frame, order):
+    """Sort one frozen population before paging. Never promote on later outcomes."""
+    from fractions import Fraction
+
+    rows = list(frame["findings"].values())
+    if order == "seed":
+        return rows
+    if order in ("sparse","light"):
+        return [r for r in rows if (r["events"] == 1 if order == "sparse" else r["priority"] == "light")]
+    if order == "small":
+        def average(r):
+            facts = r["activity"]
+            n = facts["purchased_markets"]
+            cash = facts["bought_usdc"]
+            return (not cash or not n, Fraction(cash)/n if cash and n else 0, r["address"])
+        return sorted(rows, key=average)
+    return sorted(rows, key=lambda r: (-r["activity"][order], r["address"]))
+
+
 def read_page(index):
     if index == len(PERIODS):
         return data.public_read(EVENTS, participants)

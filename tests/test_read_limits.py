@@ -127,11 +127,13 @@ class Limits(TestCase):
                         source=discovery_data.SOURCE,stale=False)
         events = dict(observed_at=clock, rows=[], stale=False, more=False, rejected=0)
         self.assertTrue(jobs.checkpoint(search,generation,0,page("all")))
+        changes = []
         def clamp(value,epoch):
             command = LimitSearch(action="limit", lifetime=lifetime, reference=str(uuid4()),
                                   search=str(search),generation=epoch,ceiling=value)
             self.assertEqual(jobs.submit(command),(search,False))
             receipt = jobs.inspect(command.reference)
+            changes.append(receipt["applied"])
             self.assertEqual(receipt["request"],command.model_dump())
             grant = next(r for r in receipt["history"] if r["search"]==str(search))
             self.assertEqual((grant["phase"],grant["used"],grant["pages"],grant["ceiling"]),("paused",1,1,value))
@@ -144,6 +146,12 @@ class Limits(TestCase):
         with self.assertRaises(WorkspaceError):
             clamp(6,blocked)
         raised = clamp(4,blocked)
+        # A second device committed before the first received its reply.
+        original = jobs.inspect(changes[0]["reference"])
+        self.assertEqual(original["applied"],changes[0])
+        latest = next(g for g in original["history"] if g["search"]==str(search))
+        self.assertEqual(latest["last_change"],changes[1])
+        self.assertEqual((original["applied"]["ceiling"], latest["ceiling"], latest["used"]),(0,4,1))
         self.assertIsNone(jobs.claim(search))
         jobs.submit(ChangeSearch(action="resume",lifetime=lifetime,reference=str(uuid4()),search=str(search),
                                  generation=raised))

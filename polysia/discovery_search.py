@@ -86,6 +86,15 @@ def authorized(row, state):
             and row["cycles"] < row["scope"]["cycles"])
 
 
+def receipt(row, reference):
+    """Freeze the applied effect in the same transaction, before worker dispatch."""
+    scope = row["scope"]
+    return dict(reference=str(reference), lifetime=str(row["lifetime"]), search=str(row["id"]),
+                generation=row["generation"], phase=row["phase"], used=row["attempts"],
+                completed=row["cycles"], ceiling=ceiling(scope), units=scope["units"],
+                minutes=scope["minutes"], cycles=scope["cycles"], expires_ms=row["expires_ms"])
+
+
 def submit(command):
     """Resolve the action first. Replays and concurrent viewers cannot extend a grant."""
     request = command.model_dump(exclude_none=True)
@@ -95,7 +104,7 @@ def submit(command):
         known = cur.execute("SELECT * FROM public.discovery_requests WHERE reference=%s",
                             (command.reference,)).fetchone()
         if known:
-            if known["request"] != request:
+            if known["request"]["command"] != request:
                 raise conflict()
             return known["search_id"], False
         now = state["now"]
@@ -106,7 +115,7 @@ def submit(command):
                 raise conflict()
             retire_expired(cur, now)
             counts = cur.execute("""SELECT count(*) AS jobs,
-                (SELECT count(*) FROM public.discovery_requests WHERE request->>'action'='start'
+                (SELECT count(*) FROM public.discovery_requests WHERE request->'command'->>'action'='start'
                   AND search_id IN (SELECT id FROM public.discovery_searches WHERE phase!='stopped'))
                 AS actions FROM public.discovery_searches WHERE phase!='stopped'""").fetchone()
             if counts["actions"] >= MAX_ACTIONS or not has_capacity(cur, 3 * PAGE_BYTES):
@@ -150,8 +159,9 @@ def submit(command):
                 cur.execute("""UPDATE public.discovery_searches SET phase='stopped',reason='retired',
                     generation=generation+1,lease_ms=0,checkpoint='[]',published='[]' WHERE id=%s""", (search,))
                 prune(cur)
+        applied = receipt(load(cur,search), command.reference)
         cur.execute("INSERT INTO public.discovery_requests VALUES (%s,%s,%s)",
-                    (command.reference, search, Jsonb(request)))
+                    (command.reference, search, Jsonb(dict(command=request, applied=applied))))
         return search, dispatch
 
 
@@ -291,7 +301,7 @@ def origin(revision):
     raise WorkspaceError(Failure.CONFLICT,"This sample expired or changed. Check the original search.")
 
 
-def inspect(reference=None):
+def inspect(reference=None, *, cursor=None):
     """Only materialize the requested result. Reopening never renews authority."""
     from polysia.explore import sample_projection
     with locked() as (cur, state):
@@ -300,7 +310,13 @@ def inspect(reference=None):
                                  (reference,)).fetchone()
             if not target:
                 raise WorkspaceError(Failure.ABSENT, "No receipt found. Check the same request before resending.")
-        rows = cur.execute("""SELECT * FROM public.discovery_searches WHERE phase!='stopped'
+        # A concurrent edit can supersede an earlier command without invalidating
+        # its receipt. A viewer joining an existing job is not a new authority.
+        rows = cur.execute("""SELECT s.*, (
+            SELECT request->'applied' FROM public.discovery_requests r
+            WHERE r.search_id=s.id AND (r.reference=s.id OR request->'command'->>'action'<>'start')
+            ORDER BY (request->'applied'->>'generation')::int DESC LIMIT 1
+        ) AS last_change FROM public.discovery_searches s WHERE phase!='stopped'
             OR id=%s ORDER BY created_ms DESC,id""", (target["search_id"] if reference else None,)).fetchall()
         result = None
         history = []
@@ -313,13 +329,17 @@ def inspect(reference=None):
             selected = reference and target["search_id"] == row["id"]
             if selected and row["published"]:
                 all_time, weekly, events = pages(cur, row["published"])
-                result = sample_projection(all_time, sample.cohort([all_time, weekly], events))
+                result = sample_projection(all_time, sample.cohort([all_time, weekly], events), cursor)
             history.append(dict(search=str(row["id"]), generation=row["generation"], phase=phase, reason=reason,
+                                last_change=row["last_change"],
                                 units=scope["units"], ceiling=ceiling(scope), minutes=scope["minutes"],
                                 cycles=scope["cycles"], completed=row["cycles"],
                                 used=row["attempts"], due_ms=row["due_ms"], expires_ms=row["expires_ms"],
                                 pages=len(row["checkpoint"]), available=bool(row["published"]),
                                 resumable=phase=="paused" and authorized(row, state), current=active))
+        if cursor and not result:
+            raise conflict()
         return dict(lifetime=state["lifetime"], now_ms=state["now"], history=history,
-                    request=target["request"] if reference else None,
+                    request=target["request"]["command"] if reference else None,
+                    applied=target["request"]["applied"] if reference else None,
                     selected=str(target["search_id"]) if reference else None, sample=result)

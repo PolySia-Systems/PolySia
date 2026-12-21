@@ -7,6 +7,7 @@ import type { Board, Sample } from "../model/markets"
 import type { ExploreSampleData, SearchHistoryResponse } from "@/generated/api/types.gen"
 import { defaultScope } from "../model/scope"
 import { policy, ReadError } from "@/platform/transport/client"
+import { identical } from "@/platform/transport/values"
 import {
   validDefinitions,
   validStanding,
@@ -21,56 +22,108 @@ export function missingReceipt(error: unknown) {
   return error instanceof ReadError && error.status === 404 && !!error.diagnostic
 }
 export type Ledger = SearchHistoryResponse
-function transitions(data: Ledger, before: Ledger | undefined, submitted?: Command) {
-  const grant = data.history.find((r) => r.search === data.selected)
-  if (!grant || !before) return !submitted || submitted.action === "start"
-  const prior = before.history.find((r) => r.search === grant.search)
-  if (!prior) return !submitted || submitted.action === "start"
-  if (
-    grant.units !== prior.units ||
-    grant.minutes !== prior.minutes ||
-    grant.cycles !== prior.cycles ||
-    grant.expires_ms !== prior.expires_ms ||
-    grant.used < prior.used ||
-    grant.completed < prior.completed ||
-    grant.generation < prior.generation ||
-    data.now_ms < before.now_ms ||
-    (grant.generation === prior.generation && grant.ceiling !== prior.ceiling) ||
-    (prior.phase === "stopped" && grant.phase !== "stopped") ||
-    (prior.available && !grant.available && grant.phase !== "stopped")
-  )
-    return false
-  if (!submitted || submitted.action === "start") return true
-  if (
-    !prior.current ||
-    prior.generation !== submitted.generation ||
-    prior.search !== submitted.search ||
-    before.lifetime !== submitted.lifetime ||
-    grant.generation <= prior.generation
-  )
-    return false
-  if (submitted.action === "limit")
-    return (
-      grant.ceiling === submitted.ceiling &&
-      (grant.generation > prior.generation + 1 || grant.phase === "paused")
-    )
-  if (submitted.action === "stop")
-    return grant.phase === "stopped" && grant.ceiling === prior.ceiling
+type Grant = Ledger["history"][number]
+type Effect = Grant["last_change"]
+function sameGrant(a: Grant | Effect, b: Grant | Effect) {
   return (
-    grant.ceiling === prior.ceiling &&
-    (grant.generation > prior.generation + 1 || grant.phase === "ready")
+    a.search === b.search &&
+    a.units === b.units &&
+    a.minutes === b.minutes &&
+    a.cycles === b.cycles &&
+    a.expires_ms === b.expires_ms
+  )
+}
+function currentGrant(g: Grant, lifetime: string) {
+  const change = g.last_change
+  if (
+    !sameGrant(g, change) ||
+    (g.current && change.lifetime !== lifetime) ||
+    change.ceiling !== g.ceiling ||
+    change.used > g.used ||
+    change.completed > g.completed ||
+    change.generation > g.generation
+  )
+    return false
+  if (change.generation !== g.generation) return true
+  return (
+    change.used === g.used &&
+    change.completed === g.completed &&
+    (change.phase === g.phase || (g.phase === "paused" && !g.resumable))
+  )
+}
+function appliedEffect(data: Ledger, grant: Grant, command: Command, before?: Ledger) {
+  const effect = data.applied
+  if (
+    !effect ||
+    effect.reference !== command.reference ||
+    effect.lifetime !== command.lifetime ||
+    !sameGrant(grant, effect) ||
+    effect.generation > grant.generation ||
+    effect.completed > grant.completed ||
+    effect.used > grant.used ||
+    effect.ceiling > effect.units ||
+    grant.last_change.lifetime !== effect.lifetime
+  )
+    return false
+  const prior = before?.history.find((g) => g.search === grant.search)
+  if (
+    prior &&
+    (!sameGrant(prior, grant) ||
+      grant.used < prior.used ||
+      grant.completed < prior.completed ||
+      grant.generation < prior.generation ||
+      (grant.generation === prior.generation && prior.ceiling !== grant.ceiling))
+  )
+    return false
+  if (command.action === "start")
+    return (
+      (effect.phase === "ready" || effect.phase === "running") &&
+      effect.ceiling === command.units &&
+      (effect.search !== effect.reference ||
+        (effect.generation === 1 && !effect.used && !effect.completed))
+    )
+  if (
+    !prior?.current ||
+    prior.generation !== command.generation ||
+    before?.lifetime !== command.lifetime ||
+    effect.generation !== command.generation + 1 ||
+    effect.used < prior.used ||
+    effect.completed < prior.completed ||
+    (prior.phase !== "running" &&
+      (effect.used !== prior.used || effect.completed !== prior.completed))
+  )
+    return false
+  const last = grant.last_change
+  if (
+    last.generation < effect.generation ||
+    (last.generation === effect.generation && !identical(last, effect)) ||
+    (last.generation > effect.generation &&
+      (last.reference === effect.reference ||
+        last.used < effect.used ||
+        last.completed < effect.completed ||
+        (last.generation === effect.generation + 1 &&
+          (last.used !== effect.used || last.completed !== effect.completed))))
+  )
+    return false
+  if (command.action === "limit")
+    return effect.phase === "paused" && effect.ceiling === command.ceiling
+  return (
+    effect.ceiling === prior.ceiling &&
+    (command.action === "stop" ? effect.phase === "stopped" : effect.phase === "ready")
   )
 }
 function history(
   data: SearchHistoryResponse,
   reference?: string,
   submitted?: Command,
-  before?: Ledger
+  before?: Ledger,
+  cursor?: string
 ) {
   const selected = data.history.find((r) => r.search === data.selected)
   const command = data.request
   if (
     !!reference !== !!selected ||
+    !!reference !== !!data.applied ||
     !!reference !== !!command ||
     !!reference !== !!data.selected ||
     !!data.sample !== !!selected?.available ||
@@ -99,12 +152,14 @@ function history(
     new Set(data.history.map((r) => r.search)).size !== data.history.length
   )
     throw new ReadError("Check search history before continuing.")
+  if (data.history.some((r) => !currentGrant(r, data.lifetime)))
+    throw new ReadError("Search receipt mismatch. Check the original request.")
   if (selected && command) {
     // Two starts may share one grant. The operation has its own immutable
     // reference, while a later stop/resume must name that exact shared job.
     if (
       command.reference !== reference ||
-      !transitions(data, before, submitted) ||
+      !appliedEffect(data, selected, command, before) ||
       (command.action === "start"
         ? selected.units !== command.units ||
           selected.cycles !== command.cycles ||
@@ -125,7 +180,7 @@ function history(
   return {
     data,
     historical,
-    board: data.sample && !historical ? sampleBoard(data.sample) : undefined,
+    board: data.sample && !historical ? sampleBoard(data.sample, cursor) : undefined,
   }
 }
 export async function savedSearch(
@@ -141,17 +196,39 @@ export async function findTraders(body: Command, before?: Ledger) {
   const { data } = await exploreSample({ ...policy(undefined, 40000), body })
   return history(data, body.reference, body, before)
 }
-function sampleBoard({ ranked, ...discovery }: Sample): Board {
+export type BuyerOrder = Sample["window"]["order"]
+export async function browseBuyers(
+  reference: string,
+  original: Board,
+  cursor: string,
+  signal: AbortSignal
+) {
+  const result = await searchHistory({ ...policy(signal), query: { reference, cursor } })
+  const { board } = history(result.data, reference, undefined, undefined, cursor)
+  if (!board?.discovery || !identical(original.discovery?.basis, board.discovery.basis))
+    throw new ReadError("This sample is no longer available. Reopen the search to check it.")
+  return board
+}
+function sampleBoard({ ranked, ...discovery }: Sample, cursor?: string): Board {
   const { basis, buyers: returned } = discovery
+  const { page, order, total } = discovery.window
+  const first = page === 1 && order === "seed"
+  const offset = (page - 1) * 12
   checkRanking(ranked, defaultScope("all"))
   const [all] = basis.boards
   if (
     ranked.stale ||
     !validSample(basis) ||
     all.observed_at !== ranked.observed_at ||
-    !ranked.rows.length ||
+    (cursor ? cursor !== discovery.revision + ":" + order + ":" + page : !first) ||
+    first !== !!ranked.rows.length ||
+    total > basis.additional ||
+    (order !== "sparse" && order !== "light" && total !== basis.additional) ||
+    (offset > 0 && offset >= total) ||
+    returned.length !== Math.min(12, total - offset) ||
+    (order === "sparse" && returned.some((b) => b.events !== 1)) ||
+    (order === "light" && returned.some((b) => b.priority !== "light")) ||
     ranked.rows.length > Math.min(12, all.size) ||
-    returned.length > Math.min(12, basis.additional) ||
     new Set([...ranked.rows, ...returned].map((r) => r.address)).size !==
       ranked.rows.length + returned.length
   )

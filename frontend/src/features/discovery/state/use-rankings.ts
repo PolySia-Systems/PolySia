@@ -79,7 +79,7 @@ export function useRankings(
     active,
     comparison,
     missingWallet: board && inspected && !active ? inspected : null,
-    isStale: result ? !!discovery.error : board?.stale || query.isError,
+    isStale: result ? !!(discovery.error || discovery.pageError) : board?.stale || query.isError,
     paging: {
       cycle,
       distinct: loaded.size,

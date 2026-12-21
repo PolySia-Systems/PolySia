@@ -758,6 +758,100 @@
         "title": "Activity",
         "type": "object"
       },
+      "AppliedSearch": {
+        "additionalProperties": false,
+        "properties": {
+          "ceiling": {
+            "maximum": 12.0,
+            "minimum": 0.0,
+            "title": "Ceiling",
+            "type": "integer"
+          },
+          "completed": {
+            "maximum": 2.0,
+            "minimum": 0.0,
+            "title": "Completed",
+            "type": "integer"
+          },
+          "cycles": {
+            "enum": [
+              1,
+              2
+            ],
+            "title": "Cycles",
+            "type": "integer"
+          },
+          "expires_ms": {
+            "title": "Expires Ms",
+            "type": "integer"
+          },
+          "generation": {
+            "exclusiveMaximum": 2147483647.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Generation",
+            "type": "integer"
+          },
+          "lifetime": {
+            "format": "uuid",
+            "title": "Lifetime",
+            "type": "string"
+          },
+          "minutes": {
+            "maximum": 30.0,
+            "minimum": 1.0,
+            "title": "Minutes",
+            "type": "integer"
+          },
+          "phase": {
+            "enum": [
+              "ready",
+              "running",
+              "paused",
+              "stopped"
+            ],
+            "title": "Phase",
+            "type": "string"
+          },
+          "reference": {
+            "format": "uuid",
+            "title": "Reference",
+            "type": "string"
+          },
+          "search": {
+            "format": "uuid",
+            "title": "Search",
+            "type": "string"
+          },
+          "units": {
+            "maximum": 12.0,
+            "minimum": 3.0,
+            "title": "Units",
+            "type": "integer"
+          },
+          "used": {
+            "maximum": 12.0,
+            "minimum": 0.0,
+            "title": "Used",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "lifetime",
+          "reference",
+          "search",
+          "generation",
+          "phase",
+          "units",
+          "ceiling",
+          "minutes",
+          "cycles",
+          "completed",
+          "used",
+          "expires_ms"
+        ],
+        "title": "AppliedSearch",
+        "type": "object"
+      },
       "Approval": {
         "additionalProperties": false,
         "properties": {
@@ -1369,6 +1463,42 @@
           "priority"
         ],
         "title": "Buyer",
+        "type": "object"
+      },
+      "BuyerWindow": {
+        "additionalProperties": false,
+        "properties": {
+          "order": {
+            "enum": [
+              "seed",
+              "days",
+              "markets",
+              "small",
+              "sparse",
+              "light"
+            ],
+            "title": "Order",
+            "type": "string"
+          },
+          "page": {
+            "maximum": 42.0,
+            "minimum": 1.0,
+            "title": "Page",
+            "type": "integer"
+          },
+          "total": {
+            "maximum": 500.0,
+            "minimum": 0.0,
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "page",
+          "total",
+          "order"
+        ],
+        "title": "BuyerWindow",
         "type": "object"
       },
       "Cancel": {
@@ -2936,9 +3066,13 @@
             "pattern": "^[a-f0-9]{64}$",
             "title": "Revision",
             "type": "string"
+          },
+          "window": {
+            "$ref": "#/components/schemas/BuyerWindow"
           }
         },
         "required": [
+          "window",
           "revision",
           "basis",
           "ranked",
@@ -9073,6 +9207,9 @@
             "title": "Generation",
             "type": "integer"
           },
+          "last_change": {
+            "$ref": "#/components/schemas/AppliedSearch"
+          },
           "minutes": {
             "title": "Minutes",
             "type": "integer"
@@ -9115,6 +9252,7 @@
           }
         },
         "required": [
+          "last_change",
           "search",
           "generation",
           "phase",
@@ -9138,6 +9276,16 @@
       "SearchHistory": {
         "additionalProperties": false,
         "properties": {
+          "applied": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AppliedSearch"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "history": {
             "items": {
               "$ref": "#/components/schemas/SearchGrant"
@@ -9199,6 +9347,7 @@
           "now_ms",
           "history",
           "selected",
+          "applied",
           "request",
           "sample"
         ],
@@ -12740,6 +12889,16 @@
             "schema": {
               "format": "uuid",
               "title": "Reference",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "pattern": "^[a-f0-9]{64}:(seed|days|markets|small|sparse|light):([1-9]|[1-3][0-9]|4[0-2])$",
+              "title": "Cursor",
               "type": "string"
             }
           }

@@ -56,6 +56,7 @@ def create_schema(db):
             reference uuid PRIMARY KEY, search_id uuid NOT NULL REFERENCES discovery_searches(id),
             request jsonb NOT NULL
         );
+        CREATE INDEX discovery_requests_search ON discovery_requests(search_id);
         CREATE TABLE discovery_pages (
             id text PRIMARY KEY CHECK(id ~ '^[0-9a-f]{64}$'), facts jsonb NOT NULL
             CHECK(jsonb_typeof(facts)='object' AND octet_length(facts::text)<=1048576)

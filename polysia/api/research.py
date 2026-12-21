@@ -41,7 +41,7 @@ def board(query: Annotated[m.BoardQuery, Query()], load=Depends(rankings)):
 
 @router.get("/explore-sample", **operation("searchHistory", response_model=m.SearchHistory))
 def history(query: Annotated[m.SearchLookup, Query()]):
-    return discovery_search.inspect(query.reference)
+    return discovery_search.inspect(query.reference, cursor=query.cursor)
 
 
 @router.post("/explore-sample", **operation("exploreSample", "save", response_model=m.SearchHistory))
