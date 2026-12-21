@@ -1,7 +1,43 @@
-import { exploreBoard as callExploreBoard } from "@/generated/api/sdk.gen"
+import { exploreBoard as callExploreBoard, exploreSample } from "@/generated/api/sdk.gen"
+import type { Board } from "../model/markets"
+import { defaultScope } from "../model/scope"
 import { policy, ReadError } from "@/platform/transport/client"
 import { validDefinitions, validStanding, validOrigin } from "@/domain/ranking"
 import { type Page } from "../model/scope"
+
+export async function findTraders(): Promise<Board> {
+  const {
+    data: { ranked, ...discovery },
+  } = await exploreSample({ ...policy(undefined, 40000) })
+  const { basis, buyers } = discovery
+  checkRanking(ranked, defaultScope("all"))
+  const [all, week] = basis.boards
+  if (
+    ranked.stale ||
+    basis.boards.length !== 2 ||
+    all.period !== "all" ||
+    week.period !== "week" ||
+    all.observed_at !== ranked.observed_at ||
+    all.size < ranked.rows.length ||
+    !week.size ||
+    basis.additional > basis.buyers ||
+    basis.buyers > basis.participants ||
+    buyers.length > basis.additional ||
+    buyers.some((b) => b.events < 1 || !b.event.trim() || b.address !== b.address.toLowerCase()) ||
+    new Set([...ranked.rows, ...buyers].map((r) => r.address)).size !==
+      ranked.rows.length + buyers.length
+  )
+    throw new ReadError("The sources disagree. Check the sample again before choosing a wallet.")
+  const entries = buyers.map(({ address, name }) => ({
+    address,
+    name,
+    rank: null,
+    pnl: null,
+    volume: null,
+  }))
+  const [leader, ...others] = ranked.rows
+  return { ...ranked, discovery, rows: leader ? [leader, ...entries, ...others] : entries }
+}
 export async function fetchBoard(page: Page, signal: AbortSignal) {
   const { category: topic, ...rest } = page
   const { data: board } = await callExploreBoard({

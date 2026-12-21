@@ -67,6 +67,7 @@ function useRanking() {
 function heading(metric: Metric) {
   function MetricHeading() {
     const { board, sortBy, observeSort } = useRanking()
+    if (board.discovery) return <>Events or all-time PnL · USDC</>
     const current = board.sort === metric
     return (
       <Button
@@ -143,7 +144,14 @@ function Inspect({ row }: { row: { original: Trader } }) {
         }}
       >
         <span className="sr-only">Inspect</span>
-        <Identity row={row.original} compact wallets={wallets} />
+        <span className="min-w-0">
+          <Identity row={row.original} compact wallets={wallets} />
+          {board.discovery && (
+            <small className="block text-xs text-muted-foreground">
+              {row.original.rank === null ? "Event buyer" : "All-time board"}
+            </small>
+          )}
+        </span>
       </Button>
       {gesture.feedback && gesture.address === row.original.address && (
         <span role="status" className="text-warning text-caption wrap-anywhere">
@@ -158,7 +166,8 @@ export const Rankings = memo(function Rankings(props: Props) {
   const { rowSelection, canToggle } = selection
   const wallets = useMemo(() => walletSet(board.rows.map((r) => r.address)), [board.rows])
   const columns = useMemo(() => {
-    const available = metricOptions(board.family)
+    const available = board.discovery ? (["pnl"] as const) : metricOptions(board.family)
+    const buyers = new Map(board.discovery?.buyers.map((b) => [b.address, b]))
     const scales = new Map(
       available.map((metric) => [metric, columnScale(board.rows.map((row) => row[metric]))])
     )
@@ -184,32 +193,42 @@ export const Rankings = memo(function Rankings(props: Props) {
       ...available.map((metric, index) =>
         column.accessor(metric, {
           header: heading(metric),
-          cell: ({ row }) => (
-            <>
-              <span className="hidden @max-[18rem]:inline">
-                {metrics[metric]} · {board.definitions[metric].unit}{" "}
-              </span>
-              <MetricValue
-                kind={presentation[metric]}
-                decimals={scales.get(metric)}
-                value={row.original[metric]}
-              />
-              {index === 0 &&
-                available.slice(1).map((secondary) => (
-                  <small
-                    key={secondary}
-                    className="hidden @max-[36rem]:block text-xs leading-tight mt-0.5 text-muted-foreground wrap-anywhere"
-                  >
-                    <span className="hidden @max-[18rem]:inline">{metrics[secondary]} </span>
-                    <MetricValue
-                      kind={presentation[secondary]}
-                      value={row.original[secondary]}
-                    />{" "}
-                    {board.definitions[secondary].unit}
-                  </small>
-                ))}
-            </>
-          ),
+          cell: ({ row }) => {
+            const buyer = buyers.get(row.original.address)
+            if (buyer)
+              return (
+                <span className="text-caption">
+                  <strong>
+                    {buyer.events} sampled {buyer.events === 1 ? "event" : "events"}
+                  </strong>
+                  <small className="block text-muted-foreground">Rank unchecked</small>
+                </span>
+              )
+            return (
+              <>
+                <span className="hidden @max-[18rem]:inline">Events or all-time PnL · USDC </span>
+                <MetricValue
+                  kind={presentation[metric]}
+                  decimals={scales.get(metric)}
+                  value={row.original[metric]}
+                />
+                {index === 0 &&
+                  available.slice(1).map((secondary) => (
+                    <small
+                      key={secondary}
+                      className="hidden @max-[36rem]:block text-xs leading-tight mt-0.5 text-muted-foreground wrap-anywhere"
+                    >
+                      <span className="hidden @max-[18rem]:inline">{metrics[secondary]} </span>
+                      <MetricValue
+                        kind={presentation[secondary]}
+                        value={row.original[secondary]}
+                      />{" "}
+                      {board.definitions[secondary].unit}
+                    </small>
+                  ))}
+              </>
+            )
+          },
         })
       ),
       column.display({
@@ -231,7 +250,7 @@ export const Rankings = memo(function Rankings(props: Props) {
     <RankingContext.Provider value={{ ...props, wallets }}>
       <Table
         density="rankings"
-        aria-label="Trader rankings"
+        aria-label={board.discovery ? "Traders in the sample" : "Trader rankings"}
         className="table-fixed tabular-nums @max-[18rem]:block"
       >
         <TableHeader className="@max-[18rem]:hidden">
@@ -240,8 +259,15 @@ export const Rankings = memo(function Rankings(props: Props) {
               {group.headers.map((header) => (
                 <TableHead
                   key={header.id}
-                  className={"h-12 text-compact " + columnLayout[header.column.id]}
-                  aria-sort={header.column.id === board.sort ? "descending" : undefined}
+                  className={
+                    "h-12 text-compact " +
+                    (board.discovery && header.column.id === "pnl"
+                      ? "w-[42%] text-end"
+                      : columnLayout[header.column.id])
+                  }
+                  aria-sort={
+                    !board.discovery && header.column.id === board.sort ? "descending" : undefined
+                  }
                   scope="col"
                 >
                   <FlexRender header={header} />

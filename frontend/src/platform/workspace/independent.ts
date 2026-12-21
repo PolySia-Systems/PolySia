@@ -1,3 +1,6 @@
+import { queryOptions } from "@tanstack/react-query"
+import { workspaceQuery } from "./query"
+export type Report = RunExportResponse
 import { runs, runExport } from "@/generated/api/sdk.gen"
 import {
   postedFlows,
@@ -633,4 +636,32 @@ export async function report(
     verifyJournal(ledger, snapshot, result)
   } else verifyJournal(result, snapshot)
   return result
+}
+
+export function reportQuery(id: string, dates?: Interval) {
+  const lifetime = ["runExport", id, undefined] as const
+  return queryOptions({
+    queryKey: dates ? ["runExport", id, dates] : lifetime,
+    queryFn: ({ signal, client }): Promise<Report> =>
+      report(
+        signal,
+        id,
+        dates,
+        client
+          .getQueryData(workspaceQuery.queryKey)
+          ?.linked_runs.find((link) => link.run_id === id),
+        () => client.getQueryData<Report>(lifetime),
+        () => client.fetchQuery(reportQuery(id))
+      ),
+    retry: false,
+    staleTime: 0,
+  })
+}
+
+function terms(config: RunResponse["config"]) {
+  const { leader, draft, start_ms, ...policy } = config
+  return policy
+}
+export function matchingTerms(left: RunResponse["config"], right: RunResponse["config"]) {
+  return identical(terms(left), terms(right))
 }

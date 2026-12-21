@@ -56,7 +56,44 @@ class BoardQuery(RankingQuery):
 
 
 class StandingQuery(RankingQuery, AddressQuery):
-    pass
+    discovery: ObservationId = None
+
+
+class SampleBoard(Strict):
+    period: Literal["all","week"]
+    observed_at: Instant
+    size: int
+    more: bool
+
+
+class SampleScope(Strict):
+    method: Literal["overall-buyers.v1"]
+    observed_at: Instant
+    participants: int
+    buyers: int
+    additional: int
+    overlap: int
+    more: bool
+    rejected: int
+    boards: list[SampleBoard]
+
+
+class Buyer(AddressQuery):
+    name: str
+    side: Literal["BUY"]
+    event: str
+    condition: Hash
+    transaction: Hash
+    asset: Asset
+    at: Instant
+    events: int
+    priority: Literal["recent","light"]
+
+
+class DiscoveryEvidence(Strict):
+    revision: ObservationId
+    basis: SampleScope
+    buyer: Buyer
 
 
 class DetailQuery(AddressQuery):
@@ -139,6 +176,13 @@ class ResearchBoard(Page):
     next_cursor: Cursor | None
 
 
+class DiscoverySample(Strict):
+    revision: ObservationId
+    basis: SampleScope
+    ranked: ResearchBoard
+    buyers: list[Buyer]
+
+
 class Scope(Strict):
     family: Family
     category: str | None
@@ -146,6 +190,7 @@ class Scope(Strict):
 
 
 class StandingEvidence(RankedSource, Ranking):
+    discovery: DiscoveryEvidence = None
     period: Period
     family: Family
     observation_id: ObservationId

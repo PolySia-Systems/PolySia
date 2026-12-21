@@ -13,7 +13,7 @@ from polysia import perps as perps_provider, research
 from polymarket.errors import UnexpectedResponseError
 from polymarket.models.data.activity import TradeActivity
 
-from polysia import discovery_data as data, discovery_schema as store, public_books
+from polysia import discovery_data as data, discovery_sample, discovery_schema as store, public_books
 from polysia.strategy_policy import EXIT_ON_LATER_SALE, EXIT_POLICIES
 from polysia.shadow_capacity import entry_capacity, sale_capacity
 from polysia.pricing import MAX_AMOUNT, SIZE_PLACES, PriceIssue, number, milliseconds, MAX_DELAY_MS, MAX_INTENTS, executable_price, fee, fixed_entry
@@ -373,14 +373,29 @@ def ranking_scope(family, period, category, sort):
                 definitions=metric_definitions(family, period, category))
 
 
-def wallet(family, period, address, category=None):
+def sample():
+    page, frame = discovery_sample.scan()
+    ranked = dict(ranking_scope("predictions","all","overall","pnl"), rows=page["rows"][:data.PAGE_SIZE],
+                  observed_at=page["observed_at"], stale=False, source=page["source"],
+                  provider_at=None, total=None, next_cursor=None,
+                  coverage="First all-time PnL entries from the sampled board.")
+    return dict(revision=frame["revision"],basis=frame["basis"],ranked=ranked,
+                buyers=list(frame["findings"].values())[:data.PAGE_SIZE])
+
+
+def wallet(family, period, address, category=None, discovery=None):
     scope = ranking_scope(family, period, category, "pnl")
     category = scope["category"]
+    if discovery and (family, period, category) != ("predictions","all","overall"):
+        raise WorkspaceError(Failure.INVALID, "Choose the original Predictions search scope.")
+    origin = discovery_sample.evidence(discovery,address) if discovery else None
     page = standing(family,period,address,category)
     row = page["rows"][0] if page["rows"] else dict(address=address,name=address,rank=None,pnl=None,volume=None)
     evidence = dict(scope, **row, source=page["source"],observed_at=page["observed_at"],provider_at=page.get("provider_at"),
                     stale=page["stale"],standing_available=bool(page["rows"]),standing_stale=page["stale"],
                     standing_observed_at=page["observed_at"],standing_scope=dict(family=family,category=category,metric="pnl_rank"))
+    if origin:
+        evidence["discovery"] = origin
     token = None if page["stale"] else capture_if_available(evidence,"standing")
     coverage = "Official wallet standing." if page["rows"] else "No standing returned for this wallet and period."
     if token is None:

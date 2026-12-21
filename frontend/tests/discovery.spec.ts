@@ -1797,3 +1797,92 @@ test("a long RTL reading keeps the signed amount, unit and clipboard identity", 
   await page.keyboard.press("Escape")
   await expect(button(page, "Workspace menu · Discovery")).toBeFocused()
 })
+
+test("one search retains an event buyer and a leader through interrupted Shadow comparison", async ({
+  page,
+}, info) => {
+  const ranked = await (
+    await page.request.get(
+      sample + "/api/explore-board?family=predictions&category=overall&period=all&sort=pnl"
+    )
+  ).json()
+  const address = (digit: string) => "0x" + "1".repeat(10) + digit + "1".repeat(29)
+  const leader = { ...ranked.rows[0], address: address("a"), name: "Namesake" }
+  const observed_at = ranked.observed_at
+  const receipt = {
+    revision: "b".repeat(64),
+    ranked: { ...ranked, rows: [leader], next_cursor: null },
+    basis: {
+      method: "overall-buyers.v1",
+      observed_at,
+      participants: 5,
+      buyers: 3,
+      additional: 1,
+      overlap: 2,
+      rejected: 0,
+      more: true,
+      boards: ["all", "week"].map((period) => ({ period, observed_at, size: 13, more: true })),
+    },
+    buyers: [
+      {
+        address: address("b"),
+        name: "Namesake",
+        at: observed_at,
+        events: 1,
+        event: "Final",
+        condition: "0x" + "a".repeat(64),
+        asset: "1",
+        transaction: "0x" + "b".repeat(64),
+        side: "BUY",
+        priority: "recent",
+      },
+    ],
+  }
+  let reads = 0
+  await page.route("**/api/explore-sample", (route) => {
+    expect(route.request().method()).toBe("POST")
+    reads++
+    return route.fulfill({ json: receipt })
+  })
+  await substitute(page, info, "follower")
+  await button(page, "Find traders").click()
+  expect(reads).toBe(0)
+  await button(page, "Search once").click()
+  const grid = page.getByRole("table", { name: "Traders in the sample" })
+  await expect(grid).toContainText("Rank unchecked")
+  await grid.getByRole("checkbox").nth(0).check()
+  await grid.getByRole("checkbox").nth(1).check()
+  await button(page, "Compare 2 selected traders").click()
+  const sheet = page.getByRole("dialog")
+  await expect(sheet).toContainText("Outside both sampled lists")
+  await button(page, "Compare 14 days of Shadow results").click()
+  const result = page.getByRole("region", { name: "Shadow comparison" })
+  for (const width of [1440, 320]) {
+    await page.setViewportSize({ width, height: 844 })
+    await expect(result).toContainText("After fees, B led by 0.30 USD")
+    await expect(result).toContainText("Before fees, A led by 0.10 USD")
+    await expect(result).toContainText("A paid 0.40 USD more in fees")
+    for (const [id, digit] of [
+      ["A", "a"],
+      ["B", "b"],
+    ])
+      await expect(result).toContainText(id + " · " + address(digit))
+    await reflow(page)
+    await capture(page, info, "costs-" + width)
+    await page.evaluate(() => {
+      Object.assign(window, { withdrawn: true })
+      window.dispatchEvent(new Event("coverage"))
+    })
+    await expect(result).toContainText("Closing receipt unavailable")
+    await expect(result).not.toContainText("led by")
+    await expect(result).toContainText("0.50")
+    await button(page, "Check report again").click()
+    await expect(result).toContainText("B led by 0.30 USD")
+  }
+  await page.keyboard.press("Escape")
+  await button(page, "Back to Standard").click()
+  await expect(table(page)).toBeVisible()
+  await button(page, "Find traders").click()
+  await expect(button(page, "Compare 2 selected traders")).toBeEnabled()
+  expect(reads).toBe(1)
+})

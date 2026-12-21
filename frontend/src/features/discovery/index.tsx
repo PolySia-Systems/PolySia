@@ -254,6 +254,8 @@ export function Discovery({
     returnFocus,
     scope,
     query,
+    board,
+    discovery,
     comparison,
     activation,
     isStale,
@@ -294,7 +296,7 @@ export function Discovery({
         : document.getElementById("rank-by-" + sort)
       )?.focus()
   }, [compactSort, sort, visible])
-  const research = useStanding({ family, category, period, sort }, build)
+  const research = useStanding({ family, category, period, sort }, build, board?.discovery)
   if (!visible)
     return research.pending.length ? (
       <WorkspaceNotice>
@@ -306,7 +308,7 @@ export function Discovery({
         </Alert>
       </WorkspaceNotice>
     ) : null
-  const { data: board } = query
+  const sample = board?.discovery
   const tryBuy =
     board && active && family === "predictions" && !isStale && !query.isFetching && !board.stale
       ? () => {
@@ -358,7 +360,7 @@ export function Discovery({
       </span>
     </Alert>
   )
-  const freshness = query.isError ? (
+  const freshness = sample ? null : query.isError ? (
     <ReadFailure error={query.error} retry={() => query.refetch()} retained={!!board}>
       {cursor && (
         <Button variant="outline" onClick={() => adjust({})}>
@@ -381,6 +383,18 @@ export function Discovery({
           Trader discovery
         </h1>
         <div className="ms-auto flex justify-end">
+          {!chartOnly && (
+            <Button
+              variant="ghost"
+              aria-expanded={discovery.advanced}
+              onClick={() => {
+                setView("table")
+                discovery.setAdvanced(!discovery.advanced)
+              }}
+            >
+              {discovery.advanced ? "Back to Standard" : "Find traders"}
+            </Button>
+          )}
           {compareBelow ? <span className="min-h-target" /> : compareAction}
         </div>
         <div className="flex flex-wrap basis-full justify-between items-center gap-x-1 @min-[55rem]:basis-auto @min-[55rem]:gap-x-4">
@@ -395,7 +409,7 @@ export function Discovery({
             </div>
           )}
           <div className="flex flex-wrap items-center gap-1 @max-[36rem]:gap-0">
-            {changed && (
+            {changed && !sample && (
               <Button
                 variant="ghost"
                 size="responsive"
@@ -409,20 +423,70 @@ export function Discovery({
             )}
             <SearchWallet research={research} zone={zone} />
             <EvidenceSheet board={board} zone={zone} />
-            <Button
-              size="icon"
-              variant="outline"
-              aria-label="Refresh rankings"
-              title="Refresh rankings"
-              disabled={query.isFetching}
-              onClick={() => query.refetch()}
-            >
-              <RefreshCw className={query.isFetching ? "animate-spin" : ""} />
-            </Button>
+            {!sample && (
+              <Button
+                size="icon"
+                variant="outline"
+                aria-label="Refresh rankings"
+                title="Refresh rankings"
+                disabled={query.isFetching}
+                onClick={() => query.refetch()}
+              >
+                <RefreshCw className={query.isFetching ? "animate-spin" : ""} />
+              </Button>
+            )}
           </div>
         </div>
       </div>
-      <div className="flex flex-wrap gap-3 justify-between items-center mb-3 @max-[46rem]:gap-2 @max-[46rem]:mb-2">
+      {discovery.advanced && (
+        <section aria-label="Advanced discovery" className="mb-3 grid gap-2 border-y py-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2>
+              {sample
+                ? sample.basis.additional + " buyers outside both samples"
+                : "Find buyers beyond the rankings"}
+            </h2>
+            <Button disabled={discovery.pending || research.busy} onClick={discovery.scan}>
+              {discovery.pending
+                ? "Checking public activity…"
+                : sample
+                  ? "Check again"
+                  : "Search once"}
+            </Button>
+          </div>
+          {sample ? (
+            <>
+              <p>
+                Showing {sample.buyers.length} of {sample.basis.additional} additional buyers and{" "}
+                {(board?.rows.length ?? 0) - sample.buyers.length} all-time leaders. Select two to
+                compare, then check their standings.
+              </p>
+              <p className="text-caption text-muted-foreground">
+                {sample.basis.participants} participants · {sample.basis.boards[0].size} all-time
+                and {sample.basis.boards[1].size} weekly entries · {sample.basis.overlap} on both
+                lists. Activity sampled {observationTime(sample.basis.observed_at, zone, true)}.
+                Recent activity alone cannot establish skill. Compare two wallets to check Shadow
+                results.
+              </p>
+            </>
+          ) : (
+            <p>
+              Compare up to 100 all-time and 100 weekly Predictions leaders with up to 500 public
+              trades from the last 21 days. One search uses up to three pages, six attempts
+              including retries. No monitoring or trading.
+            </p>
+          )}
+          {discovery.error && (
+            <Alert>
+              {discovery.error.message} {sample && "Previous sample retained."}
+            </Alert>
+          )}
+        </section>
+      )}
+      <div
+        hidden={!!sample}
+        className="flex flex-wrap gap-3 justify-between items-center mb-3 @max-[46rem]:gap-2 @max-[46rem]:mb-2"
+      >
         <Segments
           className="@max-[46rem]:w-full"
           label="Market"
@@ -504,7 +568,13 @@ export function Discovery({
               {board.source}
             </span>
             <span>
-              {query.isFetching ? "Refreshing" : isStale ? "Last observed" : "Observed"}{" "}
+              {sample
+                ? "All-time board"
+                : query.isFetching
+                  ? "Refreshing"
+                  : isStale
+                    ? "Last observed"
+                    : "Observed"}{" "}
               <time dateTime={board.observed_at}>{observationTime(board.observed_at, zone)}</time>
             </span>
           </>
@@ -541,7 +611,7 @@ export function Discovery({
       ))}
       {freshness}
       {missing}
-      {query.isPending && <Loading />}
+      {!sample && query.isPending && <Loading />}
       {board && !hasRows && (
         <Empty className="bg-surface border">
           <EmptyHeader>
@@ -590,26 +660,28 @@ export function Discovery({
                     {cursor && <> · {paging.distinct} distinct wallets in loaded pages</>}
                   </span>
                   {compareBelow && compareAction}
-                  <div>
-                    <Button
-                      variant="outline"
-                      size="icon"
-                      disabled={!cursor}
-                      aria-label="Previous page"
-                      onClick={paging.previous}
-                    >
-                      <ArrowLeft className="rtl:-scale-x-100" />
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="icon"
-                      disabled={!paging.canAdvance}
-                      aria-label="Next page"
-                      onClick={paging.advance}
-                    >
-                      <ArrowRight className="rtl:-scale-x-100" />
-                    </Button>
-                  </div>
+                  {!sample && (
+                    <div>
+                      <Button
+                        variant="outline"
+                        size="icon"
+                        disabled={!cursor}
+                        aria-label="Previous page"
+                        onClick={paging.previous}
+                      >
+                        <ArrowLeft className="rtl:-scale-x-100" />
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="icon"
+                        disabled={!paging.canAdvance}
+                        aria-label="Next page"
+                        onClick={paging.advance}
+                      >
+                        <ArrowRight className="rtl:-scale-x-100" />
+                      </Button>
+                    </div>
+                  )}
                 </footer>
               </Card>
               {paging.cycle && <Alert>The next page repeats. Return to the first page.</Alert>}
@@ -640,7 +712,7 @@ export function Discovery({
                     research={research}
                     zone={zone}
                   >
-                    {(chartOnly || !narrow || view === "chart") && (
+                    {!sample && (chartOnly || !narrow || view === "chart") && (
                       <PlotBoundary returnToList={showList}>
                         <Suspense fallback={<Skeleton className="h-80" />}>
                           <RankChart

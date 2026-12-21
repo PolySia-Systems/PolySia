@@ -82,6 +82,27 @@ export function validOriginal({ family, address, name, saved_at, evidence: e }: 
   const observed = instant(e.observed_at)
   const standing = instant(e.standing_observed_at)
   const category = e.category
+  if (e.discovery) {
+    const { buyer, basis } = e.discovery
+    const at = instant(buyer.at)
+    const received = instant(basis.observed_at)
+    if (
+      family !== "predictions" ||
+      category !== "overall" ||
+      e.period !== "all" ||
+      buyer.address !== address ||
+      !buyer.event.trim() ||
+      buyer.events < 1 ||
+      at === undefined ||
+      received === undefined ||
+      at > received ||
+      basis.boards.length !== 2 ||
+      basis.boards[0].period !== "all" ||
+      basis.boards[1].period !== "week" ||
+      basis.additional < 1
+    )
+      return false
+  }
   if (observed === undefined || instant(saved_at) === undefined || standing !== observed)
     return false
   return (

@@ -5,6 +5,7 @@ import { ItemGroup, Item, ItemContent, ItemActions } from "@/components/ui/item"
 import { instant } from "@/domain/instant"
 import type { Standing } from "../state/use-standing"
 import { Profile } from "./standing"
+import { FollowerCheck } from "./follower"
 import { nameOf, walletSet, type WalletSet } from "@/domain/wallet"
 import { comparisonLimit, type Selection } from "../state/comparison"
 import { observationTime, providerTime } from "@/platform/format/time"
@@ -71,6 +72,7 @@ function TraderEvidence({
   wallets?: WalletSet
   scale?: Measures
 }) {
+  const buyer = board.discovery?.buyers.find((b) => b.address === row.address)
   return (
     <>
       <div
@@ -78,10 +80,22 @@ function TraderEvidence({
         className="flex items-center min-h-target gap-2 [&>span:first-child]:me-auto"
       >
         <Identity row={row} />
-        <Badge data-rank={row.rank}>Rank {row.rank ?? "unknown"}</Badge>
+        <Badge data-rank={row.rank}>
+          {buyer ? "Event buyer" : <>Rank {row.rank ?? "unknown"}</>}
+        </Badge>
         {action}
       </div>
       <WalletAddress compact wallets={wallets} key={row.address} address={row.address} />
+      {buyer && (
+        <div className="text-caption mt-2 wrap-anywhere">
+          <strong>Outside both sampled lists. Rank not checked in this sample.</strong>
+          <p>
+            Buy observed in {buyer.event} · {observationTime(buyer.at, "UTC", true)}. {buyer.events}{" "}
+            sampled {buyer.events === 1 ? "event" : "events"}. Check the official standing before
+            saving.
+          </p>
+        </div>
+      )}
       <dl
         className={
           action
@@ -364,6 +378,12 @@ export function Comparison({
           </p>
         )}
       </SheetHeader>
+      {board.discovery && picks.length === 2 && (
+        <FollowerCheck
+          key={picks.map((p) => p.row.address).join("/")}
+          addresses={picks.map((p) => p.row.address)}
+        />
+      )}
       {!picks.length ? (
         <p>Use the checkboxes next to traders to compare them here.</p>
       ) : (

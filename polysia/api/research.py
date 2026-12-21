@@ -37,6 +37,11 @@ def board(query: Annotated[m.BoardQuery, Query()], load=Depends(rankings)):
     return load(**query.model_dump(exclude_none=True))
 
 
+@router.post("/explore-sample", **operation("exploreSample", "preview", limit=0, response_model=m.DiscoverySample))
+def sample():
+    return explore.sample()
+
+
 @router.get("/explore-wallet", **operation("exploreWallet", "capture", response_model=m.Standing))
 def standing(query: Annotated[m.StandingQuery, Query()]):
     return explore.wallet(**query.model_dump(exclude_none=True))

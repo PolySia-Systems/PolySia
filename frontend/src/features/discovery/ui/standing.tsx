@@ -169,8 +169,10 @@ export function Profile({
                 <Bookmark data-icon="inline-start" /> Save research
               </Button>
               <p className="text-muted-foreground">
-                Bookmarks this standing only. A newer observation or expiry may require another
-                review.
+                {data.projection?.discovery
+                  ? "Saves this standing with the original event and sampled lists."
+                  : "Bookmarks this standing only."}{" "}
+                A newer observation or expiry may require another review.
               </p>
             </>
           ) : (

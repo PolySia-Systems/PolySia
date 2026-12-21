@@ -3,7 +3,7 @@ import { resolve } from "node:path"
 export async function substitute(
   page: Page,
   info: TestInfo,
-  mode: "isolated" | "inspection" | "edit" | "planner" | "statement",
+  mode: "isolated" | "inspection" | "edit" | "planner" | "statement" | "follower",
   probe = false
 ) {
   const isolated = mode === "isolated"
@@ -11,6 +11,40 @@ export async function substitute(
   const { build, normalizePath } = await import("vite")
   const dir = info.outputPath(probe ? "perturbed" : "substitution")
   const targets = new Map<string, string>()
+  if (mode === "follower") {
+    // Controlled receipt boundary only. Keep the actual comparison, exact money
+    // projection, request paths, disclosure and selection owners in the build.
+    targets.set(
+      "features/discovery/state/use-closed.ts",
+      `
+      import {useSyncExternalStore} from "react"
+      import {closedResult} from "@/domain/follower"
+      export {matchingTerms} from "@/platform/workspace/independent"
+      function subscribe(listener) {
+        window.addEventListener("coverage", listener)
+        return () => window.removeEventListener("coverage", listener)
+      }
+      export function useClosed(address, dates) {
+        const missing = useSyncExternalStore(subscribe,()=>window.withdrawn)
+        const a = address[12] === "a"
+        const day=86400000, start=Date.parse(dates.from), stop=start+14*day
+        const config={leader:address,source:"public",start_ms:start-1,budget:"10",latency_limit_ms:30000}
+        const point=(at_ms,equity_usd)=>({at_ms,equity_usd,allocation_usd:"10",status:"verified flat"})
+        const journal=[]
+        for(let t=start;t<=stop;t+=30000)
+          journal.push({kind:"public_poll",occurred_ms:t,evidence:{floor_ms:t-30000,clipped:false},seq:journal.length+1})
+        const period={start_ms:start,end_exclusive_ms:stop,journal_through_seq:journal.length,
+          equity:{boundaries:[point(start,"10"),point(stop,a?"9.80":"10.10")]},
+          activity:{allocated_usd:"0",fees_usd:a?"0.50":"0.10"},cash_receipts:{missing:0},
+          decision_summary:{filled_orders:1,follower_result_usd:a?"-0.20":"0.10"}}
+        const report={period,config,run:address}
+        if(missing && !a) journal.pop()
+        const facts=closedResult(report,{config,run:address,journal})
+        return facts ? {facts,report} : {gap:"Closing receipt unavailable",retry:()=>{window.withdrawn=false; window.dispatchEvent(new Event("coverage"))}}
+      }
+    `
+    )
+  }
   if (mode === "inspection") {
     targets.set(
       "app/destinations.ts",
@@ -84,38 +118,44 @@ export async function substitute(
       },
     ],
     resolve: {
-      alias: alternate
-        ? [{ find: /^\.\/App$/, replacement: resolve("tests/alternate.tsx") }]
-        : mode === "edit"
-          ? [
-              {
-                find: "@/features/builder/ui/workbench",
-                replacement: resolve("tests/workbench.tsx"),
-              },
-            ]
-          : [
-              {
-                find: /^@\/features\/discovery$/,
-                replacement: resolve(
-                  isolated ? "tests/preferences-only.tsx" : "tests/recompose.tsx"
-                ),
-              },
-              ...(isolated
-                ? [
-                    {
-                      find: /^@\/features\/(builder|library|independent|settings|operations|shared|wallets)$/,
-                      replacement: resolve("tests/preferences-only.tsx"),
-                    },
-                    { find: "@/features", replacement: resolve(dir, "absent") },
-                  ]
-                : [
-                    { find: "@/components/ui/avatar", replacement: resolve("tests/initials.tsx") },
-                    {
-                      find: "../../../brand/signal.svg",
-                      replacement: resolve("tests/initials.tsx"),
-                    },
-                  ]),
-            ],
+      alias:
+        mode === "follower"
+          ? []
+          : alternate
+            ? [{ find: /^\.\/App$/, replacement: resolve("tests/alternate.tsx") }]
+            : mode === "edit"
+              ? [
+                  {
+                    find: "@/features/builder/ui/workbench",
+                    replacement: resolve("tests/workbench.tsx"),
+                  },
+                ]
+              : [
+                  {
+                    find: /^@\/features\/discovery$/,
+                    replacement: resolve(
+                      isolated ? "tests/preferences-only.tsx" : "tests/recompose.tsx"
+                    ),
+                  },
+                  ...(isolated
+                    ? [
+                        {
+                          find: /^@\/features\/(builder|library|independent|settings|operations|shared|wallets)$/,
+                          replacement: resolve("tests/preferences-only.tsx"),
+                        },
+                        { find: "@/features", replacement: resolve(dir, "absent") },
+                      ]
+                    : [
+                        {
+                          find: "@/components/ui/avatar",
+                          replacement: resolve("tests/initials.tsx"),
+                        },
+                        {
+                          find: "../../../brand/signal.svg",
+                          replacement: resolve("tests/initials.tsx"),
+                        },
+                      ]),
+                ],
     },
   })
   const serve = (route: Route) => {

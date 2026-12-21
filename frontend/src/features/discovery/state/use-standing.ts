@@ -6,11 +6,16 @@ import { workspaceQuery, readBack } from "@/platform/workspace/query"
 import { useAction, readbackConflict, useProtect } from "@/platform/workspace/action"
 import { inspect, saveObservation, type Observation } from "../data/standing"
 import type { Scope } from "../model/scope"
+import type { Board } from "../model/markets"
 import type { Target } from "@/domain/target"
 const identity = ({ family, period, category }: Scope | Observation, address: string) =>
   JSON.stringify([family, category, period, address])
 type Pending = { data: Observation; conflict: boolean; retry?: boolean }
-export function useStanding(scope: Scope, build?: (intent: Target) => void) {
+export function useStanding(
+  scope: Scope,
+  build?: (intent: Target) => void,
+  discovery?: Board["discovery"]
+) {
   const client = useQueryClient()
   const records = useQuery({ ...workspaceQuery, select: (w) => w.selections })
   // Keep only unsent text above the transient search sheet. A failed
@@ -75,7 +80,15 @@ export function useStanding(scope: Scope, build?: (intent: Target) => void) {
   })
   const busy = capture.isPending || save.isPending
   useProtect(save.isPending || !!pending.length)
-  const standing = receipt && identity(receipt, receipt.address) === inspected ? receipt : undefined
+  const origin = discovery?.buyers.some((r) => r.address === receipt?.address)
+    ? discovery.revision
+    : undefined
+  const standing =
+    receipt &&
+    identity(receipt, receipt.address) === inspected &&
+    receipt.projection?.discovery?.revision === origin
+      ? receipt
+      : undefined
   const current = (address: string) => identity(scope, address) === inspected
   const unresolved = (address: string) =>
     pending.find((p) => p.data.address === address && p.data.family === scope.family)
@@ -106,7 +119,7 @@ export function useStanding(scope: Scope, build?: (intent: Target) => void) {
       save.clear()
       setInspected(identity(scope, address))
       setStatus(undefined)
-      const data = await capture.run({ scope, address })
+      const data = await capture.run({ scope, address, discovery })
       if (data) setReceipt(data)
     },
     assess:

@@ -243,18 +243,21 @@ def page_cursor(page, cursor):
     return following
 
 
-def leaderboard(period, cursor=None, *, category="overall", sort="pnl"):
+def leaderboard(period, cursor=None, *, category="overall", sort="pnl", batch=None):
     prefix = ("board",category,period,sort)
+    if batch is not None:
+        prefix = (*prefix, batch)
+    limit = batch or PAGE_SIZE
     continuation(prefix,cursor)
     # https://docs.polymarket.com/api-reference/boards/get-the-trader-leaderboard
     async def fetch(client):
         query = client.list_trader_leaderboard(
-            category=category, window=period, sort_by=sort.upper(), page_size=PAGE_SIZE
+            category=category, window=period, sort_by=sort.upper(), page_size=limit
         )
         if cursor:
             query = query.from_cursor(cursor)
         page = await query.first_page()
-        if len(page.items)>PAGE_SIZE or len({row.wallet.lower() for row in page.items}) != len(page.items):
+        if len(page.items)>limit or len({row.wallet.lower() for row in page.items}) != len(page.items):
             raise UnexpectedResponseError("Leaderboard contains duplicate or excess wallets.")
         return {
             "period": period, "next_cursor": page_cursor(page,cursor),
