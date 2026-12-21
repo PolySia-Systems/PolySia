@@ -61,6 +61,15 @@ function FollowerDifference({ pair, dates }: { pair: FollowerPair; dates: Dates 
     </p>
   )
 }
+function matches(postings: NonNullable<FollowerPair["left"]["days"]>[number]["postings"]) {
+  return postings.map((p) => (
+    <p key={p.seq}>
+      #{p.seq} · {utc(p.at)} · {p.id} · {p.fills} {p.fills === 1 ? "fill" : "fills"} · gross{" "}
+      {p.gross} USD · fee {p.fee} USD
+    </p>
+  ))
+}
+
 function Pair({
   pair,
   addresses,
@@ -82,7 +91,7 @@ function Pair({
       </p>
       <FollowerDifference key={addresses.join("/")} pair={pair} dates={dates} />
       <div className="grid gap-2 @min-[40rem]:grid-cols-2">
-        {[left, right].map(({ facts, gap, report, retry }, index) => (
+        {[left, right].map(({ facts, gap, report, retry, days }, index) => (
           <div key={addresses[index]} className="min-w-0">
             <strong>
               {index === 0 ? "A" : "B"} · {ids.short(addresses[index])}
@@ -159,6 +168,29 @@ function Pair({
                 )}
               </p>
             )}
+            {!facts && days && report && (
+              <Collapsible>
+                <CollapsibleTrigger>Daily evidence · {index === 0 ? "A" : "B"}</CollapsibleTrigger>
+                <CollapsibleContent>
+                  <p>
+                    Run {report.run} · journal through {report.period.journal_through_seq}
+                  </p>
+                  {days.map((d) => (
+                    <div key={d.date}>
+                      <p>
+                        {d.date} ·{" "}
+                        {d.net === undefined ? (
+                          d.gap
+                        ) : (
+                          <MetricValue kind="change" value={signed(d.net)} />
+                        )}
+                      </p>
+                      {matches(d.postings)}
+                    </div>
+                  ))}
+                </CollapsibleContent>
+              </Collapsible>
+            )}
           </div>
         ))}
       </div>
@@ -201,13 +233,7 @@ function Pair({
                               ? "Same-day matches · fees included once."
                               : "No match recorded this day."}
                           </p>
-                          {d.postings.map((p) => (
-                            <p key={p.seq}>
-                              #{p.seq} · {utc(p.at)} · {p.id} · {p.fills}{" "}
-                              {p.fills === 1 ? "fill" : "fills"} · gross {p.gross} USD · fee {p.fee}{" "}
-                              USD
-                            </p>
-                          ))}
+                          {matches(d.postings)}
                         </CollapsibleContent>
                       </Collapsible>
                     ),

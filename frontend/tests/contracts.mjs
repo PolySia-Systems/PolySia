@@ -474,6 +474,15 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
   const { createServer } = await import("vite")
   const server = await createServer({
     configFile: false,
+    plugins: [
+      {
+        name: "controlled-export-transport",
+        load(id) {
+          if (id.endsWith("/platform/transport/client.ts"))
+            return "export class ReadError extends Error {} export const replies=[]; export const policy=()=>({client:{get:()=>replies.shift()}})"
+        },
+      },
+    ],
     resolve: { alias: { "@": resolve("src") } },
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     optimizeDeps: { noDiscovery: true },
@@ -483,11 +492,51 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
       await server.ssrLoadModule("/src/domain/follower.ts")
     const { readingOrder } = await server.ssrLoadModule("/src/features/discovery/model/columns.ts")
     const { displayDeadline } = await server.ssrLoadModule("/src/domain/instant.ts")
-    const { independentStatus } = await server.ssrLoadModule("/src/domain/run.ts")
+    const { independentStatus, memberSummary } = await server.ssrLoadModule("/src/domain/run.ts")
     const day = 86400000,
       start = Date.UTC(2026, 11, 1)
     assert.equal(completedDays(start - 1).through, "2026-11-29")
     assert.equal(completedDays(start).through, "2026-11-30")
+
+    // Exercise the real dated query with only the transport substituted. Losing
+    // the lifetime cache cannot authorize a different configuration or rewind.
+    const { QueryClient } = await import("@tanstack/react-query")
+    const { reportQuery } = await server.ssrLoadModule("/src/platform/workspace/independent.ts")
+    const { replies } = await server.ssrLoadModule("/src/platform/transport/client.ts")
+    const client = new QueryClient()
+    const query = reportQuery("run", completedDays(start))
+    const frozen = {
+      run: "run",
+      config: { entry: "5" },
+      journal: [{ seq: 10 }],
+      period: { journal_through_seq: 12 },
+    }
+    client.setQueryData(query.queryKey, { raw: frozen })
+    const lifetime = reportQuery("run").queryKey
+    client.setQueryData(lifetime, {
+      raw: { run: frozen.run, config: frozen.config, journal: frozen.journal },
+    })
+    client.removeQueries({ queryKey: lifetime, exact: true })
+    for (const changed of [
+      { config: { entry: "6" } },
+      { period: { journal_through_seq: 11 }, journal: [] },
+      { journal: [{ seq: 11 }] },
+    ]) {
+      replies.push({ data: { ...frozen, ...changed } })
+      await assert.rejects(client.fetchQuery(query), /export snapshot conflicts/)
+      assert.equal(client.getQueryData(query.queryKey).raw, frozen)
+      assert.equal(client.getQueryData(lifetime), undefined)
+    }
+    const late = Promise.withResolvers()
+    replies.push(late.promise)
+    const earlier = client.fetchQuery(query)
+    await client.cancelQueries({ queryKey: query.queryKey })
+    const latest = { ...frozen, period: { journal_through_seq: 13 } }
+    client.setQueryData(query.queryKey, { raw: latest })
+    late.resolve({ data: frozen })
+    await earlier
+    assert.deepEqual(client.getQueryData(query.queryKey).raw, latest)
+    client.clear()
     assert.equal(ratio(1n, 0n, 2), undefined)
     const point = (at_ms) => ({
       at_ms,
@@ -513,8 +562,14 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
           emit("public_poll", t, { floor_ms: t - 30000, clipped: true })
         else if (!(kind === "missing" && t === start + day + 30000))
           emit("public_poll", t, { floor_ms: t - 30000 })
-        if (t <= when && t + 30000 > when && kind && !["clipped", "missing"].includes(kind))
-          emit(kind, when, { intent_limit: kind === "skipped", reason: "funding", status: "gap" })
+        if (t <= when && t + 30000 > when && kind && !["clipped", "missing"].includes(kind)) {
+          if (kind === "interrupted" || kind === "overlap") {
+            if (kind === "overlap") emit("pause", t + 1)
+            emit("public_continuity", t + 10000, { previous_ms: t, status: "interrupted" })
+            emit("public_continuity", t + 20000, { previous_ms: t, status: "recovered" })
+          } else
+            emit(kind, when, { intent_limit: kind === "skipped", reason: "funding", status: "gap" })
+        }
         if (recovery && t === start + 2 * day) emit("resume", t, { floor_ms: t })
         if (recovery && t === start + 4 * day) emit("pause", t + 1)
       }
@@ -541,6 +596,9 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
     ]) {
       assert.equal(count(coverage(kind)), kind === "clipped" ? 0 : 1, kind)
     }
+    assert.deepEqual(coverage("interrupted").slice(0, 3), [true, false, true])
+    assert.equal(count(coverage("interrupted")), 13)
+    assert.equal(count(coverage("overlap")), 1)
     assert.equal(count(coverage("gap", -1)), 0)
     assert.equal(count(coverage("gap", 0)), 1)
     assert.equal(count(coverage("gap", 1)), 1)
@@ -567,6 +625,14 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
       entry_capacity: { remaining_approvals: 1 },
       resume_blocker: null,
     }
+    const shared = { paused: { a: false, b: false }, restore_hold: false, interrupted: { a: 1 } }
+    assert.equal(memberSummary(shared, "a"), "Entries held · Read interrupted")
+    assert.equal(memberSummary(shared, "b"), "Not paused at last check")
+    assert.equal(memberSummary({ ...shared, restore_hold: true }, "b"), "Entries held")
+    assert.equal(
+      memberSummary({ ...shared, paused: { a: true } }, "a"),
+      "Entries paused · Read interrupted"
+    )
     assert.equal(independentStatus(run), "Entries enabled")
     for (const hold of ["gap", "interrupted", "disputes", "pending"])
       assert.equal(

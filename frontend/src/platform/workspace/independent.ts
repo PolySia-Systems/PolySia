@@ -481,11 +481,29 @@ async function report(
   run: string,
   dates: Interval | undefined,
   link: import("@/generated/api/types.gen").WorkspaceResponse["linked_runs"][number] | undefined,
-  cached: () => RunExportResponse | undefined,
+  cached: (window?: Interval) => RunExportResponse | undefined,
   refresh: () => Promise<RunExportResponse>
 ): Promise<VerifiedReport> {
   const result = (await runExport({ ...policy(signal), query: { run, ...dates } })).data
+  signal.throwIfAborted()
   const prior = cached()
+  // An earlier snapshot is valid at its own cutoff. Both exports must bind
+  // the same terms and overlapping receipts even after lifetime eviction.
+  const retained = dates && cached(dates)
+  if (
+    retained &&
+    "period" in retained &&
+    "period" in result &&
+    (retained.run !== result.run ||
+      !identical(retained.config, result.config) ||
+      (!prior &&
+        retained.journal.some(
+          (row, i) =>
+            row.seq <= (result.period.journal_through_seq ?? 0) &&
+            !identical(row, result.journal[i])
+        )))
+  )
+    throw new ReadError("The export snapshot conflicts with the verified journal.")
   const snapshot = "period" in result ? result.snapshot_at_export : result
   const intents = new Map(result.intents.map((item) => [item.intent.id, item]))
   const lifetime = !("period" in result)
@@ -633,6 +651,14 @@ async function report(
       throw new ReadError(
         "The verified journal belongs to a different simulation or configuration."
       )
+    if (retained && "period" in retained && !prior) {
+      const known = retained.period.journal_through_seq
+      if (
+        !ledger.journal.some((row) => row.seq === known) ||
+        !consistentVersion(retained.snapshot_at_export, snapshot, known === end)
+      )
+        throw new ReadError("The export snapshot conflicts with the verified journal.")
+    }
     if (!consistentVersion(ledger, snapshot, ledger.journal.at(-1)?.seq === end))
       throw new ReadError("The export snapshot conflicts with the verified journal.")
     return { raw: result, ...verifyJournal(ledger, snapshot, result) }
@@ -652,7 +678,8 @@ export function reportQuery(id: string, dates?: Interval) {
         client
           .getQueryData(workspaceQuery.queryKey)
           ?.linked_runs.find((link) => link.run_id === id),
-        () => client.getQueryData<VerifiedReport>(lifetime)?.raw,
+        (window) =>
+          client.getQueryData<VerifiedReport>(window ? ["runExport", id, window] : lifetime)?.raw,
         async () => (await client.fetchQuery(reportQuery(id))).raw
       ),
     retry: false,

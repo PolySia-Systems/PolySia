@@ -98,11 +98,23 @@ function dailyWindow(report: IndependentPeriodSchema) {
         fills: e.result.fills.length,
       })
     }
-    if (hold || (row.kind === "public_continuity" && row.evidence.status === "gap")) {
+    if (row.kind === "public_continuity") {
+      const { status, previous_ms } = row.evidence
+      if (status === "interrupted" || status === "recovered") {
+        // Opportunities since the last complete read are suppressed through recovery.
+        // Mark only those dates. A separate pause or gap still requires Resume.
+        for (
+          let i = Math.max(0, Math.floor((previous_ms - start) / day));
+          i < 14 && start + i * day < t;
+          i++
+        )
+          reasons[i] ??= "Public read interrupted"
+      } else if (status === "gap") hold ??= "Observation gap"
+    }
+    if (hold) {
       // A held poll ending at midnight describes the preceding interval only.
       // Do not mark the next date when a resume shares that boundary.
-      if (t < blockedFrom && t >= start && t < stop)
-        reasons[Math.floor((t - start) / day)] = hold ?? "Observation gap"
+      if (t < blockedFrom && t >= start && t < stop) reasons[Math.floor((t - start) / day)] = hold
       blockedFrom = Math.min(t, blockedFrom)
     }
     if (row.kind === "resume") {
@@ -145,9 +157,9 @@ function dailyWindow(report: IndependentPeriodSchema) {
       const a = covered[i],
         b = covered[i + 1]
       const date = new Date(start + i * day).toISOString().slice(0, 10)
-      if (reasons[i]) return { date, gap: reasons[i] }
-      if (a === undefined || b === undefined) return { date, gap: "Valuation unavailable" }
-      if (duration !== day) return { date, gap: "Observation gap" }
+      if (reasons[i]) return { date, gap: reasons[i], postings: postings[i] }
+      if (a === undefined || b === undefined) return { date, gap: "Valuation unavailable", postings: postings[i] }
+      if (duration !== day) return { date, gap: "Observation gap", postings: postings[i] }
       const flow = b.allocation - a.allocation
       return {
         date,

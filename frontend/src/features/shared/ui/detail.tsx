@@ -180,9 +180,11 @@ export function Detail({
           </p>
           {forward && (
             <p>
-              {Object.keys(state.members)
-                .map((key) => label(key) + " · " + memberStatus(key))
-                .join(" · ")}
+              {Object.values(state.members).every((member) => member.paused)
+                ? "Both entries paused"
+                : Object.keys(state.members)
+                    .map((key) => label(key) + " · " + memberStatus(key))
+                    .join(" · ")}
             </p>
           )}
           <p className="empty:hidden">

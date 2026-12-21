@@ -1,4 +1,4 @@
-import { entryStatus } from "@/domain/run"
+import { memberSummary } from "@/domain/run"
 import { useLayoutEffect, useRef } from "react"
 import { useActivity } from "../state/use-activity"
 import type { useAccount } from "../state/use-connections"
@@ -740,13 +740,7 @@ export function Activity({
                       <strong>
                         {m.name} · Revision {m.revision}
                       </strong>{" "}
-                      ·{" "}
-                      {entryStatus(
-                        run.paused[id],
-                        run.restore_hold || run.interrupted?.[id] !== undefined
-                      )}
-                      {run.interrupted?.[id] !== undefined && " · Read interrupted"} · …
-                      {id.slice(-6)}
+                      · {memberSummary(run, id)} · …{id.slice(-6)}
                     </p>
                   ))}
                   <p className="text-caption">{run.id}</p>

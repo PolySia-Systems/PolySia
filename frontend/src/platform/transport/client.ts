@@ -152,8 +152,11 @@ export function policy(cancel?: AbortSignal, deadline = 18000) {
   client.interceptors.error.use((error, response) => {
     // A successful private response must prove its scope even when parsing or
     // generated validation fails before the feature can check the identity.
+    const unreadable = typeof error === "string" || error instanceof SyntaxError
     if (privateRead && response?.ok && !cancel?.aborted && !timeout.aborted)
-      return new UnverifiedScope("Account evidence could not be verified.")
+      return new UnverifiedScope(
+        "Account evidence could not be verified." + (unreadable ? hint : "")
+      )
     if (error instanceof ReadError || cancel?.aborted) return error
     if (response && !response.ok && responseCheck(response.status)?.(error)) {
       if (operation === "health" && response.status === 503) {
@@ -211,7 +214,7 @@ export function policy(cancel?: AbortSignal, deadline = 18000) {
     return new ReadError(
       timeout.aborted
         ? "Request timed out."
-        : "Could not read the workspace response. Check the connection."
+        : "Could not read the workspace response. Check the connection." + (unreadable ? hint : "")
     )
   })
   return {

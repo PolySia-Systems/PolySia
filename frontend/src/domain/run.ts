@@ -4,6 +4,7 @@ import type {
   EntryCapacityV1Schema,
   Match,
   RunResponse,
+  Summary,
 } from "@/generated/api/types.gen"
 import { validFee } from "./decision"
 import { decimal, exact, unit } from "./strategy"
@@ -11,6 +12,14 @@ import { consistentSpendable } from "./interval"
 
 export function entryStatus(paused: boolean, held: boolean, ready = "Not paused at last check") {
   return paused ? "Entries paused" : held ? "Entries held" : ready
+}
+
+export function memberSummary(run: Summary, key: string) {
+  const interrupted = run.interrupted?.[key] !== undefined
+  return (
+    entryStatus(run.paused[key], run.restore_hold || interrupted) +
+    (interrupted ? " · Read interrupted" : "")
+  )
 }
 
 export function independentStatus(run: RunResponse) {

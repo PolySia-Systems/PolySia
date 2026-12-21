@@ -2153,6 +2153,7 @@ test("competing controls distinguish a committed request from the later state", 
     await request.get("/api/run-export", { params: { run, ...dates }, headers })
   ).json()
   expect(previous.period.journal_through_seq).toBe(initial.journal.at(-1).seq)
+  expect(previous.snapshot_at_export.resume_blocker).toBe(initial.resume_blocker)
   expect(initial.state.supervised).toBe(true)
   expect(initial.entry_approvals).toBe(initial.intents.length)
   expect((await (await peer("supervise", initial.control_version)).json()).outcome).toBe(
@@ -2257,6 +2258,8 @@ test("competing controls distinguish a committed request from the later state", 
   await expect(button("Resume entries")).toBeEnabled()
   const paused = await snapshot()
   expect(paused.state.paused).toBe(true)
+  // The committed pause is why Resume is available. The reviewed version must still match.
+  expect(paused.resume_blocker).toBeNull()
   expect((await peer("resume", initial.control_version)).status()).toBe(409)
   expect(await snapshot().then((v) => v.control_version)).toBe(paused.control_version)
   variant = "wrong effect"

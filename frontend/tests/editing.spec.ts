@@ -215,16 +215,33 @@ async function contradictoryPairs(page: Page) {
     await page.getByRole("option", { name }).click()
   }
   let requests = 0
-  let fault: "size" | "limit" | "mapping" | "refusal" | "copy" | undefined
-  let selectedRows = [0, 1]
+  type Change = "size" | "limit" | "mapping" | "refusal" | "copy"
+  function substitution(change: Change, target: string, rows = [0, 1]) {
+    return { change, target, rows, received: 0, delivered: 0 }
+  }
+  let pending: ReturnType<typeof substitution> | undefined
   // Revisiting an errored key exposes its old rejection before the new request starts.
   const revisited = Promise.withResolvers<void>()
   const release = Promise.withResolvers<void>()
   await page.route("**/api/entry-example", async (r) => {
     requests++
     const plan = r.request().postDataJSON()
-    const change = fault
-    const rows = selectedRows
+    const next = pending
+    const target = next?.target
+    const applies =
+      next?.change === "size"
+        ? plan.sizing.mode === target && plan.entry_usd === "5.01"
+        : next?.change === "limit"
+          ? plan.rules?.price_max === target
+          : next?.change === "mapping"
+            ? plan.rules?.exclude_tags?.map(String).includes(target)
+            : next?.change === "copy"
+              ? plan.entry_usd === target && !!plan.rules?.windows
+              : next?.change === "refusal" && plan.entry_usd === target
+    const injection = applies ? next : undefined
+    if (injection) expect(++injection.received).toBe(1)
+    const change = injection?.change
+    const rows = injection?.rows ?? []
     if (change === "size" && rows.length === 1 && rows[0] === 1) {
       expect(plan.sizing.mode).toBe("minimum")
       expect(plan.entry_usd).toBe("5.01")
@@ -263,8 +280,11 @@ async function contradictoryPairs(page: Page) {
       }
     }
     await r.fulfill({ response, json: data })
+    if (injection) injection.delivered++
   })
   const reject = async () => {
+    await expect.poll(() => pending?.delivered).toBe(1)
+    pending = undefined
     await expect(example).toContainText("Cannot verify · Debit unknown")
     await expect(result).toHaveCount(0)
     await expect(status).toHaveAttribute("aria-atomic", "true")
@@ -272,16 +292,16 @@ async function contradictoryPairs(page: Page) {
     await expect(status).not.toContainText(/USD debit|Retry example/)
     await expect(button(page, "Save inactive draft")).toBeDisabled()
   }
-  fault = "size"
+  pending = substitution("size", "minimum")
   await choose("Market minimum")
   const cap = page.getByLabel("Max per buy · USD", { exact: true })
   await cap.fill("5.01")
   await reject()
   await expect(cap).toBeFocused()
-  selectedRows = [0]
+  pending = substitution("size", "fixed", [0])
   await choose("Fixed amount")
   await reject()
-  selectedRows = [1]
+  pending = substitution("size", "minimum", [1])
   await choose("Market minimum")
   await revisited.promise
   try {
@@ -292,7 +312,6 @@ async function contradictoryPairs(page: Page) {
   await reject()
   const retry = button(page, "Retry example")
   await expect(retry).toBeEnabled()
-  fault = undefined
   {
     const announcement = await status.elementHandle()
     const n = requests
@@ -307,7 +326,7 @@ async function contradictoryPairs(page: Page) {
     await expect(result).toContainText("2.525000 USD debit")
     expect(requests).toBe(n + 2)
   }
-  fault = "refusal"
+  pending = substitution("refusal", "5.13", [1])
   const viewport = page.viewportSize()!
   await page.setViewportSize({ width: 390, height: 844 })
   await cap.evaluate((field) => field.scrollIntoView({ block: "center" }))
@@ -320,7 +339,6 @@ async function contradictoryPairs(page: Page) {
   const nearby = retry.locator("..")
   await expect(nearby).toContainText("Cannot verify · Debit unknown")
   await expect(nearby).toBeInViewport({ ratio: 1 })
-  fault = undefined
   const attempts = requests
   await retry.click()
   await expect(result).toContainText("2.525000 USD debit")
@@ -339,11 +357,10 @@ async function contradictoryPairs(page: Page) {
   await button(page, "Customize this draft").click()
   const timing = page.getByRole("combobox", { name: "Entry timing" })
   await expect(result).toContainText("2.525000 USD debit")
-  fault = "copy"
+  pending = substitution("copy", "5.01", [1])
   await timing.click()
   await page.getByRole("option", { name: "Early · first 20%" }).click()
   await reject()
-  fault = undefined
   await retry.click()
   await expect(result).toContainText("source and dispatch must fit the same entry window")
   await expect(result).toContainText("0 USD debit")
@@ -369,23 +386,17 @@ async function contradictoryPairs(page: Page) {
   const ceiling = page.getByLabel("Maximum · USD/share", { exact: true })
   await page.getByLabel("Against trader · ¢/share").fill("2")
   await page.getByLabel("From my quote · ¢/share").fill("2")
-  fault = "limit"
-  selectedRows = [0, 1]
   for (const [price, cost] of [
     ["0.51", "2.575500"],
     ["0.54", "2.626000"],
   ]) {
+    pending = substitution("limit", price)
     await ceiling.fill(price)
     await reject()
     await expect(ceiling).toHaveValue(price)
-    {
-      fault = undefined
-      await retry.click()
-      await expect(result).toContainText(cost + " USD debit")
-      fault = "limit"
-    }
+    await retry.click()
+    await expect(result).toContainText(cost + " USD debit")
   }
-  fault = undefined
   await page.getByLabel("Against trader · ¢/share").fill("1.75")
   await expect(result).toContainText("2.575500 USD debit")
   await page.getByLabel("From my quote · ¢/share").fill("0.5")
@@ -395,11 +406,10 @@ async function contradictoryPairs(page: Page) {
   await tags.fill("301")
   await expect(result).toContainText("No verified market or tag mapping")
   await expect(result).toContainText("Debit unknown")
-  fault = "mapping"
+  pending = substitution("mapping", "302")
   await tags.fill("302")
   await reject()
   await expect(tags).toHaveValue("302")
-  fault = undefined
   await retry.click()
   await expect(result).toContainText("Debit unknown")
   await ceiling.fill("0.49")

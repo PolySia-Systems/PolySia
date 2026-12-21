@@ -141,7 +141,7 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
               </p>
               <p>
                 {sizeLabel(current.sizing)} · {formatDecimal(current.budget_usd)} USD total · Max{" "}
-                Max {formatDecimal(current.entry_usd)} USD per entry · {exitLabel(current)}
+                {formatDecimal(current.entry_usd)} USD per entry · {exitLabel(current)}
               </p>
               <WalletReference address={current.address} wallets={s.identities} />
               <RuleSummary value={current.rules} />
