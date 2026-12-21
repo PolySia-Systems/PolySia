@@ -215,11 +215,22 @@ async function contradictoryPairs(page: Page) {
     await page.getByRole("option", { name }).click()
   }
   let requests = 0
-  let change: "size" | "limit" | "mapping" | "refusal" | "copy" | undefined
-  let rows = [0, 1]
+  let fault: "size" | "limit" | "mapping" | "refusal" | "copy" | undefined
+  let selectedRows = [0, 1]
+  // Revisiting an errored key exposes its old rejection before the new request starts.
+  const revisited = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
   await page.route("**/api/entry-example", async (r) => {
     requests++
     const plan = r.request().postDataJSON()
+    const change = fault
+    const rows = selectedRows
+    if (change === "size" && rows.length === 1 && rows[0] === 1) {
+      expect(plan.sizing.mode).toBe("minimum")
+      expect(plan.entry_usd).toBe("5.01")
+      revisited.resolve()
+      await release.promise
+    }
     const response = await r.fetch()
     const data = await response.json()
     if (change) {
@@ -261,20 +272,27 @@ async function contradictoryPairs(page: Page) {
     await expect(status).not.toContainText(/USD debit|Retry example/)
     await expect(button(page, "Save inactive draft")).toBeDisabled()
   }
-  change = "size"
+  fault = "size"
   await choose("Market minimum")
   const cap = page.getByLabel("Max per buy · USD", { exact: true })
   await cap.fill("5.01")
   await reject()
   await expect(cap).toBeFocused()
-  rows = [0]
+  selectedRows = [0]
   await choose("Fixed amount")
   await reject()
-  rows = [1]
+  selectedRows = [1]
   await choose("Market minimum")
+  await revisited.promise
+  try {
+    await expect(status).toHaveAttribute("aria-busy", "true")
+  } finally {
+    release.resolve()
+  }
   await reject()
-  change = undefined
   const retry = button(page, "Retry example")
+  await expect(retry).toBeEnabled()
+  fault = undefined
   {
     const announcement = await status.elementHandle()
     const n = requests
@@ -289,7 +307,7 @@ async function contradictoryPairs(page: Page) {
     await expect(result).toContainText("2.525000 USD debit")
     expect(requests).toBe(n + 2)
   }
-  change = "refusal"
+  fault = "refusal"
   const viewport = page.viewportSize()!
   await page.setViewportSize({ width: 390, height: 844 })
   await cap.evaluate((field) => field.scrollIntoView({ block: "center" }))
@@ -302,7 +320,7 @@ async function contradictoryPairs(page: Page) {
   const nearby = retry.locator("..")
   await expect(nearby).toContainText("Cannot verify · Debit unknown")
   await expect(nearby).toBeInViewport({ ratio: 1 })
-  change = undefined
+  fault = undefined
   const attempts = requests
   await retry.click()
   await expect(result).toContainText("2.525000 USD debit")
@@ -321,11 +339,11 @@ async function contradictoryPairs(page: Page) {
   await button(page, "Customize this draft").click()
   const timing = page.getByRole("combobox", { name: "Entry timing" })
   await expect(result).toContainText("2.525000 USD debit")
-  change = "copy"
+  fault = "copy"
   await timing.click()
   await page.getByRole("option", { name: "Early · first 20%" }).click()
   await reject()
-  change = undefined
+  fault = undefined
   await retry.click()
   await expect(result).toContainText("source and dispatch must fit the same entry window")
   await expect(result).toContainText("0 USD debit")
@@ -351,8 +369,8 @@ async function contradictoryPairs(page: Page) {
   const ceiling = page.getByLabel("Maximum · USD/share", { exact: true })
   await page.getByLabel("Against trader · ¢/share").fill("2")
   await page.getByLabel("From my quote · ¢/share").fill("2")
-  change = "limit"
-  rows = [0, 1]
+  fault = "limit"
+  selectedRows = [0, 1]
   for (const [price, cost] of [
     ["0.51", "2.575500"],
     ["0.54", "2.626000"],
@@ -361,13 +379,13 @@ async function contradictoryPairs(page: Page) {
     await reject()
     await expect(ceiling).toHaveValue(price)
     {
-      change = undefined
+      fault = undefined
       await retry.click()
       await expect(result).toContainText(cost + " USD debit")
-      change = "limit"
+      fault = "limit"
     }
   }
-  change = undefined
+  fault = undefined
   await page.getByLabel("Against trader · ¢/share").fill("1.75")
   await expect(result).toContainText("2.575500 USD debit")
   await page.getByLabel("From my quote · ¢/share").fill("0.5")
@@ -377,11 +395,11 @@ async function contradictoryPairs(page: Page) {
   await tags.fill("301")
   await expect(result).toContainText("No verified market or tag mapping")
   await expect(result).toContainText("Debit unknown")
-  change = "mapping"
+  fault = "mapping"
   await tags.fill("302")
   await reject()
   await expect(tags).toHaveValue("302")
-  change = undefined
+  fault = undefined
   await retry.click()
   await expect(result).toContainText("Debit unknown")
   await ceiling.fill("0.49")
