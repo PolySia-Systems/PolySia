@@ -43,6 +43,18 @@ export async function substitute(
           add("approved",{id:event.id,source_id:event.id,asset,condition,side:"BUY"})
           const fee=i===0?(a?"0.50":"0.10"):"0.00"
           add("matched",{intent_id:event.id,fee_usd:fee,gross_usd:gross,result:{fills:[{size,price:"0.50"}]}})
+        }
+        // Seventeen additional distinct markets missed, then another buy of
+        // the oldest winner. Its original purchase must stay outside the 20.
+        for(let i=5;i<=22;i++){
+          const asset=String(i===22?1:i)
+          const event={asset,condition:i===22?"0x"+"1".repeat(64):"0x"+i.toString(16).padStart(64,"0"),id:"skip-"+i,side:"BUY",leader:address,source_ms:stop-5000+i,received_ms:stop-100}
+          observations.push({event})
+          add("observed",{source_id:event.id,asset,action:"BUY"})
+          add("skipped",{source_id:event.id,reason:"No qualifying quote"})
+        }
+        for(const [i,[,,amount]] of outcomes.entries()){
+          const asset=String(i+1)
           add("modeled_resolution",{asset,payout:i===3?"0.5":i===2?"0":"1",value:amount})
           add("modeled_capital_return",{asset,amount})
         }
@@ -50,11 +62,22 @@ export async function substitute(
         const period={start_ms:start,end_exclusive_ms:stop,journal_through_seq:journal.length,
           equity:{boundaries:[point(start,"10"),point(stop,a?"9.80":"10.10")]},
           activity:{allocated_usd:"0",fees_usd:a?"0.50":"0.10"},cash_receipts:{missing:0},
-          decision_summary:{filled_orders:4,unfilled_orders:0,skipped:[],follower_result_usd:a?"-0.20":"0.10"}}
+          decision_summary:{filled_orders:4,unfilled_orders:0,skipped:[{reason:"No qualifying quote",count:18}],follower_result_usd:a?"-0.20":"0.10"}}
         const report={period,config,run:id}
         client.setQueryData(["runExport",id,undefined],{config,run:id,journal,observations})
         if(!a) window.addEventListener("coverage",()=>{
           client.setQueryData(queryKey, {...report,period:{...period,equity:{boundaries:period.equity.boundaries.slice(0,1)}}})
+        },{once:true})
+        if(!a) window.addEventListener("allocation-example",()=>{
+          const known=d=>({...point(start+d*day,"115"),allocation_usd:"110"})
+          const opening={...point(start,"100"),allocation_usd:"100"}
+          const change=boundaries=>client.setQueryData(queryKey,{...report,period:{...period,
+            activity:{...period.activity,allocated_usd:"10"},equity:{boundaries}}})
+          change([opening,known(5),known(14)])
+          window.addEventListener("unmarked",()=>{
+            change([opening,known(5),{...known(8),status:"unmarked",equity_usd:null},known(9),known(14)])
+          },{once:true})
+          window.addEventListener("original",()=>client.setQueryData(queryKey,report),{once:true})
         },{once:true})
         return report
         }}

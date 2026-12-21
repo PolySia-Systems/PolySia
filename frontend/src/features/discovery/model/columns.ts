@@ -66,7 +66,9 @@ export function preset(question: Question, layout?: TableLayout): TableLayout {
   }
 }
 export function visible(layout: TableLayout) {
-  return layout.order.filter((id) => !layout.hidden.includes(id))
+  return layout.order
+    .filter((id) => !layout.hidden.includes(id))
+    .sort((a, b) => Number(b === "wallet") - Number(a === "wallet"))
 }
 export function size(layout: TableLayout, id: FieldId) {
   return layout.widths[id] ?? (id === "wallet" ? 220 : 162)
@@ -261,9 +263,9 @@ export function observed(
           facts.bought_usdc +
           " USDC across " +
           facts.purchased_markets +
-          " markets. Mean per purchase " +
+          " markets. Mean " +
           mean(facts.purchases) +
-          " USDC before fees.",
+          " USDC per observed buy leg before fees. Whole-order grouping unverified.",
       }
     }
     case "turnover_return":

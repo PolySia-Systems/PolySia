@@ -32,8 +32,12 @@ export function dailyEvidence(report: IndependentPeriodSchema, ledger: RunExport
     points.some((pt, i) => pt.at_ms % day || (i > 0 && pt.at_ms <= points[i - 1].at_ms))
   )
     return
-  const covered = Array<bigint | undefined>(15)
+  const covered = Array<{ equity: bigint; allocation: bigint } | undefined>(15)
   const observed = Array<number>(14).fill(0)
+  const postings = Array.from(
+    { length: 14 },
+    () => [] as { seq: number; at: number; id: string; fee: string; gross: string; fills: number }[]
+  )
   let prior = config.start_ms
   let blocked = false
   let through = 0
@@ -41,6 +45,17 @@ export function dailyEvidence(report: IndependentPeriodSchema, ledger: RunExport
     if (row.seq > cutoff) break
     through = row.seq
     const t = row.occurred_ms
+    if (row.kind === "matched" && t >= start && t < stop) {
+      const e = row.evidence
+      postings[Math.floor((t - start) / day)].push({
+        seq: row.seq,
+        at: t,
+        id: e.intent_id,
+        fee: e.fee_usd,
+        gross: e.gross_usd,
+        fills: e.result.fills.length,
+      })
+    }
     if (
       row.kind === "gap" ||
       row.kind === "pause" ||
@@ -80,7 +95,7 @@ export function dailyEvidence(report: IndependentPeriodSchema, ledger: RunExport
     while (index + 1 < points.length && points[index + 1].at_ms <= at) index++
     const point = points[index]
     if (point.status === "verified flat" && point.equity_usd !== null)
-      covered[i] = exact(point.equity_usd) - exact(point.allocation_usd)
+      covered[i] = { equity: exact(point.equity_usd), allocation: exact(point.allocation_usd) }
   }
   return observed.map((duration, i) => {
     const a = covered[i],
@@ -88,12 +103,23 @@ export function dailyEvidence(report: IndependentPeriodSchema, ledger: RunExport
     const date = new Date(start + i * day).toISOString().slice(0, 10)
     if (a === undefined || b === undefined) return { date, gap: "Valuation unavailable" }
     if (duration !== day) return { date, gap: "Observation gap" }
-    return { date, net: b - a }
+    const flow = b.allocation - a.allocation
+    return {
+      date,
+      net: b.equity - a.equity - flow,
+      start: a.equity,
+      end: b.equity,
+      flow,
+      postings: postings[i],
+    }
   })
 }
 
-export function closedResult(report: IndependentPeriodSchema, ledger: RunExportResponse) {
-  const days = dailyEvidence(report, ledger)
+export function closedResult(
+  report: IndependentPeriodSchema,
+  ledger: RunExportResponse,
+  days = dailyEvidence(report, ledger)
+) {
   const p = report.period
   if (
     !days ||
@@ -109,7 +135,9 @@ export function closedResult(report: IndependentPeriodSchema, ledger: RunExportR
   const fees = exact(p.activity.fees_usd)
   const printed = p.decision_summary.follower_result_usd
   if (net !== (printed.startsWith("-") ? -exact(printed.slice(1)) : exact(printed))) return
-  return { net, fees, gross: net + fees, days, markets: marketEvidence(report, ledger, net) }
+  const opening = days[0].start!
+  const rate = days.every((d) => d.flow === 0n) ? ratio(net * 100n, opening, 2) : undefined
+  return { net, fees, gross: net + fees, rate, days, markets: marketEvidence(report, ledger, net) }
 }
 
 // Only consume the already verified export prefix of the flat-to-flat interval.

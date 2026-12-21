@@ -1,5 +1,5 @@
 import { RulesLink } from "@/financial/market"
-import { useState, lazy, Suspense } from "react"
+import { useState } from "react"
 import { ExternalLink } from "lucide-react"
 import { Button } from "@/components/ui/button"
 
@@ -21,7 +21,7 @@ import { usePanel, type Panel } from "../state/use-profile"
 import type { Market } from "../model/markets"
 import { markets } from "../model/scope"
 
-const HistoryChart = lazy(() => import("./history-chart"))
+import { HistoryChart } from "./plot"
 const publicPanels = {
   activity: "Activity",
   positions: "Open positions",
@@ -122,7 +122,7 @@ function PanelRows({
             {!data.rows.length && !data.reason && <p>No rows returned for this page.</p>}
           </div>
           {panel === "history" && data.rows.length > 0 && (
-            <Suspense fallback={<p>Loading chart…</p>}>
+            <>
               {change && (
                 <p className="wrap-anywhere">
                   {change.value !== undefined && <strong>Change {change.value} USDC · </strong>}
@@ -143,7 +143,7 @@ function PanelRows({
                   },
                 ]}
               />
-            </Suspense>
+            </>
           )}
           {data.rows.map((row, i) => (
             <article key={i} className="border-t pt-4 grid gap-2">

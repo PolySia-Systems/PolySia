@@ -83,7 +83,7 @@ function EditField({ id, index, columns }: { id: FieldId; index: number; columns
           variant="ghost"
           size="icon"
           aria-label={"Move " + name + " earlier"}
-          disabled={!index}
+          disabled={!index || id === "wallet" || selected[index - 1] === "wallet"}
           onClick={() => move(-1)}
         >
           <ArrowUp />
@@ -92,7 +92,9 @@ function EditField({ id, index, columns }: { id: FieldId; index: number; columns
           variant="ghost"
           size="icon"
           aria-label={"Move " + name + " later"}
-          disabled={index === selected.length - 1}
+          disabled={
+            index === selected.length - 1 || id === "wallet" || selected[index + 1] === "wallet"
+          }
           onClick={() => move(1)}
         >
           <ArrowDown />
@@ -149,7 +151,8 @@ export function ColumnTools({ columns: c, board }: { columns: Columns; board: Bo
             <SheetTitle>Research columns</SheetTitle>
             <SheetDescription>
               {selected.length} of {ids.length} selected · Counts cover the {board.rows.length}{" "}
-              traders shown. Narrow tables move extra measures into trader details.
+              traders shown. The address stays anchored. Narrow tables move extra measures into
+              trader details.
             </SheetDescription>
           </SheetHeader>
           <FieldSet disabled={held} className="grid gap-3 min-w-0">

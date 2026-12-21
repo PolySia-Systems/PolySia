@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { workspaceQuery } from "@/platform/workspace/query"
 import { reportQuery, type Report, matchingTerms } from "@/platform/workspace/independent"
 export { matchingTerms }
-import { closedResult, completedDays } from "@/domain/follower"
+import { closedResult, completedDays, dailyEvidence } from "@/domain/follower"
 export type Dates = ReturnType<typeof completedDays>
 function useClosed(address: string, dates?: Dates) {
   const client = useQueryClient()
@@ -23,10 +23,11 @@ function useClosed(address: string, dates?: Dates) {
   })
   const report = query.data
   const ledger = link && client.getQueryData<Report>(["runExport", link.run_id, undefined])
-  const facts = useMemo(
-    () => (report && "period" in report && ledger ? closedResult(report, ledger) : undefined),
-    [report, ledger]
-  )
+  const { facts, days } = useMemo(() => {
+    if (!report || !("period" in report) || !ledger) return {}
+    const days = dailyEvidence(report, ledger)
+    return { days, facts: days && closedResult(report, ledger, days) }
+  }, [report, ledger])
   if (!link || !dates)
     return {
       gap: records.error
@@ -57,8 +58,10 @@ function useClosed(address: string, dates?: Dates) {
       retry: query.refetch,
     }
   return facts
-    ? { facts, report }
+    ? { facts, report, days }
     : {
+        days,
+        report,
         gap: "The 14 days need verified coverage, closed balances and filled orders.",
         retry: query.refetch,
       }

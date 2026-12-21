@@ -1,19 +1,11 @@
+import { PlotBoundary } from "./ui/plot"
 import { researchPick } from "@/domain/target"
 import { SearchWallet } from "./ui/search"
 import { SearchControls, BuyerPages } from "./ui/search-controls"
 import { Alert } from "@/components/ui/alert"
 import { Empty, EmptyHeader, EmptyTitle, EmptyDescription, EmptyMedia } from "@/components/ui/empty"
 import { observationTime, providerTime } from "@/platform/format/time"
-import {
-  Component,
-  type ReactNode,
-  lazy,
-  Suspense,
-  useState,
-  useCallback,
-  useRef,
-  useLayoutEffect,
-} from "react"
+import { lazy, Suspense, useState, useCallback, useRef, useLayoutEffect } from "react"
 import {
   ArrowLeft,
   ArrowRight,
@@ -67,28 +59,6 @@ const families = {
 const views = { table: "Rankings", chart: "Chart" }
 type View = keyof typeof views
 const RankChart = lazy(() => import("./ui/rank-chart"))
-class PlotBoundary extends Component<
-  { children: ReactNode; returnToList: () => void },
-  { failed: boolean }
-> {
-  state = { failed: false }
-  static getDerivedStateFromError() {
-    return { failed: true }
-  }
-  render() {
-    return this.state.failed ? (
-      <Alert>
-        Chart unavailable. Exact values are still in the rankings.
-        <Button variant="outline" onClick={this.props.returnToList}>
-          View exact rankings
-        </Button>
-      </Alert>
-    ) : (
-      this.props.children
-    )
-  }
-}
-
 function InspectionSteps({
   gesture,
   board,

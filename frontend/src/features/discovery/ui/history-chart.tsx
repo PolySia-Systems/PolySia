@@ -1,5 +1,5 @@
 import { utc } from "@/platform/format/time"
-import { useState } from "react"
+import { useState, type ReactNode } from "react"
 import { Bar, ComposedChart, CartesianGrid, Line, ReferenceLine, XAxis, YAxis } from "recharts"
 import { ChartContainer } from "@/components/ui/chart"
 import { ChoiceMenu } from "@/components/controls"
@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button"
 import { MetricValue } from "@/financial/values"
 import { chartAmount, shortTick } from "@/financial/decimal"
 import { ArrowLeft, ArrowRight } from "lucide-react"
-type Day = { date: string; value: string | null; source?: string }
+type Day = { date: string; value: string | null; source?: string; evidence?: ReactNode }
 type Track = { name: string; points: Day[] }
 
 export default function HistoryChart({
@@ -105,6 +105,7 @@ export default function HistoryChart({
                 )}
               </p>
               {p?.source && <small>{p.source}</small>}
+              {p?.evidence}
             </div>
           )
         })}

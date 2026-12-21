@@ -1,11 +1,12 @@
-import { type ReactNode, useState, lazy, Suspense } from "react"
+import { type ReactNode, useState } from "react"
 import { signed, ratio } from "@/domain/follower"
 import { type FollowerPair, matchingTerms, type Result, type Dates } from "../state/use-closed"
 import { walletSet } from "@/domain/wallet"
 import { MetricValue } from "@/financial/values"
+import { utc } from "@/platform/format/time"
 import { Button } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
-const HistoryChart = lazy(() => import("./history-chart"))
+import { HistoryChart } from "./plot"
 function FollowerDifference({ a, b, dates }: { a: Result; b: Result; dates: Dates }) {
   const [previous, remember] = useState("")
   const historical = previous && (
@@ -102,6 +103,12 @@ function Pair({
                   <CollapsibleContent>
                     Run {report.run} · journal through {report.period.journal_through_seq} · budget{" "}
                     {report.config.budget} simulated USD
+                    {facts.rate !== undefined && (
+                      <p>
+                        Return on opening equity {facts.rate}% · flat at both boundaries. No
+                        external flows.
+                      </p>
+                    )}
                     <p>
                       Filled orders {report.period.decision_summary.filled_orders} · Unfilled{" "}
                       {report.period.decision_summary.unfilled_orders} · Skipped{" "}
@@ -115,6 +122,13 @@ function Pair({
                     {facts.markets && (
                       <>
                         <p>Net by observed market · simulated USD</p>
+                        <p>
+                          Latest {facts.markets.recent.entries.length} of{" "}
+                          {facts.markets.full.entries.length} observed markets by first buy ·{" "}
+                          <MetricValue kind="change" value={signed(facts.markets.recent.net)} /> USD
+                          · {facts.markets.recent.missed} missed. Later buys cannot move a market
+                          forward.
+                        </p>
                         {facts.markets.full.entries.map((m) => (
                           <p key={m.condition}>
                             <code>{m.condition}</code> · {m.filled ? signed(m.net) : "Missed"}
@@ -153,22 +167,58 @@ function Pair({
         ))}
       </div>
       {action}
-      {left.facts && right.facts && matchingTerms(left.report.config, right.report.config) && (
+      {left.days && right.days && matchingTerms(left.report.config, right.report.config) && (
         <Collapsible>
           <CollapsibleTrigger>Compare daily changes</CollapsibleTrigger>
           <CollapsibleContent>
-            <Suspense fallback={<p>Loading daily chart…</p>}>
+            <>
               <HistoryChart
+                key={[
+                  left.report.run,
+                  left.report.period.journal_through_seq,
+                  right.report.run,
+                  right.report.period.journal_through_seq,
+                ].join("/")}
                 kind="Daily copy PnL"
-                series={[left.facts, right.facts].map((facts, i) => ({
+                series={[left.days, right.days].map((days, i) => ({
                   name: ids.short(addresses[i]),
-                  points: facts.days.map((d) => ({
+                  points: days.map((d) => ({
                     date: d.date,
                     value: d.net === undefined ? null : signed(d.net),
+                    source: d.gap,
+                    evidence: d.net !== undefined && (
+                      <Collapsible key={d.date}>
+                        <CollapsibleTrigger>
+                          {"Day evidence · " + (i ? "B" : "A")}
+                        </CollapsibleTrigger>
+                        <CollapsibleContent>
+                          <p>
+                            Equity {signed(d.start)} → {signed(d.end)} USD · net inflow{" "}
+                            {signed(d.flow)} USD
+                          </p>
+                          <p>
+                            Run {[left.report!, right.report!][i].run} · journal through{" "}
+                            {[left.report!, right.report!][i].period.journal_through_seq}
+                          </p>
+                          <p>
+                            {d.postings.length
+                              ? "Same-day matches · fees included once."
+                              : "No match recorded this day."}
+                          </p>
+                          {d.postings.map((p) => (
+                            <p key={p.seq}>
+                              #{p.seq} · {utc(p.at)} · {p.id} · {p.fills}{" "}
+                              {p.fills === 1 ? "fill" : "fills"} · gross {p.gross} USD · fee {p.fee}{" "}
+                              USD
+                            </p>
+                          ))}
+                        </CollapsibleContent>
+                      </Collapsible>
+                    ),
                   })),
                 }))}
               />
-            </Suspense>
+            </>
           </CollapsibleContent>
         </Collapsible>
       )}
