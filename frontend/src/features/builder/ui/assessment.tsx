@@ -8,7 +8,7 @@ import { Field, FieldGroup, focusIssue, InputField, FieldDescription } from "@/c
 import { ChoiceMenu } from "@/components/controls"
 import { MarketChoice } from "./market"
 import { StrategyRules } from "./rules"
-import { CopySize, CopyPreview, type EffectPlacement } from "./copy-size"
+import { CopySize, CopyPreview, EffectRecap, type EffectPlacement } from "./copy-size"
 import { policies } from "@/domain/strategy"
 import { MetricValue, PriceComparison, QuoteCost } from "@/financial/values"
 import { Identity, WalletAddress, WalletReference } from "@/financial/identity"
@@ -40,10 +40,15 @@ function DraftChoice({ state: s, address }: { state: BuilderState; address: stri
 }
 
 export function Assessment({ state: s, children }: { state: BuilderState; children?: ReactNode }) {
-  const [recap, setRecap] = useState<EffectPlacement["recap"]>(null)
+  const [requestedRecap, setRecap] = useState<EffectPlacement["recap"]>(null)
+  // A correction can reopen Advanced without going through its disclosure button.
+  const recap = requestedRecap === "rules" && s.rulesOpen ? null : requestedRecap
   function showRecap(at: EffectPlacement["recap"]) {
     const result = document.getElementById("example-result")?.getBoundingClientRect()
-    setRecap(!result || result.top < 0 || result.bottom > window.innerHeight ? at : null)
+    const viewport = window.visualViewport
+    const top = viewport?.offsetTop ?? 0
+    const bottom = top + (viewport?.height ?? window.innerHeight)
+    setRecap(!result || result.top < top || result.bottom > bottom ? at : null)
   }
   const { input, assessment: data, addresses, preferences } = s
   const answer = useRef<HTMLDivElement>(null)
@@ -297,7 +302,7 @@ export function Assessment({ state: s, children }: { state: BuilderState; childr
                   (s.rulesOpen ? "" : "@min-[49rem]:sticky @min-[49rem]:top-3")
             }
           >
-            <CopyPreview state={s} />
+            <CopyPreview state={s} recap={recap} />
           </div>
           <div
             className={
@@ -327,7 +332,10 @@ export function Assessment({ state: s, children }: { state: BuilderState; childr
               >
                 <div className="grid gap-3 min-w-0">
                   <CopySize state={s} recap={recap} showRecap={showRecap} />
-                  <div className="grid gap-3 grid-cols-2 @max-[19rem]:grid-cols-1">
+                  <div
+                    className="grid gap-3 grid-cols-2 @max-[19rem]:grid-cols-1"
+                    onInput={() => showRecap("amount")}
+                  >
                     <InputField
                       label="Total budget · USD"
                       id="budget"
@@ -349,6 +357,7 @@ export function Assessment({ state: s, children }: { state: BuilderState; childr
                       onDecimalChange={(entry_usd) => s.change({ entry_usd })}
                     />
                   </div>
+                  {recap === "amount" && <EffectRecap state={s} />}
                 </div>
                 {budget && check}
                 <div className="grid gap-3 min-w-0 @container">

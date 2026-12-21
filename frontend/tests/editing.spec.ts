@@ -290,11 +290,25 @@ async function contradictoryPairs(page: Page) {
     expect(requests).toBe(n + 2)
   }
   change = "refusal"
+  const viewport = page.viewportSize()!
+  await page.setViewportSize({ width: 390, height: 844 })
+  await cap.evaluate((field) => field.scrollIntoView({ block: "center" }))
+  await expect(result).not.toBeInViewport()
   await cap.fill("5.13")
   await reject()
+  // Measure the first failure before targeting Retry can scroll it into view.
+  await expect(cap).toBeFocused()
+  await expect(cap).toBeInViewport({ ratio: 1 })
+  const nearby = retry.locator("..")
+  await expect(nearby).toContainText("Cannot verify · Debit unknown")
+  await expect(nearby).toBeInViewport({ ratio: 1 })
   change = undefined
+  const attempts = requests
   await retry.click()
   await expect(result).toContainText("2.525000 USD debit")
+  await expect(result).toBeFocused()
+  expect(requests).toBe(attempts + 1)
+  await page.setViewportSize(viewport)
   const checked = requests
   await cap.fill("5.14")
   await expect.poll(() => requests).toBe(checked + 1)
@@ -736,6 +750,7 @@ async function compareExamples(page: Page, wallet: string) {
   expect(await liveResult.evaluate((el) => el.isConnected && el.textContent)).toContain(
     "Cannot verify · Debit unknown"
   )
+  await expect(box.getByRole("button", { name: "Retry example" })).toBeVisible()
   scenario.contradiction = false
   await button(page, "Retry example").click()
   await expect(result).toContainText("Below your order minimum")

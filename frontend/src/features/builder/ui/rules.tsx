@@ -251,7 +251,7 @@ export function StrategyRules({ state: s, recap, showRecap }: EffectPlacement) {
           {Object.values(s.issues)[0] ?? "Correct the percentage range."}
         </p>
       )}
-      {!s.rulesOpen && recap === "rules" && <EffectRecap state={s} />}
+      {recap === "rules" && <EffectRecap state={s} />}
       {!s.rulesOpen && <RuleSummary value={r} />}
       <CollapsibleContent>
         <FieldSet disabled={s.locked} className="grid gap-4 pt-3 min-w-0">

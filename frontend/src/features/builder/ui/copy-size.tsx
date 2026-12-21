@@ -1,4 +1,3 @@
-import { useRef } from "react"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Field, InputField, FieldDescription } from "@/components/ui/field"
 import { Button } from "@/components/ui/button"
@@ -27,28 +26,59 @@ const meaning = {
 
 export type EffectPlacement = {
   state: BuilderState
-  recap: "size" | "rules" | null
+  recap: "size" | "amount" | "rules" | null
   showRecap: (at: EffectPlacement["recap"]) => void
 }
 
+function RetryExample({ state: s }: { state: BuilderState }) {
+  return (
+    <Button
+      type="button"
+      variant="secondary"
+      className="justify-self-start"
+      aria-describedby="example-error"
+      disabled={s.example.isFetching}
+      onClick={() => {
+        document.getElementById("example-error")?.focus()
+        void s.example.refetch()
+      }}
+    >
+      Retry example
+    </Button>
+  )
+}
+
 export function EffectRecap({ state: s }: { state: BuilderState }) {
-  if (!s.exampleVisible || !s.validRules || !s.validSize || !s.plan) return null
+  if (
+    s.reviewing ||
+    s.different ||
+    s.readError ||
+    !s.exampleVisible ||
+    !s.validRules ||
+    !s.validSize ||
+    !s.plan
+  )
+    return null
   return (
     <div className="flex content-start items-center flex-wrap gap-2 text-sm tabular-nums min-h-[calc(1lh+--spacing(2)+var(--spacing-target))]">
       <span>Simulation · {s.selectedBuy} shares</span>
       <DecisionLabel state={s} compact />
-      {s.example.data && (
-        <Button
-          variant="secondary"
-          type="button"
-          onClick={() => {
-            const result = document.getElementById("example-result")
-            result?.focus({ preventScroll: true })
-            result?.scrollIntoView({ block: "center" })
-          }}
-        >
-          Review effect
-        </Button>
+      {s.example.isError ? (
+        <RetryExample state={s} />
+      ) : (
+        s.example.data && (
+          <Button
+            variant="secondary"
+            type="button"
+            onClick={() => {
+              const result = document.getElementById("example-result")
+              result?.focus({ preventScroll: true })
+              result?.scrollIntoView({ block: "center" })
+            }}
+          >
+            Review effect
+          </Button>
+        )
       )}
     </div>
   )
@@ -153,11 +183,11 @@ const reasons = {
 }
 
 function DecisionLabel({ state: s, compact = false }: { state: BuilderState; compact?: boolean }) {
+  if (s.example.isError) return "Cannot verify · Debit unknown"
   const data = s.example.data
   const decision = data?.examples.find((row) => row.leader_shares === s.selectedBuy)?.decision
   const cause = decision?.cause
-  if (!decision)
-    return s.example.isError ? "Cannot verify · Debit unknown" : "Checking simulated costs…"
+  if (!decision) return "Checking simulated costs…"
   return (
     <>
       <strong className={decision.status === "copy" ? "text-foreground" : "text-warning"}>
@@ -183,8 +213,7 @@ function DecisionLabel({ state: s, compact = false }: { state: BuilderState; com
   )
 }
 
-export function CopyPreview({ state: s }: { state: BuilderState }) {
-  const outcome = useRef<HTMLDivElement>(null)
+export function CopyPreview({ state: s, recap }: Pick<EffectPlacement, "state" | "recap">) {
   const sizing = s.input.sizing ?? { mode: "fixed" as const }
   const plan = s.plan && s.validSize ? { ...s.plan, sizing } : undefined
   const { example: result, exampleVisible: visible, showExample: show } = s
@@ -279,8 +308,7 @@ export function CopyPreview({ state: s }: { state: BuilderState }) {
             className="grid gap-1 content-start py-1"
           >
             <div
-              ref={outcome}
-              id={result.isError ? undefined : "example-result"}
+              id={result.isError ? "example-error" : "example-result"}
               tabIndex={-1}
               role="status"
               aria-atomic="true"
@@ -330,18 +358,7 @@ export function CopyPreview({ state: s }: { state: BuilderState }) {
               )}
             </div>
             {result.isError ? (
-              <Button
-                type="button"
-                variant="secondary"
-                className="justify-self-start"
-                disabled={result.isFetching}
-                onClick={() => {
-                  outcome.current?.focus()
-                  void result.refetch()
-                }}
-              >
-                Retry example
-              </Button>
+              !recap && <RetryExample state={s} />
             ) : (
               <>
                 <p className="text-caption text-muted-foreground">
