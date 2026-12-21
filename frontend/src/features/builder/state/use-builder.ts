@@ -6,6 +6,7 @@ import { useAction, useProtect } from "@/platform/workspace/action"
 import {
   initialExample,
   samePlan,
+  normalizedRules,
   assessAmounts,
   rangeIssue,
   ruleIssues,
@@ -90,7 +91,12 @@ function selectRecords(w: ResearchWorkspace) {
   }
 }
 const fields = ["name", "sizing", "rules", "budget_usd", "entry_usd", "policy", "address"] as const
-export function useBuilder(zone: string, request: Target | undefined, reviewing: boolean) {
+export function useBuilder(
+  zone: string,
+  request: Target | undefined,
+  reviewing: boolean,
+  discover: (wallet?: string) => void
+) {
   const records = useQuery({ ...workspaceQuery, select: selectRecords })
   const { preferences, wallets, drafts, links, byAddress, identities, repeated } = records.data!
   const [base, setBase] = useState(() => blank(preferences))
@@ -118,21 +124,68 @@ export function useBuilder(zone: string, request: Target | undefined, reviewing:
   const ranges = input.rules?.windows?.map(rangeIssue)
   const issues = ruleIssues(input.rules)
   const validRules = !Object.keys(issues).length && !ranges?.some((row) => row.lower || row.upper)
+  const [selectedBuy, selectBuy] = useState<"9" | "11">("11")
   const [rulesOpen, setRulesOpen] = useState(false)
+  const [riskOpen, setRiskOpen] = useState(false)
+  const [pricesOpen, setPricesOpen] = useState(false)
+  function correctLimit(
+    key:
+      | "condition_usd"
+      | "outcome_usd"
+      | "run_usd"
+      | "account_usd"
+      | "entry"
+      | "copy-ratio"
+      | "price_max"
+      | "price_min"
+      | "order_min_usd"
+      | "source_min_usd"
+  ) {
+    if (key === "entry" || key === "copy-ratio") {
+      document.getElementById(key)?.focus()
+      return
+    }
+    setRulesOpen(true)
+    if (
+      key === "price_min" ||
+      key === "price_max" ||
+      key === "source_min_usd" ||
+      key === "order_min_usd"
+    )
+      setPricesOpen(true)
+    else setRiskOpen(true)
+    requestAnimationFrame(() => document.getElementById("rule-" + key)?.focus())
+  }
   const [returnToTiming, setReturn] = useState<() => void>()
   function editRules(open: boolean) {
     setRulesOpen(open)
-    if (!open) setReturn(undefined)
+    if (!open) {
+      setReturn(undefined)
+      setPricesOpen(false)
+      setRiskOpen(false)
+    }
   }
   const [requested, showExample] = useState(false)
   const exampleVisible =
-    requested || !!sizing || !!input.rules || (!!plan && samePlan(plan, initialExample.plan))
+    requested ||
+    !!sizing ||
+    !!input.rules ||
+    // Reviewing a saved wallet must not dispatch an implicit example request.
+    (!input.address &&
+      (!request || request.origin === "Rankings") &&
+      !!plan &&
+      samePlan(plan, initialExample.plan))
+  // One comparison candidate may supply a wallet for the illustration.
+  // Never silently retarget an edit that already belongs to another wallet.
+  const exampleWallet = input.address || (addresses.length === 1 ? addresses[0] : undefined)
+  const rules = input.rules && validRules ? normalizedRules(input.rules) : undefined
   const example = useExample(
-    exampleVisible && plan && validSize && validRules
+    exampleVisible && !different && !records.error && plan && validSize && validRules
       ? {
           ...plan,
           sizing: sizing ?? { mode: "fixed" },
-          ...(input.rules && { rules: input.rules }),
+          ...(exampleWallet && { id: input.id, revision: input.revision, address: exampleWallet }),
+          ...(rules && { rules }),
         }
       : undefined
   )
@@ -202,6 +255,7 @@ export function useBuilder(zone: string, request: Target | undefined, reviewing:
   const locked = busy || !!discard
   const uncertain = effects.affects(input)
   const canSave =
+    (!exampleVisible || !!example.data) &&
     !!proposal &&
     proposal.review !== undefined &&
     !!selected &&
@@ -275,7 +329,15 @@ export function useBuilder(zone: string, request: Target | undefined, reviewing:
     example,
     exampleVisible,
     showExample,
+    selectedBuy,
+    selectBuy,
     rulesOpen,
+    riskOpen,
+    setRiskOpen,
+    pricesOpen,
+    setPricesOpen,
+    correctLimit,
+    discover,
     returnToTiming,
     inspectTiming: (restore: () => void) => setReturn(() => restore),
     editRules,
@@ -310,7 +372,7 @@ export function useBuilder(zone: string, request: Target | undefined, reviewing:
     change,
     open,
     canSave,
-    checking,
+    checking: checking && assessed === target,
     previewing,
     decisions,
     effects,
@@ -366,7 +428,12 @@ export function useBuilder(zone: string, request: Target | undefined, reviewing:
       }
       setPreview(undefined)
       setDescribed(target)
-      const data = await previewRequest.run({ ...input, ...plan, name: input.name.trim() })
+      const data = await previewRequest.run({
+        ...input,
+        ...plan,
+        ...(rules && { rules }),
+        name: input.name.trim(),
+      })
       if (data) setPreview({ target, data })
     },
     submit: () => proposal && proposal.review !== undefined && canSave && effects.submit(proposal),

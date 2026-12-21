@@ -6,6 +6,8 @@ For a fresh interface design assignment, use only the authorized clean tree, cur
 
 ## Execution
 
+For UI work, including shared changes, visible copy and read-only review, require [$polysia-design](.agents/skills/polysia-design/SKILL.md) and the [UI skill policy](docs/capabilities.md#ui-skill-policy). Start at [PRODUCT.md](PRODUCT.md) and [DESIGN.md](DESIGN.md). Check the resolved skill against the tracked file and read it directly on mismatch or failed discovery. Follow those links manually for the independent, skill-free first read. Skip this workflow for backend-only work with no visible effect.
+
 After [local setup](README.md#preview-discovery) run `python tools/check.py` from the repository root. Read the selected checks and outstanding work. [Focused diagnostics and full qualification](POLYSIA_EXECUTION_SETUP.md#edit-and-test-the-workspace) have different scopes.
 
 - Use the [assignment and routing policy](POLYSIA_EXECUTION_SETUP.md#assign-work) to scope the outcome, choose executors and independent reviewers, and isolate concurrent work. Check the actual worktree, host, authority and tools. Develop on the laptop, qualify immutable builds on Helsinki and integrate through the protected branch. [Operator commands](README.md#run-the-development-release)

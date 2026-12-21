@@ -559,11 +559,11 @@ class JointReplay(unittest.TestCase):
             decision = joint.advance(key)
             pending = joint.report(key)["state"]["pending"]
             if not reserve:
-                self.assertEqual((decision,pending,sample["decision"]["debit"]),
+                self.assertEqual((decision,pending,sample["examples"][1]["decision"]["debit"]),
                                  ("target exceeds all-in entry ceiling",None,"0"))
                 continue
             self.assertEqual((pending["order"]["limit"],pending["reserve_usd"]),(sample["limit"],reserve))
-            self.assertEqual(sample["decision"]["debit"],reserve)
+            self.assertEqual(sample["examples"][1]["decision"]["debit"],reserve)
             posted = self.complete(key)["state"]["journal"][-1]
             self.assertEqual(D(posted["gross_usd"])+D(posted["fee_usd"]),D("5.555000"))
 

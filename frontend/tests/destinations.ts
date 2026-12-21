@@ -51,7 +51,7 @@ export function checkDestinations<T extends Partial<Record<Destination, Task>>>(
             if (width === 390) await menu.click()
             await page
               .getByRole("navigation", { name: "Workspace" })
-              .getByRole("button", { name, exact: true })
+              .getByRole("link", { name, exact: true })
               .press("Enter")
             await expect(page.getByRole("dialog")).toHaveCount(0)
           }
@@ -91,7 +91,7 @@ export function checkDestinations<T extends Partial<Record<Destination, Task>>>(
             await expect(
               page
                 .getByRole("navigation", { name: "Workspace" })
-                .getByRole("button", { name, exact: true })
+                .getByRole("link", { name, exact: true })
             ).toHaveAttribute("aria-current", "page")
           await expect(page.locator("main h1:visible")).toHaveCount(1)
         }
@@ -253,3 +253,302 @@ export const shadowTasks = {
     },
   },
 } satisfies Partial<Record<Destination, Task>>
+
+export async function interruptedHistory(page: Page, name: string) {
+  const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true })
+  const account = {
+    wallet: "0x" + "7".repeat(40),
+    signer: "0x" + "8".repeat(40),
+    operation: crypto.randomUUID(),
+    session: crypto.randomUUID(),
+    network: "Polygon",
+    label: "Harbor",
+    status: "readable",
+    permission: "read",
+    paused: false,
+    revision: 3,
+    expires: new Date(Date.now() + 3600_000).toISOString(),
+  }
+  const scope = {
+    mode: "isolated",
+    lifetime: crypto.randomUUID(),
+    accounts: [account],
+    exercises: [] as string[],
+  }
+  await page.route("**/api/joint-list", (r) =>
+    r.fulfill({ json: { accounts: [], next_cursor: null } })
+  )
+  const commands: { action: string; operation: string }[] = []
+  const protection = {
+    control: 1,
+    paused: false,
+    stopped: false,
+    last_control: null as string | null,
+  }
+  await page.route("**/api/account-command", (r) => {
+    commands.push(r.request().postDataJSON())
+    return r.abort("connectionreset")
+  })
+  await page.route("**/api/account-activity", (r) =>
+    r.fulfill({
+      json: {
+        ...r.request().postDataJSON(),
+        ...protection,
+        mode: "live",
+        environment: "isolated",
+        report_version: 1,
+        engine_loaded: true,
+        can_control: true,
+        can_increase: false,
+        can_reduce: false,
+        can_cancel: false,
+        can_reconcile: true,
+        writer: true,
+        generation: 1,
+        through: 1,
+        host_target: account.operation,
+        currency: "pUSD",
+        assets: ["8090"],
+        strategies: {},
+        orders: [],
+        account_usd: null,
+        committed: "0.000000",
+        maximum: "4.600000",
+        remaining: "4.600000",
+        progress: { latest: null, oldest: null, outstanding: 0 },
+      },
+    })
+  )
+  const reads: string[] = []
+  let restored = false
+  let book = "buys"
+  await page.route("**/api/watched", (r) => r.fulfill({ json: { wallets: [] } }))
+  await page.route("**/api/connections", (r) => r.fulfill({ json: scope }))
+  await page.route("**/api/account-section", async (r) => {
+    const query = r.request().postDataJSON()
+    expect(query).toMatchObject({
+      lifetime: scope.lifetime,
+      wallet: account.wallet,
+      session: account.session,
+      revision: account.revision,
+    })
+    reads.push(query.section)
+    const observed =
+      query.section === "positions" ? "2026-12-13T23:59:58.900Z" : "2026-12-14T00:00:02.700Z"
+    if (query.section === "history" && !restored) return r.abort("timedout")
+    const funds = query.section === "funds"
+    return r.fulfill({
+      json: {
+        ...query,
+        coverage: "complete",
+        observed,
+        verified_at: observed,
+        holdings: [],
+        history_count: query.section === "history" ? 12 : null,
+        source: funds
+          ? {
+              wallet: account.wallet,
+              session: account.session,
+              currency: "pUSD",
+              cash: "150.00",
+              reserved: book === "buys" ? "23.80" : "0.00",
+              observed,
+            }
+          : null,
+        balance: funds ? "150.00" : null,
+        available: funds ? (book === "buys" ? "126.20" : "150.00") : null,
+        sell_commitments: funds ? (book === "sells" ? { "1": "17" } : {}) : null,
+        orders: funds
+          ? (book === "buys" ? ["1", "2", "3", "4"] : book === "sells" ? ["1"] : []).map(
+              (asset) => ({
+                asset,
+                side: book === "sells" ? "SELL" : "BUY",
+                original: "17",
+                matched: "0",
+                price: "0.35",
+              })
+            )
+          : null,
+      },
+    })
+  })
+  await page.getByRole("link", { name: "Wallets", exact: true }).click()
+  await button(page, "Check account access").click()
+  const cash = page.getByRole("group", { name: "Available cash in pUSD" })
+  await expect(cash).toHaveText("126.20 pUSD")
+  const retry = button(page, "Retry history")
+  await expect(page.getByText(/History missing/)).toBeVisible()
+  const notice = page
+    .getByRole("region", { name: "Needs review" })
+    .filter({ hasText: "Save unconfirmed" })
+  await expect(notice).toContainText(name)
+  for (const [width, height] of [
+    [1280, 720],
+    [390, 844],
+  ]) {
+    await page.setViewportSize({ width, height })
+    await page.evaluate(() => document.fonts.ready)
+    for (const element of [
+      cash,
+      page.getByText("23.80 pUSD", { exact: true }),
+      page.getByText(/4 open buys may still fill/),
+      page.getByText(/New buys disabled/),
+      retry,
+      notice,
+    ]) {
+      await expect(element).toBeInViewport({ ratio: 1 })
+      expect(
+        await element.evaluate((el) => {
+          const r = el.getBoundingClientRect()
+          return (
+            r.top + scrollY >= 0 &&
+            r.bottom + scrollY <= innerHeight &&
+            el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+          )
+        })
+      ).toBe(true)
+    }
+  }
+  await expect(page.getByText("Held 2026-12-13 23:59:58.900 UTC")).toBeVisible()
+  await expect(page.getByText(/Orders 2026-12-14 00:00:02.700 UTC/)).toBeVisible()
+  const count = reads.length
+  const orders = button(page, "4 open orders")
+  await orders.click()
+  await expect(page.getByRole("table", { name: "Open orders" })).toHaveCount(0)
+  await button(page, "Review open orders").press("Enter")
+  await expect(orders).toBeFocused()
+  await expect(orders).toHaveAttribute("aria-expanded", "true")
+  await button(page, "Back to cash and order risk").click()
+  const risk = button(page, "Review open orders")
+  await expect(risk).toBeFocused()
+  for (const item of [cash, page.getByText(/4 open buys may still fill/), risk]) {
+    await expect(item).toBeInViewport({ ratio: 1 })
+    expect(
+      await item.evaluate((el) => {
+        const r = el.getBoundingClientRect()
+        return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+      })
+    ).toBe(true)
+  }
+  expect(reads.length).toBe(count)
+  restored = true
+  await retry.press("Enter")
+  await expect(page.getByText("12 history records")).toBeVisible()
+  expect(reads.slice(count)).toEqual(["history"])
+  await expect(notice).toBeVisible()
+  await expect(page.getByRole("table", { name: "Open orders" }).getByRole("row")).toHaveCount(5)
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await button(page, "Hide account details").click()
+  for (book of ["sells", "empty"]) {
+    await button(page, "Check account access").click()
+    await expect(cash).toHaveText("150.00 pUSD")
+    await expect(page.getByText(/open buys may still fill/)).toHaveCount(0)
+    if (book === "sells") {
+      await expect(page.getByText(/1 open sell may still fill/)).toBeVisible()
+      await button(page, "Review open orders").click()
+      await expect(button(page, "1 open order")).toBeFocused()
+    } else {
+      await expect(page.getByText("No open orders", { exact: true })).toBeVisible()
+      await expect(button(page, "Review open orders")).toHaveCount(0)
+    }
+    await button(page, "Hide account details").click()
+  }
+  scope.exercises.push(account.wallet)
+  await button(page, "Check account access").click()
+  const activity = page.getByRole("region", { name: "Strategy activity" })
+  const pause = button(page, "Pause new entries")
+  const stop = button(page, "Stop this exercise")
+  await pause.press("Enter")
+  await expect(activity).toContainText(/unconfirmed/)
+  const recovery = button(page, "Check activity")
+  await expect(recovery).toBeFocused()
+  await expect(recovery).toBeInViewport({ ratio: 1 })
+  const first = commands[0].operation
+  await expect(activity).toContainText(first)
+  await page.getByRole("link", { name: "Settings", exact: true }).click()
+  await page.goBack()
+  await expect(activity).toContainText(first)
+  await expect(recovery).toBeFocused()
+  await expect(recovery).toBeInViewport({ ratio: 1 })
+  await expect(activity.getByText(first, { exact: true })).toBeInViewport({ ratio: 1 })
+  await expect(pause).toBeEnabled()
+  await expect(stop).toBeEnabled()
+  expect(commands).toHaveLength(1)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await stop.click()
+  await expect.poll(() => commands.length).toBe(2)
+  const second = commands[1].operation
+  await expect(activity).toContainText(second)
+  await expect(activity).toContainText(first)
+  await expect(recovery).toBeFocused()
+  for (const target of [
+    activity.getByText(/Isolated exercise · No real funds/),
+    activity.locator("code").filter({ hasText: account.wallet }).first(),
+    activity.getByText(first, { exact: true }),
+    activity.getByText(second, { exact: true }),
+    recovery,
+  ]) {
+    await expect(target).toBeInViewport({ ratio: 1 })
+    expect(
+      await target.evaluate((el) => {
+        const r = el.getBoundingClientRect()
+        return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+      })
+    ).toBe(true)
+  }
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await button(page, "Hide account details").click()
+  await button(page, "Check account access").click()
+  await expect(pause).toBeEnabled()
+  await expect(activity).toContainText(second)
+  await expect(activity).toContainText(first)
+  await page.evaluate(() =>
+    window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }))
+  )
+  await expect(activity).toHaveCount(0)
+  await page.evaluate(() =>
+    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }))
+  )
+  await expect(activity).toContainText(first)
+  await expect(activity).toContainText(second)
+  Object.assign(protection, { paused: true, stopped: true, control: 2, last_control: first })
+  await button(page, "Check activity").click()
+  await expect(activity).toContainText("Live exercise · Stopped")
+  await expect(activity).not.toContainText("Verified by account readback")
+  protection.last_control = second
+  await button(page, "Check activity").click()
+  await expect(activity).toContainText("Verified by account readback · stop")
+  await expect(activity).toContainText("Pause unconfirmed")
+  await expect(activity).toContainText(first)
+  await expect(activity).toContainText("0 unresolved orders")
+  await expect(stop).toHaveCount(0)
+  expect(commands.map((c) => c.action)).toEqual(["pause", "stop"])
+  const older = Promise.withResolvers<void>(),
+    finish = Promise.withResolvers<void>()
+  await page.route(
+    "**/api/account-activity",
+    async (route) => {
+      older.resolve()
+      await finish.promise
+      await route.fallback()
+    },
+    { times: 1 }
+  )
+  await button(page, "Check activity").click()
+  await older.promise
+  await button(page, "Hide account details").click()
+  await page.route("**/api/connections", (r) => r.fulfill({ status: 403 }), { times: 1 })
+  await button(page, "Check account access").click()
+  await expect(page.getByText(/Access denied/)).toBeVisible()
+  await expect(activity).toHaveCount(0)
+  await button(page, "Hide account details").click()
+  account.session = crypto.randomUUID()
+  await button(page, "Check account access").click()
+  await expect(activity).toContainText("Live exercise · Stopped")
+  finish.resolve()
+  await expect(activity).not.toContainText(first)
+  expect(commands).toHaveLength(2)
+  await expect(activity).not.toContainText("Verified by account readback")
+  await button(page, "Review draft save").click()
+  await expect(button(page, "Check saved draft")).toBeFocused()
+}

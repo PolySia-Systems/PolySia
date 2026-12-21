@@ -33,7 +33,8 @@ export function Identity({
         aria-hidden="true"
         className={
           compact
-            ? "size-[2.125rem] text-compact @max-[36rem]:size-7 @max-[26rem]:hidden"
+            ? "size-[2.125rem] text-compact @max-[36rem]:size-7 " +
+              (nameOnly ? "@max-[18rem]:hidden" : "@max-[26rem]:hidden")
             : "size-[2.625rem] text-base @max-[18rem]:hidden"
         }
         style={{ "--hue": hue } as CSSProperties}
@@ -57,10 +58,7 @@ export function Identity({
             <WalletReference address={row.address} wallets={wallets} />
           ) : (
             name !== shortAddress(row.address) && (
-              <span
-                dir="ltr"
-                className="font-mono text-xs text-muted-foreground wrap-anywhere @max-[36rem]:text-[.6875rem]"
-              >
+              <span dir="ltr" className="font-mono text-xs text-muted-foreground wrap-anywhere">
                 {shortAddress(row.address)}
               </span>
             )

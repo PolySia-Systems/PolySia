@@ -213,6 +213,7 @@ function Planner() {
         <FieldLabel stacked>
           Total budget · USD
           <Input
+            name="budget-usd"
             inputMode="decimal"
             value={budget}
             disabled={locked}
@@ -228,6 +229,7 @@ function Planner() {
           <FieldLabel stacked>
             Public wallet · Predictions, all categories, week
             <Input
+              name="wallet-address"
               value={wallet}
               disabled={locked}
               onChange={(e) => {
@@ -243,6 +245,7 @@ function Planner() {
           <FieldLabel stacked>
             Comparison wallet · optional
             <Input
+              name="comparison-wallet"
               value={peer}
               disabled={locked}
               onChange={(e) => {
@@ -302,6 +305,7 @@ function Planner() {
                 <FieldLabel stacked>
                   Draft name
                   <Input
+                    name="draft-name"
                     disabled={locked}
                     value={name}
                     onChange={(e) => {

@@ -1,7 +1,8 @@
+import { Empty, EmptyTitle, EmptyDescription } from "@/components/ui/empty"
 import { Button } from "@/components/ui/button"
 import { CircleAlert, ArrowLeft, ArrowRight } from "lucide-react"
 import { Alert } from "@/components/ui/alert"
-import { useRef, useLayoutEffect, type ReactNode } from "react"
+import { Component, createRef, useRef, useLayoutEffect, type ReactNode } from "react"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import {
   Select,
@@ -11,6 +12,29 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
+
+type ReadingProps = { children: ReactNode; className?: string }
+type ReadingPosition = { control: Element; top: number } | null
+
+// A response can change the height of content above a focused control. Measure the
+// control before React commits the response, then compensate before paint.
+export class ReadingSection extends Component<ReadingProps, unknown, ReadingPosition> {
+  private area = createRef<HTMLElement>()
+  getSnapshotBeforeUpdate() {
+    const control = document.activeElement
+    if (!control || !this.area.current?.contains(control)) return null
+    const { top, bottom } = control.getBoundingClientRect()
+    return top >= 0 && bottom <= innerHeight + 1 ? { control, top } : null
+  }
+  componentDidUpdate(_props: ReadingProps, _state: unknown, position: ReadingPosition) {
+    if (!position || position.control !== document.activeElement) return
+    const offset = position.control.getBoundingClientRect().top - position.top
+    if (Math.abs(offset) >= 1) window.scrollBy({ top: offset, behavior: "instant" })
+  }
+  render() {
+    return <section ref={this.area} {...this.props} />
+  }
+}
 
 export function focusHeading(node: HTMLElement | null) {
   node?.focus()
@@ -156,11 +180,15 @@ export function Segments<K extends string>({
 export function ReadFailure({
   error,
   retry,
+  resultsId,
+  pending,
   retained,
   children,
 }: {
   error: Error
   retry: () => void
+  resultsId?: string
+  pending?: boolean
   retained?: boolean
   children?: ReactNode
 }) {
@@ -171,10 +199,53 @@ export function ReadFailure({
         {error.message} {retained ? "Showing the last verified page." : ""}
       </span>
       {children}
-      <Button variant="outline" onClick={retry}>
+      <Button
+        variant="outline"
+        disabled={pending}
+        onClick={() => {
+          if (resultsId) document.getElementById(resultsId)?.focus()
+          retry()
+        }}
+      >
         Retry
       </Button>
     </Alert>
+  )
+}
+
+// An empty response describes the directory only when there is no other page.
+// A filtered page still has records, so clearing must keep its cursor.
+export function EmptyPage({
+  records,
+  page,
+  next,
+  clear,
+  title,
+  children,
+}: {
+  records: number
+  page: number
+  next?: string | null
+  clear: () => void
+  title: string
+  children: ReactNode
+}) {
+  const hasPages = page > 1 || !!next
+  return (
+    <Empty className="gap-2 border">
+      <EmptyTitle>
+        {records ? "No match on this page" : hasPages ? "No records on this page" : title}
+      </EmptyTitle>
+      {records ? (
+        <Button variant="outline" onClick={clear}>
+          Clear filter
+        </Button>
+      ) : (
+        <EmptyDescription>
+          {hasPages ? "Choose another page to continue." : children}
+        </EmptyDescription>
+      )}
+    </Empty>
   )
 }
 
@@ -183,18 +254,21 @@ export function Pages({
   next,
   labels,
   resultsId,
+  disabled,
 }: {
+  disabled?: boolean
   resultsId?: string
   labels?: [string, string]
   paging: {
     page: number
-    cycle: (next?: string | null) => boolean
+    cycle: (next: string) => boolean
     back: () => void
     more: (cursor: string) => void
   }
   next?: string | null
 }) {
   if (paging.page === 1 && !next) return null
+  const repeated = !!next && paging.cycle(next)
   function move(change: () => void) {
     // Move before the pager disables. A delayed response must never take focus back.
     if (resultsId) document.getElementById(resultsId)?.focus()
@@ -205,7 +279,7 @@ export function Pages({
       <Button
         variant="outline"
         aria-label={labels?.[0] ?? "Previous results"}
-        disabled={paging.page === 1}
+        disabled={disabled || paging.page === 1}
         onClick={() => move(paging.back)}
       >
         {labels?.[0] ?? <ArrowLeft className="rtl:-scale-x-100" />}
@@ -214,12 +288,12 @@ export function Pages({
       <Button
         variant="outline"
         aria-label={labels?.[1] ?? "More results"}
-        disabled={!next || paging.cycle(next)}
+        disabled={disabled || !next || repeated}
         onClick={() => next && move(() => paging.more(next))}
       >
         {labels?.[1] ?? <ArrowRight className="rtl:-scale-x-100" />}
       </Button>
-      {paging.cycle(next) && <Alert>Repeated page. Return to earlier results.</Alert>}
+      {repeated && <Alert>Repeated page. Return to earlier results.</Alert>}
     </div>
   )
 }

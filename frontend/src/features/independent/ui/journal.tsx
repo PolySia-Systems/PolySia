@@ -1,7 +1,8 @@
+import { ReadingSection } from "@/components/controls"
 import { cashChange, matchLabel, reservationLabel } from "@/domain/run"
 import { ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Button } from "@/components/ui/button"
-import { ExactEvidence, useJournalWindow } from "@/financial/report"
+import { ExactEvidence, JournalUpdates, useJournalWindow } from "@/financial/report"
 import { MetricValue } from "@/financial/values"
 import { formatDecimal } from "@/financial/decimal"
 import { utc } from "@/platform/format/time"
@@ -172,8 +173,8 @@ function Evidence({
         <div className="grid gap-1">
           {intent && (
             <strong>
-              {matchLabel(row.evidence.result, intent)} · Cash change{" "}
-              {cashChange(intent.side, row.evidence)} simulated USD
+              <span className="text-operation">{matchLabel(row.evidence.result, intent)}</span> ·
+              Cash change {cashChange(intent.side, row.evidence)} simulated USD
             </strong>
           )}
           {intent && (
@@ -246,13 +247,14 @@ function Evidence({
 export function Journal({ report }: { report: Report }) {
   const intents = new Map(report.intents.map(({ intent }) => [intent.id, intent]))
   const journal = report.journal
-  const { rows, newest, earlier, latest } = useJournalWindow(journal, (row) => row.seq, true)
+  const view = useJournalWindow(journal, (row) => row.seq, true)
+  const { rows, earlier, inspect } = view
   const [selected, select] = useState<number | undefined>(
     () =>
       rows.find((r) => r.kind === "skipped" || r.kind === "approved" || r.kind === "matched")
         ?.seq ?? rows[0]?.seq
   )
-  const current = rows.find((r) => r.seq === selected)
+  const current = selected === undefined ? rows[0] : rows.find((r) => r.seq === selected)
   if (!journal.length)
     return (
       <p className="py-6">
@@ -260,28 +262,27 @@ export function Journal({ report }: { report: Report }) {
       </p>
     )
   return (
-    <section className="grid gap-4">
+    <ReadingSection className="grid gap-4">
       <div className="flex items-center justify-between flex-wrap gap-2">
         <h2>Activity & decisions</h2>
-        {latest && (
-          <Button
-            variant="ghost"
-            className="text-primary min-h-target"
-            onClick={() => {
-              latest()
-              select(newest)
-            }}
-          >
-            Show latest activity
-          </Button>
-        )}
+        <JournalUpdates
+          view={view}
+          automatic={!("period" in report) && report.state.supervised}
+          through={rows[0]?.occurred_ms}
+          onLatest={() => select(undefined)}
+        />
         <span className="text-caption text-muted-foreground">Newest first · UTC</span>
       </div>
-      <div className="grid grid-cols-[1.4fr_1fr] @max-[49rem]:grid-cols-1 items-start gap-5">
+      <div
+        className="grid grid-cols-[1.4fr_1fr] @max-[49rem]:grid-cols-1 items-start gap-5"
+        onFocusCapture={inspect}
+        onPointerDownCapture={inspect}
+        onClickCapture={inspect}
+      >
         <Card as="ol" className="block divide-y overflow-clip min-w-0">
           {rows.map((r) => {
             const { Icon, label, detail } = summary(r, intents)
-            const active = r.seq === selected
+            const active = r.seq === current?.seq
             return (
               <li key={r.seq}>
                 <ToggleGroupItem
@@ -308,9 +309,12 @@ export function Journal({ report }: { report: Report }) {
                   <span className="grow grid gap-1">
                     <strong className="font-semibold">{label}</strong>
                     <span className="text-muted-foreground">{detail}</span>
-                  </span>
-                  <span className="text-caption text-muted-foreground tabular-nums shrink-0 whitespace-nowrap">
-                    {utc(r.occurred_ms, "clock")}
+                    <time
+                      className="text-caption text-muted-foreground tabular-nums"
+                      dateTime={utc(r.occurred_ms, "iso")}
+                    >
+                      {utc(r.occurred_ms)}
+                    </time>
                   </span>
                 </ToggleGroupItem>
                 {active && (
@@ -331,12 +335,12 @@ export function Journal({ report }: { report: Report }) {
         </Card>
         <Card as="aside" className="min-w-0 @max-[49rem]:hidden self-start sticky top-4">
           {current ? (
-            <Evidence intents={intents} row={current} report={report} />
+            <Evidence key={current.seq} intents={intents} row={current} report={report} />
           ) : (
             <p className="p-4">This record is no longer available.</p>
           )}
         </Card>
       </div>
-    </section>
+    </ReadingSection>
   )
 }

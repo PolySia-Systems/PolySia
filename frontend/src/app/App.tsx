@@ -1,16 +1,23 @@
 import { Alert } from "@/components/ui/alert"
 import { Component, type ReactNode, lazy, Suspense, useState, useRef, useLayoutEffect } from "react"
 import { useVisits } from "./visits"
-import { destinations, home, type Destination } from "./destinations"
-import { Navigation } from "@/workspace/navigation"
+import { destinations, destinationUrl, home, type Destination } from "./destinations"
+import { Navigation, destinationLink } from "@/workspace/navigation"
 import { Workspace } from "@/workspace/shell"
 import { ReadFailure } from "@/components/controls"
 import { Skeleton } from "@/components/ui/skeleton"
-import { usePreferences, useTabAppearance } from "@/platform/preferences/settings"
+import {
+  usePreferences,
+  useTabAppearance,
+  useWorkspaceReturn,
+} from "@/platform/preferences/settings"
 import { useLocation } from "@/platform/navigation/location"
 import { Discovery } from "@/features/discovery"
 import type { Target } from "@/domain/target"
-class Surface extends Component<{ children: ReactNode; active: boolean }, { failed: boolean }> {
+class Surface extends Component<
+  { children: ReactNode; active: boolean; rememberEditor?: (field: HTMLElement) => void },
+  { failed: boolean }
+> {
   state = { failed: false }
   static getDerivedStateFromError() {
     return { failed: true }
@@ -24,7 +31,17 @@ class Surface extends Component<{ children: ReactNode; active: boolean }, { fail
         </Alert>
       )
     ) : (
-      <div hidden={!this.props.active} inert={!this.props.active}>
+      <div
+        hidden={!this.props.active}
+        inert={!this.props.active}
+        onFocusCapture={
+          this.props.rememberEditor &&
+          ((event) => {
+            if (event.currentTarget.contains(event.target))
+              this.props.rememberEditor?.(event.target)
+          })
+        }
+      >
         <Suspense fallback={<Opening />}>{this.props.children}</Suspense>
       </div>
     )
@@ -75,7 +92,7 @@ export function App() {
     discovery: discovering,
   } = active
   const key: string = entry.state.visit
-  const { current, next, saveDirectory, previousVisit } = useVisits(
+  const { current, next, saveDirectory, previousVisit, rememberEditor, reviewStanding } = useVisits(
     route,
     key,
     !!entry.state.context
@@ -83,24 +100,37 @@ export function App() {
   const { run, target } = current
   const origin = destinations.find((d) => d.id === previousVisit?.route && d.id !== route)?.label
   const [visited, setVisited] = useState(active)
+  // A review can outlive its destination. Back may reopen it during a reconnect.
+  const restoring = useWorkspaceReturn(visited.builder || visited.wallets)
+  const shield = restoring.state !== "ready"
   if (!visited[route]) setVisited({ ...visited, [route]: true })
   useLayoutEffect(() => {
     document.title = (destinations.find((d) => d.id === route)?.label ?? "Workspace") + " · PolySia"
   }, [route])
   const previous = useRef(route)
   useLayoutEffect(() => {
-    if (previous.current !== route && !current.anchor && !building)
-      document.getElementById("workspace")?.focus({ preventScroll: true })
+    if (previous.current !== route && !current.anchor && !building) {
+      // A returning view may already have focused its own verified recovery
+      // action or heading during this commit. Main is only the fallback.
+      const workspace = document.getElementById("workspace")
+      const focused = document.activeElement
+      if (!workspace?.contains(focused) || !focused?.getClientRects().length)
+        workspace?.focus({ preventScroll: true })
+    }
     previous.current = route
   }, [route, current, building])
   function openAccount(id: string, destination: "shared" | "independent") {
     const visit = next(destination, target, id, (building ? "linked-" : "row-") + id)
-    params.set("tool", destination)
-    push("?" + params.toString(), { ...entry.state, visit, context: true, backTo: route })
+    push(destinationUrl(destination, entry.search), {
+      ...entry.state,
+      visit,
+      context: true,
+      backTo: route,
+    })
   }
   const openRun = (id: string) => openAccount(id, "independent")
   const openShared = (id: string) => openAccount(id, "shared")
-  function navigate(tool: Destination, intent?: Target) {
+  function navigate(tool: Destination, intent?: Target, originId?: string) {
     if (tool === route && run) {
       push("?" + params.toString(), {
         ...entry.state,
@@ -117,10 +147,16 @@ export function App() {
         ? "comparison-budget"
         : (intent?.market?.anchor ??
           ((intent || operations) && trigger instanceof HTMLElement ? trigger.id : undefined))
-    const visit = next(tool, intent ?? target, undefined, anchor)
-    if (tool === home) params.delete("tool")
-    else params.set("tool", tool)
-    push("?" + params.toString(), { ...entry.state, visit, context: true, backTo: route })
+    const visit = next(tool, intent ?? target, undefined, originId ?? anchor)
+    push(destinationUrl(tool, entry.search), {
+      ...entry.state,
+      visit,
+      context: true,
+      backTo: route,
+    })
+  }
+  function link(tool: Destination, id = "review-" + tool) {
+    return destinationLink(destinationUrl(tool), id, () => navigate(tool, undefined, id))
   }
   const open = (intent?: Target) => navigate("builder", intent)
   if (
@@ -136,17 +172,29 @@ export function App() {
     )
   return (
     <Workspace
+      hideNotices={shield}
+      tableSpacing={settings.data?.tableSpacing}
       navigation={
         <Navigation
           theme={appearance}
           route={route}
           items={destinations}
+          href={destinationUrl}
           home={home}
           navigate={navigate}
         />
       }
     >
-      {settings.data?.unsupportedZone && (
+      {shield &&
+        !independent &&
+        !operations &&
+        !shared &&
+        (restoring.state instanceof Error ? (
+          <ReadFailure error={restoring.state} retry={restoring.check} />
+        ) : (
+          <p role="status">Checking workspace access and saved revisions…</p>
+        ))}
+      {settings.data?.unsupportedZone && !shield && (
         <Alert>
           Showing times in UTC. This browser cannot display {settings.data.unsupportedZone}. Choose
           another zone in Settings. Your saved zone is unchanged.
@@ -161,7 +209,7 @@ export function App() {
             active={operations}
             openRun={openRun}
             openShared={openShared}
-            wallets={() => navigate("wallets")}
+            wallets={link("wallets", "account-controls")}
           />
         </Surface>
       )}
@@ -205,9 +253,9 @@ export function App() {
       {settings.data && (
         <>
           {(visited.wallets || wallets) && (
-            <Surface active={wallets}>
+            <Surface active={wallets && !shield}>
               <Wallets
-                active={wallets}
+                active={wallets && !shield}
                 resume={() => navigate("wallets")}
                 build={open}
                 visit={key}
@@ -218,53 +266,63 @@ export function App() {
             </Surface>
           )}
           {(visited.settings || preferences) && (
-            <Surface active={preferences}>
+            <Surface active={preferences && !shield}>
               <Settings
                 theme={appearance}
-                inspect={navigate}
-                active={preferences}
+                inspect={link}
+                active={preferences && !shield}
                 resume={() => navigate("settings")}
               />
             </Surface>
           )}
-          <Surface active={discovering}>
+          <Surface active={discovering && !shield}>
             <Discovery
               startBudget={() => navigate("builder")}
               startWallet={() => navigate("wallets")}
               resume={() => navigate(home)}
-              restoreComparison={current.anchor === "comparison-budget"}
-              visible={discovering}
+              restoreComparison={current.anchor?.startsWith("comparison-")}
+              restoreInspection={current.anchor}
+              visible={discovering && !shield}
               savedPeriod={settings.data.period}
               zone={settings.data.zone}
               build={open}
             />
           </Surface>
           {(visited.library || library) && (
-            <Surface active={library}>
+            <Surface active={library && !shield}>
               <Library
+                discovery={link(home, "find-trader")}
                 resume={() => navigate("library")}
-                active={library}
+                active={library && !shield}
                 zone={settings.data.zone}
                 build={open}
               />
             </Surface>
           )}
           {(visited.builder || building) && (
-            <Surface active={building}>
+            <Surface
+              active={building && !shield}
+              rememberEditor={building && !shield ? rememberEditor : undefined}
+            >
               <Builder
                 zone={settings.data.zone}
                 resume={() => navigate("builder")}
                 unavailable={!!current.expired}
-                active={building}
+                active={building && !shield}
                 openRun={openRun}
                 picks={target}
                 returnLabel={
                   origin
-                    ? previousVisit?.anchor === "comparison-budget"
+                    ? previousVisit?.anchor?.startsWith("comparison-")
                       ? "Back to comparison"
                       : "Back to " + origin
                     : "Open Discovery"
                 }
+                discover={(address?: string) => {
+                  if (previousVisit?.route !== home) return navigate(home)
+                  if (address) reviewStanding(address)
+                  back()
+                }}
                 onReturn={origin ? back : () => navigate(home)}
               />
             </Surface>

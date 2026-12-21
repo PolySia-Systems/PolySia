@@ -144,6 +144,7 @@ export function Limits({ control: s }: { control: ReturnType<typeof useLimits> }
                 <FieldLabel stacked>
                   {names[k]} · {state.requested[k] ?? "Auto"}
                   <Input
+                    name={"limit-" + k}
                     inputMode="numeric"
                     placeholder="Auto"
                     disabled={busy}

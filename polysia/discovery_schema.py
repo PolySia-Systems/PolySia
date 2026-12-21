@@ -167,6 +167,7 @@ def workspace():
             WHERE r.config->>'mode'='shadow' AND r.config->>'source' IN ('public','replay')
             ORDER BY start_ms DESC, r.id
         """))
+        prefs.setdefault("table_spacing", DEFAULT_PREFERENCES["table_spacing"])
         return dict(period=period, revision=settings_revision, preferences=prefs, selections=saved_selections(db),
                     drafts=drafts, linked_runs=linked_runs)
 
@@ -363,6 +364,8 @@ def update_settings(body):
             raise WorkspaceError(Failure.CONFLICT, "Settings revision changed. Read back the current settings before retrying.")
         period = period_value(body.get("period", current[0]))
         prefs = current[1] | updates
+        if prefs.setdefault("table_spacing", DEFAULT_PREFERENCES["table_spacing"]) not in ("auto", "standard", "compact"):
+            raise WorkspaceError(Failure.INVALID, "Choose a supported table spacing.")
         for field in ("budget_usd","entry_usd"):
             prefs[field] = money(prefs[field],field)
         if Decimal(prefs["entry_usd"]) > Decimal(prefs["budget_usd"]):

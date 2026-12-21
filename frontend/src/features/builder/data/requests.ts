@@ -9,8 +9,9 @@ import {
 } from "@/generated/api/sdk.gen"
 import { initialExample, reviewRules } from "@/domain/strategy"
 import { verifiedCapacity, verifiedRun } from "@/domain/run"
+import { instant } from "@/domain/instant"
 import { identical } from "@/platform/transport/values"
-import { validDecision, validFee } from "@/domain/decision"
+import { validDecision, validFee, lastAffordableStep, shareStep } from "@/domain/decision"
 import { sampleFacts } from "@/domain/observation"
 import { policy, ReadError } from "@/platform/transport/client"
 import { exact, unit, sameSize, samePlan, type Draft, type Plan } from "@/domain/strategy"
@@ -162,42 +163,131 @@ export async function example(
   const { data } = await entryExample({ ...policy(signal), body: plan })
   const price = exact(data.price)
   const basis = exact(data.limit ?? data.price)
+  const minimum = exact(data.minimum)
+  const cap = exact(plan.entry_usd)
+  const above = price > exact(plan.rules?.price_max ?? "1")
+  const below = price < exact(plan.rules?.price_min ?? "0")
+  // Only for the illustration. The modeled ask and leader price coincide.
+  const rules = plan.rules
+  // The illustration has a recorded clock and no provider market mapping.
+  // A decisive refusal can still precede either missing fact.
+  const timed = rules?.windows || rules?.first_seconds || rules?.last_seconds
+  const unsupported =
+    !!rules &&
+    ((["tags", "conditions", "outcomes"] as const).some(
+      (key) => rules[key] || rules[`exclude_${key}`]
+    ) ||
+      (rules.clock === "execution" && !!timed))
+  // The generated illustration fixes one recorded instant for both buys.
+  // Check its membership against both the request and supplied intervals.
+  const source = BigInt(initialExample.examples[0].decision.source_ms) * 1000000n
+  const origin = instant(initialExample.windows[0].start)!
+  const end = instant(initialExample.windows[0].end)!
+  const elapsed = source - origin
+  const percent = (elapsed * 100n * unit) / (end - origin)
+  const inside =
+    (!rules?.first_seconds || elapsed < BigInt(rules.first_seconds) * 1000000000n) &&
+    (!rules?.last_seconds || end - source <= BigInt(rules.last_seconds) * 1000000000n) &&
+    (!rules?.windows ||
+      rules.windows.some(({ lower, upper }) => exact(lower) <= percent && percent < exact(upper)))
+  const covered = data.windows.some(({ start, end }) => {
+    const from = instant(start),
+      until = instant(end)
+    return from !== undefined && until !== undefined && from <= source && source < until
+  })
+  const outsideWindow = rules?.clock === "recorded" && !inside
+  const tick = unit / 100n
+  const allowed = (candidate: bigint) =>
+    candidate < unit &&
+    candidate <= exact(plan.rules?.price_max ?? "1") &&
+    (candidate - price) * 100n <= exact(plan.rules?.adverse_cents ?? "0") &&
+    (candidate - price) * 100n <= exact(plan.rules?.slippage_cents ?? "0")
   if (
     !identical(data.plan, plan) ||
-    !data.decision.reason.trim() ||
-    !Number.isSafeInteger(data.decision.source_ms) ||
-    !Number.isSafeInteger(data.decision.dispatch_ms) ||
-    data.decision.source_ms > data.decision.dispatch_ms ||
-    (data.decision.status === "copy"
-      ? data.examples[1].skip !== null || data.decision.debit !== data.examples[1].debit
-      : data.decision.status === "skip"
-        ? data.decision.debit !== "0"
-        : data.decision.debit !== null) ||
+    covered !== inside ||
     price <= 0n ||
     price >= unit ||
     basis < price ||
     basis >= unit ||
-    (data.limit === null && data.decision.status !== "skip") ||
-    exact(data.minimum) <= 0n ||
+    price !== exact(initialExample.price) ||
+    minimum !== exact(initialExample.minimum) ||
+    (data.limit === null) !== (above || below) ||
+    (data.limit !== null && (basis % tick !== 0n || !allowed(basis) || allowed(basis + tick))) ||
     exact(data.examples[0].leader_shares) >= exact(data.examples[1].leader_shares) ||
     exact(data.examples[0].target) > exact(data.examples[1].target) ||
-    data.examples.some((row) => {
+    data.examples.some((row, index) => {
+      const { decision } = row
+      const reference = initialExample.examples[index]
       const leader = exact(row.leader_shares)
       const size = exact(row.target)
       const gross = (size * basis) / unit
+      const sourceBelow = exact(row.leader_gross) < exact(rules?.source_min_usd ?? "0")
+      const orderBelow = exact(row.target_cost) < exact(rules?.order_min_usd ?? "0")
       const charge = exact(row.fee)
+      const cost = exact(row.target_cost)
+      const exceeds = (maximum?: string) => maximum !== undefined && cost > exact(maximum)
+      // Check the returned bids against their exact cost basis and the venue tick.
+      // No exit level exists for a row that cannot be sized or priced.
+      let blockedExit = false
+      for (const [percent, bid, sign] of [
+        [rules?.stop_loss, decision.stop_bid, -1n],
+        [rules?.take_profit, decision.profit_bid, 1n],
+      ] as const) {
+        if (!percent || row.skip || data.limit === null) {
+          if (bid !== null) return true
+          continue
+        }
+        if (bid === null || !rules?.sell_floor) return true
+        const level = exact(bid)
+        if (level * size * 100n !== cost * (100n * unit + sign * exact(percent))) return true
+        const executable = ((level + (sign > 0n ? tick - 1n : 0n)) / tick) * tick
+        if (executable < exact(rules.sell_floor) || executable >= unit) blockedExit = true
+      }
+      // Every reported refusal needs a witness, including generic rule skips.
+      // Multiple constraints may bind. The producer owns their precedence.
+      const refusal = {
+        above_limit: above,
+        below_limit: below,
+        below_minimum: size < minimum,
+        entry_cap: row.skip === "target exceeds all-in entry ceiling",
+        source_floor: sourceBelow,
+        order_floor: orderBelow,
+        condition_usd: exceeds(rules?.condition_usd),
+        outcome_usd: exceeds(rules?.outcome_usd),
+        account_usd: exceeds(rules?.account_usd),
+        run_usd: exceeds(rules?.run_usd),
+        rule: outsideWindow || blockedExit,
+      }
       return (
+        !identical(decision.basis, plan) ||
+        decision.leader_shares !== row.leader_shares ||
+        row.leader_shares !== reference.leader_shares ||
+        !decision.reason.trim() ||
+        decision.source_ms !== reference.decision.source_ms ||
+        decision.dispatch_ms !== reference.decision.dispatch_ms ||
+        (decision.status === "skip"
+          ? decision.debit !== "0" || !refusal[decision.cause]
+          : Object.values(refusal).some(Boolean) ||
+            decision.cause !== null ||
+            (decision.status === "unknown"
+              ? decision.debit !== null || !unsupported
+              : unsupported || decision.debit !== row.debit)) ||
+        (plan.sizing.mode === "fixed" &&
+          (gross + charge > cap || !lastAffordableStep(gross, basis, cap))) ||
+        (plan.sizing.mode === "minimum" && (size < minimum || size - shareStep >= minimum)) ||
+        (plan.sizing.mode === "percentage" &&
+          (leader * exact(plan.sizing.percent)) / (100n * unit * shareStep) !== size / shareStep) ||
         leader <= 0n ||
         exact(row.leader_gross) * unit !== price * leader ||
         (plan.sizing.mode === "mirror" && size !== leader) ||
         gross * unit !== size * basis ||
-        size % (unit / 100n) !== 0n ||
+        size % shareStep !== 0n ||
         !validFee(gross, charge) ||
         gross + charge !== exact(row.target_cost) ||
         exact(row.debit) !== (row.skip === null ? exact(row.target_cost) : 0n) ||
-        (row.skip === "rounded size below market minimum") !== size < exact(data.minimum) ||
+        (row.skip === "rounded size below market minimum") !== size < minimum ||
         (row.skip === "target exceeds all-in entry ceiling") !==
-          (size >= exact(data.minimum) && exact(row.target_cost) > exact(plan.entry_usd)) ||
+          (size >= minimum && exact(row.target_cost) > cap) ||
         row.skip === "target exceeds remaining spendable cash"
       )
     })

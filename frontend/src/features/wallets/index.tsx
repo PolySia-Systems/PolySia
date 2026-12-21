@@ -1,3 +1,4 @@
+import { ActivityRequests, useActivityRequests } from "./state/use-activity"
 import { Connections } from "./ui/connections"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { isWalletAddress } from "@/domain/wallet"
@@ -7,6 +8,8 @@ import { MetricValue } from "@/financial/values"
 import { formatDecimal } from "@/financial/decimal"
 import { utc } from "@/platform/format/time"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import { Empty, EmptyTitle, EmptyDescription } from "@/components/ui/empty"
+import { ItemGroup, Item } from "@/components/ui/item"
 import { Card } from "@/components/ui/card"
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
@@ -29,11 +32,16 @@ function Holdings({
   choose: (market: NamedMarket) => void
   browse: ReturnToWatch
 }) {
-  const { view, page, paging, current, last } = useView(wallet, browse, browse.visit)
+  const { view, page, paging, current, priorPositions, priorValue } = useView(
+    wallet,
+    browse,
+    browse.visit
+  )
   const { cursor } = paging
   const portfolio = view.data?.portfolio
-  const retained = !current && !!page.error && !!last
-  const data = retained ? last.data : current
+  const retained = !!priorPositions
+  const data = priorPositions?.data ?? current
+  const retryPositions = current && "unavailable" in current && current.temporary
   const anchor = browse.anchor
   const missing =
     anchor?.startsWith("position-") &&
@@ -63,7 +71,14 @@ function Holdings({
         <p role="status">Last verified page. The requested page could not be verified.</p>
       )}
       {cursor && page.error && <Button onClick={paging.first}>Return to first positions</Button>}
-      {view.error && <ReadFailure error={view.error} retry={() => view.refetch()} />}
+      {view.error && (
+        <ReadFailure
+          retained={!!view.data}
+          error={view.error}
+          pending={view.isFetching}
+          retry={() => view.refetch({ cancelRefetch: false })}
+        />
+      )}
       {portfolio && (
         <p>
           {"unavailable" in portfolio
@@ -76,7 +91,32 @@ function Holdings({
               (portfolio.stale ? " · Stale" : "")}
         </p>
       )}
-      {page.error && <ReadFailure error={page.error} retry={() => page.refetch()} />}
+      {priorValue && !("unavailable" in priorValue) && (
+        <p>
+          Last verified valuation · {formatDecimal(priorValue.usdc)} USDC ·{" "}
+          {utc(priorValue.observed_at)} · Historical
+        </p>
+      )}
+      {!view.error &&
+        ((portfolio && "unavailable" in portfolio && portfolio.temporary) || retryPositions) && (
+          <Button
+            variant="outline"
+            disabled={view.isFetching}
+            onClick={() => {
+              document.getElementById("public-positions")?.focus()
+              void view.refetch({ cancelRefetch: false })
+            }}
+          >
+            {retryPositions ? "Retry public positions" : "Retry public valuation"}
+          </Button>
+        )}
+      {page.error && (
+        <ReadFailure
+          error={page.error}
+          pending={page.isFetching}
+          retry={() => page.refetch({ cancelRefetch: false })}
+        />
+      )}
       {(view.isFetching || page.isFetching) && <p role="status">Reading positions…</p>}
       {data &&
         ("unavailable" in data ? (
@@ -85,38 +125,55 @@ function Holdings({
           <>
             <p>
               {data.source} · {utc(data.observed_at)} {data.stale && " · Stale"} · Page{" "}
-              {retained ? last.page : paging.page}
+              {priorPositions?.page ?? paging.page}
             </p>
-            {!data.items.length && <p>No positions on this page.</p>}
-            {data.items.map((row) => (
-              <div key={row.asset_id} className="border-t py-3 grid gap-1">
-                <strong>
-                  {row.title} · {row.outcome ?? "Outcome unknown"}
-                </strong>
-                <p>
-                  {row.status} · {row.shares} shares · {formatDecimal(row.value_usdc)} USDC
-                </p>
-                <p>Token {row.asset_id}</p>
-                {row.market_identity && row.outcome ? (
-                  <RulesLink
-                    identity={row.market_identity}
-                    outcome={row.outcome}
-                    anchor={
-                      retained || page.error || view.error || page.isFetching || view.isFetching
-                        ? undefined
-                        : "position-" + wallet.id + "-" + row.asset_id
-                    }
-                    choose={
-                      data.stale || view.error || view.isFetching || page.error || page.isFetching
-                        ? undefined
-                        : choose
-                    }
-                  />
-                ) : (
-                  <p>Matching rules unavailable.</p>
-                )}
-              </div>
-            ))}
+            {!data.items.length && !retained && !page.error && !view.error && (
+              <Empty>
+                <EmptyTitle>
+                  {cursor || data.more || data.limit_reached
+                    ? "No positions on this page"
+                    : "No public positions reported"}
+                </EmptyTitle>
+              </Empty>
+            )}
+            {!!data.items.length && (
+              <ItemGroup className="gap-0">
+                {data.items.map((row) => (
+                  <Item key={row.asset_id} className="border-t py-3 grid gap-1">
+                    <strong>
+                      {row.title} · {row.outcome ?? "Outcome unknown"}
+                    </strong>
+                    <p>
+                      {row.status} · {row.shares} shares · {formatDecimal(row.value_usdc)} USDC
+                    </p>
+                    <p>Token {row.asset_id}</p>
+                    {row.market_identity && row.outcome ? (
+                      <RulesLink
+                        identity={row.market_identity}
+                        outcome={row.outcome}
+                        anchor={
+                          retained || page.error || view.error || page.isFetching || view.isFetching
+                            ? undefined
+                            : "position-" + wallet.id + "-" + row.asset_id
+                        }
+                        choose={
+                          retained ||
+                          data.stale ||
+                          view.error ||
+                          view.isFetching ||
+                          page.error ||
+                          page.isFetching
+                            ? undefined
+                            : choose
+                        }
+                      />
+                    ) : (
+                      <p>Matching rules unavailable.</p>
+                    )}
+                  </Item>
+                ))}
+              </ItemGroup>
+            )}
             {data.limit_reached && (
               <Alert>Provider limit reached. Later positions may be missing.</Alert>
             )}
@@ -167,6 +224,7 @@ function Detail({
         <FieldLabel stacked>
           Watch label
           <Input
+            name={"watch-label-" + w.id}
             maxLength={60}
             disabled={busy || !!conflict}
             value={label}
@@ -251,6 +309,7 @@ export default function Wallets({
   anchor,
 }: Props) {
   const s = useWallets(active)
+  const requests = useActivityRequests()
   const [connecting, connect] = useState(false)
   const [tradingWallet, chooseWallet] = useState<string | null>("")
   const restored = directory?.watch
@@ -287,19 +346,19 @@ export default function Wallets({
   return (
     <div className="grid gap-4 wrap-anywhere">
       <div className="flex flex-wrap gap-3 items-center justify-between">
-        <h1>{connecting ? "Account access" : "Public wallets"}</h1>
+        <h1>Wallets</h1>
         <Button variant="outline" aria-expanded={connecting} onClick={() => connect(!connecting)}>
-          {connecting ? "Hide details" : "Connect account"}
+          {connecting ? "Hide account details" : "Check account access"}
         </Button>
       </div>
       {connecting && (
-        <>
+        <ActivityRequests value={requests}>
           <Connections wallet={tradingWallet} select={chooseWallet} />
-          <h2 id="public-wallets" tabIndex={-1}>
-            Public wallets
-          </h2>
-        </>
+        </ActivityRequests>
       )}
+      <h2 id="public-wallets" tabIndex={-1}>
+        Public wallets
+      </h2>
       {rows &&
         edits
           .filter((e) => !ids.has(e.original.id))
@@ -315,7 +374,14 @@ export default function Wallets({
         View only · Public holdings do not prove ownership or available cash. Watching a wallet
         leaves research and simulations unchanged.
       </p>
-      {s.records.error && <ReadFailure error={s.records.error} retry={() => s.records.refetch()} />}
+      {s.records.error && (
+        <ReadFailure
+          retained={!!rows}
+          error={s.records.error}
+          pending={s.records.isFetching}
+          retry={() => s.records.refetch({ cancelRefetch: false })}
+        />
+      )}
       {s.save.error && <Alert>{s.save.error.message}</Alert>}
       {s.notice && <p role="status">{s.notice}</p>}
       {s.pending.map((record) => (
@@ -356,21 +422,44 @@ export default function Wallets({
       ))}
       <div className="grid gap-6 grid-cols-2 items-start @max-[52rem]:grid-cols-1">
         <div className="grid gap-4 min-w-0 text-sm">
-          <h2>Watching · {rows?.length ?? "Checking"}</h2>
-          {!rows?.length && rows && (
-            <p>
-              Paste a public address to verify a trading wallet, then choose a label and watch it.
-            </p>
+          <h2 id="public-values" tabIndex={-1}>
+            Watching · {rows?.length ?? (s.records.error ? "Unavailable" : "Checking")}
+          </h2>
+          {!rows?.length && rows && !s.records.error && !s.records.isFetching && (
+            <Empty className="gap-2 border">
+              <EmptyTitle>No watched wallets</EmptyTitle>
+              <EmptyDescription>
+                Paste a public address to verify a trading wallet, then choose a label and watch it.
+              </EmptyDescription>
+            </Empty>
           )}
-          {!!rows?.length && (
-            <Button variant="outline" onClick={() => (s.page ? s.totals.refetch() : s.setPage(1))}>
+          {!!rows?.length && !s.totals.error && (
+            <Button
+              variant="outline"
+              disabled={s.totals.isFetching}
+              onClick={() => (s.page ? s.totals.refetch({ cancelRefetch: false }) : s.setPage(1))}
+            >
               Check public values
             </Button>
           )}
           {s.totals.error && (
-            <ReadFailure error={s.totals.error} retry={() => s.totals.refetch()} />
+            <ReadFailure
+              retained={!!totals}
+              error={s.totals.error}
+              pending={s.totals.isFetching}
+              retry={() => {
+                document.getElementById("public-values")?.focus()
+                void s.totals.refetch({ cancelRefetch: false })
+              }}
+            >
+              Valuation page {s.page} unavailable.
+            </ReadFailure>
           )}
-          {s.totals.isFetching && <p role="status">Checking values…</p>}
+          {s.totals.isFetching && (
+            <p role="status">
+              Checking values on page {s.page}… {totals && "Showing the last verified page."}
+            </p>
+          )}
           {s.totals.data && !totals && (
             <Alert>The valuation covers a different watch list. Check public values again.</Alert>
           )}
@@ -399,16 +488,18 @@ export default function Wallets({
                 Valuation page {totals.page} of {totals.pages} · up to {totals.limit} refreshed per
                 page
               </p>
-              {totals.page > 1 && (
-                <Button variant="outline" onClick={() => s.setPage(totals.page - 1)}>
-                  Previous values
-                </Button>
-              )}
-              {totals.page < totals.pages && (
-                <Button variant="outline" onClick={() => s.setPage(totals.page + 1)}>
-                  Next values
-                </Button>
-              )}
+              <Pages
+                resultsId="public-values"
+                labels={["Previous values", "Next values"]}
+                disabled={s.totals.isFetching || !!s.totals.error}
+                paging={{
+                  page: totals.page,
+                  cycle: (cursor) => Number(cursor) <= totals.page,
+                  back: () => s.setPage(totals.page - 1),
+                  more: (cursor) => s.setPage(Number(cursor)),
+                }}
+                next={totals.page < totals.pages ? String(totals.page + 1) : null}
+              />
             </div>
           )}
           {!!rows?.length && (
@@ -448,7 +539,7 @@ export default function Wallets({
         </div>
         {item ? (
           <Detail
-            key={visit + item.id + item.revision}
+            key={visit + item.id + item.address + item.revision}
             wallet={item}
             s={s}
             build={build}
@@ -482,6 +573,7 @@ export default function Wallets({
               <FieldLabel stacked>
                 Public signer or profile address
                 <Input
+                  name="watch-address"
                   value={text}
                   autoComplete="off"
                   placeholder="0x…"
@@ -521,6 +613,7 @@ export default function Wallets({
                       <FieldLabel stacked>
                         Private label
                         <Input
+                          name="new-watch-label"
                           maxLength={60}
                           value={label}
                           onChange={(e) => name(e.target.value)}

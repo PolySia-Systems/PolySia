@@ -39,11 +39,15 @@ export function useWallets(active: boolean) {
     staleTime: 15000,
     refetchInterval: 60000,
   })
+  // A page change changes the query key. Retain the last verified observation
+  // only while the whole watch directory still matches its evidence.
+  const [previous, remember] = useState<ReturnType<typeof coverage>>()
+  const candidate = totals.data ?? previous
   const reading = useMemo(
-    () =>
-      records.data && totals.data && inScope(records.data, totals.data) ? totals.data : undefined,
-    [records.data, totals.data]
+    () => (records.data && candidate && inScope(records.data, candidate) ? candidate : undefined),
+    [records.data, candidate]
   )
+  if (reading !== previous) remember(reading)
   const check = useAction(api.resolve)
   const [notice, set] = useState("")
   const [pending, hold] = useState<OpenWatch[]>([])
@@ -194,13 +198,30 @@ export function useView(wallet: api.Wallet, browse: Browse, visit: string) {
     enabled: !!cursor,
     retry: false,
   })
+  // The endpoint reports these two observations independently. A temporary
+  // failure cannot replace the other half or renew its observation time.
+  const valuation = view.data?.portfolio
+  const [lastValue, keepValue] = useState<typeof valuation>()
+  const valueMissing = valuation && "unavailable" in valuation
+  const portfolio = valueMissing && valuation.temporary && !view.error ? lastValue : undefined
+  const verified = valueMissing ? portfolio : valuation
+  if (verified !== lastValue) keepValue(verified)
+
   const current = cursor ? page.data : view.data?.positions
   const [last, keep] = useState<{ page: number; data: typeof current }>()
-  if (
-    current &&
-    !("unavailable" in current) &&
-    (last?.data !== current || last.page !== paging.page)
-  )
+  const positionsMissing = current && "unavailable" in current
+  if (current && !positionsMissing && (last?.data !== current || last.page !== paging.page))
     keep({ page: paging.page, data: current })
-  return { view, page, paging, current, last }
+  if (last && positionsMissing && (!current.temporary || view.error)) keep(undefined)
+  const retained =
+    (!current && page.error) ||
+    (positionsMissing && current.temporary && !view.error && last?.page === paging.page)
+  return {
+    view,
+    page,
+    paging,
+    current,
+    priorPositions: retained ? last : undefined,
+    priorValue: portfolio,
+  }
 }

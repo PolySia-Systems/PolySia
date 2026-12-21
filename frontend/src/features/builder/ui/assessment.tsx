@@ -3,14 +3,14 @@ import { formatDecimal } from "@/financial/decimal"
 import type { BuilderState } from "../state/use-builder"
 import { Button } from "@/components/ui/button"
 import { Alert } from "@/components/ui/alert"
-import { Card } from "@/components/ui/card"
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { Field, FieldGroup, focusIssue, InputField, FieldDescription } from "@/components/ui/field"
 import { ChoiceMenu } from "@/components/controls"
 import { MarketChoice } from "./market"
 import { StrategyRules } from "./rules"
-import { CopySize, ExampleDecision } from "./copy-size"
+import { CopySize, CopyPreview, EffectRecap, type EffectPlacement } from "./copy-size"
 import { policies } from "@/domain/strategy"
-import { MetricValue, QuoteCost } from "@/financial/values"
+import { MetricValue, PriceComparison, QuoteCost } from "@/financial/values"
 import { Identity, WalletAddress, WalletReference } from "@/financial/identity"
 import { observationTime, providerTime } from "@/platform/format/time"
 import { ArrowRight, ScanLine, Check } from "lucide-react"
@@ -39,16 +39,132 @@ function DraftChoice({ state: s, address }: { state: BuilderState; address: stri
   )
 }
 
-export function Assessment({ state: s }: { state: BuilderState }) {
+export function Assessment({ state: s, children }: { state: BuilderState; children?: ReactNode }) {
+  const [requestedRecap, setRecap] = useState<EffectPlacement["recap"]>(null)
+  // A correction can reopen Advanced without going through its disclosure button.
+  const recap = requestedRecap === "rules" && s.rulesOpen ? null : requestedRecap
+  function showRecap(at: EffectPlacement["recap"]) {
+    const result = document.getElementById("example-result")?.getBoundingClientRect()
+    const viewport = window.visualViewport
+    const top = viewport?.offsetTop ?? 0
+    const bottom = top + (viewport?.height ?? window.innerHeight)
+    setRecap(!result || result.top < top || result.bottom > bottom ? at : null)
+  }
   const { input, assessment: data, addresses, preferences } = s
+  const answer = useRef<HTMLDivElement>(null)
+  const readingAt = useRef<number | null>(null)
+  useLayoutEffect(() => {
+    const result = answer.current
+    if (!result || document.activeElement !== result || readingAt.current !== window.scrollY) return
+    // Follow this explicit assessment only while the reader stays with its answer.
+    result.scrollIntoView({ block: "nearest" })
+    readingAt.current = s.checking ? window.scrollY : null
+  }, [s.checking, data, s.assessError])
   const capacity = data?.entry_capacity
   const candidate = !s.single && s.request?.picks.length === 1 ? s.request.picks[0] : undefined
+  const budget = !!s.request && !s.single && !s.exampleVisible && s.fixed
+  const budgetGroup = useRef<HTMLDivElement>(null)
+  const effect = useRef<HTMLParagraphElement>(null)
+  const jump = useRef<HTMLButtonElement>(null)
+  const [needsJump, setNeedsJump] = useState(false)
+  useLayoutEffect(() => {
+    const group = budgetGroup.current
+    const note = effect.current
+    if (!budget || !group || !note) return
+    const fit = () => {
+      // Measure the initial layout without the shortcut's own grid row.
+      const link = jump.current
+      const extra = link
+        ? link.getBoundingClientRect().height + parseFloat(getComputedStyle(group).rowGap)
+        : 0
+      const needed =
+        note.getBoundingClientRect().bottom + window.scrollY - extra > window.innerHeight
+      if (!needed && link && document.activeElement === link)
+        document.getElementById("budget-check")?.focus()
+      setNeedsJump(needed)
+    }
+    fit()
+    const observer = new ResizeObserver(fit)
+    observer.observe(group)
+    window.addEventListener("resize", fit)
+    return () => {
+      observer.disconnect()
+      window.removeEventListener("resize", fit)
+    }
+  }, [budget])
   const saved = candidate && s.byAddress.get(candidate.address)
+  const check = (
+    <div
+      id="budget-check"
+      tabIndex={-1}
+      className={
+        budget
+          ? "grid gap-2 min-w-0 @min-[49rem]:border-s @min-[49rem]:ps-6 @min-[49rem]:row-span-2"
+          : "grid gap-1 min-w-0 border-t pt-3"
+      }
+    >
+      <h3 className="text-xl @max-[49rem]:sr-only">What can this budget cover?</h3>
+      <p className="text-sm text-muted-foreground">
+        Sample recent Predictions buys in wallet order.
+      </p>
+      <Button
+        variant={budget ? "default" : "outline"}
+        type="submit"
+        aria-describedby="assessment-effect"
+        disabled={!s.fixed || !s.plan || !addresses.length || s.locked || s.different}
+      >
+        <ScanLine data-icon="inline-start" />
+        {s.checking ? "Assessing…" : data ? "Assess again" : "Assess budget"}
+      </Button>
+      <p ref={effect} className="text-muted-foreground text-caption" id="assessment-effect">
+        {!s.fixed
+          ? "Recent-buy assessment supports simple fixed amounts only."
+          : !addresses.length
+            ? "Choose a wallet to assess recent buys."
+            : "Records a sample. No cash is reserved."}
+      </p>
+      <div
+        ref={answer}
+        id="assessment-answer"
+        tabIndex={-1}
+        aria-live="polite"
+        className="scroll-my-4"
+      >
+        {s.checking && <p>Checking selected wallets…</p>}
+        {s.assessError && (
+          <Alert>
+            {s.assessError.message} {data ? "Showing the last verified assessment." : ""}
+          </Alert>
+        )}
+        {capacity && data && (
+          <div role="status" className="border-t pt-4">
+            <p className="flex flex-wrap gap-x-3 items-baseline">
+              <strong className="text-3xl tracking-tight tabular-nums">
+                {capacity.full_allowance_entries}
+              </strong>{" "}
+              full allowances of {formatDecimal(capacity.entry_usd)} USD before cash returns
+            </p>
+            <p className="mt-1 text-caption text-muted-foreground">
+              {capacity.cash_allowances} covered by initial cash · {capacity.remaining_approvals}{" "}
+              entry approvals. Each needs a separate eligible opportunity.
+            </p>
+            <p className="mt-3 font-medium">
+              {data.eligible} observed fit · {data.excluded} no match · {data.unknown} insufficient
+              evidence
+            </p>
+            <p className="mt-1 text-muted-foreground">
+              {data.universe} Observed fit predicts neither fills nor profit.
+            </p>
+          </div>
+        )}
+      </div>
+    </div>
+  )
   return (
     <section className="min-w-0 grid gap-5">
-      <Card className="p-5 @max-[36rem]:p-4 @max-[22rem]:px-2.5 gap-3 @container">
+      <div ref={budgetGroup} className="grid gap-2 @min-[49rem]:gap-3 min-w-0 @container">
         <div className="flex items-center justify-between gap-2 flex-wrap">
-          <h2>Copy settings</h2>
+          <h2>{budget ? "Budget check" : "Copy settings"}</h2>
           {s.single ? (
             <Identity
               compact
@@ -56,11 +172,34 @@ export function Assessment({ state: s }: { state: BuilderState }) {
               row={s.selected ?? { name: s.single, address: s.single }}
             />
           ) : s.request ? (
-            <h3>Assessing · {s.request.origin}</h3>
+            <p className="text-caption text-muted-foreground">
+              From {s.request.origin.toLowerCase()}
+            </p>
           ) : (
-            <span className="text-muted-foreground">No wallet selected</span>
+            <Button
+              variant="outline"
+              type="button"
+              onClick={
+                s.wallets.some((w) => w.visible)
+                  ? () => document.getElementById("saved-wallets")?.focus()
+                  : () => s.discover()
+              }
+            >
+              Choose wallet
+            </Button>
           )}
         </div>
+        {budget && needsJump && (
+          <Button
+            ref={jump}
+            variant="plain"
+            size="plain"
+            className="justify-self-start"
+            onClick={() => document.getElementById("budget-check")?.focus()}
+          >
+            Review budget
+          </Button>
+        )}
         {candidate && (
           <div
             role="group"
@@ -68,15 +207,31 @@ export function Assessment({ state: s }: { state: BuilderState }) {
             className="grid gap-y-1 gap-x-2 grid-cols-[minmax(0,1fr)_auto] items-center"
           >
             <div className="flex items-baseline flex-wrap gap-x-2">
-              <strong className="wrap-anywhere">{saved?.name || candidate.name || "Wallet"}</strong>
+              <Identity
+                compact
+                nameOnly
+                row={
+                  saved ?? { address: candidate.address, name: candidate.name ?? candidate.address }
+                }
+              />
               <span className="text-caption text-muted-foreground">
-                {!saved
-                  ? "Save standing before saving"
-                  : candidate.stale
-                    ? "Stale observation"
-                    : !candidate.provider_at
-                      ? providerTime(candidate.provider_at, preferences.time_zone)
-                      : "Saved observation"}
+                {!saved && "Unsaved · "}
+                {!saved ? (
+                  <Button
+                    variant="plain"
+                    size="plain"
+                    className="text-primary text-start whitespace-normal"
+                    onClick={() => s.discover(candidate.address)}
+                  >
+                    Review ranking to save
+                  </Button>
+                ) : candidate.stale ? (
+                  "Stale observation"
+                ) : !candidate.provider_at ? (
+                  providerTime(candidate.provider_at, preferences.time_zone)
+                ) : (
+                  "Saved observation"
+                )}
               </span>
             </div>
             <div className="@min-[30rem]:row-span-2">
@@ -88,18 +243,37 @@ export function Assessment({ state: s }: { state: BuilderState }) {
           </div>
         )}
         {!s.single && !candidate && !!addresses.length && (
-          <div className="text-sm space-y-2 wrap-anywhere">
-            {addresses.map((a, i) => (
-              <div key={a} role="group" aria-label={"Assessment " + (i + 1)}>
-                <Identity
-                  row={{
-                    name: s.request?.picks.find((p) => p.address === a)?.name ?? a,
-                    address: a,
-                  }}
-                />
-                <WalletAddress address={a} wallets={s.identities} />
-              </div>
-            ))}
+          <div className="text-sm grid gap-x-6 gap-y-2 @min-[49rem]:grid-cols-2 border-b pb-2 wrap-anywhere">
+            {addresses.map((address, i) => {
+              const wallet = s.byAddress.get(address)
+              const pick = s.request?.picks.find((p) => p.address === address)
+              return (
+                <div
+                  key={address}
+                  role="group"
+                  aria-label={"Assessment " + (i + 1)}
+                  className="grid"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <Identity
+                      compact
+                      nameOnly
+                      row={wallet ?? { address, name: pick?.name ?? address }}
+                    />
+                    <span className="text-caption text-muted-foreground shrink-0">
+                      {wallet ? (wallet.visible ? "Saved" : "Saved, hidden") : "Unsaved"}
+                    </span>
+                  </div>
+                  <WalletAddress compact address={address} wallets={s.identities} />
+                  {s.request?.boardTime && pick && (
+                    <small className="text-caption text-muted-foreground">
+                      {pick.stale && "Stale · "}Picked from{" "}
+                      {observationTime(pick.observed_at, preferences.time_zone, true)}
+                    </small>
+                  )}
+                </div>
+              )
+            })}
             {!!input.address && (
               <Button variant="outline" onClick={s.useDraftWallet}>
                 Assess draft wallet only
@@ -107,130 +281,135 @@ export function Assessment({ state: s }: { state: BuilderState }) {
             )}
           </div>
         )}
+        {!s.single && s.request?.boardTime && (
+          <p className="text-caption text-warning">
+            Earlier snapshot · Original picks retained. Board observed{" "}
+            {observationTime(s.request.boardTime, preferences.time_zone, true)}.
+          </p>
+        )}
         {s.request?.market && <MarketChoice state={s} market={s.request.market} />}
         {s.single && s.request && !!s.request.picks.length && (
           <Button variant="outline" onClick={s.useComparison}>
             Return to {s.request.origin.toLowerCase()} · {s.request.picks.length}
           </Button>
         )}
-        <form
-          noValidate
-          onSubmit={(event) => {
-            event.preventDefault()
-            if (focusIssue(event.currentTarget)) return
-            s.assess()
-            document.getElementById("assessment-answer")?.focus()
-          }}
-        >
-          <FieldGroup className="gap-3">
-            <div className="grid gap-3 grid-cols-2 @max-[19rem]:grid-cols-1">
-              <InputField
-                label="Total budget · USD"
-                id="budget"
-                inputMode="decimal"
-                required
-                disabled={s.locked}
-                className="font-semibold tabular-nums"
-                issue={s.amounts.budget}
-                value={input.budget_usd}
-                onChange={(event) => s.change({ budget_usd: event.target.value })}
-              />
-              <InputField
-                label={s.fixed ? "Per entry · USD" : "Max per buy · USD"}
-                id="entry"
-                inputMode="decimal"
-                required
-                disabled={s.locked}
-                className="font-semibold tabular-nums"
-                issue={s.amounts.entry}
-                value={input.entry_usd}
-                onChange={(event) => s.change({ entry_usd: event.target.value })}
-              />
-            </div>
-            <CopySize state={s} />
-            <Field className="@min-[28rem]:grid @min-[28rem]:grid-cols-[auto_1fr] @min-[28rem]:items-center @min-[28rem]:gap-x-4">
-              <span className="font-medium">Holding policy</span>
-              <ChoiceMenu
-                className="w-full justify-between whitespace-normal"
-                label="Holding policy"
-                options={policies}
-                value={input.policy}
-                disabled={s.locked}
-                onChange={(policy) =>
-                  s.change({
-                    policy,
-                    ...(input.rules &&
-                      policy === "hold_to_resolution" && {
-                        rules: { ...input.rules, fraction_sold: false },
-                      }),
-                  })
+        <div className="grid gap-3 @min-[49rem]:grid-rows-[auto_1fr] @min-[49rem]:grid-cols-[minmax(0,1.08fr)_minmax(0,1fr)] @min-[49rem]:gap-6 items-start">
+          <div
+            className={
+              budget
+                ? "min-w-0 order-2 @min-[49rem]:col-start-1"
+                : "min-w-0 @min-[49rem]:col-start-2 @min-[49rem]:row-start-1 @min-[49rem]:border-s @min-[49rem]:ps-6 " +
+                  (s.rulesOpen ? "" : "@min-[49rem]:sticky @min-[49rem]:top-3")
+            }
+          >
+            <CopyPreview state={s} recap={recap} />
+          </div>
+          <div
+            className={
+              budget
+                ? "min-w-0 order-1 col-span-full @container"
+                : "grid min-w-0 gap-4 @container @min-[49rem]:col-start-1 @min-[49rem]:row-start-1 " +
+                  (s.rulesOpen ? "@min-[49rem]:row-span-2" : "")
+            }
+          >
+            <form
+              id="assess-budget"
+              noValidate
+              onSubmit={(event) => {
+                event.preventDefault()
+                if (focusIssue(event.currentTarget)) return
+                s.assess()
+                answer.current?.focus({ preventScroll: true })
+                readingAt.current = window.scrollY
+              }}
+            >
+              <FieldGroup
+                className={
+                  budget
+                    ? "grid gap-3 @min-[49rem]:grid-cols-[minmax(0,1.08fr)_minmax(0,1fr)] @min-[49rem]:gap-x-6 items-start"
+                    : "gap-3"
                 }
-              />
-              <FieldDescription className="col-span-full" id="plan-note">
-                {input.revision
-                  ? "Opened from draft revision " + input.revision + "."
-                  : "Started with workspace defaults of " +
-                    formatDecimal(s.base.budget_usd) +
-                    " USD total and " +
-                    formatDecimal(s.base.entry_usd) +
-                    " USD per entry."}{" "}
-                Editing here leaves preferences unchanged.
-              </FieldDescription>
-            </Field>
-            {(!s.input.rules || !s.rulesOpen) && <ExampleDecision state={s} />}
-            <StrategyRules state={s} />
-            <div className="border-t pt-4 grid gap-2">
-              <h3>What can your budget cover?</h3>
-              <p className="text-muted-foreground">
-                Sample recent Predictions buys for up to three wallets, in your selection order.
-              </p>
-              <Button
-                variant="outline"
-                className="justify-self-start"
-                type="submit"
-                disabled={!s.fixed || !s.plan || !addresses.length || s.locked || s.different}
               >
-                <ScanLine data-icon="inline-start" />
-                {s.checking ? "Assessing…" : data ? "Assess again" : "Assess budget"}
-              </Button>
-              <p className="text-muted-foreground text-caption">
-                {s.fixed
-                  ? "An assessment records a sample. No cash is reserved."
-                  : "Recent-buy assessment supports simple fixed amounts only."}
-              </p>
-            </div>
-          </FieldGroup>
-        </form>
-        <div id="assessment-answer" tabIndex={-1} aria-live="polite">
-          {s.checking && <p>Checking selected wallets…</p>}
-          {s.assessError && (
-            <Alert>
-              {s.assessError.message} {data ? "Showing the last verified assessment." : ""}
-            </Alert>
-          )}
-          {capacity && data && (
-            <div role="status" className="border-t pt-4">
-              <p className="flex flex-wrap gap-x-3 items-baseline">
-                <strong className="text-3xl tracking-tight tabular-nums">
-                  {capacity.full_allowance_entries}
-                </strong>{" "}
-                full allowances of {formatDecimal(capacity.entry_usd)} USD before cash returns
-              </p>
-              <p className="mt-1 text-caption text-muted-foreground">
-                {capacity.cash_allowances} covered by initial cash · {capacity.remaining_approvals}{" "}
-                entry approvals. Each needs a separate eligible opportunity.
-              </p>
-              <p className="mt-3 font-medium">
-                {data.eligible} observed fit · {data.excluded} no match · {data.unknown}{" "}
-                insufficient evidence
-              </p>
-              <p className="mt-1 text-muted-foreground">
-                {data.universe} Observed fit predicts neither fills nor profit.
-              </p>
-            </div>
-          )}
+                <div className="grid gap-3 min-w-0">
+                  <CopySize state={s} recap={recap} showRecap={showRecap} />
+                  <div
+                    className="grid gap-3 grid-cols-2 @max-[19rem]:grid-cols-1"
+                    onInput={() => showRecap("amount")}
+                  >
+                    <InputField
+                      label="Total budget · USD"
+                      id="budget"
+                      required
+                      disabled={s.locked}
+                      className="font-semibold tabular-nums"
+                      issue={s.amounts.budget}
+                      value={input.budget_usd}
+                      onDecimalChange={(budget_usd) => s.change({ budget_usd })}
+                    />
+                    <InputField
+                      label={s.fixed ? "Per entry · USD" : "Max per buy · USD"}
+                      id="entry"
+                      required
+                      disabled={s.locked}
+                      className="font-semibold tabular-nums"
+                      issue={s.amounts.entry}
+                      value={input.entry_usd}
+                      onDecimalChange={(entry_usd) => s.change({ entry_usd })}
+                    />
+                  </div>
+                  {recap === "amount" && <EffectRecap state={s} />}
+                </div>
+                {budget && check}
+                <div className="grid gap-3 min-w-0 @container">
+                  <Field className="@min-[28rem]:grid @min-[28rem]:grid-cols-[auto_1fr] @min-[28rem]:items-center @min-[28rem]:gap-x-4">
+                    <span className="font-medium">Holding policy</span>
+                    <ChoiceMenu
+                      className="w-full justify-between whitespace-normal"
+                      label="Holding policy"
+                      options={policies}
+                      value={input.policy}
+                      disabled={s.locked}
+                      onChange={(policy) =>
+                        s.change({
+                          policy,
+                          ...(input.rules &&
+                            policy === "hold_to_resolution" && {
+                              rules: { ...input.rules, fraction_sold: false },
+                            }),
+                        })
+                      }
+                    />
+                    <FieldDescription className="col-span-full" id="plan-note">
+                      {input.revision
+                        ? "Opened from draft revision " + input.revision + "."
+                        : "Started with workspace defaults of " +
+                          formatDecimal(s.base.budget_usd) +
+                          " USD total and " +
+                          formatDecimal(s.base.entry_usd) +
+                          " USD per entry."}{" "}
+                      Editing here leaves preferences unchanged.
+                    </FieldDescription>
+                  </Field>
+                  <StrategyRules state={s} recap={recap} showRecap={showRecap} />
+                </div>
+                {!budget && check}
+              </FieldGroup>
+            </form>
+          </div>
+          <aside
+            aria-label="Inactive drafts"
+            className={
+              budget
+                ? "min-w-0 order-3"
+                : s.rulesOpen
+                  ? "min-w-0 @min-[49rem]:col-start-2 @min-[49rem]:sticky @min-[49rem]:top-3"
+                  : "min-w-0 @min-[49rem]:col-start-1"
+            }
+          >
+            {children}
+          </aside>
         </div>
-      </Card>
+      </div>
       {!!addresses.length && (
         <div>
           <h2>Selected wallets</h2>
@@ -250,7 +429,15 @@ export function Assessment({ state: s }: { state: BuilderState }) {
         return (
           <article key={address} className="text-sm border-t pt-4 min-w-0 wrap-anywhere">
             <div className="flex flex-wrap gap-2 justify-between items-center">
-              <Identity compact row={wallet ?? { address, name: address }} />
+              <Identity
+                compact
+                row={
+                  wallet ?? {
+                    address,
+                    name: s.request?.picks.find((p) => p.address === address)?.name ?? address,
+                  }
+                }
+              />
               <span className="text-caption text-muted-foreground">
                 Pick {index + 1} ·{" "}
                 {wallet ? (wallet.visible ? "Saved" : "Saved, hidden") : "Unsaved"}
@@ -314,6 +501,7 @@ export function Assessment({ state: s }: { state: BuilderState }) {
                         {observationTime(sample.trade_at, preferences.time_zone, true)}
                       </p>
                     )}
+                    <PriceComparison decision={row} />
                     {sample?.transaction && (
                       <p className="text-caption">
                         Transaction <code>{sample.transaction}</code>

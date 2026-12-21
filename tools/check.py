@@ -15,7 +15,8 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 UI = ROOT / "frontend"
-GUIDANCE = {"AGENTS.md", "docs/capabilities.md", "POLYSIA_EXECUTION_SETUP.md", ".codex/config.toml",
+GUIDANCE = {"AGENTS.md", "PRODUCT.md", "DESIGN.md", ".agents/skills/polysia-design/SKILL.md",
+            "docs/capabilities.md", "POLYSIA_EXECUTION_SETUP.md", ".codex/config.toml",
             *(path.relative_to(ROOT).as_posix() for path in (ROOT / ".codex/agents").glob("polysia-*.toml"))}
 INCOMPLETE = "unknown, shared or removed input"
 PYTHON = (sys.executable, "-B", "-m", "tests.required_unittest")
@@ -119,7 +120,8 @@ def select(edits):
         commands.append(("root", "git", "diff", "--check", "HEAD"))
         commands.append(("root", "git", "diff", "--cached", "--check"))
         pending.add("review instructions, links and obligations")
-    if edits & GUIDANCE:
+    if edits & GUIDANCE or any(Path(path).name.casefold() in {"design.md", "product.md", "skill.md"}
+                               for path in docs):
         pending.add("confirm effective assignment and review routes in the client")
         if py:
             py.add("tools/tests/test_check.py")

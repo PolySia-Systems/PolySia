@@ -1,5 +1,6 @@
+import { useLayoutEffect, useRef } from "react"
 import { Field as BaseField } from "@base-ui/react/field"
-import { Input } from "./input"
+import { Input, type FieldIdentity } from "./input"
 import { cn } from "cn"
 import { Label } from "./label"
 function FieldGroup({ className, ...props }: React.ComponentProps<"div">) {
@@ -98,14 +99,23 @@ export function InputField({
   issue,
   containerClass,
   ...input
-}: Omit<React.ComponentProps<typeof Input>, "children" | "aria-invalid"> & {
-  label: string
-  description?: React.ReactNode
-  issue?: string
-  containerClass?: string
-}) {
+}: Omit<React.ComponentProps<typeof Input>, "children" | "aria-invalid"> &
+  FieldIdentity & {
+    label: string
+    description?: React.ReactNode
+    issue?: string
+    containerClass?: string
+  }) {
+  const group = useRef<HTMLDivElement>(null)
+  // An invalid edit can remove a tall preview above the editor on a phone.
+  // Keep the label with the active input without moving focus to a message.
+  useLayoutEffect(() => {
+    const field = group.current
+    if (field?.contains(document.activeElement)) field.scrollIntoView({ block: "nearest" })
+  }, [issue])
   return (
     <BaseField.Root
+      ref={group}
       invalid={!!issue}
       disabled={input.disabled}
       className={cn("flex w-full min-w-0 flex-col gap-2", containerClass)}

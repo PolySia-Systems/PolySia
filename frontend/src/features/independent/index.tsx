@@ -6,7 +6,7 @@ import { utc } from "@/platform/format/time"
 import { Card } from "@/components/ui/card"
 import { useControlActivity, type ControlActivity } from "./state/use-controls"
 import { ControlNotices } from "@/workspace/control-notices"
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { ArrowLeft, ArrowRight, RefreshCw, Radio } from "lucide-react"
 import {
   ExportReport,
@@ -18,7 +18,7 @@ import {
   type Interval,
 } from "@/financial/report"
 import { Button } from "@/components/ui/button"
-import { ReadFailure, Pages, focusHeading } from "@/components/controls"
+import { ReadFailure, EmptyPage, Pages, focusHeading } from "@/components/controls"
 import { InputField } from "@/components/ui/field"
 import { ItemGroup, Item } from "@/components/ui/item"
 import { TriangleAlert } from "lucide-react"
@@ -39,6 +39,7 @@ import { Journal } from "./ui/journal"
 function Directory({ open, ...restore }: Browse & { open: (id: string) => void }) {
   const paging = usePage(restore)
   const { text, filter, lookup, exactId } = paging
+  const filterInput = useRef<HTMLInputElement>(null)
   const list = useDirectory(paging.cursor)
   const data = list.data
   const matches = data?.runs.filter((r) =>
@@ -54,6 +55,8 @@ function Directory({ open, ...restore }: Browse & { open: (id: string) => void }
           </p>
         </div>
         <InputField
+          ref={filterInput}
+          name="run-filter"
           label="Filter this page"
           containerClass="max-w-sm text-sm gap-1"
           type="search"
@@ -63,7 +66,13 @@ function Directory({ open, ...restore }: Browse & { open: (id: string) => void }
         />
       </div>
       {list.error && (
-        <ReadFailure error={list.error} retained={!!list.data} retry={() => list.refetch()} />
+        <ReadFailure
+          error={list.error}
+          resultsId="independent-results"
+          retained={!!list.data}
+          pending={list.isFetching}
+          retry={() => list.refetch({ cancelRefetch: false })}
+        />
       )}
       <p
         id="independent-results"
@@ -75,16 +84,23 @@ function Directory({ open, ...restore }: Browse & { open: (id: string) => void }
           ? "Reading simulations…"
           : data && !list.error
             ? matches?.length + " matching simulations on this page"
-            : null}
+            : "Simulations unavailable"}
       </p>
-      {data && !matches?.length && (
-        <p>
-          {text
-            ? "No match on this page."
-            : "No simulations here. Open a saved draft in Builder to review it."}
-        </p>
+      {data && !list.error && !list.isFetching && !matches?.length && (
+        <EmptyPage
+          records={data.runs.length}
+          page={paging.page}
+          next={data.next_cursor}
+          clear={() => {
+            filter("")
+            filterInput.current?.focus()
+          }}
+          title="No simulations yet"
+        >
+          Open a saved draft in Builder to review it.
+        </EmptyPage>
       )}
-      {exactId && !list.isPending && !matches?.some((r) => r.id === lookup) && (
+      {exactId && !list.error && !list.isPending && !matches?.some((r) => r.id === lookup) && (
         <Button
           id={"row-" + lookup}
           variant="outline"
@@ -240,7 +256,11 @@ function Detail({ id, activity }: { id: string; activity: ControlActivity }) {
     return offline ? (
       <OfflineReport />
     ) : all.error ? (
-      <ReadFailure error={all.error} retry={() => all.refetch()} />
+      <ReadFailure
+        error={all.error}
+        pending={all.isFetching}
+        retry={() => all.refetch({ cancelRefetch: false })}
+      />
     ) : (
       <p role="status">Reading decisions and cash…</p>
     )
@@ -251,7 +271,14 @@ function Detail({ id, activity }: { id: string; activity: ControlActivity }) {
   return (
     <div className="grid gap-6 @max-[36rem]:gap-4 wrap-anywhere">
       {offline && <OfflineReport />}
-      {active.error && <ReadFailure error={active.error} retained retry={() => active.refetch()} />}
+      {active.error && (
+        <ReadFailure
+          error={active.error}
+          retained
+          pending={active.isFetching}
+          retry={() => active.refetch({ cancelRefetch: false })}
+        />
+      )}
       {dates && !result.data && (
         <p role="status">
           {result.isFetching ? "Reading period…" : "Period unavailable."}{" "}

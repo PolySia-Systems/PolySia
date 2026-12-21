@@ -10,10 +10,11 @@ import { Exposure } from "./exposure"
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Alert } from "@/components/ui/alert"
-import { ReadFailure, focusHeading, useReviewFocus } from "@/components/controls"
+import { ReadingSection, ReadFailure, focusHeading, useReviewFocus } from "@/components/controls"
 import {
   reportCount,
   ReadInterruption,
+  JournalUpdates,
   useJournalWindow,
   ExactEvidence,
   ExportReport,
@@ -109,10 +110,8 @@ export function Detail({
   const forward = "supervised" in state
   const paused = state.restore_hold
   const disabled = blocked || controls.busy || !!review || !!controls.pending
-  const { rows, end, inspect, latest, earlier } = useJournalWindow(
-    state.journal,
-    (_, index) => index + 1
-  )
+  const view = useJournalWindow(state.journal, (_, index) => index + 1)
+  const { rows, end, inspect, earlier } = view
   const { lookup } = controls
   const label = (key: string) => memberLabel(key, config.members)
   const lastMatch = state.journal.findLast((row) => row.financial_effect === "match")
@@ -212,7 +211,7 @@ export function Detail({
             Last trade check · {config.members[lastMatch.member].name} · {label(lastMatch.member)} ·{" "}
             {utc(lastMatch.booked_ms)}
           </p>
-          <h2>{decisionLabel(lastMatch)}</h2>
+          <h2 className="text-operation">{decisionLabel(lastMatch)}</h2>
           <p>
             Cash change {cashChange(lastMatch.order.side, lastMatch)} simulated USD ·{" "}
             {formatDecimal(lastMatch.fee_usd)} USD fee included ·{" "}
@@ -492,13 +491,13 @@ export function Detail({
           </div>
         </Card>
       )}
-      <section>
+      <ReadingSection>
         <h2>Decisions · newest first</h2>
-        {latest && (
-          <Button variant="outline" onClick={latest}>
-            Show latest activity
-          </Button>
-        )}
+        <JournalUpdates
+          view={view}
+          automatic={forward && state.supervised}
+          through={rows[0]?.booked_ms}
+        />
         {!state.journal.length && (
           <p>No decisions recorded. This does not prove complete coverage.</p>
         )}
@@ -508,9 +507,9 @@ export function Detail({
             <Collapsible
               key={end - index}
               className="py-2 border-b"
-              onOpenChange={(open) => {
-                if (open) inspect()
-              }}
+              onFocusCapture={inspect}
+              onPointerDownCapture={inspect}
+              onClickCapture={inspect}
             >
               <CollapsibleTrigger>
                 #{end - index} · {decisionLabel(row)} · {row.member && label(row.member) + " · "}
@@ -549,7 +548,7 @@ export function Detail({
             Earlier decisions
           </Button>
         )}
-      </section>
+      </ReadingSection>
       <p>
         {config.valuation} · {config.fee_model} · {config.settlement_model}
       </p>

@@ -21,6 +21,7 @@ function Lookup({ draft }: { draft: Saved }) {
         <FieldLabel stacked>
           Saved revision
           <Input
+            name={"saved-revision-" + draft.id}
             type="number"
             step={1}
             required

@@ -1,3 +1,4 @@
+import { useLayoutEffect, useState } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import type { Board, Period } from "@/features/discovery/model/markets"
 import { search } from "../model/scope"
@@ -7,13 +8,13 @@ import { useComparison } from "./comparison"
 
 export function useRankings(
   savedPeriod: Period,
-  narrow = false,
+  singlePane = () => false,
   visible = true,
   restoreComparison = false
 ) {
   const { focus, trail, advance, previous, ...route } = useRankingPage(
     savedPeriod,
-    narrow,
+    singlePane,
     visible,
     restoreComparison
   )
@@ -26,9 +27,28 @@ export function useRankings(
     queryFn: ({ signal }) => fetchBoard(page, signal),
   })
   const board = query.data
-  // Only an untouched ranking may default to its first wallet.
+  // A displayed default is an inspection too. Pin it to this history entry
+  // before a refresh can transfer open evidence or a command to a new leader.
   const active = focus ? board?.rows.find((r) => r.address === focus) : board?.rows[0]
+  const { highlight } = route
+  useLayoutEffect(() => {
+    if (visible && !focus && active) highlight(active)
+  }, [visible, focus, active, highlight])
   const comparison = useComparison(board)
+  const [rejected, setRejected] = useState<{ board: Board; surface: string; address?: string }>()
+  function activation(surface: "table" | "chart" | "sheet") {
+    return {
+      address: rejected?.address,
+      feedback:
+        rejected?.board === board && rejected?.surface === surface
+          ? "Rankings changed. Check the trader and try again."
+          : "",
+      reject: (address?: string) => {
+        if (board) setRejected({ board, surface, address })
+      },
+      clearFeedback: () => setRejected(undefined),
+    }
+  }
 
   const loaded = new Set(board?.rows.map((r) => r.address))
   for (const cursor of trail) {
@@ -40,9 +60,10 @@ export function useRankings(
   return {
     ...route,
     query,
+    activation,
     active,
     comparison,
-    missingWallet: focus && !active ? focus : null,
+    missingWallet: board && focus && !active ? focus : null,
     isStale: board?.stale || query.isError,
     paging: {
       cycle,
@@ -56,3 +77,5 @@ export function useRankings(
     },
   }
 }
+
+export type Activation = ReturnType<ReturnType<typeof useRankings>["activation"]>

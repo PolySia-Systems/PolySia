@@ -1,10 +1,14 @@
+import type { Activation } from "../state/use-rankings"
 import { chartAmount, shortTick } from "@/financial/decimal"
 import { nameOf } from "@/domain/wallet"
 import { MetricValue } from "@/financial/values"
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { Bar, BarChart, CartesianGrid, ReferenceLine, XAxis, YAxis } from "recharts"
 import { ChartContainer, ChartTooltip } from "@/components/ui/chart"
-import { Segments } from "@/components/controls"
+import { Button } from "@/components/ui/button"
+import { rankingLabel } from "../model/scope"
+import { observationTime } from "@/platform/format/time"
+import { ChoiceMenu, Segments } from "@/components/controls"
 import {
   presentation,
   hasVolume,
@@ -15,31 +19,65 @@ import {
 } from "@/features/discovery/model/markets"
 
 export default function RankChart({
+  position,
+  stale,
+  refreshing,
+  gesture,
   board,
   active,
   inspect,
+  expanded,
+  toggle,
+  returnToList,
 }: {
+  position: (region: HTMLElement | null) => void
+  stale: boolean
+  refreshing: boolean
+  gesture: Activation
   board: Board
   active: string
   inspect: (row: Trader) => void
+  expanded: boolean
+  toggle?: () => void
+  returnToList: () => void
 }) {
   const [metric, setMetric] = useState<Metric>(board.sort)
+  const pressed = useRef<{ board: Board; address: string; metric: Metric } | null>(null)
   const def = board.definitions[metric]
+  const current = board.rows.find((row) => row.address === active)
+  const choices = Object.fromEntries(
+    board.rows.map((row) => [row.address, (row.rank ?? "—") + " · " + nameOf(row)])
+  )
   const points = board.rows.map((row) => {
     const value = row[metric]
     return {
       row,
       value,
       rank: row.rank ?? "—",
+      address: row.address,
       amount: chartAmount(value),
       fill: row.address === active ? "var(--part-chart-current)" : "var(--part-chart-bar)",
     }
   })
   const missing = points.filter((p) => p.amount === null).length
   return (
-    <section className="border-y py-4 mb-4">
+    <section
+      tabIndex={-1}
+      ref={position}
+      aria-label="Rank profile"
+      className={toggle ? "border-t pt-2 scroll-mt-3" : "border-b pb-3 mb-3 scroll-mt-3"}
+    >
       <div className="flex flex-wrap items-center justify-between gap-1 mb-1">
         <h2>Rank profile</h2>
+        {toggle ? (
+          <Button id="expand-chart" className="scroll-mt-4" variant="ghost" onClick={toggle}>
+            {expanded ? "Restore chart" : "Expand chart"}
+          </Button>
+        ) : (
+          <Button variant="ghost" onClick={returnToList}>
+            Back to rankings
+          </Button>
+        )}
         {hasVolume(board.family) ? (
           <Segments
             itemClassName="px-2.5 text-compact"
@@ -55,11 +93,45 @@ export default function RankChart({
       <p className="text-caption text-muted-foreground">
         {metrics[metric]} in {def.unit} · This page only
       </p>
+      <p className="text-caption text-muted-foreground">
+        {stale && <strong className="text-warning">Stale · </strong>}
+        {refreshing && "Refreshing · "}
+        {rankingLabel(board, false)} · {observationTime(board.observed_at, "UTC")}
+      </p>
+      {current && (
+        <div className="flex items-center flex-wrap justify-between gap-2 my-2">
+          <ChoiceMenu
+            label="Inspect chart trader"
+            className="max-w-full whitespace-normal text-start"
+            options={choices}
+            value={active}
+            onChange={(address) => {
+              const selected = board.rows.find((row) => row.address === address)
+              if (selected) {
+                gesture.clearFeedback()
+                inspect(selected)
+              }
+            }}
+          />
+          <strong className="text-sm">
+            <MetricValue kind={presentation[metric]} value={current[metric]} /> {def.unit}
+          </strong>
+        </div>
+      )}
+      {gesture.feedback && (
+        <p role="status" className="text-warning text-caption">
+          {gesture.feedback}
+        </p>
+      )}
       {missing === points.length ? (
         <p className="text-caption text-muted-foreground">No values to plot for this page.</p>
       ) : (
         <ChartContainer
-          className="w-full h-[clamp(11.25rem,14vw,14rem)] max-[960px]:h-48 my-4"
+          className={
+            expanded
+              ? "w-full h-[clamp(16rem,48svh,32rem)] my-4"
+              : "w-full h-[clamp(11.25rem,14vw,14rem)] max-[960px]:h-48 my-1"
+          }
           role="group"
           aria-label={
             metrics[metric] + " in " + def.unit + " by rank. Exact values in the rankings table."
@@ -82,7 +154,10 @@ export default function RankChart({
               tickCount={5}
             />
             <XAxis
-              dataKey="rank"
+              dataKey="address"
+              tickFormatter={(address) =>
+                String(points.find((p) => p.address === address)?.rank ?? "—")
+              }
               height="auto"
               interval="preserveStart"
               tick={{ fill: "var(--muted-foreground)" }}
@@ -107,6 +182,18 @@ export default function RankChart({
                 )
               }}
             />
+            <ReferenceLine
+              x={active}
+              shape={({ x1, y1, y2 }) => (
+                <path
+                  aria-hidden="true"
+                  data-rank-marker={metric}
+                  transform={`translate(${x1} ${Math.max(y1, y2) + 1})`}
+                  d="M-5 0 H5 L0 7 Z"
+                  fill="currentColor"
+                />
+              )}
+            />
             <ReferenceLine y={0} stroke="var(--part-chart-axis)" />
             <Bar
               dataKey="amount"
@@ -114,8 +201,23 @@ export default function RankChart({
               isAnimationActive={false}
               maxBarSize={38}
               cursor="pointer"
-              onClick={(_, index) => {
-                if (points[index]) inspect(points[index].row)
+              onMouseDown={({ payload }) => {
+                pressed.current = { board, address: payload.row.address, metric }
+              }}
+              onClick={({ payload }, _, event) => {
+                const prior = pressed.current
+                pressed.current = null
+                const row = board.rows.find((r) => r.address === payload?.row.address)
+                if (
+                  row &&
+                  (!event.detail ||
+                    (prior?.board === board &&
+                      prior.metric === metric &&
+                      prior.address === row.address))
+                ) {
+                  gesture.clearFeedback()
+                  inspect(row)
+                } else if (prior && row) gesture.reject()
               }}
             />
           </BarChart>
@@ -128,6 +230,9 @@ export default function RankChart({
         </span>
         <span>Rank by {metrics[board.sort]}</span>
       </div>
+      <p className="mt-2 text-caption text-muted-foreground">
+        {def.meaning} This comparison cannot predict copy results.
+      </p>
       {missing > 0 && (
         <p className="text-caption text-muted-foreground">
           {missing} missing or unplottable. Gaps are not zero.

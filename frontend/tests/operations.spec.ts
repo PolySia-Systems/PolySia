@@ -33,9 +33,7 @@ const health = {
 const readyHealth = { ...health, ready: true, database: "19", schema: 12 }
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true })
 async function signals(page: Page) {
-  await page.route("**/health", (route) =>
-    route.fulfill({ json: readyHealth, headers: header })
-  )
+  await page.route("**/health", (route) => route.fulfill({ json: readyHealth, headers: header }))
   await page.route("**/api/release-status", (route) =>
     route.fulfill({ json: { phase: "unconfigured" } })
   )
@@ -93,12 +91,23 @@ test("unready is a verified status during a Workspace outage, unrelated errors s
   const preview = page.locator("pre")
   await expect(preview).toContainText(reference)
   await expect(preview).toContainText("Check the database service and read back durable state.")
+  // Elapsed time continues to tick while the browser streams the file.
+  // Capture the exact visible bytes at the user's click, before the export handler.
+  await preview.evaluate((node) => {
+    document.addEventListener(
+      "click",
+      () => {
+        node.dataset.atExport = node.textContent ?? ""
+      },
+      { capture: true, once: true }
+    )
+  })
   const downloaded = page.waitForEvent("download")
   await button(page, "Download this diagnostic").click()
   const content = await (await downloaded).createReadStream()
   const chunks = []
   for await (const chunk of content) chunks.push(chunk)
-  expect(Buffer.concat(chunks).toString()).toBe(await preview.textContent())
+  expect(Buffer.concat(chunks).toString()).toBe(await preview.getAttribute("data-at-export"))
   bad = true
   await button(page, "Refresh status").click()
   await expect(page.getByRole("heading", { name: "Readiness unknown" })).toBeVisible()
@@ -211,19 +220,17 @@ const sampleTasks = {
         ? [
             [1440, 900, 10],
             [1024, 768, 8],
-            [1280, 720, 7],
+            [1280, 720, 8],
           ]
         : [[390, 844, 6]]) {
         await page.setViewportSize({ width: w, height: h })
+        if (w === 1024)
+          await expect(page.getByRole("combobox", { name: "Rank by", exact: true })).toBeVisible()
         await expect.poll(fit).toBeGreaterThanOrEqual(min)
         if (w >= 1024) {
           const details = page.getByRole("complementary")
           await expect(details.getByText(/Rank reflects PnL/)).toBeInViewport({ ratio: 1 })
-          for (const name of [
-            "Remove from comparison",
-            "Review wallet standing",
-            "Public profile & positions",
-          ])
+          for (const name of ["Remove from comparison", "Standing & public profile"])
             await expect(details.getByRole("button", { name })).toBeInViewport({ ratio: 1 })
         }
       }
@@ -315,7 +322,7 @@ const sampleTasks = {
     },
   },
   wallets: {
-    title: "Public wallets",
+    title: "Wallets",
     async exercise(page: Page) {
       const wallets = watches(1)
       let reads = 0
@@ -353,12 +360,18 @@ for (const width of [1440, 375])
     expect(destinations.map((d) => d.id).sort()).toEqual(Object.keys(pages).sort())
     await page.setViewportSize({ width, height: 900 })
     await signals(page)
+    const reads: string[] = []
     for (const [path, json] of Object.entries({
       runs: { runs: [], next_cursor: null },
       "joint-list": { accounts: [], next_cursor: null },
       watched: { wallets: [] },
     }))
-      await page.route("**/api/" + path + "*", (route) => route.fulfill({ json }))
+      await page.route("**/api/" + path + "*", (route) => {
+        reads.push(path)
+        if (path === "joint-list" && reads.filter((v) => v === path).length === 1)
+          return route.fulfill({ status: 403 })
+        return route.fulfill({ json })
+      })
     await page.goto("/")
     const menu = page.getByRole("button", { name: /Workspace menu/ })
     const phone = width === 375
@@ -367,12 +380,14 @@ for (const width of [1440, 375])
       const nav = phone
         ? page.getByRole("dialog")
         : page.getByRole("navigation", { name: "Workspace" })
-      const link = nav.getByRole("button", { name: new RegExp(label, "i") })
+      const link = nav.getByRole("link", { name: new RegExp(label, "i") })
       const caption = link
         .locator("span")
         .getByText(label, { exact: true })
         .or(link.getByText(label, { exact: true }))
       await expect(link).toBeVisible()
+      await expect(link).toHaveAttribute("href", id === "discovery" ? "/" : "/?tool=" + id)
+      await expect(link.locator("a, button, input, [role=button]")).toHaveCount(0)
       await expect(link).toHaveAccessibleName(new RegExp(label, "i"))
       await expect(caption).toBeVisible()
       const readable = () =>
@@ -403,6 +418,27 @@ for (const width of [1440, 375])
         page.getByRole("heading", { level: 1, name: pages[id].title, exact: true })
       ).toBeVisible()
       await expect(page).toHaveTitle(label + " · PolySia")
+      const empty = page.locator('main [data-slot="empty"]:visible')
+      if (id === "library") {
+        const open = page.getByRole("link", { name: "Open Discovery" })
+        await expect(open).toBeInViewport({ ratio: 1 })
+        await expect(open).toHaveAttribute("href", "/")
+        await expect(page.getByText("Revision", { exact: true })).toHaveCount(0)
+      }
+      if (id === "independent") await expect(empty).toContainText("No simulations yet")
+      if (id === "wallets") await expect(empty).toContainText("No watched wallets")
+      if (id === "shared") {
+        const denied = page.getByRole("alert").filter({ hasText: "Access denied" })
+        await expect(denied).toBeVisible()
+        await expect(empty).toHaveCount(0)
+        const prior = [...reads]
+        const retry = denied.getByRole("button", { name: "Retry", exact: true })
+        await retry.press("Enter")
+        await expect(empty).toContainText("No shared accounts yet")
+        await expect(page.locator("#shared-results")).toBeFocused()
+        await expect(denied).toHaveCount(0)
+        expect(reads).toEqual([...prior, "joint-list"])
+      }
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
         width
       )
@@ -435,7 +471,7 @@ for (const width of [1440, 375])
         return text.getBoundingClientRect().right
       })
       expect(ink).toBeLessThan((await close.boundingBox())!.x)
-      const current = dialog.getByRole("button", { name: "Settings" })
+      const current = dialog.getByRole("link", { name: "Settings" })
       await current.focus()
       await expect(current).toBeInViewport()
       await expect(current).toHaveAttribute("aria-current", "page")
@@ -500,6 +536,8 @@ test("wallet coverage uses one index and bounded lookups regardless of order", (
 
 test("wallet valuation and held positions stay with the original directory", async ({ page }) => {
   const original = watches(5)
+  const pages: number[] = []
+  const retryResponse = Promise.withResolvers<void>()
   let rows = original
   const replacement = { ...original[0], label: "Replacement", id: watches(6)[5].id }
   const pending = Promise.withResolvers<void>(),
@@ -509,6 +547,21 @@ test("wallet valuation and held positions stay with the original directory", asy
   await page.route("**/api/watched*", async (route) => {
     if (!route.request().url().includes("overview"))
       return route.fulfill({ json: { wallets: rows } })
+    const requested = Number(new URL(route.request().url()).searchParams.get("page"))
+    pages.push(requested)
+    if (requested === 2) {
+      if (pages.length === 2 || pages.length === 4) return route.fulfill({ status: 503 })
+      if (pages.length === 5) await retryResponse.promise
+      const verified = values(
+        rows.map((w, i) =>
+          i === 4
+            ? { ...w, status: "fresh", usdc: "432.109", observed_at: now }
+            : { ...w, status: "deferred" }
+        ),
+        "432.109"
+      )
+      return route.fulfill({ json: { ...verified, page: 2 } })
+    }
     const amount = ["0", null, "7.50", "1234.0500"][reads++]
     const reading = values(
       rows
@@ -540,13 +593,44 @@ test("wallet valuation and held positions stay with the original directory", asy
     await route.fulfill({
       json: {
         ...wallet,
-        portfolio: {
-          source: "Polymarket Predictions Data API v2",
-          usdc: wallet === original[0] ? "888" : "123",
-          observed_at: now,
-          stale: false,
-        },
-        positions: { unavailable: true, temporary: true },
+        portfolio:
+          views === 3
+            ? { unavailable: true, temporary: true }
+            : {
+                source: "Polymarket Predictions Data API v2",
+                usdc: wallet === original[0] ? "888" : "123",
+                observed_at: now,
+                stale: false,
+              },
+        positions:
+          views < 3 || views === 4
+            ? { unavailable: true, temporary: true }
+            : {
+                wallet_id: wallet.id,
+                address: wallet.address,
+                source: "Polymarket Predictions Data API v2",
+                observed_at: now,
+                stale: false,
+                currency: "USDC",
+                cursor: null,
+                next_cursor: null,
+                more: false,
+                limit_reached: false,
+                items:
+                  views === 3
+                    ? [
+                        {
+                          market_identity: null,
+                          asset_id: "75",
+                          title: "Closing threshold",
+                          outcome: "Yes",
+                          status: "OPEN",
+                          shares: "1.00",
+                          value_usdc: "0.51",
+                        },
+                      ]
+                    : [],
+              },
       },
     })
   })
@@ -560,6 +644,44 @@ test("wallet valuation and held positions stay with the original directory", asy
   )
   for (const status of ["stale 90 USDC", "incompatible", "unavailable", "deferred"])
     await expect(page.getByText(status, { exact: false })).toBeVisible()
+  const next = button(page, "Next values")
+  await next.press("Enter")
+  const gap = page.getByRole("alert").filter({ hasText: "Valuation page 2" })
+  await expect(gap).toContainText("last verified page")
+  await expect(check).toHaveCount(0)
+  await expect(next).toBeDisabled()
+  await expect(page.getByRole("heading", { name: "0 USDC fresh subtotal" })).toBeVisible()
+  await expect(page.getByText(/1 of 5 watches fresh/)).toBeVisible()
+  await expect(page.getByText(/Valuation page 1 of 2/)).toBeVisible()
+  await expect(page.getByText(/stale 90 USDC/)).toBeVisible()
+  await gap.getByRole("button", { name: "Retry", exact: true }).press("Enter")
+  await expect(page.getByRole("heading", { name: "432.109 USDC fresh subtotal" })).toBeVisible()
+  await expect(gap).toHaveCount(0)
+  await expect(page.getByText(/Valuation page 2 of 2/)).toBeVisible()
+  await expect(next).toBeDisabled()
+  await expect(button(page, "Previous values")).toBeEnabled()
+  await expect(page.getByText(/Repeated page/)).toHaveCount(0)
+  expect(pages).toEqual([1, 2, 2])
+  await check.click()
+  await expect(gap).toContainText("last verified page")
+  await expect(check).toHaveCount(0)
+  const retryValues = gap.getByRole("button", { name: "Retry", exact: true })
+  try {
+    await retryValues.evaluate((element) => {
+      const button = element as HTMLButtonElement
+      button.click()
+      button.click()
+    })
+    await expect.poll(() => pages.length).toBe(5)
+    await expect(page.getByRole("heading", { name: "432.109 USDC fresh subtotal" })).toBeVisible()
+    await expect(retryValues).toBeDisabled()
+  } finally {
+    retryResponse.resolve()
+  }
+  await expect(gap).toHaveCount(0)
+  expect(pages).toEqual([1, 2, 2, 2, 2])
+  await button(page, "Previous values").click()
+  await expect(page.getByText(/Valuation page 1 of 2/)).toBeVisible()
   await check.click()
   await expect(page.getByText("No fresh valuation")).toBeVisible()
   await page.getByText("Watch 1", { exact: true }).click()
@@ -574,7 +696,27 @@ test("wallet valuation and held positions stay with the original directory", asy
   expect(views).toBe(2)
   await expect(page.getByLabel("Watch label")).toHaveValue("Watch 2")
   await page.getByLabel("Watch label").fill("Private second edit")
-  await button(page, "Settings").click()
+  await page.setViewportSize({ width: 390, height: 844 })
+  const retry = button(page, "Retry public positions")
+  await expect(retry).toBeEnabled()
+  await retry.press("Enter")
+  await expect(page.getByText(/Last verified valuation · 123 USDC/)).toBeVisible()
+  await expect(page.getByText("Token 75")).toBeVisible()
+  await button(page, "Retry public valuation").press("Enter")
+  await expect(page.getByText(/Last verified page/)).toBeVisible()
+  await expect(page.getByText("Token 75")).toBeVisible()
+  await expect(page.getByText(/1.00 shares · 0.51 USDC/)).toBeVisible()
+  await expect(page.getByText(/Last verified valuation/)).toHaveCount(0)
+  await retry.press("Enter")
+  await expect(page.getByText("No public positions reported")).toBeVisible()
+  await expect(page.getByText("Token 75")).toHaveCount(0)
+  await expect(retry).toHaveCount(0)
+  await expect(page.getByText(/123 USDC/)).toBeVisible()
+  await expect(page.getByLabel("Watch label")).toHaveValue("Private second edit")
+  expect(views).toBe(5)
+  expect(pages).toEqual([1, 2, 2, 2, 2, 1])
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await page.getByRole("link", { name: "Settings", exact: true }).click()
   await button(page, "Review watch").click()
   await expect(page.getByLabel("Watch label")).toHaveValue("Private second edit")
   await button(page, "Discard label edit").click()
@@ -597,7 +739,7 @@ test("wallet valuation and held positions stay with the original directory", asy
   await check.click()
   await expect(page.getByRole("heading", { name: "1,234.0500 USDC fresh subtotal" })).toBeVisible()
   expect(reads).toBe(4)
-  expect(views).toBe(2)
+  expect(views).toBe(5)
   await expect(page.getByText(/no longer listed.*Private interrupted label/)).toBeVisible()
   await button(page, "Discard label edit").click()
   await page.getByText("Replacement", { exact: true }).click()
@@ -819,11 +961,76 @@ test("application readiness leaves old polls and diagnostic loss visible", async
   await button(page, "Refresh status").click()
   await expect(holder).not.toContainText("Check the gap")
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Application ready")
-  const controls = button(page, "Review controls in Wallets")
+  const controls = page.getByRole("link", { name: "Review controls in Wallets" })
+  await expect(controls).toHaveAttribute("href", "/?tool=wallets")
   await controls.click()
-  await expect(button(page, "Connect account")).toBeVisible()
+  await expect(button(page, "Check account access")).toBeVisible()
   await page.goBack()
   await expect(controls).toBeFocused()
+  await page.getByRole("link", { name: "Settings", exact: true }).click()
+  const spacing = page.getByRole("group", { name: "Table spacing" })
+  const compact = spacing.getByRole("button", { name: "Compact" })
+  await compact.click()
+  for (const [name, path] of [
+    ["Edit strategy rules in Builder", "builder"],
+    ["Review shared allocations", "shared"],
+    ["Inspect public read limits in Operations", "operations"],
+  ]) {
+    await expect(page.getByRole("link", { name, exact: true })).toHaveAttribute(
+      "href",
+      "/?tool=" + path
+    )
+  }
+  const link = page.getByRole("link", { name: "Inspect public read limits in Operations" })
+  for (const options of [
+    { modifiers: ["ControlOrMeta" as const] },
+    { button: "middle" as const },
+  ]) {
+    const opened = page.context().waitForEvent("page")
+    await link.click(options)
+    const tab = await opened
+    await expect(tab).toHaveURL(/\/\?tool=operations$/)
+    await tab.close()
+    await expect(page).toHaveURL(/tool=settings/)
+    await expect(compact).toHaveAttribute("aria-pressed", "true")
+  }
+  await link.press("Enter")
+  await expect(controls).toBeVisible()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goBack()
+  await expect(link).toBeFocused()
+  await expect(link).toBeInViewport({ ratio: 1 })
+  await page.keyboard.press("Shift+Tab")
+  await expect(page.getByRole("link", { name: "Review shared allocations" })).toBeFocused()
+  await page.keyboard.press("Tab")
+  await expect(link).toBeFocused()
+  await expect(compact).toHaveAttribute("aria-pressed", "true")
+  await button(page, "Review changes").press("Enter")
+  await expect(page.getByRole("heading", { name: "One unsaved change" })).toBeFocused()
+  await expect(button(page, "Save defaults")).toBeInViewport({ ratio: 1 })
+  await button(page, "Back to table spacing").press("Enter")
+  await expect(compact).toBeFocused()
+  await page.locator("#default-entry").fill("4.25")
+  await button(page, "Review changes").press("Enter")
+  await expect(page.getByRole("heading", { name: "2 unsaved changes" })).toBeFocused()
+  await expect(page.getByRole("region", { name: "Table spacing change" })).toContainText("Compact")
+  await expect(page.getByRole("region", { name: "Per entry · USD change" })).toContainText("4.25")
+  await page.locator("#default-entry").fill("5.00")
+  const discard = button(page, "Discard changes")
+  const keep = button(page, "Keep editing")
+  await discard.press("Enter")
+  await expect(keep).toBeFocused()
+  await expect(keep).toBeInViewport()
+  await keep.press("Enter")
+  await expect(discard).toBeFocused()
+  await discard.press("Enter")
+  await page.keyboard.press("Tab")
+  await expect(button(page, "Confirm discard")).toBeFocused()
+  await page.keyboard.press("Enter")
+  const auto = spacing.getByRole("button", { name: "Auto" })
+  await expect(auto).toBeFocused()
+  await expect(auto).toBeInViewport({ ratio: 1 })
+  await expect(button(page, "Save defaults")).toBeDisabled()
   expect(writes).toBe(0)
 })
 test("position continuation keeps the selected watch, page and focus through Builder", async ({

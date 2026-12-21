@@ -1,10 +1,10 @@
-import { ExampleDecision } from "./copy-size"
 import { RangeSlider } from "@/components/ui/slider"
 import { intervalTime, observationTime, utc } from "@/platform/format/time"
 import { Button } from "@/components/ui/button"
 import { InputField, FieldSet, FieldLegend, Field, FieldDescription } from "@/components/ui/field"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { useRef } from "react"
+import { EffectRecap, type EffectPlacement } from "./copy-size"
 import { ChoiceMenu } from "@/components/controls"
 import { guidance, saleQuantities, type Rules } from "@/domain/strategy"
 import type { BuilderState } from "../state/use-builder"
@@ -183,8 +183,9 @@ function WindowExample({ state: s }: { state: BuilderState }) {
   )
 }
 
-export function StrategyRules({ state: s }: { state: BuilderState }) {
+export function StrategyRules({ state: s, recap, showRecap }: EffectPlacement) {
   const r = s.input.rules
+  const opened = useRef(r)
   const timing = useRef<HTMLElement>(null)
   const editing = useRef<HTMLInputElement | null>(null)
   const caret = useRef<[number, number]>([0, 0])
@@ -192,6 +193,12 @@ export function StrategyRules({ state: s }: { state: BuilderState }) {
     const next = { ...(r ?? defaults), ...update }
     for (const key of Object.keys(next) as (keyof Rules)[])
       if (next[key] === undefined) delete next[key]
+    if ((next.windows?.length ?? 0) < (r?.windows?.length ?? 0)) {
+      // Removing a row can also give its index to a different range. Leave
+      // the disappearing control before React reuses its DOM node.
+      editing.current = null
+      timing.current?.focus()
+    }
     s.change({ rules: next })
   }
   function fields(labels: Partial<typeof numeric>) {
@@ -203,9 +210,11 @@ export function StrategyRules({ state: s }: { state: BuilderState }) {
           return (
             <InputField
               key={key}
+              id={"rule-" + key}
               label={label ?? numeric[key]}
               issue={s.issues[key]}
-              inputMode={count ? "numeric" : "decimal"}
+              inputMode={count ? "numeric" : undefined}
+              onDecimalChange={count ? undefined : (value) => change({ [key]: value || undefined })}
               value={r?.[key] ?? ""}
               placeholder={definition.default}
               title={definition.unit + " · " + definition.timing}
@@ -225,14 +234,24 @@ export function StrategyRules({ state: s }: { state: BuilderState }) {
     )
   }
   return (
-    <Collapsible open={s.rulesOpen} onOpenChange={s.editRules}>
-      <CollapsibleTrigger>Entry rules and protection</CollapsibleTrigger>
+    <Collapsible
+      open={s.rulesOpen}
+      onOpenChange={(open) => {
+        if (open) opened.current = r
+        showRecap(!open && r !== opened.current ? "rules" : null)
+        s.editRules(open)
+      }}
+    >
+      <CollapsibleTrigger id="entry-rules" data-visit-anchor="">
+        Advanced · Entry rules and protection
+      </CollapsibleTrigger>
       {!s.validRules && (
         <p className="text-sm text-destructive">
           Check the entry rules before preview.{" "}
           {Object.values(s.issues)[0] ?? "Correct the percentage range."}
         </p>
       )}
+      {recap === "rules" && <EffectRecap state={s} />}
       {!s.rulesOpen && <RuleSummary value={r} />}
       <CollapsibleContent>
         <FieldSet disabled={s.locked} className="grid gap-4 pt-3 min-w-0">
@@ -284,6 +303,7 @@ export function StrategyRules({ state: s }: { state: BuilderState }) {
                     ([key, label]) =>
                       (r.scope === "selected" || key.startsWith("exclude_")) && (
                         <InputField
+                          name={"rule-" + key}
                           key={key}
                           label={label}
                           issue={s.issues[key]}
@@ -303,6 +323,7 @@ export function StrategyRules({ state: s }: { state: BuilderState }) {
               <section
                 ref={timing}
                 id="entry-timing"
+                data-visit-anchor=""
                 tabIndex={-1}
                 aria-label="Entry timing"
                 onBlurCapture={(e) => {
@@ -311,7 +332,7 @@ export function StrategyRules({ state: s }: { state: BuilderState }) {
                     caret.current = [e.target.selectionStart ?? 0, e.target.selectionEnd ?? 0]
                   }
                 }}
-                className="grid gap-2 scroll-mt-4"
+                className="grid gap-2 scroll-mt-4 @min-[49rem]/workbench:scroll-mt-12"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="text-lg font-semibold">Entry timing</h3>
@@ -389,16 +410,16 @@ export function StrategyRules({ state: s }: { state: BuilderState }) {
                     <div className="flex flex-wrap gap-2 items-end">
                       {(["lower", "upper"] as const).map((k) => (
                         <InputField
+                          name={"timing-" + i + "-" + k}
                           key={k}
                           containerClass="flex-1 min-w-24"
                           label={k === "lower" ? "From %" : "Until %"}
                           issue={s.ranges?.[i][k]}
-                          inputMode="decimal"
                           value={row[k]}
-                          onChange={(e) =>
+                          onDecimalChange={(value) =>
                             change({
                               windows: r.windows?.map((w, n) =>
-                                n === i ? { ...w, [k]: e.target.value } : w
+                                n === i ? { ...w, [k]: value } : w
                               ),
                             })
                           }
@@ -432,7 +453,6 @@ export function StrategyRules({ state: s }: { state: BuilderState }) {
                   Add percentage range
                 </Button>
                 {!s.reviewing && <WindowExample state={s} />}
-                <ExampleDecision state={s} />
                 <div className="flex flex-wrap gap-2 @min-[57rem]/workbench:hidden">
                   <Button
                     type="button"
@@ -460,7 +480,7 @@ export function StrategyRules({ state: s }: { state: BuilderState }) {
                   {fields(duration)}
                 </CollapsibleContent>
               </Collapsible>
-              <Collapsible>
+              <Collapsible open={s.pricesOpen} onOpenChange={s.setPricesOpen}>
                 <CollapsibleTrigger>Which buys to copy</CollapsibleTrigger>
                 <CollapsibleContent className="grid gap-3 pt-2">
                   <ChoiceMenu
@@ -479,7 +499,7 @@ export function StrategyRules({ state: s }: { state: BuilderState }) {
                   </FieldDescription>
                 </CollapsibleContent>
               </Collapsible>
-              <Collapsible>
+              <Collapsible open={s.riskOpen} onOpenChange={s.setRiskOpen}>
                 <CollapsibleTrigger>Risk limits</CollapsibleTrigger>
                 <CollapsibleContent className="grid gap-3 pt-2">
                   {fields(risk)}
@@ -508,16 +528,19 @@ export function StrategyRules({ state: s }: { state: BuilderState }) {
                       aria-label="Illustrative exit levels"
                     >
                       <strong>Bid triggers · 11-share example</strong>
-                      {s.example.data?.decision.stop_bid || s.example.data?.decision.profit_bid ? (
+                      {s.example.data?.examples[1].decision.stop_bid ||
+                      s.example.data?.examples[1].decision.profit_bid ? (
                         <>
-                          {s.example.data.decision.stop_bid && (
+                          {s.example.data.examples[1].decision.stop_bid && (
                             <p>
-                              Stop loss at or below {s.example.data.decision.stop_bid} USD/share
+                              Stop loss at or below {s.example.data.examples[1].decision.stop_bid}{" "}
+                              USD/share
                             </p>
                           )}
-                          {s.example.data.decision.profit_bid && (
+                          {s.example.data.examples[1].decision.profit_bid && (
                             <p>
-                              Take profit at or above {s.example.data.decision.profit_bid} USD/share
+                              Take profit at or above{" "}
+                              {s.example.data.examples[1].decision.profit_bid} USD/share
                             </p>
                           )}
                           <p className="text-caption text-muted-foreground">

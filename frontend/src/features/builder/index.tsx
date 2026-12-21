@@ -27,6 +27,7 @@ export default function Builder({
   zone,
   returnLabel,
   onReturn,
+  discover,
   openRun,
 }: {
   active: boolean
@@ -36,10 +37,11 @@ export default function Builder({
   zone: string
   returnLabel: string
   onReturn: () => void
+  discover: (wallet?: string) => void
   openRun: (id: string) => void
 }) {
   const action = useActivation()
-  const state = useBuilder(zone, picks, !!action.stage)
+  const state = useBuilder(zone, picks, !!action.stage, discover)
   const [expanded, expand] = useState("")
   const review = useRef<HTMLDivElement>(null)
   const title = useRef<HTMLHeadingElement>(null)
@@ -81,9 +83,16 @@ export default function Builder({
         )}
         {state.effects.open.map(({ intent }) => (
           <WorkspaceNotice key={intent.input.id}>
-            <Alert>
-              Builder has a pending save · {intent.input.id} · revision {intent.input.revision + 1}
-              <Button onClick={() => inspect("save-" + intent.input.id)}>Review draft save</Button>
+            <Alert role="group" className="gap-1 px-3 py-2 mb-2">
+              <div className="flex-1 min-w-[min(100%,13rem)]">
+                <strong>Save unconfirmed · {intent.input.name}</strong>
+                <p className="text-caption">
+                  Draft {intent.input.id} · revision {intent.input.revision + 1}
+                </p>
+              </div>
+              <Button variant="outline" onClick={() => inspect("check-" + intent.input.id)}>
+                Review draft save
+              </Button>
             </Alert>
           </WorkspaceNotice>
         ))}
@@ -303,7 +312,9 @@ export default function Builder({
           </ItemGroup>
         </Card>
         <section className="min-w-0 text-sm">
-          <h2 className="mb-3">Saved Predictions wallets</h2>
+          <h2 className="mb-3" id="saved-wallets" tabIndex={-1}>
+            Saved Predictions wallets
+          </h2>
           {state.wallets
             .filter((w) => w.visible)
             .map((w) => (
@@ -328,9 +339,7 @@ export default function Builder({
               </div>
             ))}
           {!state.wallets.some((w) => w.visible) && (
-            <p className="text-muted-foreground">
-              Save a standing from Discovery to return to a wallet here.
-            </p>
+            <p className="text-muted-foreground">Save a wallet’s ranking in Discovery.</p>
           )}
         </section>
       </Workbench>

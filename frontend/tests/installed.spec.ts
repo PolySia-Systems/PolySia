@@ -104,9 +104,10 @@ test("ordered research survives a denied save and a committed create with a lost
   await expect(comparison).toContainText(/different times/i)
   await expect(comparison.locator("code")).toHaveText([aspen, cedar])
   expect(calls.filter((path) => path === "/api/workspace")).toHaveLength(1)
-  const observe = comparison.getByRole("button", { name: "Review wallet standing" }).first()
+  const selectedAspen = comparison.getByRole("listitem", { name: "Aspen", exact: true })
+  await expect(selectedAspen.locator("code")).toHaveText(aspen)
   await context.setOffline(true)
-  await observe.click()
+  await selectedAspen.getByRole("button", { name: "Review wallet standing" }).click()
   await expect(comparison).toContainText(/Offline/)
   await context.setOffline(false)
   await expect.poll(() => page.evaluate(() => navigator.onLine)).toBe(true)
@@ -115,7 +116,7 @@ test("ordered research survives a denied save and a committed create with a lost
   const observation = page.waitForResponse(
     (response) => new URL(response.url()).pathname === operations.exploreWallet.path
   )
-  await observe.click()
+  await selectedAspen.getByRole("button", { name: "Retry standing", exact: true }).click()
   const standing = await observation
   expect(standing.status()).toBe(200)
   expect(new URL(standing.url()).searchParams.get("address")).toBe(aspen)
@@ -193,6 +194,9 @@ test("ordered research survives a denied save and a committed create with a lost
   if (!sample?.transaction || !sample.shares) throw Error("Missing sampled trade")
   await expect(fit.getByText("Transaction " + sample.transaction, { exact: true })).toBeVisible()
   await expect(fit.getByText("Leader buy · " + sample.shares + " shares at")).toBeVisible()
+  const prices = fit.getByText("Ask vs leader buy · Same price")
+  await expect(prices).toBeVisible()
+  await expect(prices).toContainText("Bid–ask spread · 0.01 USD/share")
   await facts.click()
   await fit.getByRole("button", { name: "Use for draft" }).click()
   const name = page.getByLabel("Draft name")
@@ -266,7 +270,12 @@ test("ordered research survives a denied save and a committed create with a lost
     gate.resolve()
   }
   await expect(page.getByText(/Readback found the exact inactive draft/)).toBeVisible()
-  await expect(answer).toBeFocused()
+  const confirmed = page
+    .getByRole("heading", { name: /Draft confirmed.*Weekly check/ })
+    .locator("..")
+  await expect(confirmed).toBeFocused()
+  await expect(confirmed).toContainText(aspen)
+  await expect(confirmed).toBeInViewport()
   expect(committed).toMatchObject({
     address: aspen,
     revision: 1,
@@ -340,7 +349,7 @@ test("ordered research survives a denied save and a committed create with a lost
   await button("Discard changes").click()
   await button("Confirm discard").click()
   await button(/Workspace menu/).click()
-  await button("Research library").click()
+  await page.getByRole("link", { name: "Research library", exact: true }).click()
   const summary = page.locator('[data-slot="collapsible-trigger"]').filter({ hasText: "Aspen" })
   await summary.click()
   const checkQuotes = async () => {
@@ -415,7 +424,7 @@ test("ordered research survives a denied save and a committed create with a lost
   await button("Save bookmark changes").click()
   await expect(page.getByText(/Saved. Confirmed revision 5/)).toBeVisible()
   await button(/Workspace menu/).click()
-  await button("Settings").click()
+  await page.getByRole("link", { name: "Settings", exact: true }).click()
   await page.getByLabel("Time zone · IANA").fill("Europe/Helsinki")
   await page.getByRole("combobox", { name: "Default appearance" }).click()
   await page.getByRole("option", { name: "Dark", exact: true }).click()
@@ -426,14 +435,20 @@ test("ordered research survives a denied save and a committed create with a lost
   await expect(page.locator("#default-entry")).toHaveValue("5.00")
   await expect(page.getByLabel("Time zone · IANA")).toHaveValue("Europe/Helsinki")
   await expect(page.getByRole("combobox", { name: "Default appearance" })).toContainText("Dark")
+  const spacing = page.getByRole("group", { name: "Table spacing" })
+  await spacing.getByRole("button", { name: "Compact", exact: true }).click()
   const readsBeforeDefaults = reads()
   await button("Save defaults").click()
   await expect(page.getByText(/Saved. Confirmed revision 1\./)).toBeVisible()
   expect(reads()).toBe(readsBeforeDefaults)
   await page.reload()
+  await expect(spacing.getByRole("button", { name: "Compact", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true"
+  )
   await expect(page.locator("html")).toHaveCSS("color-scheme", "dark")
   await button(/Workspace menu/).click()
-  await button("Research library").click()
+  await page.getByRole("link", { name: "Research library", exact: true }).click()
   await summary.click()
   await expect(note).toHaveValue("Synthetic research note")
   await checkQuotes()
@@ -477,7 +492,7 @@ test("ordered research survives a denied save and a committed create with a lost
     evidence: bookmarked.selections[0].evidence,
   })
   await page.setViewportSize({ width: 1440, height: 1000 })
-  await button("Discovery").click()
+  await page.getByRole("link", { name: "Discovery", exact: true }).click()
   await button("Find a wallet").click()
   await page.getByLabel(/Name, @handle/).fill("@Birch")
   await button("Find").click()
@@ -826,7 +841,7 @@ test("scoped account sections reject swapped balances and recover without a new 
   await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "light" })
   await page.goto("/")
   await expect(page.getByRole("button", { name: /^Compare/ }).first()).toBeVisible()
-  await action("Wallets").click()
+  await page.getByRole("link", { name: "Wallets", exact: true }).click()
   const cash = page.getByRole("group", { name: "Available cash in pUSD" })
   const holdings = page.getByRole("table", { name: "Shares by asset" })
   const orders = page.getByRole("table", { name: "Open orders" })
@@ -847,7 +862,7 @@ test("scoped account sections reject swapped balances and recover without a new 
       result.accounts = result.accounts.filter((a: { wallet: string }) => a.wallet !== second)
     await route.fulfill({ response, json: result })
   })
-  await action("Connect account").click()
+  await action("Check account access").click()
   await expect(section.getByRole("heading", { name: "Harbor 1", exact: true })).toBeVisible()
   await expect(section.getByText(/Signer/)).toContainText(cedar)
   await expect(section.getByText(/Session ·/)).toBeVisible()
@@ -943,6 +958,8 @@ test("scoped account sections reject swapped balances and recover without a new 
     revoke,
   ]
   const starts = reads
+  await expect(section.getByText(/1 open buy may still fill/)).toBeVisible()
+  await expect(section.getByText(/3 open sells may still fill/)).toBeVisible()
   const disclosure = action("4 open orders")
   for (const [width, height] of [
     [1280, 720],
@@ -958,9 +975,12 @@ test("scoped account sections reject swapped balances and recover without a new 
     await page.setViewportSize({ width, height })
     await page.evaluate(() => window.scrollTo(0, 0))
     if (width === 1280 || width === 1366) {
-      const links = page.getByRole("navigation", { name: "Workspace" }).getByRole("button")
-      await expect(links).toHaveCount(8)
       const rail = page.getByRole("navigation", { name: "Workspace" })
+      const links = rail.getByRole("list").getByRole("link")
+      await expect(links).toHaveCount(8)
+      const disclosure = rail.getByRole("button", { name: "Collapse navigation" })
+      await expect(disclosure).toHaveAttribute("aria-expanded", "true")
+      await expect(disclosure).toBeInViewport({ ratio: 1 })
       await expect(rail).toBeInViewport({ ratio: 1 })
       const main = await page.getByRole("main").boundingBox()
       const left = await rail.boundingBox()
@@ -1164,7 +1184,7 @@ test("scoped account sections reject swapped balances and recover without a new 
   await page.close()
   const other = await browser.newPage({ baseURL, hasTouch: true })
   await other.goto("/?tool=wallets")
-  await other.getByRole("button", { name: "Connect account" }).click()
+  await other.getByRole("button", { name: "Check account access" }).click()
   await expect(other.getByText("Access revoked", { exact: true })).toBeVisible()
   await other.getByRole("button", { name: "Harbor 2", exact: true }).click()
   await expect(other.getByRole("group", { name: "Available cash in pUSD" })).toHaveText("1.60 pUSD")
@@ -1253,7 +1273,7 @@ async function accountScale(page: Page) {
   await page.setViewportSize({ width: 1024, height: 768 })
   await page.goto("/?tool=wallets")
   const button = (name: string) => page.getByRole("button", { name, exact: true })
-  await button("Connect account").click()
+  await button("Check account access").click()
   await select.press("Enter")
   await expect(page.getByRole("option")).toHaveCount(16)
   await page.getByRole("option").filter({ hasText: wallet }).tap()
@@ -1321,8 +1341,8 @@ async function accountScale(page: Page) {
   })
   for (const scenario of ["partial", "unpaired", "empty"] as const) {
     mode = scenario
-    await button("Hide details").click()
-    await button("Connect account").click()
+    await button("Hide account details").click()
+    await button("Check account access").click()
     await expect(assets.getByRole("cell", { name: "7.01", exact: true })).toBeVisible()
     if (scenario !== "unpaired") await expect(orders).toHaveCount(0)
     if (scenario === "partial") {
@@ -1404,8 +1424,8 @@ test("operator preview, navigation and lost limit reply preserve one revision", 
         width
       )
     }
-    await button("Settings").click()
-    await button("Operations").click()
+    await page.getByRole("link", { name: "Settings", exact: true }).click()
+    await page.getByRole("link", { name: "Operations", exact: true }).click()
     await expect(field).toHaveValue("8")
     await button("Preview limits").click()
     await expect(button("Apply read limits")).toBeVisible()

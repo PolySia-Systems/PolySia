@@ -140,6 +140,14 @@ class Api(unittest.TestCase):
                 self.client.post("/api/settings", json={"revision": 0, "period": "week"}).status_code, 200
             )
             change.assert_called_once()
+            for value in (None, False, "dense", "Compact", {"viewer": "other"}):
+                body = {"revision": 0, "preferences": {"table_spacing": value}}
+                self.assertEqual(self.client.post("/api/settings", json=body).status_code, 400)
+            change.assert_called_once()
+            for value in ("auto", "compact", "standard"):
+                body = {"revision": 0, "preferences": {"table_spacing": value}}
+                self.assertEqual(self.client.post("/api/settings", json=body).status_code, 200)
+                change.assert_called_with(body)
 
     @given(st.sampled_from(["A", "é", "🌔"]), st.integers(960, 1001), st.integers(79, 81))
     def test_utf8_request_limits(self, character, count, label):

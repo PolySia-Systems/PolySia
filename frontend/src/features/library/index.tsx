@@ -1,3 +1,4 @@
+import type { VisitLink } from "@/workspace/navigation"
 import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible"
 import { useLayoutEffect, useRef, useState } from "react"
 import { WorkspaceNotice } from "@/workspace/shell"
@@ -67,7 +68,13 @@ function Bookmark({
     </Collapsible>
   )
 }
-export default function Library({ active, zone, build, resume }: Props) {
+export default function Library({
+  active,
+  zone,
+  build,
+  resume,
+  discovery,
+}: Props & { discovery: VisitLink }) {
   const [showHidden, setShowHidden] = useState(false)
   const saved = useSaved()
   const identities = walletSet(saved.data?.map((row) => row.address) ?? [])
@@ -99,20 +106,23 @@ export default function Library({ active, zone, build, resume }: Props) {
               </Button>
             )}
           </div>
-          {!saved.data?.length && (
+          {saved.data?.length === 0 && !saved.error && (
             <p>
-              Open a trader in Discovery and review the wallet standing to save your first bookmark.
+              <a {...discovery}>Open Discovery</a> Choose a trader and review the wallet standing to
+              save your first bookmark.
             </p>
           )}
-          <div
-            aria-hidden
-            className="hidden @min-[51rem]:grid grid-cols-[minmax(0,1fr)_21rem_8rem_8rem] gap-3 pe-6 bg-muted py-2 mt-4 text-caption text-muted-foreground"
-          >
-            <span>Wallet</span>
-            <span>Address</span>
-            <span>Family</span>
-            <span>Revision</span>
-          </div>
+          {saved.data?.some((row) => row.visible || showHidden) && (
+            <div
+              aria-hidden
+              className="hidden @min-[51rem]:grid grid-cols-[minmax(0,1fr)_21rem_8rem_8rem] gap-3 pe-6 bg-muted py-2 mt-4 text-caption text-muted-foreground"
+            >
+              <span>Wallet</span>
+              <span>Address</span>
+              <span>Family</span>
+              <span>Revision</span>
+            </div>
+          )}
           {saved.data?.map((record) => (
             <Bookmark
               key={record.family + record.address}

@@ -6,12 +6,26 @@ const sameSettings = (a: Options, b: Options) =>
   a.period === b.period &&
   samePlan(a.preferences, b.preferences) &&
   a.preferences.appearance === b.preferences.appearance &&
+  (a.preferences.table_spacing ?? "auto") === (b.preferences.table_spacing ?? "auto") &&
   a.preferences.time_zone === b.preferences.time_zone
-export async function saveOptions(body: Options) {
+export async function saveOptions(body: Options, current: Options) {
   const plan = amounts(body.preferences)
   if (!plan) throw new ReadError("Check budget and allowance.", 0)
   const normalized = { ...body, preferences: { ...body.preferences, ...plan } }
-  const value = (await callSettings({ ...policy(), body: normalized })).data
+  const changes = Object.fromEntries(
+    Object.entries(normalized.preferences).filter(
+      ([key, value]) => current.preferences[key as keyof Options["preferences"]] !== value
+    )
+  )
+  const request =
+    body.period === current.period
+      ? { revision: body.revision, preferences: changes }
+      : {
+          revision: body.revision,
+          period: body.period,
+          ...(Object.keys(changes).length && { preferences: changes }),
+        }
+  const value = (await callSettings({ ...policy(), body: request })).data
   if (value.revision !== body.revision + 1 || !sameSettings(normalized, value))
     throw new ReadError("Unverified preferences.")
   return value

@@ -1,12 +1,53 @@
 import * as React from "react"
 import { cn } from "cn"
 
-function Table({ className, ...props }: React.ComponentProps<"table">) {
+export type Spacing = "auto" | "standard" | "compact"
+export const TableSpacing = React.createContext<Spacing>("auto")
+
+// Let controls and wrapped content grow the row. The compact two-line
+// rhythm applies only to opted-in tables with room for both measures.
+function Table({
+  className,
+  density,
+  ...props
+}: React.ComponentProps<"table"> & {
+  density?: "rankings" | "records"
+}) {
+  const preference = React.useContext(TableSpacing)
+  const spacing = density && preference
+  const records = density === "records"
   return (
-    <div data-slot="table-container" className="relative w-full overflow-x-auto">
+    <div data-slot="table-container" className="relative w-full overflow-x-auto @container/density">
+      {spacing === "compact" && (
+        <p
+          className={cn(
+            "text-caption text-muted-foreground py-1",
+            records
+              ? "pointer-fine:@min-[18rem]/density:hidden"
+              : "pointer-fine:@min-[36rem]/density:hidden"
+          )}
+        >
+          Extra room for touch or narrow columns. Compact stays saved.
+        </p>
+      )}
       <table
         data-slot="table"
-        className={cn("w-full caption-bottom text-sm", className)}
+        data-spacing={spacing}
+        className={cn(
+          "w-full caption-bottom text-sm",
+          records && "[&>:is(thead,tbody,tfoot)>tr]:h-target",
+          records &&
+            spacing !== "standard" &&
+            "pointer-fine:@min-[18rem]/density:[&>:is(thead,tbody,tfoot)>tr]:h-record",
+          density === "rankings" && "[&>tbody>tr>td]:h-row",
+          density === "rankings" &&
+            spacing === "auto" &&
+            "[@media(height<50rem)_and_(pointer:fine)]:@min-[36rem]/density:[&>tbody>tr>td]:h-dense-row",
+          density === "rankings" &&
+            spacing === "compact" &&
+            "pointer-fine:@min-[36rem]/density:[&>tbody>tr>td]:h-dense-row",
+          className
+        )}
         {...props}
       />
     </div>
@@ -14,7 +55,13 @@ function Table({ className, ...props }: React.ComponentProps<"table">) {
 }
 
 function TableHeader({ className, ...props }: React.ComponentProps<"thead">) {
-  return <thead data-slot="table-header" className={cn("[&_tr]:border-b", className)} {...props} />
+  return (
+    <thead
+      data-slot="table-header"
+      className={cn("[&>:is(thead,tbody,tfoot)>tr]:border-b", className)}
+      {...props}
+    />
+  )
 }
 
 function TableBody({ className, ...props }: React.ComponentProps<"tbody">) {

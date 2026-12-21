@@ -3,8 +3,10 @@ import { operationIndex } from "../src/platform/transport/operations.ts"
 import { createHash } from "node:crypto"
 import { execFile, execFileSync } from "node:child_process"
 import { promisify } from "node:util"
+import { tmpdir } from "node:os"
 import {
   copyFileSync,
+  cpSync,
   globSync,
   mkdirSync,
   mkdtempDisposableSync,
@@ -210,7 +212,7 @@ test("wire identities, status variants and independently owned representations s
   assert.equal(digest(edited), actual)
   delete schema.properties.address.pattern
   assert.notEqual(digest(edited), actual)
-  assert.equal(actual, "e97eb773704046f2d1dc70878d76d516ac04a38ab766774ed80f883eac3eb5c9")
+  assert.equal(actual, "617f4bd9480539d0e415010b5da1412e075b96600107fcb8cd385d9aff44ecac")
 })
 
 test("comparison reasons permit future tokens but never prose", () => {
@@ -268,8 +270,12 @@ test("shared responses must be direct objects before resolving operation referen
 })
 
 test("a previously populated output must equal clean generation byte for byte", async () => {
-  using sandbox = mkdtempDisposableSync("../.contract-")
-  const output = join(sandbox.path, "src/generated")
+  // Keep concurrent directory replacement outside the watched checkout.
+  using sandbox = mkdtempDisposableSync(join(tmpdir(), "polysia-contract-"))
+  const cwd = join(sandbox.path, "frontend")
+  mkdirSync(cwd)
+  cpSync("../contracts", join(sandbox.path, "contracts"), { recursive: true })
+  const output = join(cwd, "src/generated")
   function compare() {
     const files = (cwd) =>
       globSync("**/*", { cwd: resolve(cwd), withFileTypes: true })
@@ -287,12 +293,12 @@ test("a previously populated output must equal clean generation byte for byte", 
   }
   const generate = (...args) =>
     promisify(execFile)(process.execPath, [resolve("generator/generate.mjs"), ...args], {
-      cwd: sandbox.path,
+      cwd,
       timeout: 60000,
     })
   await generate("--clean")
   compare()
-  writeFileSync(join(sandbox.path, "src/view.ts"), "export const title = 'Updated'")
+  writeFileSync(join(cwd, "src/view.ts"), "export const title = 'Updated'")
   const published = join(output, "operations.json")
   utimesSync(published, 1000000000, 1000000000)
   assert.match((await generate()).stdout, /Reusing generated files/)
@@ -307,7 +313,7 @@ test("a previously populated output must equal clean generation byte for byte", 
 
 test("generation rejects damaged output, changed inputs and interrupted publication", () => {
   // Exercise the real publisher with a small emitter that can exit between file writes.
-  using sandbox = mkdtempDisposableSync("../.contract-")
+  using sandbox = mkdtempDisposableSync(join(tmpdir(), "polysia-contract-"))
   const cwd = join(sandbox.path, "frontend")
   function put(name, value = "{}") {
     const path = join(cwd, name)

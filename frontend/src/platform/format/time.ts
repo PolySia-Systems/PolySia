@@ -43,11 +43,12 @@ const clock = new Intl.DateTimeFormat("en-GB", {
   second: "2-digit",
   hourCycle: "h23",
 })
-export function utc(value: number | string, style: "full" | "clock" = "full") {
+export function utc(value: number | string, style: "full" | "clock" | "iso" = "full") {
   const date = new Date(value)
   if (style === "clock")
     return clock.format(date) + (typeof value === "string" ? (fraction(value) ?? "") : "")
   const iso = date.toISOString()
+  if (style === "iso") return iso
   const precision = typeof value === "string" ? fraction(value) : undefined
   return iso
     .replace("T", " ")

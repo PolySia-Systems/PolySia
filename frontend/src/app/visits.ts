@@ -8,6 +8,7 @@ type Visit = {
   target?: Target
   run?: string
   anchor?: string
+  editorField?: string
   scroll?: number
   expired?: boolean
   directory?: Directory
@@ -36,7 +37,7 @@ export function useVisits(route: Destination, key: string, expected: boolean) {
   }, [book, key, route, expected])
   useLayoutEffect(() => {
     book.remember(key, current)
-    const { anchor, scroll } = current
+    const { anchor, editorField, scroll } = current
     const reset = (row?: HTMLElement) => {
       if (scroll !== undefined) window.scrollTo(0, scroll)
       else if (route !== "discovery") window.scrollTo(0, 0)
@@ -46,7 +47,15 @@ export function useVisits(route: Destination, key: string, expected: boolean) {
       }
     }
     const restore = () => {
-      const row = anchor && document.getElementById(anchor)
+      const row = anchor
+        ? document.getElementById(anchor)
+        : editorField &&
+          Array.from(document.getElementsByName(editorField)).find(
+            (element) =>
+              element.closest("main") &&
+              element.getClientRects().length &&
+              !element.matches(":disabled")
+          )
       if (!row || !row.getClientRects().length) return false
       reset(row)
       return true
@@ -62,8 +71,12 @@ export function useVisits(route: Destination, key: string, expected: boolean) {
     if (!restore()) {
       reset()
       // The anchor can require a lazy import and a fresh read. New input takes priority.
-      if (anchor) {
-        watch.observe(document.body, { childList: true, subtree: true, attributeFilter: ["id"] })
+      if (anchor || editorField) {
+        watch.observe(document.body, {
+          childList: true,
+          subtree: true,
+          attributeFilter: ["id", "name", "disabled"],
+        })
         for (const event of ["keydown", "pointerdown", "wheel"])
           window.addEventListener(event, stop, { signal: input.signal })
       }
@@ -79,14 +92,40 @@ export function useVisits(route: Destination, key: string, expected: boolean) {
   }, [book, current, key, route])
   function next(destination: Destination, target?: Target, run?: string, anchor?: string) {
     const token = crypto.randomUUID()
-    book.update(key, { scroll: window.scrollY, anchor })
+    // A linked return overrides the editor's last position for this visit.
+    book.update(key, {
+      scroll: window.scrollY,
+      ...(!anchor && route === "builder" ? {} : { anchor, editorField: undefined }),
+    })
     book.remember(token, { route: destination, target, run, parent: key })
     return token
   }
   return {
     current,
+    reviewStanding: (address: string) => {
+      if (!current.parent) return
+      const previous = book.get(current.parent)
+      if (
+        previous?.route === "discovery" &&
+        current.target &&
+        current.target.picks.length === 1 &&
+        current.target.picks[0].address === address
+      )
+        book.update(current.parent, {
+          anchor:
+            (current.target.origin === "Comparison" ? "comparison-standing-" : "standing-") +
+            address,
+        })
+    },
     previousVisit: current.parent ? book.get(current.parent) : undefined,
     next,
+    rememberEditor: (field: HTMLElement) => {
+      // Write the logical position directly to this visit, independent of scrolling.
+      if ((field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) && field.name)
+        book.update(key, { editorField: field.name, anchor: undefined })
+      else if (field.hasAttribute("data-visit-anchor") && field.id)
+        book.update(key, { anchor: field.id, editorField: undefined })
+    },
     saveDirectory: (directory: NonNullable<Visit["directory"]>) => {
       book.update(key, { directory })
     },

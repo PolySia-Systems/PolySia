@@ -23,8 +23,7 @@ function lookup(input: string) {
     return
   return { term: value.replace(/^@/, "") }
 }
-export function useLookup() {
-  const [input, setInput] = useState("")
+export function useLookup([input, setInput]: import("./use-standing").Standing["search"]) {
   const [term, setTerm] = useState("")
   const [selected, select] = useState<{ name: string; address: string }>()
   const [invalid, setInvalid] = useState(false)
@@ -40,6 +39,11 @@ export function useLookup() {
     input,
     setInput: (text: string) => {
       setInput(text)
+      if (!text) {
+        setTerm("")
+        select(undefined)
+        paging.first()
+      }
       setInvalid(false)
     },
     results,

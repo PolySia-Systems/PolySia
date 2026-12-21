@@ -1,5 +1,5 @@
 import { useLocation } from "@/platform/navigation/location"
-import { useCallback, useMemo, useRef, useState } from "react"
+import { useState, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react"
 import {
   defaultScope,
   marketScope,
@@ -37,23 +37,89 @@ function readScope(period: Period, query: string): Page {
 
 export function useRankingPage(
   savedPeriod: Period,
-  narrow: boolean,
+  singlePane: () => boolean,
   visible: boolean,
   restoreComparison: boolean
 ) {
-  const [panel, setPanel] = useState<"trader" | "compare" | null>(null)
-  const close = useCallback(() => setPanel(null), [setPanel])
-  const { entry, push, replace, back } = useLocation(close)
+  const { entry, push, pushView, replace, back } = useLocation()
   const focus: string = entry.state?.inspected ?? ""
-  const opener = useRef<HTMLButtonElement | null>(null)
+  // One logical return address survives a remounted portal and rapid Back.
+  const opener = useRef<string>("")
   const rankStart = useRef<HTMLHeadingElement>(null)
   const visit = visible ? entry.state.visit : undefined
-  const [presented, present] = useState(visit)
-  if (presented !== visit) {
-    present(visit)
-    setPanel(visible && restoreComparison ? "compare" : null)
+  const inspecting = visible && entry.state.traderVisit === visit
+  // Opening comparison is transient. Paginating away must not leave a
+  // dialog waiting to reopen on Forward. Only expansion owns a history entry.
+  const [comparisonVisit, setComparisonVisit] = useState<string>()
+  // A temporary access check hides this visit without navigating away.
+  if (comparisonVisit && comparisonVisit !== entry.state.visit) setComparisonVisit(undefined)
+  const comparing =
+    visible &&
+    (comparisonVisit === visit ||
+      entry.state.fullComparisonVisit === visit ||
+      (restoreComparison && !entry.state.comparisonDismissed))
+  const chartOnly = visible && entry.state.chartVisit === visit
+  const fullComparison = comparing && entry.state.fullComparisonVisit === visit
+  useEffect(() => {
+    if (!chartOnly || comparing) return
+    const restore = (event: KeyboardEvent) => {
+      if (
+        event.key === "Escape" &&
+        !event.defaultPrevented &&
+        !document.querySelector(
+          '[role="combobox"][aria-expanded="true"],[role="dialog"]:not([data-closed])'
+        )
+      )
+        back()
+    }
+    window.addEventListener("keydown", restore, true)
+    return () => window.removeEventListener("keydown", restore, true)
+  }, [chartOnly, comparing, back])
+  const previous = useRef({ visit, chartOnly, fullComparison, focus, y: entry.state.chartScroll })
+  useLayoutEffect(() => {
+    const earlier = previous.current
+    previous.current = { visit, chartOnly, fullComparison, focus, y: entry.state.chartScroll }
+    if (earlier.visit !== visit) return
+    const leavingChart = earlier.chartOnly && !chartOnly
+    const leavingComparison = earlier.fullComparison && !fullComparison
+    if (!leavingChart && !leavingComparison) return
+    if (leavingChart) opener.current = "expand-chart"
+    if (leavingChart && focus !== earlier.focus) replace({ inspected: earlier.focus })
+    const button = document.getElementById(leavingChart ? "expand-chart" : "expand-comparison")
+    if (button?.getClientRects().length) button.focus({ preventScroll: true })
+    else rankStart.current?.focus({ preventScroll: true })
+    if (leavingChart) window.scrollTo({ top: earlier.y, behavior: "instant" })
+  }, [chartOnly, fullComparison, visit, focus, entry.state.chartScroll, replace])
+  function expand(kind: "chart" | "comparison") {
+    if (kind === "comparison") {
+      if (fullComparison) back()
+      else pushView({ fullComparisonVisit: visit })
+      return
+    }
+    if (chartOnly) return back()
+    pushView({ chartVisit: visit, chartScroll: window.scrollY })
+    requestAnimationFrame(() =>
+      document.getElementById("expand-chart")?.scrollIntoView({ block: "start" })
+    )
   }
-
+  const last = useRef<{ visit: string; address: string } | null>(null)
+  useLayoutEffect(() => {
+    if (inspecting) {
+      last.current = { visit, address: focus }
+    } else if (last.current) {
+      const previous = last.current
+      last.current = null
+      if (previous.visit === visit && focus !== previous.address)
+        replace({ inspected: previous.address })
+    }
+  }, [inspecting, visit, focus, replace])
+  const close = () => {
+    if (inspecting || fullComparison) back()
+    else {
+      setComparisonVisit(undefined)
+      if (restoreComparison) replace({ comparisonDismissed: true })
+    }
+  }
   // A new selection changes history state, but must not remount focused table cells.
   const { navigate, ...route } = useMemo(() => {
     const initial = defaultScope(savedPeriod)
@@ -62,7 +128,6 @@ export function useRankingPage(
     const scope = search(filters)
     function navigate(next: Page, trail: string[] = [], backTo?: "previousPage") {
       push("?" + search(next), { trail, backTo })
-      close()
       if (cursor || next.cursor) rankStart.current?.focus()
     }
     function adjust(update: Partial<Scope>) {
@@ -80,7 +145,7 @@ export function useRankingPage(
       changed: scope !== search(initial) || Boolean(cursor),
       reset: () => navigate(initial),
     }
-  }, [savedPeriod, entry.search, push, close])
+  }, [savedPeriod, entry.search, push])
 
   const highlight = useCallback(
     (row: Trader) => {
@@ -90,35 +155,40 @@ export function useRankingPage(
   )
   const inspect = useCallback(
     (row: Trader, trigger: HTMLButtonElement) => {
-      highlight(row)
-      if (narrow) {
-        opener.current = trigger
-        setPanel("trader")
-      }
+      if (singlePane()) {
+        opener.current = trigger.id
+        pushView({ inspected: row.address, traderVisit: visit })
+      } else highlight(row)
     },
-    [highlight, narrow, setPanel]
+    [highlight, singlePane, pushView, visit]
   )
   const trail: string[] = entry.state?.trail ?? []
 
   return {
     ...route,
     focus,
-    panel,
+    panel: inspecting ? "trader" : comparing ? "compare" : null,
+    chartOnly,
+    fullComparison,
+    expand,
     rankStart,
     highlight,
+    step: (row: Trader) => {
+      opener.current = "inspect-" + row.address
+      highlight(row)
+    },
     inspect,
     close,
     compare: (trigger: HTMLButtonElement) => {
-      opener.current = trigger
-      setPanel("compare")
+      opener.current = trigger.id
+      setComparisonVisit(visit)
     },
     returnFocus: () => {
-      const trigger = opener.current?.isConnected
-        ? opener.current
-        : restoreComparison
-          ? document.querySelector<HTMLButtonElement>("#compare-traders")
-          : null
-      return trigger?.isConnected && !trigger.disabled && trigger.getClientRects().length
+      const id = opener.current || (restoreComparison ? "compare-traders" : "")
+      const trigger = id ? document.getElementById(id) : null
+      return trigger instanceof HTMLButtonElement &&
+        !trigger.disabled &&
+        trigger.getClientRects().length
         ? trigger
         : rankStart.current
     },

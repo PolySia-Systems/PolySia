@@ -10,7 +10,9 @@ import {
   SheetTrigger,
 } from "@/components/ui/sheet"
 import { formatDecimal } from "@/financial/decimal"
-import { MetricValue } from "@/financial/values"
+import "@/components/theme.css"
+import { matchLabel } from "@/domain/run"
+import { PriceComparison, MetricValue } from "@/financial/values"
 
 function Directory() {
   const [cursor, setCursor] = useState("")
@@ -30,6 +32,60 @@ function Directory() {
           back: () => setCursor(""),
         }}
       />
+    </section>
+  )
+}
+
+function Comparison() {
+  const at = "2026-12-01T10:00:00.001Z"
+  return (
+    <section aria-label="Price, result and order">
+      <PriceComparison
+        decision={{
+          status: "no_match",
+          sample: {
+            source: "Fixture",
+            observed_at: at,
+            trade_at: at,
+            sample_size: 1,
+            stale: false,
+            more: false,
+            price: "0.499999",
+            side: "BUY",
+            shares: "5",
+            market: "Sample",
+            outcome: "Yes",
+            outcome_index: 1,
+            book: {
+              ask: "0.51",
+              bid: "0.49",
+              bid_size: "5",
+              ask_size: "6",
+              at,
+              minimum: "1",
+              minimum_cost: "0.515100",
+              depth: "6",
+              tick: "0.01",
+              received_ms: Date.parse(at),
+              source_ms: Date.parse(at),
+            },
+          },
+        }}
+      />
+      <div>
+        Position PnL · <MetricValue kind="change" value="-0.00000001" /> USD
+      </div>
+      <strong className="text-operation">
+        {matchLabel(
+          {
+            status: "CANCELED",
+            events: [],
+            fills: [{ size: "2", price: "0.39", trade_id: "sale" }],
+          },
+          { side: "SELL", size: "10", limit: "0.39" }
+        )}
+      </strong>
+      <div>8 shares still held</div>
     </section>
   )
 }
@@ -55,6 +111,7 @@ function Sample() {
         </SheetContent>
       </Sheet>
       <Directory />
+      <Comparison />
     </>
   )
 }

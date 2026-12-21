@@ -19,7 +19,7 @@ import type { Standing } from "../state/use-standing"
 import { markets, periods } from "../model/scope"
 import { Profile } from "./standing"
 export function SearchWallet({ research, zone }: { research: Standing; zone: string }) {
-  const s = useLookup()
+  const s = useLookup(research.search)
   const { family, period, category } = research.scope
   const { data, error, isFetching } = s.results
   return (
@@ -55,6 +55,8 @@ export function SearchWallet({ research, zone }: { research: Standing; zone: str
             <FieldLabel htmlFor="find">Name, @handle, Polymarket profile URL or address</FieldLabel>
             <div className="flex gap-2">
               <Input
+                name="wallet-search"
+                spellCheck={false}
                 id="find"
                 autoComplete="off"
                 maxLength={150}

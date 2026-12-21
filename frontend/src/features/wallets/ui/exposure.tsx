@@ -76,7 +76,7 @@ function Asset({ id, labels }: { id: string; labels: Map<string, string> }) {
 }
 
 const columns =
-  "tabular-nums [&_tr]:h-9 [&_th]:px-1 [&_td]:px-1 [&_tr>*:first-child]:ps-0 [&_tr>*:last-child]:pe-0 [&_tr>*:not(:first-child)]:text-end " +
+  "tabular-nums [&_th]:px-1 [&_td]:px-1 [&_tr>*:first-child]:ps-0 [&_tr>*:last-child]:pe-0 [&_tr>*:not(:first-child)]:text-end " +
   "@max-[18rem]:block @max-[18rem]:[&_thead]:sr-only @max-[18rem]:[&_tbody]:block " +
   "@max-[18rem]:[&_tbody_tr]:grid @max-[18rem]:[&_tbody_tr]:h-auto @max-[18rem]:[&_tbody_tr]:py-3 @max-[18rem]:[&_tbody_tr]:gap-1 " +
   "@max-[18rem]:[&_td]:px-0 @max-[18rem]:[&_td[data-label]]:flex @max-[18rem]:[&_td[data-label]]:flex-wrap @max-[18rem]:[&_td[data-label]]:justify-between " +
@@ -84,10 +84,12 @@ const columns =
 export function Exposure({
   facts: { cash, held, reading, waiting },
   open,
+  orderId,
   toggle,
 }: {
   facts: Facts
   open: boolean
+  orderId: string
   toggle: (open: boolean) => void
 }) {
   const positions = held?.coverage === "complete" ? held : undefined
@@ -99,7 +101,6 @@ export function Exposure({
   const shares = useAccountPage([...ids])
   const activity = useAccountPage(orders ?? [])
   const shareId = useId()
-  const orderId = useId()
   return (
     <section className="@container grid gap-2 min-w-0 content-start border-t p-4 @min-[42rem]:px-7 @min-[56rem]:border-t-0 @min-[56rem]:border-s">
       <h3 className="text-base" id={shareId} tabIndex={-1}>
@@ -114,7 +115,7 @@ export function Exposure({
       )}
       {!!ids.size && (
         <>
-          <Table aria-label="Shares by asset" className={columns}>
+          <Table density="records" aria-label="Shares by asset" className={columns}>
             <TableHeader>
               <TableRow>
                 <TableHead>Asset</TableHead>
@@ -151,10 +152,10 @@ export function Exposure({
         </>
       )}
       <p className="text-caption text-muted-foreground flex flex-wrap gap-x-1.5">
-        {positions && <span>Held {utc(positions.observed, "clock")} UTC</span>}
+        {positions && <span>Held {utc(positions.observed)}</span>}
         {orders && (
           <span>
-            {positions && "· "}Orders {utc(cash.observed, "clock")} UTC
+            {positions && "· "}Orders {utc(cash.observed)}
           </span>
         )}
       </p>
@@ -170,7 +171,7 @@ export function Exposure({
             {orders.length} open {orders.length === 1 ? "order" : "orders"}
           </CollapsibleTrigger>
           <CollapsibleContent>
-            <Table aria-label="Open orders" className={columns}>
+            <Table density="records" aria-label="Open orders" className={columns}>
               <TableHeader>
                 <TableRow>
                   <TableHead>Order</TableHead>
@@ -220,6 +221,17 @@ export function Exposure({
               next={activity.next}
               labels={["Previous orders", "Next orders"]}
             />
+            <Button
+              variant="plain"
+              size="plain"
+              onClick={() => {
+                const risk = document.getElementById(orderId + "-risk")
+                risk?.focus({ preventScroll: true })
+                risk?.scrollIntoView({ block: "center" })
+              }}
+            >
+              Back to cash and order risk
+            </Button>
           </CollapsibleContent>
         </Collapsible>
       )}

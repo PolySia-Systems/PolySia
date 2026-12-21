@@ -1,5 +1,6 @@
 """Local diagnostics may narrow work but never grant installed authority."""
 
+import json
 import os
 from pathlib import Path
 import re
@@ -12,6 +13,72 @@ from tools import check
 
 
 class FocusedFeedback(unittest.TestCase):
+    def test_ui_guidance_resolves_from_the_checkout_and_nested_tasks(self):
+        skill = ".agents/skills/polysia-design/SKILL.md"
+        entries = {"PRODUCT.md", "DESIGN.md", skill}
+        tracked = check.names("ls-files", "-z")
+        files = tracked | check.names("ls-files", "-o", "--exclude-standard", "-z")
+        self.assertLessEqual(entries, tracked)
+        workflow = ".github/workflows/ci.yml"
+        example = "frontend/src/features/builder/ui/copy-size.tsx"
+
+        def verify(paths, replacements):
+            def read(path):
+                self.assertIn(path, paths, "Missing design target " + path)
+                if path in replacements:
+                    return replacements[path]
+                return (check.ROOT / path).read_text(encoding="utf-8")
+
+            for path in paths:
+                leaf = path.rsplit("/", 1)[-1].lower()
+                if leaf in ("design.md", "product.md"):
+                    self.assertIn(path, entries, "Shadowing design entry " + path)
+                if leaf == "skill.md" and path != skill:
+                    self.assertNotRegex(read(path), r"(?m)^name:\s*['\"]?polysia-design\b")
+            self.assertRegex(read(skill), r"^---\nname: polysia-design\ndescription: .+\n---\n")
+            for duty in ("Shape", "Compose", "Refine", "Harden", "Review"):
+                self.assertIn(f"**{duty}**", read(skill))
+            self.assertIn("[$polysia-design](" + skill + ")", read("AGENTS.md"))
+            for path in entries:
+                self.assertIn(f"]({path})", read("AGENTS.md"))
+            for path, required in {
+                "PRODUCT.md": {"docs/architecture.md#decision-rights", "docs/project-state.md",
+                               "docs/product-interaction-requirements.md#visual-language",
+                               "docs/product-interaction-requirements.md#required-check"},
+                "DESIGN.md": {skill, "docs/capabilities.md", example, "frontend/src/components/theme.css",
+                              "docs/architecture.md#composable-ui-architecture",
+                              "docs/product-interaction-requirements.md#shadow-decision",
+                              "frontend/tests/shadow.installed.spec.ts"},
+            }.items():
+                links = set(re.findall(r"\]\(([^)]+)\)", read(path)))
+                self.assertLessEqual(required, links, path)
+                for link in links:
+                    target, _, anchor = link.partition("#")
+                    body = read(target)
+                    self.assertTrue(body.strip(), target)
+                    if anchor:
+                        headings = re.findall(r"(?m)^#+ (.+)$", body)
+                        self.assertIn(anchor, [re.sub(r"[^\w -]", "", h.lower()).replace(" ", "-")
+                                               for h in headings], link)
+            for command in ("npm run lint", "npm run architecture", "python3 -m tests.required_unittest tools/tests"):
+                self.assertIn(command, [line.strip() for line in read(workflow).splitlines()], workflow)
+            self.assertIn("required-host.js tests/architecture.mjs",
+                          json.loads(read("frontend/package.json"))["scripts"]["architecture"])
+
+        verify(files, {})
+        for missing in entries | {example}:
+            with self.subTest(missing=missing), self.assertRaisesRegex(AssertionError, "Missing design target"):
+                verify(files - {missing}, {})
+        for path, body in {
+            skill: "", "DESIGN.md": "", "PRODUCT.md": "",
+            "frontend/src/features/builder/DESIGN.md": "Use a different theme",
+            "frontend/.agents/skills/other/SKILL.md": "name: polysia-design",
+            "docs/architecture.md": "# No destinations",
+            workflow: (check.ROOT / workflow).read_text(encoding="utf-8").replace("npm run architecture", ""),
+        }.items():
+            with self.subTest(path=path), self.assertRaises(AssertionError):
+                verify(files | {path}, {path: body})
+
     def test_assignment_routes_match_briefs_and_settings(self):
         guide = "POLYSIA_EXECUTION_SETUP.md"
         text = (check.ROOT / guide).read_text(encoding="utf-8")
@@ -48,6 +115,15 @@ class FocusedFeedback(unittest.TestCase):
             commands, _, pending = check.select({path})
             self.assertEqual(commands[-1], ("root", *check.PYTHON, "tools/tests", "test_check.py"))
             self.assertNotIn(check.INCOMPLETE, pending)
+        with tempfile.TemporaryDirectory() as folder, patch.object(check, "ROOT", Path(folder)):
+            for path in ("frontend/src/features/builder/ui/DESIGN.md", "frontend/PRODUCT.md",
+                         "frontend/.agents/skills/dev/SKILL.md"):
+                target = Path(folder) / path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text("Conflicting instructions", encoding="utf-8")
+                commands, _, pending = check.select({path})
+                self.assertIn(("root", *check.PYTHON, "tools/tests", "test_check.py"), commands)
+                self.assertNotIn(check.INCOMPLETE, pending)
 
     def test_consumers_follow_real_imports_and_configuration_broadens(self):
         commands, consumers, pending = check.select({"polysia/pricing.py"})

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react"
+import { useId, useLayoutEffect, useRef, useState } from "react"
 import {
   CircleAlert,
   FlaskConical,
@@ -144,7 +144,20 @@ function Permission({
   )
 }
 
-function Cash({ facts: { cash, held, past, waiting, checking, reading } }: { facts: Facts }) {
+function Cash({
+  facts,
+  exercise,
+  orderId,
+  review,
+}: {
+  facts: Facts
+  exercise: boolean
+  orderId: string
+  review: () => void
+}) {
+  const { cash, held, past, waiting, checking, reading } = facts
+  const buys = cash?.orders?.filter((order) => order.side === "BUY").length
+  const sells = cash?.orders?.filter((order) => order.side === "SELL").length
   const available = cash?.available
   const digits = formatDecimal(available ?? null).length
   const large =
@@ -158,9 +171,7 @@ function Cash({ facts: { cash, held, past, waiting, checking, reading } }: { fac
       <div className="flex flex-wrap gap-1 items-baseline justify-between">
         <h3 className="text-base">Available cash</h3>
         {cash?.source && (
-          <span className="text-caption text-muted-foreground">
-            {utc(cash.observed, "clock")} UTC
-          </span>
+          <span className="text-caption text-muted-foreground">Observed {utc(cash.observed)}</span>
         )}
       </div>
       {waiting ? (
@@ -205,13 +216,28 @@ function Cash({ facts: { cash, held, past, waiting, checking, reading } }: { fac
           </div>
         </dl>
       )}
+      <p className="font-medium">
+        {!!buys && (
+          <strong className="text-warning">
+            {buys} open {buys === 1 ? "buy" : "buys"} may still fill.{" "}
+          </strong>
+        )}
+        {!!sells && (
+          <strong className="text-warning">
+            {sells} open {sells === 1 ? "sell" : "sells"} may still fill.{" "}
+          </strong>
+        )}
+        {!exercise && <span>New buys disabled.</span>}
+      </p>
+      {!!cash?.orders?.length && (
+        <Button variant="secondary" id={orderId + "-risk"} onClick={review}>
+          Review open orders
+        </Button>
+      )}
       {(missing || historyMissing || positionsMissing) && (
-        <Alert
-          role="status"
-          className="mt-2 mb-0 items-start flex-nowrap p-3 gap-2 @max-[16rem]:flex-col"
-        >
+        <Alert role="group" className="mt-1 mb-0 items-center flex-wrap px-3 py-2 gap-2">
           <CircleAlert aria-hidden />
-          <div className="grid gap-1">
+          <div role="status" className="grid gap-1 flex-1 min-w-[min(100%,8rem)]">
             <strong>{missing ? "Available cash unknown" : "Equity unknown"}</strong>
             {missing && (
               <p>
@@ -220,10 +246,19 @@ function Cash({ facts: { cash, held, past, waiting, checking, reading } }: { fac
               </p>
             )}
             {positionsMissing && <p>Positions unknown.</p>}
-            {historyMissing && (
-              <p>History missing. {missing && "Equity unknown. "}We’ll retry automatically.</p>
-            )}
+            {historyMissing && <p>History missing. {missing && "Equity unknown."}</p>}
           </div>
+          {historyMissing && (
+            <Button
+              variant="outline"
+              type="button"
+              disabled={facts.refreshingHistory}
+              focusableWhenDisabled
+              onClick={() => facts.retryHistory()}
+            >
+              {facts.refreshingHistory ? "Checking history…" : "Retry history"}
+            </Button>
+          )}
         </Alert>
       )}
       {checking ? (
@@ -246,6 +281,7 @@ function Account({
 }) {
   const { busy, clock, change } = connection
   const [expanded, toggle] = useState(true)
+  const orderId = useId()
   const active = !busy && !row.paused
   const exercise = !!connection.scope?.exercises?.includes(row.wallet)
   const facts = useAccount(lifetime, row, clock, active, exercise)
@@ -254,7 +290,15 @@ function Account({
     <div className="grid @min-[56rem]:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]">
       <div className="grid content-start gap-1.5 min-w-0 p-4 @min-[42rem]:px-7 @min-[42rem]:py-5">
         {show ? (
-          <Cash facts={facts} />
+          <Cash
+            facts={facts}
+            exercise={exercise}
+            orderId={orderId}
+            review={() => {
+              toggle(true)
+              document.getElementById(orderId)?.focus()
+            }}
+          />
         ) : busy ? (
           <Skeleton className="h-12" />
         ) : row.paused ? (
@@ -306,7 +350,7 @@ function Account({
           </p>
         </div>
       </div>
-      {show && <Exposure facts={facts} open={expanded} toggle={toggle} />}
+      {show && <Exposure facts={facts} orderId={orderId} open={expanded} toggle={toggle} />}
       {show && exercise && (
         <Activity key={row.revision} facts={facts} proposalFailed={connection.proposalFailed} />
       )}
@@ -413,7 +457,7 @@ export function Connections({
                   </span>
                 </div>
                 <div className="w-fit max-w-full">
-                  <WalletAddress address={row.wallet} />
+                  <WalletAddress compact address={row.wallet} />
                 </div>
               </div>
             )}

@@ -80,9 +80,24 @@ function validLinks(
     return !known || (known.address === r.address && known.name === r.name)
   })
 }
+// A contradictory settings revision forbids applying an old tab's edit.
+// An unrelated draft conflict cannot authorize or settle a settings change.
+const disputed = new WeakSet<QueryClient>()
+export function disputedPreferences(client: QueryClient) {
+  return disputed.has(client)
+}
 function checkSnapshot(client: QueryClient, data: ResearchWorkspace, previous?: ResearchWorkspace) {
   const drafts = new Map(data.drafts.map((d) => [d.id, d]))
   const selections = new Map(data.selections.map((s) => [key(s), s]))
+  if (
+    previous &&
+    (previous.revision > data.revision ||
+      (previous.revision === data.revision &&
+        (previous.period !== data.period || !identical(previous.preferences, data.preferences))))
+  ) {
+    disputed.add(client)
+    throw new ReadError("The saved settings revision changed unexpectedly.")
+  }
   if (
     !amounts(data.preferences) ||
     data.revision < 0 ||
@@ -127,11 +142,7 @@ function checkSnapshot(client: QueryClient, data: ResearchWorkspace, previous?: 
       )
     }) ||
     (previous &&
-      (previous.revision > data.revision ||
-        (previous.revision === data.revision &&
-          (previous.period !== data.period ||
-            !identical(previous.preferences, data.preferences))) ||
-        previous.drafts.some((d) => !followsDraft(d, drafts.get(d.id))) ||
+      (previous.drafts.some((d) => !followsDraft(d, drafts.get(d.id))) ||
         previous.selections.some((s) => !follows(s, selections.get(key(s))))))
   ) {
     throw new ReadError("Workspace identities, evidence or revisions could not be verified.")
@@ -157,6 +168,8 @@ export const workspaceQuery = queryOptions({
       number,
       validate: () => {
         checkSnapshot(client, data, client.getQueryData<ResearchWorkspace>(queryKey))
+        // An intervening timeout or failed retry must not release a disputed revision.
+        disputed.delete(client)
       },
     })
     return data
@@ -225,6 +238,7 @@ export function displayPreferences({ period, preferences }: ResearchWorkspace) {
   return {
     period,
     appearance: preferences.appearance,
+    tableSpacing: preferences.table_spacing,
     zone: supported ? preferences.time_zone : "UTC",
     unsupportedZone: supported ? undefined : preferences.time_zone,
   }

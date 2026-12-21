@@ -1,3 +1,4 @@
+import { useRef } from "react"
 import { Button } from "@/components/ui/button"
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible"
 import { formatDecimal } from "@/financial/decimal"
@@ -6,11 +7,16 @@ import { Field, FieldSet, FieldLegend, InputField } from "@/components/ui/field"
 import type { DisplayAppearance } from "@/domain/preferences"
 import { ArrowRight, Monitor, NotebookPen, Sun, Moon } from "lucide-react"
 import { Card } from "@/components/ui/card"
-import { ChoiceMenu } from "@/components/controls"
+import { ChoiceMenu, Segments } from "@/components/controls"
 import { policies } from "@/domain/strategy"
 import type { useDefaults } from "../state/use-settings"
 import { EditActions } from "@/components/edit-actions"
-import { periods, modes, initialPreferences as baseline } from "@/domain/preferences"
+import {
+  periods,
+  modes,
+  spacingOptions,
+  initialPreferences as baseline,
+} from "@/domain/preferences"
 import { focusIssue } from "@/components/ui/field"
 export function Preferences({
   state: s,
@@ -24,6 +30,7 @@ export function Preferences({
   const saved = s.current
   const resetLabels = {
     period: "Period · " + periods[baseline.period],
+    table_spacing: "Table spacing · " + spacingOptions[baseline.table_spacing!],
     appearance: "Appearance · " + modes[baseline.appearance],
     time_zone: "Time zone · " + baseline.time_zone,
     budget_usd: "Budget · " + baseline.budget_usd + " USD",
@@ -38,10 +45,24 @@ export function Preferences({
     policy: "Exit",
     time_zone: "Time zone",
     period: "Default period",
+    table_spacing: "Table spacing",
     appearance: "Appearance",
   }
   type Key = keyof typeof labels
   const changes = s.changedFields as Key[]
+  const review = useRef<HTMLHeadingElement>(null)
+  const fields: Record<Key, string> = {
+    entry_usd: "#default-entry",
+    budget_usd: "#default-budget",
+    time_zone: "#zone",
+    period: '[aria-label="Default period"]',
+    policy: '[aria-label="Default holding policy"]',
+    appearance: '[aria-label="Default appearance"]',
+    table_spacing: '[aria-label="Table spacing"] [aria-pressed=true]',
+  }
+  function focus(form: HTMLFormElement, key: Key) {
+    form.querySelector<HTMLElement>(fields[key])?.focus()
+  }
   function value(source: typeof saved, key: Key) {
     switch (key) {
       case "entry_usd":
@@ -51,6 +72,8 @@ export function Preferences({
         return periods[source.period]
       case "policy":
         return policies[source.policy]
+      case "table_spacing":
+        return spacingOptions[source.table_spacing]
       case "appearance":
         return modes[source.appearance]
       default:
@@ -60,7 +83,7 @@ export function Preferences({
   const impact = (key: Key) =>
     key === "appearance"
       ? "Workspace default"
-      : key === "time_zone"
+      : key === "time_zone" || key === "table_spacing"
         ? "Display only"
         : key === "period"
           ? "New rankings"
@@ -91,19 +114,17 @@ export function Preferences({
               label="Budget · USD"
               id="default-budget"
               disabled={disabled}
-              inputMode="decimal"
               value={p.budget_usd}
               issue={s.amounts.budget}
-              onChange={(e) => s.update({ budget_usd: e.target.value })}
+              onDecimalChange={(budget_usd) => s.update({ budget_usd })}
             />
             <InputField
               label="Per entry · USD"
               id="default-entry"
               disabled={disabled}
-              inputMode="decimal"
               value={p.entry_usd}
               issue={s.amounts.entry}
-              onChange={(e) => s.update({ entry_usd: e.target.value })}
+              onDecimalChange={(entry_usd) => s.update({ entry_usd })}
             />
           </div>
           <Field>
@@ -152,6 +173,32 @@ export function Preferences({
                 />
               </Field>
             </div>
+            <Field>
+              <span className="font-medium">Table spacing</span>
+              <Segments
+                label="Table spacing"
+                value={p.table_spacing}
+                options={spacingOptions}
+                disabled={disabled}
+                onChange={(table_spacing) => s.update({ table_spacing })}
+              />
+              <p className="text-caption text-muted-foreground">
+                Auto fits the available space. Touch and narrow tables keep room to read and select.
+              </p>
+              {changes.includes("table_spacing") && !disabled && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="@min-[49rem]:hidden"
+                  onClick={() => {
+                    review.current?.focus({ preventScroll: true })
+                    review.current?.scrollIntoView({ block: "start" })
+                  }}
+                >
+                  Review changes
+                </Button>
+              )}
+            </Field>
             <InputField
               label="Time zone · IANA"
               id="zone"
@@ -194,7 +241,7 @@ export function Preferences({
             : "")
         }
       >
-        <h2>
+        <h2 ref={review} tabIndex={-1} className="scroll-mt-4">
           {s.pending
             ? "Save awaiting readback"
             : s.conflict
@@ -246,7 +293,23 @@ export function Preferences({
               </div>
             ))}
         </dl>
-        <EditActions state={s} title="Save defaults" valid={s.valid} labels={labels} />
+        <EditActions
+          state={s}
+          title="Save defaults"
+          valid={s.valid}
+          labels={labels}
+          afterDiscard={(form) => focus(form, changes[0])}
+        />
+        {changes.includes("table_spacing") && !disabled && (
+          <Button
+            type="button"
+            variant="ghost"
+            className="@min-[49rem]:hidden"
+            onClick={(event) => focus(event.currentTarget.form!, "table_spacing")}
+          >
+            Back to table spacing
+          </Button>
+        )}
         <section className="border-t pt-4 grid gap-2">
           <h3 className="flex items-center gap-2">
             <Monitor aria-hidden className="size-4" />
@@ -255,6 +318,8 @@ export function Preferences({
           <dl className="grid grid-cols-[auto_1fr] gap-2 text-sm [&>dt]:text-muted-foreground [&>dd]:text-end">
             <dt>Saved default</dt>
             <dd>{modes[saved.appearance]}</dd>
+            <dt>Saved table spacing</dt>
+            <dd>{spacingOptions[saved.table_spacing]}</dd>
             <dt>Tab override</dt>
             <dd>{theme.override ? modes[theme.override] : "None"}</dd>
             <dt>Showing now</dt>

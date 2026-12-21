@@ -186,14 +186,14 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
           <Field>
             <FieldLabel stacked>
               Shared cash · USD
-              <Input inputMode="decimal" value={cash} onChange={(e) => setCash(e.target.value)} />
+              <Input name="shared-cash-usd" value={cash} onDecimalChange={setCash} />
             </FieldLabel>
           </Field>
           {forward && (
             <Field>
               <FieldLabel stacked>
                 Per outcome · USD
-                <Input inputMode="decimal" value={cap} onChange={(e) => setCap(e.target.value)} />
+                <Input name="shared-cap-usd" value={cap} onDecimalChange={setCap} />
               </FieldLabel>
             </Field>
           )}
@@ -204,6 +204,7 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
               <FieldLabel stacked>
                 Independent run ID
                 <Input
+                  name="replay-source"
                   value={source}
                   onChange={(e) => {
                     setSource(e.target.value)
@@ -269,10 +270,10 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
                   <FieldLabel stacked>
                     Member {i + 1} weight · %
                     <Input
-                      inputMode="decimal"
+                      name={"member-" + (i + 1) + "-weight"}
                       value={w}
-                      onChange={(e) =>
-                        setWeights(weights.map((n, j) => (j === i ? e.target.value : n)))
+                      onDecimalChange={(value) =>
+                        setWeights(weights.map((n, j) => (j === i ? value : n)))
                       }
                     />
                   </FieldLabel>
@@ -282,13 +283,19 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
             <Field>
               <FieldLabel stacked>
                 Start · Unix milliseconds
-                <Input inputMode="numeric" value={start} onChange={(e) => time(e.target.value)} />
+                <Input
+                  name="start-ms"
+                  inputMode="numeric"
+                  value={start}
+                  onChange={(e) => time(e.target.value)}
+                />
               </FieldLabel>
             </Field>
             <Field>
               <FieldLabel stacked>
                 Recorded JSON · up to 64 observations, 256 KiB
                 <Textarea
+                  name="recorded-json"
                   className="min-h-32 font-mono"
                   aria-invalid={tapeError}
                   aria-describedby={tapeError ? "shared-error" : undefined}

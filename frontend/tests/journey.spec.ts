@@ -15,6 +15,9 @@ test("ordered cross-page picks, explicit standing, denied save and lost reply UI
   const pages: Board[] = []
   let writes = 0,
     assessments = 0
+  let standingReads = 0,
+    bookmarks = 0
+  const assessmentHeld = Promise.withResolvers<void>()
   const digest = "0".repeat(64)
   const preview = "Synthetic preview. Inactive Predictions draft only."
   await page.route("**/api/**", async (route) => {
@@ -35,26 +38,29 @@ test("ordered cross-page picks, explicit standing, denied save and lost reply UI
         return route.fulfill({ json: snapshot })
       case "/api/explore-wallet": {
         const { next_cursor: _, ...standing } = pages[0]
-        const wallet = pages[0].rows[0]
+        const wallet = pages[0].rows[standingReads++ === 0 ? 2 : 0]
+        const id = wallet === pages[0].rows[2] ? "1".repeat(64) : digest
         expect(url.searchParams.get("address")).toBe(wallet.address)
         return route.fulfill({
           json: {
             ...standing,
             rows: [wallet],
-            projection: standingFacts(pages[0], wallet, digest),
+            projection: standingFacts(pages[0], wallet, id),
             address: wallet.address,
-            observation_id: digest,
+            observation_id: id,
           },
         })
       }
       case "/api/selection": {
-        const { address, name } = pages[0].rows[0]
+        const index = bookmarks++ === 0 ? 2 : 0
+        const { address, name } = pages[0].rows[index]
+        const id = index ? "1".repeat(64) : digest
         expect(req.postDataJSON()).toEqual({
           address,
           family: "predictions",
           period: "week",
           category: "overall",
-          observation_id: digest,
+          observation_id: id,
         })
         const receipt = {
           address,
@@ -68,19 +74,24 @@ test("ordered cross-page picks, explicit standing, denied save and lost reply UI
           note: "",
           label: "",
           saved_at: pages[0].observed_at,
-          evidence: standingFacts(pages[0], pages[0].rows[0], digest),
+          evidence: standingFacts(pages[0], pages[0].rows[index], id),
         })
         return route.fulfill({ json: receipt })
       }
       case "/api/research-shortlist": {
         assessments++
+        await assessmentHeld.promise
         expect(req.headers()["x-polysia-entry-illustrations"]).toBe("1")
         const addresses = [pages[0].rows[0].address, pages[1].rows.at(-1)!.address]
         const plan = { budget_usd: "50.00", entry_usd: "5.00", policy: "hold_to_resolution" }
         expect(req.postDataJSON()).toEqual({ addresses, ...plan })
         return route.fulfill({
           json: {
-            ...unknownShortlist(plan, addresses.length, "Only your selected Predictions wallets were assessed."),
+            ...unknownShortlist(
+              plan,
+              addresses.length,
+              "Only your selected Predictions wallets were assessed."
+            ),
             results: addresses.map((address) => ({
               address,
               observation_id: null,
@@ -137,6 +148,33 @@ test("ordered cross-page picks, explicit standing, denied save and lost reply UI
   })
   const button = (name: string) => page.getByRole("button", { name, exact: true })
   await page.goto("/")
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await page.getByRole("button", { name: /Inspect Quasar/ }).click()
+  const tryBuy = button("Try in Builder")
+  await tryBuy.press("Enter")
+  await expect(button("Review ranking to save")).toBeVisible()
+  await page.goBack()
+  await expect(tryBuy).toBeFocused()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.getByRole("button", { name: /Inspect Quasar/ }).click()
+  await tryBuy.press("Enter")
+  await button("Review ranking to save").press("Enter")
+  const standing = button("Review wallet standing")
+  await expect(standing).toBeFocused()
+  await expect(standing).toBeInViewport({ ratio: 1 })
+  await expect(page.getByRole("dialog")).toContainText(pages[0].rows[2].address)
+  expect([standingReads, bookmarks, assessments]).toEqual([0, 0, 0])
+  await standing.press("Enter")
+  const bookmark = button("Save research")
+  await expect(bookmark).toBeFocused()
+  await expect(bookmark).toBeInViewport({ ratio: 1 })
+  expect([standingReads, bookmarks]).toEqual([1, 0])
+  await bookmark.press("Enter")
+  await expect(page.getByRole("dialog")).toContainText("Saved research verified")
+  expect([standingReads, bookmarks, assessments, writes]).toEqual([1, 1, 0, 0])
+  await button("Back to rankings").click()
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  await page.setViewportSize({ width: 1280, height: 720 })
   await page.getByRole("checkbox", { name: "Compare Northstar" }).click()
   await button("Next page").click()
   await page.getByRole("checkbox", { name: "Compare Nadir" }).click()
@@ -152,17 +190,64 @@ test("ordered cross-page picks, explicit standing, denied save and lost reply UI
   await expect(first).toContainText("Saved research verified")
   await dialog.getByRole("button", { name: "Check budget in Builder" }).click()
   await expect(page.getByRole("heading", { name: "Strategy Builder" })).toBeVisible()
+  const action = button("Assess budget")
+  const effect = page.locator("#assessment-effect")
+  await expect(page.getByText("From comparison")).toBeVisible()
+  await expect(page.getByText(/Assessing/)).toHaveCount(0)
+  expect(assessments).toBe(0)
+  for (const [width, height] of [
+    [1280, 720],
+    [390, 844],
+  ]) {
+    await page.setViewportSize({ width, height })
+    await page.evaluate(() => document.fonts.ready)
+    await expect(effect).toHaveText("Records a sample. No cash is reserved.")
+    for (const node of [action, effect]) {
+      await expect(node).toBeInViewport({ ratio: 1 })
+      expect(
+        await node.evaluate((element) => {
+          const { left, top, width, height } = element.getBoundingClientRect()
+          return (
+            scrollY === 0 &&
+            element.contains(document.elementFromPoint(left + width / 2, top + height / 2))
+          )
+        })
+      ).toBe(true)
+    }
+  }
+  await page.setViewportSize({ width: 1280, height: 720 })
   await context.setOffline(true)
   await button("Assess budget").click()
   await expect(page.getByRole("alert")).toContainText("Offline")
+  await expect(page.getByText(/Assessing/)).toHaveCount(0)
   await context.setOffline(false)
   await expect(button("Assess budget")).toBeEnabled()
   expect(assessments).toBe(0)
-  await button("Assess budget").click()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await button("Assess budget").press("Enter")
+  const answer = page.locator("#assessment-answer")
+  try {
+    await expect(answer).toBeFocused()
+    await expect(answer).toBeInViewport({ ratio: 1 })
+    await expect(button("Assessing…")).toBeDisabled()
+    await expect.poll(() => assessments).toBe(1)
+  } finally {
+    assessmentHeld.resolve()
+  }
   await expect(
     page.getByRole("status").filter({ hasText: "2 insufficient evidence" })
   ).toBeVisible()
+  await expect(answer).toBeFocused()
+  await expect(answer).toBeInViewport({ ratio: 1 })
+  const counts = answer.getByText(/0 observed fit.*2 insufficient evidence/)
+  expect(
+    await counts.evaluate((el) => {
+      const r = el.getBoundingClientRect()
+      return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+    })
+  ).toBe(true)
   expect(assessments).toBe(1)
+  await page.setViewportSize({ width: 1280, height: 720 })
   await button("Use for draft").first().click()
   await page.getByLabel("Draft name").fill("Synthetic plan")
   await button("Preview draft").click()

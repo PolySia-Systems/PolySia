@@ -1,4 +1,4 @@
-import { useLayoutEffect } from "react"
+import { useLayoutEffect, useRef } from "react"
 import { useActivity } from "../state/use-activity"
 import type { useAccount } from "../state/use-connections"
 import { Card } from "@/components/ui/card"
@@ -64,8 +64,8 @@ function PriceEvidence({
       </p>
       {b.trigger_bid && <p>Original trigger bid {b.trigger_bid} pUSD/share</p>}
       <p>
-        {b.adverse_cents !== null && <>Adverse movement {b.adverse_cents}¢ · </>}Slippage{" "}
-        {b.slippage_cents}¢ per share
+        {b.adverse_cents !== null && <>Adverse price limit {b.adverse_cents}¢ per share · </>}
+        Slippage {b.slippage_cents}¢ per share
       </p>
       <p>
         Tick {b.tick} pUSD · Taker rate {b.taker_rate} × price × (1 − price) per share
@@ -136,10 +136,53 @@ export function Activity({
   const { data, review, pending, busy, receipt, filter } = view
   const focus = useReviewFocus(view.prepare, view.close, "activity-title", view.expired)
   const { actions } = focus
+  const recovery = useRef<HTMLButtonElement>(null)
+  const protection = useRef<HTMLDivElement>(null)
+  const interrupted = view.controls.findLast((item) => item.phase === "unconfirmed")?.operation
+  // Only scoped readback can expose this action. Leave deliberate focus elsewhere alone.
   useLayoutEffect(() => {
-    if (review && actions.current) {
-      actions.current.focus({ preventScroll: true })
-      actions.current.scrollIntoView({ block: "center" })
+    const target = recovery.current
+    const active = document.activeElement
+    if (interrupted && target && (active === document.body || active?.id === "workspace")) {
+      target.focus({ preventScroll: true })
+      const heading = document.getElementById("activity-title")
+      const span =
+        heading && target.getBoundingClientRect().bottom - heading.getBoundingClientRect().top
+      if (heading && span && span <= window.innerHeight - 32)
+        heading.scrollIntoView({ block: "start" })
+      else target.scrollIntoView({ block: "center" })
+    }
+  }, [interrupted])
+  useLayoutEffect(() => {
+    const panel = actions.current
+    if (!review || !panel) return
+    // The trigger unmounts on arrival. Respect a user who has since moved to Stop or another control.
+    if (document.activeElement === document.body) panel.focus({ preventScroll: true })
+    // Frame the decision from the first protective action through Cancel.
+    // When it cannot fit, keep the review readable from its beginning.
+    const viewport = window.visualViewport
+    const frame = () => {
+      if (!panel.contains(document.activeElement)) return
+      const { top, bottom } = panel.getBoundingClientRect()
+      const start = protection.current?.getBoundingClientRect().top ?? top
+      const height = viewport?.height ?? window.innerHeight
+      const offset = viewport?.offsetTop ?? 0
+      const first = bottom - start <= height ? start : top
+      if (first >= offset && bottom <= offset + height) return
+      if (bottom - first > height) {
+        const active = document.activeElement
+        active?.scrollIntoView({ block: active === panel ? "start" : "nearest" })
+        return
+      }
+      window.scrollBy({ top: (first + bottom - height) / 2 - offset, behavior: "instant" })
+    }
+    // The navigation rail can finish reflowing after the viewport resize.
+    const layout = new ResizeObserver(frame)
+    layout.observe(panel)
+    viewport?.addEventListener("resize", frame)
+    return () => {
+      layout.disconnect()
+      viewport?.removeEventListener("resize", frame)
     }
   }, [review, actions])
   if (!data)
@@ -151,11 +194,11 @@ export function Activity({
   return (
     <section
       aria-label="Strategy activity"
-      className="col-span-full grid gap-4 border-t p-4 @min-[42rem]:p-7 wrap-anywhere"
+      className="col-span-full grid gap-3 border-t p-4 @min-[42rem]:p-7 wrap-anywhere"
     >
       <div className="flex flex-wrap gap-3 justify-between items-center">
         <div>
-          <h2 id="activity-title" tabIndex={-1}>
+          <h2 id="activity-title" tabIndex={-1} className="scroll-mt-3">
             Strategy activity
           </h2>
           <p>Isolated exercise · No real funds or orders</p>
@@ -182,7 +225,7 @@ export function Activity({
           {!review && <WalletAddress address={data.wallet} />}
         </div>
         {data.can_control && !data.stopped && (
-          <div className="flex gap-2 flex-wrap">
+          <div ref={protection} className="flex gap-2 flex-wrap">
             {!data.paused && (
               <Button
                 variant="outline"
@@ -203,30 +246,48 @@ export function Activity({
         )}
         <p className="text-caption text-muted-foreground col-span-full">
           Pause blocks new entries. Stop also ends this worker’s trading rights. Neither closes
-          positions. Check open orders.
+          positions or cancels open orders.
         </p>
-        {view.intervention &&
-          (view.protectedReceipt ? (
-            <p className="col-span-full" role="status">
-              Verified by account readback · {view.intervention.action}
+        {view.controls.map((item) =>
+          item.phase === "verified" ? (
+            <p key={item.operation} className="col-span-full" role="status">
+              Verified by account readback · {item.action} · <bdi>{item.operation}</bdi>
             </p>
-          ) : view.protecting ? (
-            <p className="col-span-full" role="status">
-              Checking {view.intervention.action}…
+          ) : item.phase === "sending" ? (
+            <p key={item.operation} className="col-span-full" role="status">
+              Checking {item.action}…
             </p>
           ) : (
-            <Alert>
-              {view.protectionRefused
-                ? "Control refused. Check current permission."
-                : "Control unconfirmed. Verify with the host operator."}{" "}
-              <bdi>{view.intervention.operation}</bdi>
+            <Alert key={item.operation} className="col-span-full">
+              <strong>
+                {item.action === "pause" ? "Pause" : "Stop"}{" "}
+                {item.phase === "refused" ? "refused" : "unconfirmed"}
+              </strong>
+              {item.phase === "refused"
+                ? "Check current permission."
+                : "Open orders may still fill. If still unconfirmed, give the host operator this ID."}
+              <bdi>{item.operation}</bdi>
             </Alert>
-          ))}
+          )
+        )}
+        <Button
+          ref={recovery}
+          className="justify-self-start"
+          variant="ghost"
+          focusableWhenDisabled
+          disabled={busy}
+          onClick={view.refresh}
+        >
+          Check activity
+        </Button>
       </div>
       <section aria-label="Live account risk" className={review ? "order-last" : "grid gap-2"}>
         <div className="grid gap-2 bg-muted px-4 py-3 @min-[42rem]:grid-cols-[1fr_auto] items-center tabular-nums">
           <div>
-            <h3>Live · {data.progress.outstanding} unresolved</h3>
+            <h3>
+              Live · {data.progress.outstanding} unresolved{" "}
+              {data.progress.outstanding === 1 ? "order" : "orders"}
+            </h3>
             <strong className="text-xl">{formatDecimal(data.committed)} pUSD committed</strong>
             <p>
               Cumulative limit {formatDecimal(data.maximum)} pUSD · Remaining allowance{" "}
@@ -275,12 +336,9 @@ export function Activity({
                 <p>
                   Exercise <bdi>{data.host_target}</bdi> · Control {data.control}
                 </p>
-                {(view.intervention || pending || data.last_control) && (
+                {data.last_control && (
                   <p>
-                    Request{" "}
-                    <bdi>
-                      {view.intervention?.operation ?? pending?.operation ?? data.last_control}
-                    </bdi>
+                    Latest control <bdi>{data.last_control}</bdi>
                   </p>
                 )}
                 <p>
@@ -290,10 +348,13 @@ export function Activity({
               </CollapsibleContent>
             </Collapsible>
           )}
-          <Button variant="ghost" disabled={busy} onClick={view.refresh}>
-            Check activity
-          </Button>
         </div>
+        {view.earlier.map((item) => (
+          <Alert key={item.operation}>
+            Earlier {item.action} unconfirmed. Give this ID to the host operator.{" "}
+            <bdi>{item.operation}</bdi>
+          </Alert>
+        ))}
         {pending &&
           !receipt &&
           (busy ? (
@@ -328,7 +389,7 @@ export function Activity({
             {view.error && <Alert>{view.error.message}</Alert>}
             {review ? (
               <div
-                className="scroll-mt-24"
+                className="[&_button]:scroll-my-2"
                 role="region"
                 tabIndex={-1}
                 ref={focus.actions}
@@ -446,7 +507,7 @@ export function Activity({
                 <h4 className="font-semibold">
                   {order.name} · Revision {order.revision}
                 </h4>
-                <strong className={order.status === "closed" ? "text-primary" : "text-warning"}>
+                <strong className={order.status === "closed" ? "text-operation" : "text-warning"}>
                   {labels[order.status]}
                 </strong>
                 {order.reason && <p>{order.reason}</p>}

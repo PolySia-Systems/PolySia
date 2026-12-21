@@ -3273,6 +3273,11 @@
       "EntryExample": {
         "additionalProperties": false,
         "properties": {
+          "address": {
+            "pattern": "^0x[0-9a-fA-F]{40}$",
+            "title": "Address",
+            "type": "string"
+          },
           "budget_usd": {
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
             "title": "Budget Usd",
@@ -3301,6 +3306,11 @@
               "unit": "USD per entry including costs"
             }
           },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
           "policy": {
             "enum": [
               "hold_to_resolution",
@@ -3317,6 +3327,12 @@
               "timing": "New runs only. Existing runs keep their reviewed terms.",
               "unit": "base exit"
             }
+          },
+          "revision": {
+            "exclusiveMaximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Revision",
+            "type": "integer"
           },
           "rules": {
             "$ref": "#/components/schemas/CopyRules",
@@ -3355,9 +3371,6 @@
       "EntryIllustration": {
         "additionalProperties": false,
         "properties": {
-          "decision": {
-            "$ref": "#/components/schemas/ExampleDecision"
-          },
           "examples": {
             "maxItems": 2,
             "minItems": 2,
@@ -3403,7 +3416,6 @@
           }
         },
         "required": [
-          "decision",
           "windows",
           "plan",
           "price",
@@ -3503,10 +3515,33 @@
         "title": "EventExposure",
         "type": "object"
       },
-      "ExampleDecision": {
+      "ExampleCopy": {
         "additionalProperties": false,
         "properties": {
+          "basis": {
+            "$ref": "#/components/schemas/EntryExample"
+          },
+          "cause": {
+            "title": "Cause",
+            "type": "null"
+          },
           "debit": {
+            "title": "Debit",
+            "type": "string"
+          },
+          "dispatch_ms": {
+            "title": "Dispatch Ms",
+            "type": "integer"
+          },
+          "leader_shares": {
+            "enum": [
+              "9",
+              "11"
+            ],
+            "title": "Leader Shares",
+            "type": "string"
+          },
+          "profit_bid": {
             "anyOf": [
               {
                 "type": "string"
@@ -3515,11 +3550,88 @@
                 "type": "null"
               }
             ],
-            "title": "Debit"
+            "title": "Profit Bid"
+          },
+          "reason": {
+            "const": "First eligible buy in an empty account",
+            "title": "Reason",
+            "type": "string"
+          },
+          "source_ms": {
+            "title": "Source Ms",
+            "type": "integer"
+          },
+          "status": {
+            "const": "copy",
+            "title": "Status",
+            "type": "string"
+          },
+          "stop_bid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop Bid"
+          }
+        },
+        "required": [
+          "basis",
+          "leader_shares",
+          "stop_bid",
+          "profit_bid",
+          "source_ms",
+          "dispatch_ms",
+          "status",
+          "cause",
+          "debit",
+          "reason"
+        ],
+        "title": "ExampleCopy",
+        "type": "object"
+      },
+      "ExampleSkip": {
+        "additionalProperties": false,
+        "properties": {
+          "basis": {
+            "$ref": "#/components/schemas/EntryExample"
+          },
+          "cause": {
+            "enum": [
+              "above_limit",
+              "below_limit",
+              "below_minimum",
+              "entry_cap",
+              "source_floor",
+              "order_floor",
+              "outcome_usd",
+              "condition_usd",
+              "run_usd",
+              "account_usd",
+              "rule"
+            ],
+            "title": "Cause",
+            "type": "string"
+          },
+          "debit": {
+            "const": "0",
+            "title": "Debit",
+            "type": "string"
           },
           "dispatch_ms": {
             "title": "Dispatch Ms",
             "type": "integer"
+          },
+          "leader_shares": {
+            "enum": [
+              "9",
+              "11"
+            ],
+            "title": "Leader Shares",
+            "type": "string"
           },
           "profit_bid": {
             "anyOf": [
@@ -3541,11 +3653,7 @@
             "type": "integer"
           },
           "status": {
-            "enum": [
-              "copy",
-              "skip",
-              "unknown"
-            ],
+            "const": "skip",
             "title": "Status",
             "type": "string"
           },
@@ -3562,15 +3670,95 @@
           }
         },
         "required": [
+          "basis",
+          "leader_shares",
           "stop_bid",
           "profit_bid",
-          "status",
-          "debit",
-          "reason",
           "source_ms",
-          "dispatch_ms"
+          "dispatch_ms",
+          "status",
+          "cause",
+          "debit",
+          "reason"
         ],
-        "title": "ExampleDecision",
+        "title": "ExampleSkip",
+        "type": "object"
+      },
+      "ExampleUnknown": {
+        "additionalProperties": false,
+        "properties": {
+          "basis": {
+            "$ref": "#/components/schemas/EntryExample"
+          },
+          "cause": {
+            "title": "Cause",
+            "type": "null"
+          },
+          "debit": {
+            "title": "Debit",
+            "type": "null"
+          },
+          "dispatch_ms": {
+            "title": "Dispatch Ms",
+            "type": "integer"
+          },
+          "leader_shares": {
+            "enum": [
+              "9",
+              "11"
+            ],
+            "title": "Leader Shares",
+            "type": "string"
+          },
+          "profit_bid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profit Bid"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "source_ms": {
+            "title": "Source Ms",
+            "type": "integer"
+          },
+          "status": {
+            "const": "unknown",
+            "title": "Status",
+            "type": "string"
+          },
+          "stop_bid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop Bid"
+          }
+        },
+        "required": [
+          "basis",
+          "leader_shares",
+          "stop_bid",
+          "profit_bid",
+          "source_ms",
+          "dispatch_ms",
+          "status",
+          "cause",
+          "debit",
+          "reason"
+        ],
+        "title": "ExampleUnknown",
         "type": "object"
       },
       "ExecutionProgress": {
@@ -5591,6 +5779,24 @@
               "unit": "base exit"
             }
           },
+          "table_spacing": {
+            "enum": [
+              "auto",
+              "standard",
+              "compact"
+            ],
+            "title": "Table Spacing",
+            "type": "string",
+            "x-setting": {
+              "category": "preference",
+              "default": "Unchanged",
+              "operation": "apply preference",
+              "owner": "Settings",
+              "scope": "workspace",
+              "timing": "After save",
+              "unit": "table spacing"
+            }
+          },
           "time_zone": {
             "title": "Time Zone",
             "type": "string",
@@ -5636,6 +5842,16 @@
               "exit_on_later_sale"
             ],
             "title": "Policy",
+            "type": "string"
+          },
+          "table_spacing": {
+            "default": "auto",
+            "enum": [
+              "auto",
+              "standard",
+              "compact"
+            ],
+            "title": "Table Spacing",
             "type": "string"
           },
           "time_zone": {
@@ -10355,6 +10571,20 @@
             "title": "Debit",
             "type": "string"
           },
+          "decision": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExampleCopy"
+              },
+              {
+                "$ref": "#/components/schemas/ExampleSkip"
+              },
+              {
+                "$ref": "#/components/schemas/ExampleUnknown"
+              }
+            ],
+            "title": "Decision"
+          },
           "fee": {
             "title": "Fee",
             "type": "string"
@@ -10393,6 +10623,7 @@
           }
         },
         "required": [
+          "decision",
           "leader_shares",
           "leader_gross",
           "target",
@@ -15505,18 +15736,28 @@
     "independent_fee_model": "assumed 1% of gross notional in simulated USD, rounded up to 0.000001",
     "independent_settlement_model": "modeled cash return after 60 seconds",
     "initial_example": {
-      "decision": {
-        "debit": "4.999500",
-        "dispatch_ms": 1797315240000,
-        "profit_bid": null,
-        "reason": "First eligible buy in an empty account",
-        "source_ms": 1797315240000,
-        "status": "copy",
-        "stop_bid": null
-      },
       "examples": [
         {
           "debit": "4.999500",
+          "decision": {
+            "basis": {
+              "budget_usd": "50.00",
+              "entry_usd": "5.00",
+              "policy": "hold_to_resolution",
+              "sizing": {
+                "mode": "fixed"
+              }
+            },
+            "cause": null,
+            "debit": "4.999500",
+            "dispatch_ms": 1797315240000,
+            "leader_shares": "9",
+            "profit_bid": null,
+            "reason": "First eligible buy in an empty account",
+            "source_ms": 1797315240000,
+            "status": "copy",
+            "stop_bid": null
+          },
           "fee": "0.049500",
           "leader_gross": "4.50",
           "leader_shares": "9",
@@ -15526,6 +15767,25 @@
         },
         {
           "debit": "4.999500",
+          "decision": {
+            "basis": {
+              "budget_usd": "50.00",
+              "entry_usd": "5.00",
+              "policy": "hold_to_resolution",
+              "sizing": {
+                "mode": "fixed"
+              }
+            },
+            "cause": null,
+            "debit": "4.999500",
+            "dispatch_ms": 1797315240000,
+            "leader_shares": "11",
+            "profit_bid": null,
+            "reason": "First eligible buy in an empty account",
+            "source_ms": 1797315240000,
+            "status": "copy",
+            "stop_bid": null
+          },
           "fee": "0.049500",
           "leader_gross": "5.50",
           "leader_shares": "11",
@@ -15600,6 +15860,7 @@
     "entry_usd": "5.00",
     "period": "week",
     "policy": "hold_to_resolution",
+    "table_spacing": "auto",
     "time_zone": "UTC"
   }
 }

@@ -2,7 +2,7 @@ import rule from "@/generated/entry.json"
 import { instant, sameTime } from "./instant"
 import { exact, unit, type Plan } from "./strategy"
 
-const shareStep = exact(rule.share_increment)
+export const shareStep = exact(rule.share_increment)
 const maxShares = exact(rule.max_shares)
 const feeStep = exact(rule.fee_increment_usd)
 const rate = exact(rule.fee_rate)
@@ -15,13 +15,22 @@ export function validFee(gross: bigint, fee: bigint) {
   return fee % feeStep === 0n && (fee - feeStep) * unit < gross * rate && gross * rate <= fee * unit
 }
 
+// Both callers supply a step-aligned book and cent-aligned allowance.
+// The next lot must already exceed it before upward fee rounding.
+export function lastAffordableStep(gross: bigint, price: bigint, allowance: bigint) {
+  const nextGross = gross + (shareStep * price) / unit
+  return nextGross * (unit + rate) > allowance * unit
+}
+
 // Check supplied identities and arithmetic. Never approve an entry here.
 const validMilliseconds = (n: number) =>
   Number.isSafeInteger(n) && n >= 0 && Number.isFinite(new Date(n).valueOf())
 type Item = import("@/generated/api/types.gen").AssessedWallet
 type Evidence = import("@/generated/api/types.gen").BudgetEvidence
 
-export function validDecision(result: Item | Evidence, entry: string, policy: Plan["policy"]) {
+export type BudgetDecision = Item | Evidence
+
+export function validDecision(result: BudgetDecision, entry: string, policy: Plan["policy"]) {
   const { sample, entry_quote: q, observation_id: id, status, reason_code } = result
   const projection = "projection" in result ? result.projection : result
   if (
@@ -144,9 +153,6 @@ export function validDecision(result: Item | Evidence, entry: string, policy: Pl
     gross = exact(q.gross_usd),
     fee = exact(q.assumed_fee_usd),
     reserve = exact(q.reserve_usd)
-  // At cent-aligned allowances a further share step must exceed the allowance
-  // even before upward fee rounding. Otherwise the supplied request is undersized.
-  const nextGross = gross + (shareStep * ask) / unit
   return (
     sameTime(q.source_at, book.at) &&
     exact(q.minimum_shares) === minimum &&
@@ -159,7 +165,7 @@ export function validDecision(result: Item | Evidence, entry: string, policy: Pl
     validFee(gross, fee) &&
     reserve === gross + fee &&
     reserve <= allowance &&
-    nextGross * (unit + rate) > allowance * unit &&
+    lastAffordableStep(gross, ask, allowance) &&
     cost <= reserve
   )
 }

@@ -1,3 +1,4 @@
+import { useState, useRef, useLayoutEffect } from "react"
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible"
 import { WalletPanels } from "./profile"
 import { metricOptions, metrics, presentation } from "../model/markets"
@@ -14,8 +15,14 @@ export function Profile({
   address,
   zone,
   compact = false,
+  inspector = false,
+  returnAnchor = false,
+  reviewTarget = false,
 }: {
   compact?: boolean
+  inspector?: boolean
+  returnAnchor?: boolean
+  reviewTarget?: boolean
   research: Standing
   address: string
   zone: string
@@ -25,44 +32,86 @@ export function Profile({
   const row = data?.rows[0]
   const record = research.existing(address)
   const pending = research.unresolved(address)
+  const [open, setOpen] = useState(reviewTarget)
+  const reviewButton = useRef<HTMLButtonElement>(null)
+  const bookmark = useRef<HTMLButtonElement>(null)
+  const requested = useRef(false)
+  useLayoutEffect(() => {
+    if (!requested.current || research.busy) return
+    requested.current = false
+    if (document.activeElement === reviewButton.current && !research.error && data) {
+      const target = bookmark.current
+      target?.focus({ preventScroll: true })
+      target?.scrollIntoView({ block: "nearest" })
+    }
+  }, [research.busy, research.error, data])
+
+  const review = (
+    <Button
+      className="w-full px-1 py-1.5 text-caption scroll-mb-6"
+      variant="outline"
+      disabled={research.busy}
+      ref={reviewButton}
+      id={
+        compact
+          ? "comparison-standing-" + address
+          : returnAnchor
+            ? "standing-" + address
+            : undefined
+      }
+      focusableWhenDisabled
+      onClick={() => {
+        requested.current = true
+        void research.review(address)
+      }}
+    >
+      <ScanSearch data-icon="inline-start" />
+      {selected && research.busy ? (
+        "Checking…"
+      ) : selected && research.error ? (
+        "Retry standing"
+      ) : data ? (
+        "Refresh standing"
+      ) : compact ? (
+        <>
+          <span className="sr-only">Review wallet </span>Standing
+        </>
+      ) : (
+        "Review wallet standing"
+      )}
+    </Button>
+  )
+  const actions = (
+    <div className="grid grid-cols-2 gap-1 @max-[18rem]:grid-cols-1">
+      {review}
+      <WalletPanels
+        compact={compact}
+        key={research.scope.family + address}
+        address={address}
+        family={research.scope.family}
+        zone={zone}
+        attributed={
+          !!row &&
+          !research.error &&
+          !data?.stale &&
+          data?.family === "predictions" &&
+          data.source_id === "data_standing" &&
+          data.source_version === 2
+        }
+      />
+    </div>
+  )
   return (
     <div className={compact ? "text-caption wrap-anywhere" : "mt-2 text-caption wrap-anywhere"}>
-      <div className="grid grid-cols-2 gap-1 @max-[18rem]:grid-cols-1">
-        <Button
-          className="w-full px-1 text-caption"
-          variant="outline"
-          disabled={research.busy}
-          onClick={() => research.review(address)}
-        >
-          <ScanSearch data-icon="inline-start" />
-          {selected && research.busy ? (
-            "Checking…"
-          ) : data ? (
-            "Refresh standing"
-          ) : compact ? (
-            <>
-              <span className="sr-only">Review wallet </span>Standing
-            </>
-          ) : (
-            "Review wallet standing"
-          )}
-        </Button>
-        <WalletPanels
-          compact={compact}
-          key={research.scope.family + address}
-          address={address}
-          family={research.scope.family}
-          zone={zone}
-          attributed={
-            !!row &&
-            !research.error &&
-            !data?.stale &&
-            data?.family === "predictions" &&
-            data.source_id === "data_standing" &&
-            data.source_version === 2
-          }
-        />
-      </div>
+      {inspector ? (
+        <Collapsible open={open} onOpenChange={setOpen}>
+          <CollapsibleTrigger>Standing &amp; public profile</CollapsibleTrigger>
+          <CollapsibleContent>{actions}</CollapsibleContent>
+          {!open && selected && (research.busy || research.error || data) && review}
+        </Collapsible>
+      ) : (
+        actions
+      )}
       {selected && research.error && (
         <Alert>
           {research.error.message} {data ? "Showing the last verified standing." : ""}
@@ -113,6 +162,8 @@ export function Profile({
             <>
               <Button
                 disabled={research.busy || !!pending || !!research.error}
+                className="scroll-mb-6"
+                ref={bookmark}
                 onClick={research.save}
               >
                 <Bookmark data-icon="inline-start" /> Save research

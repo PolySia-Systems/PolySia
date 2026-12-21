@@ -1,4 +1,5 @@
 import { utc } from "@/platform/format/time"
+import { TableSpacing, type Spacing } from "@/components/ui/table"
 import { SidebarProvider } from "@/components/ui/sidebar"
 import { createContext, useState, useContext, useLayoutEffect, useRef, type ReactNode } from "react"
 import { createPortal } from "react-dom"
@@ -20,7 +21,11 @@ export function WorkspaceNotice({ children }: { children: ReactNode }) {
 export function Workspace({
   children,
   navigation,
+  tableSpacing,
+  hideNotices,
 }: {
+  hideNotices?: boolean
+  tableSpacing?: Spacing
   children: ReactNode
   navigation: ReactNode
 }) {
@@ -29,10 +34,13 @@ export function Workspace({
   const content = useRef<HTMLElement>(null)
   useLayoutEffect(() => {
     const root = content.current!
-    let width = root.clientWidth
+    // The sidebar resolves its initial mode before the first observation.
+    // That first delivery must not undo a scroll to another row.
+    let width: number | undefined
     const resize = new ResizeObserver(() => {
-      if (width === root.clientWidth) return
+      const previous = width
       width = root.clientWidth
+      if (previous === undefined || previous === width) return
       const focused = document.activeElement
       if (
         !(focused instanceof HTMLElement) ||
@@ -69,7 +77,9 @@ export function Workspace({
           tabIndex={-1}
         >
           <div ref={setNotices} className="mb-4 empty:hidden grid gap-2" />
-          <NoticeSlot value={notices}>{children}</NoticeSlot>
+          <NoticeSlot value={hideNotices ? null : notices}>
+            <TableSpacing value={tableSpacing ?? "auto"}>{children}</TableSpacing>
+          </NoticeSlot>
         </main>
       </SidebarProvider>
     </>

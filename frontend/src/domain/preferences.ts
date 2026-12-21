@@ -12,6 +12,11 @@ export const modes = { system: "System", light: "Light", dark: "Dark" } satisfie
   Workspace["preferences"]["appearance"],
   string
 >
+export const spacingOptions = {
+  auto: "Auto",
+  standard: "Standard",
+  compact: "Compact",
+} satisfies Record<NonNullable<Workspace["preferences"]["table_spacing"]>, string>
 export const periods = {
   day: "Day",
   week: "Week",
