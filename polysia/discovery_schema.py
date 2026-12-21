@@ -11,6 +11,7 @@ import psycopg
 
 from psycopg.types.json import Jsonb
 
+from polysia import research
 from polysia.strategy_policy import EXIT_POLICIES
 from polysia.storage_schema import DEFAULT_PREFERENCES
 from polysia.foundation import connect, control_stamp, database_instance
@@ -190,6 +191,8 @@ def workspace():
             ORDER BY start_ms DESC, r.id
         """))
         prefs.setdefault("table_spacing", DEFAULT_PREFERENCES["table_spacing"])
+        if "discovery_layout" in prefs:
+            prefs["discovery_layout"] = research.stored_layout(prefs["discovery_layout"])
         return dict(period=period, revision=settings_revision, preferences=prefs, selections=saved_selections(db),
                     drafts=drafts, linked_runs=linked_runs)
 
@@ -377,8 +380,13 @@ def update_settings(body):
         raise WorkspaceError(Failure.INVALID, "Supply the changed preferences and current revision.")
     revision = revision_value(body.get("revision"))
     updates = body.get("preferences", {})
-    if not isinstance(updates,dict) or set(updates) - DEFAULT_PREFERENCES.keys():
+    if not isinstance(updates,dict) or set(updates) - (DEFAULT_PREFERENCES.keys() | {"discovery_layout"}):
         raise WorkspaceError(Failure.INVALID, "Unknown research preference.")
+    if "discovery_layout" in updates:
+        try:
+            research.DiscoveryLayout.model_validate(updates["discovery_layout"])
+        except ValueError:
+            raise WorkspaceError(Failure.INVALID,"Check the research column layout.") from None
     with connect() as db:
         current = db.execute("SELECT period,preferences FROM discovery_settings WHERE singleton AND revision=%s "
                              "FOR UPDATE", (revision,)).fetchone()
@@ -386,6 +394,9 @@ def update_settings(body):
             raise WorkspaceError(Failure.CONFLICT, "Settings revision changed. Read back the current settings before retrying.")
         period = period_value(body.get("period", current[0]))
         prefs = current[1] | updates
+        if "discovery_layout" in prefs:
+            views = research.stored_layout(current[1].get("discovery_layout"))
+            prefs["discovery_layout"] = research.stored_layout(views | updates.get("discovery_layout", {}))
         if prefs.setdefault("table_spacing", DEFAULT_PREFERENCES["table_spacing"]) not in ("auto", "standard", "compact"):
             raise WorkspaceError(Failure.INVALID, "Choose a supported table spacing.")
         for field in ("budget_usd","entry_usd"):

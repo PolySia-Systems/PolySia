@@ -49,7 +49,8 @@ def retire_expired(cur, now):
     # lost before retirement can never reauthorize a new grant under the same ID.
     cur.execute("""UPDATE public.discovery_searches SET phase='stopped', reason='expired',
         generation=generation+1,lease_ms=0,checkpoint='[]',published='[]'
-        WHERE phase!='stopped' AND expires_ms+86400000<=%s""", (now,))
+        WHERE (phase!='stopped' OR published!='[]' OR checkpoint!='[]')
+        AND expires_ms+86400000<=%s""", (now,))
     if cur.rowcount:
         prune(cur)
 
@@ -235,10 +236,16 @@ def execute(search):
 
 def next_due():
     with connect() as db:
+        expired = db.execute(f"""SELECT EXISTS (SELECT FROM public.discovery_searches
+            WHERE (phase!='stopped' OR published!='[]' OR checkpoint!='[]')
+              AND expires_ms+86400000<={NOW})""").fetchone()[0]
         row = db.execute(f"""SELECT id FROM public.discovery_searches
             WHERE phase IN ('ready','running') AND due_ms<={NOW} AND lease_ms<={NOW}
             ORDER BY due_ms,id LIMIT 1""").fetchone()
-        return row[0] if row else None
+    if expired:
+        with locked() as (cur,state):
+            retire_expired(cur,state["now"])
+    return row[0] if row else None
 
 
 def supervised_cycle():
@@ -275,7 +282,7 @@ def inspect(reference=None):
     from polysia.explore import sample_projection
     with locked() as (cur, state):
         if reference:
-            target = cur.execute("SELECT search_id FROM public.discovery_requests WHERE reference=%s",
+            target = cur.execute("SELECT search_id,request FROM public.discovery_requests WHERE reference=%s",
                                  (reference,)).fetchone()
             if not target:
                 raise WorkspaceError(Failure.ABSENT, "No receipt found. Check the same request before resending.")
@@ -294,9 +301,10 @@ def inspect(reference=None):
                 all_time, weekly, events = pages(cur, row["published"])
                 result = sample_projection(all_time, sample.cohort([all_time, weekly], events))
             history.append(dict(search=str(row["id"]), generation=row["generation"], phase=phase, reason=reason,
-                                units=scope["units"], cycles=scope["cycles"], completed=row["cycles"],
+                                units=scope["units"], minutes=scope["minutes"], cycles=scope["cycles"], completed=row["cycles"],
                                 used=row["attempts"], due_ms=row["due_ms"], expires_ms=row["expires_ms"],
                                 pages=len(row["checkpoint"]), available=bool(row["published"]),
                                 resumable=phase=="paused" and authorized(row, state), current=active))
         return dict(lifetime=state["lifetime"], now_ms=state["now"], history=history,
+                    request=target["request"] if reference else None,
                     selected=str(target["search_id"]) if reference else None, sample=result)

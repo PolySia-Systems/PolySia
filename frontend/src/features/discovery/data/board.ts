@@ -17,35 +17,70 @@ import {
 import { type Page } from "../model/scope"
 
 export type Command = ExploreSampleData["body"]
-function history(data: SearchHistoryResponse, reference?: string) {
+export function missingReceipt(error: unknown) {
+  return error instanceof ReadError && error.status === 404 && !!error.diagnostic
+}
+function history(data: SearchHistoryResponse, reference?: string, submitted?: Command) {
   const selected = data.history.find((r) => r.search === data.selected)
+  const command = data.request
   if (
     !!reference !== !!selected ||
+    !!reference !== !!command ||
+    !!reference !== !!data.selected ||
     !!data.sample !== !!selected?.available ||
     data.history.some(
-      (r) => r.used < 0 || r.used > r.units || r.completed > r.cycles || r.completed < 0
+      (r) =>
+        r.used < 0 ||
+        r.used > r.units ||
+        r.completed > r.cycles ||
+        r.completed < 0 ||
+        r.units < 3 ||
+        r.units > 12 ||
+        r.minutes < 1 ||
+        r.minutes > 30 ||
+        ![1, 2].includes(r.cycles) ||
+        (r.resumable && (!r.current || r.phase !== "paused"))
     ) ||
     new Set(data.history.map((r) => r.search)).size !== data.history.length
   )
     throw new ReadError("Check search history before continuing.")
-  return { data, board: data.sample ? sampleBoard(data.sample) : undefined }
+  if (selected && command) {
+    // Two starts may share one grant. The operation has its own immutable
+    // reference, while a later stop/resume must name that exact shared job.
+    if (
+      command.reference !== reference ||
+      (command.action === "start"
+        ? selected.units !== command.units ||
+          selected.cycles !== command.cycles ||
+          selected.minutes !== command.minutes
+        : selected.search !== command.search ||
+          selected.generation <= command.generation ||
+          (command.action === "stop" && selected.phase !== "stopped")) ||
+      (submitted
+        ? !selected.current ||
+          data.lifetime !== submitted.lifetime ||
+          Object.entries(submitted).some(([key, value]) => Reflect.get(command, key) !== value)
+        : selected.search !== reference || command.action !== "start") ||
+      (selected.current && command.lifetime !== data.lifetime)
+    )
+      throw new ReadError("Search receipt mismatch. Check the original request.")
+  }
+  const historical =
+    !!selected &&
+    (!selected.current || selected.phase === "stopped" || selected.expires_ms <= data.now_ms)
+  return {
+    data,
+    historical,
+    board: data.sample && !historical ? sampleBoard(data.sample) : undefined,
+  }
 }
-export async function savedSearch(reference?: string, signal?: AbortSignal) {
+export async function savedSearch(reference?: string, signal?: AbortSignal, submitted?: Command) {
   const result = await searchHistory({ ...policy(signal), query: reference ? { reference } : {} })
-  return history(result.data, reference)
+  return history(result.data, reference, submitted)
 }
 export async function findTraders(body: Command) {
   const { data } = await exploreSample({ ...policy(undefined, 40000), body })
-  const verified = history(data, body.reference)
-  const row = data.history.find((r) => r.search === data.selected)!
-  if (
-    data.lifetime !== body.lifetime ||
-    (body.action === "start"
-      ? row.units !== body.units || row.cycles !== body.cycles
-      : row.search !== body.search)
-  )
-    throw new ReadError("Search receipt mismatch. Check the original request.")
-  return verified
+  return history(data, body.reference, body)
 }
 function sampleBoard({ ranked, ...discovery }: Sample): Board {
   const { basis, buyers: returned } = discovery

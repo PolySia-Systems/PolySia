@@ -1839,10 +1839,14 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
     ],
   }
   let reads = 0
-  await searchReplies(page, () => {
-    reads++
-    return receipt
-  })
+  await searchReplies(
+    page,
+    () => {
+      reads++
+      return receipt
+    },
+    true
+  )
   const workspace = await (await page.request.get(sample + "/api/workspace")).json()
   const drafts = ["a", "b"].map((digit) => ({
     id: digit + "73016db-a050-453d-8201-930b575c4224",
@@ -1887,6 +1891,13 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
   await button(page, "Find traders").click()
   expect(reads).toBe(0)
   await button(page, "Search once").click()
+  for (let i = 0; i < 2; i++) {
+    await button(page, "Check search receipt").click()
+    await expect(page.getByText(/Search receipt mismatch/)).toBeVisible()
+    await expect(button(page, "Search once")).toBeDisabled()
+    await expect(page.getByRole("table", { name: "Traders in the sample" })).toHaveCount(0)
+  }
+  await button(page, "Check search receipt").click()
   const grid = page.getByRole("table", { name: "Traders in the sample" })
   await expect(grid).toContainText("Rank unchecked")
   await grid.getByRole("checkbox").nth(0).check()
@@ -1945,29 +1956,47 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
   await checkFrozenPair(page, ranked, workspace)
 })
 
-async function searchReplies(page: Page, response: () => unknown) {
+async function searchReplies(page: Page, response: () => unknown, loseFirst = false) {
   const lifetime = "f025abd3-938e-40f5-8561-6bf1041da911"
-  await page.route("**/api/explore-sample", (route) => {
+  let stored: { reference: string; [key: string]: unknown } | undefined
+  let sample: unknown
+  let checks = 0
+  await page.route(/\/api\/explore-sample(?:\?.*)?$/, (route) => {
     const now_ms = Date.now()
-    if (route.request().method() === "GET")
+    const lookup = new URL(route.request().url()).searchParams.get("reference")
+    if (route.request().method() === "GET" && !lookup)
       return route.fulfill({
-        json: { lifetime, now_ms, selected: null, sample: null, history: [] },
+        json: { lifetime, now_ms, selected: null, request: null, sample: null, history: [] },
       })
-    const { reference, ...terms } = route.request().postDataJSON()
+    if (!lookup) {
+      if (loseFirst) expect(stored).toBeUndefined()
+      stored = route.request().postDataJSON()
+      sample = response()
+      if (loseFirst) return route.abort()
+    } else {
+      expect(lookup).toBe(stored?.reference)
+      checks++
+    }
+    const { reference, ...terms } = stored!
+    const selected = loseFirst ? "ab154ac3-4ba8-4a47-8df9-52ac155f1381" : reference
+    const restored = checks === 1
+    const units = checks === 2 ? 12 : 6
     expect(terms).toEqual({ lifetime, action: "start", minutes: 5, cycles: 1, units: 6 })
     return route.fulfill({
       json: {
-        lifetime,
+        lifetime: restored ? "e036293b-4b19-4a47-8576-97854e35c243" : lifetime,
         now_ms,
-        selected: reference,
-        sample: response(),
+        selected,
+        request: { ...stored, units },
+        sample,
         history: [
           {
-            search: reference,
+            search: selected,
             generation: 2,
             phase: "complete",
             reason: "",
-            units: 6,
+            units,
+            minutes: 5,
             cycles: 1,
             completed: 1,
             used: 3,
@@ -1976,7 +2005,7 @@ async function searchReplies(page: Page, response: () => unknown) {
             pages: 0,
             available: true,
             resumable: false,
-            current: true,
+            current: !restored,
           },
         ],
       },

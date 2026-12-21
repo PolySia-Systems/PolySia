@@ -1302,6 +1302,9 @@
       "Buyer": {
         "additionalProperties": false,
         "properties": {
+          "activity": {
+            "$ref": "#/components/schemas/ObservedActivity"
+          },
           "address": {
             "pattern": "^0x[0-9a-fA-F]{40}$",
             "title": "Address",
@@ -2868,6 +2871,49 @@
           "buyer"
         ],
         "title": "DiscoveryEvidence",
+        "type": "object"
+      },
+      "DiscoveryLayout": {
+        "additionalProperties": false,
+        "properties": {
+          "combos_advanced": {
+            "$ref": "#/components/schemas/TableLayout",
+            "x-setting": {
+              "category": "preference",
+              "default": "Unchanged",
+              "operation": "apply preference",
+              "owner": "Settings",
+              "scope": "workspace",
+              "timing": "After save",
+              "unit": "combos columns"
+            }
+          },
+          "perps_advanced": {
+            "$ref": "#/components/schemas/TableLayout",
+            "x-setting": {
+              "category": "preference",
+              "default": "Unchanged",
+              "operation": "apply preference",
+              "owner": "Settings",
+              "scope": "workspace",
+              "timing": "After save",
+              "unit": "perps columns"
+            }
+          },
+          "predictions_advanced": {
+            "$ref": "#/components/schemas/TableLayout",
+            "x-setting": {
+              "category": "preference",
+              "default": "Unchanged",
+              "operation": "apply preference",
+              "owner": "Settings",
+              "scope": "workspace",
+              "timing": "After save",
+              "unit": "predictions columns"
+            }
+          }
+        },
+        "title": "DiscoveryLayout",
         "type": "object"
       },
       "DiscoverySample": {
@@ -5257,6 +5303,72 @@
         "title": "Observed",
         "type": "object"
       },
+      "ObservedActivity": {
+        "additionalProperties": false,
+        "properties": {
+          "ambiguous": {
+            "title": "Ambiguous",
+            "type": "integer"
+          },
+          "bought_usdc": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]+(?:\\.[0-9]+)?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bought Usdc"
+          },
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "latest": {
+            "format": "date-time",
+            "title": "Latest",
+            "type": "string"
+          },
+          "markets": {
+            "title": "Markets",
+            "type": "integer"
+          },
+          "purchased_markets": {
+            "title": "Purchased Markets",
+            "type": "integer"
+          },
+          "purchases": {
+            "title": "Purchases",
+            "type": "integer"
+          },
+          "turnover_usdc": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]+(?:\\.[0-9]+)?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turnover Usdc"
+          }
+        },
+        "required": [
+          "days",
+          "markets",
+          "purchases",
+          "purchased_markets",
+          "bought_usdc",
+          "turnover_usdc",
+          "ambiguous",
+          "latest"
+        ],
+        "title": "ObservedActivity",
+        "type": "object"
+      },
       "OpenOrder": {
         "additionalProperties": false,
         "properties": {
@@ -5914,6 +6026,18 @@
               "unit": "USD per strategy"
             }
           },
+          "discovery_layout": {
+            "$ref": "#/components/schemas/DiscoveryLayout",
+            "x-setting": {
+              "category": "preference",
+              "default": "Unchanged",
+              "operation": "apply preference",
+              "owner": "Settings",
+              "scope": "workspace",
+              "timing": "After save",
+              "unit": "research columns"
+            }
+          },
           "entry_usd": {
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
             "title": "Entry Usd",
@@ -5996,6 +6120,9 @@
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
             "title": "Budget Usd",
             "type": "string"
+          },
+          "discovery_layout": {
+            "$ref": "#/components/schemas/DiscoveryLayout"
           },
           "entry_usd": {
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
@@ -8798,6 +8925,10 @@
             "title": "Generation",
             "type": "integer"
           },
+          "minutes": {
+            "title": "Minutes",
+            "type": "integer"
+          },
           "pages": {
             "title": "Pages",
             "type": "integer"
@@ -8841,6 +8972,7 @@
           "phase",
           "reason",
           "units",
+          "minutes",
           "cycles",
           "completed",
           "used",
@@ -8873,6 +9005,20 @@
             "title": "Now Ms",
             "type": "integer"
           },
+          "request": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StartSearch"
+              },
+              {
+                "$ref": "#/components/schemas/ChangeSearch"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request"
+          },
           "sample": {
             "anyOf": [
               {
@@ -8901,6 +9047,7 @@
           "now_ms",
           "history",
           "selected",
+          "request",
           "sample"
         ],
         "title": "SearchHistory",
@@ -10539,6 +10686,224 @@
           "restore_hold"
         ],
         "title": "Summary",
+        "type": "object"
+      },
+      "TableLayout": {
+        "additionalProperties": false,
+        "properties": {
+          "descending": {
+            "title": "Descending",
+            "type": "boolean",
+            "x-setting": {
+              "category": "preference",
+              "default": "Required",
+              "operation": "apply preference",
+              "owner": "Settings",
+              "scope": "workspace",
+              "timing": "After save",
+              "unit": "descending order"
+            }
+          },
+          "hidden": {
+            "items": {
+              "enum": [
+                "wallet",
+                "priority",
+                "daily_copy",
+                "realized",
+                "leader_curve",
+                "copy_net",
+                "copy_wins",
+                "profit_gap",
+                "profit_factor",
+                "active_days",
+                "recent_net",
+                "recent_wins",
+                "recent_gap",
+                "markets",
+                "turnover_return",
+                "average_buy",
+                "opposite_inventory"
+              ],
+              "type": "string"
+            },
+            "maxItems": 17,
+            "title": "Hidden",
+            "type": "array",
+            "x-setting": {
+              "category": "preference",
+              "default": "Required",
+              "operation": "apply preference",
+              "owner": "Settings",
+              "scope": "workspace",
+              "timing": "After save",
+              "unit": "hidden columns"
+            }
+          },
+          "order": {
+            "items": {
+              "enum": [
+                "wallet",
+                "priority",
+                "daily_copy",
+                "realized",
+                "leader_curve",
+                "copy_net",
+                "copy_wins",
+                "profit_gap",
+                "profit_factor",
+                "active_days",
+                "recent_net",
+                "recent_wins",
+                "recent_gap",
+                "markets",
+                "turnover_return",
+                "average_buy",
+                "opposite_inventory"
+              ],
+              "type": "string"
+            },
+            "maxItems": 17,
+            "title": "Order",
+            "type": "array",
+            "x-setting": {
+              "category": "preference",
+              "default": "Required",
+              "operation": "apply preference",
+              "owner": "Settings",
+              "scope": "workspace",
+              "timing": "After save",
+              "unit": "column sequence"
+            }
+          },
+          "pinned": {
+            "anyOf": [
+              {
+                "enum": [
+                  "wallet",
+                  "priority",
+                  "daily_copy",
+                  "realized",
+                  "leader_curve",
+                  "copy_net",
+                  "copy_wins",
+                  "profit_gap",
+                  "profit_factor",
+                  "active_days",
+                  "recent_net",
+                  "recent_wins",
+                  "recent_gap",
+                  "markets",
+                  "turnover_return",
+                  "average_buy",
+                  "opposite_inventory"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pinned",
+            "x-setting": {
+              "category": "preference",
+              "default": "Required",
+              "operation": "apply preference",
+              "owner": "Settings",
+              "scope": "workspace",
+              "timing": "After save",
+              "unit": "fixed measure"
+            }
+          },
+          "sort": {
+            "anyOf": [
+              {
+                "enum": [
+                  "wallet",
+                  "priority",
+                  "daily_copy",
+                  "realized",
+                  "leader_curve",
+                  "copy_net",
+                  "copy_wins",
+                  "profit_gap",
+                  "profit_factor",
+                  "active_days",
+                  "recent_net",
+                  "recent_wins",
+                  "recent_gap",
+                  "markets",
+                  "turnover_return",
+                  "average_buy",
+                  "opposite_inventory"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sort",
+            "x-setting": {
+              "category": "preference",
+              "default": "Required",
+              "operation": "apply preference",
+              "owner": "Settings",
+              "scope": "workspace",
+              "timing": "After save",
+              "unit": "sort column"
+            }
+          },
+          "widths": {
+            "additionalProperties": {
+              "maximum": 480.0,
+              "minimum": 128.0,
+              "type": "integer"
+            },
+            "maxProperties": 17,
+            "propertyNames": {
+              "enum": [
+                "wallet",
+                "priority",
+                "daily_copy",
+                "realized",
+                "leader_curve",
+                "copy_net",
+                "copy_wins",
+                "profit_gap",
+                "profit_factor",
+                "active_days",
+                "recent_net",
+                "recent_wins",
+                "recent_gap",
+                "markets",
+                "turnover_return",
+                "average_buy",
+                "opposite_inventory"
+              ]
+            },
+            "title": "Widths",
+            "type": "object",
+            "x-setting": {
+              "category": "preference",
+              "default": "Required",
+              "operation": "apply preference",
+              "owner": "Settings",
+              "scope": "workspace",
+              "timing": "After save",
+              "unit": "CSS pixels per column"
+            }
+          }
+        },
+        "required": [
+          "order",
+          "hidden",
+          "widths",
+          "pinned",
+          "sort",
+          "descending"
+        ],
+        "title": "TableLayout",
         "type": "object"
       },
       "Trader": {

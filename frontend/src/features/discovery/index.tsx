@@ -1,5 +1,6 @@
 import { researchPick } from "@/domain/target"
 import { SearchWallet } from "./ui/search"
+import { SearchControls } from "./ui/search-controls"
 import { Alert } from "@/components/ui/alert"
 import { Empty, EmptyHeader, EmptyTitle, EmptyDescription, EmptyMedia } from "@/components/ui/empty"
 import { observationTime, providerTime } from "@/platform/format/time"
@@ -465,9 +466,11 @@ export function Discovery({
             >
               {discovery.pending
                 ? "Checking public activity…"
-                : sample
-                  ? "Check again"
-                  : "Search once"}
+                : discovery.limits.cycles === 2
+                  ? "Start two checks"
+                  : sample
+                    ? "Check again"
+                    : "Search once"}
             </Button>
           </div>
           {sample ? (
@@ -488,9 +491,14 @@ export function Discovery({
           ) : (
             <p>
               Compare up to 100 all-time and 100 weekly Predictions leaders with up to 500 public
-              trades from the last 21 days. One search uses up to three pages, six attempts
-              including retries. No monitoring or trading.
+              trades from the last 21 days. Three pages per check. No trading.
             </p>
+          )}
+          <SearchControls discovery={discovery} zone={zone} />
+          {discovery.historical && (
+            <Alert role="status">
+              This grant is closed. Review saved evidence in Library or start a new search.
+            </Alert>
           )}
           {!!sample?.withheld && (
             <Alert>
@@ -507,6 +515,11 @@ export function Discovery({
               >
                 Check search receipt
               </Button>
+              {discovery.retry && (
+                <Button disabled={discovery.pending} onClick={discovery.retry}>
+                  Retry identical request
+                </Button>
+              )}
             </Alert>
           )}
           {discovery.error && (

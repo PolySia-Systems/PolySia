@@ -101,6 +101,11 @@ class Limits(TestCase):
         search = requests[0][0]
         self.assertEqual(requests[1][0],search)
         self.assertEqual(sum(r[1] for r in requests),1)
+        for request in (first,peer):
+            receipt = jobs.inspect(request.reference)
+            self.assertEqual(receipt["selected"],str(search))
+            self.assertEqual(receipt["request"],request.model_dump())
+            self.assertEqual(receipt["history"][0]["minutes"],4)
         with self.assertRaises(WorkspaceError):
             jobs.submit(first.model_copy(update={"units":5}))
         generation, index = jobs.claim(search)
@@ -142,6 +147,26 @@ class Limits(TestCase):
         self.assertEqual(status["sample"]["ranked"]["rows"][0]["pnl"],"-1.12")
         with connect() as db:
             db.execute(backup_contract.CHECK)
+        # A restore fences an interrupted second cycle but its dated publication
+        # still shares pages with an unexpired search.
+        sibling = new(7)
+        shared = jobs.submit(sibling)[0]
+        with jobs.locked() as (cur, state):
+            cur.execute("""UPDATE discovery_searches SET published=(SELECT published FROM
+                discovery_searches WHERE id=%s),phase='complete',cycles=1,
+                expires_ms=expires_ms+10000 WHERE id=%s""",(search,shared))
+            cur.execute("UPDATE discovery_searches SET phase='stopped' WHERE id=%s",(search,))
+            original = jobs.load(cur,search)
+            pages = original["published"]
+            deadline = original["expires_ms"] + 86400000
+            jobs.retire_expired(cur,deadline)
+            self.assertFalse(jobs.load(cur,search)["published"])
+            self.assertEqual(len(jobs.pages(cur,pages)),3)
+            jobs.retire_expired(cur,deadline+20000)
+            self.assertEqual(jobs.load(cur,search)["generation"],original["generation"]+1)
+            self.assertFalse(cur.execute("SELECT id FROM discovery_pages WHERE id=ANY(%s)",(pages,)).fetchall())
+        self.assertEqual(jobs.submit(interrupted),(search,False))
+        self.assertIsNone(jobs.inspect(interrupted.reference)["sample"])
         self.assertEqual(limits.admit("protected","data",True),0)
         limits.finish("protected",200)
 

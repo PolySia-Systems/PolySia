@@ -149,6 +149,24 @@ class Api(unittest.TestCase):
                 self.assertEqual(self.client.post("/api/settings", json=body).status_code, 200)
                 change.assert_called_with(body)
 
+            view = dict(order=["wallet","markets"], hidden=["wallet"], pinned="markets",
+                        sort=None, descending=False, widths={"markets":162})
+            def submit(layout):
+                return self.client.post("/api/settings", json=dict(revision=0,preferences=dict(
+                    discovery_layout=dict(predictions_advanced=layout))))
+            self.assertEqual(submit(view).status_code,200)
+            calls = change.call_count
+            for bad in (dict(order=["markets"]*2),dict(pinned="wallet"),dict(hidden=["markets"]),
+                        dict(widths={"markets":False}),dict(widths={"markets":481}),
+                        dict(sort="score"),dict(held=False)):
+                self.assertEqual(submit(view|bad).status_code,400)
+            self.assertEqual(change.call_count,calls)
+            from polysia.research import stored_layout
+            old = view | dict(order=["retired","wallet","markets"],sort="retired")
+            saved = stored_layout(dict(predictions_advanced=old))["predictions_advanced"]
+            self.assertIsNone(saved["sort"])
+            self.assertEqual([x for x in saved["order"] if x not in saved["hidden"]],["markets"])
+
     @given(st.sampled_from(["A", "é", "🌔"]), st.integers(960, 1001), st.integers(79, 81))
     def test_utf8_request_limits(self, character, count, label):
         value = dict(EDIT, note=character * count, label="L" * label)

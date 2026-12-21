@@ -78,6 +78,16 @@ def run(cycles=1, *, stopping=None, discretionary=None):
     def log(result):
         print(json.dumps(result, sort_keys=True), flush=True)
 
+    def observe_research(future):
+        try:
+            result = future.result()
+        except Exception:
+            # A discretionary failure cannot terminate supervision or expose
+            # provider content. The durable lease owns any subsequent recovery.
+            result = "interrupted"
+        if result in ("interrupted","deferred"):
+            log(dict(research=result))
+
     active = {}
     from contextlib import ExitStack
     from threading import Lock
@@ -111,7 +121,7 @@ def run(cycles=1, *, stopping=None, discretionary=None):
                         active[row[0]] = pool.submit(scheduled_poll, row, started + CADENCE, stopping)
                 if discretionary is not None and (research is None or research.done()):
                     if research is not None:
-                        research.result()
+                        observe_research(research)
                     if stopping is None or not stopping.is_set():
                         research = pool.submit(discretionary)
                 log(dict(subscriptions=len(rows), in_flight=len(active), polls=completed))
@@ -129,3 +139,5 @@ def run(cycles=1, *, stopping=None, discretionary=None):
                 sleep(delay)
         if active:
             log(dict(polls=[future.result() for future in active.values()]))
+        if research is not None:
+            observe_research(research)

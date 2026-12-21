@@ -1,6 +1,7 @@
 """Point-in-time Predictions research. No lookup, capture or ranking per participant."""
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
+from decimal import Decimal, localcontext
 import json
 import re
 
@@ -8,13 +9,14 @@ from polymarket.errors import UnexpectedResponseError
 
 from polysia import discovery_data as data
 from polysia.errors import Failure, WorkspaceError
-from polysia.public_identity import condition_key
+from polysia.public_identity import condition_key, decimal_text, public_trade_key, token_id
 
 BOARD_LIMIT = 100
 TRADE_LIMIT = 500
 EVENTS = ("participants", TRADE_LIMIT, False)
 PERIODS = ("all", "week")
 METHOD = "overall-buyers.v1"
+RECENT_DAYS, LIGHT_DAYS = (7, 21)
 
 
 def priority(cutoff, last_buy, *, complete=False):
@@ -23,9 +25,9 @@ def priority(cutoff, last_buy, *, complete=False):
         age = cutoff - last_buy
         if age < timedelta():
             raise ValueError("An observation cannot precede the purchase.")
-        if age <= timedelta(days=7):
+        if age <= timedelta(days=RECENT_DAYS):
             return "recent"
-        if age <= timedelta(days=21):
+        if age <= timedelta(days=LIGHT_DAYS):
             return "light"
     return "audit" if complete else "unknown"
 
@@ -51,10 +53,42 @@ async def participants(client):
             continue
         label = getattr(trade, "name", None)
         name = label if label and label.isprintable() and len(label) <= 80 else address
-        rows.append(dict(address=address, name=name, side=trade.side, condition=condition,
-                         event=trade.event_slug, transaction=trade.transaction_hash.lower(),
-                         asset=str(trade.asset_id), at=trade.timestamp.astimezone(UTC).isoformat()))
+        row = dict(address=address, name=name, side=str(trade.side), condition=condition,
+                   event=trade.event_slug, transaction=trade.transaction_hash.lower(),
+                   shares=decimal_text(trade.size),price=decimal_text(trade.price),
+                   asset=str(trade.asset_id), at=trade.timestamp.astimezone(UTC).isoformat())
+        if (token_id(row["asset"]) and public_trade_key(row)
+                and all(re.fullmatch(r"[0-9]{1,20}(?:[.][0-9]{1,18})?", row[k]) for k in ("shares","price"))):
+            rows.append(row)
     return dict(rows=rows, rejected=len(page.items)-len(rows), more=page.has_more)
+
+
+def activity(records):
+    """Counts describe this page only. Identical legs without an ordinal cannot establish cash."""
+    seen = set()
+    days, markets, bought = set(), set(), set()
+    purchases = ambiguous = 0
+    latest = max(row["at"] for row in records)
+    with localcontext() as context:
+        context.prec = 84
+        purchases_usdc = turnover = Decimal(0)
+        for row in records:
+            days.add(row["at"][:10])
+            markets.add(row["condition"])
+            key = public_trade_key(row)
+            if not key or key in seen:
+                ambiguous += 1
+                continue
+            seen.add(key)
+            cash = Decimal(row["shares"]) * Decimal(row["price"])
+            turnover += cash
+            if row["side"] == "BUY":
+                purchases += 1
+                bought.add(row["condition"])
+                purchases_usdc += cash
+    return dict(days=len(days), markets=len(markets), purchases=purchases,
+                purchased_markets=len(bought), bought_usdc=None if ambiguous else decimal_text(purchases_usdc),
+                turnover_usdc=None if ambiguous else decimal_text(turnover), ambiguous=ambiguous, latest=latest)
 
 
 def cohort(boards, events):
@@ -73,13 +107,13 @@ def cohort(boards, events):
     union = scopes[0] | scopes[1]
     cutoff = datetime.fromisoformat(events["observed_at"])
     buyers = {}
-    seen = set()
+    seen = {}
     for row in events["rows"]:
         at = datetime.fromisoformat(row["at"])
-        if not cutoff-timedelta(days=21) <= at <= cutoff:
+        if not cutoff-timedelta(days=LIGHT_DAYS) <= at <= cutoff:
             continue
         address = row["address"]
-        seen.add(address)
+        seen.setdefault(address, []).append(row)
         if row["side"] == "BUY" and row["event"]:
             grouped = buyers.setdefault(address, {})
             old = grouped.get(row["event"])
@@ -96,7 +130,8 @@ def cohort(boards, events):
     for address in outside:
         group = buyers[address]
         latest = max(group.values(), key=lambda r: (r["at"],r["transaction"],r["asset"]))
-        findings[address] = dict(**latest, events=len(group),
+        facts = {key:value for key,value in latest.items() if key not in ("price","shares")}
+        findings[address] = dict(**facts, events=len(group), activity=activity(seen[address]),
                                  priority=priority(cutoff,datetime.fromisoformat(latest["at"])))
     return dict(revision=revision, basis=basis, findings=findings)
 

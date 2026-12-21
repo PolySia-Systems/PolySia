@@ -27,6 +27,35 @@ START = 1_800_000_000_000
 LEADER = "0x" + "1" * 40
 
 
+class ProtectedWorker(unittest.TestCase):
+    def test_discretionary_failure_cannot_end_polling(self):
+        from concurrent.futures import Future
+        # Complete each task before the next scan, including an unexpected dependency failure.
+        def finish(operation, *args):
+            result = Future()
+            try:
+                result.set_result(operation(*args))
+            except Exception as error:
+                result.set_exception(error)
+            return result
+        with (patch.object(shadow_worker,"subscriptions",return_value=[("protected",1,False)]),
+              patch.object(shadow_worker,"scheduled_poll",return_value={}) as poll,
+              patch.object(shadow_worker,"sleep"), patch.object(shadow_worker,"ThreadPoolExecutor") as executor,
+              redirect_stdout(StringIO()) as output):
+            executor.return_value.__enter__.return_value.submit.side_effect = finish
+            sequence=iter(["checked","deferred",RuntimeError("provider detail"),"checked"])
+            def cycle():
+                outcome=next(sequence)
+                if isinstance(outcome,Exception):
+                    raise outcome
+                return outcome
+            shadow_worker.run(4,discretionary=cycle)
+        self.assertEqual(poll.call_count,4)
+        self.assertNotIn("provider detail",output.getvalue())
+        self.assertEqual([entry["research"] for entry in map(json.loads,output.getvalue().splitlines())
+                          if "research" in entry],["deferred","interrupted"])
+
+
 def event(name, side="BUY", asset="YES01", offset=1000, **changes):
     when = START + offset
     result = dict(id=name, leader=LEADER, asset=asset, side=side, source_ms=when - 100,

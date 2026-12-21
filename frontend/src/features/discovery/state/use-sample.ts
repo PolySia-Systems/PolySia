@@ -1,7 +1,7 @@
 import { useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { useAction, useProtect, refused } from "@/platform/workspace/action"
-import { savedSearch, findTraders, type Command } from "../data/board"
+import { savedSearch, findTraders, missingReceipt, type Command } from "../data/board"
 import type { Board } from "../model/markets"
 
 export function useSample(visible: boolean) {
@@ -9,6 +9,9 @@ export function useSample(visible: boolean) {
   const [sample, setSample] = useState<Board>()
   const [subject, setSubject] = useState<string>()
   const [uncertain, setUncertain] = useState<Command>()
+  const [retryable, setRetryable] = useState(false)
+  const [historical, setHistorical] = useState(false)
+  const [opened, setOpened] = useState<string>()
   const [last, setLast] = useState<Awaited<ReturnType<typeof savedSearch>>["data"]>()
   const [limits, setLimits] = useState({ units: 6, cycles: 1 as 1 | 2, minutes: 5 })
   const directory = useQuery({
@@ -23,7 +26,15 @@ export function useSample(visible: boolean) {
       ? directory.data.data
       : last
   const acquisition = useAction(async (input: Command | string) => {
-    if (typeof input === "string") return savedSearch(input)
+    setRetryable(false)
+    if (typeof input === "string") {
+      try {
+        return await savedSearch(input, undefined, uncertain)
+      } catch (error) {
+        if (uncertain && missingReceipt(error)) setRetryable(true)
+        throw error
+      }
+    }
     try {
       return await findTraders(input)
     } catch (error) {
@@ -42,7 +53,14 @@ export function useSample(visible: boolean) {
     if (!reply) return
     setLast(reply.data)
     setUncertain(undefined)
+    setHistorical(reply.historical)
+    if (reply.historical && reply.data.selected === opened) {
+      setSample(undefined)
+      setSubject(undefined)
+      setOpened(undefined)
+    }
     if (reply.board) {
+      setOpened(reply.data.selected!)
       setSubject((current) => current ?? reply.board?.rows[0]?.address)
       setSample(reply.board)
     }
@@ -59,6 +77,8 @@ export function useSample(visible: boolean) {
     pending: acquisition.isPending || directory.isFetching,
     error: acquisition.error ?? directory.error,
     uncertain,
+    historical,
+    retry: retryable && uncertain ? () => submit(uncertain) : undefined,
     check: (reference: string) => submit(reference),
     refresh: directory.refetch,
     scan: () =>

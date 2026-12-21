@@ -93,6 +93,8 @@ class DiscoverySampleTests(TestCase):
             self.assertEqual([(r.address,r.events) for r in pair.buyers],[(wallet(27),1)])
             self.assertEqual(pair.basis.additional,1)
             self.assertEqual(pair.basis.participants,4)
+            self.assertEqual(pair.buyers[0].activity.ambiguous,1)
+            self.assertIsNone(pair.buyers[0].activity.bought_usdc)
             self.assertEqual(scanned()[0],pair)
             self.assertEqual(calls,[("overall","all","PNL",100),("overall","week","PNL",100),
                                     {"taker_only":False,"page_size":500}])
@@ -111,6 +113,18 @@ class DiscoverySampleTests(TestCase):
             with self.assertRaises(WorkspaceError):
                 explore.wallet("predictions","all",wallet(27),discovery=pair.revision)
             capture.assert_called_once()
+
+    def test_observed_cash_keeps_both_roles_separate_from_buy_denominators(self):
+        from polysia.discovery_sample import activity
+        leg = dict(asset="1",condition="a",at="2026-01-01T00:00:00+00:00",shares="2.5",price="0.4",
+                   transaction="0x"+"1"*64,side="BUY")
+        fills = [leg,leg|dict(shares="5"), leg|dict(asset="3",condition="b",price="0.000000000000000001"),
+                 leg|dict(side="SELL",at="2026-01-02T00:00:00+00:00")]
+        facts = activity(fills)
+        self.assertEqual((facts["days"],facts["markets"],facts["purchases"],facts["purchased_markets"]),(2,2,3,2))
+        self.assertEqual(facts["bought_usdc"],"3.0000000000000000025")
+        self.assertEqual(facts["turnover_usdc"],"4.0000000000000000025")
+        self.assertIsNone(activity(fills+[leg])["turnover_usdc"])
 
     def test_priority_does_not_infer_silence_from_a_partial_feed(self):
         from datetime import UTC,datetime,timedelta

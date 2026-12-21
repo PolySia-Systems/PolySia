@@ -12,6 +12,7 @@ from polysia.research import (
     EntryExample,
     DraftCreate,
     DraftEdit,
+    DiscoveryLayout,
     ExistingRevision,
     Family,
     Identifier,
@@ -78,7 +79,19 @@ class SampleScope(Strict):
     boards: list[SampleBoard]
 
 
+class ObservedActivity(Strict):
+    days: int
+    markets: int
+    purchases: int
+    purchased_markets: int
+    bought_usdc: Amount | None
+    turnover_usdc: Amount | None
+    ambiguous: int
+    latest: Instant
+
+
 class Buyer(AddressQuery):
+    activity: ObservedActivity = None
     name: str
     side: Literal["BUY"]
     event: str
@@ -207,6 +220,7 @@ class SearchGrant(Strict):
     phase: Literal["ready", "running", "paused", "stopped", "complete"]
     reason: str
     units: int
+    minutes: int
     cycles: int
     completed: int
     used: int
@@ -223,6 +237,7 @@ class SearchHistory(Strict):
     now_ms: int
     history: list[SearchGrant]
     selected: Identifier | None
+    request: StartSearch | ChangeSearch | None
     sample: DiscoverySample | None
 
 
@@ -462,12 +477,14 @@ class Selection(SelectionReceipt):
 
 
 class Preferences(Allocation):
+    discovery_layout: DiscoveryLayout = None
     appearance: Appearance
     table_spacing: TableSpacing = "auto"
     time_zone: str
 
 
 class PreferenceChanges(Strict):
+    discovery_layout: DiscoveryLayout = choice("research columns", "Unchanged", owner="Settings")
     budget_usd: Money = choice("USD per strategy", "Unchanged", owner="Settings", timing="New draft defaults after save")
     entry_usd: Money = choice("USD per entry including costs", "Unchanged", owner="Settings", timing="New draft defaults after save")
     policy: Policy = choice("base exit", "Unchanged", owner="Settings", timing="New draft defaults after save")

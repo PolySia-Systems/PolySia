@@ -1,0 +1,127 @@
+import type { useSample } from "../state/use-sample"
+import { Button } from "@/components/ui/button"
+import { ChoiceMenu } from "@/components/controls"
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
+import { observationTime } from "@/platform/format/time"
+
+const unitChoices = { "3": "3 attempts", "6": "6 attempts", "9": "9 attempts", "12": "12 attempts" }
+const durationChoices = {
+  "3": "3 minutes",
+  "5": "5 minutes",
+  "15": "15 minutes",
+  "30": "30 minutes",
+}
+const cycleChoices = { "1": "Once", "2": "Twice · 90 s apart" }
+const reasons: Record<string, string> = {
+  storage: "Storage margin reached. Check the latest backup.",
+  expired: "The grant expired. Start a new search to update it.",
+  restored: "The original grant is inactive after restore.",
+  limit: "The grant has no remaining time or attempts.",
+  stale: "The source is no longer fresh.",
+  retired: "No future checks. Saved bookmarks remain in Library.",
+  rate_limited: "Provider limit reached. Wait before resuming.",
+}
+export function SearchControls({
+  discovery: d,
+  zone,
+}: {
+  discovery: ReturnType<typeof useSample>
+  zone: string
+}) {
+  const { limits, status, setLimits } = d
+  const blocked = d.pending || !!d.uncertain
+  const format = (ms: number) => observationTime(ms, zone, true)
+  return (
+    <Collapsible>
+      <CollapsibleTrigger>
+        Limits and history · {limits.units} attempts · {limits.cycles === 1 ? "once" : "two checks"}
+      </CollapsibleTrigger>
+      <CollapsibleContent>
+        <div className="grid gap-3 pt-2">
+          <div className="flex flex-wrap gap-2">
+            <ChoiceMenu
+              label="Cycles"
+              options={cycleChoices}
+              value={String(limits.cycles) as keyof typeof cycleChoices}
+              onChange={(v) =>
+                setLimits({
+                  ...limits,
+                  cycles: v === "1" ? 1 : 2,
+                  units: Math.max(Number(v) * 3, limits.units),
+                })
+              }
+            />
+            <ChoiceMenu
+              label="Total public attempts"
+              options={unitChoices}
+              unavailable={(v) => Number(v) < limits.cycles * 3}
+              value={String(limits.units) as keyof typeof unitChoices}
+              onChange={(v) => setLimits({ ...limits, units: Number(v) })}
+            />
+            <ChoiceMenu
+              label="Grant expires in"
+              options={durationChoices}
+              value={String(limits.minutes) as keyof typeof durationChoices}
+              onChange={(v) => setLimits({ ...limits, minutes: Number(v) })}
+            />
+          </div>
+          <p className="text-caption">
+            Up to {limits.units} provider attempts including retries. Reusing an available page
+            costs no attempt. A second check can continue after leaving. Standing lookups are
+            separate.
+          </p>
+          {!!status?.history.length && (
+            <div className="divide-y border-y">
+              {status.history.map((g, i) => (
+                <div key={g.search} className="grid gap-1 py-2 text-caption">
+                  <strong>
+                    {!g.current && "Historical · "}Search {status.history.length - i} · {g.phase} ·{" "}
+                    {g.completed}/{g.cycles} complete · {g.used} of {g.units} attempts
+                  </strong>
+                  <p>
+                    {g.pages} pages in progress · {g.units - g.used} attempts left · Expires{" "}
+                    {format(g.expires_ms)}
+                  </p>
+                  {g.reason && (
+                    <p>
+                      {reasons[g.reason] ??
+                        "The source could not be verified. Check availability before resuming."}
+                    </p>
+                  )}
+                  {g.phase === "ready" && <p>Next check due {format(g.due_ms)}</p>}
+                  <div className="flex flex-wrap gap-2">
+                    <Button variant="outline" disabled={blocked} onClick={() => d.check(g.search)}>
+                      {!g.current || g.expires_ms <= status.now_ms
+                        ? "Check closed grant"
+                        : g.available
+                          ? "Open dated result"
+                          : "Check progress"}
+                    </Button>
+                    {g.current && g.resumable && (
+                      <Button
+                        variant="outline"
+                        disabled={blocked}
+                        onClick={() => d.change("resume", g.search, g.generation)}
+                      >
+                        Resume within grant
+                      </Button>
+                    )}
+                    {g.current && g.phase !== "stopped" && (
+                      <Button
+                        variant="ghost"
+                        disabled={blocked}
+                        onClick={() => d.change("stop", g.search, g.generation)}
+                      >
+                        Stop &amp; retire
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </CollapsibleContent>
+    </Collapsible>
+  )
+}
