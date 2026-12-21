@@ -36,19 +36,25 @@ function mismatch(): never {
   throw new ReadError("Search receipt mismatch. Check the original request.")
 }
 
-// Transport checks only. The server owns the action list. A settled snapshot
-// is immutable under its control ID, including across mode changes.
-function matchesSnapshot(old: Grant, next: Grant) {
-  if (
-    old.units !== next.units ||
-    old.cycles !== next.cycles ||
-    old.minutes !== next.minutes ||
-    old.expires_ms !== next.expires_ms ||
-    next.generation < old.generation ||
-    next.used < old.used ||
-    next.completed < old.completed
+// A receipt is an observation between the submitted view and the latest
+// snapshot. Usage may increase in flight but cannot be refunded or reassigned.
+type Observation = Grant | Confirmation["effect"]
+function inOrder(earlier: Observation, later: Observation) {
+  return (
+    earlier.search === later.search &&
+    earlier.units === later.units &&
+    earlier.cycles === later.cycles &&
+    earlier.minutes === later.minutes &&
+    earlier.expires_ms === later.expires_ms &&
+    earlier.generation <= later.generation &&
+    earlier.used <= later.used &&
+    earlier.completed <= later.completed
   )
-    return false
+}
+
+// Only the server supplies actions. Preserve settled evidence by control ID.
+function matchesSnapshot(old: Grant, next: Grant) {
+  if (!inOrder(old, next)) return false
   if (old.control !== next.control) return next.generation > old.generation
   if (old.ceiling !== next.ceiling) return false
   return (
@@ -78,10 +84,24 @@ export function searchView(data: Ledger, before?: SearchState, submitted?: Comma
     }
     history.push(grant)
     if (!grant.current) continue
-    const receipt =
-      search === data.selected && submitted && data.applied
-        ? { effect: data.applied, action: submitted.action }
-        : old?.receipt
+    let receipt = old?.receipt
+    if (search === data.selected && submitted && data.applied) {
+      if (old && !inOrder(old.grant, data.applied)) mismatch()
+      if (
+        submitted.action !== "start" &&
+        (!old ||
+          submitted.generation !== old.grant.generation ||
+          data.applied.generation !== submitted.generation + 1 ||
+          // The operation targets the exact observed generation. Only a
+          // running job can have charges in flight at that same revision.
+          (old.grant.phase !== "running" &&
+            (old.grant.used !== data.applied.used ||
+              old.grant.completed !== data.applied.completed)) ||
+          (submitted.action !== "limit" && data.applied.ceiling !== old.grant.ceiling))
+      )
+        mismatch()
+      receipt = { effect: data.applied, action: submitted.action }
+    }
     verified.set(search, { grant, receipt })
   }
   return {
@@ -115,14 +135,7 @@ function history(data: Ledger, reference?: string, submitted?: Command, cursor?:
       reference !== request.reference ||
       applied.reference !== reference ||
       applied.lifetime !== request.lifetime ||
-      applied.search !== selected.search ||
-      applied.units !== selected.units ||
-      applied.cycles !== selected.cycles ||
-      applied.minutes !== selected.minutes ||
-      applied.expires_ms !== selected.expires_ms ||
-      applied.used > selected.used ||
-      applied.completed > selected.completed ||
-      applied.generation > selected.generation ||
+      !inOrder(applied, selected) ||
       (applied.reference === selected.control && applied.ceiling !== selected.ceiling) ||
       (request.action === "start"
         ? request.units !== applied.units ||

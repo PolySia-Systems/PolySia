@@ -1919,7 +1919,7 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
   const warning = page.getByRole("alert").filter({ hasText: "Requested cap" })
   await expect(warning).toBeInViewport({ ratio: 1 })
   await expect(button(page, "Check search receipt")).toBeFocused()
-  for (let i = 0; i < 9; i++) {
+  for (let i = 0; i < 13; i++) {
     await button(page, "Check search receipt").click()
     await expect(page.getByText(/Search receipt mismatch/)).toBeVisible()
     await expect(button(page, "Start two checks")).toBeDisabled()
@@ -2254,6 +2254,12 @@ async function exerciseColumns(
   await page.setViewportSize({ width: 390, height: 844 })
   await expect(page.getByText(/pin paused/)).toBeVisible()
   await expect(grid.getByRole("checkbox", { checked: true })).toHaveCount(2)
+  // The heading observer can move Compare during resize. Verify the one
+  // actionable target before measuring every control on the settled layout.
+  const compare = button(page, "Compare 2 selected traders")
+  await expect(compare).toHaveCount(1)
+  await expect(compare).toBeInViewport({ ratio: 1 })
+  await compare.click({ trial: true })
   await reflow(page)
   await capture(page, info, "columns-narrow")
   await page.setViewportSize({ width: 1440, height: 900 })
@@ -2399,6 +2405,11 @@ async function searchReplies(
             ...(checks === 6 && { lifetime: worker }),
             ...(checks === 7 && { ceiling: 5 }),
             ...(checks === 8 && { used: 5 }),
+            // An authentic current state cannot repair a contradictory receipt.
+            ...(checks === 10 && { used: 2 }),
+            ...(checks === 11 && { completed: 0 }),
+            ...(checks === 12 && { generation: 4 }),
+            ...(checks === 13 && { used: 4 }),
           }
         : applied,
       request: editing ? stored : { ...stored, units },
@@ -2443,7 +2454,7 @@ async function searchReplies(
       flow.requested.resolve()
       await flow.release.promise
     }
-    if (resuming || (verifying && checks === 10)) listed = json.history
+    if (resuming || (verifying && checks === 14)) listed = json.history
     await route.fulfill({ json })
     if (resuming) flow.delivered.resolve()
   })
