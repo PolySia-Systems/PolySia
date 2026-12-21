@@ -318,6 +318,15 @@ def inspect(reference=None, *, cursor=None):
             ORDER BY (request->'applied'->>'generation')::int DESC LIMIT 1
         ) AS last_change FROM public.discovery_searches s WHERE phase!='stopped'
             OR id=%s ORDER BY created_ms DESC,id""", (target["search_id"] if reference else None,)).fetchall()
+        # Only the selected grant needs its bounded authority history.
+        # Exclude viewers joining an existing job. They hold no new lease.
+        controls = []
+        if reference:
+            key = target["search_id"]
+            controls = [r["effect"] for r in cur.execute("""
+                SELECT request->'applied' AS effect FROM public.discovery_requests
+                WHERE search_id=%s AND (reference=search_id OR request->'command'->>'action'<>'start')
+                ORDER BY (request->'applied'->>'generation')::int""", (key,)).fetchall()]
         result = None
         history = []
         for row in rows:
@@ -339,7 +348,7 @@ def inspect(reference=None, *, cursor=None):
                                 resumable=phase=="paused" and authorized(row, state), current=active))
         if cursor and not result:
             raise conflict()
-        return dict(lifetime=state["lifetime"], now_ms=state["now"], history=history,
+        return dict(lifetime=state["lifetime"], now_ms=state["now"], history=history, controls=controls,
                     request=target["request"]["command"] if reference else None,
                     applied=target["request"]["applied"] if reference else None,
                     selected=str(target["search_id"]) if reference else None, sample=result)

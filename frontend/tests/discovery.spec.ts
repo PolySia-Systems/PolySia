@@ -1919,26 +1919,29 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
   const warning = page.getByRole("alert").filter({ hasText: "Requested cap" })
   await expect(warning).toBeInViewport({ ratio: 1 })
   await expect(button(page, "Check search receipt")).toBeFocused()
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < 8; i++) {
     await button(page, "Check search receipt").click()
     await expect(page.getByText(/Search receipt mismatch/)).toBeVisible()
     await expect(button(page, "Start two checks")).toBeDisabled()
     await expect(button(page, "Resume within grant")).toHaveCount(0)
     await expect(warning).toContainText("3 of 6 attempts spent")
   }
+  await limits.click()
+  await expect(limits).toHaveAttribute("aria-expanded", "false")
   await button(page, "Check search receipt").click()
+  await expect(limits).toHaveAttribute("aria-expanded", "true")
   await expect(
-    page.getByText(/Confirmed cap 2 · 3 spent at change.*Current cap 5 · 3 spent/)
+    page.getByText(/Confirmed cap 2 · 3 spent at change.*Current cap 5 · 4 spent/)
   ).toBeVisible()
   await expect(page.getByRole("group", { name: "Search allowance 1" })).toBeFocused()
   await expect(button(page, "Open dated result")).toBeInViewport({ ratio: 1 })
-  await expect(page.getByText(/2 attempts left/)).toBeVisible()
+  await expect(page.getByText(/1 attempts left/)).toBeVisible()
   await expect(button(page, "Resume within grant")).toBeInViewport({ ratio: 1 })
   await button(page, "Resume within grant").click()
   await expect(page.getByText(/Resume requested/)).toBeInViewport({ ratio: 1 })
   await button(page, "Check search receipt").click()
   await expect(
-    page.getByText(/Confirmed resume · cap 5 · 3 spent at change.*Current cap 1 · 4 spent/)
+    page.getByText(/Confirmed resume · cap 5 · 4 spent at change.*Current cap 1 · 5 spent/)
   ).toBeVisible()
   await expect(page.getByText(/0 attempts left/)).toBeVisible()
   await expect(button(page, "Resume within grant")).toHaveCount(0)
@@ -2164,6 +2167,7 @@ async function searchReplies(
   const lifetime = "f025abd3-938e-40f5-8561-6bf1041da911"
   let stored: { reference: string; [key: string]: unknown } | undefined
   let sample: unknown
+  let committed: unknown[] = []
   let checks = 0
   let expires = 0
   await page.route(/\/api\/explore-sample(?:\?.*)?$/, (route) => {
@@ -2177,6 +2181,7 @@ async function searchReplies(
           selected: null,
           request: null,
           applied: null,
+          controls: [],
           sample: null,
           history: [],
         },
@@ -2188,7 +2193,7 @@ async function searchReplies(
           expect(stored).toMatchObject({
             lifetime,
             action: "resume",
-            generation: 4,
+            generation: 7,
             search: "ab154ac3-4ba8-4a47-8df9-52ac155f1381",
           })
           checks = 0
@@ -2240,8 +2245,8 @@ async function searchReplies(
           ...previous,
           reference,
           phase: resuming ? "ready" : "paused",
-          generation: resuming ? 5 : 3,
-          used: 3,
+          generation: resuming ? 8 : 3,
+          used: resuming ? 4 : 3,
           completed: 1,
           ceiling: resuming ? 5 : 2,
         }
@@ -2250,26 +2255,51 @@ async function searchReplies(
     // both a resume and a claim. A subsequent real edit must still recover.
     const later = resuming || (editing && checks >= 4)
     const release = later && checks === 5
+    const raised = {
+      ...applied,
+      reference: "14c25b35-3874-4a2d-b9ea-4ba66afe7da2",
+      generation: 4,
+      phase: release ? "ready" : "paused",
+      ceiling: 5,
+    }
+    const resume = {
+      ...raised,
+      reference: "3199a856-80a3-4f34-963b-be0c8ff6aa35",
+      generation: 5,
+      phase: "ready",
+    }
+    const advanced = editing && !resuming && checks >= 7
     const last_change = resuming
       ? {
           ...applied,
           reference: "5cbcaff6-a805-4fb6-add6-9678dab70934",
-          generation: 7,
+          generation: 10,
           phase: "paused",
           ceiling: 1,
-          used: 4,
+          used: 5,
         }
-      : later
+      : advanced
         ? {
-            ...applied,
-            reference: "14c25b35-3874-4a2d-b9ea-4ba66afe7da2",
-            generation: 4,
-            phase: release ? "ready" : "paused",
-            ceiling: 5,
+            ...raised,
+            reference: "cf31472d-f1be-4547-bf08-77b49282df5e",
+            generation: checks === 7 ? 6 : 7,
+            used: 4,
           }
-        : editing
-          ? applied
-          : previous
+        : later
+          ? raised
+          : editing
+            ? applied
+            : previous
+    const controls = resuming
+      ? [...committed, applied, last_change]
+      : advanced
+        ? [previous, applied, raised, ...(checks === 8 ? [] : [resume]), last_change]
+        : later
+          ? [previous, applied, last_change]
+          : editing
+            ? [previous, applied]
+            : [previous]
+    if (advanced && checks === 9) committed = controls
     if (!editing) expect(terms).toEqual({ lifetime, action: "start", minutes: 5, cycles, units: 6 })
     return route.fulfill({
       json: {
@@ -2277,6 +2307,7 @@ async function searchReplies(
         now_ms,
         selected,
         applied,
+        controls,
         request: editing ? stored : { ...stored, units },
         sample:
           lookup && !loseFirst
@@ -2286,7 +2317,7 @@ async function searchReplies(
           {
             search: selected,
             last_change,
-            generation: resuming ? 7 : later ? (checks === 6 ? 5 : 4) : editing ? 3 : 2,
+            generation: editing ? (checks === 6 ? 5 : last_change.generation) : 2,
             phase: editing ? last_change.phase : loseFirst ? "ready" : "complete",
             reason: editing && !release ? "adjusted" : "",
             units,
@@ -2295,7 +2326,13 @@ async function searchReplies(
             cycles,
             completed: 1,
             used:
-              editing && checks === 3 ? 1 : resuming || (later && [4, 6].includes(checks)) ? 4 : 3,
+              editing && checks === 3
+                ? 1
+                : resuming
+                  ? 5
+                  : advanced || (later && [4, 6].includes(checks))
+                    ? 4
+                    : 3,
             due_ms: now_ms + 90000,
             expires_ms: expires + (editing && checks === 2 ? 1500000 : 0),
             pages: 0,

@@ -106,6 +106,8 @@ class Limits(TestCase):
             self.assertEqual(receipt["selected"],str(search))
             self.assertEqual(receipt["request"],request.model_dump())
             self.assertEqual(receipt["history"][0]["minutes"],4)
+            self.assertEqual([x["reference"] for x in receipt["controls"]],[str(search)])
+        self.assertEqual(jobs.inspect()["controls"],[])
         with self.assertRaises(WorkspaceError):
             jobs.submit(first.model_copy(update={"units":5}))
         generation, index = jobs.claim(search)
@@ -151,11 +153,15 @@ class Limits(TestCase):
         self.assertEqual(original["applied"],changes[0])
         latest = next(g for g in original["history"] if g["search"]==str(search))
         self.assertEqual(latest["last_change"],changes[1])
+        self.assertEqual(original["controls"][1:],changes)
         self.assertEqual((original["applied"]["ceiling"], latest["ceiling"], latest["used"]),(0,4,1))
         self.assertIsNone(jobs.claim(search))
         resume = ChangeSearch(action="resume",lifetime=lifetime,reference=str(uuid4()),
                               search=str(search),generation=raised)
         jobs.submit(resume)
+        trail = jobs.inspect(changes[0]["reference"])["controls"]
+        self.assertEqual([(x["phase"],x["ceiling"],x["used"]) for x in trail],
+                         [("ready",5,0),("paused",0,1),("paused",4,1),("ready",4,1)])
         with connect() as db:
             db.execute(backup_contract.CHECK)
             # Changing both current and applied caps must not turn a resume

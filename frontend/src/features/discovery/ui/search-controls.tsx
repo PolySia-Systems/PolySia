@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from "react"
+import { useLayoutEffect, useRef, useState } from "react"
 import { Alert } from "@/components/ui/alert"
 import type { useSample } from "../state/use-sample"
 import { Button } from "@/components/ui/button"
@@ -92,7 +92,13 @@ const reasons: Record<string, string> = {
   retired: "No future checks. Saved bookmarks remain in Library.",
   rate_limited: "Provider limit reached. Wait before resuming.",
 }
-function Unconfirmed({ discovery: d }: { discovery: ReturnType<typeof useSample> }) {
+function Unconfirmed({
+  discovery: d,
+  reveal,
+}: {
+  discovery: ReturnType<typeof useSample>
+  reveal: () => void
+}) {
   const request = d.uncertain!
   const original =
     request.action === "start" ? null : d.status?.history.find((g) => g.search === request.search)
@@ -136,12 +142,21 @@ function Unconfirmed({ discovery: d }: { discovery: ReturnType<typeof useSample>
         ref={verify}
         disabled={d.pending}
         focusableWhenDisabled
-        onClick={() => d.check(request.reference)}
+        onClick={() => {
+          reveal()
+          void d.check(request.reference)
+        }}
       >
         Check search receipt
       </Button>
       {d.retry && (
-        <Button disabled={d.pending} onClick={d.retry}>
+        <Button
+          disabled={d.pending}
+          onClick={() => {
+            reveal()
+            void d.retry?.()
+          }}
+        >
           Retry identical request
         </Button>
       )}
@@ -162,25 +177,22 @@ export function SearchControls({
   const latest = status?.history.find((g) => g.search === receipt?.search)
   const recovering = useRef(false)
   const restored = useRef<HTMLDivElement>(null)
-  const disclosure = useRef<HTMLButtonElement>(null)
+  const [open, setOpen] = useState(false)
   useLayoutEffect(() => {
     if (d.uncertain) recovering.current = true
     else if (recovering.current && !d.pending && latest) {
       recovering.current = false
-      const target = restored.current?.getClientRects().length
-        ? restored.current
-        : disclosure.current
-      target?.focus({ preventScroll: true })
-      target?.scrollIntoView({ block: "center" })
+      restored.current?.focus({ preventScroll: true })
+      restored.current?.scrollIntoView({ block: "center" })
     }
   }, [d.uncertain, d.pending, latest])
   const format = (ms: number) => observationTime(ms, zone, true)
   return (
     <>
       {" "}
-      {d.uncertain && <Unconfirmed discovery={d} />}
-      <Collapsible>
-        <CollapsibleTrigger ref={disclosure}>
+      {d.uncertain && <Unconfirmed discovery={d} reveal={() => setOpen(true)} />}
+      <Collapsible open={open} onOpenChange={setOpen}>
+        <CollapsibleTrigger disabled={!!d.uncertain && d.pending}>
           Scope and limits · {limits.units} attempts · {limits.cycles === 1 ? "once" : "two checks"}
         </CollapsibleTrigger>
         <CollapsibleContent>

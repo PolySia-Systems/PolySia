@@ -89,7 +89,8 @@ BEGIN
                   OR (action<>'limit' AND cap<>prior_cap)
                   OR ((gen=epoch+1 OR prior='limit') AND (spent<>used OR done<>completed))
                   OR (prior='limit' AND gen<>epoch+1)
-                  OR (action='resume' AND gen=epoch+1 AND prior<>'limit')))
+                  OR (prior<>'limit' AND (done-completed>gen-epoch-1-(action='resume')::integer
+                      OR (action='resume' AND gen=epoch+2 AND spent<>used)))))
               OR (action='resume' AND (spent>=cap OR done>=(s.scope->>'cycles')::int))
               OR (successor IS NULL AND (
                   cap<>coalesce(s.scope->>'ceiling',s.scope->>'units')::int

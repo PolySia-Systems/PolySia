@@ -9286,6 +9286,14 @@
               }
             ]
           },
+          "controls": {
+            "items": {
+              "$ref": "#/components/schemas/AppliedSearch"
+            },
+            "maxItems": 129,
+            "title": "Controls",
+            "type": "array"
+          },
           "history": {
             "items": {
               "$ref": "#/components/schemas/SearchGrant"
@@ -9343,6 +9351,7 @@
           }
         },
         "required": [
+          "controls",
           "lifetime",
           "now_ms",
           "history",

@@ -262,6 +262,7 @@ class SearchGrant(Strict):
 
 
 class SearchHistory(Strict):
+    controls: Annotated[list[AppliedSearch], Field(max_length=129)]
     lifetime: Identifier
     now_ms: int
     history: list[SearchGrant]

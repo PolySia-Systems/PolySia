@@ -49,31 +49,46 @@ function controllingChange(change: Effect) {
   )
 }
 
-function successor(effect: Effect, last: Effect) {
-  // A control transition revokes the worker lease. Only a separate claim
-  // can consume attempts or publish a cycle. Only a limit can change the cap.
-  const steps = last.generation - effect.generation
-  if (!steps) return identical(last, effect)
+function followsControl(prior: Effect, next: Effect) {
+  // Adjacent *recorded commands* only. A paused lease cannot consume, publish
+  // or skip a generation. A fresh worker claim takes its own generation.
+  const steps = next.generation - prior.generation
   if (
-    steps < 0 ||
-    last.reference === effect.reference ||
-    effect.phase === "stopped" ||
-    last.used < effect.used ||
-    last.completed < effect.completed
+    prior.phase === "stopped" ||
+    steps <= 0 ||
+    next.used < prior.used ||
+    next.completed < prior.completed ||
+    (next.phase !== "paused" && next.ceiling !== prior.ceiling)
   )
     return false
-  if (steps === 1) {
-    if (last.used !== effect.used || last.completed !== effect.completed) return false
-    if (last.phase !== "paused" && last.ceiling !== effect.ceiling) return false
-    if (last.phase === "ready" && effect.phase !== "paused") return false
-  }
+  if (prior.phase === "paused")
+    return steps === 1 && prior.used === next.used && prior.completed === next.completed
+  // An automatic pause also takes a generation before a user can resume.
+  const workers = steps - 1 - Number(next.phase === "ready")
+  return (
+    workers >= next.completed - prior.completed &&
+    next.used <= prior.ceiling &&
+    (workers > 0 || next.used === prior.used)
+  )
+}
+
+function controlPath(controls: Effect[], grant: Grant) {
+  const end = grant.last_change
   if (
-    steps === 2 &&
-    effect.phase === "paused" &&
-    (last.used !== effect.used || last.completed !== effect.completed)
+    controls[0]?.generation !== 1 ||
+    !identical(controls.at(-1), end) ||
+    new Set(controls.map((c) => c.reference)).size !== controls.length
   )
     return false
-  return true
+  return controls.every(
+    (change, i) =>
+      sameGrant(change, end) &&
+      change.lifetime === end.lifetime &&
+      change.ceiling <= change.units &&
+      change.used <= change.units &&
+      controllingChange(change) &&
+      (!i || followsControl(controls[i - 1]!, change))
+  )
 }
 function currentGrant(g: Grant, lifetime: string, now: number) {
   const change = g.last_change
@@ -105,8 +120,10 @@ function currentGrant(g: Grant, lifetime: string, now: number) {
 }
 function appliedEffect(data: Ledger, grant: Grant, command: Command, before?: Ledger) {
   const effect = data.applied
+  const controls = data.controls
   if (
     !effect ||
+    !controlPath(controls, grant) ||
     effect.reference !== command.reference ||
     effect.lifetime !== command.lifetime ||
     !sameGrant(grant, effect) ||
@@ -131,20 +148,27 @@ function appliedEffect(data: Ledger, grant: Grant, command: Command, before?: Le
     return (
       (effect.phase === "ready" || effect.phase === "running") &&
       effect.ceiling === command.units &&
-      (effect.search !== effect.reference ||
-        (effect.generation === 1 &&
-          controllingChange(effect) &&
-          successor(effect, grant.last_change)))
+      (effect.search === effect.reference
+        ? identical(effect, controls[0])
+        : !controls.some((c) => c.reference === effect.reference) &&
+          (!prior ||
+            (effect.generation >= prior.generation &&
+              effect.used >= prior.used &&
+              effect.completed >= prior.completed)) &&
+          (effect.generation !== 1 ||
+            (effect.phase === "ready" && !effect.used && !effect.completed)))
     )
+  const index = controls.findIndex((c) => c.reference === command.reference)
   if (
     !prior?.current ||
+    index < 1 ||
+    !identical(prior.last_change, controls[index - 1]) ||
+    !identical(effect, controls[index]) ||
     prior.generation !== command.generation ||
     before?.lifetime !== command.lifetime ||
     effect.generation !== command.generation + 1 ||
     effect.used < prior.used ||
     effect.used > Math.max(prior.used, prior.ceiling) ||
-    !controllingChange(effect) ||
-    !successor(effect, grant.last_change) ||
     (command.action === "resume" && !prior.resumable) ||
     effect.completed < prior.completed ||
     (prior.phase !== "running" &&
@@ -169,6 +193,7 @@ function history(
   const command = data.request
   if (
     !!reference !== !!selected ||
+    !!reference !== !!data.controls.length ||
     !!reference !== !!data.applied ||
     !!reference !== !!command ||
     !!reference !== !!data.selected ||
