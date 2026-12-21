@@ -37,7 +37,7 @@ async function openEvidence(page: Page, open: () => Promise<void>, amount: strin
 const option = async (p: Page, label: string, name: string) => {
   await p.getByRole("combobox", { name: label }).click()
   await p.getByRole("option", { name, exact: true }).click()
-  // Base UI can keep a closed list mounted after its exit transition.
+  // Base UI can keep a closed list mounted but hidden.
   await expect(p.locator('[role="option"]:visible')).toHaveCount(0)
 }
 async function capture(p: Page, info: TestInfo, id: string) {
@@ -1069,9 +1069,26 @@ test("keyboard and wallet selection stay scoped through pagination and history",
   await expect(leaders).toContainText("Northstar")
   await expect(by).toContainText("PnL")
   expect(cold).toEqual([])
-  await option(page, "Rank by", "Volume")
+  const sortReply = Promise.withResolvers<void>()
+  await page.route(
+    board,
+    async (route) => {
+      await sortReply.promise
+      await route.fallback()
+    },
+    { times: 1 }
+  )
+  try {
+    await option(page, "Rank by", "Volume")
+    await expect.poll(() => cold.length).toBe(1)
+    await expect(by).toBeFocused()
+    await expect(by).toBeInViewport({ ratio: 1 })
+  } finally {
+    sortReply.resolve()
+  }
   await expect(leaders).toContainText("meridian.eth")
   await expect(by).toContainText("Volume")
+  await expect(by).toBeFocused()
   expect(cold).toHaveLength(1)
   await page.goBack()
   await expect(by).toContainText("PnL")

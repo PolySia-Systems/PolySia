@@ -470,47 +470,45 @@ export function Discovery({
           />
         </div>
         {hasRows && (
-          <>
-            <div
-              ref={observeViewControls}
-              className="flex flex-1 @max-[18rem]:basis-full @min-[57rem]:hidden"
-            >
-              <Segments
-                className="flex-1"
-                label="View"
-                options={views}
-                value={view}
-                onChange={(next) => {
-                  setNarrow(singlePane())
-                  chartRequested.current = next === "chart" && view !== next
-                  setView(next)
-                }}
-                icons={{ table: <Table2 />, chart: <ChartColumn /> }}
-              />
-            </div>
-            {hasVolume(family) && (
-              <div
-                ref={sortMenu}
-                hidden={!compactSort}
-                className="@max-[18rem]:w-full"
-                onFocus={(event) => {
-                  sortFocus.current = event.target
-                }}
-                onBlur={(event) => {
-                  if (event.target.getClientRects().length) sortFocus.current = null
-                }}
-              >
-                <ChoiceMenu
-                  label="Rank by"
-                  options={metrics}
-                  prefix="By "
-                  className="min-w-[6.25rem] @max-[36rem]:text-xs @max-[18rem]:w-full"
-                  value={sort}
-                  onChange={sortBy}
-                />
-              </div>
-            )}
-          </>
+          <div
+            ref={observeViewControls}
+            className="flex flex-1 @max-[18rem]:basis-full @min-[57rem]:hidden"
+          >
+            <Segments
+              className="flex-1"
+              label="View"
+              options={views}
+              value={view}
+              onChange={(next) => {
+                setNarrow(singlePane())
+                chartRequested.current = next === "chart" && view !== next
+                setView(next)
+              }}
+              icons={{ table: <Table2 />, chart: <ChartColumn /> }}
+            />
+          </div>
+        )}
+        {hasVolume(family) && (
+          <div
+            ref={sortMenu}
+            hidden={!compactSort}
+            className="@max-[18rem]:w-full"
+            onFocus={(event) => {
+              sortFocus.current = event.target
+            }}
+            onBlur={(event) => {
+              if (event.target.getClientRects().length) sortFocus.current = null
+            }}
+          >
+            <ChoiceMenu
+              label="Rank by"
+              options={metrics}
+              prefix="By "
+              className="min-w-[6.25rem] @max-[36rem]:text-xs @max-[18rem]:w-full"
+              value={sort}
+              onChange={sortBy}
+            />
+          </div>
         )}
       </div>
       {hidden > 0 && (
