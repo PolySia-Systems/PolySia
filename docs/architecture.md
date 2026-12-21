@@ -90,7 +90,7 @@ Change the owning schema and verify actual producer and consumer behavior when a
 
 The repository is public. On 2026-12-03 the owner deferred choosing a project-wide license for original PolySia code. Third-party notices remain attached to their components.
 
-Fresh PostgreSQL deployments start from the canonical schema revision 12. Reconstruct disposable test state from fixtures. Workspace backup v1 and compatible application updates require representative fixture qualification and separate recovery safeguards. [Operator recovery](recovery.md)
+Fresh PostgreSQL deployments start from the canonical schema revision 13. Reconstruct disposable test state from fixtures. Workspace backup v1 and compatible application updates require representative fixture qualification and separate recovery safeguards. [Operator recovery](recovery.md)
 
 ## Shadow execution and reporting
 

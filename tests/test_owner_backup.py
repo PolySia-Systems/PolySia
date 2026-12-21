@@ -124,6 +124,8 @@ class Archive(unittest.TestCase):
         self.assertTrue(state["ready"])
         self.assertEqual(state["schema"], foundation.SCHEMA_VERSION)
         for alter, restore, error in (
+            ("ALTER TABLE discovery_pages RENAME TO readiness_test_pages",
+             "ALTER TABLE readiness_test_pages RENAME TO discovery_pages", "schema_missing"),
             ("ALTER TABLE draft_receipts RENAME TO readiness_test_receipts",
              "ALTER TABLE readiness_test_receipts RENAME TO draft_receipts", "schema_missing"),
             ("ALTER TABLE watched_wallets RENAME TO readiness_test_wallets",

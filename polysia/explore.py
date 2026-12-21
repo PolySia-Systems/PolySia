@@ -373,10 +373,6 @@ def ranking_scope(family, period, category, sort):
                 definitions=metric_definitions(family, period, category))
 
 
-def sample():
-    return sample_projection(*discovery_sample.scan())
-
-
 def sample_projection(page, frame):
     ranked = dict(ranking_scope("predictions","all","overall","pnl"), rows=page["rows"][:data.PAGE_SIZE],
                   observed_at=page["observed_at"], stale=False, source=page["source"],
@@ -386,12 +382,12 @@ def sample_projection(page, frame):
                 buyers=list(frame["findings"].values())[:data.PAGE_SIZE])
 
 
-def wallet(family, period, address, category=None, discovery=None):
+def wallet(family, period, address, category=None, discovery=None, *, resolve=None):
     scope = ranking_scope(family, period, category, "pnl")
     category = scope["category"]
     if discovery and (family, period, category) != ("predictions","all","overall"):
         raise WorkspaceError(Failure.INVALID, "Choose the original Predictions search scope.")
-    origin = discovery_sample.evidence(discovery,address) if discovery else None
+    origin = discovery_sample.evidence(resolve(discovery) if resolve else None, discovery, address) if discovery else None
     page = standing(family,period,address,category)
     row = page["rows"][0] if page["rows"] else dict(address=address,name=address,rank=None,pnl=None,volume=None)
     evidence = dict(scope, **row, source=page["source"],observed_at=page["observed_at"],provider_at=page.get("provider_at"),

@@ -63,6 +63,88 @@ class Limits(TestCase):
     def authorize(self):
         read_operator.authorize(sha256(self.tab.encode()).hexdigest(), self.initial["lifetime"])
 
+    def test_interrupted_search_fences_admission_reuses_pages_and_reconciles(self):
+        from datetime import UTC, datetime
+        from functools import partial
+        from polysia import discovery_search as jobs, backup_contract
+        from polysia.api.models import StartSearch, ChangeSearch
+        from polysia.errors import WorkspaceError
+
+        lifetime = self.initial["lifetime"]
+        keys = []
+        def cleanup():
+            with jobs.locked() as (cur, _):
+                cur.execute("DELETE FROM discovery_requests WHERE search_id=ANY(%s::uuid[])", (keys,))
+                cur.execute("DELETE FROM discovery_searches WHERE id=ANY(%s::uuid[])", (keys,))
+                jobs.prune(cur)
+        self.addCleanup(cleanup)
+        def new(units):
+            reference = str(uuid4())
+            keys.append(reference)
+            return StartSearch(action="start",lifetime=lifetime,reference=reference,units=units,cycles=1,minutes=4)
+        def stop(search, generation):
+            return jobs.submit(ChangeSearch(action="stop",lifetime=lifetime,reference=str(uuid4()),
+                                            search=str(search),generation=generation))
+        def send(search,generation):
+            token = str(uuid4())
+            with limits.research_debit.set(partial(jobs.debit,search,generation)):
+                outcome = limits.admit(token,"data",False)
+            if outcome == 0:
+                limits.finish(token,200)
+            return outcome
+
+        first, peer = new(6), new(6)
+        with patch.object(jobs, "has_capacity",return_value=False), self.assertRaises(WorkspaceError):
+            jobs.submit(first)
+        with ThreadPoolExecutor(2) as pool:
+            requests = list(pool.map(jobs.submit,[first,peer]))
+        search = requests[0][0]
+        self.assertEqual(requests[1][0],search)
+        self.assertEqual(sum(r[1] for r in requests),1)
+        with self.assertRaises(WorkspaceError):
+            jobs.submit(first.model_copy(update={"units":5}))
+        generation, index = jobs.claim(search)
+        self.assertEqual(index,0)
+        self.assertIsNone(jobs.claim(search))
+        stop(search,generation)
+        self.assertIs(send(search,generation),limits.Refusal.EXPIRED)
+        self.assertEqual(jobs.inspect(first.reference)["history"][0]["used"],0)
+
+        interrupted, neighbor = new(5), new(4)
+        search = jobs.submit(interrupted)[0]
+        other = jobs.submit(neighbor)[0]
+        generation, _ = jobs.claim(search)
+        self.assertEqual(send(search,generation),0)
+        clock = datetime.now(UTC).isoformat()
+        def page(period):
+            return dict(observed_at=clock,rows=[dict(address="0x"+"7"*40,name="Test",rank=1,
+                        volume="3.00",pnl="-1.12")],period=period,next_cursor=None,
+                        source=discovery_data.SOURCE,stale=False)
+        events = dict(observed_at=clock, rows=[], stale=False, more=False, rejected=0)
+        self.assertTrue(jobs.checkpoint(search,generation,0,page("all")))
+        other_generation, _ = jobs.claim(other)
+        self.assertTrue(jobs.checkpoint(other,other_generation,0,page("all")))
+        stop(other,other_generation)
+        with self.assertRaises(WorkspaceError):
+            jobs.checkpoint(other,other_generation,1,page("week"))
+        with connect() as db:
+            db.execute("UPDATE discovery_searches SET lease_ms=0 WHERE id=%s",(search,))
+        with patch.object(jobs.sample,"read_page",side_effect=[page("week"),events]) as read:
+            jobs.execute(search)
+            self.assertEqual([call.args[0] for call in read.call_args_list],[1,2])
+            self.assertEqual(jobs.submit(interrupted),(search,False))
+            jobs.execute(search)
+            self.assertEqual(read.call_count,2)
+        self.assertIs(send(search,generation),limits.Refusal.EXPIRED)
+        status = jobs.inspect(interrupted.reference)
+        grant = next(r for r in status["history"] if r["search"]==str(search))
+        self.assertEqual((grant["completed"],grant["used"],grant["phase"]),(1,1,"complete"))
+        self.assertEqual(status["sample"]["ranked"]["rows"][0]["pnl"],"-1.12")
+        with connect() as db:
+            db.execute(backup_contract.CHECK)
+        self.assertEqual(limits.admit("protected","data",True),0)
+        limits.finish("protected",200)
+
     def restore(self):
         with connect() as db:
             db.execute("DELETE FROM read_changes WHERE reference=ANY(%s::uuid[])", (self.references,))

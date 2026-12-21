@@ -55,7 +55,7 @@ def sample(body: m.StartSearch | m.ChangeSearch):
 
 @router.get("/explore-wallet", **operation("exploreWallet", "capture", response_model=m.Standing))
 def standing(query: Annotated[m.StandingQuery, Query()]):
-    return explore.wallet(**query.model_dump(exclude_none=True))
+    return explore.wallet(**query.model_dump(exclude_none=True), resolve=discovery_search.origin)
 
 
 @router.get("/explore-detail", **operation("exploreDetail", response_model=m.Detail))

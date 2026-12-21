@@ -84,28 +84,32 @@ class DiscoverySampleTests(TestCase):
                 return None
 
         with (data.sdk_factory.set(Provider), patch.object(explore, "capture_if_available", return_value="a"*64) as capture):
-            pair = DiscoverySample.model_validate(explore.sample())
+            def scanned():
+                all_time, weekly, events = (discovery_sample.read_page(i) for i in range(3))
+                frame = discovery_sample.cohort([all_time, weekly], events)
+                return DiscoverySample.model_validate(explore.sample_projection(all_time,frame)), frame
+            pair, frame = scanned()
             self.assertEqual(len(pair.ranked.rows),12)
             self.assertEqual([(r.address,r.events) for r in pair.buyers],[(wallet(27),1)])
             self.assertEqual(pair.basis.additional,1)
             self.assertEqual(pair.basis.participants,4)
-            self.assertEqual(DiscoverySample.model_validate(explore.sample()),pair)
+            self.assertEqual(scanned()[0],pair)
             self.assertEqual(calls,[("overall","all","PNL",100),("overall","week","PNL",100),
                                     {"taker_only":False,"page_size":500}])
             capture.assert_not_called()
             for address,revision in ((wallet(13),pair.revision),(wallet(14),pair.revision),(wallet(27),"c"*64)):
                 with self.assertRaises(WorkspaceError):
-                    explore.wallet("predictions","all",address,discovery=revision)
+                    explore.wallet("predictions","all",address,discovery=revision,resolve=lambda _:frame)
             self.assertEqual(len(calls),3)
-            result=Standing.model_validate(explore.wallet("predictions","all",wallet(27),discovery=pair.revision))
+            result=Standing.model_validate(explore.wallet("predictions","all",wallet(27),discovery=pair.revision,resolve=lambda _:frame))
             self.assertEqual(result.rows,[])
             self.assertIsNone(result.projection.rank)
             self.assertFalse(result.projection.standing_available)
             self.assertEqual(result.projection.discovery.buyer,pair.buyers[0])
             self.assertEqual(result.projection.discovery.basis,pair.basis)
             self.assertEqual(calls[3:],[wallet(27)])
-            with patch.object(data,"fresh_cached_read",return_value=None),self.assertRaises(WorkspaceError):
-                discovery_sample.evidence(pair.revision,wallet(27))
+            with self.assertRaises(WorkspaceError):
+                explore.wallet("predictions","all",wallet(27),discovery=pair.revision)
             capture.assert_called_once()
 
     def test_priority_does_not_infer_silence_from_a_partial_feed(self):

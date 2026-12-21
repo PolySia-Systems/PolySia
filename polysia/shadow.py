@@ -198,7 +198,8 @@ def main(argv=None):
             from polysia.shadow_worker import run, serve
             if args.serve:
                 from polysia.monitoring import enable
-                return serve(args.cycles, enable)
+                from polysia.discovery_search import supervised_cycle
+                return serve(args.cycles, enable, discretionary=supervised_cycle)
             return run(args.cycles)
         case "supervise" | "unsupervise":
             result = subscribe(args.run, args.action == "supervise", expected=args.version)

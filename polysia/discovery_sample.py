@@ -107,18 +107,7 @@ def read_page(index):
     return data.leaderboard(PERIODS[index], batch=BOARD_LIMIT)
 
 
-def scan():
-    boards = [read_page(i) for i in range(len(PERIODS))]
-    events = read_page(len(PERIODS))
-    return boards[0], cohort(boards,events)
-
-
-def evidence(revision, address):
-    """Rebuild only from the same shared receipts. A mismatch cannot trigger a new scan."""
-    boards = [data.fresh_cached_read(("board","overall",p,"pnl",BOARD_LIMIT,None)) for p in PERIODS]
-    events = data.fresh_cached_read(EVENTS)
-    if all(boards) and events:
-        frame = cohort(boards,events)
-        if frame["revision"] == revision and address in frame["findings"]:
-            return dict(revision=revision,basis=frame["basis"],buyer=frame["findings"][address])
+def evidence(frame, revision, address):
+    if frame and frame["revision"] == revision and address in frame["findings"]:
+        return dict(revision=revision, basis=frame["basis"], buyer=frame["findings"][address])
     raise WorkspaceError(Failure.CONFLICT, "This sample changed or expired. Review the search before checking this wallet.")
