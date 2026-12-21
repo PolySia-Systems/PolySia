@@ -106,8 +106,9 @@ class Limits(TestCase):
             self.assertEqual(receipt["selected"],str(search))
             self.assertEqual(receipt["request"],request.model_dump())
             self.assertEqual(receipt["history"][0]["minutes"],4)
-            self.assertEqual([x["reference"] for x in receipt["controls"]],[str(search)])
-        self.assertEqual(jobs.inspect()["controls"],[])
+            self.assertEqual(receipt["history"][0]["control"], str(search))
+            self.assertNotIn("controls", receipt)
+        self.assertNotIn("controls", jobs.inspect())
         with self.assertRaises(WorkspaceError):
             jobs.submit(first.model_copy(update={"units":5}))
         generation, index = jobs.claim(search)
@@ -117,11 +118,12 @@ class Limits(TestCase):
         self.assertIs(send(search,generation),limits.Refusal.EXPIRED)
         self.assertEqual(jobs.inspect(first.reference)["history"][0]["used"],0)
 
-        interrupted, neighbor = new(5), new(4)
+        interrupted, neighbor = new(6), new(4)
         search = jobs.submit(interrupted)[0]
         other = jobs.submit(neighbor)[0]
         generation, _ = jobs.claim(search)
-        self.assertEqual(send(search,generation),0)
+        for _ in range(3):
+            self.assertEqual(send(search,generation),0)
         clock = datetime.now(UTC).isoformat()
         def page(period):
             return dict(observed_at=clock,rows=[dict(address="0x"+"7"*40,name="Test",rank=1,
@@ -138,30 +140,34 @@ class Limits(TestCase):
             changes.append(receipt["applied"])
             self.assertEqual(receipt["request"],command.model_dump())
             grant = next(r for r in receipt["history"] if r["search"]==str(search))
-            self.assertEqual((grant["phase"],grant["used"],grant["pages"],grant["ceiling"]),("paused",1,1,value))
-            self.assertEqual(grant["resumable"],value>1)
+            self.assertEqual((grant["phase"],grant["used"],grant["pages"],grant["ceiling"]),("paused",3,1,value))
+            self.assertEqual("resume" in grant["actions"], value>3)
             return grant["generation"]
         blocked = clamp(0,generation)
         with self.assertRaises(WorkspaceError):
             jobs.checkpoint(search,generation,1,page("week"))
         self.assertIs(send(search,generation),limits.Refusal.EXPIRED)
         with self.assertRaises(WorkspaceError):
-            clamp(6,blocked)
-        raised = clamp(4,blocked)
+            clamp(7,blocked)
+        raised = clamp(6,blocked)
         # A second device committed before the first received its reply.
         original = jobs.inspect(changes[0]["reference"])
         self.assertEqual(original["applied"],changes[0])
         latest = next(g for g in original["history"] if g["search"]==str(search))
-        self.assertEqual(latest["last_change"],changes[1])
-        self.assertEqual(original["controls"][1:],changes)
-        self.assertEqual((original["applied"]["ceiling"], latest["ceiling"], latest["used"]),(0,4,1))
+        self.assertEqual(latest["control"], changes[1]["reference"])
+        self.assertTrue(latest["settled"])
+        self.assertEqual(jobs.inspect(changes[1]["reference"])["applied"], changes[1])
+        self.assertEqual((original["applied"]["ceiling"], latest["ceiling"], latest["used"]),(0,6,3))
         self.assertIsNone(jobs.claim(search))
         resume = ChangeSearch(action="resume",lifetime=lifetime,reference=str(uuid4()),
                               search=str(search),generation=raised)
         jobs.submit(resume)
-        trail = jobs.inspect(changes[0]["reference"])["controls"]
+        with connect() as db:
+            trail = [row[0] for row in db.execute("""SELECT request->'applied' FROM discovery_requests
+                WHERE search_id=%s ORDER BY (request->'applied'->>'generation')::int""",(search,))]
+        self.assertEqual(trail[1:3], changes)
         self.assertEqual([(x["phase"],x["ceiling"],x["used"]) for x in trail],
-                         [("ready",5,0),("paused",0,1),("paused",4,1),("ready",4,1)])
+                         [("ready",6,0),("paused",0,3),("paused",6,3),("ready",6,3)])
         with connect() as db:
             db.execute(backup_contract.CHECK)
             # Changing both current and applied caps must not turn a resume
@@ -180,17 +186,77 @@ class Limits(TestCase):
             db.execute(backup_contract.CHECK)
         # A refusal before admission can pause without a debit. The same
         # pause after charging needs both a claim and a pause generation.
-        for steps,spent,reason,valid in [(1,1,"storage",True),(1,2,"rate_limited",False),
-                                         (2,2,"rate_limited",True),(2,3,"rate_limited",True)]:
+        for steps,spent,reason,valid in [(1,3,"storage",True),(1,4,"rate_limited",False),
+                                         (2,4,"rate_limited",True),(2,5,"rate_limited",True)]:
             with connect() as db:
                 db.execute("""UPDATE discovery_searches SET phase='paused',reason=%s,
                     attempts=%s,generation=generation+%s WHERE id=%s""",(reason,spent,steps,search))
+                db.execute("""UPDATE discovery_requests SET request=jsonb_set(request,'{pause}',%s)
+                    WHERE reference=%s""", (Jsonb([raised+1+steps,spent,0]),resume.reference))
                 if valid:
                     db.execute(backup_contract.CHECK)
                 else:
                     with self.assertRaises(psycopg.errors.RaiseException):
                         db.execute(backup_contract.CHECK)
                 db.rollback()
+        # Actual stop boundary. One claim may debit repeatedly. Once paused,
+        # neither a later counter nor a synthetic directory can authorize more.
+        def allowance(key):
+            return next(g for g in jobs.inspect()["history"] if g["search"] == str(key))
+        ready = allowance(search)
+        self.assertEqual(ready["actions"], ["stop", "limit"])
+        self.assertFalse(ready["settled"])
+        self.assertEqual(ready["control"], resume.reference)
+        self.assertEqual((ready["generation"],ready["used"]), (5,3))
+        epoch, _ = jobs.claim(search)
+        self.assertEqual(send(search, epoch), 0)
+        with jobs.locked() as (cur, _):
+            jobs.pause(cur, search, "rate_limited")
+        paused = allowance(search)
+        self.assertEqual((paused["generation"], paused["used"], paused["settled"]), (7, 4, True))
+        self.assertEqual(paused["actions"], ["stop", "limit", "resume"])
+        self.assertIsNone(jobs.claim(search))
+        self.assertIs(send(search, epoch), limits.Refusal.EXPIRED)
+        def attempt(epoch):
+            return ChangeSearch(action="resume", lifetime=lifetime, reference=str(uuid4()),
+                                search=str(search), generation=epoch)
+        for epoch, used in [(8, 5), (7, 5), (8, 4)]:
+            with connect() as db:
+                db.execute("UPDATE discovery_searches SET generation=%s,attempts=%s WHERE id=%s",
+                           (epoch, used, search))
+            self.assertIsNone(allowance(search)["actions"])
+            self.assertIn("limit", allowance(other)["actions"])
+            with self.assertRaises(WorkspaceError):
+                jobs.submit(attempt(epoch))
+            with self.assertRaises(WorkspaceError):
+                jobs.inspect(resume.reference)
+            with connect() as db, self.assertRaises(psycopg.errors.RaiseException):
+                db.execute(backup_contract.CHECK)
+        # Re-labelling the paused row cannot dispatch it ahead of a healthy sibling.
+        with connect() as db:
+            db.execute("UPDATE discovery_searches SET phase='ready',due_ms=0 WHERE id=%s", (search,))
+        self.assertEqual(jobs.next_due(), other)
+        with self.assertRaises(WorkspaceError):
+            jobs.claim(search)
+        with connect() as db:
+            db.execute("""UPDATE discovery_searches SET phase='paused',generation=7,attempts=4,
+                due_ms=%s WHERE id=%s""", (paused["due_ms"], search))
+        self.assertEqual(allowance(search), paused)
+        edit = LimitSearch(action="limit", lifetime=lifetime, reference=str(uuid4()),
+                           search=str(search), generation=7, ceiling=5)
+        jobs.submit(edit)
+        self.assertEqual((allowance(search)["generation"], allowance(search)["used"]), (8, 4))
+        self.assertEqual(jobs.inspect(resume.reference)["applied"], trail[-1])
+        with self.assertRaises(WorkspaceError):
+            jobs.submit(attempt(7))
+        jobs.submit(attempt(8))
+        with patch.object(jobs, "has_capacity",return_value=False):
+            self.assertIsNone(jobs.claim(search))
+        capacity = allowance(search)
+        self.assertEqual((capacity["generation"], capacity["used"], capacity["reason"]), (10, 4, "storage"))
+        jobs.submit(attempt(10))
+        with connect() as db:
+            db.execute(backup_contract.CHECK)
         generation, resumed = jobs.claim(search)
         self.assertEqual(resumed,1)
         other_generation, _ = jobs.claim(other)
@@ -209,7 +275,7 @@ class Limits(TestCase):
         self.assertIs(send(search,generation),limits.Refusal.EXPIRED)
         status = jobs.inspect(interrupted.reference)
         grant = next(r for r in status["history"] if r["search"]==str(search))
-        self.assertEqual((grant["completed"],grant["used"],grant["phase"]),(1,1,"complete"))
+        self.assertEqual((grant["completed"],grant["used"],grant["phase"]),(1,4,"complete"))
         self.assertEqual(status["sample"]["ranked"]["rows"][0]["pnl"],"-1.12")
         with connect() as db:
             db.execute(backup_contract.CHECK)

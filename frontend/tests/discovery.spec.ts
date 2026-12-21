@@ -1941,6 +1941,28 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
   // a command, replace the tab's evidence or change its identity.
   const back = button(page, "Back to Standard")
   const enter = button(page, "Find traders")
+  type Grant = import("../src/generated/api/types.gen.ts").SearchGrant
+  const retry = button(page, "Check search history")
+  const conflict = page.getByRole("alert").filter({ hasText: "Current allowance unknown" })
+  // A settled pause cannot be rewritten under the same server control, even
+  // if a contradictory directory also offers an action. No mutation follows.
+  grantFlow.refresh = (rows) => [{ ...(rows[0] as Grant), generation: 8, used: 5 }]
+  await back.click()
+  await enter.click()
+  await expect(conflict).toContainText("Confirmed cap 2 · 3 spent at change.")
+  await limits.click()
+  await expect(button(page, "Resume within grant")).toHaveCount(0)
+  await expect(page.getByText(/Current cap 5 · 5 spent/)).toHaveCount(0)
+  expect(grantFlow.writes).toEqual(["start", "limit"])
+  // The same paused state can be read-only. Only the server grants actions.
+  grantFlow.refresh = (rows) => [{ ...(rows[0] as Grant), actions: [] }]
+  await retry.click()
+  await expect(conflict).toHaveCount(0)
+  await expect(button(page, "Resume within grant")).toHaveCount(0)
+  await expect(button(page, "Stop & retire")).toHaveCount(0)
+  await expect(page.getByRole("combobox", { name: /Pause and change/ })).toHaveCount(0)
+  await expect(button(page, "Open dated result")).toBeEnabled()
+  grantFlow.refresh = (rows) => rows
   await back.click()
   await enter.click()
   await expect(button(page, "Start two checks")).toBeEnabled()
@@ -1971,31 +1993,22 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
 
   // A directory cannot rewrite the latest control, even if it is newer than
   // this tab's command. A separate grant remains usable throughout.
-  type Grant = import("../src/generated/api/types.gen.ts").SearchGrant
   const other = "417bcdb3-a3f1-4d4a-9c95-510a40645698"
   const newer = "4b5a06ec-5276-40c3-8de6-532d36289baf"
-  const changeDirectory = (generation: number, distinct: boolean, spent = 5, resume = false) => {
+  const changeDirectory = (generation: number, distinct: boolean, spent = 5, invalid = false) => {
     grantFlow.refresh = (rows) => {
       const original = rows[0] as Grant
-      const change = original.last_change
-      const sibling = {
+      const sibling: Grant = {
         ...original,
         search: other,
+        control: other,
         generation: 2,
         used: 3,
         ceiling: 6,
         phase: "ready",
         reason: "",
-        last_change: {
-          ...change,
-          generation: 1,
-          search: other,
-          reference: other,
-          used: 0,
-          completed: 0,
-          phase: "ready",
-          ceiling: 6,
-        },
+        settled: false,
+        actions: ["limit", "stop"],
       }
       return [
         sibling,
@@ -2004,17 +2017,8 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
           generation,
           used: spent,
           ceiling: 6,
-          phase: resume ? "ready" : "paused",
-          reason: resume ? "" : "adjusted",
-          resumable: !resume,
-          last_change: {
-            ...change,
-            phase: resume ? "ready" : "paused",
-            generation,
-            used: spent,
-            ceiling: 6,
-            reference: distinct ? newer : change.reference,
-          },
+          control: distinct ? newer : original.control,
+          actions: invalid ? null : ["limit", "resume", "stop"],
         },
       ]
     }
@@ -2022,11 +2026,9 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
   changeDirectory(10, false)
   await back.click()
   await enter.click()
-  const conflict = page.getByRole("alert").filter({ hasText: "Current allowance unknown" })
   await expect(conflict).toContainText("Search 1 · Confirmed resume · cap 5 · 4 spent at change.")
   await expect(conflict).toBeInViewport()
   await limits.click()
-  const retry = button(page, "Check search history")
   async function withheld() {
     await expect(retry).toBeEnabled()
     await expect(conflict).toBeVisible()
@@ -2039,13 +2041,13 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
     await expect(grid).toBeVisible()
   }
   await withheld()
-  for (const [generation, distinct, spent, resume] of [
+  for (const [generation, distinct, spent, invalid] of [
     [10, true, 5, false],
     [11, false, 5, false],
     [11, true, 4, false],
     [11, true, 5, true],
   ] as const) {
-    changeDirectory(generation, distinct, spent, resume)
+    changeDirectory(generation, distinct, spent, invalid)
     await retry.click()
     await withheld()
   }
@@ -2289,7 +2291,6 @@ async function searchReplies(
     refresh: (rows: unknown[]) => rows,
   }
   let listed: unknown[] = []
-  let committed: unknown[] = []
   let checks = 0
   let expires = 0
   await page.route(/\/api\/explore-sample(?:\?.*)?$/, async (route) => {
@@ -2303,7 +2304,7 @@ async function searchReplies(
           selected: null,
           request: null,
           applied: null,
-          controls: [],
+          can_start: true,
           sample: null,
           history: flow.refresh(listed),
         },
@@ -2374,67 +2375,32 @@ async function searchReplies(
           ceiling: resuming ? 5 : 2,
         }
       : { ...previous, reference }
-    // A cap edit cannot release a worker. A worker cannot charge until
-    // both a resume and a claim. A subsequent real edit must still recover.
-    const later = resuming || (editing && checks >= 4)
-    const release = later && checks === 5
-    const raised = {
-      ...applied,
-      reference: "14c25b35-3874-4a2d-b9ea-4ba66afe7da2",
-      generation: 4,
-      phase: release ? "ready" : "paused",
-      ceiling: 5,
-    }
-    const resume = {
-      ...raised,
-      reference: "3199a856-80a3-4f34-963b-be0c8ff6aa35",
-      generation: 5,
-      phase: "ready",
-    }
-    const advanced = editing && !resuming && checks >= 7
-    const worker = advanced && checks >= 9
-    const last_change = worker
-      ? resume
-      : resuming
-        ? {
-            ...applied,
-            reference: "5cbcaff6-a805-4fb6-add6-9678dab70934",
-            generation: 10,
-            phase: "paused",
-            ceiling: 1,
-            used: 5,
-          }
-        : advanced
-          ? {
-              ...raised,
-              reference: "cf31472d-f1be-4547-bf08-77b49282df5e",
-              generation: checks === 7 ? 6 : 7,
-              used: 4,
-            }
-          : later
-            ? raised
-            : editing
-              ? applied
-              : previous
-    const controls = resuming
-      ? [...committed, applied, last_change]
-      : worker
-        ? [previous, applied, raised, resume]
-        : advanced
-          ? [previous, applied, raised, ...(checks === 8 ? [] : [resume]), last_change]
-          : later
-            ? [previous, applied, last_change]
-            : editing
-              ? [previous, applied]
-              : [previous]
-    if (worker && checks === 10) committed = controls
-    if (!editing) expect(terms).toEqual({ lifetime, action: "start", minutes: 5, cycles, units: 6 })
+    // Exercise broken identity, changed terms, a refunded charge and an
+    // explicit refusal. Worker/control history is tested at its database owner.
+    const verifying = editing && !resuming
+    const worker = "3199a856-80a3-4f34-963b-be0c8ff6aa35"
+    const control = resuming
+      ? "5cbcaff6-a805-4fb6-add6-9678dab70934"
+      : verifying
+        ? checks === 1
+          ? reference
+          : worker
+        : selected
     const json = {
       lifetime: restored ? "e036293b-4b19-4a47-8576-97854e35c243" : lifetime,
+      can_start: true,
       now_ms,
       selected,
-      applied,
-      controls,
+      applied: verifying
+        ? {
+            ...applied,
+            ...(checks === 4 && { reference: worker }),
+            ...(checks === 5 && { search: worker }),
+            ...(checks === 6 && { lifetime: worker }),
+            ...(checks === 7 && { ceiling: 5 }),
+            ...(checks === 8 && { used: 5 }),
+          }
+        : applied,
       request: editing ? stored : { ...stored, units },
       sample:
         lookup && !loseFirst
@@ -2443,36 +2409,32 @@ async function searchReplies(
       history: [
         {
           search: selected,
-          last_change,
-          generation: worker
-            ? checks === 9
-              ? 6
-              : 7
-            : editing
-              ? checks === 6
-                ? 5
-                : last_change.generation
-              : 2,
-          phase: worker ? "paused" : editing ? last_change.phase : loseFirst ? "ready" : "complete",
-          reason: worker ? "rate_limited" : editing && !release ? "adjusted" : "",
+          control,
+          closed: restored,
+          settled: editing || !loseFirst,
+          generation: resuming ? 10 : editing ? 7 : 2,
+          phase: editing ? "paused" : loseFirst ? "ready" : "complete",
+          reason: resuming ? "adjusted" : editing ? "rate_limited" : "",
           units,
-          ceiling: later ? last_change.ceiling : editing ? (checks === 1 ? 5 : 2) : units,
-          minutes: editing && checks === 2 ? 30 : 5,
+          ceiling: resuming ? 1 : editing ? 5 : units,
+          minutes: verifying && checks === 2 ? 30 : 5,
           cycles,
           completed: 1,
-          used:
-            editing && checks === 3
-              ? 1
-              : resuming
-                ? 5
-                : advanced || (later && [4, 6].includes(checks))
-                  ? 4
-                  : 3,
+          used: resuming ? 5 : editing ? (checks === 3 ? 1 : 4) : 3,
           due_ms: now_ms + 90000,
-          expires_ms: expires + (editing && checks === 2 ? 1500000 : 0),
+          expires_ms: expires + (verifying && checks === 2 ? 1500000 : 0),
           pages: 0,
           available: true,
-          resumable: editing && !resuming && !release && checks !== 2,
+          actions:
+            verifying && checks === 9
+              ? null
+              : verifying
+                ? ["stop", "limit", "resume"]
+                : restored
+                  ? []
+                  : loseFirst
+                    ? ["stop", "limit"]
+                    : ["stop"],
           current: !restored,
         },
       ],
@@ -2481,7 +2443,7 @@ async function searchReplies(
       flow.requested.resolve()
       await flow.release.promise
     }
-    if (resuming || (worker && checks === 10)) listed = json.history
+    if (resuming || (verifying && checks === 10)) listed = json.history
     await route.fulfill({ json })
     if (resuming) flow.delivered.resolve()
   })

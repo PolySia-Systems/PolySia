@@ -189,7 +189,7 @@ export function SearchControls({
           ? "Confirmed resume · cap "
           : "Confirmed stop · cap "}
       {receipt.ceiling} · {receipt.used} spent at change.{" "}
-      {latest.last_change.reference !== receipt.reference && "A later edit applies. "}
+      {latest.control !== receipt.reference && "A later edit applies. "}
       Current cap {latest.ceiling} · {latest.used} spent.
     </p>
   )
@@ -340,38 +340,35 @@ export function SearchControls({
                     )}
                     {g.phase === "ready" && <p>Next check due {format(g.due_ms)}</p>}
                     <div className="flex flex-wrap gap-2">
-                      {g.current &&
-                        g.expires_ms > status.now_ms &&
-                        g.phase !== "complete" &&
-                        g.phase !== "stopped" && (
-                          <ChoiceMenu
-                            label={
-                              "Pause and change limit for search " + status.positions.get(g.search)
-                            }
-                            options={Object.fromEntries(
-                              Array.from({ length: g.units + 1 }, (_, n) => [
-                                String(n),
-                                n + " attempts",
-                              ])
-                            )}
-                            disabled={blocked}
-                            value={String(g.ceiling)}
-                            prefix="Pause and cap · "
-                            onChange={(v) => d.limit(g.search, g.generation, Number(v))}
-                          />
-                        )}
+                      {g.actions?.includes("limit") && (
+                        <ChoiceMenu
+                          label={
+                            "Pause and change limit for search " + status.positions.get(g.search)
+                          }
+                          options={Object.fromEntries(
+                            Array.from({ length: g.units + 1 }, (_, n) => [
+                              String(n),
+                              n + " attempts",
+                            ])
+                          )}
+                          disabled={blocked}
+                          value={String(g.ceiling)}
+                          prefix="Pause and cap · "
+                          onChange={(v) => d.limit(g.search, g.generation, Number(v))}
+                        />
+                      )}
                       <Button
                         variant="outline"
                         disabled={blocked}
                         onClick={() => d.check(g.search)}
                       >
-                        {!g.current || g.expires_ms <= status.now_ms
+                        {g.closed
                           ? "Check closed grant"
                           : g.available
                             ? "Open dated result"
                             : "Check progress"}
                       </Button>
-                      {g.current && g.resumable && (
+                      {g.actions?.includes("resume") && (
                         <Button
                           variant="outline"
                           disabled={blocked}
@@ -380,7 +377,7 @@ export function SearchControls({
                           Resume within grant
                         </Button>
                       )}
-                      {g.current && g.phase !== "stopped" && (
+                      {g.actions?.includes("stop") && (
                         <Button
                           variant="ghost"
                           disabled={blocked}

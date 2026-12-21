@@ -242,7 +242,9 @@ class AppliedSearch(SearchReference):
 
 
 class SearchGrant(Strict):
-    last_change: AppliedSearch
+    control: Identifier | None
+    settled: bool
+    closed: bool
     search: Identifier
     generation: ExistingRevision
     phase: Literal["ready", "running", "paused", "stopped", "complete"]
@@ -257,12 +259,12 @@ class SearchGrant(Strict):
     expires_ms: int
     pages: int
     available: bool
-    resumable: bool
+    actions: list[Literal["limit", "resume", "stop"]] | None
     current: bool
 
 
 class SearchHistory(Strict):
-    controls: Annotated[list[AppliedSearch], Field(max_length=129)]
+    can_start: bool
     lifetime: Identifier
     now_ms: int
     history: list[SearchGrant]

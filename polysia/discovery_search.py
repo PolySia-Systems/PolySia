@@ -12,6 +12,7 @@ from polysia import discovery_data as data, discovery_sample as sample, read_lim
 from polysia.backup_capacity import capacity_warning, MIB
 from polysia.errors import Failure, WorkspaceError
 from polysia.foundation import connect, MaintenanceActive
+from polysia.storage_schema import INVALID_SEARCH
 import psycopg
 
 
@@ -95,6 +96,29 @@ def receipt(row, reference):
                 minutes=scope["minutes"], cycles=scope["cycles"], expires_ms=row["expires_ms"])
 
 
+# A viewer may join a shared start but cannot transfer its authority.
+# Both the read model and the locked write use the same decision.
+CONTROL = """SELECT reference FROM public.discovery_requests r
+    WHERE r.search_id=s.id AND (r.reference=s.id OR request->'command'->>'action'<>'start')
+    ORDER BY (request->'applied'->>'generation')::int DESC LIMIT 1"""
+GRANTS = f"""SELECT s.*, ({CONTROL}) AS control, ({INVALID_SEARCH}) AS invalid
+    FROM public.discovery_searches s"""
+
+
+def actions(row, state):
+    if row["invalid"]:
+        return None
+    if row["phase"] == "stopped" or str(row["lifetime"]) != state["lifetime"] or state["held"]:
+        return []
+    allowed = ["stop"]
+    if (row["phase"] != "complete" and row["generation"] < MAX_ACTIONS
+            and row["created_ms"] <= state["now"] < row["expires_ms"]):
+        allowed.append("limit")
+        if row["phase"] == "paused" and authorized(row, state):
+            allowed.append("resume")
+    return allowed
+
+
 def submit(command):
     """Resolve the action first. Replays and concurrent viewers cannot extend a grant."""
     request = command.model_dump(exclude_none=True)
@@ -120,10 +144,12 @@ def submit(command):
                 AS actions FROM public.discovery_searches WHERE phase!='stopped'""").fetchone()
             if counts["actions"] >= MAX_ACTIONS or not has_capacity(cur, 3 * PAGE_BYTES):
                 raise WorkspaceError(Failure.UNAVAILABLE, "Search capacity reached. Check backup headroom and retained searches.")
-            shared = cur.execute("""SELECT id FROM public.discovery_searches WHERE lifetime=%s AND scope=%s
+            shared = cur.execute(GRANTS + """ WHERE lifetime=%s AND scope=%s
                 AND phase IN ('ready','running') AND expires_ms>%s ORDER BY created_ms LIMIT 1""",
                 (command.lifetime, Jsonb(scope), now)).fetchone()
             if shared:
+                if shared["invalid"]:
+                    raise conflict()
                 search = shared["id"]
             else:
                 if counts["jobs"] >= MAX_SEARCHES:
@@ -134,15 +160,14 @@ def submit(command):
                     (search, command.lifetime, Jsonb(scope), now, now + command.minutes * 60_000, now))
             dispatch = not shared
         else:
-            row = load(cur, command.search)
-            search = row["id"]
-            if (str(row["lifetime"]) != command.lifetime or row["generation"] != command.generation
-                    or row["phase"] == "stopped"):
+            row = cur.execute(GRANTS + " WHERE s.id=%s FOR UPDATE OF s", (command.search,)).fetchone()
+            if (not row or row["generation"] != command.generation
+                    or command.action not in (actions(row, state) or ())):
                 raise conflict()
+            search = row["id"]
             dispatch = command.action == "resume"
-            if command.action=="limit":
-                if (state["held"] or row["phase"]=="complete" or row["expires_ms"]<=now
-                        or row["generation"]>=MAX_ACTIONS or command.ceiling>row["scope"]["units"]):
+            if command.action == "limit":
+                if command.ceiling > row["scope"]["units"]:
                     raise conflict()
                 # The original grant remains the absolute maximum. An edit
                 # revokes every outstanding lease, including an increase.
@@ -150,9 +175,6 @@ def submit(command):
                     phase='paused', reason='adjusted',generation=generation+1,lease_ms=0 WHERE id=%s""",
                     (Jsonb(row["scope"] | dict(ceiling=command.ceiling)),search))
             elif dispatch:
-                if (row["phase"] != "paused" or not authorized(row, state)
-                        or row["generation"] >= MAX_ACTIONS):
-                    raise conflict()
                 cur.execute("""UPDATE public.discovery_searches SET phase='ready',reason='',generation=generation+1,
                     due_ms=%s WHERE id=%s""", (now, search))
             else:
@@ -176,13 +198,25 @@ def debit(search, generation, db, lifetime, now, cost):
 
 
 def pause(cur, search, reason):
-    cur.execute("""UPDATE public.discovery_searches SET phase='paused', reason=%s,
-        generation=generation+1,lease_ms=0 WHERE id=%s""", (reason, search))
+    # Pin the terminal worker result on its issuing command in this transaction.
+    # A second pause needs a new resume. Never rewrite the applied receipt.
+    row = cur.execute(f"""UPDATE public.discovery_searches s SET phase='paused', reason=%s,
+        generation=generation+1,lease_ms=0 WHERE id=%s AND phase IN ('ready','running')
+        RETURNING ({CONTROL}) AS control,generation,attempts,cycles""", (reason, search)).fetchone()
+    if not row:
+        raise conflict()
+    mark = [row["generation"], row["attempts"], row["cycles"]]
+    cur.execute("""UPDATE public.discovery_requests SET request=jsonb_set(request,'{pause}',%s)
+        WHERE reference=%s AND NOT request ? 'pause'""", (Jsonb(mark), row["control"]))
+    if cur.rowcount != 1:
+        raise conflict()
 
 
 def claim(search):
     with locked() as (cur, state):
-        row = load(cur, search)
+        row = cur.execute(GRANTS + " WHERE s.id=%s FOR UPDATE OF s", (search,)).fetchone()
+        if not row or row["invalid"]:
+            raise conflict()
         now = state["now"]
         if row["phase"] not in ("ready", "running") or row["due_ms"] > now or row["lease_ms"] > now:
             return
@@ -263,8 +297,9 @@ def next_due():
         expired = db.execute(f"""SELECT EXISTS (SELECT FROM public.discovery_searches
             WHERE (phase!='stopped' OR published!='[]' OR checkpoint!='[]')
               AND expires_ms+86400000<={NOW})""").fetchone()[0]
-        row = db.execute(f"""SELECT id FROM public.discovery_searches
+        row = db.execute(f"""SELECT id FROM public.discovery_searches s
             WHERE phase IN ('ready','running') AND due_ms<={NOW} AND lease_ms<={NOW}
+              AND NOT ({INVALID_SEARCH})
             ORDER BY due_ms,id LIMIT 1""").fetchone()
     if expired:
         with locked() as (cur,state):
@@ -310,23 +345,10 @@ def inspect(reference=None, *, cursor=None):
                                  (reference,)).fetchone()
             if not target:
                 raise WorkspaceError(Failure.ABSENT, "No receipt found. Check the same request before resending.")
-        # A concurrent edit can supersede an earlier command without invalidating
-        # its receipt. A viewer joining an existing job is not a new authority.
-        rows = cur.execute("""SELECT s.*, (
-            SELECT request->'applied' FROM public.discovery_requests r
-            WHERE r.search_id=s.id AND (r.reference=s.id OR request->'command'->>'action'<>'start')
-            ORDER BY (request->'applied'->>'generation')::int DESC LIMIT 1
-        ) AS last_change FROM public.discovery_searches s WHERE phase!='stopped'
-            OR id=%s ORDER BY created_ms DESC,id""", (target["search_id"] if reference else None,)).fetchall()
-        # Only the selected grant needs its bounded authority history.
-        # Exclude viewers joining an existing job. They hold no new lease.
-        controls = []
-        if reference:
-            key = target["search_id"]
-            controls = [r["effect"] for r in cur.execute("""
-                SELECT request->'applied' AS effect FROM public.discovery_requests
-                WHERE search_id=%s AND (reference=search_id OR request->'command'->>'action'<>'start')
-                ORDER BY (request->'applied'->>'generation')::int""", (key,)).fetchall()]
+        # The client receives the decision and original receipt, never the
+        # operation log. An invalid search must not hide a different grant.
+        rows = cur.execute(GRANTS + """ WHERE phase!='stopped' OR id=%s
+            ORDER BY created_ms DESC,id""", (target["search_id"] if reference else None,)).fetchall()
         result = None
         history = []
         for row in rows:
@@ -336,19 +358,23 @@ def inspect(reference=None, *, cursor=None):
             if phase in ("ready", "running", "paused") and (not active or row["expires_ms"] <= state["now"]):
                 phase, reason = "paused", "expired" if active else "restored"
             selected = reference and target["search_id"] == row["id"]
+            if selected and row["invalid"]:
+                raise conflict()
             if selected and row["published"]:
                 all_time, weekly, events = pages(cur, row["published"])
                 result = sample_projection(all_time, sample.cohort([all_time, weekly], events), cursor)
             history.append(dict(search=str(row["id"]), generation=row["generation"], phase=phase, reason=reason,
-                                last_change=row["last_change"],
+                                control=str(row["control"]) if row["control"] else None,
+                                settled=row["phase"] in ("paused", "stopped", "complete"),
+                                closed=not active or row["expires_ms"] <= state["now"] or phase=="stopped",
                                 units=scope["units"], ceiling=ceiling(scope), minutes=scope["minutes"],
                                 cycles=scope["cycles"], completed=row["cycles"],
                                 used=row["attempts"], due_ms=row["due_ms"], expires_ms=row["expires_ms"],
                                 pages=len(row["checkpoint"]), available=bool(row["published"]),
-                                resumable=phase=="paused" and authorized(row, state), current=active))
+                                actions=actions(row, state), current=active))
         if cursor and not result:
             raise conflict()
-        return dict(lifetime=state["lifetime"], now_ms=state["now"], history=history, controls=controls,
+        return dict(lifetime=state["lifetime"], now_ms=state["now"], history=history, can_start=not state["held"],
                     request=target["request"]["command"] if reference else None,
                     applied=target["request"]["applied"] if reference else None,
                     selected=str(target["search_id"]) if reference else None, sample=result)

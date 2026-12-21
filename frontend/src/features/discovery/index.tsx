@@ -441,7 +441,7 @@ export function Discovery({
               disabled={
                 discovery.pending ||
                 research.busy ||
-                !discovery.status ||
+                !discovery.status?.can_start ||
                 discovery.directoryFailed ||
                 !!discovery.uncertain
               }

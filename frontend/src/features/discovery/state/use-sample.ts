@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query"
 import { useAction, useProtect, refused } from "@/platform/workspace/action"
 import {
   savedSearch,
-  reconcileSearches,
+  searchView,
   findTraders,
   missingReceipt,
   browseBuyers,
@@ -55,16 +55,16 @@ export function useSample(visible: boolean) {
     setRetryable(false)
     if (typeof input === "string") {
       try {
-        const reply = await savedSearch(input, undefined, uncertain, status)
-        return { ...reply, state: reconcileSearches(reply.data, status, uncertain) }
+        const reply = await savedSearch(input, undefined, uncertain)
+        return { ...reply, state: searchView(reply.data, status, uncertain) }
       } catch (error) {
         if (uncertain && missingReceipt(error)) setRetryable(true)
         throw error
       }
     }
     try {
-      const reply = await findTraders(input, status)
-      return { ...reply, state: reconcileSearches(reply.data, status, input) }
+      const reply = await findTraders(input)
+      return { ...reply, state: searchView(reply.data, status, input) }
     } catch (error) {
       if (!refused(error) && status) setUnresolved(input)
       throw error
@@ -75,7 +75,7 @@ export function useSample(visible: boolean) {
   if (!uncertain && !acquisition.isPending && directory.data && seen !== directory.data) {
     setSeen(directory.data)
     const next = directory.data.data
-    if (!status || next.now_ms >= status.now_ms) setStatus(reconcileSearches(next, status))
+    if (!status || next.now_ms >= status.now_ms) setStatus(searchView(next, status))
   }
   useProtect(acquisition.isPending || !!uncertain)
   async function submit(input: Command | string) {
@@ -86,16 +86,13 @@ export function useSample(visible: boolean) {
       return
     if (typeof input !== "string" && !uncertain) {
       if (directory.isError || directory.isFetching || input.lifetime !== status?.lifetime) return
-      if (input.action !== "start") {
+      if (input.action === "start") {
+        if (!status.can_start) return
+      } else {
         const grant = status.history.find(
           (g) => g.search === input.search && g.generation === input.generation
         )
-        if (
-          !grant?.current ||
-          grant.phase === "stopped" ||
-          (input.action === "resume" && !grant.resumable)
-        )
-          return
+        if (!grant?.actions?.includes(input.action)) return
       }
     }
     const reply = await acquisition.run(input)

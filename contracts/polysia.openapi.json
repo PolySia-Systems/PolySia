@@ -9173,6 +9173,25 @@
       "SearchGrant": {
         "additionalProperties": false,
         "properties": {
+          "actions": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "limit",
+                    "resume",
+                    "stop"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actions"
+          },
           "available": {
             "title": "Available",
             "type": "boolean"
@@ -9181,9 +9200,25 @@
             "title": "Ceiling",
             "type": "integer"
           },
+          "closed": {
+            "title": "Closed",
+            "type": "boolean"
+          },
           "completed": {
             "title": "Completed",
             "type": "integer"
+          },
+          "control": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Control"
           },
           "current": {
             "title": "Current",
@@ -9206,9 +9241,6 @@
             "exclusiveMinimum": 0.0,
             "title": "Generation",
             "type": "integer"
-          },
-          "last_change": {
-            "$ref": "#/components/schemas/AppliedSearch"
           },
           "minutes": {
             "title": "Minutes",
@@ -9233,14 +9265,14 @@
             "title": "Reason",
             "type": "string"
           },
-          "resumable": {
-            "title": "Resumable",
-            "type": "boolean"
-          },
           "search": {
             "format": "uuid",
             "title": "Search",
             "type": "string"
+          },
+          "settled": {
+            "title": "Settled",
+            "type": "boolean"
           },
           "units": {
             "title": "Units",
@@ -9252,7 +9284,9 @@
           }
         },
         "required": [
-          "last_change",
+          "control",
+          "settled",
+          "closed",
           "search",
           "generation",
           "phase",
@@ -9267,7 +9301,7 @@
           "expires_ms",
           "pages",
           "available",
-          "resumable",
+          "actions",
           "current"
         ],
         "title": "SearchGrant",
@@ -9286,13 +9320,9 @@
               }
             ]
           },
-          "controls": {
-            "items": {
-              "$ref": "#/components/schemas/AppliedSearch"
-            },
-            "maxItems": 129,
-            "title": "Controls",
-            "type": "array"
+          "can_start": {
+            "title": "Can Start",
+            "type": "boolean"
           },
           "history": {
             "items": {
@@ -9351,7 +9381,7 @@
           }
         },
         "required": [
-          "controls",
+          "can_start",
           "lifetime",
           "now_ms",
           "history",
