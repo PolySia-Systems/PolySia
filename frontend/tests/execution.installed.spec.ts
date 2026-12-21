@@ -76,20 +76,21 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   await page.getByRole("link", { name: "Wallets", exact: true }).click()
   await button("Check account access").click()
   await expect(activity).toContainText("2.777500 pUSD still reserved")
-  let mismatch = true
+  // Each phase owns all page routes. Drain its reads before restoring real responses.
+  const finishInterception = () => page.unrouteAll({ behavior: "wait" })
   await page.route("**/api/account-activity", async (route) => {
     const response = await route.fetch({ maxRetries: 0 })
     const data = await response.json()
-    if (mismatch)
-      for (const order of data.orders)
-        if (order.cancelled_by) order.cancelled_by = crypto.randomUUID()
+    for (const order of data.orders)
+      if (order.cancelled_by) order.cancelled_by = crypto.randomUUID()
     await route.fulfill({ response, json: data })
   })
   await button("Cancel queued entry").press("Enter")
+  // The pending notice alone can precede the read with the wrong operation ID.
+  await expect(activity).toContainText("Cancelled before dispatch")
   await expect(activity).toContainText("Reply unconfirmed")
   await expect(activity).not.toContainText("Verified by account readback · cancel")
-  mismatch = false
-  await page.unroute("**/api/account-activity")
+  await finishInterception()
   await button("Check activity").click()
   await expect(activity).toContainText("Cancelled before dispatch")
   await expect(activity).toContainText("Verified by account readback · cancel")
@@ -178,8 +179,7 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
     await expect(hidden).toHaveCount(0)
   expect(actions).toEqual(["cancel"])
   release()
-  for (const path of ["connections", "account-section", "account-activity"])
-    await page.unroute("**/api/" + path)
+  await finishInterception()
   await expect(cash).toBeVisible()
   await expect(start).toBeEnabled()
   await start.press("Enter")
@@ -439,7 +439,7 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
     await expect(button("Reconcile original order")).toHaveCount(0)
     expect(actions).toEqual(["cancel", "dispatch", "dispatch", "pause"])
   }
-  await page.unroute("**/api/account-activity")
+  await finishInterception()
   await page.context().setOffline(true)
   try {
     const readback = inspect(target, operation)
@@ -488,7 +488,7 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   await button("Check activity").tap()
   await refreshed
   await expect(verified).toBeVisible()
-  await page.unroute("**/api/account-activity")
+  await finishInterception()
   await button("Pause reading").tap()
   await expect(activity).toHaveCount(0)
   await button("Resume reading").tap()
@@ -552,7 +552,7 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   await expect(lostOrder).toContainText(reduction.operation)
   await reopen()
   await expect(lostOrder).toContainText(reduction.operation)
-  await page.unroute("**/api/account-activity")
+  await finishInterception()
   await button("Check activity").click()
   await expect(lostOrder).toHaveCount(0)
   const exit = activity.getByRole("article").filter({ hasText: "Sell 2.00 shares" })
