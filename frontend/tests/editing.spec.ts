@@ -209,6 +209,7 @@ async function contradictoryPairs(page: Page) {
   expect(await reference.json()).toEqual(rules.initial_example)
   const example = page.getByRole("region", { name: "Copy size example" })
   const result = page.locator("#example-result")
+  const status = example.getByRole("status")
   const choose = async (name: string) => {
     await page.getByRole("combobox", { name: "Copy size" }).click()
     await page.getByRole("option", { name }).click()
@@ -255,6 +256,9 @@ async function contradictoryPairs(page: Page) {
   const reject = async () => {
     await expect(example).toContainText("Cannot verify · Debit unknown")
     await expect(result).toHaveCount(0)
+    await expect(status).toHaveAttribute("aria-atomic", "true")
+    await expect(status).toContainText("Cannot verify · Debit unknown")
+    await expect(status).not.toContainText(/USD debit|Retry example/)
     await expect(button(page, "Save inactive draft")).toBeDisabled()
   }
   change = "size"
@@ -262,6 +266,7 @@ async function contradictoryPairs(page: Page) {
   const cap = page.getByLabel("Max per buy · USD", { exact: true })
   await cap.fill("5.01")
   await reject()
+  await expect(cap).toBeFocused()
   rows = [0]
   await choose("Fixed amount")
   await reject()
@@ -271,9 +276,12 @@ async function contradictoryPairs(page: Page) {
   change = undefined
   const retry = button(page, "Retry example")
   {
+    const announcement = await status.elementHandle()
     const n = requests
-    await retry.click()
+    await retry.press("Enter")
     await expect(result).toContainText("2.525000 USD debit")
+    await expect(result).toBeFocused()
+    expect(await announcement.evaluate((el) => el === document.activeElement)).toBe(true)
     expect(requests).toBe(n + 1)
     await choose("Fixed amount")
     await expect(result).toContainText("5.009600 USD debit")
@@ -719,10 +727,15 @@ async function compareExamples(page: Page, wallet: string) {
   await button(page, "9 shares").click()
   await expect(result).toContainText("Trader below minimum")
   await button(page, "11 shares").click()
+  const liveResult = await result.elementHandle()
   scenario.contradiction = true
   await page.getByLabel("Maximum · USD/share", { exact: true }).fill("0.50")
   await floor.fill("3.00")
   await expect(box).toContainText("Cannot verify · Debit unknown")
+  await expect(floor).toBeFocused()
+  expect(await liveResult.evaluate((el) => el.isConnected && el.textContent)).toContain(
+    "Cannot verify · Debit unknown"
+  )
   scenario.contradiction = false
   await button(page, "Retry example").click()
   await expect(result).toContainText("Below your order minimum")
