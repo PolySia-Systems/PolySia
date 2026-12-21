@@ -153,8 +153,25 @@ class Limits(TestCase):
         self.assertEqual(latest["last_change"],changes[1])
         self.assertEqual((original["applied"]["ceiling"], latest["ceiling"], latest["used"]),(0,4,1))
         self.assertIsNone(jobs.claim(search))
-        jobs.submit(ChangeSearch(action="resume",lifetime=lifetime,reference=str(uuid4()),search=str(search),
-                                 generation=raised))
+        resume = ChangeSearch(action="resume",lifetime=lifetime,reference=str(uuid4()),
+                              search=str(search),generation=raised)
+        jobs.submit(resume)
+        with connect() as db:
+            db.execute(backup_contract.CHECK)
+            # Changing both current and applied caps must not turn a resume
+            # into an implicit limit edit or permit an exhausted grant.
+            for cap in (5,1):
+                with self.assertRaises(psycopg.errors.RaiseException), db.transaction():
+                    db.execute("""UPDATE discovery_requests SET request=jsonb_set(request,
+                        '{applied,ceiling}',%s) WHERE reference=%s""",(Jsonb(cap),resume.reference))
+                    db.execute("UPDATE discovery_searches SET scope=jsonb_set(scope,'{ceiling}',%s) WHERE id=%s",
+                               (Jsonb(cap),search))
+                    if cap == 1:
+                        db.execute("""UPDATE discovery_requests SET request=jsonb_set(jsonb_set(request,
+                            '{applied,ceiling}','1'),'{command,ceiling}','1') WHERE reference=%s""",
+                            (changes[1]["reference"],))
+                    db.execute(backup_contract.CHECK)
+            db.execute(backup_contract.CHECK)
         generation, resumed = jobs.claim(search)
         self.assertEqual(resumed,1)
         other_generation, _ = jobs.claim(other)

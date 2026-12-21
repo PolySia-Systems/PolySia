@@ -33,22 +33,74 @@ function sameGrant(a: Grant | Effect, b: Grant | Effect) {
     a.expires_ms === b.expires_ms
   )
 }
-function currentGrant(g: Grant, lifetime: string) {
+function controllingChange(change: Effect) {
+  if (change.generation === 1)
+    return (
+      change.search === change.reference &&
+      change.phase === "ready" &&
+      change.ceiling === change.units &&
+      change.used === 0 &&
+      change.completed === 0
+    )
+  if (change.reference === change.search || change.phase === "running") return false
+  if (change.phase === "stopped") return true
+  return (
+    change.completed < change.cycles && (change.phase === "paused" || change.used < change.ceiling)
+  )
+}
+
+function successor(effect: Effect, last: Effect) {
+  // A control transition revokes the worker lease. Only a separate claim
+  // can consume attempts or publish a cycle. Only a limit can change the cap.
+  const steps = last.generation - effect.generation
+  if (!steps) return identical(last, effect)
+  if (
+    steps < 0 ||
+    last.reference === effect.reference ||
+    effect.phase === "stopped" ||
+    last.used < effect.used ||
+    last.completed < effect.completed
+  )
+    return false
+  if (steps === 1) {
+    if (last.used !== effect.used || last.completed !== effect.completed) return false
+    if (last.phase !== "paused" && last.ceiling !== effect.ceiling) return false
+    if (last.phase === "ready" && effect.phase !== "paused") return false
+  }
+  if (
+    steps === 2 &&
+    effect.phase === "paused" &&
+    (last.used !== effect.used || last.completed !== effect.completed)
+  )
+    return false
+  return true
+}
+function currentGrant(g: Grant, lifetime: string, now: number) {
   const change = g.last_change
+  const active = g.current && g.expires_ms > now
   if (
     !sameGrant(g, change) ||
+    !controllingChange(change) ||
     (g.current && change.lifetime !== lifetime) ||
     change.ceiling !== g.ceiling ||
     change.used > g.used ||
     change.completed > g.completed ||
-    change.generation > g.generation
+    change.generation > g.generation ||
+    g.resumable !==
+      (active && g.phase === "paused" && g.used < g.ceiling && g.completed < g.cycles) ||
+    (!active && g.phase !== "paused" && g.phase !== "stopped" && g.phase !== "complete") ||
+    (g.phase === "ready" && (g.used >= g.ceiling || g.completed >= g.cycles))
   )
     return false
-  if (change.generation !== g.generation) return true
+  if (change.generation !== g.generation) {
+    if (change.phase === "ready") return g.used <= g.ceiling
+    // Restore and expiry can retire a paused search without another command.
+    return g.phase === "stopped" && change.used === g.used && change.completed === g.completed
+  }
   return (
     change.used === g.used &&
     change.completed === g.completed &&
-    (change.phase === g.phase || (g.phase === "paused" && !g.resumable))
+    (change.phase === g.phase || (!active && change.phase === "ready" && g.phase === "paused"))
   )
 }
 function appliedEffect(data: Ledger, grant: Grant, command: Command, before?: Ledger) {
@@ -80,7 +132,9 @@ function appliedEffect(data: Ledger, grant: Grant, command: Command, before?: Le
       (effect.phase === "ready" || effect.phase === "running") &&
       effect.ceiling === command.units &&
       (effect.search !== effect.reference ||
-        (effect.generation === 1 && !effect.used && !effect.completed))
+        (effect.generation === 1 &&
+          controllingChange(effect) &&
+          successor(effect, grant.last_change)))
     )
   if (
     !prior?.current ||
@@ -88,21 +142,13 @@ function appliedEffect(data: Ledger, grant: Grant, command: Command, before?: Le
     before?.lifetime !== command.lifetime ||
     effect.generation !== command.generation + 1 ||
     effect.used < prior.used ||
+    effect.used > Math.max(prior.used, prior.ceiling) ||
+    !controllingChange(effect) ||
+    !successor(effect, grant.last_change) ||
+    (command.action === "resume" && !prior.resumable) ||
     effect.completed < prior.completed ||
     (prior.phase !== "running" &&
       (effect.used !== prior.used || effect.completed !== prior.completed))
-  )
-    return false
-  const last = grant.last_change
-  if (
-    last.generation < effect.generation ||
-    (last.generation === effect.generation && !identical(last, effect)) ||
-    (last.generation > effect.generation &&
-      (last.reference === effect.reference ||
-        last.used < effect.used ||
-        last.completed < effect.completed ||
-        (last.generation === effect.generation + 1 &&
-          (last.used !== effect.used || last.completed !== effect.completed))))
   )
     return false
   if (command.action === "limit")
@@ -152,7 +198,7 @@ function history(
     new Set(data.history.map((r) => r.search)).size !== data.history.length
   )
     throw new ReadError("Check search history before continuing.")
-  if (data.history.some((r) => !currentGrant(r, data.lifetime)))
+  if (data.history.some((r) => !currentGrant(r, data.lifetime, data.now_ms)))
     throw new ReadError("Search receipt mismatch. Check the original request.")
   if (selected && command) {
     // Two starts may share one grant. The operation has its own immutable

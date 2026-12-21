@@ -84,7 +84,7 @@ const durationChoices = {
 const cycleChoices = { "1": "Once", "2": "Twice · 90 s apart" }
 const reasons: Record<string, string> = {
   storage: "Storage margin reached. Check the latest backup.",
-  adjusted: "Limit changed. Work remains paused until you resume within the original grant.",
+  adjusted: "Limit changed. Work is paused.",
   expired: "The grant expired. Start a new search to update it.",
   restored: "The original grant is inactive after restore.",
   limit: "The grant has no remaining time or attempts.",
@@ -249,9 +249,15 @@ export function SearchControls({
                     {!d.uncertain &&
                       receipt &&
                       g === latest &&
-                      status.request?.action === "limit" && (
+                      status.request &&
+                      status.request.action !== "start" && (
                         <p role="status">
-                          Confirmed cap {receipt.ceiling} · {receipt.used} spent at change.
+                          {status.request.action === "limit"
+                            ? "Confirmed cap "
+                            : status.request.action === "resume"
+                              ? "Confirmed resume · cap "
+                              : "Confirmed stop · cap "}
+                          {receipt.ceiling} · {receipt.used} spent at change.
                           {g.last_change.reference !== receipt.reference &&
                             " A later edit applies. Current cap " +
                               g.ceiling +
@@ -271,8 +277,10 @@ export function SearchControls({
                     </p>
                     {g.reason && (
                       <p>
-                        {reasons[g.reason] ??
-                          "The source could not be verified. Check availability before resuming."}
+                        {g.reason === "adjusted" && g.used >= g.ceiling
+                          ? "Work paused. No attempts remain under this cap."
+                          : (reasons[g.reason] ??
+                            "The source could not be verified. Check availability before resuming.")}
                       </p>
                     )}
                     {g.phase === "ready" && <p>Next check due {format(g.due_ms)}</p>}

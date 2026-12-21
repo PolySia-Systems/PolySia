@@ -1919,7 +1919,7 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
   const warning = page.getByRole("alert").filter({ hasText: "Requested cap" })
   await expect(warning).toBeInViewport({ ratio: 1 })
   await expect(button(page, "Check search receipt")).toBeFocused()
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < 6; i++) {
     await button(page, "Check search receipt").click()
     await expect(page.getByText(/Search receipt mismatch/)).toBeVisible()
     await expect(button(page, "Start two checks")).toBeDisabled()
@@ -1928,10 +1928,18 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
   }
   await button(page, "Check search receipt").click()
   await expect(
-    page.getByText(/Confirmed cap 2 · 3 spent at change.*Current cap 1 · 3 spent/)
+    page.getByText(/Confirmed cap 2 · 3 spent at change.*Current cap 5 · 3 spent/)
   ).toBeVisible()
   await expect(page.getByRole("group", { name: "Search allowance 1" })).toBeFocused()
   await expect(button(page, "Open dated result")).toBeInViewport({ ratio: 1 })
+  await expect(page.getByText(/2 attempts left/)).toBeVisible()
+  await expect(button(page, "Resume within grant")).toBeInViewport({ ratio: 1 })
+  await button(page, "Resume within grant").click()
+  await expect(page.getByText(/Resume requested/)).toBeInViewport({ ratio: 1 })
+  await button(page, "Check search receipt").click()
+  await expect(
+    page.getByText(/Confirmed resume · cap 5 · 3 spent at change.*Current cap 1 · 4 spent/)
+  ).toBeVisible()
   await expect(page.getByText(/0 attempts left/)).toBeVisible()
   await expect(button(page, "Resume within grant")).toHaveCount(0)
   await expect(button(page, "Start two checks")).toBeEnabled()
@@ -2175,6 +2183,17 @@ async function searchReplies(
       })
     if (!lookup) {
       if (loseFirst && stored) {
+        if (stored.action === "limit") {
+          stored = route.request().postDataJSON()
+          expect(stored).toMatchObject({
+            lifetime,
+            action: "resume",
+            generation: 4,
+            search: "ab154ac3-4ba8-4a47-8df9-52ac155f1381",
+          })
+          checks = 0
+          return route.abort()
+        }
         expect(stored.action).toBe("start")
         stored = route.request().postDataJSON()
         expect(stored).toMatchObject({
@@ -2197,7 +2216,8 @@ async function searchReplies(
     }
     const { reference, ...terms } = stored!
     const selected = loseFirst ? "ab154ac3-4ba8-4a47-8df9-52ac155f1381" : reference
-    const editing = terms.action === "limit"
+    const resuming = terms.action === "resume"
+    const editing = terms.action === "limit" || resuming
     const restored = loseFirst && !editing && checks === 1
     const units = loseFirst && checks === 2 ? 12 : 6
     const cycles = loseFirst ? 2 : 1
@@ -2219,19 +2239,37 @@ async function searchReplies(
       ? {
           ...previous,
           reference,
-          phase: "paused",
-          generation: 3,
+          phase: resuming ? "ready" : "paused",
+          generation: resuming ? 5 : 3,
           used: 3,
           completed: 1,
-          ceiling: 2,
+          ceiling: resuming ? 5 : 2,
         }
       : { ...previous, reference }
-    const later = editing && checks >= 4
-    const last_change = later
-      ? { ...applied, reference: "14c25b35-3874-4a2d-b9ea-4ba66afe7da2", generation: 4, ceiling: 1 }
-      : editing
-        ? applied
-        : previous
+    // A cap edit cannot release a worker. A worker cannot charge until
+    // both a resume and a claim. A subsequent real edit must still recover.
+    const later = resuming || (editing && checks >= 4)
+    const release = later && checks === 5
+    const last_change = resuming
+      ? {
+          ...applied,
+          reference: "5cbcaff6-a805-4fb6-add6-9678dab70934",
+          generation: 7,
+          phase: "paused",
+          ceiling: 1,
+          used: 4,
+        }
+      : later
+        ? {
+            ...applied,
+            reference: "14c25b35-3874-4a2d-b9ea-4ba66afe7da2",
+            generation: 4,
+            phase: release ? "ready" : "paused",
+            ceiling: 5,
+          }
+        : editing
+          ? applied
+          : previous
     if (!editing) expect(terms).toEqual({ lifetime, action: "start", minutes: 5, cycles, units: 6 })
     return route.fulfill({
       json: {
@@ -2248,20 +2286,21 @@ async function searchReplies(
           {
             search: selected,
             last_change,
-            generation: later ? 4 : editing ? 3 : 2,
-            phase: editing ? "paused" : loseFirst ? "ready" : "complete",
-            reason: editing ? "adjusted" : "",
+            generation: resuming ? 7 : later ? (checks === 6 ? 5 : 4) : editing ? 3 : 2,
+            phase: editing ? last_change.phase : loseFirst ? "ready" : "complete",
+            reason: editing && !release ? "adjusted" : "",
             units,
-            ceiling: later ? 1 : editing ? (checks === 1 ? 5 : 2) : units,
+            ceiling: later ? last_change.ceiling : editing ? (checks === 1 ? 5 : 2) : units,
             minutes: editing && checks === 2 ? 30 : 5,
             cycles,
             completed: 1,
-            used: editing && checks === 3 ? 1 : later && checks === 4 ? 4 : 3,
+            used:
+              editing && checks === 3 ? 1 : resuming || (later && [4, 6].includes(checks)) ? 4 : 3,
             due_ms: now_ms + 90000,
             expires_ms: expires + (editing && checks === 2 ? 1500000 : 0),
             pages: 0,
             available: true,
-            resumable: editing && (checks === 1 || checks === 3),
+            resumable: editing && !resuming && !release && checks !== 2,
             current: !restored,
           },
         ],

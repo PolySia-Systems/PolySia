@@ -77,8 +77,8 @@ def _seed(account, events):
     reference = str(uuid5(account, "public-search"))
     with connect() as db:
         scope = dict(method="overall-buyers.v1", cycles=1, units=3, minutes=1, seed="576455e")
-        db.execute("""INSERT INTO discovery_searches(id,lifetime,scope,phase,created_ms,expires_ms,due_ms,lease_ms,attempts)
-                      VALUES (%s,%s,%s,'running',1000,61000,1000,46000,1)""",
+        db.execute("""INSERT INTO discovery_searches(id,lifetime,scope,phase,created_ms,expires_ms,due_ms,lease_ms,attempts,generation)
+                      VALUES (%s,%s,%s,'running',1000,61000,1000,46000,1,2)""",
                    (reference,state.lifetime,Jsonb(scope)))
         request = dict(reference=reference,lifetime=str(state.lifetime),action="start",cycles=1,units=3,minutes=1)
         applied = dict(reference=reference,lifetime=str(state.lifetime),search=reference,generation=1,phase="ready",

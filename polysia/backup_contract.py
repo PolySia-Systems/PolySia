@@ -58,12 +58,47 @@ BEGIN
                    AND (CASE cmd->>'action'
                        WHEN 'start' THEN cmd->'units'=effect->'units' AND cmd->'minutes'=effect->'minutes'
                            AND cmd->'cycles'=effect->'cycles' AND effect->>'phase' IN ('ready','running')
+                           AND effect->'ceiling'=effect->'units'
+                           AND (r.reference<>s.id OR effect->>'phase'='ready')
                        WHEN 'limit' THEN effect->>'phase'='paused' AND cmd->'ceiling'=effect->'ceiling'
                        WHEN 'resume' THEN effect->>'phase'='ready'
                        WHEN 'stop' THEN effect->>'phase'='stopped'
                        ELSE false END)
                    AND (cmd->>'action'='start' OR (cmd->>'search'=s.id::text
                        AND (cmd->>'generation')::int+1=(effect->>'generation')::int))) IS DISTINCT FROM true)
+       OR EXISTS (
+           -- Join receipts never transfer authority. Only the original start and
+           -- subsequent controls can change the cap or release a paused worker.
+           WITH changes AS (
+               SELECT r.search_id, r.reference, r.request->'command'->>'action' AS action,
+                      (e->>'generation')::int AS gen, (e->>'ceiling')::int AS cap,
+                      (e->>'used')::int AS spent, (e->>'completed')::int AS done
+               FROM public.discovery_requests r
+               CROSS JOIN LATERAL (SELECT r.request->'applied' AS e) a
+               WHERE r.reference=r.search_id OR r.request->'command'->>'action'<>'start'
+           ), ordered AS (
+               SELECT *, lag(action) OVER w AS prior, lag(cap) OVER w AS prior_cap,
+                      lag(gen) OVER w AS epoch, lag(spent) OVER w AS used, lag(done) OVER w AS completed,
+                      lead(gen) OVER w AS successor
+               FROM changes WINDOW w AS (PARTITION BY search_id ORDER BY gen)
+           )
+           SELECT FROM ordered o JOIN public.discovery_searches s ON s.id=o.search_id
+           WHERE (prior IS NULL AND (action<>'start' OR gen<>1 OR spent<>0 OR done<>0))
+              OR (prior IS NOT NULL AND (gen<=epoch OR prior='stop' OR spent<used OR done<completed
+                  OR spent>greatest(used,prior_cap)
+                  OR (action<>'limit' AND cap<>prior_cap)
+                  OR ((gen=epoch+1 OR prior='limit') AND (spent<>used OR done<>completed))
+                  OR (prior='limit' AND gen<>epoch+1)
+                  OR (action='resume' AND gen=epoch+1 AND prior<>'limit')))
+              OR (action='resume' AND (spent>=cap OR done>=(s.scope->>'cycles')::int))
+              OR (successor IS NULL AND (
+                  cap<>coalesce(s.scope->>'ceiling',s.scope->>'units')::int
+                  OR s.attempts>greatest(spent,cap)
+                  OR ((gen=s.generation OR action IN ('stop','limit'))
+                      AND (spent<>s.attempts OR done<>s.cycles))
+                  OR (gen=s.generation AND s.phase<>CASE action WHEN 'limit' THEN 'paused'
+                      WHEN 'stop' THEN 'stopped' ELSE 'ready' END)
+                  OR (gen<s.generation AND action IN ('stop','limit') AND s.phase<>'stopped'))))
        OR EXISTS (SELECT FROM public.discovery_searches s
             WHERE s.scope->>'method' IS DISTINCT FROM 'overall-buyers.v1'
                OR (s.scope->>'units' IN ('3','4','5','6','7','8','9','10','11','12')) IS DISTINCT FROM true
