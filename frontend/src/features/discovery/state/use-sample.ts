@@ -3,13 +3,13 @@ import { useQuery } from "@tanstack/react-query"
 import { useAction, useProtect, refused } from "@/platform/workspace/action"
 import {
   savedSearch,
-  sameGrant,
+  reconcileSearches,
   findTraders,
   missingReceipt,
   browseBuyers,
   type BuyerOrder,
   type Command,
-  type Ledger,
+  type SearchState,
 } from "../data/board"
 import type { Board } from "../model/markets"
 
@@ -18,18 +18,11 @@ export function useSample(visible: boolean) {
   const [first, setSample] = useState<Board>()
   const [visit, setVisit] = useState<{ cursor: string; prior: Board }>()
   const [anchors, setAnchors] = useState<Record<string, string | undefined>>({})
-  const [unresolved, setUnresolved] = useState<{ command: Command; before: Ledger }>()
-  const uncertain = unresolved?.command
+  const [uncertain, setUnresolved] = useState<Command>()
   const [retryable, setRetryable] = useState(false)
   const [historical, setHistorical] = useState(false)
   const [opened, setOpened] = useState<string>()
-  const [last, setLast] = useState<Ledger>()
-  // A directory refresh carries current eligibility, never the acknowledgement
-  // of a particular tab's command. Keep only the verified operation itself.
-  const [confirmed, setConfirmed] = useState<{
-    effect: NonNullable<Ledger["applied"]>
-    action: Command["action"]
-  }>()
+  const [status, setStatus] = useState<SearchState>()
   const window = useQuery({
     queryKey: ["discovery", "page", opened, visit?.cursor],
     queryFn: ({ signal }) => browseBuyers(opened!, first!, visit!.cursor, signal),
@@ -57,42 +50,33 @@ export function useSample(visible: boolean) {
     retry: false,
     refetchOnWindowFocus: false,
   })
-  const status =
-    unresolved?.before ??
-    (directory.data && (!last || directory.data.data.now_ms > last.now_ms)
-      ? directory.data.data
-      : last)
-  const matched =
-    confirmed &&
-    status?.history.find(
-      (g) =>
-        g.current &&
-        status.lifetime === confirmed.effect.lifetime &&
-        sameGrant(g, confirmed.effect) &&
-        g.last_change.generation >= confirmed.effect.generation &&
-        g.used >= confirmed.effect.used &&
-        g.completed >= confirmed.effect.completed &&
-        (g.last_change.generation !== confirmed.effect.generation ||
-          g.last_change.reference === confirmed.effect.reference)
-    )
-  if (confirmed && status && !matched) setConfirmed(undefined)
+  const [seen, setSeen] = useState<typeof directory.data>()
   const acquisition = useAction(async (input: Command | string) => {
     setRetryable(false)
     if (typeof input === "string") {
       try {
-        return await savedSearch(input, undefined, uncertain, status)
+        const reply = await savedSearch(input, undefined, uncertain, status)
+        return { ...reply, state: reconcileSearches(reply.data, status, uncertain) }
       } catch (error) {
         if (uncertain && missingReceipt(error)) setRetryable(true)
         throw error
       }
     }
     try {
-      return await findTraders(input, status)
+      const reply = await findTraders(input, status)
+      return { ...reply, state: reconcileSearches(reply.data, status, input) }
     } catch (error) {
-      if (!refused(error) && status) setUnresolved({ command: input, before: status })
+      if (!refused(error) && status) setUnresolved(input)
       throw error
     }
   })
+  // Freeze the command's original basis through readback. A directory that
+  // overtakes the reply is reconciled only after the operation is resolved.
+  if (!uncertain && !acquisition.isPending && directory.data && seen !== directory.data) {
+    setSeen(directory.data)
+    const next = directory.data.data
+    if (!status || next.now_ms >= status.now_ms) setStatus(reconcileSearches(next, status))
+  }
   useProtect(acquisition.isPending || !!uncertain)
   async function submit(input: Command | string) {
     if (
@@ -100,16 +84,23 @@ export function useSample(visible: boolean) {
       (uncertain && input !== uncertain.reference && input !== uncertain)
     )
       return
+    if (typeof input !== "string" && !uncertain) {
+      if (directory.isError || directory.isFetching || input.lifetime !== status?.lifetime) return
+      if (input.action !== "start") {
+        const grant = status.history.find(
+          (g) => g.search === input.search && g.generation === input.generation
+        )
+        if (
+          !grant?.current ||
+          grant.phase === "stopped" ||
+          (input.action === "resume" && !grant.resumable)
+        )
+          return
+      }
+    }
     const reply = await acquisition.run(input)
     if (!reply) return
-    setLast(reply.data)
-    const { request, applied } = reply.data
-    if (
-      request &&
-      applied &&
-      (request.action !== "start" || uncertain || typeof input !== "string")
-    )
-      setConfirmed({ effect: applied, action: request.action })
+    setStatus(reply.state)
     setUnresolved(undefined)
     setHistorical(reply.historical)
     if (reply.historical && reply.data.selected === opened) {
@@ -137,7 +128,8 @@ export function useSample(visible: boolean) {
     browsing: !!visit && window.isFetching,
     pageError: visit && window.error,
     status,
-    confirmed: matched ? confirmed : undefined,
+    confirmed: status?.recent ? status.verified.get(status.recent)?.receipt : undefined,
+    directoryFailed: directory.isError,
     limits,
     setLimits,
     pending: acquisition.isPending || directory.isFetching || (!!visit && window.isFetching),

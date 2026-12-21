@@ -172,12 +172,14 @@ export function SearchControls({
   zone: string
 }) {
   const { limits, status, setLimits } = d
-  const blocked = d.pending || !!d.uncertain
+  const blocked = d.pending || !!d.uncertain || d.directoryFailed
   const receipt = d.confirmed?.effect ?? status?.applied
   const latest = status?.history.find((g) => g.search === receipt?.search)
   const recovering = useRef(false)
   const restored = useRef<HTMLDivElement>(null)
   const [open, setOpen] = useState(false)
+  const rechecking = useRef(false)
+  const disclosure = useRef<HTMLButtonElement>(null)
   const action = d.confirmed?.action
   const summary = !d.uncertain && receipt && latest && action && action !== "start" && (
     <p role="status" className="text-caption">
@@ -192,26 +194,67 @@ export function SearchControls({
     </p>
   )
   useLayoutEffect(() => {
+    if (rechecking.current && !d.pending && !status?.conflicts.length && !d.directoryFailed) {
+      rechecking.current = false
+      const target = open && restored.current ? restored.current : disclosure.current
+      target?.focus({ preventScroll: true })
+      target?.scrollIntoView({ block: "nearest" })
+    }
     if (d.uncertain) recovering.current = true
     else if (recovering.current && !d.pending && latest) {
       recovering.current = false
       restored.current?.focus({ preventScroll: true })
       restored.current?.scrollIntoView({ block: "center" })
     }
-  }, [d.uncertain, d.pending, latest])
+  }, [d.uncertain, d.pending, latest, status, d.directoryFailed, open])
   const format = (ms: number) => observationTime(ms, zone, true)
   return (
     <>
       {" "}
       {d.uncertain && <Unconfirmed discovery={d} reveal={() => setOpen(true)} />}
+      {!d.uncertain && !!status?.conflicts.length && (
+        <Alert className="mb-1">
+          <div className="grid gap-1">
+            <strong>Search history conflicts with the receipt</strong>
+            {status.conflicts.map(({ search, receipt }) => (
+              <p key={search} className="tabular-nums">
+                Search {status.positions.get(search)} ·{" "}
+                {receipt && (
+                  <>
+                    Confirmed{" "}
+                    {receipt.action === "resume"
+                      ? "resume · "
+                      : receipt.action === "stop"
+                        ? "stop · "
+                        : ""}
+                    cap {receipt.effect.ceiling} · {receipt.effect.used} spent at change.{" "}
+                  </>
+                )}
+                Current allowance unknown. Controls unavailable.
+              </p>
+            ))}
+          </div>
+          <Button
+            variant="outline"
+            disabled={d.pending}
+            focusableWhenDisabled
+            onClick={() => {
+              rechecking.current = true
+              void d.refresh()
+            }}
+          >
+            Check search history
+          </Button>
+        </Alert>
+      )}
       {!open && summary && status && latest && (
         <div className="text-caption">
-          Search {status.history.length - status.history.indexOf(latest)} · {latest.phase}
+          Search {status.positions.get(latest.search)} · {latest.phase}
           {summary}
         </div>
       )}
       <Collapsible open={open} onOpenChange={setOpen}>
-        <CollapsibleTrigger disabled={!!d.uncertain && d.pending}>
+        <CollapsibleTrigger ref={disclosure} disabled={!!d.uncertain && d.pending}>
           Scope and limits · {limits.units} attempts · {limits.cycles === 1 ? "once" : "two checks"}
         </CollapsibleTrigger>
         <CollapsibleContent>
@@ -268,20 +311,20 @@ export function SearchControls({
             </p>
             {!!status?.history.length && (
               <div className="divide-y border-y">
-                {status.history.map((g, i) => (
+                {status.history.map((g) => (
                   <div
                     key={g.search}
                     className="grid gap-1 py-2 text-caption scroll-my-4"
                     role="group"
-                    aria-label={"Search allowance " + (status.history.length - i)}
+                    aria-label={"Search allowance " + status.positions.get(g.search)}
                     tabIndex={-1}
                     ref={g === latest ? restored : undefined}
                   >
                     {open && g === latest && summary}
                     <strong>
                       {d.uncertain && "Last confirmed · "}
-                      {!g.current && "Historical · "}Search {status.history.length - i} · {g.phase}{" "}
-                      · {g.completed}/{g.cycles} complete · {g.used} of {g.units} attempts
+                      {!g.current && "Historical · "}Search {status.positions.get(g.search)} ·{" "}
+                      {g.phase} · {g.completed}/{g.cycles} complete · {g.used} of {g.units} attempts
                     </strong>
                     <p>
                       {g.pages} pages in progress · {Math.max(0, g.ceiling - g.used)} attempts left
@@ -303,7 +346,7 @@ export function SearchControls({
                         g.phase !== "stopped" && (
                           <ChoiceMenu
                             label={
-                              "Pause and change limit for search " + (status.history.length - i)
+                              "Pause and change limit for search " + status.positions.get(g.search)
                             }
                             options={Object.fromEntries(
                               Array.from({ length: g.units + 1 }, (_, n) => [

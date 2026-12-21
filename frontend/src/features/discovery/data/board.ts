@@ -24,7 +24,7 @@ export function missingReceipt(error: unknown) {
 export type Ledger = SearchHistoryResponse
 type Grant = Ledger["history"][number]
 type Effect = Grant["last_change"]
-export function sameGrant(a: Grant | Effect, b: Grant | Effect) {
+function sameGrant(a: Grant | Effect, b: Grant | Effect) {
   return (
     a.search === b.search &&
     a.units === b.units &&
@@ -200,6 +200,128 @@ function appliedEffect(data: Ledger, grant: Grant, command: Command, before?: Le
     (command.action === "stop" ? effect.phase === "stopped" : effect.phase === "ready")
   )
 }
+function validGrant(r: Grant, data: Ledger) {
+  return (
+    r.used >= 0 &&
+    r.used <= r.units &&
+    r.completed >= 0 &&
+    r.completed <= r.cycles &&
+    r.units >= 3 &&
+    r.units <= 12 &&
+    r.ceiling >= 0 &&
+    r.ceiling <= r.units &&
+    r.minutes >= 1 &&
+    r.minutes <= 30 &&
+    [1, 2].includes(r.cycles) &&
+    r.expires_ms - data.now_ms <= r.minutes * 60000 &&
+    (r.phase === "stopped" || r.available === r.completed > 0) &&
+    currentGrant(r, data.lifetime, data.now_ms)
+  )
+}
+
+// A reference identifies one immutable effect, and a control generation has
+// one owner. Retain the observed controls only while their search is present.
+// A directory may omit intermediate controls. A selected read must include them.
+type Confirmation = { effect: Effect; action: Command["action"] }
+type Evidence = { grant: Grant; controls: Effect[]; receipt?: Confirmation }
+export type SearchState = Ledger & {
+  verified: Map<string, Evidence>
+  positions: Map<string, number>
+  conflicts: { search: string; receipt?: Confirmation }[]
+  recent?: string
+}
+
+function consistent(prior: Evidence, g: Grant, path?: Effect[]) {
+  const old = prior.grant
+  const change = g.last_change
+  if (
+    !sameGrant(old, g) ||
+    old.last_change.lifetime !== change.lifetime ||
+    g.generation < old.generation ||
+    g.used < old.used ||
+    g.completed < old.completed ||
+    change.generation < old.last_change.generation
+  )
+    return false
+  if (path) {
+    const byGeneration = new Map(path.map((c) => [c.generation, c]))
+    if (!prior.controls.every((c) => identical(c, byGeneration.get(c.generation)))) return false
+  }
+  if (change.generation === old.last_change.generation) {
+    if (!identical(change, old.last_change)) return false
+    return (
+      g.generation !== old.generation ||
+      old.phase === "running" ||
+      (g.used === old.used && g.completed === old.completed)
+    )
+  }
+  // An edit cannot rewrite a generation already observed or reuse a receipt.
+  const adjacent = change.generation === old.generation + 1
+  return (
+    change.generation > old.generation &&
+    old.phase !== "stopped" &&
+    change.used >= old.used &&
+    change.completed >= old.completed &&
+    !prior.controls.some((c) => c.reference === change.reference) &&
+    (!adjacent || change.phase === "paused" || change.ceiling === old.ceiling) &&
+    (!adjacent || change.phase !== "ready" || old.resumable) &&
+    (!adjacent ||
+      old.phase === "running" ||
+      (change.used === old.used && change.completed === old.completed))
+  )
+}
+
+export function reconcileSearches(
+  data: Ledger,
+  before?: SearchState,
+  submitted?: Command
+): SearchState {
+  const prior = before?.lifetime === data.lifetime ? before : undefined
+  const verified = new Map<string, Evidence>()
+  const conflicts: SearchState["conflicts"] = []
+  const history: Grant[] = []
+  const positions = new Map(data.history.map((g, i) => [g.search, data.history.length - i]))
+  const references = new Map<string, string>()
+  for (const [search, proof] of prior?.verified ?? []) {
+    for (const c of proof.controls) references.set(c.reference, search)
+  }
+  for (const g of data.history) {
+    const old = prior?.verified.get(g.search)
+    const path = data.selected === g.search ? data.controls : undefined
+    const change = g.last_change
+    const claimed = path ?? [change]
+    const crossed = claimed.some(
+      (c) => references.has(c.reference) && references.get(c.reference) !== g.search
+    )
+    if (!validGrant(g, data) || crossed || (old && !consistent(old, g, path))) {
+      if (path) throw new ReadError("Search receipt mismatch. Check the original request.")
+      if (old) verified.set(g.search, old)
+      conflicts.push({ search: g.search, receipt: old?.receipt })
+      continue
+    }
+    history.push(g)
+    if (!g.current) continue
+    const controls =
+      path ??
+      (old && old.grant.last_change.generation === change.generation
+        ? old.controls
+        : [...(old?.controls ?? []), change])
+    const receipt =
+      path && submitted && data.applied
+        ? { effect: data.applied, action: submitted.action }
+        : old?.receipt
+    verified.set(g.search, { grant: g, controls, receipt })
+  }
+  return {
+    ...data,
+    history,
+    positions,
+    verified,
+    conflicts,
+    recent: data.selected ?? prior?.recent,
+  }
+}
+
 function history(
   data: SearchHistoryResponse,
   reference?: string,
@@ -216,32 +338,10 @@ function history(
     !!reference !== !!command ||
     !!reference !== !!data.selected ||
     !!data.sample !== !!selected?.available ||
-    data.history.some(
-      (r) =>
-        r.used < 0 ||
-        r.used > r.units ||
-        r.completed > r.cycles ||
-        r.completed < 0 ||
-        r.units < 3 ||
-        r.units > 12 ||
-        r.ceiling < 0 ||
-        r.ceiling > r.units ||
-        (r.resumable && r.used >= r.ceiling) ||
-        r.minutes < 1 ||
-        r.minutes > 30 ||
-        ![1, 2].includes(r.cycles) ||
-        r.expires_ms - data.now_ms > r.minutes * 60000 ||
-        (r.phase !== "stopped" && r.available !== r.completed > 0) ||
-        (r.resumable &&
-          (!r.current ||
-            r.phase !== "paused" ||
-            r.completed >= r.cycles ||
-            r.expires_ms <= data.now_ms))
-    ) ||
     new Set(data.history.map((r) => r.search)).size !== data.history.length
   )
     throw new ReadError("Check search history before continuing.")
-  if (data.history.some((r) => !currentGrant(r, data.lifetime, data.now_ms)))
+  if (selected && !validGrant(selected, data))
     throw new ReadError("Search receipt mismatch. Check the original request.")
   if (selected && command) {
     // Two starts may share one grant. The operation has its own immutable

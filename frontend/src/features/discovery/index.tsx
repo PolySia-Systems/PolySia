@@ -439,7 +439,11 @@ export function Discovery({
             </h2>
             <Button
               disabled={
-                discovery.pending || research.busy || !discovery.status || !!discovery.uncertain
+                discovery.pending ||
+                research.busy ||
+                !discovery.status ||
+                discovery.directoryFailed ||
+                !!discovery.uncertain
               }
               onClick={discovery.scan}
             >
@@ -491,7 +495,8 @@ export function Discovery({
           {discovery.error && !discovery.uncertain && (
             <Alert>
               {discovery.error.message} {sample && "Previous sample retained."}
-              {!discovery.status && (
+              {(!discovery.status ||
+                (discovery.directoryFailed && !discovery.status.conflicts.length)) && (
                 <Button onClick={() => discovery.refresh()}>Check search history</Button>
               )}
             </Alert>

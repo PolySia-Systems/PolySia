@@ -1968,6 +1968,99 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
   await expect(button(page, "Resume within grant")).toHaveCount(0)
   await expect(button(page, "Start two checks")).toBeEnabled()
   await limits.click()
+
+  // A directory cannot rewrite the latest control, even if it is newer than
+  // this tab's command. A separate grant remains usable throughout.
+  type Grant = import("../src/generated/api/types.gen.ts").SearchGrant
+  const other = "417bcdb3-a3f1-4d4a-9c95-510a40645698"
+  const newer = "4b5a06ec-5276-40c3-8de6-532d36289baf"
+  const changeDirectory = (generation: number, distinct: boolean, spent = 5, resume = false) => {
+    grantFlow.refresh = (rows) => {
+      const original = rows[0] as Grant
+      const change = original.last_change
+      const sibling = {
+        ...original,
+        search: other,
+        generation: 2,
+        used: 3,
+        ceiling: 6,
+        phase: "ready",
+        reason: "",
+        last_change: {
+          ...change,
+          generation: 1,
+          search: other,
+          reference: other,
+          used: 0,
+          completed: 0,
+          phase: "ready",
+          ceiling: 6,
+        },
+      }
+      return [
+        sibling,
+        {
+          ...original,
+          generation,
+          used: spent,
+          ceiling: 6,
+          phase: resume ? "ready" : "paused",
+          reason: resume ? "" : "adjusted",
+          resumable: !resume,
+          last_change: {
+            ...change,
+            phase: resume ? "ready" : "paused",
+            generation,
+            used: spent,
+            ceiling: 6,
+            reference: distinct ? newer : change.reference,
+          },
+        },
+      ]
+    }
+  }
+  changeDirectory(10, false)
+  await back.click()
+  await enter.click()
+  const conflict = page.getByRole("alert").filter({ hasText: "Current allowance unknown" })
+  await expect(conflict).toContainText("Search 1 · Confirmed resume · cap 5 · 4 spent at change.")
+  await expect(conflict).toBeInViewport()
+  await limits.click()
+  const retry = button(page, "Check search history")
+  async function withheld() {
+    await expect(retry).toBeEnabled()
+    await expect(conflict).toBeVisible()
+    await expect(button(page, "Resume within grant")).toHaveCount(0)
+    await expect(page.getByRole("group", { name: "Search allowance 1" })).toHaveCount(0)
+    await expect(
+      page.getByRole("group", { name: "Search allowance 2" }).getByRole("combobox")
+    ).toBeEnabled()
+    await expect(page.getByText(/Current cap 6/)).toHaveCount(0)
+    await expect(grid).toBeVisible()
+  }
+  await withheld()
+  for (const [generation, distinct, spent, resume] of [
+    [10, true, 5, false],
+    [11, false, 5, false],
+    [11, true, 4, false],
+    [11, true, 5, true],
+  ] as const) {
+    changeDirectory(generation, distinct, spent, resume)
+    await retry.click()
+    await withheld()
+  }
+  changeDirectory(11, true)
+  await retry.click()
+  await expect(conflict).toHaveCount(0)
+  await expect(page.getByRole("group", { name: "Search allowance 1" })).toBeFocused()
+  await expect(
+    page.getByText(
+      /Confirmed resume · cap 5 · 4 spent at change.*A later edit applies.*Current cap 6 · 5 spent/
+    )
+  ).toBeVisible()
+  await expect(button(page, "Resume within grant")).toBeEnabled()
+  expect(grantFlow.writes).toEqual(["start", "limit", "resume"])
+  await limits.click()
   await page.setViewportSize({ width: 1440, height: 900 })
   await grid.getByRole("checkbox").nth(0).check()
   await grid.getByRole("checkbox").nth(1).check()
@@ -2193,6 +2286,7 @@ async function searchReplies(
     release: Promise.withResolvers<void>(),
     delivered: Promise.withResolvers<void>(),
     writes: [] as string[],
+    refresh: (rows: unknown[]) => rows,
   }
   let listed: unknown[] = []
   let committed: unknown[] = []
@@ -2211,7 +2305,7 @@ async function searchReplies(
           applied: null,
           controls: [],
           sample: null,
-          history: listed,
+          history: flow.refresh(listed),
         },
       })
     if (!lookup) {
