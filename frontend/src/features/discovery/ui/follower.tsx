@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { type ReactNode, useState } from "react"
 import { completedDays, signed } from "@/domain/follower"
 import { useClosed, matchingTerms, type Result, type Dates } from "../state/use-closed"
 import { walletSet } from "@/domain/wallet"
@@ -50,7 +50,10 @@ function FollowerDifference({ a, b, dates }: { a: Result; b: Result; dates: Date
     v === 0n ? "a tie" : (v > 0n ? "A" : "B") + " led by " + signed(v < 0n ? -v : v) + " USD"
   return (
     <p>
-      <strong>After fees, {lead(net)}.</strong> Before fees, {lead(gross)}.{" "}
+      <strong className="block text-xl @min-[40rem]:text-3xl font-semibold leading-tight tracking-tight tabular-nums">
+        After fees, {lead(net)}.
+      </strong>{" "}
+      Before fees, {lead(gross)}.{" "}
       {cost !== 0n && (
         <>
           {cost > 0n ? "A" : "B"} paid {signed(cost > 0n ? cost : -cost)} USD more in fees.
@@ -60,7 +63,15 @@ function FollowerDifference({ a, b, dates }: { a: Result; b: Result; dates: Date
     </p>
   )
 }
-function Pair({ addresses, dates }: { addresses: string[]; dates: Dates }) {
+function Pair({
+  addresses,
+  dates,
+  action,
+}: {
+  addresses: string[]
+  dates: Dates
+  action: ReactNode
+}) {
   const left = useClosed(addresses[0], dates)
   const right = useClosed(addresses[1], dates)
   const ids = walletSet(addresses)
@@ -71,54 +82,60 @@ function Pair({ addresses, dates }: { addresses: string[]; dates: Dates }) {
         {dates.from} through {dates.through} UTC
       </p>
       <FollowerDifference a={left} b={right} dates={dates} />
-      {[left, right].map(({ facts, gap, report, retry }, index) => (
-        <div key={addresses[index]}>
-          <strong>
-            {index === 0 ? "A" : "B"} · {ids.short(addresses[index])}
-          </strong>
-          {facts ? (
-            <>
+      <div className="grid gap-2 @min-[40rem]:grid-cols-2">
+        {[left, right].map(({ facts, gap, report, retry }, index) => (
+          <div key={addresses[index]} className="min-w-0">
+            <strong>
+              {index === 0 ? "A" : "B"} · {ids.short(addresses[index])}
+            </strong>
+            {facts ? (
+              <>
+                <p>
+                  Net <MetricValue kind="change" value={signed(facts.net)} /> · Before fees{" "}
+                  <MetricValue kind="change" value={signed(facts.gross)} /> · Fees{" "}
+                  <MetricValue kind="amount" value={signed(facts.fees)} />
+                </p>
+                <Collapsible>
+                  <CollapsibleTrigger>Daily changes and receipt</CollapsibleTrigger>
+                  <CollapsibleContent>
+                    Run {report.run} · journal through {report.period.journal_through_seq} · budget{" "}
+                    {report.config.budget} simulated USD
+                    {facts.days.map((d) => (
+                      <p key={d.date}>
+                        {d.date} · <MetricValue kind="change" value={signed(d.net!)} />
+                      </p>
+                    ))}
+                  </CollapsibleContent>
+                </Collapsible>
+              </>
+            ) : (
               <p>
-                Net <MetricValue kind="change" value={signed(facts.net)} /> · Before fees{" "}
-                <MetricValue kind="change" value={signed(facts.gross)} /> · Fees{" "}
-                <MetricValue kind="amount" value={signed(facts.fees)} />
+                {gap}{" "}
+                {retry && (
+                  <Button variant="plain" size="plain" onClick={() => retry()}>
+                    Check report again
+                  </Button>
+                )}
               </p>
-              <Collapsible>
-                <CollapsibleTrigger>Daily changes and receipt</CollapsibleTrigger>
-                <CollapsibleContent>
-                  Run {report.run} · journal through {report.period.journal_through_seq} · budget{" "}
-                  {report.config.budget} simulated USD
-                  {facts.days.map((d) => (
-                    <p key={d.date}>
-                      {d.date} · <MetricValue kind="change" value={signed(d.net!)} />
-                    </p>
-                  ))}
-                </CollapsibleContent>
-              </Collapsible>
-            </>
-          ) : (
-            <p>
-              {gap}{" "}
-              {retry && (
-                <Button variant="plain" size="plain" onClick={() => retry()}>
-                  Check report again
-                </Button>
-              )}
-            </p>
-          )}
-        </div>
-      ))}
+            )}
+          </div>
+        ))}
+      </div>
+      {action}
     </section>
   )
 }
 
-export function FollowerCheck({ addresses }: { addresses: string[] }) {
+export function FollowerCheck({ addresses, action }: { addresses: string[]; action: ReactNode }) {
   const [dates, check] = useState<Dates>()
   return dates ? (
-    <Pair dates={dates} addresses={addresses} />
+    <Pair dates={dates} addresses={addresses} action={action} />
   ) : (
-    <Button variant="outline" onClick={() => check(completedDays(Date.now()))}>
-      Compare 14 days of Shadow results
-    </Button>
+    <>
+      <Button variant="outline" onClick={() => check(completedDays(Date.now()))}>
+        Compare 14 days of Shadow results
+      </Button>
+      {action}
+    </>
   )
 }

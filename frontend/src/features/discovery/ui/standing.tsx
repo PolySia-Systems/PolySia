@@ -35,25 +35,6 @@ export function Profile({
   const [open, setOpen] = useState(reviewTarget)
   const reviewButton = useRef<HTMLButtonElement>(null)
   const bookmark = useRef<HTMLButtonElement>(null)
-  const check = useRef<HTMLButtonElement>(null)
-  const outcome = useRef<HTMLParagraphElement>(null)
-  const saving = useRef(false)
-  useLayoutEffect(() => {
-    if (!saving.current || research.busy) return
-    saving.current = false
-    const target = check.current ?? outcome.current ?? bookmark.current
-    const active = document.activeElement
-    if (
-      target &&
-      (active === document.body ||
-        active === target.closest('[role="dialog"]') ||
-        active === bookmark.current ||
-        active === check.current)
-    ) {
-      target.focus({ preventScroll: true })
-      target.scrollIntoView({ block: "center" })
-    }
-  }, [research.busy, pending, research.status])
   const requested = useRef(false)
   useLayoutEffect(() => {
     if (!requested.current || research.busy) return
@@ -172,6 +153,23 @@ export function Profile({
               <code>{data.observation_id ?? "No receipt available"}</code>
             </CollapsibleContent>
           </Collapsible>
+          {(pending || (!record && data.observation_id && !data.stale && !research.error)) && (
+            <Button
+              disabled={research.busy}
+              className="scroll-mb-6"
+              ref={bookmark}
+              focusableWhenDisabled
+              onClick={() => (pending ? research.check(pending) : research.save())}
+            >
+              {pending ? (
+                "Check saved research"
+              ) : (
+                <>
+                  <Bookmark data-icon="inline-start" /> Save research
+                </>
+              )}
+            </Button>
+          )}
           {pending ? (
             <Alert>
               Save unconfirmed · {periods[pending.data.period]} ·{" "}
@@ -186,62 +184,25 @@ export function Profile({
               from {observationTime(record.evidence.observed_at, zone, true)} retained.
             </p>
           ) : data.observation_id && !data.stale && !research.error ? (
-            <>
-              <Button
-                disabled={research.busy}
-                className="scroll-mb-6"
-                ref={bookmark}
-                focusableWhenDisabled
-                onClick={() => {
-                  saving.current = true
-                  void research.save()
-                }}
-              >
-                <Bookmark data-icon="inline-start" /> Save research
-              </Button>
-              <p className="text-muted-foreground">
-                {data.projection?.discovery
-                  ? "Saves this standing with the original event and sampled lists."
-                  : "Bookmarks this standing only."}{" "}
-                A newer observation or expiry may require another review.
-              </p>
-            </>
+            <p className="text-muted-foreground">
+              {data.projection?.discovery
+                ? "Saves this standing with the original event and sampled lists."
+                : "Bookmarks this standing only."}{" "}
+              A newer observation or expiry may require another review.
+            </p>
           ) : (
             <p>Refresh for a current recorded standing before saving.</p>
           )}
           {research.saveError && <Alert>{research.saveError.message}</Alert>}
-          {research.status && (
-            <p ref={outcome} tabIndex={-1} role="status">
-              {research.status}
-            </p>
-          )}
+          {research.status && <p role="status">{research.status}</p>}
           {research.assess && (
             <Button variant="outline" disabled={research.busy} onClick={research.assess}>
               Assess this wallet
             </Button>
           )}
           {pending?.retry && !record && (
-            <Button
-              disabled={research.busy}
-              onClick={() => {
-                saving.current = true
-                void research.retry(pending)
-              }}
-            >
+            <Button disabled={research.busy} onClick={() => research.retry(pending)}>
               Retry identical bookmark
-            </Button>
-          )}
-          {pending && (
-            <Button
-              ref={check}
-              focusableWhenDisabled
-              disabled={research.busy}
-              onClick={() => {
-                saving.current = true
-                void research.check(pending)
-              }}
-            >
-              Check saved research
             </Button>
           )}
         </div>

@@ -339,6 +339,18 @@ export function Comparison({
     toggle(picks[index].row.address)
     document.getElementById(peer ? "choice-" + peer.row.address : "comparison-title")?.focus()
   }
+  const follow = picks.some((p) => p.board.discovery) && picks.length === 2
+  const budget =
+    board.family === "predictions" ? (
+      <div className="flex flex-col items-center gap-1 @min-[40rem]:flex-row-reverse @min-[40rem]:justify-between @min-[54rem]:border-t @min-[54rem]:pt-3">
+        <Button id="comparison-budget" className="w-full @min-[40rem]:w-auto" onClick={build}>
+          Check budget in Builder
+        </Button>
+        <span className="text-caption text-muted-foreground">Sizing only. No order is placed.</span>
+      </div>
+    ) : (
+      <p>Budget checks and drafts are available for Predictions only.</p>
+    )
   return (
     <>
       <SheetHeader className="gap-0.5 @min-[54rem]:gap-1">
@@ -384,10 +396,11 @@ export function Comparison({
           </p>
         )}
       </SheetHeader>
-      {picks.some((p) => p.board.discovery) && picks.length === 2 && (
+      {follow && (
         <FollowerCheck
           key={picks.map((p) => p.row.address).join("/")}
           addresses={picks.map((p) => p.row.address)}
+          action={budget}
         />
       )}
       {!picks.length ? (
@@ -442,18 +455,7 @@ export function Comparison({
               {[...sorts].map((sort) => first.definitions[sort].meaning).join(" ")}
             </p>
           </div>
-          {board.family === "predictions" ? (
-            <div className="flex flex-col items-center gap-1 @min-[40rem]:flex-row-reverse @min-[40rem]:justify-between @min-[54rem]:border-t @min-[54rem]:pt-3">
-              <Button id="comparison-budget" className="w-full @min-[40rem]:w-auto" onClick={build}>
-                Check budget in Builder
-              </Button>
-              <span className="text-caption text-muted-foreground">
-                Sizing only. No order is placed.
-              </span>
-            </div>
-          ) : (
-            <p>Budget checks and drafts are available for Predictions only.</p>
-          )}
+          {!follow && budget}
         </>
       )}
       <span role="status" className="sr-only">
