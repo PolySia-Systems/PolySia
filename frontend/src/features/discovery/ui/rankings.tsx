@@ -22,6 +22,7 @@ import {
   visible,
   type FieldId,
   type TableLayout,
+  type OutcomesByWallet,
 } from "../model/columns"
 import { ArrowDown, ArrowDownUp, ChevronRight } from "lucide-react"
 import {
@@ -75,6 +76,7 @@ const column = createColumnHelper<typeof features, Trader>()
 
 type Props = {
   layout?: TableLayout
+  results?: OutcomesByWallet
   gesture: Activation
   board: Board
   selection: Selection
@@ -204,8 +206,8 @@ function Inspect({ row }: { row: { original: Trader } }) {
 }
 function measure(id: FieldId) {
   return function Reading({ row }: { row: { original: Trader } }) {
-    const { board } = useRanking()
-    const result = observed(board, row.original, id)
+    const { board, results } = useRanking()
+    const result = observed(board, row.original, id, results)
     if (result.value === undefined)
       return <span className="text-muted-foreground text-caption">Unavailable</span>
     return (
@@ -367,7 +369,7 @@ export const Rankings = memo(function Rankings(props: Props) {
   }, [board])
   const table = useTable({
     features,
-    data: layout ? readingOrder(layout, board) : board.rows,
+    data: layout ? readingOrder(layout, board, props.results) : board.rows,
     columns,
     getRowId: (row) => row.address,
     state: {

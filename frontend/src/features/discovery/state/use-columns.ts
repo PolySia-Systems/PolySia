@@ -1,3 +1,4 @@
+import { useFollowerPair } from "./use-closed"
 import { useState } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useRecord } from "@/platform/workspace/use-record"
@@ -11,7 +12,8 @@ function selection(record?: Options) {
 function decode(key: string): TableLayout {
   return JSON.parse(key)
 }
-export function useColumns() {
+export function useColumns(addresses: string[]) {
+  const pair = useFollowerPair(addresses)
   const client = useQueryClient()
   const records = useQuery({ ...workspaceQuery, enabled: false })
   const now = records.data
@@ -44,6 +46,7 @@ export function useColumns() {
     setOpen(false)
   }
   return {
+    pair,
     question,
     choose,
     applied,

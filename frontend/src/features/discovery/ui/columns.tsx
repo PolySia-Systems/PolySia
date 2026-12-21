@@ -38,8 +38,9 @@ export function QuestionMenu({ columns }: { columns: Columns }) {
     />
   )
 }
-function coverage(board: Board, key: FieldId) {
-  return board.rows.filter((r) => observed(board, r, key).value !== undefined).length
+function coverage(board: Board, key: FieldId, c: Columns) {
+  return board.rows.filter((r) => observed(board, r, key, c.pair.results).value !== undefined)
+    .length
 }
 function EditField({ id, index, columns }: { id: FieldId; index: number; columns: Columns }) {
   const { staged: t, change } = columns
@@ -134,7 +135,7 @@ export function ColumnTools({ columns: c, board }: { columns: Columns; board: Bo
   const held = !!e.pending || e.busy
   const sortOptions: Record<string, string> = { none: "Original order" }
   for (const key of ids)
-    if (coverage(board, key) || t.sort === key) sortOptions[key] = fields[key][0]
+    if (coverage(board, key, c) || t.sort === key) sortOptions[key] = fields[key][0]
   return (
     <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
       <QuestionMenu columns={c} />
@@ -191,7 +192,7 @@ export function ColumnTools({ columns: c, board }: { columns: Columns; board: Bo
                         <div className="min-w-0 flex-1">
                           <span>{fields[k][0]}</span>
                           <p className="text-muted-foreground text-caption">
-                            {fields[k][2]} · {coverage(board, k)}/{board.rows.length} available
+                            {fields[k][2]} · {coverage(board, k, c)}/{board.rows.length} available
                           </p>
                         </div>
                         <Button
@@ -293,7 +294,7 @@ export function ColumnEvidence({
               <p className="text-muted-foreground">{fields[k][2]}</p>
               <div className="grid grid-flow-col auto-cols-fr gap-2 pt-1">
                 {subjects.map(({ board, row }) => {
-                  const r = observed(board, row, k)
+                  const r = observed(board, row, k, c.pair.results)
                   return (
                     <div key={row.address} className="min-w-0 wrap-anywhere">
                       <bdi>{ids.short(row.address)}</bdi>

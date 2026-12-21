@@ -1,5 +1,5 @@
 import { RulesLink } from "@/financial/market"
-import { useState } from "react"
+import { useState, lazy, Suspense } from "react"
 import { ExternalLink } from "lucide-react"
 import { Button } from "@/components/ui/button"
 
@@ -20,6 +20,7 @@ import { usePanel, type Panel } from "../state/use-profile"
 import type { Market } from "../model/markets"
 import { markets } from "../model/scope"
 
+const HistoryChart = lazy(() => import("./history-chart"))
 const publicPanels = {
   activity: "Activity",
   positions: "Open positions",
@@ -118,6 +119,23 @@ function PanelRows({
             {data.reason && <p>{data.reason}</p>}
             {!data.rows.length && !data.reason && <p>No rows returned for this page.</p>}
           </div>
+          {panel === "history" && data.rows.length > 0 && (
+            <Suspense fallback={<p>Loading chart…</p>}>
+              <HistoryChart
+                kind="Leader PnL history"
+                series={[
+                  {
+                    name: address,
+                    points: data.rows.map((row) => ({
+                      date: new Date(row.at!).toISOString().slice(0, 10),
+                      value: row.value,
+                      source: row.at!,
+                    })),
+                  },
+                ]}
+              />
+            </Suspense>
+          )}
           {data.rows.map((row, i) => (
             <article key={i} className="border-t pt-4 grid gap-2">
               <h3>{row.label}</h3>

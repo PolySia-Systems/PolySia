@@ -1,15 +1,19 @@
+import { useState, useMemo } from "react"
+import { copyReadings, type OutcomesByWallet } from "../model/columns"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { workspaceQuery } from "@/platform/workspace/query"
 import { reportQuery, type Report, matchingTerms } from "@/platform/workspace/independent"
 export { matchingTerms }
-import { closedResult, type completedDays } from "@/domain/follower"
+import { closedResult, completedDays } from "@/domain/follower"
 export type Dates = ReturnType<typeof completedDays>
-export function useClosed(address: string, dates: Dates) {
+function useClosed(address: string, dates?: Dates) {
   const client = useQueryClient()
   const records = useQuery({ ...workspaceQuery, select: (w) => w.linked_runs })
-  const runs = records.data?.filter(
-    (r) => r.address === address && r.source === "public" && r.start_ms < Date.parse(dates.from)
-  )
+  const runs =
+    dates &&
+    records.data?.filter(
+      (r) => r.address === address && r.source === "public" && r.start_ms < Date.parse(dates.from)
+    )
   const link = runs?.length === 1 && !records.error ? runs[0] : undefined
   const query = useQuery({
     ...reportQuery(link?.run_id ?? "", dates),
@@ -19,7 +23,11 @@ export function useClosed(address: string, dates: Dates) {
   })
   const report = query.data
   const ledger = link && client.getQueryData<Report>(["runExport", link.run_id, undefined])
-  if (!link)
+  const facts = useMemo(
+    () => (report && "period" in report && ledger ? closedResult(report, ledger) : undefined),
+    [report, ledger]
+  )
+  if (!link || !dates)
     return {
       gap: records.error
         ? "Run directory unavailable"
@@ -48,7 +56,6 @@ export function useClosed(address: string, dates: Dates) {
       gap: "Closing receipt unavailable. Check the last UTC boundary.",
       retry: query.refetch,
     }
-  const facts = closedResult(report, ledger)
   return facts
     ? { facts, report }
     : {
@@ -58,3 +65,39 @@ export function useClosed(address: string, dates: Dates) {
 }
 
 export type Result = ReturnType<typeof useClosed>
+
+export function useFollowerPair(addresses: string[]) {
+  const [requested, request] = useState<{ addresses: string[]; dates: Dates }>()
+  const dates =
+    requested && addresses.length === 2 && addresses.every((a) => requested.addresses.includes(a))
+      ? requested.dates
+      : undefined
+  const left = useClosed(addresses[0], dates)
+  const right = useClosed(addresses[1], dates)
+  const results: OutcomesByWallet = new Map()
+  if (dates)
+    for (const [index, result] of [left, right].entries()) {
+      if (result.facts)
+        results.set(
+          addresses[index],
+          copyReadings(
+            result.facts,
+            dates.from +
+              " – " +
+              dates.through +
+              " UTC · " +
+              result.report.run +
+              " · journal " +
+              result.report.period.journal_through_seq
+          )
+        )
+    }
+  return {
+    left,
+    right,
+    dates,
+    results,
+    check: () => request({ addresses, dates: completedDays(Date.now()) }),
+  }
+}
+export type FollowerPair = ReturnType<typeof useFollowerPair>

@@ -278,7 +278,9 @@ export function Discovery({
     close,
     compare,
   } = useRankings(savedPeriod, singlePane, visible, restoreComparison)
-  const columns = useColumns()
+  const columns = useColumns(
+    comparison.picks.some((p) => p.board.discovery) ? comparison.rows.map((r) => r.address) : []
+  )
   useLayoutEffect(() => {
     const previous = sortFocus.current
     if (
@@ -681,6 +683,7 @@ export function Discovery({
               <Card className={sample ? "overflow-clip" : undefined}>
                 <Rankings
                   layout={sample ? columns.applied : undefined}
+                  results={sample ? columns.pair.results : undefined}
                   gesture={activation("table")}
                   board={board}
                   selection={comparison}

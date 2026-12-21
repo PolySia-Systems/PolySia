@@ -347,7 +347,7 @@ export function Comparison({
     toggle(picks[index].row.address)
     document.getElementById(peer ? "choice-" + peer.row.address : "comparison-title")?.focus()
   }
-  const follow = picks.some((p) => p.board.discovery) && picks.length === 2
+  const follow = !!columns && picks.some((p) => p.board.discovery) && picks.length === 2
   const budget =
     board.family === "predictions" ? (
       <div className="flex flex-col items-center gap-1 @min-[40rem]:flex-row-reverse @min-[40rem]:justify-between @min-[54rem]:border-t @min-[54rem]:pt-3">
@@ -406,6 +406,7 @@ export function Comparison({
       </SheetHeader>
       {follow && (
         <FollowerCheck
+          pair={columns.pair}
           key={picks.map((p) => p.row.address).join("/")}
           addresses={picks.map((p) => p.row.address)}
           action={budget}

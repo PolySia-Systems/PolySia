@@ -1,10 +1,11 @@
-import { type ReactNode, useState } from "react"
-import { completedDays, signed } from "@/domain/follower"
-import { useClosed, matchingTerms, type Result, type Dates } from "../state/use-closed"
+import { type ReactNode, useState, lazy, Suspense } from "react"
+import { signed, ratio } from "@/domain/follower"
+import { type FollowerPair, matchingTerms, type Result, type Dates } from "../state/use-closed"
 import { walletSet } from "@/domain/wallet"
 import { MetricValue } from "@/financial/values"
 import { Button } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
+const HistoryChart = lazy(() => import("./history-chart"))
 function FollowerDifference({ a, b, dates }: { a: Result; b: Result; dates: Dates }) {
   const [previous, remember] = useState("")
   const historical = previous && (
@@ -64,16 +65,17 @@ function FollowerDifference({ a, b, dates }: { a: Result; b: Result; dates: Date
   )
 }
 function Pair({
+  pair,
   addresses,
   dates,
   action,
 }: {
+  pair: FollowerPair
   addresses: string[]
   dates: Dates
   action: ReactNode
 }) {
-  const left = useClosed(addresses[0], dates)
-  const right = useClosed(addresses[1], dates)
+  const { left, right } = pair
   const ids = walletSet(addresses)
   return (
     <section aria-label="Shadow comparison" className="grid gap-2 text-caption wrap-anywhere">
@@ -100,6 +102,35 @@ function Pair({
                   <CollapsibleContent>
                     Run {report.run} · journal through {report.period.journal_through_seq} · budget{" "}
                     {report.config.budget} simulated USD
+                    <p>
+                      Filled orders {report.period.decision_summary.filled_orders} · Unfilled{" "}
+                      {report.period.decision_summary.unfilled_orders} · Skipped{" "}
+                      {report.period.decision_summary.skipped.reduce((n, r) => n + r.count, 0)}
+                    </p>
+                    {report.period.decision_summary.skipped.map((r) => (
+                      <p key={r.reason}>
+                        {r.count} · {r.reason}
+                      </p>
+                    ))}
+                    {facts.markets && (
+                      <>
+                        <p>Net by observed market · simulated USD</p>
+                        {facts.markets.full.entries.map((m) => (
+                          <p key={m.condition}>
+                            <code>{m.condition}</code> · {m.filled ? signed(m.net) : "Missed"}
+                          </p>
+                        ))}
+                        <p>
+                          Win rate{" "}
+                          {ratio(
+                            BigInt(facts.markets.full.wins) * 100n,
+                            BigInt(facts.markets.full.wins + facts.markets.full.losses),
+                            1
+                          )?.concat("%") ?? "undefined"}{" "}
+                          · excludes flats and misses.
+                        </p>
+                      </>
+                    )}
                     {facts.days.map((d) => (
                       <p key={d.date}>
                         {d.date} · <MetricValue kind="change" value={signed(d.net!)} />
@@ -122,17 +153,44 @@ function Pair({
         ))}
       </div>
       {action}
+      {left.facts && right.facts && matchingTerms(left.report.config, right.report.config) && (
+        <Collapsible>
+          <CollapsibleTrigger>Compare daily changes</CollapsibleTrigger>
+          <CollapsibleContent>
+            <Suspense fallback={<p>Loading daily chart…</p>}>
+              <HistoryChart
+                kind="Daily copy PnL"
+                series={[left.facts, right.facts].map((facts, i) => ({
+                  name: ids.short(addresses[i]),
+                  points: facts.days.map((d) => ({
+                    date: d.date,
+                    value: d.net === undefined ? null : signed(d.net),
+                  })),
+                }))}
+              />
+            </Suspense>
+          </CollapsibleContent>
+        </Collapsible>
+      )}
     </section>
   )
 }
 
-export function FollowerCheck({ addresses, action }: { addresses: string[]; action: ReactNode }) {
-  const [dates, check] = useState<Dates>()
+export function FollowerCheck({
+  addresses,
+  action,
+  pair,
+}: {
+  addresses: string[]
+  action: ReactNode
+  pair: FollowerPair
+}) {
+  const { dates, check } = pair
   return dates ? (
-    <Pair dates={dates} addresses={addresses} action={action} />
+    <Pair pair={pair} dates={dates} addresses={addresses} action={action} />
   ) : (
     <>
-      <Button variant="outline" onClick={() => check(completedDays(Date.now()))}>
+      <Button variant="outline" onClick={check}>
         Compare 14 days of Shadow results
       </Button>
       {action}

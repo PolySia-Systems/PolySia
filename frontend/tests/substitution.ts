@@ -28,14 +28,31 @@ export async function substitute(
         const config={leader:address,source:"public",start_ms:link.start_ms,draft:{id:link.draft_id,revision:link.draft_revision},budget:"10",latency_limit_ms:30000}
         const point=(at_ms,equity_usd)=>({at_ms,equity_usd,allocation_usd:"10",status:"verified flat"})
         const journal=[]
-        for(let t=start;t<=stop;t+=30000)
+        for(let t=start;t<stop;t+=30000)
           journal.push({kind:"public_poll",occurred_ms:t,evidence:{floor_ms:t-30000,clipped:false},seq:journal.length+1})
+        const observations=[]
+        const add=(kind,evidence)=>journal.push({seq:journal.length+1,kind,evidence,occurred_ms:stop-100})
+        // Four independent conditions. Two wins, a loss and a flat at a half payout.
+        const outcomes=a?[["1.08","0.54","1.08"],["0.04","0.02","0.04"],["0.52","0.26","0"],["2","1","1"]]:
+                         [["0.36","0.18","0.36"],["0.08","0.04","0.08"],["0.04","0.02","0"],["2","1","1"]]
+        for(const [i,[size,gross,amount]] of outcomes.entries()){
+          const asset=String(i+1),condition="0x"+asset.repeat(64)
+          const event={asset,condition,id:"buy-"+asset,side:"BUY",leader:address,source_ms:stop-5000+i,received_ms:stop-100}
+          observations.push({event})
+          add("observed",{source_id:event.id,asset,action:"BUY"})
+          add("approved",{id:event.id,source_id:event.id,asset,condition,side:"BUY"})
+          const fee=i===0?(a?"0.50":"0.10"):"0.00"
+          add("matched",{intent_id:event.id,fee_usd:fee,gross_usd:gross,result:{fills:[{size,price:"0.50"}]}})
+          add("modeled_resolution",{asset,payout:i===3?"0.5":i===2?"0":"1",value:amount})
+          add("modeled_capital_return",{asset,amount})
+        }
+        journal.push({kind:"public_poll",occurred_ms:stop,evidence:{floor_ms:stop-30000,clipped:false},seq:journal.length+1})
         const period={start_ms:start,end_exclusive_ms:stop,journal_through_seq:journal.length,
           equity:{boundaries:[point(start,"10"),point(stop,a?"9.80":"10.10")]},
           activity:{allocated_usd:"0",fees_usd:a?"0.50":"0.10"},cash_receipts:{missing:0},
-          decision_summary:{filled_orders:1,follower_result_usd:a?"-0.20":"0.10"}}
+          decision_summary:{filled_orders:4,unfilled_orders:0,skipped:[],follower_result_usd:a?"-0.20":"0.10"}}
         const report={period,config,run:id}
-        client.setQueryData(["runExport",id,undefined],{config,run:id,journal})
+        client.setQueryData(["runExport",id,undefined],{config,run:id,journal,observations})
         if(!a) window.addEventListener("coverage",()=>{
           client.setQueryData(queryKey, {...report,period:{...period,equity:{boundaries:period.equity.boundaries.slice(0,1)}}})
         },{once:true})

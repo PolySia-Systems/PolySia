@@ -1,3 +1,4 @@
+import { ratio, signed, type closedResult, type Outcomes } from "@/domain/follower"
 import type { TableLayout } from "@/generated/api/types.gen"
 import type { Board, Trader } from "./markets"
 export type { TableLayout }
@@ -83,8 +84,79 @@ export function layoutKey(l: TableLayout) {
     widths,
   })
 }
-export type Reading = { value?: string; unit?: string; detail: string }
-export function observed(board: Board, row: Trader, id: FieldId): Reading {
+export type Reading = { value?: string; unit?: string; detail: string; fraction?: [bigint, bigint] }
+export type OutcomesByWallet = Map<string, Partial<Record<FieldId, Reading>>>
+export function copyReadings(facts: NonNullable<ReturnType<typeof closedResult>>, window: string) {
+  const values: Partial<Record<FieldId, Reading>> = {}
+  const full = facts.markets?.full,
+    recent = facts.markets?.recent
+  const counts = (set: Outcomes) =>
+    set.wins +
+    " wins · " +
+    set.losses +
+    " losses · " +
+    set.flats +
+    " flat · " +
+    set.missed +
+    " missed · " +
+    set.entries.length +
+    " observed markets. " +
+    window
+  function wins(set: Outcomes): Reading {
+    const n = BigInt(set.wins) * 100n,
+      d = BigInt(set.wins + set.losses)
+    return {
+      value: ratio(n, d, 1),
+      unit: "%",
+      fraction: [n, d],
+      detail: (d ? "" : "No non-flat closed outcomes. ") + counts(set),
+    }
+  }
+  values.copy_net = {
+    value: signed(facts.net),
+    unit: "USD",
+    detail: "Flat at both boundaries. Fees " + signed(facts.fees) + " USD included. " + window,
+  }
+  const day = facts.days.at(-1)!
+  values.daily_copy = {
+    value: signed(day.net!),
+    unit: "USD · " + day.date,
+    detail: "Last complete UTC day. Inspect the 14-day series in Compare. " + window,
+  }
+  if (full && recent) {
+    values.copy_wins = wins(full)
+    const payoff = ratio(full.positive * BigInt(full.losses), full.negative * BigInt(full.wins), 2)
+    values.profit_factor = {
+      value: ratio(full.positive, full.negative, 2),
+      unit: "×",
+      fraction: [full.positive, full.negative],
+      detail:
+        (full.losses
+          ? "Gains " + signed(full.positive) + " / losses " + signed(full.negative) + " USD. "
+          : "No losses for a denominator. ") +
+        (payoff ? "Average win / loss " + payoff + ". " : "") +
+        counts(full),
+    }
+    values.recent_wins = wins(recent)
+    values.recent_net = {
+      value: signed(recent.net),
+      unit: "USD",
+      detail: "Latest distinct first buys. " + counts(recent),
+    }
+  } else {
+    for (const k of ["copy_wins", "profit_factor", "recent_wins", "recent_net"] as const)
+      values[k] = { detail: "Market attribution does not cover this result. " + window }
+  }
+  return values
+}
+export function observed(
+  board: Board,
+  row: Trader,
+  id: FieldId,
+  results?: OutcomesByWallet
+): Reading {
+  const known = results?.get(row.address)?.[id]
+  if (known) return known
   const buyer = board.discovery?.buyers.find((r) => r.address === row.address)
   const facts = buyer?.activity
   switch (id) {
@@ -170,10 +242,10 @@ export function observed(board: Board, row: Trader, id: FieldId): Reading {
       return { detail: "Select two wallets to check compatible Shadow receipts." }
   }
 }
-export function readingOrder(layout: TableLayout, board: Board) {
+export function readingOrder(layout: TableLayout, board: Board, results?: OutcomesByWallet) {
   const key = layout.sort
   if (!key) return board.rows
-  const values = new Map(board.rows.map((r) => [r.address, observed(board, r, key).value]))
+  const values = new Map(board.rows.map((r) => [r.address, observed(board, r, key, results).value]))
   const amounts = new Map(board.discovery?.buyers.map((b) => [b.address, b.activity]))
   return [...board.rows].sort((a, b) => {
     const av = values.get(a.address),
@@ -187,6 +259,12 @@ export function readingOrder(layout: TableLayout, board: Board) {
         scaled(x.bought_usdc!) * BigInt(y.purchased_markets) -
         scaled(y.bought_usdc!) * BigInt(x.purchased_markets)
       return (delta < 0n ? -1 : delta > 0n ? 1 : 0) * (layout.descending ? -1 : 1)
+    }
+    const af = results?.get(a.address)?.[key]?.fraction,
+      bf = results?.get(b.address)?.[key]?.fraction
+    if (af && bf) {
+      const cross = af[0] * bf[1] - bf[0] * af[1]
+      return (cross < 0n ? -1 : cross > 0n ? 1 : 0) * (layout.descending ? -1 : 1)
     }
     if (av === bv) return 0
     const numeric = (text: string) =>
