@@ -989,7 +989,31 @@ test("keyboard and wallet selection stay scoped through pagination and history",
     await expect(sorts, "Sort focus at " + width).toBeFocused()
     if (sorts === by) {
       await expect(by).toContainText("PnL")
+      // Capture the first interactive frame. The final dimensions alone missed
+      // an invisible 41.8 px target moving under a stationary pointer.
+      const firstOption = await page.evaluateHandle(() => {
+        const sample: number[] = []
+        function measure() {
+          const popup = document.querySelector('[data-slot="select-content"][data-open]')
+          const option = popup?.querySelector('[role="option"]')
+          if (!popup || !option?.getClientRects().length) {
+            requestAnimationFrame(measure)
+            return
+          }
+          sample.push(
+            Number(getComputedStyle(popup).opacity),
+            option.getBoundingClientRect().height
+          )
+        }
+        requestAnimationFrame(measure)
+        return sample
+      })
       await by.press("Enter")
+      await page.waitForFunction((sample) => sample.length > 0, firstOption)
+      const [opacity, targetHeight] = await firstOption.jsonValue()
+      await firstOption.dispose()
+      expect(opacity).toBe(1)
+      expect(targetHeight).toBeGreaterThanOrEqual(43.99)
       await expect(page.getByRole("option", { name: "Volume" })).toBeVisible()
       await expect(page.getByRole("option", { name: "PnL" })).toBeVisible()
       await page.keyboard.press("Escape")
