@@ -2,7 +2,7 @@
 
 from polysia.strategy_policy import EXIT_POLICIES, HOLD_TO_RESOLUTION
 
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 REQUIRED_PREFERENCES = dict(budget_usd="50.00", entry_usd="5.00", policy=HOLD_TO_RESOLUTION,
                            appearance="system", time_zone="UTC")
 # Schema 12 snapshots can predate the optional display choice.
@@ -18,6 +18,12 @@ EXISTS (SELECT FROM pg_constraint
 
 # Match the columns used by installed workspace queries.
 REQUIRED_COLUMNS = {
+    "discovery_searches": dict(id="uuid", lifetime="uuid", scope="jsonb", generation="integer",
+                               phase="text", reason="text", attempts="integer", cycles="integer",
+                               created_ms="bigint", expires_ms="bigint", due_ms="bigint", lease_ms="bigint",
+                               checkpoint="jsonb", published="jsonb"),
+    "discovery_requests": dict(reference="uuid", search_id="uuid", request="jsonb"),
+    "discovery_pages": dict(id="text", facts="jsonb"),
     "execution_accounts": dict(wallet="text", lifetime="uuid", owner_ref="text", revision="bigint", policy="jsonb",
                                paused="boolean", generation="bigint", stopped="boolean"),
     "execution_intents": dict(id="uuid", wallet="text", draft="uuid", source_action="text", status="text",
@@ -51,6 +57,9 @@ REQUIRED_COLUMNS = {
 
 # Keys used by workspace upserts, single-row lookups, replay ordering and deduplication.
 REQUIRED_KEYS = {
+    ("discovery_searches", ("id",)),
+    ("discovery_requests", ("reference",)),
+    ("discovery_pages", ("id",)),
     ("execution_accounts", ("wallet",)),
     ("execution_intents", ("id",)),
     ("execution_intents", ("draft","source_action","wallet")),
@@ -78,6 +87,7 @@ REQUIRED_KEYS = {
 
 # A deferred duplicate can also be inferred for ON CONFLICT and break the upsert.
 CONFLICT_KEYS = {
+    ("discovery_pages", ("id",)),
     ("discovery_selections", ("address","family")),
     ("discovery_observations", ("id",)),
     ("discovery_drafts", ("id",)),

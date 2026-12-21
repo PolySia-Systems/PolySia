@@ -4,7 +4,7 @@
 
 [Protected main](https://github.com/PolySia-Systems/PolySia/commits/main) includes [05B](https://github.com/PolySia-Systems/PolySia/pull/64), [the audit](https://github.com/PolySia-Systems/PolySia/pull/65) and [Design](https://github.com/PolySia-Systems/PolySia/pull/66) at [576455e](https://github.com/PolySia-Systems/PolySia/actions/runs/50749015777). Fresh workspaces use schema 12. Check the [runtime and locks](technical-baseline.md), [interface evidence and deferred release gates](acceptance.md#interface-qualification) and [acceptance limits](acceptance.md#requirement-map).
 
-The [Block 06 assignment](acceptance.md#block-06) covers a single bounded free public exercise, isolated local nontrading work and one draft with required CI. No external installation, private access, funding, trading or merge. Development evidence alone cannot qualify a release.
+The [Block 06 assignment](acceptance.md#block-06) covers one bounded free public exercise (consumed), isolated local nontrading work and one draft with required CI. The owner additionally authorized protected schema and backup/restore contract changes solely for this draft and isolated tests. No external installation, private access, funding, trading or merge. Development evidence alone cannot qualify a release.
 
 No current Helsinki installation is verified. The owner reports a return to a pre-installation snapshot. Earlier release receipts describe their tested revisions only. Resume work solely from a current owner assignment. A checkout, test result or prior assignment grants no access, installation, trading or integration authority.
 

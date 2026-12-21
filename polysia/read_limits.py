@@ -221,6 +221,9 @@ def update(db, traffic):
 
 
 acquisition = ContextVar("public_acquisition", default=None)
+# A discretionary consumer may impose a tighter durable ceiling. Run its debit
+# inside the same transaction as the shared physical admission, including retries.
+research_debit = ContextVar("research_debit", default=None)
 
 
 class Acquisition:
@@ -283,7 +286,7 @@ def admit(token, route, protected, *, cost=1, retry=False, wait_ms=0, owner=None
     """Zero grants this attempt. A positive delay never grants permission to send."""
     if route not in GROUPS or type(cost) is not int or cost < 1:
         raise ValueError("Invalid public request group or weight")
-    with locked(write=True) as (db, _, rev, caps, traffic, held, now):
+    with locked(write=True) as (db, lifetime, rev, caps, traffic, held, now):
         if held:
             return Refusal.RESTORE
         if now < traffic.get("last", 0):
@@ -335,6 +338,9 @@ def admit(token, route, protected, *, cost=1, retry=False, wait_ms=0, owner=None
                 waiting[token] = row
                 update(db, traffic)
             return delay
+        debit = research_debit.get()
+        if debit and (protected or not debit(db, lifetime, now, cost)):
+            return Refusal.EXPIRED
         waiting.pop(token, None)
         charges.append([now, cost, protected])
         active[token] = [now+LEASE_MS, protected, route, now, owner]

@@ -40,6 +40,16 @@ BEGIN
        OR EXISTS (SELECT FROM public.read_changes
             WHERE evidence->'request'->>'reference' IS DISTINCT FROM reference::text
                OR evidence->>'resulting_revision' IS DISTINCT FROM revision::text)
+       OR EXISTS (SELECT FROM public.discovery_requests r JOIN public.discovery_searches s ON s.id=r.search_id
+            WHERE r.request->>'lifetime' IS DISTINCT FROM s.lifetime::text
+               OR r.request->>'reference' IS DISTINCT FROM r.reference::text)
+       OR EXISTS (SELECT FROM public.discovery_searches s
+            WHERE s.scope->>'method' IS DISTINCT FROM 'overall-buyers.v1'
+               OR (s.scope->>'units' IN ('3','4','5','6','7','8','9','10','11','12')) IS DISTINCT FROM true
+               OR (s.scope->>'cycles' IN ('1','2')) IS DISTINCT FROM true
+               OR NOT EXISTS (SELECT FROM public.discovery_requests r WHERE r.search_id=s.id AND r.reference=s.id)
+               OR EXISTS (SELECT FROM jsonb_array_elements_text(s.published || s.checkpoint) AS ref(id)
+                          WHERE NOT EXISTS (SELECT FROM public.discovery_pages p WHERE p.id=ref.id)))
        OR EXISTS (SELECT FROM public.discovery_drafts d
           LEFT JOIN public.draft_receipts r ON r.draft_id=d.id
           GROUP BY d.id, d.revision

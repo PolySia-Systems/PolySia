@@ -29,6 +29,8 @@ FENCE = """
 UPDATE public.read_policy SET held=true,
     traffic=traffic || jsonb_build_object('restored_from',(SELECT instance_id FROM public.schema_metadata));
 UPDATE public.schema_metadata SET instance_id = pg_catalog.gen_random_uuid();
+UPDATE public.discovery_searches SET phase='stopped', reason='restored', generation=generation+1,
+    lease_ms=0, checkpoint='[]' WHERE phase IN ('ready','running','paused');
 UPDATE public.execution_accounts SET paused=true, stopped=true, generation=generation+1;
 WITH fenced AS (
   UPDATE public.shadow_runs SET state = state || jsonb_build_object(

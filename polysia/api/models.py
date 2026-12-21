@@ -183,6 +183,53 @@ class DiscoverySample(Strict):
     buyers: list[Buyer]
 
 
+class SearchReference(Strict):
+    lifetime: Identifier
+    reference: Identifier
+
+
+class StartSearch(SearchReference):
+    action: Literal["start"]
+    units: Annotated[int, Field(ge=3, le=12)]
+    cycles: Literal[1, 2]
+    minutes: Annotated[int, Field(ge=1, le=30)]
+
+
+class ChangeSearch(SearchReference):
+    action: Literal["stop", "resume"]
+    search: Identifier
+    generation: ExistingRevision
+
+
+class SearchGrant(Strict):
+    search: Identifier
+    generation: ExistingRevision
+    phase: Literal["ready", "running", "paused", "stopped", "complete"]
+    reason: str
+    units: int
+    cycles: int
+    completed: int
+    used: int
+    due_ms: int
+    expires_ms: int
+    pages: int
+    available: bool
+    resumable: bool
+    current: bool
+
+
+class SearchHistory(Strict):
+    lifetime: Identifier
+    now_ms: int
+    history: list[SearchGrant]
+    selected: Identifier | None
+    sample: DiscoverySample | None
+
+
+class SearchLookup(Strict):
+    reference: Identifier = None
+
+
 class Scope(Strict):
     family: Family
     category: str | None

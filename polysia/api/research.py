@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, Header, Query
 from polysia import (
     discovery_data,
     discovery_detail,
+    discovery_search,
     discovery_schema as store,
     explore,
     selection_review,
@@ -37,9 +38,19 @@ def board(query: Annotated[m.BoardQuery, Query()], load=Depends(rankings)):
     return load(**query.model_dump(exclude_none=True))
 
 
-@router.post("/explore-sample", **operation("exploreSample", "preview", limit=0, response_model=m.DiscoverySample))
-def sample():
-    return explore.sample()
+@router.get("/explore-sample", **operation("searchHistory", response_model=m.SearchHistory))
+def history(query: Annotated[m.SearchLookup, Query()]):
+    return discovery_search.inspect(query.reference)
+
+
+@router.post("/explore-sample", **operation("exploreSample", "save", response_model=m.SearchHistory))
+def sample(body: m.StartSearch | m.ChangeSearch):
+    if isinstance(body, m.StartSearch) and (body.units < 3 * body.cycles or body.minutes < 2 * body.cycles - 1):
+        raise WorkspaceError(Failure.INVALID, "Allow three units per cycle and enough time for the second check.")
+    search, dispatch = discovery_search.submit(body)
+    if dispatch:
+        discovery_search.execute(search)
+    return discovery_search.inspect(body.reference)
 
 
 @router.get("/explore-wallet", **operation("exploreWallet", "capture", response_model=m.Standing))

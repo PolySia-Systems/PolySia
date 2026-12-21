@@ -37,6 +37,28 @@ class RetainedSelection(SelectionReceipt):
 
 def create_schema(db):
     db.execute("""
+        CREATE TABLE discovery_searches (
+            id uuid PRIMARY KEY, lifetime uuid NOT NULL, scope jsonb NOT NULL,
+            generation integer NOT NULL DEFAULT 1 CHECK(generation>0),
+            phase text NOT NULL CHECK(phase IN ('ready','running','paused','complete','stopped')),
+            reason text NOT NULL DEFAULT '',
+            attempts integer NOT NULL DEFAULT 0 CHECK(attempts BETWEEN 0 AND 12),
+            cycles integer NOT NULL DEFAULT 0 CHECK(cycles BETWEEN 0 AND 2),
+            created_ms bigint NOT NULL, expires_ms bigint NOT NULL CHECK(expires_ms>created_ms),
+            due_ms bigint NOT NULL, lease_ms bigint NOT NULL DEFAULT 0,
+            checkpoint jsonb NOT NULL DEFAULT '[]' CHECK(jsonb_array_length(checkpoint)<=3),
+            published jsonb NOT NULL DEFAULT '[]' CHECK(jsonb_array_length(published) IN (0,3)),
+            CHECK (jsonb_typeof(scope)='object' AND attempts<=(scope->>'units')::integer
+                   AND cycles<=(scope->>'cycles')::integer)
+        );
+        CREATE TABLE discovery_requests (
+            reference uuid PRIMARY KEY, search_id uuid NOT NULL REFERENCES discovery_searches(id),
+            request jsonb NOT NULL
+        );
+        CREATE TABLE discovery_pages (
+            id text PRIMARY KEY CHECK(id ~ '^[0-9a-f]{64}$'), facts jsonb NOT NULL
+            CHECK(jsonb_typeof(facts)='object' AND octet_length(facts::text)<=1048576)
+        );
         CREATE TABLE discovery_selections (
             family text NOT NULL CHECK (family IN ('predictions','combos','perps')),
             address text NOT NULL CHECK (address ~ '^0x[0-9a-f]{40}$'),

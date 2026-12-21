@@ -374,7 +374,10 @@ def ranking_scope(family, period, category, sort):
 
 
 def sample():
-    page, frame = discovery_sample.scan()
+    return sample_projection(*discovery_sample.scan())
+
+
+def sample_projection(page, frame):
     ranked = dict(ranking_scope("predictions","all","overall","pnl"), rows=page["rows"][:data.PAGE_SIZE],
                   observed_at=page["observed_at"], stale=False, source=page["source"],
                   provider_at=None, total=None, next_cursor=None,

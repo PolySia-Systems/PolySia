@@ -1,0 +1,249 @@
+"""Durable, finite grants for the bounded overall Predictions search."""
+
+from contextlib import contextmanager
+from datetime import datetime
+from functools import partial
+from uuid import UUID
+
+from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
+
+from polysia import discovery_data as data, discovery_sample as sample, read_limits
+from polysia.backup_capacity import capacity_warning, MIB
+from polysia.errors import Failure, WorkspaceError
+from polysia.foundation import connect
+
+
+LEASE_MS = 45_000
+INTERVAL_MS = 90_000
+MAX_SEARCHES = 16
+MAX_ACTIONS = 128
+PAGE_BYTES = MIB
+NOW = "floor(extract(epoch FROM clock_timestamp())*1000)::bigint"
+
+
+def conflict():
+    return WorkspaceError(Failure.CONFLICT, "The search changed. Check its current state before continuing.")
+
+
+@contextmanager
+def locked():
+    with connect() as db, db.cursor(row_factory=dict_row) as cur:
+        # Serialize grant changes only. Public I/O never holds this lock.
+        cur.execute("SELECT pg_advisory_xact_lock(81074006)")
+        state = cur.execute(f"""SELECT instance_id::text AS lifetime, {NOW} AS now, held
+            FROM public.schema_metadata CROSS JOIN public.read_policy WHERE singleton""").fetchone()
+        if not state:
+            raise conflict()
+        yield cur, state
+
+
+def has_capacity(cur, reserve):
+    size = cur.execute("SELECT pg_database_size(current_database()) AS bytes").fetchone()["bytes"]
+    return not capacity_warning(size + reserve)
+
+
+def load(cur, search):
+    row = cur.execute("SELECT * FROM public.discovery_searches WHERE id=%s FOR UPDATE", (search,)).fetchone()
+    if not row:
+        raise WorkspaceError(Failure.ABSENT, "Search unavailable. Check saved research.")
+    return row
+
+
+def pages(cur, keys):
+    rows = cur.execute("SELECT id,facts FROM public.discovery_pages WHERE id=ANY(%s)", (keys,)).fetchall()
+    values = {row["id"]: row["facts"] for row in rows if sample.digest(row["facts"]) == row["id"]}
+    if any(key not in values for key in keys):
+        raise WorkspaceError(Failure.INCOMPATIBLE, "Stored search evidence is incomplete.")
+    return [values[key] for key in keys]
+
+
+def prune(cur):
+    cur.execute("""DELETE FROM public.discovery_pages p WHERE NOT EXISTS (
+        SELECT FROM public.discovery_searches s WHERE s.checkpoint ? p.id OR s.published ? p.id)""")
+
+
+def authorized(row, state):
+    return (not state["held"] and str(row["lifetime"]) == state["lifetime"]
+            and row["created_ms"] <= state["now"] < row["expires_ms"]
+            and row["attempts"] < row["scope"]["units"]
+            and row["cycles"] < row["scope"]["cycles"])
+
+
+def submit(command):
+    """Resolve the action first. Replays and concurrent viewers cannot extend a grant."""
+    request = command.model_dump(exclude_none=True)
+    with locked() as (cur, state):
+        if command.lifetime != state["lifetime"]:
+            raise conflict()
+        known = cur.execute("SELECT * FROM public.discovery_requests WHERE reference=%s",
+                            (command.reference,)).fetchone()
+        if known:
+            if known["request"] != request:
+                raise conflict()
+            return known["search_id"], False
+        now = state["now"]
+        if command.action == "start":
+            scope = dict(method=sample.METHOD, units=command.units, cycles=command.cycles,
+                         minutes=command.minutes, seed="576455e")
+            if state["held"]:
+                raise conflict()
+            counts = cur.execute("""SELECT count(*) AS jobs,
+                (SELECT count(*) FROM public.discovery_requests) AS actions FROM public.discovery_searches""").fetchone()
+            if counts["actions"] >= MAX_ACTIONS or not has_capacity(cur, 3 * PAGE_BYTES):
+                raise WorkspaceError(Failure.UNAVAILABLE, "Search capacity reached. Check backup headroom and retained searches.")
+            shared = cur.execute("""SELECT id FROM public.discovery_searches WHERE lifetime=%s AND scope=%s
+                AND phase IN ('ready','running') AND expires_ms>%s ORDER BY created_ms LIMIT 1""",
+                (command.lifetime, Jsonb(scope), now)).fetchone()
+            if shared:
+                search = shared["id"]
+            else:
+                if counts["jobs"] >= MAX_SEARCHES:
+                    raise WorkspaceError(Failure.UNAVAILABLE, "Search history is full. Review retained searches.")
+                search = UUID(command.reference)
+                cur.execute("""INSERT INTO public.discovery_searches(id,lifetime,scope,phase,created_ms,expires_ms,due_ms)
+                    VALUES (%s,%s,%s,'ready',%s,%s,%s)""",
+                    (search, command.lifetime, Jsonb(scope), now, now + command.minutes * 60_000, now))
+            dispatch = not shared
+        else:
+            row = load(cur, command.search)
+            search = row["id"]
+            if (str(row["lifetime"]) != command.lifetime or row["generation"] != command.generation
+                    or row["phase"] == "stopped"):
+                raise conflict()
+            dispatch = command.action == "resume"
+            if dispatch:
+                if row["phase"] != "paused" or not authorized(row, state):
+                    raise conflict()
+                cur.execute("""UPDATE public.discovery_searches SET phase='ready',reason='',generation=generation+1,
+                    due_ms=%s WHERE id=%s""", (now, search))
+            else:
+                cur.execute("""UPDATE public.discovery_searches SET phase='stopped',reason='retired',
+                    generation=generation+1,lease_ms=0,checkpoint='[]',published='[]' WHERE id=%s""", (search,))
+                prune(cur)
+        cur.execute("INSERT INTO public.discovery_requests VALUES (%s,%s,%s)",
+                    (command.reference, search, Jsonb(request)))
+        return search, dispatch
+
+
+def debit(search, generation, db, lifetime, now, cost):
+    # Called only by the installation's shared physical admission transaction.
+    return db.execute("""UPDATE public.discovery_searches SET attempts=attempts+%s
+        WHERE id=%s AND lifetime=%s AND generation=%s AND phase='running' AND created_ms<=%s
+          AND expires_ms>%s AND lease_ms>%s AND attempts+%s<=(scope->>'units')::int
+          AND cycles<(scope->>'cycles')::int RETURNING attempts""",
+        (cost, search, lifetime, generation, now, now, now, cost)).fetchone() is not None
+
+
+def pause(cur, search, reason):
+    cur.execute("""UPDATE public.discovery_searches SET phase='paused', reason=%s,
+        generation=generation+1,lease_ms=0 WHERE id=%s""", (reason, search))
+
+
+def claim(search):
+    with locked() as (cur, state):
+        row = load(cur, search)
+        now = state["now"]
+        if row["phase"] not in ("ready", "running") or row["due_ms"] > now or row["lease_ms"] > now:
+            return
+        if not authorized(row, state):
+            pause(cur, search, "limit")
+            return
+        if not has_capacity(cur, 3 * PAGE_BYTES):
+            pause(cur, search, "storage")
+            return
+        checkpoint = row["checkpoint"]
+        if any(now - datetime.fromisoformat(p["observed_at"]).timestamp()*1000 >= data.FRESH_SECONDS*1000
+               for p in pages(cur, checkpoint)):
+            checkpoint = []
+        generation = row["generation"] + 1
+        cur.execute("""UPDATE public.discovery_searches SET phase='running', generation=%s,
+            lease_ms=%s,checkpoint=%s WHERE id=%s""", (generation, now + LEASE_MS, Jsonb(checkpoint), search))
+        return generation, len(checkpoint)
+
+
+def checkpoint(search, generation, index, page):
+    with locked() as (cur, state):
+        row = load(cur, search)
+        now = state["now"]
+        if (row["phase"] != "running" or row["generation"] != generation or state["held"]
+                or str(row["lifetime"]) != state["lifetime"] or len(row["checkpoint"]) != index
+                or not row["created_ms"] <= now < min(row["expires_ms"], row["lease_ms"])):
+            raise conflict()
+        if page["stale"]:
+            pause(cur, search, "stale")
+            return False
+        if not has_capacity(cur, PAGE_BYTES):
+            pause(cur, search, "storage")
+            return False
+        key = sample.digest(page)
+        cur.execute("INSERT INTO public.discovery_pages VALUES (%s,%s) ON CONFLICT (id) DO NOTHING",
+                    (key, Jsonb(page)))
+        keys = [*row["checkpoint"], key]
+        if index < 2:
+            cur.execute("UPDATE public.discovery_searches SET checkpoint=%s WHERE id=%s", (Jsonb(keys), search))
+            return True
+        all_time, weekly, events = pages(cur, keys)
+        sample.cohort([all_time, weekly], events)
+        repeat = row["cycles"] + 1 < row["scope"]["cycles"] and row["attempts"] < row["scope"]["units"]
+        cur.execute("""UPDATE public.discovery_searches SET phase=%s,lease_ms=0,due_ms=%s,
+            checkpoint='[]',published=%s,cycles=cycles+1 WHERE id=%s""",
+            ("ready" if repeat else "complete", now + INTERVAL_MS, Jsonb(keys), search))
+        prune(cur)
+        return False
+
+
+def execute(search):
+    acquired = claim(search)
+    if not acquired:
+        return
+    generation, first = acquired
+    try:
+        with read_limits.research_debit.set(partial(debit, search, generation)):
+            for index in range(first, 3):
+                if not checkpoint(search, generation, index, sample.read_page(index)):
+                    break
+    except WorkspaceError as error:
+        with locked() as (cur, _):
+            row = load(cur, search)
+            if row["generation"] == generation and row["phase"] == "running":
+                pause(cur, search, error.reason or "source")
+
+
+def next_due():
+    with connect() as db:
+        row = db.execute(f"""SELECT id FROM public.discovery_searches
+            WHERE phase IN ('ready','running') AND due_ms<={NOW} AND lease_ms<={NOW}
+            ORDER BY due_ms,id LIMIT 1""").fetchone()
+        return row[0] if row else None
+
+
+def inspect(reference=None):
+    """Only materialize the requested result. Reopening never renews authority."""
+    from polysia.explore import sample_projection
+    with locked() as (cur, state):
+        if reference:
+            target = cur.execute("SELECT search_id FROM public.discovery_requests WHERE reference=%s",
+                                 (reference,)).fetchone()
+            if not target:
+                raise WorkspaceError(Failure.ABSENT, "No receipt found. Check the same request before resending.")
+        rows = cur.execute("SELECT * FROM public.discovery_searches ORDER BY created_ms DESC,id").fetchall()
+        result = None
+        history = []
+        for row in rows:
+            scope = row["scope"]
+            active = str(row["lifetime"]) == state["lifetime"] and not state["held"]
+            phase, reason = row["phase"], row["reason"]
+            if phase in ("ready", "running", "paused") and (not active or row["expires_ms"] <= state["now"]):
+                phase, reason = "paused", "expired" if active else "restored"
+            selected = reference and target["search_id"] == row["id"]
+            if selected and row["published"]:
+                all_time, weekly, events = pages(cur, row["published"])
+                result = sample_projection(all_time, sample.cohort([all_time, weekly], events))
+            history.append(dict(search=str(row["id"]), generation=row["generation"], phase=phase, reason=reason,
+                                units=scope["units"], cycles=scope["cycles"], completed=row["cycles"],
+                                used=row["attempts"], due_ms=row["due_ms"], expires_ms=row["expires_ms"],
+                                pages=len(row["checkpoint"]), available=bool(row["published"]),
+                                resumable=phase=="paused" and authorized(row, state), current=active))
+        return dict(lifetime=state["lifetime"], now_ms=state["now"], history=history,
+                    selected=str(target["search_id"]) if reference else None, sample=result)

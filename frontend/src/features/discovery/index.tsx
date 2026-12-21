@@ -457,7 +457,12 @@ export function Discovery({
                 ? sample.basis.additional + " buyers outside both samples"
                 : "Find buyers beyond the rankings"}
             </h2>
-            <Button disabled={discovery.pending || research.busy} onClick={discovery.scan}>
+            <Button
+              disabled={
+                discovery.pending || research.busy || !discovery.status || !!discovery.uncertain
+              }
+              onClick={discovery.scan}
+            >
               {discovery.pending
                 ? "Checking public activity…"
                 : sample
@@ -493,9 +498,23 @@ export function Discovery({
               verified.
             </Alert>
           )}
+          {discovery.uncertain && (
+            <Alert>
+              Search request unconfirmed. Checking the receipt uses no public reads.
+              <Button
+                disabled={discovery.pending}
+                onClick={() => discovery.check(discovery.uncertain!.reference)}
+              >
+                Check search receipt
+              </Button>
+            </Alert>
+          )}
           {discovery.error && (
             <Alert>
               {discovery.error.message} {sample && "Previous sample retained."}
+              {!discovery.status && (
+                <Button onClick={() => discovery.refresh()}>Check search history</Button>
+              )}
             </Alert>
           )}
         </section>

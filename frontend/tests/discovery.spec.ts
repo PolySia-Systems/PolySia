@@ -1839,10 +1839,9 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
     ],
   }
   let reads = 0
-  await page.route("**/api/explore-sample", (route) => {
-    expect(route.request().method()).toBe("POST")
+  await searchReplies(page, () => {
     reads++
-    return route.fulfill({ json: receipt })
+    return receipt
   })
   const workspace = await (await page.request.get(sample + "/api/workspace")).json()
   const drafts = ["a", "b"].map((digit) => ({
@@ -1902,6 +1901,23 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
     await expect(result).toContainText("After fees, B led by 0.30 USD")
     await expect(result).toContainText("Before fees, A led by 0.10 USD")
     await expect(result).toContainText("A paid 0.40 USD more in fees")
+    const budget = sheet.getByRole("button", { name: "Check budget in Builder" })
+    await expect(budget).toHaveCount(1)
+    await expect(budget).toBeInViewport({ ratio: 1 })
+    expect(
+      await budget.evaluate((el) => {
+        const r = el.getBoundingClientRect()
+        return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+      })
+    ).toBe(true)
+    const keyFigure = result.getByText("After fees, B led by 0.30 USD.", { exact: true })
+    await expect(keyFigure).toBeInViewport({ ratio: 1 })
+    const controls = await keyFigure.evaluate((el) => parseFloat(getComputedStyle(el).fontSize))
+    const rankedSize = await sheet
+      .locator("dd")
+      .first()
+      .evaluate((el) => parseFloat(getComputedStyle(el).fontSize))
+    expect(controls).toBeGreaterThan(rankedSize)
     for (const [id, digit] of [
       ["A", "a"],
       ["B", "b"],
@@ -1929,6 +1945,44 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
   await checkFrozenPair(page, ranked, workspace)
 })
 
+async function searchReplies(page: Page, response: () => unknown) {
+  const lifetime = "f025abd3-938e-40f5-8561-6bf1041da911"
+  await page.route("**/api/explore-sample", (route) => {
+    const now_ms = Date.now()
+    if (route.request().method() === "GET")
+      return route.fulfill({
+        json: { lifetime, now_ms, selected: null, sample: null, history: [] },
+      })
+    const { reference, ...terms } = route.request().postDataJSON()
+    expect(terms).toEqual({ lifetime, action: "start", minutes: 5, cycles: 1, units: 6 })
+    return route.fulfill({
+      json: {
+        lifetime,
+        now_ms,
+        selected: reference,
+        sample: response(),
+        history: [
+          {
+            search: reference,
+            generation: 2,
+            phase: "complete",
+            reason: "",
+            units: 6,
+            cycles: 1,
+            completed: 1,
+            used: 3,
+            due_ms: now_ms + 90000,
+            expires_ms: now_ms + 300000,
+            pages: 0,
+            available: true,
+            resumable: false,
+            current: true,
+          },
+        ],
+      },
+    })
+  })
+}
 async function checkFrozenPair(
   page: Page,
   board: import("../src/generated/api/types.gen.ts").ResearchBoard,
@@ -1965,7 +2019,7 @@ async function checkFrozenPair(
     ],
   }
   let current = frame
-  await page.route("**/api/explore-sample", (r) => r.fulfill({ json: current }))
+  await searchReplies(page, () => current)
   let mismatch = false
   function standing(who: typeof a) {
     const item = row(who, crossed ? (who === a ? b : a) : who)
@@ -2086,9 +2140,12 @@ async function checkFrozenPair(
   for (const who of [b, a]) await review(who)
   crossed = false
   for (const who of [a, b]) await review(who)
-  await sheet.getByRole("button", { name: "Save research" }).click()
+  const saveButton = sheet.getByRole("button", { name: "Save research" })
+  const original = await saveButton.elementHandle()
+  await saveButton.click()
   const check = sheet.getByRole("button", { name: "Check saved research" })
   await expect(check).toBeFocused()
+  expect(await check.evaluate((el, original) => el === original, original)).toBe(true)
   await expect(check).toBeInViewport({ ratio: 1 })
   await expect(sheet).toContainText("Save unconfirmed")
   mismatch = true

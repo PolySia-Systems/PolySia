@@ -101,9 +101,15 @@ def cohort(boards, events):
     return dict(revision=revision, basis=basis, findings=findings)
 
 
+def read_page(index):
+    if index == len(PERIODS):
+        return data.public_read(EVENTS, participants)
+    return data.leaderboard(PERIODS[index], batch=BOARD_LIMIT)
+
+
 def scan():
-    boards = [data.leaderboard(period, batch=BOARD_LIMIT) for period in PERIODS]
-    events = data.public_read(EVENTS,participants)
+    boards = [read_page(i) for i in range(len(PERIODS))]
+    events = read_page(len(PERIODS))
     return boards[0], cohort(boards,events)
 
 

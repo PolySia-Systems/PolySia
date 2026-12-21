@@ -2,8 +2,8 @@ import { useLayoutEffect, useState } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import type { Board, Period } from "@/features/discovery/model/markets"
 import { search } from "../model/scope"
-import { fetchBoard, findTraders } from "../data/board"
-import { useAction } from "@/platform/workspace/action"
+import { fetchBoard } from "../data/board"
+import { useSample } from "./use-sample"
 import { defaultScope } from "../model/scope"
 import { useRankingPage } from "../navigation/use-ranking-page"
 import { useComparison } from "./comparison"
@@ -28,10 +28,8 @@ export function useRankings(
     queryKey: ["rankings", search(page)],
     queryFn: ({ signal }) => fetchBoard(page, signal),
   })
-  const [advanced, setAdvanced] = useState(false)
-  const [sample, setSample] = useState<Board>()
-  const [subject, setSubject] = useState<string>()
-  const acquisition = useAction(findTraders)
+  const discovery = useSample(visible)
+  const { advanced, sample, subject, setSubject } = discovery
   const result = advanced ? sample : undefined
   const board: Board | undefined = result ?? query.data
   // A displayed default is an inspection too. Pin it to this history entry
@@ -74,27 +72,14 @@ export function useRankings(
     },
     step: result ? (row: Board["rows"][number]) => setSubject(row.address) : route.step,
     highlight: result ? (row: Board["rows"][number]) => setSubject(row.address) : highlight,
-    discovery: {
-      advanced,
-      setAdvanced,
-      sample,
-      pending: acquisition.isPending,
-      error: acquisition.error,
-      async scan() {
-        const found = await acquisition.run(undefined)
-        if (found) {
-          setSubject((current) => current ?? found.rows[0]?.address)
-          setSample(found)
-        }
-      },
-    },
+    discovery,
     board,
     query,
     activation,
     active,
     comparison,
     missingWallet: board && inspected && !active ? inspected : null,
-    isStale: result ? !!acquisition.error : board?.stale || query.isError,
+    isStale: result ? !!discovery.error : board?.stale || query.isError,
     paging: {
       cycle,
       distinct: loaded.size,
