@@ -2155,6 +2155,7 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
   await expect(button(page, "Compare 2 selected traders")).toBeEnabled()
   await exerciseColumns(page, info, { ...workspace, drafts, linked_runs, selections })
   expect(reads).toBe(1)
+  await checkRunningLimit(page)
   await checkFrozenPair(page, ranked, workspace)
 })
 
@@ -2460,6 +2461,107 @@ async function searchReplies(
   })
   return flow
 }
+// A direct reply and a later readback must name the same interrupted edit.
+// Check both the original settled command and one superseded by another tab.
+async function checkRunningLimit(page: Page) {
+  const lifetime = "45780194-c35a-49e3-9a7a-f14c91b0a7b3"
+  const search = "c1abbcdb-42f3-4986-abfc-165314c8f477"
+  const terms = {
+    search,
+    units: 6,
+    minutes: 5,
+    cycles: 2,
+    completed: 0,
+    expires_ms: Date.now() + 300000,
+  }
+  const route = /\/api\/explore-sample(?:\?.*)?$/
+  for (const later of [false, true]) {
+    const basis = {
+      ...terms,
+      control: "0a3de50a-42f2-4c20-ac4a-0a1c796fa83f",
+      generation: 5,
+      phase: "running",
+      reason: "",
+      used: 3,
+      ceiling: 4,
+      current: true,
+      closed: false,
+      settled: false,
+      available: false,
+      pages: 0,
+      due_ms: Date.now(),
+      actions: ["stop", "limit"],
+    }
+    const replies = [later ? 5 : 3, 4]
+    const writes: string[] = []
+    const handler = async (r: import("@playwright/test").Route) => {
+      const request = r.request()
+      const lookup = new URL(request.url()).searchParams.get("reference")
+      const base = { lifetime, now_ms: Date.now(), sample: null, can_start: true }
+      if (request.method() === "GET" && !lookup)
+        return r.fulfill({
+          json: { ...base, request: null, applied: null, selected: null, history: [basis] },
+        })
+      const command = { search, lifetime, action: "limit", generation: 5, ceiling: 2 }
+      if (lookup) expect(writes).toEqual([lookup])
+      else {
+        const body = request.postDataJSON()
+        expect(body).toEqual({ ...command, reference: body.reference })
+        writes.push(body.reference)
+      }
+      const reference = writes[0]
+      const applied = {
+        ...terms,
+        lifetime,
+        reference,
+        phase: "paused",
+        generation: 6,
+        ceiling: 2,
+        used: replies.shift(),
+      }
+      const current = {
+        ...basis,
+        phase: "paused",
+        settled: true,
+        used: later ? 5 : 4,
+        control: later ? "243be9f5-ca49-4711-a91e-25908b648322" : reference,
+        generation: later ? 10 : 6,
+        ceiling: later ? 6 : 2,
+        reason: later ? "rate_limited" : "adjusted",
+        actions: later ? ["stop", "limit", "resume"] : ["stop", "limit"],
+      }
+      return r.fulfill({
+        json: {
+          ...base,
+          selected: search,
+          request: { ...command, reference },
+          applied,
+          history: [current],
+        },
+      })
+    }
+    await page.route(route, handler)
+    await page.reload()
+    await button(page, "Find traders").click()
+    await page.getByRole("button", { name: /Scope and limits/ }).click()
+    await option(page, "Pause and change limit for search 1", "2 attempts")
+    await expect(page.getByText(/Search receipt mismatch/)).toBeVisible()
+    await expect(page.getByText(/Confirmed cap/)).toHaveCount(0)
+    await expect(button(page, "Check search receipt")).toBeFocused()
+    await button(page, "Check search receipt").click()
+    const current = later
+      ? "A later edit applies. Current cap 6 · 5 spent."
+      : "Current cap 2 · 4 spent."
+    await expect(
+      page.getByText("Confirmed cap 2 · 4 spent at change. " + current, { exact: true })
+    ).toBeVisible()
+    await expect(button(page, "Resume within grant")).toHaveCount(later ? 1 : 0)
+    expect(writes).toHaveLength(1)
+    expect(replies).toEqual([])
+    await page.unroute(route, handler)
+  }
+}
+
 async function checkFrozenPair(
   page: Page,
   board: import("../src/generated/api/types.gen.ts").ResearchBoard,

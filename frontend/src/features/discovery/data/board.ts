@@ -52,18 +52,48 @@ function inOrder(earlier: Observation, later: Observation) {
   )
 }
 
-// Only the server supplies actions. Preserve settled evidence by control ID.
-function matchesSnapshot(old: Grant, next: Grant) {
-  if (!inOrder(old, next)) return false
-  if (old.control !== next.control) return next.generation > old.generation
-  if (old.ceiling !== next.ceiling) return false
+function sameUsage(a: Observation, b: Observation) {
+  return a.used === b.used && a.completed === b.completed
+}
+
+// Bind the effect to both observations. Charges already in flight belong to
+// the previous cap. Reducing the cap below past usage never refunds it.
+function matchesSubmission(
+  old: Grant | undefined,
+  command: Command,
+  effect: Confirmation["effect"]
+) {
+  if (old && !inOrder(old, effect)) return false
+  if (command.action === "start") return true
+  if (
+    !old ||
+    command.generation !== old.generation ||
+    effect.generation !== command.generation + 1 ||
+    effect.reference === old.control ||
+    (command.action !== "limit" && effect.ceiling !== old.ceiling)
+  )
+    return false
+  if (sameUsage(old, effect)) return true
   return (
-    !old.settled ||
-    (next.settled &&
-      next.generation === old.generation &&
-      next.used === old.used &&
-      next.completed === old.completed &&
-      next.phase === old.phase)
+    old.phase === "running" && effect.used <= old.ceiling && effect.completed <= old.completed + 1
+  )
+}
+
+// A settled effect and its unchanged control describe one set of counters.
+// A later control can change the current view without rewriting that effect.
+function matchesSnapshot(old: Observation, next: Grant) {
+  if (!inOrder(old, next)) return false
+  const projected = "control" in old
+  const control = projected ? old.control : old.reference
+  if (control !== next.control) return next.generation > old.generation
+  if (old.ceiling !== next.ceiling) return false
+  const settled = projected ? old.settled : old.phase === "paused" || old.phase === "stopped"
+  if (!settled) return true
+  return (
+    next.settled &&
+    sameUsage(old, next) &&
+    ((next.generation === old.generation && next.phase === old.phase) ||
+      (next.closed && next.phase === "stopped" && next.generation > old.generation))
   )
 }
 
@@ -86,20 +116,7 @@ export function searchView(data: Ledger, before?: SearchState, submitted?: Comma
     if (!grant.current) continue
     let receipt = old?.receipt
     if (search === data.selected && submitted && data.applied) {
-      if (old && !inOrder(old.grant, data.applied)) mismatch()
-      if (
-        submitted.action !== "start" &&
-        (!old ||
-          submitted.generation !== old.grant.generation ||
-          data.applied.generation !== submitted.generation + 1 ||
-          // The operation targets the exact observed generation. Only a
-          // running job can have charges in flight at that same revision.
-          (old.grant.phase !== "running" &&
-            (old.grant.used !== data.applied.used ||
-              old.grant.completed !== data.applied.completed)) ||
-          (submitted.action !== "limit" && data.applied.ceiling !== old.grant.ceiling))
-      )
-        mismatch()
+      if (!matchesSubmission(old?.grant, submitted, data.applied)) mismatch()
       receipt = { effect: data.applied, action: submitted.action }
     }
     verified.set(search, { grant, receipt })
@@ -135,14 +152,21 @@ function history(data: Ledger, reference?: string, submitted?: Command, cursor?:
       reference !== request.reference ||
       applied.reference !== reference ||
       applied.lifetime !== request.lifetime ||
-      !inOrder(applied, selected) ||
-      (applied.reference === selected.control && applied.ceiling !== selected.ceiling) ||
+      // A joined start observes someone else's control and may share its generation.
+      (request.action === "start" && applied.reference !== applied.search
+        ? !inOrder(applied, selected)
+        : !matchesSnapshot(applied, selected)) ||
       (request.action === "start"
-        ? request.units !== applied.units ||
+        ? (applied.phase !== "ready" && applied.phase !== "running") ||
+          (applied.reference === applied.search &&
+            (applied.generation !== 1 || applied.used !== 0 || applied.completed !== 0)) ||
+          request.units !== applied.units ||
           request.cycles !== applied.cycles ||
           request.minutes !== applied.minutes ||
           request.units !== applied.ceiling
         : request.search !== applied.search ||
+          applied.phase !==
+            ({ limit: "paused", resume: "ready", stop: "stopped" } as const)[request.action] ||
           (request.action === "limit" && request.ceiling !== applied.ceiling)) ||
       (submitted
         ? !selected.current ||
