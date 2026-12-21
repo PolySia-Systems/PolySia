@@ -71,6 +71,23 @@ class DiscoverySampleTests(TestCase):
         with self.assertRaises(WorkspaceError):
             page(2)
 
+    def test_origin_checks_each_distinct_publication_once_per_lookup(self):
+        from polysia import discovery_search as jobs
+        from unittest.mock import MagicMock
+        cur = MagicMock()
+        rows = [dict(published=keys) for keys in (["a","b","c"], ["a","b","c"], ["b","a","c"])]
+        cur.execute.return_value.fetchall.return_value = rows
+        with (patch.object(jobs, "locked") as lock, patch.object(jobs, "pages") as pages,
+              patch.object(jobs, "current_pages", return_value=True),
+              patch.object(jobs.sample, "cohort", side_effect=lambda pair, _: {"revision": pair[0]})):
+            lock.return_value.__enter__.return_value = (cur, {"lifetime":"sample", "now":1})
+            pages.side_effect = lambda _, keys: keys
+            self.assertEqual(jobs.origin("b"), {"revision":"b"})
+            self.assertEqual([call.args[1] for call in pages.call_args_list], [rows[0]["published"], rows[2]["published"]])
+            pages.side_effect = WorkspaceError(Failure.INCOMPATIBLE, "Corrupt page")
+            with self.assertRaisesRegex(WorkspaceError, "Corrupt page"):
+                jobs.origin("a")
+
     def test_buyer_recency_and_event_identity_are_distinct(self):
         import asyncio
         from datetime import UTC, datetime, timedelta

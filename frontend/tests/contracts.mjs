@@ -508,24 +508,28 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
     const frozen = {
       run: "run",
       config: { entry: "5" },
-      journal: [{ seq: 10 }],
+      journal: [{ seq: 10, occurred_ms: start + 20 }],
       period: { journal_through_seq: 12 },
     }
     client.setQueryData(query.queryKey, { raw: frozen })
     const lifetime = reportQuery("run").queryKey
-    client.setQueryData(lifetime, {
-      raw: { run: frozen.run, config: frozen.config, journal: frozen.journal },
-    })
-    client.removeQueries({ queryKey: lifetime, exact: true })
-    for (const changed of [
-      { config: { entry: "6" } },
-      { period: { journal_through_seq: 11 }, journal: [] },
-      { journal: [{ seq: 11 }] },
-    ]) {
-      replies.push({ data: { ...frozen, ...changed } })
-      await assert.rejects(client.fetchQuery(query), /export snapshot conflicts/)
-      assert.equal(client.getQueryData(query.queryKey).raw, frozen)
-      assert.equal(client.getQueryData(lifetime), undefined)
+    for (const repopulated of [false, true]) {
+      for (const changed of [
+        { config: { entry: "6" } },
+        { period: { journal_through_seq: 11 }, journal: [] },
+        { journal: [{ seq: 10, occurred_ms: start + 30 }] },
+        { journal: [...frozen.journal, { seq: 11 }] },
+      ]) {
+        const replacement = { ...frozen, ...changed }
+        client.removeQueries({ queryKey: lifetime, exact: true })
+        if (repopulated)
+          client.setQueryData(lifetime, {
+            raw: { run: frozen.run, config: replacement.config, journal: replacement.journal },
+          })
+        replies.push({ data: replacement })
+        await assert.rejects(client.fetchQuery(query), /export snapshot conflicts/)
+        assert.equal(client.getQueryData(query.queryKey).raw, frozen)
+      }
     }
     const late = Promise.withResolvers()
     replies.push(late.promise)

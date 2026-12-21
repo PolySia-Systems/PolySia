@@ -476,6 +476,21 @@ function verifyJournal(ledger: RunExportResponse, snapshot: RunResponse, dated?:
 
 type VerifiedReport = { raw: Report } & ReturnType<typeof verifyJournal>
 
+function sameDatedEvidence(a: PeriodReport, b: PeriodReport) {
+  const x = a.period.journal_through_seq
+  const y = b.period.journal_through_seq
+  if (!x || !y || a.run !== b.run || !identical(a.config, b.config)) return false
+  // A genuine earlier export can still be checked against the full journal.
+  // Both directions must describe exactly the same rows up to the shared cutoff.
+  const [early, late] = x <= y ? [a, b] : [b, a]
+  const next = late.journal[early.journal.length]
+  return (
+    (!next || next.seq > Math.min(x, y)) &&
+    early.journal.every((row, i) => identical(row, late.journal[i])) &&
+    consistentVersion(a.snapshot_at_export, b.snapshot_at_export, x === y)
+  )
+}
+
 async function report(
   signal: AbortSignal,
   run: string,
@@ -487,21 +502,14 @@ async function report(
   const result = (await runExport({ ...policy(signal), query: { run, ...dates } })).data
   signal.throwIfAborted()
   const prior = cached()
-  // An earlier snapshot is valid at its own cutoff. Both exports must bind
-  // the same terms and overlapping receipts even after lifetime eviction.
+  // Check the two dated exports directly. A separately refreshed lifetime
+  // ledger cannot rewrite a receipt or decide which terms were verified.
   const retained = dates && cached(dates)
   if (
     retained &&
     "period" in retained &&
     "period" in result &&
-    (retained.run !== result.run ||
-      !identical(retained.config, result.config) ||
-      (!prior &&
-        retained.journal.some(
-          (row, i) =>
-            row.seq <= (result.period.journal_through_seq ?? 0) &&
-            !identical(row, result.journal[i])
-        )))
+    !sameDatedEvidence(retained, result)
   )
     throw new ReadError("The export snapshot conflicts with the verified journal.")
   const snapshot = "period" in result ? result.snapshot_at_export : result
@@ -651,14 +659,6 @@ async function report(
       throw new ReadError(
         "The verified journal belongs to a different simulation or configuration."
       )
-    if (retained && "period" in retained && !prior) {
-      const known = retained.period.journal_through_seq
-      if (
-        !ledger.journal.some((row) => row.seq === known) ||
-        !consistentVersion(retained.snapshot_at_export, snapshot, known === end)
-      )
-        throw new ReadError("The export snapshot conflicts with the verified journal.")
-    }
     if (!consistentVersion(ledger, snapshot, ledger.journal.at(-1)?.seq === end))
       throw new ReadError("The export snapshot conflicts with the verified journal.")
     return { raw: result, ...verifyJournal(ledger, snapshot, result) }
