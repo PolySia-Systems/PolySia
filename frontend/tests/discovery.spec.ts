@@ -2338,9 +2338,16 @@ async function exerciseColumns(
   await page.setViewportSize({ width: 390, height: 844 })
   await expect(page.getByText(/pin paused/)).toBeVisible()
   await expect(grid.getByRole("checkbox", { checked: true })).toHaveCount(2)
-  // The heading observer can move Compare during resize. Verify the one
+  // The action observer can move Compare during resize. Verify the one
   // actionable target before measuring every control on the settled layout.
   const compare = button(page, "Compare 2 selected traders")
+  await expect(compare).toHaveCount(1)
+  await expect(compare).toBeInViewport({ ratio: 1 })
+  await compare.click({ trial: true })
+  // Leave the bottom of the heading on screen after the action row has left.
+  await page.getByRole("heading", { name: "Trader discovery" }).evaluate((heading) => {
+    window.scrollBy(0, heading.parentElement!.getBoundingClientRect().bottom - 12)
+  })
   await expect(compare).toHaveCount(1)
   await expect(compare).toBeInViewport({ ratio: 1 })
   await compare.click({ trial: true })

@@ -49,6 +49,8 @@ With a supplied study, choose **Test simulation** in Research view for the five 
 
 The early independent review found noncanonical token aliases, a conflicting old decision affecting an independent recent window, small signed changes rounding to zero, and study gaps beside a different Shadow cohort. Regression controls cover these boundaries at the token, opportunity, display and view owners. The desktop and phone tasks use the current table and comparison, including the original two picks on return. After a 50-second combined journey expired during the independent paging scenario, the fresh-document allowance and paging assertions moved to their own case against the normal application. Removing just that added title reproduces the previous controlled digest. No assertion, timeout or installed partition changed. Automated evidence remains separate from human validation. Applied the pinned Operate, Taste and Vercel references on 22 December 2026. Detection identified existing selection stripes, focus reveal for the skip link and a short final line on the original populated board. Those elements are unchanged.
 
+At 390 px the original heading still had 64 px in view with Compare starting 28 px above the viewport. The action group now owns visibility and retains its footprint. In the same transition the single Compare target occupied y=717–761 and passed hit testing. The focused case also leaves the final 12 px of the heading on screen, then opens and closes the comparison with the same picks.
+
 ### Decision consistency before continuation
 
 | Decision | Exercised boundary and continuing proof |
