@@ -1,3 +1,4 @@
+import { fields, studyReadings, type FieldId } from "@/domain/study"
 import { Label } from "@/components/ui/label"
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible"
 import { Alert } from "@/components/ui/alert"
@@ -31,6 +32,7 @@ export function BookmarkView({
   const review = s.comparison.data
   const disabled = s.busy || !!s.pending || s.discard
   const predictions = r.family === "predictions"
+  const measures = predictions && e.discovery ? studyReadings(r.address, e.discovery) : {}
   return (
     <div className="grid gap-4 min-w-0 wrap-anywhere text-sm">
       <WalletAddress address={r.address} />
@@ -80,6 +82,15 @@ export function BookmarkView({
                 transaction {e.discovery.buyer.transaction}
               </p>
             )}
+            {Object.entries(measures).map(([key, reading]) => (
+              <div key={key} className="mt-2 text-caption tabular-nums">
+                <strong>
+                  {fields[key as FieldId][0]} ·{" "}
+                  {reading.value === undefined ? "Unavailable" : reading.value + " " + reading.unit}
+                </strong>
+                <p>{reading.detail}</p>
+              </div>
+            ))}
           </CollapsibleContent>
         </Collapsible>
       </div>

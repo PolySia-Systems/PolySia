@@ -1,0 +1,397 @@
+"""Bounded, supplied Predictions research. No account reads or simulation dispatch.
+
+The issuer attests the opportunity manifest, matched peer contrasts and post-cost
+contributions. Derive only what the receipts support. All cash and quantities
+are integer millionths. The wire exposes the exact ratio operands, never floats.
+"""
+from collections import Counter
+from datetime import UTC, datetime, timedelta
+from hashlib import sha256
+import os
+from pathlib import Path
+from typing import Annotated, Literal
+
+from pydantic import Field, ValidationError
+
+from polysia.public_identity import token_id
+from polysia.research import Address, Asset, ObservationId, Strict
+
+
+type Key = Annotated[str, Field(pattern=r"^[a-zA-Z0-9._-]{1,64}$")]
+type Condition = Annotated[str, Field(pattern=r"^0x[0-9a-f]{64}$")]
+type Millis = Annotated[int, Field(gt=0, le=4102444800000)]
+type Micro = Annotated[int, Field(ge=-10**18, le=10**18)]
+type Units = Annotated[int, Field(ge=0, le=10**18)]
+type Signed = Annotated[str, Field(pattern=r"^-?[0-9]{1,28}$")]
+type Count = Annotated[int, Field(ge=0, le=512)]
+
+
+class Basis(Strict):
+    start_ms: Millis
+    end_ms: Millis
+    terms: Key
+    capital: Units
+    currency: Literal["USD"]
+    fees: Literal["net"]
+
+
+class Contrast(Strict):
+    event: Key
+    excess: Micro  # Equal-event, matched difference per share, before ranking.
+
+
+class Peer(Strict):
+    events: Annotated[list[Contrast], Field(max_length=512)]
+    lower: Micro  # Supplied lower bound from the same frozen comparison.
+
+
+class Fill(Strict):
+    id: Key
+    asset: Asset
+    side: Literal["BUY", "SELL"]
+    at_ms: Millis
+    order: Count
+    quantity: Units
+    principal: Units
+    fee: Units
+    rebate: Units
+    transfers: Annotated[list[Micro], Field(min_length=1, max_length=16)]
+
+
+class Market(Strict):
+    condition: Condition
+    # Incomplete histories still occupy their slot. Never assume a flat opening.
+    outcomes: tuple[Asset, Asset] | None
+    opening: tuple[Units, Units] | None
+    closing: tuple[Units, Units] | None
+    fills: Annotated[list[Fill], Field(min_length=1, max_length=512)]
+    complete: bool
+
+
+class Opportunity(Strict):
+    decision: Key
+    condition: Condition
+    first_ms: Millis
+    order: Count
+
+
+class Contribution(Strict):
+    decision: Key
+    condition: Condition
+    net: Micro | None
+    # The follower issuer accounts for refusals as zero and discloses missed size.
+    execution: Micro | None
+    missed: Units
+
+
+class Account(Strict):
+    id: Key
+    address: Address
+    basis: Basis
+    # Reconciled contributions include attributed costs and terminal marks.
+    entries: Annotated[list[Contribution], Field(max_length=512)]
+    # Independently proven opening balances and funding continuity by window.
+    full_opening: bool
+    recent_opening: bool
+
+
+class Comparison(Strict):
+    opportunities: Annotated[list[Opportunity], Field(min_length=1, max_length=512)]
+    reference: Account | None
+    follower: Account | None
+    error_bound: Units | None
+
+
+class Subject(Strict):
+    address: Address
+    peer: Peer | None
+    markets: Annotated[list[Market], Field(max_length=512)]
+    comparison: Comparison | None
+
+
+class Study(Strict):
+    method: Literal["predictions-replay.v1"]
+    context: Key
+    known_ms: Millis
+    basis: Basis
+    subjects: Annotated[list[Subject], Field(min_length=1, max_length=128)]
+
+
+# One compact projection travels with the buyer through paging, lookup and saving.
+class Percentage(Strict):
+    numerator: Signed
+    denominator: Signed
+
+
+def percent(n, d):
+    if n is not None and d is not None and int(d) > 0:
+        return Percentage(numerator=str(int(n) * 100), denominator=str(d))
+
+
+class PeerRank(Strict):
+    score: Percentage
+    below: Count
+    tied: Count
+    peers: Count
+    events: Count
+    survives: bool
+    lower: Signed
+    without_best: Signed
+
+
+class Gap(Strict):
+    rate: Percentage | None
+    reference_id: Key | None
+    follower_id: Key | None
+    reference_capital: Signed | None
+    follower_capital: Signed | None
+    total: Count
+    paired: Count
+    reference: Signed | None
+    follower: Signed | None
+    difference: Signed | None
+    execution: Signed | None
+    missed: Signed | None
+    floor: Signed | None
+    status: Literal["matched", "basis", "opening", "coverage", "floor"]
+
+
+class Inventory(Strict):
+    efficiency: Percentage | None
+    exposure: Percentage | None
+    minimum: Percentage
+    maximum: Percentage
+    total: Count
+    classified: Count
+    overlapping: Count
+    duration_ms: Annotated[int, Field(ge=0, le=512 * 4102444800000)]
+    turnover: Signed | None
+    net: Signed | None
+
+
+class Measures(Strict):
+    method: Literal["predictions-replay.v1"]
+    address: Address
+    source: ObservationId
+    context: Key
+    terms: Key
+    capital: Signed
+    start_ms: Millis
+    end_ms: Millis
+    known_ms: Millis
+    priority: PeerRank | None
+    full: Gap | None
+    recent: Gap | None
+    inventory: Inventory | None
+
+
+def rankings(subjects):
+    """Rank the frozen cohort once, before identity tie-break or sample paging."""
+    keys = {}
+    residuals = {}
+    for subject in subjects:
+        peer = subject.peer
+        if not peer or len(peer.events) < 2:
+            continue
+        values = [e.excess for e in peer.events]
+        count = len(values)
+        if len({e.event for e in peer.events}) != count or peer.lower * count > sum(values):
+            continue
+        residual = sum(values) - max(values)
+        residuals[subject.address] = residual
+        keys[subject.address] = (residual > 0, peer.lower, count)
+    if len(keys) < 2:
+        return {}
+    below, seen = {}, 0
+    ties = Counter(keys.values())
+    for key in sorted(ties):
+        below[key] = seen
+        seen += ties[key]
+    return {
+        address: PeerRank(
+            score=percent(2 * below[key] + ties[key] - 1, 2 * (seen - 1)),
+            below=below[key], tied=ties[key], peers=seen, events=key[2],
+            survives=key[0], lower=str(key[1]), without_best=str(residuals[address]),
+        )
+        for address, key in keys.items()
+    }
+
+
+def inventory(markets, basis):
+    if not markets:
+        return
+    classified = overlaps = duration = turnover = net = 0
+    cash_known = True
+    identities = Counter(fill.id for market in markets for fill in market.fills)
+    conditions = Counter(m.condition for m in markets)
+    assets = Counter(a for m in markets if m.outcomes for a in m.outcomes)
+    for market in markets:
+        pair = market.outcomes
+        if (not market.complete or not market.opening or not market.closing or not pair
+                or conditions[market.condition] != 1
+                or any(not token_id(a) or assets[a] != 1 for a in pair)):
+            cash_known = False
+            continue
+        held = list(market.opening)
+        last = basis.start_ms
+        elapsed = 0
+        previous = None
+        for fill in market.fills:
+            position = (fill.at_ms, fill.order)
+            if (not basis.start_ms <= fill.at_ms < basis.end_ms or not fill.quantity
+                    or fill.asset not in pair or identities[fill.id] != 1
+                    or previous is not None and position <= previous):
+                cash_known = False
+                break
+            if all(held):
+                elapsed += fill.at_ms - last
+            last, previous = fill.at_ms, position
+            i = pair.index(fill.asset)
+            side = 1 if fill.side == "BUY" else -1
+            held[i] += side * fill.quantity
+            if held[i] < 0:
+                cash_known = False
+                break
+            cash = sum(fill.transfers)
+            if (cash != -side * fill.principal - fill.fee + fill.rebate
+                    or fill.principal > fill.quantity):
+                cash_known = False
+            turnover += fill.principal
+            net += cash
+        else:
+            if tuple(held) != market.closing:
+                cash_known = False
+                continue
+            if any(market.opening) or any(held):
+                cash_known = False  # Unmarked boundary, not a return.
+            if all(held):
+                elapsed += basis.end_ms - last
+            classified += 1
+            overlaps += int(elapsed > 0)
+            duration += elapsed
+    total = len(conditions)
+    return Inventory(efficiency=percent(net, turnover) if cash_known else None,
+                     exposure=percent(overlaps, classified), minimum=percent(overlaps, total),
+                     maximum=percent(overlaps + total - classified, total),
+                     total=total, classified=classified, overlapping=overlaps,
+                     duration_ms=duration, turnover=str(turnover) if cash_known else None,
+                     net=str(net) if cash_known else None)
+
+
+def gaps(subject, basis):
+    """Use the first buy per condition, not the last fill or last profitable exit."""
+    pair = subject.comparison
+    if not pair:
+        return None, None
+    entries = pair.opportunities
+    ids = {e.decision: e.condition for e in entries}
+    if (len(ids) != len(entries) or not basis.capital
+            or any(not basis.start_ms <= e.first_ms < basis.end_ms for e in entries)):
+        return None, None
+    first = {}
+    for entry in entries:
+        stamp = entry.first_ms, entry.order
+        first[entry.condition] = min(first.get(entry.condition, stamp), stamp)
+    recent = set(sorted(first, key=lambda k: (-first[k][0], first[k][1], k))[:20])
+    floor = None if pair.error_bound is None else str(max(1, pair.error_bound))
+
+    def index(account):
+        if (not account or account.address != subject.address or not account.basis.capital
+                or account.basis.model_copy(update={"capital": basis.capital}) != basis):
+            return None
+        # Duplicate IDs invalidate only the dependent opportunities. Never
+        # choose a winning version or erase an independently covered window.
+        counts = Counter(r.decision for r in account.entries)
+        if not counts.keys() <= ids.keys():
+            return None
+        return {r.decision: r for r in account.entries if counts[r.decision] == 1}
+
+    reference, follower = index(pair.reference), index(pair.follower)
+    distinct = pair.reference and pair.follower and pair.reference.id != pair.follower.id
+
+    def window(markets, opening):
+        selected = [k for k, condition in ids.items() if condition in markets]
+
+        def covered(rows, k):
+            return rows is not None and k in rows and rows[k].condition == ids[k] and rows[k].net is not None
+
+        def total(rows, account, key):
+            if (not account or not getattr(account, opening)
+                    or any(not covered(rows, k) or getattr(rows[k], key) is None for k in selected)):
+                return None
+            return str(sum(getattr(rows[k], key) for k in selected))
+
+        a = total(reference, pair.reference, "net")
+        c = total(follower, pair.follower, "net")
+        comparable = (distinct and reference is not None and follower is not None
+                      and pair.reference.basis == basis and pair.follower.basis == basis)
+        paired = len(markets - {ids[k] for k in selected
+                                if not covered(reference, k) or not covered(follower, k)}) if comparable else 0
+        difference = None
+        if not comparable:
+            status = "basis"
+        elif not getattr(pair.reference, opening) or not getattr(pair.follower, opening):
+            status = "opening"
+        elif a is None or c is None:
+            status = "coverage"
+        else:
+            difference = str(int(a) - int(c))
+            status = "matched" if floor and int(a) > int(floor) else "floor"
+        return Gap(rate=percent(difference, a) if status == "matched" else None,
+                   reference_id=pair.reference.id if reference is not None else None,
+                   follower_id=pair.follower.id if follower is not None else None,
+                   reference_capital=str(pair.reference.basis.capital) if reference is not None else None,
+                   follower_capital=str(pair.follower.basis.capital) if follower is not None else None,
+                   total=len(markets), paired=paired, reference=a, follower=c, difference=difference,
+                   floor=floor, status=status,
+                   execution=total(follower, pair.follower, "execution") if difference is not None else None,
+                   missed=total(follower, pair.follower, "missed") if difference is not None else None)
+
+    return window(set(first), "full_opening"), window(recent, "recent_opening")
+
+
+def project(study, observed_ms, addresses):
+    """A later correction cannot revise an earlier observation."""
+    basis = study.basis
+    if (not basis.start_ms < basis.end_ms <= study.known_ms <= observed_ms
+            or len({s.address for s in study.subjects}) != len(study.subjects)):
+        return {}
+    order = rankings(study.subjects)
+    source = sha256(study.model_dump_json().encode()).hexdigest()
+    results = {}
+    for subject in study.subjects:
+        address = subject.address
+        if address not in addresses:
+            continue
+        full, recent = gaps(subject, basis)
+        result = Measures(method=study.method, address=address, source=source, context=study.context,
+                          terms=basis.terms, capital=str(basis.capital), start_ms=basis.start_ms,
+                          end_ms=basis.end_ms, known_ms=study.known_ms, priority=order.get(address),
+                          full=full, recent=recent, inventory=inventory(subject.markets, basis))
+        results[address] = result.model_dump()
+    return results
+
+
+def with_study(page):
+    """Optional operator-supplied offline replay. Never mutate the shared provider cache."""
+    name = os.environ.get("POLYSIA_DISCOVERY_STUDY")
+    if not name or page["stale"]:
+        return page
+    path = Path(name)
+    try:
+        if not path.is_absolute() or not path.is_file():
+            return page
+        with path.open("rb") as stream:
+            raw = stream.read(524289)
+        if len(raw) > 524288:
+            return page
+        study = Study.model_validate_json(raw)
+        cutoff = datetime.fromisoformat(page["observed_at"])
+        if cutoff.tzinfo is None:
+            return page
+        elapsed = cutoff - datetime(1970, 1, 1, tzinfo=UTC)
+        results = project(study, elapsed // timedelta(milliseconds=1),
+                          {r["address"] for r in page["rows"] if r["side"] == "BUY"})
+    except (OSError, ValidationError, ValueError):
+        return page
+    return dict(page, studies=results) if results else page

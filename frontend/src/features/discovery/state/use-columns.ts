@@ -91,6 +91,9 @@ export function useColumns(
   }
   return {
     pair,
+    // Scope the table and both inspectors together. The original Shadow
+    // comparison remains available when switching back to My copy.
+    results: question === "study" ? undefined : pair.results,
     question,
     choose,
     applied,

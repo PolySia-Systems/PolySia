@@ -695,7 +695,7 @@ export function Discovery({
                 <Rankings
                   layout={sample ? columns.applied : undefined}
                   compatible={columns.pair.compatible}
-                  results={sample ? columns.pair.results : undefined}
+                  results={sample ? columns.results : undefined}
                   gesture={activation("table")}
                   board={board}
                   selection={comparison}

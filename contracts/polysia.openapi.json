@@ -1444,6 +1444,9 @@
             "title": "Side",
             "type": "string"
           },
+          "study": {
+            "$ref": "#/components/schemas/StudyReceipt"
+          },
           "transaction": {
             "pattern": "^0x[0-9a-fA-F]{64}$",
             "title": "Transaction",
@@ -2302,6 +2305,11 @@
         ],
         "title": "CopySize",
         "type": "object"
+      },
+      "Count": {
+        "maximum": 512.0,
+        "minimum": 0.0,
+        "type": "integer"
       },
       "CreateBookmark": {
         "additionalProperties": false,
@@ -4531,6 +4539,156 @@
         "title": "Funds",
         "type": "object"
       },
+      "Gap": {
+        "additionalProperties": false,
+        "properties": {
+          "difference": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Signed"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "execution": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Signed"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "floor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Signed"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "follower": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Signed"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "follower_capital": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Signed"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "follower_id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Key"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "missed": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Signed"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "paired": {
+            "$ref": "#/components/schemas/Count"
+          },
+          "rate": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Percentage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reference": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Signed"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reference_capital": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Signed"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reference_id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Key"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "enum": [
+              "matched",
+              "basis",
+              "opening",
+              "coverage",
+              "floor"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "total": {
+            "$ref": "#/components/schemas/Count"
+          }
+        },
+        "required": [
+          "rate",
+          "reference_id",
+          "follower_id",
+          "reference_capital",
+          "follower_capital",
+          "total",
+          "paired",
+          "reference",
+          "follower",
+          "difference",
+          "execution",
+          "missed",
+          "floor",
+          "status"
+        ],
+        "title": "Gap",
+        "type": "object"
+      },
       "HistoricalTiming": {
         "additionalProperties": false,
         "properties": {
@@ -4977,6 +5135,90 @@
         ],
         "title": "Intervention",
         "type": "object"
+      },
+      "Inventory": {
+        "additionalProperties": false,
+        "properties": {
+          "classified": {
+            "$ref": "#/components/schemas/Count"
+          },
+          "duration_ms": {
+            "maximum": 2100451737600000.0,
+            "minimum": 0.0,
+            "title": "Duration Ms",
+            "type": "integer"
+          },
+          "efficiency": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Percentage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "exposure": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Percentage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "maximum": {
+            "$ref": "#/components/schemas/Percentage"
+          },
+          "minimum": {
+            "$ref": "#/components/schemas/Percentage"
+          },
+          "net": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Signed"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "overlapping": {
+            "$ref": "#/components/schemas/Count"
+          },
+          "total": {
+            "$ref": "#/components/schemas/Count"
+          },
+          "turnover": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Signed"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "efficiency",
+          "exposure",
+          "minimum",
+          "maximum",
+          "total",
+          "classified",
+          "overlapping",
+          "duration_ms",
+          "turnover",
+          "net"
+        ],
+        "title": "Inventory",
+        "type": "object"
+      },
+      "Key": {
+        "pattern": "^[a-zA-Z0-9._-]{1,64}$",
+        "type": "string"
       },
       "LeaderAddress": {
         "pattern": "^0x[0-9a-f]{40}$",
@@ -5513,6 +5755,11 @@
         ],
         "title": "Metric",
         "type": "object"
+      },
+      "Millis": {
+        "exclusiveMinimum": 0.0,
+        "maximum": 4102444800000.0,
+        "type": "integer"
       },
       "Notice": {
         "additionalProperties": false,
@@ -6124,6 +6371,65 @@
         "maxLength": 80,
         "pattern": "^(?:0+(?:\\.[0-9]{1,6}0*)?|0*1(?:\\.0+)?)$",
         "type": "string"
+      },
+      "PeerRank": {
+        "additionalProperties": false,
+        "properties": {
+          "below": {
+            "$ref": "#/components/schemas/Count"
+          },
+          "events": {
+            "$ref": "#/components/schemas/Count"
+          },
+          "lower": {
+            "$ref": "#/components/schemas/Signed"
+          },
+          "peers": {
+            "$ref": "#/components/schemas/Count"
+          },
+          "score": {
+            "$ref": "#/components/schemas/Percentage"
+          },
+          "survives": {
+            "title": "Survives",
+            "type": "boolean"
+          },
+          "tied": {
+            "$ref": "#/components/schemas/Count"
+          },
+          "without_best": {
+            "$ref": "#/components/schemas/Signed"
+          }
+        },
+        "required": [
+          "score",
+          "below",
+          "tied",
+          "peers",
+          "events",
+          "survives",
+          "lower",
+          "without_best"
+        ],
+        "title": "PeerRank",
+        "type": "object"
+      },
+      "Percentage": {
+        "additionalProperties": false,
+        "properties": {
+          "denominator": {
+            "$ref": "#/components/schemas/Signed"
+          },
+          "numerator": {
+            "$ref": "#/components/schemas/Signed"
+          }
+        },
+        "required": [
+          "numerator",
+          "denominator"
+        ],
+        "title": "Percentage",
+        "type": "object"
       },
       "PersistedDraft": {
         "additionalProperties": false,
@@ -9668,6 +9974,10 @@
         "title": "Shortlist",
         "type": "object"
       },
+      "Signed": {
+        "pattern": "^-?[0-9]{1,28}$",
+        "type": "string"
+      },
       "SkippedSale": {
         "additionalProperties": false,
         "properties": {
@@ -10840,6 +11150,107 @@
           "decision"
         ],
         "title": "StepReceipt",
+        "type": "object"
+      },
+      "StudyReceipt": {
+        "additionalProperties": false,
+        "properties": {
+          "address": {
+            "pattern": "^0x[0-9a-fA-F]{40}$",
+            "title": "Address",
+            "type": "string"
+          },
+          "capital": {
+            "$ref": "#/components/schemas/Signed"
+          },
+          "context": {
+            "$ref": "#/components/schemas/Key"
+          },
+          "end_ms": {
+            "$ref": "#/components/schemas/Millis"
+          },
+          "full": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Gap"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "inventory": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Inventory"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "known_ms": {
+            "$ref": "#/components/schemas/Millis"
+          },
+          "method": {
+            "const": "predictions-replay.v1",
+            "title": "Method",
+            "type": "string"
+          },
+          "priority": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PeerRank"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "recent": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Gap"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "revision": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Revision",
+            "type": "string"
+          },
+          "source": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Source",
+            "type": "string"
+          },
+          "start_ms": {
+            "$ref": "#/components/schemas/Millis"
+          },
+          "terms": {
+            "$ref": "#/components/schemas/Key"
+          }
+        },
+        "required": [
+          "method",
+          "address",
+          "source",
+          "context",
+          "terms",
+          "capital",
+          "start_ms",
+          "end_ms",
+          "known_ms",
+          "priority",
+          "full",
+          "recent",
+          "inventory",
+          "revision"
+        ],
+        "title": "StudyReceipt",
         "type": "object"
       },
       "Subject": {

@@ -20,6 +20,7 @@ import {
   orderHeld,
   preset,
   questions,
+  studyQuestions,
   visible,
   size,
   type FieldId,
@@ -29,19 +30,17 @@ import type { Columns } from "../state/use-columns"
 import type { Board, Trader } from "../model/markets"
 import { walletSet } from "@/domain/wallet"
 
-function QuestionMenu({ columns }: { columns: Columns }) {
-  return (
-    <ChoiceMenu
-      label="Research view"
-      value={columns.question}
-      options={questions}
-      onChange={columns.choose}
-    />
+function QuestionMenu({ columns, boards }: { columns: Columns; boards: Board[] }) {
+  const available = boards.some((board) => board.discovery?.buyers.some((buyer) => buyer.study))
+  const props = { label: "Research view", onChange: columns.choose }
+  return available || columns.question === "study" ? (
+    <ChoiceMenu {...props} value={columns.question} options={studyQuestions} />
+  ) : (
+    <ChoiceMenu<keyof typeof questions> {...props} value={columns.question} options={questions} />
   )
 }
 function coverage(board: Board, key: FieldId, c: Columns) {
-  return board.rows.filter((r) => observed(board, r, key, c.pair.results).value !== undefined)
-    .length
+  return board.rows.filter((r) => observed(board, r, key, c.results).value !== undefined).length
 }
 function EditField({ id, index, columns }: { id: FieldId; index: number; columns: Columns }) {
   const { staged: t, change } = columns
@@ -136,14 +135,14 @@ export function ColumnTools({ columns: c, board }: { columns: Columns; board: Bo
   const { staged: t, editor: e } = c
   const selected = visible(t)
   const held = !!e.pending || e.busy
-  const inactive = (key: FieldId) => orderHeld(board, key, c.pair.results, c.pair.compatible)
+  const inactive = (key: FieldId) => orderHeld(board, key, c.results, c.pair.compatible)
   const sortOptions: Record<string, string> = { none: "Original order" }
   for (const key of ids)
     if (t.sort === key || (coverage(board, key, c) && !inactive(key)))
       sortOptions[key] = fields[key][0] + (inactive(key) ? " · Inactive" : "")
   return (
     <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-      <QuestionMenu columns={c} />
+      <QuestionMenu columns={c} boards={[board]} />
       <Sheet open={c.open} onOpenChange={(open) => (open ? c.customize() : c.close())}>
         <SheetTrigger render={<Button variant="outline" />}>
           <SlidersHorizontal />
@@ -303,7 +302,7 @@ export function ColumnEvidence({
         selected
       </CollapsibleTrigger>
       <CollapsibleContent>
-        <QuestionMenu columns={c} />
+        <QuestionMenu columns={c} boards={subjects.map((s) => s.board)} />
         <div className="grid divide-y text-caption">
           {order.length === 0 && <p>Identity only. Choose a view or add measures in Customize.</p>}
           {order.map((k) => (
@@ -312,7 +311,7 @@ export function ColumnEvidence({
               <p className="text-muted-foreground">{fields[k][2]}</p>
               <div className="grid grid-flow-col auto-cols-fr gap-2 pt-1">
                 {subjects.map(({ board, row }) => {
-                  const r = observed(board, row, k, c.pair.results)
+                  const r = observed(board, row, k, c.results)
                   return (
                     <div key={row.address} className="min-w-0 wrap-anywhere">
                       <bdi>{ids.short(row.address)}</bdi>

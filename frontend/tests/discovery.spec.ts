@@ -1,3 +1,4 @@
+import study from "./study.json" with { type: "json" }
 import { frozenPair, sample, standingFacts } from "./observations.ts"
 import { test, expect, type Page, type TestInfo } from "@playwright/test"
 import { AxeBuilder } from "@axe-core/playwright"
@@ -1818,11 +1819,7 @@ test("a long RTL reading keeps the signed amount, unit and clipboard identity", 
 test("one search retains an event buyer and a leader through interrupted Shadow comparison", async ({
   page,
 }, info) => {
-  const ranked = await (
-    await page.request.get(
-      sample + "/api/explore-board?family=predictions&category=overall&period=all&sort=pnl"
-    )
-  ).json()
+  const ranked = await sampleLeaders(page)
   const address = (digit: string) => "0x" + "1".repeat(10) + digit + "1".repeat(29)
   const leader = { ...ranked.rows[0], address: address("a"), name: "Namesake" }
   const observed_at = ranked.observed_at
@@ -1845,6 +1842,7 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
       {
         address: address("b"),
         name: "Namesake",
+        study: { ...study, revision: "b".repeat(64) },
         at: observed_at,
         activity: {
           days: 2,
@@ -2206,6 +2204,23 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
   await test.step("Persist and reopen the same column choices", () =>
     exerciseColumns(page, info, { ...workspace, drafts, linked_runs, selections }))
   expect(reads).toBe(1)
+})
+
+// This route starts at a fresh document and uses the installed application.
+// It has no dependency on the preceding test's substituted Shadow reports.
+async function sampleLeaders(page: Page) {
+  return (
+    await page.request.get(
+      sample + "/api/explore-board?family=predictions&category=overall&period=all&sort=pnl"
+    )
+  ).json()
+}
+
+test("recover a running allowance and reopen the frozen pair across sample pages", async ({
+  page,
+}) => {
+  const ranked = await sampleLeaders(page)
+  const workspace = await (await page.request.get(sample + "/api/workspace")).json()
   await test.step("Read the remaining grant without resubmitting", () => checkRunningLimit(page))
   await test.step("Reopen the original buyer and board evidence", () =>
     checkFrozenPair(page, ranked, workspace))
@@ -2263,7 +2278,14 @@ async function exerciseColumns(
       await expect(grid.getByText("6.00", { exact: true })).toHaveCount(1)
       await expect(grid).toContainText("-0.20")
     }
+    if (name === "Trader evidence") {
+      await expect(grid).toContainText("62.50")
+      await expect(grid).toContainText("7.69")
+      await expect(grid).toContainText("/ 100 · test simulation")
+    }
     if (name === "Risk") {
+      await expect(grid).toContainText("100.00")
+      await expect(grid).toContainText("1/1 classified")
       await expect(grid).toContainText("9.00")
       await button(page, "Customize").click()
       await button(page, "Hide Two-sided exposure").click()
@@ -2299,11 +2321,20 @@ async function exerciseColumns(
   await expect(editor).toContainText("Matching values found")
   await button(page, "Done").click()
   await expect(grid.getByRole("columnheader")).toHaveCount(18)
+  // An active Shadow cohort must never inherit either gap from a different study.
+  await expect(grid.getByText("10.00", { exact: true })).toHaveCount(0)
+  await expect(grid.getByText(/test simulation$/)).toHaveCount(3)
   expect([writes, readback]).toEqual([1, 1])
   const markets = grid.getByRole("columnheader", { name: "Markets traded" })
   await expect(markets).toHaveCSS("position", "sticky")
   await expect(markets).toHaveCSS("width", "224px")
   await capture(page, info, "columns-wide")
+  await option(page, "Research view", "Test simulation")
+  await expect(grid.getByText("10.00", { exact: true })).toHaveCount(2)
+  await expect(grid.getByText(/test simulation$/)).toHaveCount(5)
+  await expect(grid).not.toContainText("66.7")
+  await capture(page, info, "study-wide")
+  await option(page, "Research view", "My layout")
   await page.setViewportSize({ width: 390, height: 844 })
   await expect(page.getByText(/pin paused/)).toBeVisible()
   await expect(grid.getByRole("checkbox", { checked: true })).toHaveCount(2)
@@ -2315,6 +2346,23 @@ async function exerciseColumns(
   await compare.click({ trial: true })
   await reflow(page)
   await capture(page, info, "columns-narrow")
+  await option(page, "Research view", "Test simulation")
+  await compare.click()
+  const measures = page.getByRole("dialog")
+  await measures.getByRole("button", { name: /Compare research measures/ }).click()
+  await expect(measures).toContainText("2 of 5 below, 2 tied")
+  await expect(measures).toContainText("Leader net 10.00 USD")
+  await expect(measures).toContainText("1000 ms summed across markets")
+  const full = measures.getByText(/Full window · 2\/2 markets paired/)
+  await expect(full).toContainText("Gap 1.00 USD")
+  await expect(full).toContainText("Matched execution cost 0.00 USD")
+  await expect(measures).toContainText("Latest first buys · up to 20 · 2/2 markets paired")
+  await full.scrollIntoViewIfNeeded()
+  await expect(full).toBeInViewport()
+  await capture(page, info, "study-phone")
+  await page.keyboard.press("Escape")
+  await expect(measures).toHaveCount(0)
+  await option(page, "Research view", "My layout")
   await page.setViewportSize({ width: 1440, height: 900 })
   await expect(markets).toHaveCSS("position", "sticky")
   await button(page, "Customize").click()
@@ -2630,7 +2678,8 @@ async function checkRunningLimit(page: Page) {
       })
     }
     await page.route(route, handler)
-    await page.reload()
+    if (mode === "same") await page.goto("/")
+    else await page.reload()
     await button(page, "Find traders").click()
     await page.getByRole("button", { name: /Scope and limits/ }).click()
     await option(page, "Pause and change limit for search 1", "2 attempts")

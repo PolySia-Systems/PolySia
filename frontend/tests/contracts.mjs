@@ -212,7 +212,7 @@ test("wire identities, status variants and independently owned representations s
   assert.equal(digest(edited), actual)
   delete schema.properties.address.pattern
   assert.notEqual(digest(edited), actual)
-  assert.equal(actual, "5aa9e7522ce084ce27b31cac13966528a1addb5a6a60986e74ba8e6398c38e56")
+  assert.equal(actual, "e7a8e96fc9a3bf9b69494365a761b721882e34ba0fd06501e1f9810d515be293")
 })
 
 test("comparison reasons permit future tokens but never prose", () => {
@@ -490,7 +490,9 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
   try {
     const { entryHistory, completedDays, ratio } =
       await server.ssrLoadModule("/src/domain/follower.ts")
-    const { readingOrder } = await server.ssrLoadModule("/src/features/discovery/model/columns.ts")
+    const { observed, readingOrder } = await server.ssrLoadModule(
+      "/src/features/discovery/model/columns.ts"
+    )
     const { displayDeadline } = await server.ssrLoadModule("/src/domain/instant.ts")
     const { independentStatus, memberSummary } = await server.ssrLoadModule("/src/domain/run.ts")
     const day = 86400000,
@@ -617,6 +619,55 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
     assert.equal(readingOrder(sort, board, results, false), board.rows)
     results.delete("a")
     assert.equal(readingOrder(sort, board, results, true), board.rows)
+    // Two distinct fractions render alike. Sorting must use the frozen operands.
+    const supplied = JSON.parse(readFileSync("tests/study.json", "utf8"))
+    const revision = "b".repeat(64)
+    const basis = { observed_at: new Date(supplied.known_ms).toISOString() }
+    const buyers = board.rows.map(({ address }) => ({
+      address,
+      study: { ...structuredClone(supplied), revision, address },
+    }))
+    const simulated = { ...board, family: "predictions", discovery: { revision, basis, buyers } }
+    const gap = { sort: "profit_gap", descending: true }
+    const measure = (key = gap.sort) => observed(simulated, board.rows[0], key)
+    const a = buyers[0].study
+    a.full.follower = "9000001"
+    a.full.difference = "999999"
+    a.full.rate.numerator = "99999900"
+    assert.equal(measure().value, "10.00")
+    assert.match(measure().detail, /0.999999 USD/)
+    assert.equal(measure("priority").value, "62.50")
+    assert.deepEqual(readingOrder(gap, simulated), [...board.rows].reverse())
+    buyers[1].study.source = "e".repeat(64)
+    assert.equal(readingOrder(gap, simulated), board.rows)
+    const shadow = new Map([["a", { copy_net: { value: "1.00" }, recent_net: { value: "0.20" } }]])
+    for (const k of ["profit_gap", "recent_gap"])
+      assert.equal(observed(simulated, board.rows[0], k, shadow).value, undefined)
+    for (const [diff, expected] of [
+      [1, "0.00001"],
+      [-1, "-0.00001"],
+      [0, "0.00"],
+    ]) {
+      a.full.follower = String(10000000 - diff)
+      a.full.difference = String(diff)
+      a.full.rate.numerator = String(100 * diff)
+      assert.equal(measure().value, expected)
+    }
+    a.full.rate = null
+    a.full.status = "floor"
+    a.full.floor = a.full.reference
+    assert.equal(measure().value, undefined)
+    assert.match(measure().detail, /must exceed/)
+    assert.equal(measure("recent_gap").value, "10.00")
+    for (const change of [
+      { address: "b" },
+      { revision: "c".repeat(64) },
+      { known_ms: supplied.known_ms + 1 },
+    ]) {
+      buyers[0].study = { ...a, ...change }
+      assert.equal(measure("priority").value, undefined)
+      assert.equal(measure("turnover_return").value, undefined)
+    }
     const base = 1_800_000_000_000_000_000n,
       end = base + 60_000_000_000n
     assert.equal(displayDeadline(100, base, end, base - 29_999_000_000n), 101)
