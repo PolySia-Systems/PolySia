@@ -13,6 +13,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field
 
+from polysia import discovery_peers
 from polysia import discovery_sample as sample
 from polysia.discovery_copy import ReplayContext
 from polysia.discovery_measures import Percentage, percent
@@ -75,7 +76,7 @@ class TradingProfile(Strict):
     arrival_max_ms: int | None
     expires_with_extra_second: int | None
     role_unknown: int
-    coverage: Literal["unlinked", "fragmented", "observed"]
+    coverage: Literal["rejected", "unlinked", "fragmented", "observed"]
     direction: Track
     matched_events: int
     matched_lower_micro: str | None
@@ -248,7 +249,7 @@ def number(value):
     return format(value, "f") if value is not None else None
 
 
-def directional(groups, outcomes):
+def directional(groups, outcomes, *, covered):
     # One equal-share observed entry per named event, including unresolved slots.
     # A missing opening inventory never becomes an inferred opening position.
     values = []
@@ -271,7 +272,7 @@ def directional(groups, outcomes):
             values.append(pair[key[1]] - Decimal(first["price"]))
     total = sum(values, Decimal(0))
     best = max([Decimal(0), *values])
-    complete = len(values) == len(groups) and len(values) >= 2
+    complete = covered and len(values) == len(groups) and len(values) >= 2
     conclusion = (
         "insufficient"
         if not complete
@@ -321,6 +322,30 @@ def overlap(a, b, groups):
     )
 
 
+def linked_rows(rows, previous):
+    """Close over every link before excluding old rows, including late arrivals."""
+    graph = defaultdict(set)
+    links = []
+    blocked = set()
+    for row in rows:
+        keys = {("condition", row["condition"]), ("token", row["asset"]), ("tx", row["transaction"])}
+        if name := (row["event"] or "").strip():
+            keys.add(("event", name))
+        links.append(keys)
+        for key in keys:
+            graph[key].update(keys)
+        if previous and (
+            milliseconds(datetime.fromisoformat(row["at"])) <= previous.sealed or keys & previous.seen
+        ):
+            blocked.update(keys)
+    todo = list(blocked)
+    while todo:
+        added = graph[todo.pop()] - blocked
+        blocked.update(added)
+        todo.extend(added)
+    return set(graph), [not keys.isdisjoint(blocked) for keys in links]
+
+
 class Frame:
     def __init__(self, snapshot, previous=None):
         (all_time, weekly, page), frame, self.attempts, self.sealed = snapshot
@@ -331,7 +356,11 @@ class Frame:
         self.groups = defaultdict(lambda: defaultdict(list))
         self.rows = defaultdict(list)
         self.excluded = Counter()
-        self.seen = set()
+        self.seen, linked = linked_rows(page["rows"], previous)
+        self.inputs = page.get("peer_inputs")
+        self.fresh = (
+            discovery_peers.follow_up(previous.inputs, self.inputs, previous.sealed) if previous else {}
+        )
         self.unknown = Counter()
         self.fragmented = set()
         self.at = page["observed_at"]
@@ -350,20 +379,16 @@ class Frame:
                 identities[key].add(row["asset"])
             if row.get("event"):
                 names[row["condition"]].add(row["event"].strip())
-        for row in page["rows"]:
+        for row, excluded in zip(page["rows"], linked, strict=True):
             at = datetime.fromisoformat(row["at"])
             if not self.cutoff - timedelta(days=sample.LIGHT_DAYS) <= at <= self.cutoff:
                 self.lost += 1
                 continue
             wallet = row["address"]
             slug = (row["event"] or "").strip()
-            links = {("condition", row["condition"]), ("token", row["asset"]), ("tx", row["transaction"])}
-            if slug:
-                links.add(("event", slug))
-            self.seen.update(links)
             if row["side"] != "BUY":
                 continue
-            if previous and (milliseconds(at) <= previous.sealed or not links.isdisjoint(previous.seen)):
+            if excluded:
                 self.excluded[wallet] += 1
                 continue
             self.rows[wallet].append(row)
@@ -406,6 +431,15 @@ class Frame:
         replay = automatic.get("copy_result") or {}
         closed = replay if not replay.get("interrupted") else {}
         proof = closed.get("proof") or {}
+        coverage = (
+            "rejected"
+            if self.basis["rejected"]
+            else "unlinked"
+            if self.unknown[address]
+            else "fragmented"
+            if address in self.fragmented
+            else "observed"
+        )
         profile = TradingProfile(
             address=address,
             leader_before_rebates_micro=ex_rebate,
@@ -414,11 +448,7 @@ class Frame:
             arrival_max_ms=proof.get("arrival_max_ms"),
             expires_with_extra_second=proof.get("expires_with_extra_second"),
             role_unknown=len(raw),
-            coverage="unlinked"
-            if self.unknown[address]
-            else "fragmented"
-            if address in self.fragmented
-            else "observed",
+            coverage=coverage,
             board_rank=self.boards[0].get(address, {}).get("rank"),
             weekly_rank=self.boards[1].get(address, {}).get("rank"),
             days=len({s[:10] for s in stamps}),
@@ -429,7 +459,7 @@ class Frame:
             price_bands=bands,
             unlinked=self.unknown[address],
             activity=sample.priority(self.cutoff, datetime.fromisoformat(latest) if latest else None),
-            direction=directional(groups, self.outcomes),
+            direction=directional(groups, self.outcomes, covered=coverage == "observed"),
             matched_events=priority.get("events", 0),
             matched_lower_micro=priority.get("lower"),
             matched_without_best_micro=priority.get("without_best"),
@@ -450,7 +480,7 @@ class Frame:
             item = self.profile(address)
             # Never compare percentile scales from unrelated replay panels.
             return (
-                item.direction.conclusion != "recurring" or item.coverage != "observed",
+                item.direction.conclusion != "recurring",
                 item.matched_without_best_micro is None or int(item.matched_without_best_micro) <= 0,
                 item.activity != "recent",
                 -item.direction.settled,
@@ -492,12 +522,6 @@ class Frame:
         ][:SLOTS]
         return arms, slots, audit
 
-    def evidence(self, wallet):
-        replay = self.auto.get(wallet, {}).get("copy_result") or {}
-        panel = self.basis.get("panels", {}).get(self.auto.get(wallet, {}).get("panel")) or {}
-        member = next((r for r in panel.get("members", []) if r["address"] == wallet), {})
-        return replay, member.get("pairs", [])
-
 
 def freeze(snapshot, search, cycle, created_ms, interval_ms):
     """Bind the schedule, full page revision, matches and all candidate slots at publication."""
@@ -506,11 +530,7 @@ def freeze(snapshot, search, cycle, created_ms, interval_ms):
     signals = {}
     for address in set(audit).union(*slots.values()):
         profile = frame.profile(address)
-        signals[address] = (
-            profile.direction.conclusion
-            if profile.coverage == "observed" and not frame.basis["rejected"]
-            else "insufficient"
-        )
+        signals[address] = profile.direction.conclusion
     return dict(
         method=METHOD,
         signals=signals,
@@ -526,11 +546,10 @@ def freeze(snapshot, search, cycle, created_ms, interval_ms):
 
 
 def compare_copy(earlier, later, wallet):
-    before, _ = earlier.evidence(wallet)
-    after, pairs = later.evidence(wallet)
+    before, after = (frame.auto.get(wallet, {}).get("copy_result") or {} for frame in (earlier, later))
     old, new = (r.get("proof") or {} for r in (before, after))
     if not before or not after:
-        return "missing", []
+        return "missing"
     if (
         not old
         or not new
@@ -539,23 +558,11 @@ def compare_copy(earlier, later, wallet):
         or before["through_ms"] > earlier.sealed
         or after["through_ms"] > later.sealed
     ):
-        return "incomplete", []
+        return "incomplete"
     if before["run"] == after["run"] or after["start_ms"] <= earlier.sealed:
-        return "linked", []
+        return "linked"
     if not old["fixed"] or old["settings"] != new["settings"]:
-        return "incompatible", []
-    links = {
-        e
-        for panel in earlier.basis.get("panels", {}).values()
-        for member in panel["members"]
-        for pair in member["pairs"]
-        for e in (pair["event"], pair["control"])
-    }
-    remaining = [
-        int(p["excess"])
-        for p in pairs
-        if p.get("excess") is not None and links.isdisjoint((p["event"], p["control"]))
-    ]
+        return "incompatible"
     # Removing a linked comparison must not remove a posting from the real journal.
     full = after["full"]["outcomes"]["net"]
     if full is None or new["without_best"] is None or new["participation"]["unknown"]:
@@ -566,7 +573,7 @@ def compare_copy(earlier, later, wallet):
         status = "concentrated"
     else:
         status = "positive"
-    return status, remaining
+    return status
 
 
 def check(earlier, later, wallet, updates):
@@ -580,17 +587,13 @@ def check(earlier, later, wallet, updates):
         return None if not value else (value["resolved"], value["payouts"])
 
     revised = {c: v for c, v in updates.items() if c in conditions and fact(v) != fact(earlier.outcomes.get(c))}
-    updated = directional(earlier.groups[wallet], earlier.outcomes | revised)
+    updated = directional(
+        earlier.groups[wallet], earlier.outcomes | revised, covered=original.coverage == "observed"
+    )
     result = "unknown"
-    if (
-        prior.conclusion == updated.conclusion == "recurring"
-        and subsequent.conclusion != "insufficient"
-        and original.coverage == current.coverage == "observed"
-        and not earlier.basis["rejected"]
-        and not later.basis["rejected"]
-    ):
+    if prior.conclusion == updated.conclusion == "recurring" and subsequent.conclusion != "insufficient":
         result = "repeated" if subsequent.conclusion == "recurring" else "contradicted"
-    status, contrasts = compare_copy(earlier, later, wallet)
+    rank = later.fresh.get(wallet, {})
     return Check(
         address=wallet,
         prior=prior,
@@ -599,12 +602,12 @@ def check(earlier, later, wallet, updates):
         later=subsequent,
         excluded=later.excluded[wallet],
         result=result,
-        copy_status=status,
+        copy_status=compare_copy(earlier, later, wallet),
         later_run=current.copy_run,
         later_net_micro=current.copy_net_micro,
         later_after_best_micro=current.copy_after_best_micro,
-        later_matched_events=len(contrasts),
-        later_matched_after_best_micro=str(sum(contrasts) - max(contrasts)) if len(contrasts) >= 2 else None,
+        later_matched_events=rank.get("events", 0),
+        later_matched_after_best_micro=rank.get("without_best"),
     )
 
 
@@ -743,7 +746,7 @@ def suggestion(source, frame, decision):
         or (matched is not None and int(matched) <= 0)
     ):
         action = "counterevidence"
-    elif (track.conclusion == "recurring" and profile.coverage == "observed") or (matched and int(matched) > 0):
+    elif track.conclusion == "recurring" or (matched and int(matched) > 0):
         action = "review_fixed"
     else:
         action = "need_evidence"

@@ -67,7 +67,35 @@ def decisions(events):
     return out
 
 
+def inputs(peers):
+    """Keep enough facts to remove linked events before grouping a later cohort."""
+    result = {}
+    for address, leg in peers.items():
+        basis = leg["account"]["basis"]
+        seen = {e.get("event_id") for e in leg["events"] if e["side"] == "BUY"}
+        evidence = decisions(leg["events"])
+        result[address] = dict(start=basis["start_ms"], end=basis["end_ms"],
+            groups=sorted(k for k in seen if valid_event_id(k)), complete=all(map(valid_event_id,seen)),
+            rows={key: [digest(context), str(value) if value is not None else None]
+                  for key,(context,value) in evidence.items()})
+    return result
+
+
 def priorities(peers):
+    return matched(inputs(peers))
+
+
+def follow_up(earlier, later, sealed):
+    if not earlier or not later or not all(item["complete"] for item in earlier.values()):
+        return {}
+    used = {event for item in earlier.values() for event in item["groups"]}
+    eligible = {a:item for a,item in later.items() if item["start"]>sealed and item["complete"]}
+    _, panels = matched(eligible, used)
+    return {m["address"]:m["priority"] for group in panels.values()
+            for m in group["members"] if m["priority"]}
+
+
+def matched(observations, exclude=frozenset()):
     """Freeze matching first. Use one partner per independent group without replacement.
 
     The synthetic independent-event contrast is bounded by [-2, 2] dollars.
@@ -75,11 +103,11 @@ def priorities(peers):
     No predictive claim, no reuse of a linked event as an independent control.
     """
     groups = defaultdict(dict)
-    for address, leg in peers.items():
-        basis = leg["account"]["basis"]
-        evidence = decisions(leg["events"])
+    for address, facts in observations.items():
+        evidence = {event: (context, Decimal(value) if value is not None else None)
+                    for event,(context,value) in facts["rows"].items() if event not in exclude}
         contexts = tuple(sorted({ctx for ctx, _ in evidence.values()}))
-        groups[basis["start_ms"], basis["end_ms"], contexts][address] = evidence
+        groups[facts["start"], facts["end"], contexts][address] = evidence
     results, panels = {}, {}
     for (start, end, contexts), panel in groups.items():
         if len(panel) < 2:
@@ -110,7 +138,7 @@ def priorities(peers):
                 if delta != int(delta):
                     contrasts = []
                     break
-                links.append(dict(event=group, wallet=other, control=control, excess=str(int(delta))))
+                links.append(dict(event=group, wallet=other, control=control))
                 contrasts.append(dict(event=group, excess=int(delta)))
             n = len(contrasts)
             if n < 2:

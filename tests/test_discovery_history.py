@@ -873,7 +873,7 @@ class Scheduled(TestCase):
         with connect() as db:
             db.execute(backup_contract.CHECK)
             db.execute("UPDATE shadow_runs SET state=jsonb_set(state,'{gap}','true') WHERE id=%s", (runs[0],))
-            actual, _, _ = discovery_copy.available(db, leaders, self.now)
+            actual, _, _, _ = discovery_copy.available(db, leaders, self.now)
             self.assertEqual(actual[leaders[0]]["copy_result"]["full"]["outcomes"]["net"], "-1060000")
             self.assertIsNone(actual[leaders[0]]["copy_result"]["full"]["gap"])
         self.assertEqual(SearchHistory.model_validate(jobs.inspect(self.tag, cycle=1)).sample, result.sample)

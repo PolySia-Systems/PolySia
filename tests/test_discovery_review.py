@@ -151,16 +151,72 @@ class FixedDecisions(TestCase):
             review.Frame(frame([rows[0]], good, BASE + 2000, 4)).profile(A).direction.conclusion, "insufficient"
         )
 
+    def test_before_seal_links_are_closed_before_scoring_either_side(self):
+        old = [buy(A, 1), buy(A, 2)]
+        base = review.Frame(frame(old, {r["condition"] for r in old}, BASE + 10000, 4))
+        for related in (True, False):
+            rows = [buy(A, i if related else i + 100, BASE + 5000, outcome=1) for i in (3, 4)]
+            rows.extend([buy(A, 3, BASE + DAY), buy(A, 4, BASE + DAY)])
+            for order in [rows, list(reversed(rows))]:
+                future = review.Frame(
+                    frame(order, {r["condition"] for r in rows}, BASE + DAY + 10000, 8), previous=base
+                )
+                check = review.check(base, future, A, {})
+                self.assertEqual((check.excluded, check.result), (4, "unknown") if related else (2, "repeated"))
+        # A late row may bridge one identifier to an earlier one via its transaction.
+        bridge = [
+            buy(A, 5, BASE + DAY, group="topic-1"),
+            dict(buy(A, 6, BASE + DAY), transaction=buy(A, 5)["transaction"]),
+            buy(A, 7, BASE + DAY, group="topic-6"),
+            buy(A, 8, BASE + DAY),
+        ]
+        future = review.Frame(frame(bridge, set(), BASE + DAY + 10000, 8), previous=base)
+        self.assertEqual((future.excluded[A], future.profile(A).buys), (3, 1))
+
+    def test_public_qualification_has_one_owner_for_freeze_picks_and_suggestion(self):
+        rows = [buy(A, 1), buy(A, 2)]
+        evidence = frame(rows, {r["condition"] for r in rows}, BASE + 10000, 4)
+        evidence[1]["basis"]["rejected"] = 1
+        snapshot = review.Frame(evidence)
+        point = review.Publication(reference=str(uuid4()), cycle=1, revision=snapshot.revision)
+        self.assertEqual(review.freeze(evidence, point.reference, 1, BASE, 10000)["signals"][A], "insufficient")
+        self.assertEqual(snapshot.profile(A).direction.conclusion, "insufficient")
+        terms = dict(
+            address=A,
+            status="observed_fit",
+            budget_usd="50",
+            entry_usd="5",
+            policy="hold_to_resolution",
+            sample=dict(trade_at=iso(BASE), book=dict(source_ms=BASE, received_ms=BASE)),
+            age_limit_ms=30000,
+        )
+        self.assertEqual(review.suggestion(point, snapshot, terms)["action"], "need_evidence")
+        evidence[0][2]["automatic"] = {A: dict(panel="match")}
+        evidence[1]["basis"]["panels"] = {
+            "match": dict(
+                members=[dict(address=A, priority=dict(events=3, lower="-1", without_best="1000000"))]
+            )
+        }
+        self.assertEqual(review.suggestion(point, review.Frame(evidence), terms)["action"], "review_fixed")
+
     def test_follow_up_only_pairs_new_evidence_and_keeps_all_cash(self):
-        def episode(start, groups, net, settings="terms"):
+        def episode(start, groups, net, settings="terms", previous=None):
             evidence = frame([buy(A, n, start) for n, _ in groups], set(), start + 10000, 4)
             page = evidence[0][2]
-            pairs = [
-                dict(event=str(i), control=str(i + 100), wallet=B, excess=str(excess)) for i, excess in groups
-            ]
-            evidence[1]["basis"]["panels"] = {
-                "pair": dict(members=[dict(address=A, pairs=pairs, priority=None)])
-            }
+            # A sibling occupies a different liquidity band at the later date.
+            # Excluding it after building the panel would lose both usable peers.
+            page["peer_inputs"] = {}
+            for wallet, offset in [(A, 0), (B, 100)]:
+                rows = {
+                    str(i + offset): [
+                        "other" if i == 2 and wallet == A else str(i),
+                        str(Decimal(excess if wallet == A else 0) / 1000000),
+                    ]
+                    for i, excess in groups
+                }
+                page["peer_inputs"][wallet] = dict(
+                    start=start, end=start + 9001, rows=rows, groups=list(rows), complete=True
+                )
             page["automatic"] = {
                 A: dict(
                     panel="pair",
@@ -181,19 +237,19 @@ class FixedDecisions(TestCase):
                     ),
                 )
             }
-            return review.Frame(evidence)
+            return review.Frame(evidence, previous=previous)
 
         early = episode(BASE, [(1, 100), (2, 200)], 100)
-        fresh = episode(BASE + DAY, [(2, 500), (5, -1), (6, -1)], 30)
-        status, deltas = review.compare_copy(early, fresh, A)
-        self.assertEqual((status, deltas), ("positive", [-1, -1]))
+        fresh = episode(BASE + DAY, [(2, 500), (5, -1), (6, -1)], 30, previous=early)
+        self.assertEqual(review.compare_copy(early, fresh, A), "positive")
+        self.assertFalse(peers.matched(fresh.inputs)[0])
         decision = review.check(early, fresh, A, {})
         self.assertEqual((decision.later_net_micro, decision.later_matched_after_best_micro), ("30", "-1"))
-        self.assertEqual(review.compare_copy(early, episode(BASE, [(4, 9)], 1), A), ("linked", []))
+        self.assertEqual(review.compare_copy(early, episode(BASE, [(4, 9)], 1), A), "linked")
         other = episode(BASE + DAY, [(7, 8)], -10, settings="different")
-        self.assertEqual(review.compare_copy(early, other, A), ("incompatible", []))
+        self.assertEqual(review.compare_copy(early, other, A), "incompatible")
         fresh.auto[A]["copy_result"]["interrupted"] = True
-        self.assertEqual(review.compare_copy(early, fresh, A), ("incomplete", []))
+        self.assertEqual(review.compare_copy(early, fresh, A), "incomplete")
 
     def test_changing_evidence_does_not_change_the_original_signal(self):
         rows = [buy(A, 1), buy(A, 2), buy(A, 3)]

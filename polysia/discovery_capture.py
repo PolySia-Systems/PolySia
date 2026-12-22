@@ -2,7 +2,6 @@
 
 from datetime import UTC, datetime
 from decimal import Decimal, localcontext
-from operator import is_none
 from typing import Annotated, Literal
 
 from pydantic import Field, field_validator
@@ -11,7 +10,7 @@ from polysia import discovery_data as data
 from polysia import discovery_detail
 from polysia import discovery_sample as sample
 from polysia.discovery_copy import CopyResult, available
-from polysia.discovery_measures import PeerRank, WalletInventory, Signed
+from polysia.discovery_measures import PeerRank, WalletInventory
 from polysia.errors import WorkspaceError
 from polysia.foundation import connect
 from polysia.pricing import milliseconds
@@ -40,7 +39,6 @@ class MatchedEvent(Strict):
     event: str
     wallet: Address
     control: str
-    excess: Signed = Field(default=None, exclude_if=is_none)
 
     # A bad identifier invalidates its optional panel. A transport pattern
     # here would reject the entire workspace before the panel can be isolated.
@@ -136,7 +134,7 @@ def capture(boards, events, previous, allowance, cycle):
     prior = previous.get("automatic", {}) if previous else {}
     with connect() as db:
         db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-        copies, stamp, panels = available(db, addresses, observed, previous, cycle)
+        copies, stamp, panels, inputs = available(db, addresses, observed, previous, cycle)
     # Give a different outside buyer the first opportunity for additional
     # evidence each cycle. No fan-out. Only the pre-authorized surplus is used.
     start = cycle % len(addresses)
@@ -153,4 +151,4 @@ def capture(boards, events, previous, allowance, cycle):
         )
         facts = copies.get(address, dict(copy_status="no_replay"))
         findings[address] = Automatic(public=public, wallet_inventory=receipts.get(address), **facts).model_dump()
-    return dict(events, automatic=findings, replay_stamp=stamp, panels=panels)
+    return dict(events, automatic=findings, replay_stamp=stamp, panels=panels, peer_inputs=inputs)

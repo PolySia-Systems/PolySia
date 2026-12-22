@@ -76,7 +76,9 @@ def retained(db, draft, terms_id, *, selection=None):
     # Only a dated choice may disambiguate several independent recordings.
     # An explicitly linked mirror never competes with its own follower.
     records = db.execute("""
-        SELECT id::text,config,state,(SELECT max(seq) FROM shadow_journal WHERE run_id=r.id)
+        SELECT id::text,config,state,(SELECT max(seq) FROM shadow_journal WHERE run_id=r.id),
+               EXISTS (SELECT FROM shadow_journal WHERE run_id=r.id
+                       AND kind IN ('gap','pause','restored_paused','observation_capacity','conflicting_identity'))
         FROM shadow_runs r WHERE config->>'mode'='shadow' AND config->>'source'='replay'
             AND config->>'leader'=%s AND (%s::text IS NULL OR id::text=%s)
         LIMIT 3
@@ -84,7 +86,10 @@ def retained(db, draft, terms_id, *, selection=None):
     followers = [row for row in records if row[1].get("sizing",{}).get("mode") != "mirror"]
     if len(followers) != 1 or len(records)>2:
         return
-    run, cfg, state, cutoff = followers[0]
+    run, cfg, state, cutoff, interrupted = followers[0]
+    # Resume clears the current flag. A full-window count still needs uninterrupted coverage.
+    if interrupted or state.get("paused"):
+        return
     if len(records)==2:
         other = next(r for r in records if r[0] != run)
         if cfg.get("reference_run") != other[0] or other[1]["start_ms"] != cfg["start_ms"]:

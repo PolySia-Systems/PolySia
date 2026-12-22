@@ -440,13 +440,20 @@ def checkpoint(search, generation, index, page):
             return False
         if index==2 and row["scope"]["cycles"]>2:
             discovery_history.retain(cur,search,page)
-        key = sample.digest(page)
-        stored = cur.execute("""WITH input AS (SELECT %s::jsonb AS facts),
-            inserted AS (INSERT INTO discovery_pages SELECT %s,facts FROM input
-                         WHERE octet_length(facts::text)<=%s ON CONFLICT (id) DO NOTHING RETURNING id)
-            SELECT EXISTS (SELECT FROM inserted) OR EXISTS (SELECT FROM discovery_pages WHERE id=%s) AS ok""",
-            (Jsonb(page), key, PAGE_BYTES, key)).fetchone()
-        if not stored["ok"]:
+        # Independent re-matching is optional. Its compact inputs may not
+        # displace the main observation or increase the per-page ceiling.
+        def retain(facts):
+            key = sample.digest(facts)
+            stored = cur.execute("""WITH input AS (SELECT %s::jsonb AS facts),
+                inserted AS (INSERT INTO discovery_pages SELECT %s,facts FROM input
+                             WHERE octet_length(facts::text)<=%s ON CONFLICT (id) DO NOTHING RETURNING id)
+                SELECT EXISTS (SELECT FROM inserted) OR EXISTS (SELECT FROM discovery_pages WHERE id=%s) AS ok""",
+                (Jsonb(facts), key, PAGE_BYTES, key)).fetchone()
+            return key if stored["ok"] else None
+        key = retain(page)
+        if not key and "peer_inputs" in page:
+            key = retain({k: v for k,v in page.items() if k != "peer_inputs"})
+        if not key:
             raise WorkspaceError(Failure.UNAVAILABLE, "The evidence exceeds the storage limit.", "storage")
         keys = [*row["checkpoint"], key]
         if index < 2:
