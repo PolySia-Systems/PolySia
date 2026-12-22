@@ -161,9 +161,14 @@ class Api(unittest.TestCase):
                         dict(sort="score"),dict(held=False)):
                 self.assertEqual(submit(view|bad).status_code,400)
             self.assertEqual(change.call_count,calls)
-            from polysia.research import stored_layout
+            from typing import get_args
+            from polysia.research import DiscoveryField, stored_layout
             old = view | dict(order=["retired","wallet","markets"],sort="retired")
             saved = stored_layout(dict(predictions_advanced=old))["predictions_advanced"]
+            self.assertEqual(set(saved["order"]), set(get_args(DiscoveryField)))
+            self.assertEqual(saved["pinned"], "markets")
+            self.assertEqual(saved["widths"], {"markets": 162})
+            self.assertEqual(stored_layout({"predictions_advanced": saved})["predictions_advanced"], saved)
             self.assertIsNone(saved["sort"])
             self.assertEqual([x for x in saved["order"] if x not in saved["hidden"]],["markets"])
 

@@ -28,6 +28,7 @@ import {
 } from "../model/columns"
 import type { Columns } from "../state/use-columns"
 import type { Board, Trader } from "../model/markets"
+import { WalletReference } from "@/financial/identity"
 import { walletSet } from "@/domain/wallet"
 
 function QuestionMenu({ columns, boards }: { columns: Columns; boards: Board[] }) {
@@ -305,26 +306,52 @@ export function ColumnEvidence({
         <QuestionMenu columns={c} boards={subjects.map((s) => s.board)} />
         <div className="grid divide-y text-caption">
           {order.length === 0 && <p>Identity only. Choose a view or add measures in Customize.</p>}
-          {order.map((k) => (
-            <div className="py-2" key={k}>
-              <strong>{fields[k][0]}</strong>
-              <p className="text-muted-foreground">{fields[k][2]}</p>
-              <div className="grid grid-flow-col auto-cols-fr gap-2 pt-1">
-                {subjects.map(({ board, row }) => {
-                  const r = observed(board, row, k, c.results)
-                  return (
-                    <div key={row.address} className="min-w-0 wrap-anywhere">
-                      <bdi>{ids.short(row.address)}</bdi>
-                      <p className="text-sm font-medium tabular-nums">
-                        {r.value === undefined ? "Unavailable" : r.value + " " + r.unit}
-                      </p>
-                      <p className="text-muted-foreground">{r.detail}</p>
+          {order.map((k) => {
+            const values = subjects.map(({ board, row }) => ({
+              row,
+              reading: observed(board, row, k, c.results),
+            }))
+            const evidence = values.filter(({ reading }) => reading.value !== undefined)
+            return (
+              <div className="py-3 min-w-0 wrap-anywhere" key={k}>
+                <strong className="text-sm">{fields[k][0]}</strong>
+                <p className="text-muted-foreground">{fields[k][2]}</p>
+                <div className="mt-2 grid grid-flow-col auto-cols-fr gap-3">
+                  {values.map(({ row, reading }) => (
+                    <div className="min-w-0" key={row.address}>
+                      <WalletReference address={row.address} wallets={ids} abbreviate />
+                      {reading.value === undefined ? (
+                        <>
+                          <p className="text-sm font-medium mt-1">Unavailable</p>
+                          <p className="text-muted-foreground">{reading.detail}</p>
+                        </>
+                      ) : (
+                        <p className="mt-1">
+                          <strong className="text-lg tabular-nums">{reading.value}</strong>{" "}
+                          <span className="text-muted-foreground">{reading.unit}</span>
+                        </p>
+                      )}
                     </div>
-                  )
-                })}
+                  ))}
+                </div>
+                {evidence.length > 0 && (
+                  <Collapsible>
+                    <CollapsibleTrigger className="text-primary">
+                      Evidence <span className="sr-only">for {fields[k][0]}</span>
+                    </CollapsibleTrigger>
+                    <CollapsibleContent className="grid gap-3">
+                      {evidence.map(({ row, reading }) => (
+                        <div key={row.address} className="border-s-2 ps-3">
+                          <WalletReference address={row.address} wallets={ids} />
+                          <p className="mt-1">{reading.detail}</p>
+                        </div>
+                      ))}
+                    </CollapsibleContent>
+                  </Collapsible>
+                )}
               </div>
-            </div>
-          ))}
+            )
+          })}
         </div>
       </CollapsibleContent>
     </Collapsible>

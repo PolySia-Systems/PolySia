@@ -2,7 +2,7 @@ import { chartAmount } from "@/financial/decimal"
 import { Badge } from "@/components/ui/badge"
 import { Alert } from "@/components/ui/alert"
 import { ItemGroup, Item, ItemContent, ItemActions } from "@/components/ui/item"
-import { instant } from "@/domain/instant"
+import { Difference, type Measures, type comparisonView } from "./comparison-summary"
 import type { Standing } from "../state/use-standing"
 import { Profile } from "./standing"
 import { FollowerCheck } from "./follower"
@@ -56,7 +56,6 @@ export function useAboveViewport(requireWhole = false) {
   return [above, observe] as const
 }
 
-type Measures = Partial<Record<Board["sort"], number>>
 function TraderEvidence({
   board,
   row,
@@ -106,7 +105,7 @@ function TraderEvidence({
         className={
           action
             ? "grid gap-x-3 grid-cols-2 @max-[18rem]:grid-cols-1 @min-[54rem]:grid-cols-1 @min-[54rem]:divide-y"
-            : "grid gap-2 mt-3 mb-2"
+            : "grid gap-2 mt-1 mb-3"
         }
       >
         {metricOptions(board.family)
@@ -249,7 +248,7 @@ export function EvidenceSheet({ board, zone }: { board: Board | undefined; zone:
         render={
           <Button
             variant="ghost"
-            size="responsive"
+            size="icon"
             className="text-muted-foreground"
             title="How rankings work"
             aria-label="How rankings work"
@@ -257,8 +256,6 @@ export function EvidenceSheet({ board, zone }: { board: Board | undefined; zone:
         }
       >
         <CircleHelp data-icon="inline-start" />
-        <span>How rankings work</span>
-        <ArrowUpRight data-icon="inline-end" />
       </SheetTrigger>
       {board && (
         <SheetContent className="w-full max-w-[30rem]" side="right">
@@ -298,6 +295,7 @@ export function EvidenceSheet({ board, zone }: { board: Board | undefined; zone:
 }
 
 export function Comparison({
+  summary,
   columns,
   expansion,
   board,
@@ -311,30 +309,12 @@ export function Comparison({
   zone: string
   research: Standing
   build: () => void
+  summary: ReturnType<typeof comparisonView>
   expansion: ReactNode
   columns?: Columns
 }) {
   const { picks, toggle } = selection
-  const wallets = walletSet(picks.map((p) => p.row.address))
-  const clocks = new Set(
-    picks.map((p) => [instant(p.board.observed_at), instant(p.board.provider_at)].join("/"))
-  )
-  const sorts = new Set(picks.map((p) => p.board.sort))
-  const first = picks[0]?.board ?? board
-  const shared =
-    clocks.size <= 1 &&
-    sorts.size <= 1 &&
-    picks.every((p) => p.board.stale === first.stale && p.board.source === first.source)
-  const scale: Measures = {}
-  if (picks.length > 1 && shared && !first.stale && !board.stale) {
-    for (const key of metricOptions(first.family)) {
-      const amounts = picks.map(({ row }) => chartAmount(row[key]))
-      if (amounts.every((v): v is number => v !== null && v >= 0)) {
-        const max = Math.max(...amounts)
-        if (max > 0 && amounts.filter((v) => v === max).length === 1) scale[key] = max
-      }
-    }
-  }
+  const { wallets, clocks, sorts, first, shared, scale } = summary
   function provenance(source: Board) {
     return (
       <p className="text-caption leading-tight text-muted-foreground wrap-anywhere">
@@ -410,6 +390,7 @@ export function Comparison({
           </p>
         )}
       </SheetHeader>
+      {(picks.length === 2 || !summary.gap) && <Difference summary={summary} />}
       {follow && (
         <FollowerCheck
           pair={columns.pair}

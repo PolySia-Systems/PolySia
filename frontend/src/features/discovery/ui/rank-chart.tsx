@@ -43,6 +43,7 @@ export default function RankChart({
 }) {
   const [metric, setMetric] = useState<Metric>(board.sort)
   const pressed = useRef<{ board: Board; address: string; metric: Metric } | null>(null)
+  const overview = !expanded && !!toggle
   const def = board.definitions[metric]
   const current = board.rows.find((row) => row.address === active)
   const choices = Object.fromEntries(
@@ -56,7 +57,12 @@ export default function RankChart({
       rank: row.rank ?? "—",
       address: row.address,
       amount: chartAmount(value),
-      fill: row.address === active ? "var(--part-chart-current)" : "var(--part-chart-bar)",
+      fill:
+        row.address === active
+          ? overview
+            ? "var(--spotlight-accent)"
+            : "var(--part-chart-current)"
+          : "var(--part-chart-bar)",
     }
   })
   const missing = points.filter((p) => p.amount === null).length
@@ -65,12 +71,23 @@ export default function RankChart({
       tabIndex={-1}
       ref={position}
       aria-label="Rank profile"
-      className={toggle ? "border-t pt-2 scroll-mt-3" : "border-b pb-3 mb-3 scroll-mt-3"}
+      className={
+        overview
+          ? "pt-1 scroll-mt-3"
+          : toggle
+            ? "border-t pt-2 scroll-mt-3"
+            : "border-b pb-3 mb-3 scroll-mt-3"
+      }
     >
       <div className="flex flex-wrap items-center justify-between gap-1 mb-1">
-        <h2>Rank profile</h2>
+        <h2 className={overview ? "text-sm" : undefined}>Rank profile</h2>
         {toggle ? (
-          <Button id="expand-chart" className="scroll-mt-4" variant="ghost" onClick={toggle}>
+          <Button
+            id="expand-chart"
+            className="scroll-mt-4 px-2 text-caption"
+            variant="ghost"
+            onClick={toggle}
+          >
             {expanded ? "Restore chart" : "Expand chart"}
           </Button>
         ) : (
@@ -93,7 +110,11 @@ export default function RankChart({
       <p className="text-caption text-muted-foreground">
         {metrics[metric]} in {def.unit} · This page only
       </p>
-      <p className="text-caption text-muted-foreground">
+      <p
+        className={
+          overview && !refreshing && !stale ? "sr-only" : "text-caption text-muted-foreground"
+        }
+      >
         {stale && <strong className="text-warning">Stale · </strong>}
         {refreshing && "Refreshing · "}
         {rankingLabel(board, false)} · {observationTime(board.observed_at, "UTC")}
@@ -130,7 +151,9 @@ export default function RankChart({
           className={
             expanded
               ? "w-full h-[clamp(16rem,48svh,32rem)] my-4"
-              : "w-full h-[clamp(11.25rem,14vw,14rem)] max-[960px]:h-48 my-1"
+              : overview
+                ? "w-full h-36 bg-spotlight rounded-lg pt-1.5 my-1 pe-1"
+                : "w-full h-48 my-1"
           }
           role="group"
           aria-label={
@@ -143,10 +166,15 @@ export default function RankChart({
             barCategoryGap="16%"
             accessibilityLayer
           >
-            <CartesianGrid vertical={false} stroke="var(--border)" strokeDasharray="3 4" />
+            <CartesianGrid
+              vertical={false}
+              stroke="var(--border)"
+              strokeOpacity={overview ? 0.2 : 1}
+              strokeDasharray="3 4"
+            />
             <YAxis
               axisLine={false}
-              tick={{ fill: "var(--muted-foreground)" }}
+              tick={{ fill: overview ? "var(--spotlight-muted)" : "var(--muted-foreground)" }}
               tickLine={false}
               tickMargin={7}
               width="auto"
@@ -160,7 +188,7 @@ export default function RankChart({
               }
               height="auto"
               interval="preserveStart"
-              tick={{ fill: "var(--muted-foreground)" }}
+              tick={{ fill: overview ? "var(--spotlight-muted)" : "var(--muted-foreground)" }}
               tickLine={false}
               axisLine={false}
               tickMargin={9}
@@ -230,7 +258,11 @@ export default function RankChart({
         </span>
         <span>Rank by {metrics[board.sort]}</span>
       </div>
-      <p className="mt-2 text-caption text-muted-foreground">
+      <p
+        className={
+          overview && metric === board.sort ? "sr-only" : "mt-2 text-caption text-muted-foreground"
+        }
+      >
         {def.meaning} This comparison cannot predict copy results.
       </p>
       {missing > 0 && (

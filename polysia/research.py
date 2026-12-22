@@ -1,7 +1,7 @@
 """Research values shared by validation, persistence and public projections."""
 
 from decimal import Decimal
-from typing import Annotated, Literal
+from typing import Annotated, Literal, get_args
 from uuid import UUID
 
 from pydantic import (
@@ -40,13 +40,14 @@ DiscoveryField = Literal[
     "profit_gap", "profit_factor", "active_days", "recent_net", "recent_wins", "recent_gap",
     "markets", "turnover_return", "average_buy", "opposite_inventory"
 ]
+_DISCOVERY_FIELD_COUNT = len(get_args(DiscoveryField))
 DiscoveryWidth = Annotated[int, Field(ge=128,le=480)]
 
 
 class TableLayout(Strict):
-    order: Annotated[list[DiscoveryField], Field(max_length=17)] = choice("column sequence", owner="Settings")
-    hidden: Annotated[list[DiscoveryField], Field(max_length=17)] = choice("hidden columns", owner="Settings")
-    widths: Annotated[dict[DiscoveryField,DiscoveryWidth], Field(max_length=17)] = choice("CSS pixels per column", owner="Settings")
+    order: Annotated[list[DiscoveryField], Field(max_length=_DISCOVERY_FIELD_COUNT)] = choice("column sequence", owner="Settings")
+    hidden: Annotated[list[DiscoveryField], Field(max_length=_DISCOVERY_FIELD_COUNT)] = choice("hidden columns", owner="Settings")
+    widths: Annotated[dict[DiscoveryField,DiscoveryWidth], Field(max_length=_DISCOVERY_FIELD_COUNT)] = choice("CSS pixels per column", owner="Settings")
     pinned: DiscoveryField | None = choice("fixed measure", owner="Settings")
     sort: DiscoveryField | None = choice("sort column", owner="Settings")
     descending: bool = choice("descending order", owner="Settings")
@@ -70,7 +71,6 @@ class DiscoveryLayout(Strict):
 
 def stored_layout(raw):
     """Project supported presentation IDs only. Preserve an explicit empty visible set."""
-    from typing import get_args
     result = {}
     if not isinstance(raw,dict):
         return result

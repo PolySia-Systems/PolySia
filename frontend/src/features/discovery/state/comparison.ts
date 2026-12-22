@@ -1,6 +1,7 @@
 import { useState, useMemo } from "react"
 import { instant } from "@/domain/instant"
 import { matchingDefinitions } from "@/domain/ranking"
+import { canScale, differenceText, signedScale } from "../model/amounts"
 import type { Board, Trader } from "../model/markets"
 export const comparisonLimit = 3
 type Picked = { row: Trader; board: Board }
@@ -56,3 +57,43 @@ export function useComparison(board: Board | undefined) {
   }, [board, picks])
 }
 export type Selection = ReturnType<typeof useComparison>
+
+export function assessComparison(selection: Selection, board: Board, blocked: boolean) {
+  const { picks, earlier, earlierSample } = selection
+  const first = picks[0]?.board ?? board
+  const clocks = new Set(
+    picks.map((p) => [instant(p.board.observed_at), instant(p.board.provider_at)].join("/"))
+  )
+  const sorts = new Set(picks.map((p) => p.board.sort))
+  const shared =
+    clocks.size <= 1 &&
+    sorts.size <= 1 &&
+    picks.every((p) => p.board.stale === first.stale && p.board.source === first.source)
+  const metric = first.sort
+  const reason =
+    blocked || first.stale || board.stale
+      ? "Wait for a verified ranking."
+      : earlier || earlierSample
+        ? "Reselect traders from the current snapshot."
+        : !shared || metric !== board.sort
+          ? "Choose the same ranking and observation time."
+          : picks.some(({ row }) => !canScale(row[metric] ?? ""))
+            ? "A value is unavailable or outside the supported precision."
+            : null
+  const basis = { first, clocks, sorts, shared, metric, reason }
+  if (reason || picks.length < 2) return { ...basis, gap: null }
+  const ranked = picks
+    .map(({ row }) => ({ row, value: signedScale(row[metric]!) }))
+    .sort((a, b) => (a.value === b.value ? 0 : a.value > b.value ? -1 : 1))
+  const [a, b] = ranked
+  return {
+    ...basis,
+    gap: {
+      first: a.row,
+      next: b.row,
+      tied: a.value === b.value,
+      bothLosses: metric === "pnl" && a.value < 0n,
+      value: differenceText(a.value - b.value),
+    },
+  }
+}

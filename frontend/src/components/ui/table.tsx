@@ -41,8 +41,11 @@ function Table({
             "pointer-fine:@min-[18rem]/density:[&>:is(thead,tbody,tfoot)>tr]:h-record",
           density === "rankings" && "[&>tbody>tr>td]:h-row",
           density === "rankings" &&
+            spacing !== "standard" &&
+            "@max-[36rem]/density:[&>tbody>tr>td]:h-14",
+          density === "rankings" &&
             spacing === "auto" &&
-            "[@media(height<50rem)_and_(pointer:fine)]:@min-[36rem]/density:[&>tbody>tr>td]:h-dense-row",
+            "[@media(height<60rem)_and_(pointer:fine)]:@min-[36rem]/density:[&>tbody>tr>td]:h-dense-row",
           density === "rankings" &&
             spacing === "compact" &&
             "pointer-fine:@min-[36rem]/density:[&>tbody>tr>td]:h-dense-row",
