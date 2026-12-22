@@ -358,6 +358,35 @@ export function activityReading(
   }
 }
 
+// These checks bind redundant receipt fields. The journal and the choice of
+// markets remain server-owned. A contradictory figure invalidates only its dependents.
+function windowEvidence(o: Outcomes, size: number) {
+  const { wins, losses, flats, skipped, unresolved, markets } = o
+  const counts =
+    markets === size &&
+    markets > 0 &&
+    [wins, losses, flats, skipped, unresolved].every((n) => Number.isSafeInteger(n) && n >= 0) &&
+    wins + losses + flats + skipped + unresolved === markets
+  const positive = BigInt(o.gross_wins),
+    negative = BigInt(o.gross_losses)
+  const gross =
+    counts &&
+    positive >= 0n &&
+    negative >= 0n &&
+    positive > 0n === wins > 0 &&
+    negative > 0n === losses > 0
+  const cash =
+    gross &&
+    positive - negative === BigInt(o.subtotal) &&
+    o.net === (unresolved ? null : o.subtotal)
+  const rate =
+    counts &&
+    (wins + losses === 0
+      ? o.win_rate === null
+      : agrees(o.win_rate, BigInt(wins), BigInt(wins + losses)))
+  return { cash, rate, gross, positive, negative }
+}
+
 function capturedReadings(c: CapturedResearch, observed: bigint): Readings {
   const values: Readings = {}
   const detail = c.public
@@ -497,7 +526,9 @@ function capturedReadings(c: CapturedResearch, observed: bigint): Readings {
     detail:
       "14 completed UTC days. Missing dates need observed intervals and both balances." + context,
   }
+  const conflict = { detail: "Conflicting replay receipt. Check the original journal." + context }
   const outcomes = (o: Outcomes, recent: boolean) => {
+    const evidence = windowEvidence(o, recent ? Math.min(20, r.full.markets) : o.markets)
     const summary =
       (recent ? "Latest first buys · up to 20. " : "Full window. ") +
       o.wins +
@@ -510,74 +541,100 @@ function capturedReadings(c: CapturedResearch, observed: bigint): Readings {
       " skipped · " +
       o.unresolved +
       " unresolved."
-    values[recent ? "recent_net" : "copy_net"] = {
-      value: o.net === null ? undefined : amount(o.net),
-      unit: "USD",
-      detail:
-        summary +
-        " Closed subtotal " +
-        amount(o.subtotal) +
-        " USD." +
-        (recent
-          ? ""
-          : " Fees " +
-            amount(r.fees) +
-            " USD included on " +
-            amount(r.capital) +
+    values[recent ? "recent_net" : "copy_net"] = !evidence.cash
+      ? conflict
+      : {
+          value: o.net === null ? undefined : amount(o.net),
+          unit: "USD",
+          detail:
+            summary +
+            " Closed subtotal " +
+            amount(o.subtotal) +
             " USD." +
-            (r.return_percent ? " Return " + display(r.return_percent) + "%." : "")) +
+            (recent
+              ? ""
+              : " Fees " +
+                amount(r.fees) +
+                " USD included on " +
+                amount(r.capital) +
+                " USD." +
+                (r.return_percent &&
+                o.net !== null &&
+                agrees(r.return_percent, BigInt(o.net), BigInt(r.capital))
+                  ? " Return " + display(r.return_percent) + "%."
+                  : "")) +
+            context,
+        }
+    values[recent ? "recent_wins" : "copy_wins"] = !evidence.rate
+      ? conflict
+      : {
+          value: o.win_rate ? display(o.win_rate) : undefined,
+          unit: "%",
+          detail: summary + (o.win_rate ? "" : " Need a non-flat closed market.") + context,
+        }
+    return evidence
+  }
+  const whole = outcomes(r.full, false)
+  const latest = outcomes(r.recent, true)
+  const { profit_factor: factor, average_payoff: payoff } = r.full
+  const factorAgrees =
+    whole.gross &&
+    (whole.negative === 0n
+      ? !factor
+      : factor?.numerator === r.full.gross_wins && factor.denominator === r.full.gross_losses)
+  const payoffAgrees =
+    payoff &&
+    payoff.numerator === String(whole.positive * BigInt(r.full.losses)) &&
+    payoff.denominator === String(whole.negative * BigInt(r.full.wins))
+  values.profit_factor = !factorAgrees
+    ? conflict
+    : {
+        value: factor ? display(factor) : undefined,
+        unit: "×",
+        detail:
+          (factor
+            ? "Gross wins " +
+              amount(r.full.gross_wins) +
+              " USD / losses " +
+              amount(r.full.gross_losses) +
+              " USD."
+            : "No realized losses.") +
+          (payoff && payoffAgrees ? " Average win / loss " + display(payoff) + "×." : "") +
+          context,
+      }
+  if (
+    r.reference_status !== "paired" ||
+    r.interrupted ||
+    !r.reference_run ||
+    r.reference_run === r.run
+  ) {
+    const needs = {
+      detail:
+        "Need a matching mirror replay. Reference " +
+        r.reference_status.replaceAll("_", " ") +
+        "." +
         context,
     }
-    values[recent ? "recent_wins" : "copy_wins"] = {
-      value: o.win_rate ? display(o.win_rate) : undefined,
-      unit: "%",
-      detail: summary + (o.win_rate ? "" : " Need a non-flat closed market.") + context,
-    }
+    values.profit_gap = values.recent_gap = r.gap || r.recent_gap ? conflict : needs
+    return values
   }
-  outcomes(r.full, false)
-  outcomes(r.recent, true)
-  const { profit_factor: factor, average_payoff: payoff } = r.full
-  values.profit_factor = {
-    value: factor ? display(factor) : undefined,
-    unit: "×",
-    detail:
-      (factor
-        ? "Gross wins " +
-          amount(r.full.gross_wins) +
-          " USD / losses " +
-          amount(r.full.gross_losses) +
-          " USD."
-        : "No realized losses.") +
-      (payoff ? " Average win / loss " + display(payoff) + "×." : "") +
-      context,
-  }
-  const needs = {
-    detail:
-      "Need a matching mirror replay. Reference " +
-      r.reference_status.replaceAll("_", " ") +
-      "." +
-      context,
-  }
-  values.profit_gap = values.recent_gap = needs
+  values.profit_gap = values.recent_gap = conflict
   // Compare each window to its own recorded net. An unresolved early
   // market can leave the recent window fully verified.
-  const bound = (gap: Gap | null, outcome: Outcomes, key: "profit_gap" | "recent_gap") => {
-    if (!gap) return null
+  const bound = (gap: Gap | null, outcome: Outcomes, cash: boolean) => {
     if (
-      !r.interrupted &&
-      r.reference_run &&
+      gap &&
+      cash &&
       gap.reference_id === r.reference_run &&
       gap.follower_id === r.run &&
       gap.follower === outcome.net &&
-      gap.total === outcome.markets &&
-      (key !== "profit_gap" || r.reference_status === gap.status)
+      gap.total === outcome.markets
     )
       return gap
-    values[key] = { detail: "Comparison conflicts with the recorded replay." + context }
     return null
   }
-  const full = bound(r.gap, r.full, "profit_gap")
-  const recent = bound(r.recent_gap, r.recent, "recent_gap")
+  const full = bound(r.gap, r.full, whole.cash)
+  const recent = bound(r.recent_gap, r.recent, latest.cash)
   Object.assign(
     values,
     evidenceReadings({ full, recent, capital: r.capital, source: r.run }, context, " · replay")

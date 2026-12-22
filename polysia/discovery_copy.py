@@ -419,7 +419,8 @@ def compare(copy, reference):
                 error_bound=1,
             )
             first, recent = metrics.gaps(metrics.Subject(address=subject, comparison=pair), pair.follower.basis)
-            status = first.status
+            # Pair eligibility is shared. Each window owns its coverage and floor.
+            status = "paired"
     return CopyResult(
         **result,
         leader=copy["account"]["address"],

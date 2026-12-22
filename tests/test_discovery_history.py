@@ -722,6 +722,7 @@ class Scheduled(TestCase):
             (copy.gap.reference, copy.gap.difference, copy.gap.execution), ("7880000", "8940000", "0")
         )
         self.assertEqual((copy.leader, copy.run, copy.reference_run), (first.address, runs[1], runs[0]))
+        self.assertEqual(copy.reference_status, "paired")
         self.assertEqual(copy.gap.missed, "15000000")
         self.assertEqual(copy.recent_gap, copy.gap)
         self.assertEqual(copy.recent, copy.full)
