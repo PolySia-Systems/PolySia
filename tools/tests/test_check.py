@@ -365,8 +365,9 @@ class FocusedFeedback(unittest.TestCase):
                     self.assertEqual([list(c[6:]) for c in commands if "selected" in c], expected)
                     self.assertEqual(sum(c[-1] in ("build", "contracts") for c in commands), 1)
                     if len(expected) == 2:
-                        self.assertEqual([c[-1] for c in commands[:3]],
-                                         ["contracts", "components.spec.ts", "compile"])
+                        setup = ["contracts", "lint"] if target in edits else ["contracts"]
+                        prefix = setup + ["components.spec.ts", "compile"]
+                        self.assertEqual([c[-1] for c in commands[:len(prefix)]], prefix)
                     self.assertEqual(any("research on verified" in d for d in due), target in edits)
             commands, _, due = check.select({component, "frontend/src/app/App.tsx"})
             self.assertEqual([c[-1] for c in commands], ["build", "controlled"])
@@ -375,9 +376,16 @@ class FocusedFeedback(unittest.TestCase):
                 commands, _, due = check.select({spec})
                 self.assertEqual([c[-1] for c in commands], ["typecheck", "lint"])
                 self.assertEqual(due, {check.NEEDS_TARGET, f"{mode} on verified target ({Path(spec).name})"})
-                commands, _, due = check.select({component, spec})
-                self.assertEqual([c[-1] for c in commands if "selected" in c], ["components.spec.ts"])
-                self.assertTrue(any(mode in d for d in due))
+                for other in (component, edit, "frontend/src/components/theme.css", "contracts/polysia.openapi.json"):
+                    commands, _, mixed = check.select({other, spec})
+                    self.assertLessEqual(due, mixed)
+                    steps = [c[-1] for c in commands]
+                    self.assertEqual(steps.count("lint"), 1)
+                    self.assertEqual(sum(name in ("contracts", "build", "typecheck") for name in steps), 1)
+                    if other != "contracts/polysia.openapi.json":
+                        journey, = (c for c in commands if "required" in c)
+                        self.assertEqual(journey[-1], "controlled" if other.endswith(".css") else Path(other).name)
+                        self.assertLess(steps.index("lint"), commands.index(journey))
 
     def test_unfinished_group_precedes_others_and_input_drift_is_incomplete(self):
         first = ("root", *check.PYTHON, "tests", "test_a.py")

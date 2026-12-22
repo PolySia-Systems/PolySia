@@ -172,6 +172,7 @@ def plan(edits, python_graph, browser_graph):
                 if modules:
                     commands.append(("root", *PYTHON, folder, *modules))
     prepared = False
+    suites = []
     if ui or theme:
         edges = browser_graph()
         impact = affected(edges, ui)
@@ -184,6 +185,9 @@ def plan(edits, python_graph, browser_graph):
         for mode, file in partitions.items():
             if file in specs:
                 pending.update((NEEDS_TARGET, f"{mode} on verified target ({file})"))
+        # Installed TypeScript still needs lint when a local journey supplies the build.
+        if NEEDS_TARGET in pending:
+            suites.append("lint")
         if any(p.startswith("frontend/src/") for p in ui):
             pending.add("application wiring and installed journeys")
         component = "components.spec.ts"
@@ -203,12 +207,13 @@ def plan(edits, python_graph, browser_graph):
         elif browser:
             commands.append(("frontend", NPM, "run", "build"))
         else:
-            commands.extend([("frontend", NPM, "run", "typecheck"), ("frontend", NPM, "run", "lint")])
+            commands.append(("frontend", NPM, "run", "typecheck"))
         prepared = True
         if browser and not uncovered:
             commands.append((*required, "selected", *browser))
     # Resolve the package's native checks and prepare their shared inputs once.
-    suites = ["architecture"] if theme else []
+    if theme:
+        suites.append("architecture")
     if any(p.startswith("frontend/tests/") and p.endswith(".mjs") for p in other):
         scripts = json.loads((UI / "package.json").read_text())["scripts"]
         for name, script in scripts.items():
