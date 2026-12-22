@@ -342,7 +342,8 @@ def check(preview, since=None):
     hint = progress(record)
     previous = hint if hint and "command" in hint else {}
     print(f"PARTIAL local feedback at {head[:10]} | {len(branch)} branch paths since {base[:10]}")
-    edits = dirty.copy() if dirty or previous else branch.copy()
+    # Select from Git first. Failed work may widen this scope, never replace it.
+    edits = (dirty or branch).copy()
     if hint is None:
         edits |= branch
     elif since and not previous:
@@ -359,26 +360,30 @@ def check(preview, since=None):
         else:
             print("Changed revision. Discarding priorities and checking accumulated changes.")
             edits |= branch | set(previous["edits"])
-    if not edits:
+    if not edits and not branch:
         if hint is None:
             return 2
         print("No applicable edit. No checks ran. Qualification unchanged.")
         return 0
     if not all(map(safe_path, edits)):
         raise ValueError("Unrecognized path")
-    print("Owners:", ", ".join(sorted(edits)))
     commands, consumers, pending = select(edits, branch=branch)
     if since and INCOMPLETE in pending and branch - edits:
         edits |= branch
         commands, consumers, pending = select(edits)
     if hint is None:
         pending.add(INCOMPLETE)
+    if edits:
+        print("Owners:", ", ".join(sorted(edits)))
     if consumers:
         print("Affected:", ", ".join(sorted(consumers)[:12]), f"({len(consumers)} paths)")
     if pending:
         print("Repository check still required for", ", ".join(sorted(pending)))
     if not commands:
-        print("No safe local execution. Use the verified Repository check.")
+        if not edits:
+            print("No new changes since the local checkpoint. Full Repository check remains required.")
+        else:
+            print("No safe local execution. Use the verified Repository check.")
         return 0 if preview else 2
     if previous.get("head") == head:
         # Keep setup ahead of dependent commands. Never execute stored arguments.
@@ -409,7 +414,7 @@ def check(preview, since=None):
     record.unlink()
     if pending & {INCOMPLETE, NEEDS_TARGET}:
         raise ValueError("Impact exceeds safe local coverage")
-    if not dirty and branch and (not since or branch <= edits):
+    if not dirty and branch and branch <= edits:
         write_hint(record, dict(head=head, base=base, branch=git("symbolic-ref", "--short", "HEAD").decode().strip()))
     print("Partial diagnostics passed. Full Repository check remains required.")
     return 0

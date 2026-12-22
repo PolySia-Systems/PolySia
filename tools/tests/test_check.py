@@ -5,6 +5,7 @@ import os
 import posixpath
 from pathlib import Path
 import re
+from subprocess import CompletedProcess
 import tempfile
 import tomllib
 import unittest
@@ -210,6 +211,49 @@ class FocusedFeedback(unittest.TestCase):
                     self.assertEqual([call.args[0][0] for call in run.call_args_list], ["git", "git"])
             snapshot.return_value = ("c"*40, "b"*40, dirty, set(), b"")
             self.assertEqual(check.check(False), 0)
+
+    def test_checkpoint_requires_the_whole_clean_branch_after_a_failed_edit(self):
+        head, base = "a"*40, "b"*40
+        owner = "tools/tests/test_operator_output.py"
+        clean = (head, base, set(), {owner}, b"")
+        with tempfile.TemporaryDirectory() as d, patch.object(os, "environ", {}), \
+                patch.object(check, "snapshot") as snapshot, patch.object(check, "run_stage") as run, \
+                patch.object(check, "python_graph", return_value=({owner: set()}, set(), set())), \
+                patch.object(check, "git", side_effect=lambda op, *_: os.fsencode(d) if op == "rev-parse" else b"topic"), \
+                patch("builtins.print"):
+            hint = Path(d) / "polysia-check.json"
+            snapshot.return_value = (head, base, {"docs/recovery.md"}, {owner}, b"dirty")
+            run.return_value.returncode = 9
+            self.assertEqual(check.check(False), 9)
+            # Even after discarding the dirty edit, an operator failure blocks --since.
+            snapshot.return_value = clean
+
+            def diagnose(argv, _cwd):
+                return CompletedProcess(argv, 7 if Path(owner).name in argv else 0)
+
+            run.side_effect = diagnose
+            self.assertEqual(check.check(False), 7)
+            self.assertEqual(check.check(False, since=head), 7)
+            self.assertNotIn("base", check.progress(hint))
+            run.side_effect = None
+            run.return_value.returncode = 0
+            self.assertEqual(check.check(False), 0)
+            self.assertEqual(check.progress(hint), dict(head=head, base=base, branch="topic"))
+
+    def test_zero_delta_reports_outstanding_work_without_replaying_the_branch(self):
+        head, base = "a"*40, "b"*40
+        branch = {"contracts/polysia.openapi.json"}
+        with tempfile.TemporaryDirectory() as d, patch.object(os, "environ", {}), \
+                patch.object(check, "snapshot", return_value=(head, base, set(), branch, b"")), \
+                patch.object(check, "git", side_effect=[os.fsencode(d), b"topic", head.encode(), b""]), \
+                patch.object(check, "run_stage") as run, patch("builtins.print") as output:
+            hint = Path(d) / "polysia-check.json"
+            checkpoint = dict(head=head, base=base, branch="topic")
+            check.write_hint(hint, checkpoint)
+            self.assertEqual(check.check(False, since=head), 2)
+            output.assert_any_call("Repository check still required for", "installed samples and shipped contract consumers")
+            run.assert_not_called()
+            self.assertEqual(check.progress(hint), checkpoint)
 
     def test_frontend_contract_and_theme_gates(self):
         with patch.object(check, "browser_graph", return_value={}):
