@@ -2,6 +2,7 @@
 
 from collections import Counter, defaultdict
 from decimal import Decimal
+from operator import is_none
 from typing import Annotated, Literal
 
 from pydantic import Field, model_validator
@@ -79,7 +80,7 @@ class ReplayProof(Strict):
 
 
 class CopyResult(Strict):
-    proof: ReplayProof = None
+    proof: ReplayProof = Field(default=None, exclude_if=is_none)
     leader: Address
     run: str
     reference_run: str | None

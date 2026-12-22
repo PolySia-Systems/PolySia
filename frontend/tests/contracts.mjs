@@ -212,7 +212,7 @@ test("wire identities, status variants and independently owned representations s
   assert.equal(digest(edited), actual)
   delete schema.properties.address.pattern
   assert.notEqual(digest(edited), actual)
-  assert.equal(actual, "c8f332eb6d16edafca3bdf36ba05823b94f84e0b0a136427f8379160ef103a32")
+  assert.equal(actual, "3eeb3c3e75dbfeca095bb7339c935a7e8e49edbeee284e81160bb126f542a929")
 })
 
 test("comparison reasons permit future tokens but never prose", () => {

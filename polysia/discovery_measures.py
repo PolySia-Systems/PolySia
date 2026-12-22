@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 import os
 from pathlib import Path
+from operator import is_none
 from typing import Annotated, Literal
 
 from pydantic import ConfigDict, Field, ValidationError, WrapValidator
@@ -213,7 +214,7 @@ class WalletInventory(Strict):
     end_ms: Millis
     known_ms: Millis
     result: Inventory
-    rebates: Signed | None = None
+    rebates: Signed | None = Field(default=None, exclude_if=is_none)
 
 
 class Measures(Strict):

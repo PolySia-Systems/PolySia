@@ -2,6 +2,7 @@
 
 from datetime import UTC, datetime
 from decimal import Decimal, localcontext
+from operator import is_none
 from typing import Annotated, Literal
 
 from pydantic import Field, field_validator
@@ -39,7 +40,7 @@ class MatchedEvent(Strict):
     event: str
     wallet: Address
     control: str
-    excess: Signed = None
+    excess: Signed = Field(default=None, exclude_if=is_none)
 
     # A bad identifier invalidates its optional panel. A transport pattern
     # here would reject the entire workspace before the panel can be isolated.
