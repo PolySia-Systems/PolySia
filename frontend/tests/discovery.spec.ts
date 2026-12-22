@@ -74,6 +74,35 @@ async function reflow(p: Page) {
     )
   ).toEqual([])
 }
+// A viewport assertion alone misses an action covered by the sticky footer.
+async function tabToBottomPick(page: Page, count: 1 | 2) {
+  const pick = page.getByRole("checkbox", { name: "Compare Lyra" })
+  await button(page, "Inspect Boreal").focus()
+  await pick.evaluate((el) => {
+    const box = el.getBoundingClientRect()
+    window.scrollBy(0, box.y + box.height / 2 - innerHeight + 24)
+  })
+  const visibleTarget = () =>
+    pick.evaluate((el) => {
+      const r = el.getBoundingClientRect()
+      return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+    })
+  await expect(
+    button(page, count === 1 ? "Compare 1 selected trader" : "Compare 2 selected traders")
+  ).toBeInViewport({ ratio: 1 })
+  await expect.poll(visibleTarget).toBe(false)
+  await page.keyboard.press("Tab")
+  await expect(pick).toBeFocused()
+  await expect.poll(visibleTarget).toBe(true)
+  if (count === 1) {
+    await page.keyboard.press("Space")
+    await expect(pick).toBeChecked()
+    await expect(pick).toBeFocused()
+    await expect.poll(visibleTarget).toBe(true)
+    await page.keyboard.press("Space")
+    await expect(pick).not.toBeChecked()
+  }
+}
 test.beforeEach(async ({ page, baseURL }) => {
   page.on("pageerror", (error) => {
     throw error
@@ -909,6 +938,9 @@ test("keyboard and wallet selection stay scoped through pagination and history",
   const last = page.getByRole("checkbox", { name: "Compare Lyra" })
   await expect(page.locator("[data-rank-marker]")).toBeVisible()
   await page.evaluate(() => document.fonts.ready)
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await tabToBottomPick(page, 1)
+  await page.setViewportSize({ width: 1440, height: 800 })
   await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
   await expect(last).toBeInViewport({ ratio: 1 })
   await last.click()
@@ -1443,12 +1475,11 @@ test.describe("touch and narrow layouts", () => {
       if (reply === "rows") {
         await page.keyboard.press("Tab")
         await expect(page.locator("#rank-by-volume")).toBeFocused()
-        await expect(table(page).getByRole("columnheader", { name: /Volume/ })).toHaveAttribute(
-          "aria-sort",
-          "descending"
-        )
+        const volume = table(page).getByRole("columnheader", { name: /Volume.*shares/ })
+        await expect(volume).toHaveAttribute("aria-sort", "descending")
+        await expect(volume.getByText("shares", { exact: true })).toBeVisible()
         const primary = leader.getByRole("cell").last()
-        await expect(primary).toContainText(/12,859,917.34.*PnL.*219,405.20.*USDC/)
+        await expect(primary).toContainText(/12,859,917\.34.*PnL.*219,405\.20.*USDC/)
         const filters = page.getByRole("combobox", { name: /^(Category|Period|Rank by)$/ })
         await expect(filters).toHaveCount(3)
         const bounds = await filters.evaluateAll((controls) =>
@@ -1712,6 +1743,7 @@ test.describe("touch and narrow layouts", () => {
     await page.setViewportSize({ width: 375, height: 812 })
     await expect(dialog).toHaveCount(0)
     await expect(page.getByRole("checkbox", { name: "Compare Northstar" })).toBeChecked()
+    await tabToBottomPick(page, 1)
     await page
       .getByRole("checkbox", { name: /Compare meridian.eth/ })
       .nth(1)
@@ -1729,26 +1761,7 @@ test.describe("touch and narrow layouts", () => {
     await button(page, "Close").tap()
     await expect(button(page, "Compare 2 selected traders")).toContainText("2/3")
     await expect(page.getByRole("checkbox", { name: "Compare Tidal" })).toBeEnabled()
-    // Cover a row with the sticky actions before tabbing into it. The viewport alone
-    // cannot tell whether the user's next focused control is obscured.
-    const footer = button(page, "Compare 2 selected traders")
-    const blocked = page.getByRole("checkbox", { name: "Compare Lyra" })
-    await button(page, "Inspect Boreal").focus()
-    await page.evaluate(() => window.scrollTo(0, 180))
-    await expect(footer).toBeInViewport({ ratio: 1 })
-    await blocked.evaluate((el) => {
-      const box = el.getBoundingClientRect()
-      window.scrollBy(0, box.y + box.height / 2 - innerHeight + 24)
-    })
-    const visibleTarget = () =>
-      blocked.evaluate((el) => {
-        const r = el.getBoundingClientRect()
-        return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
-      })
-    await expect.poll(visibleTarget).toBe(false)
-    await page.keyboard.press("Tab")
-    await expect(blocked).toBeFocused()
-    await expect.poll(visibleTarget).toBe(true)
+    await tabToBottomPick(page, 2)
     await button(page, "Inspect Tidal").tap()
     await page.context().grantPermissions([])
     await button(page, "Copy full wallet address").tap()

@@ -19,6 +19,7 @@ import {
 } from "@/features/discovery/model/markets"
 
 export default function RankChart({
+  visible,
   position,
   stale,
   refreshing,
@@ -30,6 +31,7 @@ export default function RankChart({
   toggle,
   returnToList,
 }: {
+  visible: boolean
   position: (region: HTMLElement | null) => void
   stale: boolean
   refreshing: boolean
@@ -43,6 +45,8 @@ export default function RankChart({
 }) {
   const [metric, setMetric] = useState<Metric>(board.sort)
   const pressed = useRef<{ board: Board; address: string; metric: Metric } | null>(null)
+  // Retain the metric while comparison occupies the pane. A hidden chart has no size.
+  if (!visible) return null
   const overview = !expanded && !!toggle
   const def = board.definitions[metric]
   const current = board.rows.find((row) => row.address === active)

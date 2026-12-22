@@ -238,8 +238,8 @@ export function Discovery({
   }
   const { rows, hidden, hiddenBoard, clear, closePreview } = comparison
   const hasRows = !!board?.rows.length
-  const compareBelow =
-    actionsAbove && rows.length > 1 && hasRows && !chartOnly && (!narrow || view === "table")
+  // Place the action before a pick so checking a row cannot cover its own target.
+  const compareBelow = actionsAbove && hasRows && !chartOnly && (!narrow || view === "table")
   const compareLabel = (
     <>
       <GitCompareArrows /> Compare{" "}
@@ -671,6 +671,7 @@ export function Discovery({
                       <PlotBoundary returnToList={showList}>
                         <Suspense fallback={<Skeleton className="h-80" />}>
                           <RankChart
+                            visible={!preview}
                             position={positionChart}
                             stale={!!isStale}
                             refreshing={query.isFetching}
