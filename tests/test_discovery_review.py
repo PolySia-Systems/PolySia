@@ -199,6 +199,76 @@ class FixedDecisions(TestCase):
         }
         self.assertEqual(review.suggestion(point, review.Frame(evidence), terms)["action"], "review_fixed")
 
+    def test_follow_up_resolves_economic_identity_before_matching_either_wallet(self):
+        def episode(when, offset, reuse=()):
+            peers_by_address = {}
+            for wallet, root in ((A, 1000), (B, 2000)):
+                events = []
+                for i in range(3):
+                    original = root + i
+                    current = original + offset
+
+                    def number(key):
+                        return original if i == 0 and key in reuse else current
+
+                    group = str(number("event"))
+                    asset = str(number("token"))
+                    condition = "0x" + f"{number('condition'):064X}"
+                    at = when + i * DAY
+                    source = dict(leader=wallet, condition=condition, asset=asset, outcome_index=0)
+                    events.extend(
+                        [
+                            dict(
+                                source,
+                                side="BUY",
+                                id=f"buy-{current}",
+                                transaction=f"0x{number('transaction'):064X}",
+                                event_id=group,
+                                source_ms=at,
+                                price="0.40",
+                                shares="10",
+                                complete=True,
+                                tags=["sport"],
+                                tags_complete=True,
+                                market=dict(
+                                    verified=True,
+                                    status="open",
+                                    basis="fixed",
+                                    condition=condition.lower(),
+                                    known_ms=at - 1,
+                                    start_ms=at - 1000,
+                                    end_ms=at + 300000,
+                                ),
+                                book=dict(ask_size="20", source_ms=at - 1),
+                            ),
+                            dict(
+                                source,
+                                side="RESOLVE",
+                                source_ms=at + 310000,
+                                payout="1" if wallet == B else "0",
+                            ),
+                        ]
+                    )
+                peers_by_address[wallet] = dict(
+                    events=events, account=dict(basis=dict(start_ms=when, end_ms=when + 3 * DAY))
+                )
+            return peers.inputs(peers_by_address)
+
+        training = episode(BASE, 0)
+        for link in ((), ("condition", "token"), ("condition",), ("token",), ("transaction",), ("event",)):
+            with self.subTest(link=link):
+                follow = episode(BASE + 5 * DAY, 10, link)
+                result = peers.follow_up(training, follow, BASE + 4 * DAY)
+                n = 2 if link else 3
+                self.assertEqual((result[A]["events"], result[B]["events"]), (n, n))
+                self.assertEqual(result[A]["without_best"], str((1 - n) * 1000000))
+        late = episode(BASE + 5 * DAY, 10)
+        # One copied token via a differently named event also contaminates the
+        # linked control, but both independent pairs still have clean evidence.
+        late[B]["links"][0].append("token:1000")
+        self.assertEqual(peers.follow_up(training, late, BASE + 4 * DAY)[A]["events"], 2)
+        self.assertEqual(peers.follow_up(training, episode(BASE + 5 * DAY, 10), BASE + 4 * DAY)[A]["events"], 3)
+
     def test_follow_up_only_pairs_new_evidence_and_keeps_all_cash(self):
         def episode(start, groups, net, settings="terms", previous=None):
             evidence = frame([buy(A, n, start) for n, _ in groups], set(), start + 10000, 4)
@@ -215,7 +285,11 @@ class FixedDecisions(TestCase):
                     for i, excess in groups
                 }
                 page["peer_inputs"][wallet] = dict(
-                    start=start, end=start + 9001, rows=rows, groups=list(rows), complete=True
+                    start=start,
+                    end=start + 9001,
+                    rows=rows,
+                    links=[["event:" + event] for event in rows],
+                    complete=True,
                 )
             page["automatic"] = {
                 A: dict(
@@ -242,7 +316,7 @@ class FixedDecisions(TestCase):
         early = episode(BASE, [(1, 100), (2, 200)], 100)
         fresh = episode(BASE + DAY, [(2, 500), (5, -1), (6, -1)], 30, previous=early)
         self.assertEqual(review.compare_copy(early, fresh, A), "positive")
-        self.assertFalse(peers.matched(fresh.inputs)[0])
+        self.assertEqual(len(peers.matched(fresh.inputs)[0]), 2)
         decision = review.check(early, fresh, A, {})
         self.assertEqual((decision.later_net_micro, decision.later_matched_after_best_micro), ("30", "-1"))
         self.assertEqual(review.compare_copy(early, episode(BASE, [(4, 9)], 1), A), "linked")

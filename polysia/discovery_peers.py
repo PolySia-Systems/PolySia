@@ -4,7 +4,7 @@ from collections import defaultdict
 from decimal import ROUND_FLOOR, Decimal
 
 from polysia import discovery_measures as metrics
-from polysia.public_identity import outcome_key, same_condition, valid_event_id
+from polysia.public_identity import condition_key, outcome_key, public_trade_key, same_condition, valid_event_id
 from polysia.discovery_sample import digest
 from polysia.shadow_period import DAY
 
@@ -61,10 +61,60 @@ def decisions(events):
         )
         resolved = terminal.get(first["asset"])
         value = None
-        if resolved and outcome_key(resolved) == outcome_key(first) and resolved["source_ms"] >= market["end_ms"]:
+        if (
+            resolved
+            and outcome_key(resolved) == outcome_key(first)
+            and resolved["source_ms"] >= market["end_ms"]
+        ):
             value = Decimal(resolved["payout"]) - price
         out[group] = (context, value)
     return out
+
+
+def identifiers(row):
+    """Economic links shared by public purchases and supplied follower observations."""
+    keys = {"token:" + row["asset"]}
+    if condition := condition_key(row.get("condition")):
+        keys.add("condition:" + condition)
+    if trade := public_trade_key(row):
+        keys.add("tx:" + trade[0])
+    if name := (row.get("event") or "").strip():
+        keys.add("slug:" + name)
+    if valid_event_id(row.get("event_id")):
+        keys.add("event:" + row["event_id"])
+    return keys
+
+
+def linkage(bundles, previous=()):
+    """Close over all aliases before selecting rows, pricing or grouping peers."""
+    graph = defaultdict(set)
+    for keys in bundles:
+        # A star connects the whole bundle without a quadratic edge set.
+        root = next(iter(keys))
+        graph[root].update(keys)
+        for key in keys:
+            graph[key].add(root)
+    seen, blocked = set(), set()
+    for key in graph:
+        if key in seen:
+            continue
+        component, todo = {key}, [key]
+        while todo:
+            added = graph[todo.pop()] - component
+            component.update(added)
+            todo.extend(added)
+        seen.update(component)
+        if (
+            not component.isdisjoint(previous)
+            or sum(k.startswith("event:") for k in component) > 1
+            or sum(k.startswith("slug:") for k in component) > 1
+        ):
+            blocked.update(component)
+    return seen, blocked
+
+
+def replay_links(records):
+    return [keys for record in (records or {}).values() for keys in record["links"]]
 
 
 def inputs(peers):
@@ -72,12 +122,18 @@ def inputs(peers):
     result = {}
     for address, leg in peers.items():
         basis = leg["account"]["basis"]
-        seen = {e.get("event_id") for e in leg["events"] if e["side"] == "BUY"}
+        buys = [e for e in leg["events"] if e["side"] == "BUY"]
         evidence = decisions(leg["events"])
-        result[address] = dict(start=basis["start_ms"], end=basis["end_ms"],
-            groups=sorted(k for k in seen if valid_event_id(k)), complete=all(map(valid_event_id,seen)),
-            rows={key: [digest(context), str(value) if value is not None else None]
-                  for key,(context,value) in evidence.items()})
+        result[address] = dict(
+            start=basis["start_ms"],
+            end=basis["end_ms"],
+            links=[sorted(identifiers(e)) for e in buys],
+            complete=all(valid_event_id(e.get("event_id")) and outcome_key(e) for e in buys),
+            rows={
+                key: [digest(context), str(value) if value is not None else None]
+                for key, (context, value) in evidence.items()
+            },
+        )
     return result
 
 
@@ -85,29 +141,45 @@ def priorities(peers):
     return matched(inputs(peers))
 
 
-def follow_up(earlier, later, sealed):
+def follow_up(earlier, later, sealed, blocked=None):
     if not earlier or not later or not all(item["complete"] for item in earlier.values()):
         return {}
-    used = {event for item in earlier.values() for event in item["groups"]}
-    eligible = {a:item for a,item in later.items() if item["start"]>sealed and item["complete"]}
-    _, panels = matched(eligible, used)
-    return {m["address"]:m["priority"] for group in panels.values()
-            for m in group["members"] if m["priority"]}
+    if blocked is None:
+        previous = {k for links in replay_links(earlier) for k in links}
+        _, blocked = linkage(replay_links(later), previous)
+    eligible = {a: item for a, item in later.items() if item["start"] > sealed and item["complete"]}
+    _, panels = matched(eligible, blocked)
+    return {m["address"]: m["priority"] for group in panels.values() for m in group["members"] if m["priority"]}
 
 
-def matched(observations, exclude=frozenset()):
+def matched(observations, blocked=None):
     """Freeze matching first. Use one partner per independent group without replacement.
 
     The synthetic independent-event contrast is bounded by [-2, 2] dollars.
     Simultaneous one-sided Hoeffding bounds use a 5% family error budget.
     No predictive claim, no reuse of a linked event as an independent control.
     """
-    groups = defaultdict(dict)
+    if blocked is None:
+        _, blocked = linkage(replay_links(observations))
+    # Form the common opportunity set after excluding linked cases. A
+    # context found on only one side cannot supply or suppress a comparison.
+    contexts = defaultdict(set)
+    eligible = {}
     for address, facts in observations.items():
-        evidence = {event: (context, Decimal(value) if value is not None else None)
-                    for event,(context,value) in facts["rows"].items() if event not in exclude}
-        contexts = tuple(sorted({ctx for ctx, _ in evidence.values()}))
-        groups[facts["start"], facts["end"], contexts][address] = evidence
+        window = facts["start"], facts["end"]
+        rows = {
+            event: (context, Decimal(value) if value is not None else None)
+            for event, (context, value) in facts["rows"].items()
+            if "event:" + event not in blocked
+        }
+        eligible[address] = window, rows
+        for context, _ in rows.values():
+            contexts[window, context].add(address)
+    groups = defaultdict(dict)
+    for address, (window, rows) in eligible.items():
+        evidence = {event: pair for event, pair in rows.items() if len(contexts[window, pair[0]]) > 1}
+        shared = tuple(sorted({ctx for ctx, _ in evidence.values()}))
+        groups[*window, shared][address] = evidence
     results, panels = {}, {}
     for (start, end, contexts), panel in groups.items():
         if len(panel) < 2:

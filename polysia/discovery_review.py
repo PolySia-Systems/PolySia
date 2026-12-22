@@ -322,30 +322,6 @@ def overlap(a, b, groups):
     )
 
 
-def linked_rows(rows, previous):
-    """Close over every link before excluding old rows, including late arrivals."""
-    graph = defaultdict(set)
-    links = []
-    blocked = set()
-    for row in rows:
-        keys = {("condition", row["condition"]), ("token", row["asset"]), ("tx", row["transaction"])}
-        if name := (row["event"] or "").strip():
-            keys.add(("event", name))
-        links.append(keys)
-        for key in keys:
-            graph[key].update(keys)
-        if previous and (
-            milliseconds(datetime.fromisoformat(row["at"])) <= previous.sealed or keys & previous.seen
-        ):
-            blocked.update(keys)
-    todo = list(blocked)
-    while todo:
-        added = graph[todo.pop()] - blocked
-        blocked.update(added)
-        todo.extend(added)
-    return set(graph), [not keys.isdisjoint(blocked) for keys in links]
-
-
 class Frame:
     def __init__(self, snapshot, previous=None):
         (all_time, weekly, page), frame, self.attempts, self.sealed = snapshot
@@ -356,10 +332,22 @@ class Frame:
         self.groups = defaultdict(lambda: defaultdict(list))
         self.rows = defaultdict(list)
         self.excluded = Counter()
-        self.seen, linked = linked_rows(page["rows"], previous)
         self.inputs = page.get("peer_inputs")
+        links = [discovery_peers.identifiers(r) for r in page["rows"]]
+        excluded = set()
+        if previous:
+            excluded.update(previous.seen)
+            # Old trades first delivered on the later page still link their whole event.
+            for row, keys in zip(page["rows"], links, strict=True):
+                if milliseconds(datetime.fromisoformat(row["at"])) <= previous.sealed:
+                    excluded.update(keys)
+        self.seen, blocked = discovery_peers.linkage(
+            links + discovery_peers.replay_links(self.inputs), excluded
+        )
         self.fresh = (
-            discovery_peers.follow_up(previous.inputs, self.inputs, previous.sealed) if previous else {}
+            discovery_peers.follow_up(previous.inputs, self.inputs, previous.sealed, blocked)
+            if previous
+            else {}
         )
         self.unknown = Counter()
         self.fragmented = set()
@@ -379,7 +367,7 @@ class Frame:
                 identities[key].add(row["asset"])
             if row.get("event"):
                 names[row["condition"]].add(row["event"].strip())
-        for row, excluded in zip(page["rows"], linked, strict=True):
+        for row, keys in zip(page["rows"], links, strict=True):
             at = datetime.fromisoformat(row["at"])
             if not self.cutoff - timedelta(days=sample.LIGHT_DAYS) <= at <= self.cutoff:
                 self.lost += 1
@@ -388,7 +376,7 @@ class Frame:
             slug = (row["event"] or "").strip()
             if row["side"] != "BUY":
                 continue
-            if excluded:
+            if previous and not keys.isdisjoint(blocked):
                 self.excluded[wallet] += 1
                 continue
             self.rows[wallet].append(row)
@@ -396,7 +384,8 @@ class Frame:
                 self.unknown[wallet] += 1
                 continue
             if (
-                len(assets[row["asset"]]) != 1
+                not keys.isdisjoint(blocked)
+                or len(assets[row["asset"]]) != 1
                 or len(identities[outcome_key(row)]) != 1
                 or len(names[row["condition"]]) != 1
             ):
