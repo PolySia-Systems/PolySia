@@ -25,7 +25,7 @@ def page(index, now, wallet=3):
         name="Outside",
         asset="1",
         condition=f"0x{wallet:064x}",
-        at=datetime.fromtimestamp(START / 1000, UTC).isoformat(),
+        at=datetime.fromtimestamp(min(START, now) / 1000, UTC).isoformat(),
         side="BUY",
         event="Independent",
         price="0.4",
@@ -151,8 +151,11 @@ class Scheduled(TestCase):
         with (
             self.clock(),
             patch.object(jobs.sample, "read_page", side_effect=AssertionError),
-            TestClient(web.application(), base_url="http://localhost", headers={"origin": "http://localhost"}) as client,
+            TestClient(
+                web.application(), base_url="http://localhost", headers={"origin": "http://localhost"}
+            ) as client,
         ):
+
             def get(cycle):
                 return client.get(endpoint, params={"reference": self.tag, "cycle": cycle})
 
@@ -291,14 +294,42 @@ class Scheduled(TestCase):
             with connect() as db:
                 db.execute(backup_contract.CHECK)
 
+    def test_retained_provenance_and_cadence_after_slow_checks(self):
+        # Keep the whole retention exercise earlier than the installed research receipts.
+        self.now -= 100 * 86400000
+        with self.clock():
+            self.search, _ = jobs.submit(
+                StartSearch(
+                    reference=self.tag, lifetime=self.lifetime, action="start", units=24, minutes=15, cycles=8
+                )
+            )
+        for index in range(8):
+            self.now += 22501
+            result = self.collect(3 + index)
+            if not index:
+                revision = result.sample.revision
+            self.assertEqual(result.record.cycle, index + 1)
+            if index < 7:
+                self.assertGreaterEqual(result.record.next_due_ms - self.now, 90000)
+                self.now = result.record.next_due_ms
+        self.now += 2 * 86400000
+        with self.clock():
+            jobs.supervised_cycle()
+            self.assertEqual(jobs.origin(revision)["revision"], revision)
+            self.assertEqual(jobs.inspect(self.tag, cycle=1)["sample"]["revision"], revision)
+            self.assertIsNone(jobs.next_due())
+        self.now += 90 * 86400000
+        with self.clock():
+            jobs.supervised_cycle()
+            with self.assertRaises(WorkspaceError):
+                jobs.origin(revision)
+
     def test_from_public_samples_and_real_independent_journals(self):
         from datetime import timedelta
         from decimal import Decimal
         from types import SimpleNamespace
 
-        from polysia import discovery_copy, shadow, shadow_store
-        from polysia.api.models import SearchLookup
-        from polysia.api.research import history
+        from polysia import discovery_copy, discovery_peers, shadow
         from polysia.shadow_evidence import validate_replay
         from polysia.shadow_period import DAY
         from tests.research_fixture import Page, PublicObservations
@@ -380,7 +411,8 @@ class Scheduled(TestCase):
                         asset=str(k),
                         leader=leaders[j],
                         side="TICK",
-                        source_ms=base + day * DAY - 1,
+                        source_ms=base + day * DAY,
+                        covered_from_ms=base + (day - 1) * DAY,
                         received_ms=base + day * DAY,
                     )
                 )
@@ -450,17 +482,30 @@ class Scheduled(TestCase):
         self.addCleanup(remove_runs)
 
         def create(j, mirror):
-            with connect() as db:
-                run = shadow_store.create(
-                    db,
-                    leader=leaders[j],
-                    budget=Decimal("100"),
-                    entry=Decimal("4.04"),
-                    policy="hold_to_resolution",
-                    source="replay",
-                    start_ms=base,
-                    sizing=dict(mode="mirror" if mirror else "fixed"),
-                )
+            from contextlib import redirect_stdout
+            from io import StringIO
+            import json
+
+            args = [
+                "start-replay",
+                "--leader",
+                leaders[j],
+                "--budget",
+                "100",
+                "--entry",
+                "4.04",
+                "--policy",
+                "hold_to_resolution",
+                "--start-ms",
+                str(base),
+            ]
+            if mirror:
+                args.append("--mirror")
+            elif j == 0:
+                args.extend(["--reference-run", runs[0]])
+            with redirect_stdout(StringIO()) as output:
+                shadow.main(args)
+            run = json.loads(output.getvalue())["run"]
             runs.append(run)
             shadow.replay(run, tape(j, mirror))
 
@@ -485,10 +530,23 @@ class Scheduled(TestCase):
             known_ms=OPEN + DAY,
             wallets=[dict(address=leaders[0], markets=markets)],
         )
+        from fastapi.testclient import TestClient
+
+        from polysia import web
+
+        def remove_saved():
+            with connect() as db:
+                db.execute("DELETE FROM discovery_selections WHERE address=%s", (leaders[0],))
+                db.execute("DELETE FROM discovery_observations WHERE address=%s", (leaders[0],))
+
+        self.addCleanup(remove_saved)
+        endpoint = "/api/explore-sample"
+        headers = {"origin": "http://localhost", "X-PolySia-Tab": str(uuid4())}
         with (
             TemporaryDirectory() as folder,
             discovery_data.sdk_factory.set(Source),
             patch.dict(os.environ, POLYSIA_DISCOVERY_STUDY=str(Path(folder) / "fills.json")),
+            TestClient(web.application(provider=Source), base_url="http://localhost", headers=headers) as client,
         ):
             Path(folder, "fills.json").write_text(json.dumps(receipts), encoding="utf-8")
             self.request = StartSearch(
@@ -496,13 +554,65 @@ class Scheduled(TestCase):
                 lifetime=self.lifetime,
                 action="start",
                 units=15,
-                minutes=9,
+                minutes=15,
                 cycles=3,
                 enrich=True,
             )
-            self.search, _ = jobs.submit(self.request)
-            jobs.execute(self.search)
-            result = SearchHistory.model_validate(history(SearchLookup(reference=self.tag)))
+            response = client.post(endpoint, json=self.request.model_dump())
+            self.assertEqual(response.status_code, 200, response.text[:240])
+            result = SearchHistory.model_validate(response.json())
+            self.now = result.record.next_due_ms
+
+            def delayed(index):
+                with connect() as db:
+                    self.assertTrue(jobs.read_limits.research_debit.get()(db, self.lifetime, self.now, 1))
+                if index == 1:
+                    raise WorkspaceError(Failure.UNAVAILABLE, "synthetic outage", "rate_limited")
+                return page(index, self.now)
+
+            with self.clock(), patch.object(jobs.sample, "read_page", delayed):
+                jobs.execute(self.tag)
+                paused = next(g for g in jobs.inspect(self.tag)["history"] if g["search"] == self.tag)
+            self.assertEqual((paused["completed"], paused["used"]), (1, result.record.used + 2))
+            self.now = paused["due_ms"]
+
+            def resumed(index):
+                with connect() as db:
+                    self.assertTrue(jobs.read_limits.research_debit.get()(db, self.lifetime, self.now, 1))
+                receipt = page(index, self.now)
+                if index == 2:
+                    receipt["rows"][0]["at"] = receipt["observed_at"]
+                return receipt
+
+            with self.clock(), patch.object(jobs.sample, "read_page", resumed):
+                jobs.execute(self.tag)
+                latest = SearchHistory.model_validate(jobs.inspect(self.tag))
+            self.assertEqual(
+                (latest.record.cycle, latest.record.new_buyers, latest.record.total_buyers), (2, 1, 3)
+            )
+            with self.clock(), patch.object(jobs.sample, "read_page", side_effect=AssertionError):
+                earlier = client.get(endpoint, params={"reference": self.tag, "cycle": 1})
+                self.assertEqual(SearchHistory.model_validate(earlier.json()).sample, result.sample)
+                scope = dict(family="predictions", period="all", category="overall", address=leaders[0])
+                standing = client.get("/api/explore-wallet", params=dict(scope, discovery=result.sample.revision))
+                self.assertEqual(standing.status_code, 200, standing.text[:240])
+                selection = dict(scope, observation_id=standing.json()["observation_id"])
+                saved = client.post("/api/selection", json=selection)
+                self.assertEqual(saved.status_code, 200, saved.text[:240])
+                library = client.get("/api/workspace")
+                original = next(
+                    row["evidence"]["discovery"]
+                    for row in library.json()["selections"]
+                    if row["address"] == leaders[0]
+                )
+                self.assertEqual(original["revision"], result.sample.revision)
+                self.assertEqual(
+                    original["buyer"]["automatic"],
+                    next(
+                        b["automatic"] for b in response.json()["sample"]["buyers"] if b["address"] == leaders[0]
+                    ),
+                )
+                self.assertEqual(SearchHistory.model_validate(jobs.inspect(self.tag)).history, latest.history)
         buyers = result.sample.buyers
         self.assertEqual({b.address for b in buyers}, set(leaders))
         first = next(b for b in buyers if b.address == leaders[0])
@@ -518,6 +628,23 @@ class Scheduled(TestCase):
         self.assertEqual((wallet.turnover, wallet.net, wallet.duration_ms), ("130000000", "10000000", 1000))
         self.assertEqual((wallet.exposure.numerator, wallet.efficiency.numerator), ("100", "1000000000"))
         self.assertEqual(first.automatic.priority.below, 1)
+        self.assertEqual(set(first.automatic.comparison.eligible), set(leaders))
+        self.assertEqual(first.automatic.revision, result.sample.revision)
+        # Disjoint price contexts cannot change the denominator, even when
+        # both added wallets would qualify for their own comparison.
+        panel = {}
+        for j in range(2):
+            events = tape(j, False)
+            basis = dict(start_ms=base, end_ms=base + 15 * DAY + 1)
+            panel[leaders[j]] = dict(events=events, account=dict(basis=basis))
+            other = "0x" + uuid4().hex + "ccddee00"
+            panel[other] = dict(
+                events=[dict(e, price="0.70") if e["side"] == "BUY" else e for e in events],
+                account=dict(basis=basis),
+            )
+        extended = discovery_peers.priorities(panel)
+        self.assertEqual(len(extended), 4)
+        self.assertEqual(extended[leaders[0]][0], first.automatic.priority)
         copy = first.automatic.copy_result
         self.assertEqual(
             (copy.full.net, copy.full.wins, copy.full.losses, copy.full.skipped), ("-1060000", 1, 1, 1)

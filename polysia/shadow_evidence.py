@@ -194,6 +194,8 @@ class UnsupportedActivity(Delivery):
 
 class SourceClock(Delivery):
     side: Literal["TICK"]
+    # Optional recorded feed coverage [covered_from_ms, source_ms) for replay research.
+    covered_from_ms: ReceiptTime = None
     payout: Payout = None
 
 

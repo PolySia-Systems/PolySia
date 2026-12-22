@@ -162,6 +162,9 @@ def main(argv=None):
                        help="Hold through resolution "
                             "or request the remaining copied shares on a later observed sale.")
     start.add_argument("--start-ms", type=int, required=True)
+    role = start.add_mutually_exclusive_group()
+    role.add_argument("--mirror", action="store_true", help="Mirror observed size within the approved replay limits.")
+    role.add_argument("--reference-run", type=UUID, help="Pair this follower with an independent mirror replay.")
     for name, summary in (
         ("replay", "Read a JSON array from stdin and process a bounded replay batch."),
         ("supervise", "Subscribe a public run, retaining its current pause and gap."),
@@ -221,7 +224,8 @@ def main(argv=None):
         case "start-replay":
             with connect() as db:
                 run = create(db, leader=args.leader, budget=args.budget, entry=args.entry, policy=args.policy,
-                             source="replay", start_ms=timestamp(args.start_ms))
+                             source="replay", start_ms=timestamp(args.start_ms),
+                             sizing={"mode":"mirror"} if args.mirror else None, reference_run=args.reference_run)
             result = dict(run=str(run), source="replay", policy=args.policy)
         case "poll":
             from polysia.shadow_public import poll

@@ -70,6 +70,7 @@ def create_schema(db):
         );
     """)
     db.execute("""
+        CREATE INDEX discovery_history_revision ON discovery_history(revision);
         CREATE TABLE discovery_requests (
             reference uuid PRIMARY KEY, search_id uuid NOT NULL REFERENCES discovery_searches(id),
             request jsonb NOT NULL

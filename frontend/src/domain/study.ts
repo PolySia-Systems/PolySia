@@ -1,4 +1,14 @@
-import type { DiscoveryEvidence, Gap, Percentage, TableLayout } from "@/generated/api/types.gen"
+import { scaled } from "./strategy"
+import type {
+  DiscoveryEvidence,
+  Buyer,
+  CapturedResearch,
+  StudyReceipt,
+  Outcomes,
+  Gap,
+  Percentage,
+  TableLayout,
+} from "@/generated/api/types.gen"
 import { instant } from "./instant"
 import { ratio, signed } from "./follower"
 
@@ -31,6 +41,7 @@ export type Reading = {
   value?: string
   unit?: string
   detail: string
+  series?: [string, string][]
   fraction?: [bigint, bigint]
   revision?: string
   source?: string
@@ -58,7 +69,7 @@ const utc = (ms: number) => new Date(ms).toISOString().replace(".000Z", "Z")
 
 // The server owns eligibility, grouping and exact operands. Never attach a
 // simulated measure to a different wallet, publication or observation clock.
-export function studyReadings(address: string, evidence: Evidence): Readings {
+function offlineReadings(address: string, evidence: Evidence): Readings {
   const { buyer, revision, basis } = evidence
   const study = buyer.study
   const observed = instant(basis.observed_at)
@@ -91,11 +102,21 @@ export function studyReadings(address: string, evidence: Evidence): Readings {
     study.method +
     " · " +
     study.source.slice(0, 12)
+  return evidenceReadings(study, context, " · test simulation")
+}
+type Scope = Pick<StudyReceipt, "source"> &
+  Partial<
+    Pick<
+      StudyReceipt,
+      "priority" | "inventory" | "start_ms" | "end_ms" | "capital" | "full" | "recent"
+    >
+  >
+function evidenceReadings(study: Scope, context: string, suffix: string) {
   const read = (p: Percentage | null, detail: string, unit = "%"): Reading => ({
     detail: detail + context,
     value: p ? display(p) : undefined,
     fraction: p ? [BigInt(p.numerator), BigInt(p.denominator)] : undefined,
-    unit: unit + " · test simulation",
+    unit: unit + suffix,
     source: study.source,
   })
   const conflict = read(null, "Conflicting evidence. Check the original receipt.")
@@ -132,7 +153,7 @@ export function studyReadings(address: string, evidence: Evidence): Readings {
         )
   }
   const position = study.inventory
-  if (position) {
+  if (position && study.end_ms !== undefined && study.start_ms !== undefined) {
     const coverage = position.classified + "/" + position.total + " classified"
     const { total, classified, overlapping, duration_ms, efficiency, net, turnover } = position
     const cash =
@@ -200,6 +221,7 @@ export function studyReadings(address: string, evidence: Evidence): Readings {
       !!g.reference_id &&
       !!g.follower_id &&
       g.reference_id !== g.follower_id &&
+      !!capital &&
       BigInt(capital) > 0n &&
       g.reference_capital === capital &&
       g.follower_capital === capital
@@ -267,4 +289,283 @@ export function studyReadings(address: string, evidence: Evidence): Readings {
   if (study.full) values.profit_gap = gap(study.full, "Full window", 512)
   if (study.recent) values.recent_gap = gap(study.recent, "Latest first buys · up to 20", 20)
   return values
+}
+
+// Preserve each source clock and cohort. A later standing, a live comparison
+// and a dated replay can all be valid without describing the same window.
+export function captureFor(buyer: Buyer | undefined, revision?: string) {
+  const capture = buyer?.automatic
+  if (capture && capture.address === buyer?.address && capture.revision === revision) return capture
+}
+export function activityFor(buyer: Buyer, revision: string) {
+  return captureFor(buyer, revision)?.window ?? buyer.activity
+}
+
+export function activityReading(
+  id: "active_days" | "markets" | "average_buy",
+  facts: Buyer["activity"]
+): Reading {
+  switch (id) {
+    case "active_days":
+      return {
+        value: facts?.days.toString(),
+        unit: "UTC days",
+        detail: facts
+          ? "Latest activity " + facts.latest + " · Sample only. Other dates may be missing."
+          : "No attributable trade history in view.",
+      }
+    case "markets":
+      return {
+        value: facts?.markets.toString(),
+        unit: "observed",
+        detail: facts
+          ? "Open and closed counts need inventory."
+          : "No condition-level history in view.",
+      }
+    case "average_buy": {
+      if (!facts?.bought_usdc || !facts.purchased_markets || facts.ambiguous)
+        return {
+          detail: facts?.ambiguous
+            ? "Indistinguishable purchase legs."
+            : "No verified gross purchase amounts.",
+        }
+      const cash = scaled(facts.bought_usdc)
+      const mean = (n: number) => {
+        const divisor = BigInt(n) * 10n ** 250n
+        const rounded = (cash + divisor / 2n) / divisor
+        if (rounded === 0n && cash > 0n) return "<0.000001"
+        return (
+          String(rounded / 1000000n) +
+          "." +
+          (rounded % 1000000n)
+            .toString()
+            .padStart(6, "0")
+            .replace(/0{1,4}$/, "")
+        )
+      }
+      return {
+        value: mean(facts.purchased_markets),
+        unit: "USDC",
+        detail:
+          facts.bought_usdc +
+          " USDC across " +
+          facts.purchased_markets +
+          " markets. Mean " +
+          mean(facts.purchases) +
+          " USDC per observed buy leg before fees. Whole-order grouping unverified.",
+      }
+    }
+  }
+}
+
+function capturedReadings(c: CapturedResearch, observed: bigint): Readings {
+  const values: Readings = {}
+  const detail = c.public
+  const reminder = detail.refresh_due ? " Refresh due at capture." : ""
+  const pending = "Needs a scheduled standing and PnL lookup with spare attempts."
+  values.realized =
+    detail.standing_at && detail.realized != null
+      ? {
+          value: detail.realized,
+          unit: "USDC",
+          detail: "All-time Predictions standing · " + detail.standing_at + "." + reminder,
+        }
+      : {
+          detail: detail.standing_at
+            ? "No all-time result at " + detail.standing_at + "."
+            : pending,
+        }
+  const points = detail.series ?? []
+  values.leader_curve =
+    detail.series_at && detail.change != null && points.length >= 2
+      ? {
+          value: detail.change,
+          unit: "USDC",
+          detail: "Cumulative change · observed " + detail.series_at + "." + reminder,
+          series: points.map((p) => [p.at, p.value ?? "Missing"]),
+        }
+      : { detail: detail.series_at ? "Need two verified endpoints." : pending }
+  const peer = c.comparison
+  if (
+    c.priority &&
+    peer &&
+    peer.eligible.includes(c.address) &&
+    peer.eligible.length === c.priority.peers &&
+    peer.pairs.length === c.priority.events
+  ) {
+    Object.assign(
+      values,
+      evidenceReadings(
+        { priority: c.priority, source: peer.panel },
+        " " +
+          peer.method +
+          " · " +
+          utc(peer.start_ms) +
+          " to " +
+          utc(peer.end_ms) +
+          " · " +
+          peer.excluded +
+          " excluded. Descriptive only.",
+        " · replay"
+      )
+    )
+  } else
+    values.priority = {
+      detail: "Need two comparable replays with at least two matched events each.",
+    }
+  const wallet = c.wallet_inventory
+  if (
+    wallet &&
+    wallet.start_ms < wallet.end_ms &&
+    wallet.end_ms <= wallet.known_ms &&
+    BigInt(wallet.known_ms) * 1000000n <= observed
+  ) {
+    Object.assign(
+      values,
+      evidenceReadings(
+        {
+          inventory: wallet.result,
+          start_ms: wallet.start_ms,
+          end_ms: wallet.end_ms,
+          source: wallet.source,
+        },
+        " Wallet fills · " +
+          utc(wallet.start_ms) +
+          " to " +
+          utc(wallet.end_ms) +
+          " · known " +
+          utc(wallet.known_ms) +
+          ".",
+        ""
+      )
+    )
+  } else
+    values.turnover_return = values.opposite_inventory = {
+      detail:
+        "Supply opening balances, wallet fills and transfers for this period. Public trades alone leave balances unknown.",
+    }
+
+  const r = c.copy_result
+  if (!r || c.copy_status !== "recorded_replay") {
+    const detail = {
+      no_replay: "No recorded copy. Run an independent replay with this wallet.",
+      capacity: "Replay batch full. Check a later sample.",
+      incomplete_replay: "Check the replay journal and settlement evidence.",
+      ambiguous_replay: "Several copies qualify. Pair a single replay with a reference.",
+      recorded_replay: "Missing replay receipt.",
+    }[c.copy_status]
+    for (const id of Object.keys(fields) as FieldId[])
+      if (fields[id][1] === 3) values[id] = { detail }
+    return values
+  }
+  const context =
+    " Replay " +
+    r.run +
+    " · journal " +
+    r.sequence +
+    " · " +
+    utc(r.start_ms) +
+    " to " +
+    utc(r.through_ms) +
+    "." +
+    (r.interrupted ? " Observation interrupted. Recorded outcomes only." : "")
+  const day = 86400000
+  const series: NonNullable<Reading["series"]> = r.daily.map((v, i) => [
+    utc((Math.floor(r.through_ms / day) - 14 + i) * day).slice(0, 10),
+    v === null ? "Missing" : amount(v),
+  ])
+  const last = r.daily[13]
+  values.daily_copy = {
+    value: last === null ? undefined : amount(last),
+    unit: "USD · " + series[13][0],
+    series,
+    detail:
+      "14 completed UTC days. Missing dates need observed intervals and both balances." + context,
+  }
+  const outcomes = (o: Outcomes, recent: boolean) => {
+    const summary =
+      (recent ? "Latest first buys · up to 20. " : "Full window. ") +
+      o.wins +
+      " wins · " +
+      o.losses +
+      " losses · " +
+      o.flats +
+      " flat · " +
+      o.skipped +
+      " skipped · " +
+      o.unresolved +
+      " unresolved."
+    values[recent ? "recent_net" : "copy_net"] = {
+      value: o.net === null ? undefined : amount(o.net),
+      unit: "USD",
+      detail:
+        summary +
+        " Closed subtotal " +
+        amount(o.subtotal) +
+        " USD." +
+        (recent
+          ? ""
+          : " Fees " +
+            amount(r.fees) +
+            " USD included on " +
+            amount(r.capital) +
+            " USD." +
+            (r.return_percent ? " Return " + display(r.return_percent) + "%." : "")) +
+        context,
+    }
+    values[recent ? "recent_wins" : "copy_wins"] = {
+      value: o.win_rate ? display(o.win_rate) : undefined,
+      unit: "%",
+      detail: summary + (o.win_rate ? "" : " Need a non-flat closed market.") + context,
+    }
+  }
+  outcomes(r.full, false)
+  outcomes(r.recent, true)
+  const { profit_factor: factor, average_payoff: payoff } = r.full
+  values.profit_factor = {
+    value: factor ? display(factor) : undefined,
+    unit: "×",
+    detail:
+      (factor
+        ? "Gross wins " +
+          amount(r.full.gross_wins) +
+          " USD / losses " +
+          amount(r.full.gross_losses) +
+          " USD."
+        : "No realized losses.") +
+      (payoff ? " Average win / loss " + display(payoff) + "×." : "") +
+      context,
+  }
+  const needs = {
+    detail:
+      "Need a matching mirror replay. Reference " +
+      r.reference_status.replaceAll("_", " ") +
+      "." +
+      context,
+  }
+  values.profit_gap = values.recent_gap = needs
+  Object.assign(
+    values,
+    evidenceReadings(
+      { full: r.gap, recent: r.recent_gap, capital: r.capital, source: r.run },
+      context,
+      " · replay"
+    )
+  )
+  return values
+}
+export function studyReadings(address: string, evidence: Evidence, offline = false): Readings {
+  const c = captureFor(evidence.buyer, evidence.revision)
+  const observed = instant(evidence.basis.observed_at)
+  if (c && !offline && address === c.address && observed !== undefined)
+    return {
+      ...capturedReadings(c, observed),
+      ...Object.fromEntries(
+        (["active_days", "markets", "average_buy"] as const).map((id) => [
+          id,
+          activityReading(id, activityFor(evidence.buyer, evidence.revision)),
+        ])
+      ),
+    }
+  return offlineReadings(address, evidence)
 }

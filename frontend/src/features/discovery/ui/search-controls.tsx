@@ -2,6 +2,9 @@ import { buyerPageSize } from "@/domain/ranking"
 import { useLayoutEffect, useRef, useState } from "react"
 import { Alert } from "@/components/ui/alert"
 import type { useSample } from "../state/use-sample"
+import { Checkbox } from "@/components/ui/checkbox"
+import { Label } from "@/components/ui/label"
+import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
 import { ChoiceMenu } from "@/components/controls"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
@@ -82,7 +85,99 @@ const durationChoices = {
   "15": "15 minutes",
   "30": "30 minutes",
 }
-const cycleChoices = { "1": "Once", "2": "Twice · 90 s apart" }
+const cycleChoices = {
+  "1": "Once",
+  "2": "Twice · 90 s apart",
+  "3": "Every 5 min · 15 min",
+  "24": "Hourly · 1 day",
+  "90": "Daily · 90 days",
+  "2160": "Hourly · 90 days",
+}
+
+function capOptions(units: number, used: number, ceiling: number) {
+  const steps =
+    units <= 12
+      ? Array.from({ length: units + 1 }, (_, n) => n)
+      : [
+          ...new Set([
+            0,
+            used,
+            ceiling,
+            Math.floor(units / 4),
+            Math.floor(units / 2),
+            Math.floor((3 * units) / 4),
+            units,
+          ]),
+        ].sort((a, b) => a - b)
+  return Object.fromEntries(steps.map((n) => [String(n), n + " attempts"]))
+}
+
+function DatedResult({
+  discovery: d,
+  format,
+}: {
+  discovery: ReturnType<typeof useSample>
+  format: (ms: number) => string
+}) {
+  const { record, opened, status } = d
+  const grant = status?.history.find((g) => g.search === opened)
+  if (!record || !opened || !grant) return null
+  const blocked = d.pending || !!d.uncertain || !grant.available
+  return (
+    <div className="grid gap-2 text-caption tabular-nums">
+      <p role="status">
+        Search {status?.positions.get(opened)} · Check {record.cycle} of {grant.completed} recorded
+        · {record.new_buyers} new buyers · {record.total_buyers} distinct so far · {record.changed}{" "}
+        changed · {record.used} attempts used so far.
+        <strong className="block mt-1">
+          Current schedule · {grant.phase} · {grant.completed}/{grant.cycles} complete ·{" "}
+          {grant.used} spent · cap {grant.ceiling}
+        </strong>
+        {grant.phase === "ready" && " Next check due " + format(grant.due_ms) + "."}
+        {grant.phase === "running" &&
+          grant.reason &&
+          " Automatic retry due " + format(grant.due_ms) + "."}
+        {!grant.closed && grant.phase === "paused" && " Review Scope and limits before resuming."}
+        {grant.closed && " History only."}
+        {record.overlap === "disjoint" &&
+          " No shared trades with the previous check. Activity may be missing."}
+        {record.overlap === "empty" && " An empty sample prevents checking continuity."}
+        {record.late_ms >= 60000 &&
+          " Sampled " + Math.floor(record.late_ms / 60000) + " min after the due time."}
+      </p>
+      <form
+        className="flex flex-wrap gap-2 items-center"
+        onSubmit={(e) => {
+          e.preventDefault()
+          const cycle = Number(new FormData(e.currentTarget).get("cycle"))
+          if (!blocked && Number.isInteger(cycle) && cycle > 0 && cycle <= grant.completed)
+            void d.check(opened, cycle)
+        }}
+      >
+        <Label>
+          Check{" "}
+          <Input
+            key={opened + record.cycle}
+            name="cycle"
+            className="w-24"
+            type="number"
+            min={1}
+            max={grant.completed}
+            required
+            defaultValue={String(record.cycle)}
+            disabled={blocked}
+          />
+        </Label>
+        <Button type="submit" variant="outline" disabled={blocked}>
+          Open check
+        </Button>
+        <Button type="button" variant="outline" disabled={blocked} onClick={() => d.check(opened)}>
+          Latest result
+        </Button>
+      </form>
+    </div>
+  )
+}
 const reasons: Record<string, string> = {
   storage: "Storage margin reached. Check the latest backup.",
   adjusted: "Limit changed. Work is paused.",
@@ -173,6 +268,13 @@ export function SearchControls({
   zone: string
 }) {
   const { limits, status, setLimits } = d
+  const scheduled = limits.cycles > 2
+  const [retiring, setRetiring] = useState<string>()
+  const attempts = scheduled
+    ? Object.fromEntries(
+        [3, 4, 5, 6].map((n) => [String(n * limits.cycles), n * limits.cycles + " attempts"])
+      )
+    : unitChoices
   const blocked = d.pending || !!d.uncertain || d.directoryFailed
   const receipt = d.confirmed?.effect ?? status?.applied
   const latest = status?.history.find((g) => g.search === receipt?.search)
@@ -254,9 +356,16 @@ export function SearchControls({
           {summary}
         </div>
       )}
+      <DatedResult discovery={d} format={format} />
       <Collapsible open={open} onOpenChange={setOpen}>
         <CollapsibleTrigger ref={disclosure} disabled={!!d.uncertain && d.pending}>
-          Scope and limits · {limits.units} attempts · {limits.cycles === 1 ? "once" : "two checks"}
+          Scope and limits · {d.record && "New search · "}
+          {limits.units} attempts ·{" "}
+          {limits.cycles === 1
+            ? "once"
+            : limits.cycles === 2
+              ? "two checks"
+              : limits.cycles + " checks"}
         </CollapsibleTrigger>
         <CollapsibleContent>
           <div className="grid gap-3 pt-2">
@@ -283,32 +392,58 @@ export function SearchControls({
                 label="Cycles"
                 options={cycleChoices}
                 value={String(limits.cycles) as keyof typeof cycleChoices}
-                onChange={(v) =>
-                  setLimits({
-                    ...limits,
-                    cycles: v === "1" ? 1 : 2,
-                    units: Math.max(Number(v) * 3, limits.units),
-                  })
-                }
+                onChange={(v) => {
+                  const cycles = Number(v)
+                  setLimits(
+                    cycles > 2
+                      ? {
+                          cycles,
+                          minutes: cycles === 3 ? 15 : cycles === 24 ? 1440 : 129600,
+                          units: cycles * 5,
+                          enrich: limits.enrich,
+                        }
+                      : {
+                          cycles,
+                          units: scheduled ? 6 : Math.max(cycles * 3, limits.units),
+                          minutes: scheduled ? 5 : limits.minutes,
+                          enrich: false,
+                        }
+                  )
+                }}
               />
-              <ChoiceMenu
+              <ChoiceMenu<string>
                 label="Total public attempts"
-                options={unitChoices}
-                unavailable={(v) => Number(v) < limits.cycles * 3}
-                value={String(limits.units) as keyof typeof unitChoices}
+                options={attempts}
+                unavailable={(v) => Number(v) < limits.cycles * 3 + Number(limits.enrich)}
+                value={String(limits.units)}
                 onChange={(v) => setLimits({ ...limits, units: Number(v) })}
               />
-              <ChoiceMenu
-                label="Grant expires in"
-                options={durationChoices}
-                value={String(limits.minutes) as keyof typeof durationChoices}
-                onChange={(v) => setLimits({ ...limits, minutes: Number(v) })}
-              />
+              {scheduled ? (
+                <Label className="flex items-center gap-2">
+                  <Checkbox
+                    checked={limits.enrich}
+                    disabled={limits.units <= limits.cycles * 3}
+                    onCheckedChange={(enrich) => setLimits({ ...limits, enrich })}
+                  />
+                  Include standing and PnL history
+                </Label>
+              ) : (
+                <ChoiceMenu
+                  label="Grant expires in"
+                  options={durationChoices}
+                  value={String(limits.minutes) as keyof typeof durationChoices}
+                  onChange={(v) => setLimits({ ...limits, minutes: Number(v) })}
+                />
+              )}
             </div>
             <p className="text-caption">
               Up to {limits.units} provider attempts including retries. Reusing an available page
-              costs no attempt. A second check can continue after leaving. Standing lookups are
-              separate.
+              costs no attempt.{" "}
+              {scheduled
+                ? "Matching active schedules share one allowance. The worker continues after you leave. Results expire 90 days after the grant. Extra lookups rotate one buyer at a time and need spare attempts above " +
+                  limits.cycles * 3 +
+                  "."
+                : "A second check can continue after leaving. Standing lookups are separate."}
             </p>
             {!!status?.history.length && (
               <div className="divide-y border-y">
@@ -333,10 +468,24 @@ export function SearchControls({
                     </p>
                     {g.reason && (
                       <p>
-                        {g.reason === "adjusted" && g.used >= g.ceiling
-                          ? "Work paused. No attempts remain under this cap."
-                          : (reasons[g.reason] ??
-                            "The source could not be verified. Check availability before resuming.")}
+                        {g.phase === "running"
+                          ? "Read interrupted. Automatic retry due " +
+                            format(g.due_ms) +
+                            " under this grant."
+                          : g.reason === "adjusted" && g.used >= g.ceiling
+                            ? "Work paused. No attempts remain under this cap."
+                            : (reasons[g.reason] ??
+                              "The source could not be verified. Check availability before resuming.")}
+                      </p>
+                    )}
+                    {g.cycles > 2 && (
+                      <p>
+                        {g.enrich
+                          ? "Standing and PnL lookups included."
+                          : "Extra public lookups off."}{" "}
+                        {g.available &&
+                          g.retain_until_ms &&
+                          "History until " + format(g.retain_until_ms) + "."}
                       </p>
                     )}
                     {g.phase === "ready" && <p>Next check due {format(g.due_ms)}</p>}
@@ -346,12 +495,7 @@ export function SearchControls({
                           label={
                             "Pause and change limit for search " + status.positions.get(g.search)
                           }
-                          options={Object.fromEntries(
-                            Array.from({ length: g.units + 1 }, (_, n) => [
-                              String(n),
-                              n + " attempts",
-                            ])
-                          )}
+                          options={capOptions(g.units, g.used, g.ceiling)}
                           disabled={blocked}
                           value={String(g.ceiling)}
                           prefix="Pause and cap · "
@@ -363,7 +507,7 @@ export function SearchControls({
                         disabled={blocked}
                         onClick={() => d.check(g.search)}
                       >
-                        {g.closed
+                        {g.closed && !(g.cycles > 2 && g.available)
                           ? "Check closed grant"
                           : g.available
                             ? "Open dated result"
@@ -378,15 +522,41 @@ export function SearchControls({
                           Resume within grant
                         </Button>
                       )}
-                      {g.actions?.includes("stop") && (
-                        <Button
-                          variant="ghost"
-                          disabled={blocked}
-                          onClick={() => d.change("stop", g.search, g.generation)}
-                        >
-                          Stop &amp; retire
-                        </Button>
-                      )}
+                      {g.actions?.includes("stop") &&
+                        (retiring === g.control ? (
+                          <div className="grid gap-1">
+                            <p>
+                              Stop future checks and delete this search’s history? Library bookmarks
+                              stay saved.
+                            </p>
+                            <div className="flex flex-wrap gap-2">
+                              <Button variant="outline" onClick={() => setRetiring(undefined)}>
+                                Cancel
+                              </Button>
+                              <Button
+                                disabled={blocked}
+                                onClick={() => {
+                                  setRetiring(undefined)
+                                  void d.change("stop", g.search, g.generation)
+                                }}
+                              >
+                                Delete search history
+                              </Button>
+                            </div>
+                          </div>
+                        ) : (
+                          <Button
+                            variant="ghost"
+                            disabled={blocked}
+                            onClick={() =>
+                              g.cycles > 2
+                                ? setRetiring(g.control!)
+                                : d.change("stop", g.search, g.generation)
+                            }
+                          >
+                            Stop &amp; retire
+                          </Button>
+                        ))}
                     </div>
                   </div>
                 ))}

@@ -93,7 +93,12 @@ export function useColumns(
     pair,
     // Scope the table and both inspectors together. The original Shadow
     // comparison remains available when switching back to My copy.
-    results: question === "study" ? undefined : pair.results,
+    results:
+      question === "study"
+        ? undefined
+        : question === "dated"
+          ? new Map<string, never>()
+          : pair.results,
     question,
     choose,
     applied,

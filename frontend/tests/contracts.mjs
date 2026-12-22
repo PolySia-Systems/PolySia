@@ -212,7 +212,7 @@ test("wire identities, status variants and independently owned representations s
   assert.equal(digest(edited), actual)
   delete schema.properties.address.pattern
   assert.notEqual(digest(edited), actual)
-  assert.equal(actual, "c230b1577faef884b0f57fd0f7d6e0b6199185099177b717f6df557ea0e9989b")
+  assert.equal(actual, "4a5c45e064ce4072be43a19dad9f8c1512db98ff3ac794de8df00d21d4907ba7")
 })
 
 test("comparison reasons permit future tokens but never prose", () => {
@@ -630,6 +630,40 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
     const simulated = { ...board, family: "predictions", discovery: { revision, basis, buyers } }
     const gap = { sort: "profit_gap", descending: true }
     const measure = (key = gap.sort) => observed(simulated, board.rows[0], key)
+    // A scheduled receipt is usable only for its own wallet and publication.
+    const dated = {
+      address: "a",
+      revision,
+      copy_status: "capacity",
+      public: { realized: "0", standing_at: basis.observed_at },
+      window: {
+        days: 4,
+        markets: 3,
+        purchases: 2,
+        purchased_markets: 2,
+        bought_usdc: "11",
+        ambiguous: 0,
+      },
+    }
+    const captured = (change = {}, key = "realized") =>
+      observed(
+        {
+          ...simulated,
+          discovery: {
+            revision,
+            basis,
+            buyers: [{ address: "a", automatic: { ...dated, ...change } }],
+          },
+        },
+        { address: "a", pnl: null },
+        key,
+        new Map()
+      )
+    assert.equal(captured().value, "0")
+    assert.equal(captured({ address: "b" }).value, undefined)
+    assert.equal(captured({ revision: "d".repeat(64) }).value, undefined)
+    assert.equal(captured({}, "average_buy").value, "5.50")
+    assert.match(captured({}, "copy_net").detail, /batch full/)
     const a = buyers[0].study
     for (const broken of [
       { status: "basis", paired: 0, difference: null },

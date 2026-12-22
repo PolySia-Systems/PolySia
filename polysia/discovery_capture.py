@@ -14,7 +14,7 @@ from polysia.discovery_measures import PeerRank, WalletInventory
 from polysia.errors import WorkspaceError
 from polysia.foundation import connect
 from polysia.pricing import milliseconds
-from polysia.research import Strict
+from polysia.research import Address, ObservationId, Strict
 
 
 class Endpoint(Strict):
@@ -32,7 +32,24 @@ class PublicResult(Strict):
     refresh_due: bool = True
 
 
+class MatchedEvent(Strict):
+    event: str
+    wallet: Address
+    control: str
+
+
+class ComparisonProof(Strict):
+    method: Literal["matched-events.v1"]
+    panel: ObservationId
+    start_ms: int
+    end_ms: int
+    eligible: list[Address]
+    excluded: int
+    pairs: list[MatchedEvent]
+
+
 class Automatic(Strict):
+    comparison: ComparisonProof | None = None
     public: PublicResult
     wallet_inventory: WalletInventory | None = None
     copy_status: Literal["no_replay", "recorded_replay", "ambiguous_replay", "incomplete_replay", "capacity"]
@@ -98,7 +115,7 @@ def capture(boards, events, previous, allowance, cycle):
     prior = previous.get("automatic", {}) if previous else {}
     with connect() as db:
         db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-        copies, stamp = available(db, addresses, observed, previous)
+        copies, stamp = available(db, addresses, observed, previous, cycle)
     # Give a different outside buyer the first opportunity for additional
     # evidence each cycle. No fan-out. Only the pre-authorized surplus is used.
     start = cycle % len(addresses)

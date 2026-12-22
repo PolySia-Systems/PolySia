@@ -22,11 +22,12 @@ export function useSample(visible: boolean) {
   const [uncertain, setUnresolved] = useState<Command>()
   const [retryable, setRetryable] = useState(false)
   const [historical, setHistorical] = useState(false)
+  const [record, setRecord] = useState<SearchState["record"]>()
   const [opened, setOpened] = useState<string>()
   const [status, setStatus] = useState<SearchState>()
   const window = useQuery({
-    queryKey: ["discovery", "page", opened, visit?.cursor],
-    queryFn: ({ signal }) => browseBuyers(opened!, first!, visit!.cursor, signal),
+    queryKey: ["discovery", "page", opened, record?.cycle, visit?.cursor],
+    queryFn: ({ signal }) => browseBuyers(opened!, first!, visit!.cursor, signal, record?.cycle),
     enabled: !!(visible && advanced && visit && first && opened),
     retry: false,
     staleTime: Infinity,
@@ -43,7 +44,7 @@ export function useSample(visible: boolean) {
     if (order === "seed" && page === 1) setVisit(undefined)
     else setVisit({ prior: sample, cursor: sample.discovery.revision + ":" + order + ":" + page })
   }
-  const [limits, setLimits] = useState({ units: 6, cycles: 1 as 1 | 2, minutes: 5 })
+  const [limits, setLimits] = useState({ units: 6, cycles: 1, minutes: 5, enrich: false })
   const operation = useRef<ReturnType<typeof trackCommand> | undefined>(undefined)
   const directory = useQuery({
     enabled: visible && advanced,
@@ -57,27 +58,29 @@ export function useSample(visible: boolean) {
     refetchOnWindowFocus: false,
   })
   const [seen, setSeen] = useState<typeof directory.data>()
-  const acquisition = useAction(async (input: Command | string) => {
-    setRetryable(false)
-    if (typeof input !== "string" && status) operation.current ??= trackCommand(input, status)
-    const active = operation.current
-    try {
-      const reply =
-        typeof input === "string"
-          ? await savedSearch(input, undefined, active?.command)
-          : await findTraders(input)
-      const state = active ? await active.confirm(reply.data) : searchView(reply.data, status)
-      operation.current = undefined
-      return { ...reply, state }
-    } catch (error) {
-      if (active) {
-        if (typeof input === "string") setRetryable(missingReceipt(error))
-        else if (!uncertain && refused(error)) operation.current = undefined
-        else setUnresolved(active.command)
+  const acquisition = useAction(
+    async ({ input, cycle }: { input: Command | string; cycle?: number }) => {
+      setRetryable(false)
+      if (typeof input !== "string" && status) operation.current ??= trackCommand(input, status)
+      const active = operation.current
+      try {
+        const reply =
+          typeof input === "string"
+            ? await savedSearch(input, undefined, active?.command, cycle)
+            : await findTraders(input)
+        const state = active ? await active.confirm(reply.data) : searchView(reply.data, status)
+        operation.current = undefined
+        return { ...reply, state }
+      } catch (error) {
+        if (active) {
+          if (typeof input === "string") setRetryable(missingReceipt(error))
+          else if (!uncertain && refused(error)) operation.current = undefined
+          else setUnresolved(active.command)
+        }
+        throw error
       }
-      throw error
     }
-  })
+  )
   // Freshness chooses current controls only. It never selects command evidence.
   if (!uncertain && !acquisition.isPending && directory.data && seen !== directory.data) {
     setSeen(directory.data)
@@ -85,7 +88,7 @@ export function useSample(visible: boolean) {
     if (!status || next.now_ms >= status.now_ms) setStatus(searchView(next, status))
   }
   useProtect(acquisition.isPending || !!uncertain)
-  async function submit(input: Command | string) {
+  async function submit(input: Command | string, cycle?: number) {
     if (
       acquisition.isPending ||
       (uncertain && input !== uncertain.reference && input !== uncertain)
@@ -102,7 +105,7 @@ export function useSample(visible: boolean) {
         if (!grant?.actions?.includes(input.action)) return
       }
     }
-    const reply = await acquisition.run(input)
+    const reply = await acquisition.run({ input, cycle })
     if (!reply) return
     setStatus(reply.state)
     setUnresolved(undefined)
@@ -112,10 +115,12 @@ export function useSample(visible: boolean) {
       setSample(undefined)
       setAnchors({})
       setOpened(undefined)
+      setRecord(undefined)
     }
     if (reply.board) {
       setVisit(undefined)
       setOpened(reply.data.selected!)
+      setRecord(reply.data.record)
       // Retain the inspected identity, including an implicit first row. A
       // replacement sample cannot hand its actions to another participant.
       setAnchors({ "seed:1": subject ?? reply.board.rows[0]?.address })
@@ -128,6 +133,8 @@ export function useSample(visible: boolean) {
     advanced,
     setAdvanced,
     sample,
+    opened,
+    record,
     browse,
     browsing: !!visit && window.isFetching,
     pageError: visit && window.error,
@@ -141,7 +148,7 @@ export function useSample(visible: boolean) {
     uncertain,
     historical,
     retry: retryable && uncertain ? () => submit(uncertain) : undefined,
-    check: (reference: string) => submit(reference),
+    check: (reference: string, cycle?: number) => submit(reference, cycle),
     refresh: directory.refetch,
     scan: () =>
       status &&
@@ -149,7 +156,10 @@ export function useSample(visible: boolean) {
         lifetime: status.lifetime,
         reference: crypto.randomUUID(),
         action: "start",
-        ...limits,
+        units: limits.units,
+        cycles: limits.cycles,
+        minutes: limits.minutes,
+        ...(limits.enrich ? { enrich: true } : {}),
       }),
     limit: (search: string, generation: number, ceiling: number) =>
       status &&

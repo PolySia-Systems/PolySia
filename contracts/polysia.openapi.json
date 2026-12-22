@@ -1556,6 +1556,21 @@
       "CapturedResearch": {
         "additionalProperties": false,
         "properties": {
+          "address": {
+            "pattern": "^0x[0-9a-fA-F]{40}$",
+            "title": "Address",
+            "type": "string"
+          },
+          "comparison": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ComparisonProof"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "copy_result": {
             "anyOf": [
               {
@@ -1590,6 +1605,11 @@
           "public": {
             "$ref": "#/components/schemas/PublicResult"
           },
+          "revision": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Revision",
+            "type": "string"
+          },
           "wallet_inventory": {
             "anyOf": [
               {
@@ -1606,7 +1626,9 @@
         },
         "required": [
           "public",
-          "copy_status"
+          "copy_status",
+          "address",
+          "revision"
         ],
         "title": "CapturedResearch",
         "type": "object"
@@ -1755,6 +1777,59 @@
         "title": "Compare",
         "type": "object"
       },
+      "ComparisonProof": {
+        "additionalProperties": false,
+        "properties": {
+          "eligible": {
+            "items": {
+              "pattern": "^0x[0-9a-fA-F]{40}$",
+              "type": "string"
+            },
+            "title": "Eligible",
+            "type": "array"
+          },
+          "end_ms": {
+            "title": "End Ms",
+            "type": "integer"
+          },
+          "excluded": {
+            "title": "Excluded",
+            "type": "integer"
+          },
+          "method": {
+            "const": "matched-events.v1",
+            "title": "Method",
+            "type": "string"
+          },
+          "pairs": {
+            "items": {
+              "$ref": "#/components/schemas/MatchedEvent"
+            },
+            "title": "Pairs",
+            "type": "array"
+          },
+          "panel": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Panel",
+            "type": "string"
+          },
+          "start_ms": {
+            "title": "Start Ms",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "method",
+          "panel",
+          "start_ms",
+          "end_ms",
+          "eligible",
+          "excluded",
+          "pairs"
+        ],
+        "title": "ComparisonProof",
+        "type": "object"
+      },
       "ControlReceipt": {
         "additionalProperties": false,
         "properties": {
@@ -1899,6 +1974,10 @@
               }
             ]
           },
+          "interrupted": {
+            "title": "Interrupted",
+            "type": "boolean"
+          },
           "recent": {
             "$ref": "#/components/schemas/Outcomes"
           },
@@ -1959,6 +2038,7 @@
           "gap",
           "recent_gap",
           "reference_status",
+          "interrupted",
           "fees",
           "return_percent"
         ],
@@ -5768,6 +5848,31 @@
           "verified"
         ],
         "title": "MarketInterval",
+        "type": "object"
+      },
+      "MatchedEvent": {
+        "additionalProperties": false,
+        "properties": {
+          "control": {
+            "title": "Control",
+            "type": "string"
+          },
+          "event": {
+            "title": "Event",
+            "type": "string"
+          },
+          "wallet": {
+            "pattern": "^0x[0-9a-fA-F]{40}$",
+            "title": "Wallet",
+            "type": "string"
+          }
+        },
+        "required": [
+          "event",
+          "wallet",
+          "control"
+        ],
+        "title": "MatchedEvent",
         "type": "object"
       },
       "MatchedTrade": {
@@ -10042,6 +10147,10 @@
             "title": "Reason",
             "type": "string"
           },
+          "retain_until_ms": {
+            "title": "Retain Until Ms",
+            "type": "integer"
+          },
           "search": {
             "format": "uuid",
             "title": "Search",
@@ -10522,6 +10631,9 @@
               }
             ],
             "title": "Condition"
+          },
+          "covered_from_ms": {
+            "$ref": "#/components/schemas/ReceiptTime"
           },
           "detail": {
             "title": "Detail",

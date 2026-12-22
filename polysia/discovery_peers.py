@@ -5,6 +5,7 @@ from decimal import ROUND_FLOOR, Decimal
 
 from polysia import discovery_measures as metrics
 from polysia.public_identity import outcome_key
+from polysia.discovery_sample import digest
 from polysia.shadow_period import DAY
 
 
@@ -72,13 +73,14 @@ def priorities(peers):
     for address, leg in peers.items():
         basis = leg["account"]["basis"]
         evidence = decisions(leg["events"])
-        contexts = tuple(sorted({ctx[0] for ctx, _ in evidence.values()}))
+        contexts = tuple(sorted({ctx for ctx, _ in evidence.values()}))
         groups[basis["start_ms"], basis["end_ms"], contexts][address] = evidence
     results = {}
-    for panel in groups.values():
+    for (start, end, contexts), panel in groups.items():
         if len(panel) < 2:
             continue
         subjects = []
+        matches = {}
         for address, own in sorted(panel.items()):
             controls = defaultdict(dict)
             for other, rows in sorted(panel.items()):
@@ -86,15 +88,17 @@ def priorities(peers):
                     continue
                 for event, (context, value) in sorted(rows.items()):
                     if event not in own:
-                        controls[context].setdefault(event, value)
+                        controls[context].setdefault(event, (other, value))
             contrasts = []
             used = set()
+            links = []
             for group, (context, value) in sorted(own.items()):
                 control = next((k for k in controls[context] if k not in used), None)
                 if control is None:
                     continue
                 used.add(control)
-                peer = controls[context][control]
+                other, peer = controls[context][control]
+                links.append((group, other, control))
                 if value is None or peer is None:
                     contrasts = []
                     break
@@ -106,9 +110,22 @@ def priorities(peers):
             n = len(contrasts)
             if n < 2:
                 continue
+            matches[address] = links
             mean = Decimal(sum(c["excess"] for c in contrasts)) / n
             margin = Decimal(1_000_000) * (8 * Decimal(20 * len(panel)).ln() / n).sqrt()
             lower = int((mean - margin).to_integral_value(rounding=ROUND_FLOOR))
             subjects.append(metrics.Subject(address=address, peer=dict(events=contrasts, lower=lower)))
-        results.update(metrics.rankings(subjects))
+        panel_id = digest([start, end, contexts, sorted(panel), matches])
+        for address, rank in metrics.rankings(subjects).items():
+            links = matches[address]
+            proof = dict(
+                method="matched-events.v1",
+                panel=panel_id,
+                start_ms=start,
+                end_ms=end,
+                eligible=sorted(matches),
+                excluded=len(panel) - len(matches),
+                pairs=[dict(event=g, wallet=a, control=c) for g, a, c in links],
+            )
+            results[address] = (rank, proof)
     return results

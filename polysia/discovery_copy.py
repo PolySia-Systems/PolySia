@@ -55,6 +55,7 @@ class CopyResult(Strict):
     gap: metrics.Gap | None
     recent_gap: metrics.Gap | None
     reference_status: str
+    interrupted: bool
     fees: metrics.Signed
     return_percent: metrics.Percentage | None
 
@@ -141,16 +142,12 @@ def project(run, cfg, state, rows, observations):
         rows
         and rows[0][1:] == ("activated", start, cfg)
         and start < end
-        and not state["gap"]
         and not any(state.get(k) for k in ("truncated", "disputes", "pending", "interrupted_ms"))
     )
     require(
         not any(
             k
             in {
-                "pause",
-                "resume",
-                "gap",
                 "restored_paused",
                 "copy_result_truncated",
                 "observation_capacity",
@@ -169,10 +166,21 @@ def project(run, cfg, state, rows, observations):
     last_buy = {}
     payouts = {}
     asset_keys = {}
-    covered = set()
+    coverage = []
+    interruptions = []
+    blocked = None
     for seq, kind, at, d in rows:
         require(seq > sequence and start <= at <= end)
         sequence = seq
+        if kind in {"gap", "pause"}:
+            if blocked is None:
+                blocked = at
+            continue
+        if kind == "resume":
+            if blocked is not None:
+                interruptions.append((blocked, at))
+                blocked = None
+            continue
         if kind == "observed":
             key = d["source_id"]
             event = observations[key]
@@ -185,11 +193,10 @@ def project(run, cfg, state, rows, observations):
                 and event["source_ms"] <= event["received_ms"] == at
             )
             recorded.add(key)
-            # Within a gap-free replay, require a recorded source observation
-            # in each day plus a cursor through the closing boundary. A jump
-            # in the clock cannot turn an empty part of the tape into zero.
-            covered.add(event["source_ms"] // DAY * DAY)
             if event["side"] == "TICK":
+                left = event.get("covered_from_ms")
+                if left is not None and start <= left < event["source_ms"]:
+                    coverage.append((left, event["source_ms"]))
                 continue
             require(event["side"] in ("BUY", "SELL", "RESOLVE"))
             manifest.append(
@@ -322,7 +329,31 @@ def project(run, cfg, state, rows, observations):
             for market in metrics.recent_markets((o["condition"], o["first_ms"], o["order"]) for o in orders)
         }
     )
-    terms = digest({k: v for k, v in cfg.items() if k not in ("sizing", "draft")})
+    if blocked is not None:
+        interruptions.append((blocked, end + 1))
+    require((blocked is not None) == bool(state["gap"] or state.get("paused")))
+    interrupted = any(right > min(o["first_ms"] for o in orders) for _, right in interruptions)
+    # A recorded interval can span several days. A pause affects exactly
+    # the intersecting UTC intervals. Never fill a blank day from a trade.
+    covered = set()
+    through = end // DAY * DAY
+    spans = sorted(coverage)
+    for midnight in range(through - 14 * DAY, through, DAY):
+        if any(a < midnight + DAY and b > midnight for a, b in interruptions):
+            continue
+        cursor = midnight
+        for a, b in spans:
+            if a <= cursor:
+                cursor = max(cursor, b)
+        if cursor >= midnight + DAY:
+            covered.add(midnight)
+    terms = digest(
+        {
+            k: (str(micro(v)) if k in ("budget", "entry") else v)
+            for k, v in cfg.items()
+            if k not in ("sizing", "draft", "reference_run")
+        }
+    )
     basis = dict(
         start_ms=start, end_ms=end + 1, capital=micro(ledger.allocated), currency="USD", fees="net", terms=terms
     )
@@ -343,10 +374,12 @@ def project(run, cfg, state, rows, observations):
         orders=orders,
         manifest=manifest,
         mirror=mirror,
+        interrupted=interrupted,
         events=list(observations.values()),
         result=dict(
             run=str(run),
             sequence=sequence,
+            interrupted=interrupted,
             terms=terms,
             capital=str(basis["capital"]),
             fees=str(micro(ledger.fees)),
@@ -366,7 +399,9 @@ def compare(copy, reference):
     status = "missing_reference"
     if reference:
         subject = copy["account"]["address"]
-        if not reference["mirror"]:
+        if reference["interrupted"] or copy["interrupted"]:
+            status = "interrupted"
+        elif not reference["mirror"]:
             status = "unmatched_reference"
         elif (
             copy["manifest"] != reference["manifest"]
@@ -401,69 +436,96 @@ def read_leg(db, run, cfg, state):
     return project(run, cfg, state, rows, dict(observations))
 
 
-def available(db, addresses, cutoff, previous=None):
-    """Select a single independent follower per wallet, never a favorable run.
-
-    The caller owns a repeatable read-only snapshot. Fetch the journals only
-    for bounded candidates and keep unavailable references local to the gap.
-    """
+def available(db, addresses, cutoff, previous=None, cycle=0):
+    """Bound journal work, never select by outcome. The caller holds one read-only snapshot."""
     if not addresses:
         return {}, None
-    candidates = defaultdict(lambda: defaultdict(list))
+    # Empty and inapplicable runs cannot displace a usable recording. Prefer
+    # explicitly paired followers, then the latest start. Never resolve a tie
+    # by profitability, arrival order or an arbitrary UUID.
     rows = db.execute(
         """
-        SELECT id,config,state,(SELECT max(seq) FROM shadow_journal WHERE run_id=r.id) FROM (
-          SELECT id,config,state,row_number() OVER (
-            PARTITION BY config->>'leader',coalesce(config#>>'{sizing,mode}','fixed')='mirror'
-            ORDER BY id) AS candidate
-          FROM shadow_runs WHERE config->>'source'='replay'
-            AND config->>'leader'=ANY(%s) AND (state->>'cursor_ms')::bigint<=%s
-        ) r WHERE candidate<=2 ORDER BY config->>'leader',id""",
+        WITH eligible AS (
+            SELECT id, config->>'leader' AS wallet, (config->>'start_ms')::bigint AS start_ms,
+                   coalesce(config#>>'{sizing,mode}','fixed')='mirror' AS mirror,
+                   config->>'reference_run' AS paired
+            FROM shadow_runs r WHERE config->>'source'='replay'
+                AND config->>'policy'='hold_to_resolution' AND config->>'mode'='shadow'
+                AND config->>'leader'=ANY(%s) AND (state->>'cursor_ms')::bigint<=%s
+                AND EXISTS (SELECT FROM shadow_observations WHERE run_id=r.id AND event->>'side'='BUY')
+        ), candidates AS (
+            SELECT *,row_number() OVER (PARTITION BY wallet ORDER BY (paired IS NOT NULL) DESC,start_ms DESC,id) AS pos
+            FROM eligible WHERE NOT mirror
+        )
+        SELECT c.wallet,c.id,c.paired,c.start_ms,
+               (SELECT array_agg(id) FROM (SELECT id FROM eligible e WHERE e.mirror AND e.wallet=c.wallet
+                   AND e.start_ms=c.start_ms AND (c.paired IS NULL OR e.id::text=c.paired) LIMIT 2) m)
+        FROM candidates c WHERE pos<=2 ORDER BY wallet,pos""",
         (list(addresses), cutoff),
     ).fetchall()
-    stamp = digest([sorted(addresses), [[str(run), cfg, state, seq] for run, cfg, state, seq in rows]])
+    choices = {}
+    for wallet, run, paired, started, refs in rows:
+        if wallet not in choices:
+            choices[wallet] = (run, paired, started, refs or [])
+        else:
+            old = choices[wallet]
+            if old[2] == started and bool(old[1]) == bool(paired):
+                choices[wallet] = None
+    answers = {a: dict(copy_status="ambiguous_replay") for a, v in choices.items() if not v}
+    queue = [a for a, v in choices.items() if v]
+    if not queue:
+        return answers, None
+    limit = 24
+    offset = (cycle * limit) % len(queue) if len(queue) > limit else 0
+    selected = (queue[offset:] + queue[:offset])[:limit]
+    for address in set(queue) - set(selected):
+        answers[address] = dict(copy_status="capacity")
+    ids = []
+    for address in selected:
+        run, _, _, refs = choices[address]
+        ids.append(run)
+        if len(refs) == 1:
+            ids.extend(refs)
+    records = db.execute(
+        """SELECT id,config,state,(SELECT max(seq) FROM shadow_journal WHERE run_id=r.id)
+                           FROM shadow_runs r WHERE id=ANY(%s) ORDER BY id""",
+        (ids,),
+    ).fetchall()
+    stamp = digest(
+        [
+            sorted(addresses),
+            answers,
+            [[str(k), cfg, state, seq] for k, cfg, state, seq in records],
+            [[a, len(choices[a][3])] for a in selected],
+        ]
+    )
     if previous and previous.get("replay_stamp") == stamp:
         return {
-            key: {k: v for k, v in entry.items() if k in ("copy_status", "copy_result", "priority")}
+            key: {k: v for k, v in entry.items() if k in ("copy_status", "copy_result", "priority", "comparison")}
             for key, entry in previous["automatic"].items()
         }, stamp
-    for run, cfg, state, _ in rows:
-        role = "reference" if cfg.get("sizing", {}).get("mode") == "mirror" else "copy"
-        candidates[cfg["leader"]][role].append((run, cfg, state))
+    sources = {key: (cfg, state) for key, cfg, state, _ in records}
 
-    def resolve(runs):
-        if len(runs) != 1:
-            return None
+    def resolve(run):
         try:
-            return read_leg(db, *runs[0])
+            return read_leg(db, run, *sources[run])
         except ValueError, TypeError, KeyError, ArithmeticError, IndexError:
             return None
 
-    answers = {}
     peers = {}
-    for index, (address, roles) in enumerate(candidates.items()):
-        if index >= 24:
-            answers[address] = dict(copy_status="capacity")
+    for address in selected:
+        run, paired, _, refs = choices[address]
+        follower = resolve(run)
+        if not follower:
+            answers[address] = dict(copy_status="incomplete_replay")
             continue
-        follower = resolve(roles["copy"])
-        reference = resolve(roles["reference"])
-        if follower or reference:
-            peers[address] = follower or reference
-        if follower:
-            result = compare(follower, reference)
-            if roles["reference"] and result.reference_status == "missing_reference":
-                result.reference_status = (
-                    "ambiguous_reference" if len(roles["reference"]) > 1 else "unverified_reference"
-                )
-            answers[address] = dict(copy_result=result.model_dump(), copy_status="recorded_replay")
-        else:
-            answers[address] = dict(
-                copy_status="ambiguous_replay"
-                if len(roles["copy"]) > 1
-                else "incomplete_replay"
-                if roles["copy"]
-                else "no_replay"
-            )
-    for address, rank in discovery_peers.priorities(peers).items():
-        answers[address]["priority"] = rank.model_dump()
+        reference = resolve(refs[0]) if len(refs) == 1 else None
+        result = compare(follower, reference)
+        if (refs or paired) and reference is None:
+            result.reference_status = "ambiguous_reference" if len(refs) > 1 else "unverified_reference"
+        answers[address] = dict(copy_result=result.model_dump(), copy_status="recorded_replay")
+        if not follower["interrupted"]:
+            peers[address] = follower
+    for address, (rank, proof) in discovery_peers.priorities(peers).items():
+        answers[address].update(priority=rank.model_dump(), comparison=proof)
     return answers, stamp

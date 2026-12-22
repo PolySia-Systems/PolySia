@@ -150,7 +150,7 @@ def cohort(boards, events):
                                  priority=priority(cutoff, datetime.fromisoformat(last_buy)))
         automatic = events.get("automatic", {}).get(address)
         if automatic:
-            findings[address]["automatic"] = automatic
+            findings[address]["automatic"] = dict(automatic, address=address, revision=revision)
         study = events.get("studies", {}).get(address)
         if study:
             findings[address]["study"] = dict(study, revision=revision)
@@ -170,12 +170,12 @@ def ordered_buyers(frame, order):
         return [r for r in rows if r["priority"] == "light"]
     if order == "small":
         def average(r):
-            facts = r["activity"]
+            facts = r.get("automatic",{}).get("window") or r["activity"]
             n = facts["purchased_markets"]
             cash = facts["bought_usdc"]
             return (not cash or not n, Fraction(cash)/n if cash and n else 0, r["address"])
         return sorted(rows, key=average)
-    return sorted(rows, key=lambda r: (-r["activity"][order], r["address"]))
+    return sorted(rows, key=lambda r: (-(r.get("automatic",{}).get("window") or r["activity"])[order], r["address"]))
 
 
 def read_page(index):

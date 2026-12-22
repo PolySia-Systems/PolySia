@@ -6,7 +6,14 @@ import { scaled } from "@/domain/strategy"
 import { signedScale, differenceText, canScale } from "./amounts"
 import { instant } from "@/domain/instant"
 import type { ExploreDetailResponse } from "@/generated/api/types.gen"
-import { fields, studyReadings, type Reading, type FieldId } from "@/domain/study"
+import {
+  activityReading,
+  activityFor,
+  fields,
+  studyReadings,
+  type Reading,
+  type FieldId,
+} from "@/domain/study"
 export { fields, groups, type Reading, type FieldId } from "@/domain/study"
 export const ids = Object.keys(fields) as FieldId[]
 export const questions = {
@@ -15,9 +22,9 @@ export const questions = {
   risk: "Risk",
   copy: "My copy",
 }
-export const studyQuestions = { ...questions, study: "Test simulation" }
-export type Question = keyof typeof studyQuestions
+export type Question = keyof typeof questions | "study" | "dated"
 const presets: Record<Question, FieldId[]> = {
+  dated: ids,
   study: [
     "wallet",
     "priority",
@@ -182,22 +189,28 @@ export function observed(
   const known = results?.get(row.address)?.[id]
   if (known && (!known.revision || known.revision === board.discovery?.revision)) return known
   const buyer = board.discovery?.buyers.find((r) => r.address === row.address)
-  if (buyer?.study && board.discovery && board.family === "predictions") {
+  if ((buyer?.study || buyer?.automatic) && board.discovery && board.family === "predictions") {
     const { revision, basis } = board.discovery
-    const reading = studyReadings(row.address, { buyer, revision, basis })[id]
+    const reading = studyReadings(
+      row.address,
+      { buyer, revision, basis },
+      !results && !!buyer.study
+    )[id]
     if (
       reading &&
-      (id === "profit_gap" || id === "recent_gap") &&
+      fields[id][1] === 3 &&
       results &&
       Array.from(results.values()).some((report) => report.copy_net)
     )
       return {
-        detail:
-          "Shadow has no paired reference. Choose Test simulation to inspect the separate study.",
+        detail: buyer.automatic
+          ? "Choose Dated sample to inspect the recorded replay separately."
+          : "Shadow has no paired reference. Choose Test simulation to inspect the separate study.",
       }
     if (reading) return reading
   }
-  const facts = buyer?.activity
+  const facts =
+    (buyer && board.discovery && activityFor(buyer, board.discovery.revision)) || undefined
   switch (id) {
     case "wallet":
       return { value: row.address, detail: buyer ? "Outside both boards" : "All-time board" }
@@ -211,54 +224,9 @@ export function observed(
             : "Check this wallet’s all-time standing.",
       }
     case "active_days":
-      return {
-        value: facts?.days.toString(),
-        unit: "UTC days",
-        detail: facts
-          ? "Latest activity " + facts.latest + " · Sample only. Other dates may be missing."
-          : "No attributable trade history in view.",
-      }
     case "markets":
-      return {
-        value: facts?.markets.toString(),
-        unit: "observed",
-        detail: facts
-          ? "Open and closed counts need inventory."
-          : "No condition-level history in view.",
-      }
-    case "average_buy": {
-      if (!facts?.bought_usdc || !facts.purchased_markets || facts.ambiguous)
-        return {
-          detail: facts?.ambiguous
-            ? "Indistinguishable purchase legs."
-            : "No verified gross purchase amounts.",
-        }
-      const cash = scaled(facts.bought_usdc)
-      const mean = (n: number) => {
-        const divisor = BigInt(n) * 10n ** 250n
-        const rounded = (cash + divisor / 2n) / divisor
-        if (rounded === 0n && cash > 0n) return "<0.000001"
-        return (
-          String(rounded / 1000000n) +
-          "." +
-          (rounded % 1000000n)
-            .toString()
-            .padStart(6, "0")
-            .replace(/0{1,4}$/, "")
-        )
-      }
-      return {
-        value: mean(facts.purchased_markets),
-        unit: "USDC",
-        detail:
-          facts.bought_usdc +
-          " USDC across " +
-          facts.purchased_markets +
-          " markets. Mean " +
-          mean(facts.purchases) +
-          " USDC per observed buy leg before fees. Whole-order grouping unverified.",
-      }
-    }
+    case "average_buy":
+      return activityReading(id, facts)
     case "turnover_return":
       return {
         detail: facts?.turnover_usdc
@@ -315,7 +283,9 @@ export function readingOrder(
   const key = layout.sort
   if (!key || orderHeld(board, key, results, compatible)) return board.rows
   const values = new Map(board.rows.map((r) => [r.address, observed(board, r, key, results)]))
-  const amounts = new Map(board.discovery?.buyers.map((b) => [b.address, b.activity]))
+  const amounts = new Map(
+    board.discovery?.buyers.map((b) => [b.address, activityFor(b, board.discovery!.revision)])
+  )
   return [...board.rows].sort((a, b) => {
     const av = values.get(a.address)?.value,
       bv = values.get(b.address)?.value

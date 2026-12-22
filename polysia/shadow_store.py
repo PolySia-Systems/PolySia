@@ -79,7 +79,7 @@ def read(db, run_id, *, locked=False):
     return row
 
 
-def create(db, *, leader, budget, entry, policy, source, start_ms, draft=None, sizing=None, rules=None):
+def create(db, *, leader, budget, entry, policy, source, start_ms, draft=None, sizing=None, rules=None, reference_run=None):
     validate_mode()
     if not re.fullmatch(r"0x[0-9a-f]{40}", leader) or policy not in EXIT_POLICIES:
         raise ValueError("A single wallet and a supported policy are required")
@@ -98,6 +98,13 @@ def create(db, *, leader, budget, entry, policy, source, start_ms, draft=None, s
                   risk="entire allocated stake at risk", book_model="L1_MBP",
                   engine_version=required_package_version("nautilus-trader"),
                   sdk_version=required_package_version("polymarket-client"))
+    if reference_run is not None:
+        reference, _ = read(db, reference_run)
+        if (source != "replay" or sizing or reference.get("sizing",{}).get("mode") != "mirror"
+                or any(reference.get(k)!=config[k] for k in ("leader","start_ms","policy","source","mode"))
+                or any(Decimal(reference[k])!=Decimal(config[k]) for k in ("budget","entry"))):
+            raise ValueError("Choose a mirror replay for this wallet, start time, policy, budget and entry.")
+        config["reference_run"] = str(reference_run)
     if rules is not None:
         raise ValueError("Independent runs do not support advanced rules. Use Shared supplied Replay.")
     if sizing is not None:

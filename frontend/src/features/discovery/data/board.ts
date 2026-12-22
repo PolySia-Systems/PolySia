@@ -45,6 +45,7 @@ function inOrder(earlier: Observation, later: Observation) {
     earlier.search === later.search &&
     earlier.units === later.units &&
     earlier.cycles === later.cycles &&
+    !!earlier.enrich === !!later.enrich &&
     earlier.minutes === later.minutes &&
     earlier.expires_ms === later.expires_ms &&
     earlier.generation <= later.generation &&
@@ -165,7 +166,17 @@ export function searchView(data: Ledger, before?: SearchState, submitted?: Comma
   }
 }
 
-function history(data: Ledger, reference?: string, submitted?: Command, cursor?: string) {
+function normalized(command: Command) {
+  return command.action === "start" ? { enrich: false, ...command } : command
+}
+
+function history(
+  data: Ledger,
+  reference?: string,
+  submitted?: Command,
+  cursor?: string,
+  cycle?: number
+) {
   const selected = data.history.find((r) => r.search === data.selected)
   const { request, applied } = data
   if (
@@ -196,6 +207,7 @@ function history(data: Ledger, reference?: string, submitted?: Command, cursor?:
             (applied.generation !== 1 || applied.used !== 0 || applied.completed !== 0)) ||
           request.units !== applied.units ||
           request.cycles !== applied.cycles ||
+          !!request.enrich !== !!applied.enrich ||
           request.minutes !== applied.minutes ||
           request.units !== applied.ceiling
         : request.search !== applied.search ||
@@ -205,22 +217,42 @@ function history(data: Ledger, reference?: string, submitted?: Command, cursor?:
       (submitted
         ? !selected.current ||
           data.lifetime !== submitted.lifetime ||
-          !identical(request, submitted)
+          !identical(normalized(request), normalized(submitted))
         : selected.search !== reference || request.action !== "start") ||
       (selected.current && request.lifetime !== data.lifetime)
     )
       mismatch()
   }
-  const historical = !!selected?.closed
+  const record = data.record
+  if (
+    (cycle !== undefined && cycle !== record?.cycle) ||
+    !!record !== (!!data.sample && !!selected && selected.cycles > 2) ||
+    (record &&
+      (!selected ||
+        record.cycle < 1 ||
+        record.cycle > selected.completed ||
+        record.used > selected.used ||
+        record.observed_at !== data.sample?.basis.observed_at))
+  )
+    mismatch()
+  const historical = !!selected?.closed && !record
   return {
     data,
     historical,
     board: data.sample && !historical ? sampleBoard(data.sample, cursor) : undefined,
   }
 }
-export async function savedSearch(reference?: string, signal?: AbortSignal, submitted?: Command) {
-  const result = await searchHistory({ ...policy(signal), query: reference ? { reference } : {} })
-  return history(result.data, reference, submitted)
+export async function savedSearch(
+  reference?: string,
+  signal?: AbortSignal,
+  submitted?: Command,
+  cycle?: number
+) {
+  const result = await searchHistory({
+    ...policy(signal),
+    query: reference ? { reference, cycle } : {},
+  })
+  return history(result.data, reference, submitted, undefined, cycle)
 }
 export async function findTraders(body: Command) {
   const { data } = await exploreSample({ ...policy(undefined, 40000), body })
@@ -231,10 +263,11 @@ export async function browseBuyers(
   reference: string,
   original: Board,
   cursor: string,
-  signal: AbortSignal
+  signal: AbortSignal,
+  cycle?: number
 ) {
-  const result = await searchHistory({ ...policy(signal), query: { reference, cursor } })
-  const { board } = history(result.data, reference, undefined, cursor)
+  const result = await searchHistory({ ...policy(signal), query: { reference, cursor, cycle } })
+  const { board } = history(result.data, reference, undefined, cursor, cycle)
   if (!board?.discovery || !identical(original.discovery?.basis, board.discovery.basis))
     throw new ReadError("This sample is no longer available. Reopen the search to check it.")
   return board

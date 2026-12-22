@@ -1,5 +1,6 @@
 import { fields, studyReadings, type FieldId } from "@/domain/study"
 import { Label } from "@/components/ui/label"
+import { ObservationSeries } from "@/components/observation-series"
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible"
 import { Alert } from "@/components/ui/alert"
 import { formatDecimal } from "@/financial/decimal"
@@ -89,6 +90,7 @@ export function BookmarkView({
                   {reading.value === undefined ? "Unavailable" : reading.value + " " + reading.unit}
                 </strong>
                 <p>{reading.detail}</p>
+                <ObservationSeries rows={reading.series} />
               </div>
             ))}
           </CollapsibleContent>

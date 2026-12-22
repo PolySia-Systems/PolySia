@@ -94,6 +94,8 @@ class ObservedActivity(Strict):
 
 
 class CapturedResearch(Automatic):
+    address: Address
+    revision: ObservationId
     window: ObservedActivity = None
 
 
@@ -258,6 +260,7 @@ class AppliedSearch(SearchReference):
 
 
 class SearchGrant(Strict):
+    retain_until_ms: int = None
     enrich: bool = False
     control: Identifier | None
     settled: bool

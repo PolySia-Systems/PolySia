@@ -35,13 +35,28 @@ Start with the map. A result applies only to its stated milestone, release and e
 
 ### Scheduled Predictions evidence
 
-A fresh schema 14 workspace accepts a finite schedule through the existing search operation. Three to 2,160 checks share up to 90 days and 12,960 physical attempts. Allow at least three units per check and at least twice the check count minus one minutes. The supervisor skips missed slots. Retryable failures defer the next attempt under the same grant, counters and installation policy. Expiry prevents new reads. The existing retention window ends 24 hours after expiry, or sooner on explicit retirement. A saved decision keeps its own evidence.
+A fresh schema 14 workspace accepts 3–2,160 checks through the existing search operation. A grant covers at most 90 days and 12,960 physical attempts. For N checks allow at least 3N attempts and 2N − 1 minutes. The worker preserves the original schedule, leaves at least 90 seconds between checks and skips missed slots. Retryable failures defer work under the same grant and counters. Expiry ends acquisition. Scheduled history remains readable for 90 days after expiry, or until explicit retirement. One or two checks retain their original 24-hour grace period. A saved decision keeps its own evidence.
 
-Only an explicit `enrich` choice with spare units permits optional standings and monthly history. A check rotates to at most one wallet with missing or hour-old observations. The worker reserves three units per future check before optional reads. It counts every admitted attempt including retries. The sample records the original times, cumulative spend, changes, newly observed buyers and overlap. A disjoint or overlapping page cannot establish continuous coverage. Rolling counts cover the observed 21 days at most. Ambiguous transfers suppress monetary totals for the affected wallet.
+Only explicit `enrich` permission with spare attempts allows standing and monthly PnL reads. Each check considers one outside buyer with missing or hour-old observations. The worker reserves three attempts per future check before those lookups. Retries use the same physical admission path. A check records original source times, spend, changes, new buyers and overlap. Rolling activity covers up to 21 observed days. Ambiguous transfers suppress affected amounts. Even overlapping pages can miss trades.
 
-[Isolated checks](../tests/test_discovery_history.py) exercise raw public fixtures, storage bounds, interruption and recovery, conflicting inputs, dated results and the 500-participant page. Copy outcomes require an independent, supported hold-to-resolution Replay journal. Profit gaps require a separate exact-sized reference on matching terms. The 14 daily changes use completed UTC days on the simulation clock. Unmarked positions or missing daily observations leave gaps. Peer priority compares recorded, context-matched events and is descriptive. These tests establish no live coverage, profitability or predictive calibration.
+**Reproduce on an isolated nontrading workspace.** [Scheduled](../tests/test_discovery_history.py) starts independent replays with the operator CLI, ingests raw events and wallet fills, starts the search over HTTP, interrupts a check, recovers with a new buyer and reopens the original through a separate standing, selection and Library read. The fixture uses an injected SDK provider. Explicit database debit cases cover physical admission separately.
 
-For wallet efficiency and simultaneous exposure, the same bounded input below also accepts [FillBatch](../polysia/discovery_measures.py) using `predictions-fills.v1`. Supply raw, scoped wallet and condition identities, ordered fills with unique IDs, signed transfers, fees, rebates, opening and closing token quantities, completeness and knowledge times. The worker calculates both measures. A cash contradiction can leave verified inventory overlap intact. A public sample alone cannot prove custody, fees or a complete ledger.
+- Use `python -m polysia.shadow start-replay --leader ADDRESS --budget 100 --entry 4.04 --policy hold_to_resolution --start-ms START --mirror` for the reference. For the copy use the same arguments with `--reference-run UUID` in place of `--mirror`. Supply each independent run with its recorded JSON array through `python -m polysia.shadow replay UUID` on standard input. See the [replay inputs](../polysia/shadow_evidence.py) and the [working example](../tests/test_discovery_history.py). A reference must match opportunities, terms and observed size. A tie or an interruption affecting the comparison withholds the gap. A tick's `covered_from_ms` attests an observed interval up to its exclusive `source_ms`. Daily changes need a covered UTC day and both balances. A trade alone cannot establish coverage.
+- For efficiency and two-sided exposure supply a [FillBatch](../polysia/discovery_measures.py) using `predictions-fills.v1` under the file limits below. Include wallet and condition identities, ordered fills with unique IDs, signed transfers, fees, rebates, opening and closing quantities, completeness and knowledge times. The worker computes both results. A cash contradiction can leave verified overlap intact.
+- In an isolated Compose project use an optional local override like this for both capture processes. Put the UTF-8 test input in a dedicated directory beside the override at the project root. Keep it outside version control. Replace the file atomically between checks. With no file, public data and separately verified replay outcomes remain available.
+
+```yaml
+x-research-input: &input
+  environment:
+    POLYSIA_DISCOVERY_STUDY: /research/fills.json
+  volumes:
+    - ./local-input:/research:ro
+services:
+  app: *input
+  shadow-worker: *input
+```
+
+**Evidence and limits.** A local synthetic browser run used the compiled application and recorded HTTP responses at 390 and 1440 pixels. Dated sample showed the address and all 16 measures for one buyer. A second buyer lacked the reference and wallet records and retained independent results. Opening check 1 after check 2 and saving it preserved the original comparison. The first buyer showed −1.06 USD net, 50% wins and a gap of 8.94 USD against 7.88 USD. The first two daily results were +2.98 and −4.04 USD. [The comparison](../polysia/discovery_peers.py) records method, window, panel, excluded count and actual matched events. The percentile describes this observed panel. Real coverage, predictive calibration and human usability remain unverified.
 
 ### Supplied Predictions study
 
