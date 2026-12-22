@@ -140,16 +140,19 @@ export function Navigation<T extends string>({
       header={
         <header>
           <SidebarHeader
-            className={mobile ? "px-3 py-1.5" : collapsed ? "justify-center" : "ps-2 mb-2"}
+            className={
+              mobile ? "px-3 py-1.5" : collapsed ? "justify-center" : "ps-2 pe-target mb-2"
+            }
           >
             <Logo compact={mobile || collapsed || mode === "rail"} home={() => navigate(home)} />
-            <SidebarTrigger location={location} />
+            {mode !== "wide" && <SidebarTrigger location={location} />}
             {mobile && appearance}
           </SidebarHeader>
         </header>
       }
     >
       <nav aria-label="Workspace" className="flex flex-col gap-5 flex-1">
+        {mode === "wide" && <SidebarTrigger location={location} />}
         <SidebarContent className="gap-7">
           {group("Research")}
           {group("Simulations")}

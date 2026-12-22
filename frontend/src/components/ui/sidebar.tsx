@@ -143,7 +143,7 @@ function SidebarTrigger({ location }: { location: string }) {
       variant="ghost"
       size="icon"
       title={collapsed ? "Expand navigation" : "Collapse navigation"}
-      className="text-muted-foreground"
+      className={cn("text-muted-foreground", collapsed ? "self-center" : "absolute top-3 end-3")}
       aria-expanded={!collapsed}
       aria-label={collapsed ? "Expand navigation" : "Collapse navigation"}
       onClick={toggleSidebar}
