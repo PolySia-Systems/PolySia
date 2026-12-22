@@ -56,7 +56,9 @@ services:
   shadow-worker: *input
 ```
 
-**Evidence and limits.** A local synthetic browser run used the compiled application and recorded HTTP responses at 390 and 1440 pixels. Dated sample showed the address and all 16 measures for one buyer. A second buyer lacked the reference and wallet records and retained independent results. Opening check 1 after check 2 and saving it preserved the original comparison. The first buyer showed −1.06 USD net, 50% wins and a gap of 8.94 USD against 7.88 USD. The first two daily results were +2.98 and −4.04 USD. [The comparison](../polysia/discovery_peers.py) records method, window, panel, excluded count and actual matched events. The percentile describes this observed panel. Real coverage, predictive calibration and human usability remain unverified.
+**Evidence and limits.** A local synthetic browser run used the compiled application and recorded HTTP responses at 390 and 1440 pixels. Dated sample showed the address and all 16 measures for one buyer. A second buyer lacked the reference and wallet records and retained independent results. Opening check 1 after check 2 and saving it preserved the original comparison. The first buyer showed −1.06 USD net, 50% wins and a gap of 8.94 USD against 7.88 USD. The first two daily results were +2.98 and −4.04 USD. [The comparison](../polysia/discovery_peers.py) records method, window, panel, excluded count and actual matched events. The percentile describes this observed panel. Raw observations may be incomplete. Real coverage, predictive calibration and human usability remain unverified.
+
+**Recovery check.** With check 2 visible, block the read of check 1. Confirm the warning identifies check 2 next to the control at narrow and desktop sizes. Retry the read and check that no search was submitted. An inconsistent purchase count, repeated control event or false endpoint difference must withhold only the affected measures, including when sorting.
 
 ### Supplied Predictions study
 

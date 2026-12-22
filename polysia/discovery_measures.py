@@ -207,6 +207,7 @@ class Inventory(Strict):
 
 
 class WalletInventory(Strict):
+    address: Address
     source: ObservationId
     start_ms: Millis
     end_ms: Millis
@@ -464,7 +465,7 @@ def with_study(page):
             receipts={}
             for w in batch.wallets:
                 if w.address in buyers and identities[w.address]==1 and w.markets:
-                    receipts[w.address]=WalletInventory(source=sha256(raw).hexdigest(),
+                    receipts[w.address]=WalletInventory(address=w.address,source=sha256(raw).hexdigest(),
                         start_ms=batch.start_ms,end_ms=batch.end_ms,known_ms=batch.known_ms,
                         result=inventory(w.markets,batch)).model_dump()
             return dict(page,wallet_receipts=receipts) if receipts else page

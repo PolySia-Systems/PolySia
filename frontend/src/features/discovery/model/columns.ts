@@ -3,7 +3,7 @@ import type { TableLayout } from "@/generated/api/types.gen"
 import type { Board, Trader } from "./markets"
 export type { TableLayout }
 import { scaled } from "@/domain/strategy"
-import { signedScale, differenceText, canScale } from "./amounts"
+import { cumulativeChange, differenceText } from "@/domain/amounts"
 import { instant } from "@/domain/instant"
 import type { ExploreDetailResponse } from "@/generated/api/types.gen"
 import {
@@ -86,19 +86,9 @@ export function historyReading(data: ExploreDetailResponse): Reading {
   const rows = data.rows,
     first = rows[0],
     last = rows.at(-1)
-  const stamps = rows.map((r) => instant(r.at))
-  const observed = instant(data.observed_at)
-  if (
-    !last ||
-    rows.length < 2 ||
-    !first.value ||
-    !last.value ||
-    observed === undefined ||
-    stamps.some((t, i) => t === undefined || t > observed || (i > 0 && t <= stamps[i - 1]!)) ||
-    rows.some((r) => r.value !== null && !canScale(r.value))
-  )
+  const diff = cumulativeChange(rows, instant(data.observed_at))
+  if (!last || diff === undefined)
     return { detail: "Need two ordered cumulative endpoints known at observation." }
-  const diff = signedScale(last.value) - signedScale(first.value)
   const value = differenceText(diff)
   return {
     value,
@@ -283,22 +273,11 @@ export function readingOrder(
   const key = layout.sort
   if (!key || orderHeld(board, key, results, compatible)) return board.rows
   const values = new Map(board.rows.map((r) => [r.address, observed(board, r, key, results)]))
-  const amounts = new Map(
-    board.discovery?.buyers.map((b) => [b.address, activityFor(b, board.discovery!.revision)])
-  )
   return [...board.rows].sort((a, b) => {
     const av = values.get(a.address)?.value,
       bv = values.get(b.address)?.value
     if (av === undefined || bv === undefined)
       return Number(av === undefined) - Number(bv === undefined)
-    if (key === "average_buy") {
-      const x = amounts.get(a.address)!,
-        y = amounts.get(b.address)!
-      const delta =
-        scaled(x.bought_usdc!) * BigInt(y.purchased_markets) -
-        scaled(y.bought_usdc!) * BigInt(x.purchased_markets)
-      return (delta < 0n ? -1 : delta > 0n ? 1 : 0) * (layout.descending ? -1 : 1)
-    }
     const af = values.get(a.address)?.fraction,
       bf = values.get(b.address)?.fraction
     if (af && bf) {

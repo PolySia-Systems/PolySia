@@ -1,6 +1,6 @@
 """Bounded capture for scheduled Discovery. No writes or dispatch on presentation paths."""
 
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal, localcontext
 from typing import Annotated, Literal
 
@@ -23,6 +23,8 @@ class Endpoint(Strict):
 
 
 class PublicResult(Strict):
+    address: Address
+    captured_at: str | None = None
     standing_at: str | None = None
     realized: str | None = None
     series_at: str | None = None
@@ -39,6 +41,8 @@ class MatchedEvent(Strict):
 
 
 class ComparisonProof(Strict):
+    address: Address
+    priority: PeerRank
     method: Literal["matched-events.v1"]
     panel: ObservationId
     start_ms: int
@@ -54,7 +58,6 @@ class Automatic(Strict):
     wallet_inventory: WalletInventory | None = None
     copy_status: Literal["no_replay", "recorded_replay", "ambiguous_replay", "incomplete_replay", "capacity"]
     copy_result: CopyResult | None = None
-    priority: PeerRank | None = None
 
 
 def due(stamp, observed):
@@ -64,13 +67,18 @@ def due(stamp, observed):
 def details(address, prior, allowance, observed):
     # This is bounded enrichment only. A missing standing must not discard a
     # valid curve. Never infer a lifetime number from a month of change points.
-    public = PublicResult.model_validate(prior or {})
+    public = (
+        PublicResult.model_validate(prior)
+        if prior and prior.get("address") == address
+        else PublicResult(address=address)
+    )
     pending = sorted(
         (getattr(public, k) or "", k) for k in ("standing_at", "series_at") if due(getattr(public, k), observed)
     )
     public.refresh_due = bool(pending)
     if not allowance or not pending:
         return public
+    before = public.standing_at, public.series_at
     for _, field in pending[:allowance]:
         try:
             if field == "standing_at":
@@ -94,10 +102,14 @@ def details(address, prior, allowance, observed):
                     public.change = None
                     if len(items) >= 2 and items[0].value is not None and items[-1].value is not None:
                         with localcontext() as ctx:
-                            ctx.prec = 400
+                            # Up to 512 integral and 256 fractional digits plus a carry.
+                            ctx.prec = 769
                             public.change = format(Decimal(items[-1].value) - Decimal(items[0].value), "f")
         except WorkspaceError, ValueError, TypeError, ArithmeticError:
             continue
+    # Optional reads finish after the trade page. Keep their own cutoff on reuse.
+    if before != (public.standing_at, public.series_at):
+        public.captured_at = datetime.now(UTC).isoformat()
     public.refresh_due = due(public.standing_at, observed) or due(public.series_at, observed)
     count = int(public.realized is not None) + int(public.change is not None)
     public.status = ("unavailable", "partial", "complete")[count]

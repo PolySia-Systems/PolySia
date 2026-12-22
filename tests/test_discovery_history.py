@@ -690,10 +690,15 @@ class Scheduled(TestCase):
         self.assertEqual(first.automatic.window.bought_usdc, "12")
         public = first.automatic.public
         self.assertEqual((public.realized, public.change), ("-1.12", "2"))
+        self.assertEqual(public.address, first.address)
+        for stamp in (public.standing_at, public.series_at):
+            self.assertLessEqual(datetime.fromisoformat(stamp), datetime.fromisoformat(public.captured_at))
+        self.assertEqual(first.automatic.wallet_inventory.address, first.address)
+        self.assertEqual(first.automatic.comparison.address, first.address)
         wallet = first.automatic.wallet_inventory.result
         self.assertEqual((wallet.turnover, wallet.net, wallet.duration_ms), ("130000000", "10000000", 1000))
         self.assertEqual((wallet.exposure.numerator, wallet.efficiency.numerator), ("100", "1000000000"))
-        self.assertEqual(first.automatic.priority.below, 1)
+        self.assertEqual(first.automatic.comparison.priority.below, 1)
         self.assertEqual(set(first.automatic.comparison.eligible), set(leaders))
         self.assertEqual(first.automatic.revision, result.sample.revision)
         # Disjoint price contexts cannot change the denominator, even when
@@ -710,7 +715,7 @@ class Scheduled(TestCase):
             )
         extended = discovery_peers.priorities(panel)
         self.assertEqual(len(extended), 4)
-        self.assertEqual(extended[leaders[0]][0], first.automatic.priority)
+        self.assertEqual(extended[leaders[0]][0], first.automatic.comparison.priority)
         copy = first.automatic.copy_result
         outcomes = copy.full.outcomes
         self.assertEqual((outcomes.net, outcomes.wins, outcomes.losses, outcomes.skipped), ("-1060000", 1, 1, 1))

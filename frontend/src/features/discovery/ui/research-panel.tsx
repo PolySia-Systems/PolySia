@@ -92,15 +92,6 @@ export function ResearchPanel({
           {sample.withheld} buyer records withheld. Event details or timing could not be verified.
         </Alert>
       )}
-      {discovery.error && !discovery.uncertain && (
-        <Alert>
-          {discovery.error.message} {sample && "Previous sample retained."}
-          {(!discovery.status ||
-            (discovery.directoryFailed && !discovery.status.conflicts.length)) && (
-            <Button onClick={() => discovery.refresh()}>Check search history</Button>
-          )}
-        </Alert>
-      )}
     </Card>
   )
 }

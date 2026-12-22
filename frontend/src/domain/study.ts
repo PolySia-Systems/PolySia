@@ -1,3 +1,4 @@
+import { canScale, cumulativeChange, signedScale } from "./amounts"
 import { scaled } from "./strategy"
 import type {
   DiscoveryEvidence,
@@ -126,6 +127,7 @@ function evidenceReadings(study: Scope, context: string, suffix: string) {
     const valid =
       peer.events >= 2 &&
       peer.peers >= 2 &&
+      peer.below >= 0 &&
       peer.tied > 0 &&
       peer.below + peer.tied <= peer.peers &&
       peer.survives === BigInt(peer.without_best) > 0n &&
@@ -329,6 +331,19 @@ export function activityReading(
             ? "Indistinguishable purchase legs."
             : "No verified gross purchase amounts.",
         }
+      if (
+        !Number.isSafeInteger(facts.purchases) ||
+        !Number.isSafeInteger(facts.purchased_markets) ||
+        facts.purchased_markets < 1 ||
+        facts.purchased_markets > facts.purchases ||
+        facts.purchased_markets > facts.markets ||
+        !canScale(facts.bought_usdc) ||
+        facts.bought_usdc.startsWith("-") ||
+        (facts.turnover_usdc != null &&
+          (!canScale(facts.turnover_usdc) ||
+            signedScale(facts.turnover_usdc) < scaled(facts.bought_usdc)))
+      )
+        return { detail: "Conflicting purchase counts or amounts. Check the original activity." }
       const cash = scaled(facts.bought_usdc)
       const mean = (n: number) => {
         const divisor = BigInt(n) * 10n ** 250n
@@ -345,6 +360,7 @@ export function activityReading(
       }
       return {
         value: mean(facts.purchased_markets),
+        fraction: [cash, BigInt(facts.purchased_markets)],
         unit: "USDC",
         detail:
           facts.bought_usdc +
@@ -390,23 +406,35 @@ function windowEvidence(o: Outcomes, size: number) {
 function capturedReadings(c: CapturedResearch, observed: bigint): Readings {
   const values: Readings = {}
   const detail = c.public
+  const cutoff = detail.address === c.address ? instant(detail.captured_at) : undefined
+  const known = (stamp: string | null | undefined) => {
+    const at = instant(stamp)
+    return at !== undefined && cutoff !== undefined && at <= cutoff
+  }
   const reminder = detail.refresh_due ? " Refresh due at capture." : ""
   const pending = "Needs a scheduled standing and PnL lookup with spare attempts."
   values.realized =
-    detail.standing_at && detail.realized != null
+    known(detail.standing_at) && detail.realized != null && canScale(detail.realized)
       ? {
           value: detail.realized,
           unit: "USDC",
           detail: "All-time Predictions standing · " + detail.standing_at + "." + reminder,
         }
       : {
-          detail: detail.standing_at
-            ? "No all-time result at " + detail.standing_at + "."
-            : pending,
+          detail: !detail.standing_at
+            ? pending
+            : known(detail.standing_at) && detail.realized == null
+              ? "No all-time result at " + detail.standing_at + "."
+              : "Standing could not be verified for this wallet.",
         }
   const points = detail.series ?? []
+  const delta = cumulativeChange(points, instant(detail.series_at))
   values.leader_curve =
-    detail.series_at && detail.change != null && points.length >= 2
+    known(detail.series_at) &&
+    delta !== undefined &&
+    detail.change != null &&
+    canScale(detail.change) &&
+    signedScale(detail.change) === delta
       ? {
           value: detail.change,
           unit: "USDC",
@@ -428,20 +456,27 @@ function capturedReadings(c: CapturedResearch, observed: bigint): Readings {
       : undefined
   const peer = c.comparison
   if (
-    c.priority &&
-    peer &&
+    peer?.priority &&
+    peer.address === c.address &&
     r &&
     !r.interrupted &&
     peer.start_ms === r.start_ms &&
     peer.end_ms === r.through_ms + 1 &&
+    peer.method === "matched-events.v1" &&
     peer.eligible.includes(c.address) &&
-    peer.eligible.length === c.priority.peers &&
-    peer.pairs.length === c.priority.events
+    new Set(peer.eligible.map((address) => address.toLowerCase())).size === peer.eligible.length &&
+    peer.excluded >= 0 &&
+    peer.pairs.every(
+      (p) => p.wallet.toLowerCase() !== c.address.toLowerCase() && p.event && p.control
+    ) &&
+    new Set(peer.pairs.flatMap((p) => [p.event, p.control])).size === 2 * peer.pairs.length &&
+    peer.eligible.length === peer.priority.peers &&
+    peer.pairs.length === peer.priority.events
   ) {
     Object.assign(
       values,
       evidenceReadings(
-        { priority: c.priority, source: peer.panel },
+        { priority: peer.priority, source: peer.panel },
         " " +
           peer.method +
           " · " +
@@ -461,6 +496,7 @@ function capturedReadings(c: CapturedResearch, observed: bigint): Readings {
   const wallet = c.wallet_inventory
   if (
     wallet &&
+    wallet.address === c.address &&
     wallet.start_ms < wallet.end_ms &&
     wallet.end_ms <= wallet.known_ms &&
     BigInt(wallet.known_ms) * 1000000n <= observed

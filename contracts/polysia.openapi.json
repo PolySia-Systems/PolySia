@@ -1592,16 +1592,6 @@
             "title": "Copy Status",
             "type": "string"
           },
-          "priority": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/PeerRank"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "public": {
             "$ref": "#/components/schemas/PublicResult"
           },
@@ -1780,6 +1770,11 @@
       "ComparisonProof": {
         "additionalProperties": false,
         "properties": {
+          "address": {
+            "pattern": "^0x[0-9a-fA-F]{40}$",
+            "title": "Address",
+            "type": "string"
+          },
           "eligible": {
             "items": {
               "pattern": "^0x[0-9a-fA-F]{40}$",
@@ -1813,12 +1808,17 @@
             "title": "Panel",
             "type": "string"
           },
+          "priority": {
+            "$ref": "#/components/schemas/PeerRank"
+          },
           "start_ms": {
             "title": "Start Ms",
             "type": "integer"
           }
         },
         "required": [
+          "address",
+          "priority",
           "method",
           "panel",
           "start_ms",
@@ -7705,6 +7705,22 @@
       "PublicResult": {
         "additionalProperties": false,
         "properties": {
+          "address": {
+            "pattern": "^0x[0-9a-fA-F]{40}$",
+            "title": "Address",
+            "type": "string"
+          },
+          "captured_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Captured At"
+          },
           "change": {
             "anyOf": [
               {
@@ -7775,6 +7791,9 @@
             "type": "string"
           }
         },
+        "required": [
+          "address"
+        ],
         "title": "PublicResult",
         "type": "object"
       },
@@ -12754,6 +12773,11 @@
       "WalletInventory": {
         "additionalProperties": false,
         "properties": {
+          "address": {
+            "pattern": "^0x[0-9a-fA-F]{40}$",
+            "title": "Address",
+            "type": "string"
+          },
           "end_ms": {
             "$ref": "#/components/schemas/Millis"
           },
@@ -12773,6 +12797,7 @@
           }
         },
         "required": [
+          "address",
           "source",
           "start_ms",
           "end_ms",

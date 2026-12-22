@@ -1,7 +1,7 @@
 import { useState, useMemo } from "react"
 import { instant } from "@/domain/instant"
 import { matchingDefinitions } from "@/domain/ranking"
-import { canScale, differenceText, signedScale } from "../model/amounts"
+import { canScale, differenceText, signedScale } from "@/domain/amounts"
 import type { Board, Trader } from "../model/markets"
 export const comparisonLimit = 3
 type Picked = { row: Trader; board: Board }

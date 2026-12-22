@@ -283,6 +283,10 @@ export function SearchControls({
   const [open, setOpen] = useState(false)
   const rechecking = useRef(false)
   const disclosure = useRef<HTMLButtonElement>(null)
+  const failure = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (d.error && d.record && !d.uncertain) failure.current?.scrollIntoView({ block: "nearest" })
+  }, [d.error, d.record, d.uncertain])
   const action = d.confirmed?.action
   const summary = !d.uncertain && receipt && latest && action && action !== "start" && (
     <p role="status" className="text-caption">
@@ -357,6 +361,17 @@ export function SearchControls({
         </div>
       )}
       <DatedResult discovery={d} format={format} />
+      {d.error && !d.uncertain && (
+        <Alert ref={failure} className="mb-0">
+          {d.error.message}{" "}
+          {d.record
+            ? "Still showing check " + d.record.cycle + "."
+            : d.sample && "Previous sample retained."}
+          {(!d.status || (d.directoryFailed && !d.status.conflicts.length)) && (
+            <Button onClick={() => d.refresh()}>Check search history</Button>
+          )}
+        </Alert>
+      )}
       <Collapsible open={open} onOpenChange={setOpen}>
         <CollapsibleTrigger ref={disclosure} disabled={!!d.uncertain && d.pending}>
           Scope and limits · {d.record && "New search · "}
