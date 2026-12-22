@@ -4,7 +4,9 @@ Start at [project state](docs/project-state.md) and check [authority](AGENTS.md)
 
 ## Assign work
 
-The coordinator specifies the outcome, due criteria, exact base, owner, allowed environment and effects, allowance and stop condition. Choose work, routing and verification by complexity, uncertainty, consequence and total cost per accepted outcome. Preserve product, authority, evidence and independent acceptance requirements.
+Scope the outcome, due criteria, exact base, owner, allowed environment and effects, allowance and stop condition in the existing task or handoff; no separate paperwork for routine work. Choose work, routing and verification by complexity, uncertainty, consequence and total cost per accepted outcome.
+
+Negligible, low and moderate-risk work defaults to a direct route in the current qualified session when sufficient: load relevant context, make the bounded change and run the smallest decisive affected check. Do not delegate, repeat a capability survey or require a separate review solely for routine reversible work. Keep named role pins for delegated work; measure comparable bounded tasks before proposing any change to pins. High-risk or consequential work uses the qualified owner and independent review at the affected boundary, including failure and recovery. Critical work also requires verified authority, safeguards, recovery and full validation of affected guarantees before acting. Preserve all mandatory product, authority, evidence and qualification requirements at every level.
 
 | Responsibility | Model and reasoning | Route |
 | --- | --- | --- |
@@ -16,11 +18,11 @@ The coordinator specifies the outcome, due criteria, exact base, owner, allowed 
 | Cleanup and evidence collection | GPT-6.2 Sol xhigh (default) | Suitable built-in support agent; scoped hygiene, dependency/reference tracing, or evidence acquisition, not independent acceptance. Lighter supported effort only as justified below. |
 | Deep audit | GPT-6.2 Sol xhigh | Suitable support agent for substantial investigation or analysis; use the reviewer for independent acceptance. |
 
-Compare the [project defaults](.codex/config.toml), and live role mappings with the linked TOML pins and available efforts. Named roles take their model and effort from those files. Verify the coordinator launch override separately. A parseable effort may be unavailable and a role may override a spawn request. Suspend suspect dispatch, reload the trusted checkout in a fresh session and resolve missing or conflicting mappings. After a routing or checkout change confirm model, effort, context origin and checkout in client invocation metadata.
+When routing is needed, compare the [project defaults](.codex/config.toml) and live role mappings with the linked TOML pins and available efforts. Named roles take their model and effort from those files. Verify the coordinator launch override separately. A parseable effort may be unavailable and a role may override a spawn request. Suspend suspect dispatch, reload the trusted checkout in a fresh session and resolve missing or conflicting mappings. After a routing or checkout change confirm model, effort, context origin and checkout in client invocation metadata.
 
 Only bounded, low-risk built-in Sol support may use a justified lower effort such as high or medium. Keep named pins. If dispatch is unavailable use a supported separate session with the approved settings, scope and revision. Otherwise record the gap and advance independent work. Escalate only affected routine work to the core route when consequences, uncertainty or stalled progress warrant it.
 
-**Scheduling** · Delegate independent work proactively when it shortens the critical path, improves focus or provides meaningful independent evidence. Group coupled edits. Adjust scheduling, route, depth and concurrency within policy without routine approval. Account for actual harness slots, contention and quotas. Give parallel writers separate worktrees, ownership, ports and data. Assign one writer to shared financial contracts, schema, locks and deployment. Worktrees share host privileges and provider limits. Record actual isolation. Use a nontrading namespace for review, enforce read-only access where available and exclude signing credentials.
+**Scheduling** · Delegate independent work when it materially shortens the critical path, improves focus or provides required independent evidence; do not create dispatch overhead for a direct task. Group coupled edits. Adjust scheduling, route, depth and concurrency within policy without routine approval. Account for actual harness slots, contention and quotas. Give parallel writers separate worktrees, ownership, ports and data. Assign one writer to shared financial contracts, schema, locks and deployment. Worktrees share host privileges and provider limits. Record actual isolation. Use a nontrading namespace for review, enforce read-only access where available and exclude signing credentials.
 
 **Allowance** · Apply the [Master Plan limits](POLYSIA_MASTER_PLAN.md#10-delivery-sequence-and-engineering-harness) and tighter assignment bounds. Start eligible CI and observation early. Advance other work during bounded waits or checkpoint. Use supported native Goals where required or helpful within the same outcome, criteria and limits. Track active effort, wall time and observable credits separately. Reserve review, correction and integration time. No unapproved costs or inferred balances. Carry failed rounds across routes and sessions. Enforce the stop before another assignment, report the trigger and required owner decision, and change method within bounds. Further rounds on the stopped approach require explicit owner authorization. Record the reason and allowance when adapting a permitted default. Keep missing critical proof open. Escalate only owner-only scope, cost, authority and irreversible decisions. Obtain acknowledgment of a consequential foundation revision before dependent work resumes.
 
@@ -41,7 +43,9 @@ Separate checks performed from inspected reports, claims and assumptions. For ea
 
 ## Edit and test the workspace
 
-Fetch current `origin/main`. After [locked setup](README.md#preview-discovery) activate the same Python environment. In a local shell without fixture or CI overrides run this from the checkout root.
+Before new work after integration, confirm the preceding PR's merge in GitHub, fetch `origin/main` and compare the finished topic and current main trees. A clean merged topic is not a fresh base after a squash merge. Start new work from current `origin/main` (on an appropriate new branch), retaining any unique or unfinished work; never reset a dirty or divergent checkout. Retire merged local branches only after verifying merge, unique work, worktrees and deletion authority. No remote deletion is implied. Fetching alone does not change an old topic's merge base or clear Git-derived outstanding checks.
+
+After [locked setup](README.md#preview-discovery) activate the same Python environment. In a local shell without fixture or CI overrides run this from the checkout root.
 
 ```sh
 python tools/check.py

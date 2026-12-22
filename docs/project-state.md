@@ -2,9 +2,9 @@
 
 ## Current source and continuation
 
-[Protected main](https://github.com/PolySia-Systems/PolySia/commits/main) includes [05B](https://github.com/PolySia-Systems/PolySia/pull/64), [the audit](https://github.com/PolySia-Systems/PolySia/pull/65), [Design](https://github.com/PolySia-Systems/PolySia/pull/66) and [Block 06 Discovery](https://github.com/PolySia-Systems/PolySia/pull/67). [Fresh schema](../polysia/storage_schema.py) is 13. Keep schema 12 stores on their matching release and tools. Use the [qualified runtime](technical-baseline.md). Check the actual branch and [CI](https://github.com/PolySia-Systems/PolySia/actions) separately from [acceptance](acceptance.md#requirement-map).
+[Protected main](https://github.com/PolySia-Systems/PolySia/commits/main) is the integration source. Resolve the current revision and integration status from Git and GitHub and check [CI](https://github.com/PolySia-Systems/PolySia/actions) separately from [acceptance](acceptance.md#requirement-map). [Fresh schema](../polysia/storage_schema.py) is 13. Keep schema 12 stores on their matching release and tools. Use the [qualified runtime](technical-baseline.md).
 
-Current scope is decision consistency and local feedback before further Block 06 work. The owner authorized isolated nontrading checks and draft publication with CI. [Block 06 obligations](acceptance.md#evidence-by-decision) and [interface release gates](acceptance.md#interface-qualification) remain open. The bounded public exercise is consumed. Prior schema and recovery permissions do not extend to a new change. No external installation, private access, funding, trading or merge.
+[Block 06 obligations](acceptance.md#evidence-by-decision) and [interface release gates](acceptance.md#interface-qualification) remain open. The bounded public exercise is consumed. Prior schema and recovery permissions do not extend to a new change. No external installation, private access, funding, trading or merge without current owner authorization.
 
 No current Helsinki installation is verified. The owner reports a return to a pre-installation snapshot. Earlier release receipts describe their tested revisions only. Resume work solely from a current owner assignment. A checkout, test result or prior assignment grants no access, installation, trading or integration authority.
 
