@@ -396,6 +396,7 @@ class Scheduled(TestCase):
         from types import SimpleNamespace
 
         from polysia import discovery_copy, discovery_peers, shadow
+        from polysia.discovery_capture import MatchedEvent
         from polysia.shadow_evidence import validate_replay
         from polysia.shadow_period import DAY
         from tests.research_fixture import Page, PublicObservations
@@ -727,6 +728,16 @@ class Scheduled(TestCase):
         self.assertEqual(len(panels), 2)
         self.assertEqual(extended[leaders[0]], panel_id)
         self.assertEqual(panels[panel_id], group.model_dump())
+        # Both ends of every link use the original event identity, without coercion.
+        match = dict(event="111", wallet=leaders[0], control="9" * 31)
+        self.assertEqual(MatchedEvent(**match).model_dump(), match)
+        for invalid in ("0", "0111", "1.0", "1e2", " 5", "5\n", "9" * 32, 5, None):
+            for side in ("event", "control"):
+                with self.assertRaises(ValueError):
+                    MatchedEvent(**{**match, side: invalid})
+        events = tape(0, False)
+        self.assertTrue(discovery_peers.decisions(events))
+        self.assertFalse(discovery_peers.decisions([*events, dict(side="BUY", event_id="0111")]))
         copy = first.automatic.copy_result
         outcomes = copy.full.outcomes
         self.assertEqual((outcomes.net, outcomes.wins, outcomes.losses, outcomes.skipped), ("-1060000", 1, 1, 1))

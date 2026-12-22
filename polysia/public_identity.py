@@ -2,6 +2,17 @@
 
 from decimal import Decimal
 import re
+from typing import Annotated
+
+from pydantic import Field
+
+
+EVENT_ID_PATTERN = r"^[1-9][0-9]{0,30}$"
+EventId = Annotated[str, Field(pattern=EVENT_ID_PATTERN)]
+
+
+def valid_event_id(value):
+    return isinstance(value, str) and re.fullmatch(EVENT_ID_PATTERN, value) is not None
 
 
 def condition_key(value):

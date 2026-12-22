@@ -4,7 +4,7 @@ from collections import defaultdict
 from decimal import ROUND_FLOOR, Decimal
 
 from polysia import discovery_measures as metrics
-from polysia.public_identity import outcome_key
+from polysia.public_identity import outcome_key, valid_event_id
 from polysia.discovery_sample import digest
 from polysia.shadow_period import DAY
 
@@ -14,7 +14,9 @@ def decisions(events):
     groups = defaultdict(list)
     terminal = {}
     for event in events:
-        if event["side"] == "BUY" and event.get("event_id"):
+        if event["side"] == "BUY" and event.get("event_id") is not None:
+            if not valid_event_id(event["event_id"]):
+                return {}
             groups[event["event_id"]].append(event)
         if event["side"] == "RESOLVE":
             key = event["asset"]

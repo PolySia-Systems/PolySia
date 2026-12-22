@@ -14,6 +14,7 @@ from polysia.discovery_measures import PeerRank, WalletInventory
 from polysia.errors import WorkspaceError
 from polysia.foundation import connect
 from polysia.pricing import milliseconds
+from polysia.public_identity import EventId
 from polysia.research import Address, ObservationId, Strict
 
 
@@ -35,9 +36,9 @@ class PublicResult(Strict):
 
 
 class MatchedEvent(Strict):
-    event: str
+    event: EventId
     wallet: Address
-    control: str
+    control: EventId
 
 
 class PanelMember(Strict):

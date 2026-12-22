@@ -212,7 +212,7 @@ test("wire identities, status variants and independently owned representations s
   assert.equal(digest(edited), actual)
   delete schema.properties.address.pattern
   assert.notEqual(digest(edited), actual)
-  assert.equal(actual, "fb196d7b64b698ce8d7f03d5c3129767ca5b77e73b0da60c5b7f184b6444f395")
+  assert.equal(actual, "bb4fddb43a0418886300f39ad1adde0316024880e0235b4c19007de8e3540524")
 })
 
 test("comparison reasons permit future tokens but never prose", () => {
@@ -609,15 +609,19 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
     assert.equal(count(coverage("gap", 0)), 1)
     assert.equal(count(coverage("gap", 1)), 1)
     assert.deepEqual(coverage("gap", 1, true).slice(0, 5), [true, false, true, true, false])
-    const board = { rows: [{ address: "a" }, { address: "b" }] }
+    const alice = "0x" + "a".repeat(40)
+    const bob = "0x" + "b".repeat(40)
+    const controlWallet = "0x" + "c".repeat(40)
+    const outsider = "0x" + "d".repeat(40)
+    const board = { rows: [{ address: alice }, { address: bob }] }
     const results = new Map([
-      ["a", { copy_net: { value: "1" } }],
-      ["b", { copy_net: { value: "2" } }],
+      [alice, { copy_net: { value: "1" } }],
+      [bob, { copy_net: { value: "2" } }],
     ])
     const sort = { sort: "copy_net", descending: true }
     assert.deepEqual(readingOrder(sort, board, results, true), [board.rows[1], board.rows[0]])
     assert.equal(readingOrder(sort, board, results, false), board.rows)
-    results.delete("a")
+    results.delete(alice)
     assert.equal(readingOrder(sort, board, results, true), board.rows)
     // Two distinct fractions render alike. Sorting must use the frozen operands.
     const supplied = JSON.parse(readFileSync("../tests/study.json", "utf8"))
@@ -632,11 +636,11 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
     const measure = (key = gap.sort) => observed(simulated, board.rows[0], key)
     // A scheduled receipt is usable only for its own wallet and publication.
     const dated = {
-      address: "a",
+      address: alice,
       revision,
       copy_status: "capacity",
       public: {
-        address: "a",
+        address: alice,
         realized: "0",
         standing_at: basis.observed_at,
         captured_at: new Date(supplied.known_ms + 2).toISOString(),
@@ -664,15 +668,15 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
             revision,
             basis: { ...basis, panels },
             issuedMs: supplied.known_ms + 2,
-            buyers: [{ address: "a", automatic: { ...dated, ...change } }],
+            buyers: [{ address: alice, automatic: { ...dated, ...change } }],
           },
         },
-        { address: "a", pnl: null },
+        { address: alice, pnl: null },
         key,
         new Map()
       )
     assert.equal(captured().value, "0")
-    assert.equal(captured({ address: "b" }).value, undefined)
+    assert.equal(captured({ address: bob }).value, undefined)
     assert.equal(captured({ revision: "d".repeat(64) }).value, undefined)
     assert.equal(captured({}, "average_buy").value, "5.50")
     const curve = dated.public
@@ -701,7 +705,7 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
     assert.equal(captured(invalidStanding).value, undefined)
     assert.equal(captured(invalidStanding, "leader_curve").value, "2")
     for (const key of ["realized", "leader_curve"])
-      assert.equal(captured({ public: { ...curve, address: "b" } }, key).value, undefined)
+      assert.equal(captured({ public: { ...curve, address: bob } }, key).value, undefined)
     for (const patch of [
       { purchases: 0 },
       { purchased_markets: 4 },
@@ -719,8 +723,8 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
         revision,
         basis,
         buyers: [
-          { address: "a", automatic: { ...dated, window: { ...dated.window, purchases: 0 } } },
-          { address: "b", automatic: { ...dated, address: "b" } },
+          { address: alice, automatic: { ...dated, window: { ...dated.window, purchases: 0 } } },
+          { address: bob, automatic: { ...dated, address: bob } },
         ],
       },
     }
@@ -746,7 +750,7 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
       average_payoff: { numerator: "10000000", denominator: "1000000" },
     }
     const replay = {
-      leader: "a",
+      leader: alice,
       run: a.full.follower_id,
       reference_run: a.full.reference_id,
       sequence: 10,
@@ -762,8 +766,8 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
       reference_status: "paired",
       interrupted: false,
     }
-    const first = { event: "1", wallet: "b", control: "3" }
-    const second = { event: "2", wallet: "c", control: "4" }
+    const first = { event: "1", wallet: bob, control: "3" }
+    const second = { event: "2", wallet: controlWallet, control: "4" }
     const priority = {
       score: { numerator: "200", denominator: "2" },
       below: 1,
@@ -774,12 +778,12 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
       lower: "-3341292",
       without_best: "0",
     }
-    const aMember = { address: "a", priority, pairs: [first, second] }
+    const aMember = { address: alice, priority, pairs: [first, second] }
     const bMember = {
-      address: "b",
+      address: bob,
       pairs: [
-        { event: "3", wallet: "a", control: "1" },
-        { event: "4", wallet: "a", control: "2" },
+        { event: "3", wallet: alice, control: "1" },
+        { event: "4", wallet: alice, control: "2" },
       ],
       priority: {
         ...priority,
@@ -788,7 +792,7 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
         score: { numerator: "0", denominator: "2" },
       },
     }
-    const unranked = { address: "c", priority: null, pairs: [] }
+    const unranked = { address: controlWallet, priority: null, pairs: [] }
     const panel = {
       method: "matched-events.v1",
       start_ms: replay.start_ms,
@@ -800,6 +804,17 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
     // Only the subject needs to be on this page. Its matched control can be unranked.
     assert.equal(captured(compared, "priority", panels).value, "100.00")
     assert.equal(captured(compared, "priority").value, undefined)
+    const longest = "9".repeat(31)
+    const boundaryPanel = JSON.parse(
+      JSON.stringify(panel, (key, value) =>
+        (key === "event" || key === "control") && value === "1" ? longest : value
+      )
+    )
+    assert.equal(captured(compared, "priority", { [revision]: boundaryPanel }).value, "100.00")
+    assert.equal(
+      captured({ ...compared, panel: "bad" }, "priority", { bad: panel }).value,
+      undefined
+    )
     const tied = { ...priority, below: 0, tied: 2, score: { numerator: "100", denominator: "2" } }
     const draw = {
       ...panel,
@@ -821,10 +836,11 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
       priority,
     ]
     const badGroups = [
+      [aMember, bMember, unranked, { ...unranked, address: "invalid" }],
       [aMember, aMember, unranked],
       [aMember, bMember],
-      [aMember, bMember, { ...unranked, address: "d" }],
-      [aMember, bMember, unranked, { ...unranked, address: "A" }],
+      [aMember, bMember, { ...unranked, address: outsider }],
+      [aMember, bMember, unranked, { ...unranked, address: "0x" + "A".repeat(40) }],
       [aMember, bMember, { ...unranked, pairs: [first] }],
       ...corruptions.map((patch) => [
         aMember,
@@ -838,9 +854,24 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
       for (const item of [
         one,
         { ...two, wallet: member.address },
-        { ...two, wallet: "d" },
+        { ...two, wallet: outsider },
         { ...two, control: one.control },
         { ...two, control: one.event },
+        ...[
+          "0",
+          "0" + one.event,
+          "0111",
+          "1.0",
+          "1e2",
+          " 5",
+          "5\n",
+          "9".repeat(32),
+          5,
+          null,
+        ].flatMap((id) => [
+          { ...two, event: id },
+          { ...two, control: id },
+        ]),
       ]) {
         badGroups.push(panel.members.map((m) => (m === member ? { ...m, pairs: [one, item] } : m)))
       }
@@ -944,7 +975,7 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
       assert.equal(fromReplay(broken).value, undefined)
       assert.equal(fromReplay(broken, "recent_gap").value, "10.00")
     }
-    for (const broken of [{ leader: "b" }, { through_ms: a.known_ms + 1 }]) {
+    for (const broken of [{ leader: bob }, { through_ms: a.known_ms + 1 }]) {
       assert.equal(fromReplay(broken, "copy_net").value, undefined)
       assert.equal(fromReplay(broken, "realized").value, "0")
     }
@@ -983,7 +1014,9 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
     assert.deepEqual(readingOrder(gap, simulated), [...board.rows].reverse())
     buyers[1].study.source = "e".repeat(64)
     assert.equal(readingOrder(gap, simulated), board.rows)
-    const shadow = new Map([["a", { copy_net: { value: "1.00" }, recent_net: { value: "0.20" } }]])
+    const shadow = new Map([
+      [alice, { copy_net: { value: "1.00" }, recent_net: { value: "0.20" } }],
+    ])
     for (const k of ["profit_gap", "recent_gap"])
       assert.equal(observed(simulated, board.rows[0], k, shadow).value, undefined)
     for (const [diff, expected] of [
@@ -1003,7 +1036,7 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
     assert.match(measure().detail, /must exceed/)
     assert.equal(measure("recent_gap").value, "10.00")
     for (const change of [
-      { address: "b" },
+      { address: bob },
       { revision: "c".repeat(64) },
       { known_ms: supplied.known_ms + 1 },
     ]) {

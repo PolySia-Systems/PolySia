@@ -12,6 +12,7 @@ import type {
   TableLayout,
 } from "@/generated/api/types.gen"
 import { instant } from "./instant"
+import { isWalletAddress } from "./wallet"
 import { ratio, signed } from "./follower"
 
 export type FieldId = TableLayout["order"][number]
@@ -423,15 +424,23 @@ function order(a: PeerRank, b: PeerRank) {
   return difference === 0n ? Math.sign(a.events - b.events) : difference > 0n ? 1 : -1
 }
 
+// Source event IDs are decimal strings, never numbers or normalized aliases.
+const isEventId = (id: string) => typeof id === "string" && /^[1-9][0-9]{0,30}$/.test(id)
+
 function panelReading(c: CapturedResearch, panels: Evidence["basis"]["panels"]) {
-  if (!c.panel) return
+  if (typeof c.panel !== "string" || !/^[a-f0-9]{64}$/.test(c.panel)) return
   const panel = panels?.[c.panel]
   if (!panel || panel.method !== "matched-events.v1" || !Array.isArray(panel.members)) return
 
   // One percentile depends on every contributor, including those outside the visible page.
   const members = new Set<string>()
   for (const m of panel.members) {
-    if (typeof m?.address !== "string" || !m.address || members.has(m.address.toLowerCase())) return
+    if (
+      typeof m?.address !== "string" ||
+      !isWalletAddress(m.address) ||
+      members.has(m.address.toLowerCase())
+    )
+      return
     members.add(m.address.toLowerCase())
   }
   const ranked: PeerRank[] = []
@@ -445,10 +454,8 @@ function panelReading(c: CapturedResearch, panels: Evidence["basis"]["panels"]) 
         typeof pair?.wallet !== "string" ||
         !members.has(pair.wallet.toLowerCase()) ||
         pair.wallet.toLowerCase() === address.toLowerCase() ||
-        typeof pair.event !== "string" ||
-        !pair.event.trim() ||
-        typeof pair.control !== "string" ||
-        !pair.control.trim()
+        !isEventId(pair.event) ||
+        !isEventId(pair.control)
       )
         return
       used.add(pair.event)
