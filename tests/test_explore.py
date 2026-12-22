@@ -181,14 +181,29 @@ class DiscoverySampleTests(TestCase):
                 all_time, weekly, events = (discovery_sample.read_page(i) for i in range(3))
                 frame = discovery_sample.cohort([all_time, weekly], events)
                 return DiscoverySample.model_validate(explore.sample_projection(all_time,frame)), frame
-            pair, frame = scanned()
+            import json
+            import os
+            from pathlib import Path
+            from tempfile import TemporaryDirectory
+            from tests.test_discovery_measures import example
+            with TemporaryDirectory() as root:
+                path = Path(root) / "study.json"
+                with patch.dict(os.environ, POLYSIA_DISCOVERY_STUDY=str(path)):
+                    ordinary, _ = scanned()
+                    path.write_text(json.dumps(example(wallet(27))))
+                    pair, frame = scanned()
+                    self.assertNotEqual(pair.revision, ordinary.revision)
+                    self.assertEqual(pair.buyers[0].study.revision, pair.revision)
+                    self.assertEqual(pair.buyers[0].study.full.difference, "1000000")
+                    self.assertEqual(scanned()[0], pair)
+                    path.write_text("invalid")
+                    self.assertEqual(scanned()[0], ordinary)
             self.assertEqual(len(pair.ranked.rows),12)
             self.assertEqual([(r.address,r.events) for r in pair.buyers],[(wallet(27),1)])
             self.assertEqual(pair.basis.additional,1)
             self.assertEqual(pair.basis.participants,4)
             self.assertEqual(pair.buyers[0].activity.ambiguous,1)
             self.assertIsNone(pair.buyers[0].activity.bought_usdc)
-            self.assertEqual(scanned()[0],pair)
             self.assertEqual(calls,[("overall","all","PNL",100),("overall","week","PNL",100),
                                     {"taker_only":False,"page_size":500}])
             capture.assert_not_called()

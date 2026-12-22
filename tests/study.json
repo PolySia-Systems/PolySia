@@ -1,0 +1,86 @@
+{
+  "address": "0x1111111111b11111111111111111111111111111",
+  "capital": "100000000",
+  "context": "sport",
+  "end_ms": 1767312000000,
+  "full": {
+    "difference": "1000000",
+    "execution": "0",
+    "floor": "2",
+    "follower": "9000000",
+    "follower_capital": "100000000",
+    "follower_id": "copy",
+    "missed": "1000000",
+    "paired": 2,
+    "rate": {
+      "denominator": "10000000",
+      "numerator": "100000000"
+    },
+    "reference": "10000000",
+    "reference_capital": "100000000",
+    "reference_id": "leader",
+    "status": "matched",
+    "total": 2
+  },
+  "inventory": {
+    "classified": 1,
+    "duration_ms": 1000,
+    "efficiency": {
+      "denominator": "130000000",
+      "numerator": "1000000000"
+    },
+    "exposure": {
+      "denominator": "1",
+      "numerator": "100"
+    },
+    "maximum": {
+      "denominator": "1",
+      "numerator": "100"
+    },
+    "minimum": {
+      "denominator": "1",
+      "numerator": "100"
+    },
+    "net": "10000000",
+    "overlapping": 1,
+    "total": 1,
+    "turnover": "130000000"
+  },
+  "known_ms": 1767312000000,
+  "method": "predictions-replay.v1",
+  "priority": {
+    "below": 2,
+    "events": 2,
+    "lower": "10000",
+    "peers": 5,
+    "score": {
+      "denominator": "8",
+      "numerator": "500"
+    },
+    "survives": true,
+    "tied": 2,
+    "without_best": "20000"
+  },
+  "recent": {
+    "difference": "1000000",
+    "execution": "0",
+    "floor": "2",
+    "follower": "9000000",
+    "follower_capital": "100000000",
+    "follower_id": "copy",
+    "missed": "1000000",
+    "paired": 2,
+    "rate": {
+      "denominator": "10000000",
+      "numerator": "100000000"
+    },
+    "reference": "10000000",
+    "reference_capital": "100000000",
+    "reference_id": "leader",
+    "status": "matched",
+    "total": 2
+  },
+  "source": "197e3f183ce56597cda9f503d0ad8838ecab78050c2666c9f6838b454ec5c159",
+  "start_ms": 1767225600000,
+  "terms": "fixed-100"
+}

@@ -4,6 +4,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, StringConstraints
 
+from polysia.discovery_measures import Measures
 from polysia.pricing import MAX_DELAY_MS, MAX_INTENTS
 from polysia.research import (
     Address,
@@ -90,7 +91,12 @@ class ObservedActivity(Strict):
     latest: Instant
 
 
+class StudyReceipt(Measures):
+    revision: ObservationId
+
+
 class Buyer(AddressQuery):
+    study: StudyReceipt = None
     unattributed_buy_at: Instant = None
     activity: ObservedActivity = None
     name: str

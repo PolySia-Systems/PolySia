@@ -22,7 +22,7 @@ import {
   SlidersHorizontal,
   Table2,
 } from "lucide-react"
-import { Button } from "@/components/ui/button"
+import { Button, buttonVariants } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import {
   Sheet,
@@ -157,7 +157,7 @@ export function Discovery({
   restoreInspection?: string
   build: (intent: Target) => void
 }) {
-  const [headingAbove, observeHeading] = useAboveViewport()
+  const [actionsAbove, observeActions] = useAboveViewport(true)
   const sortMenu = useRef<HTMLDivElement>(null)
   const [compactSort, setCompactSort] = useState(false)
   const sortFocus = useRef<HTMLElement | null>(null)
@@ -321,21 +321,25 @@ export function Discovery({
   const { rows, hidden, clear } = comparison
   const hasRows = !!board?.rows.length
   const compareBelow =
-    headingAbove && rows.length > 1 && hasRows && !chartOnly && (!narrow || view === "table")
-  const compareAction = (
-    <Button
-      id="compare-traders"
-      variant="ghost"
-      className="px-2 @max-[36rem]:justify-self-end"
-      onClick={(event) => compare(event.currentTarget)}
-      disabled={!hasRows}
-    >
+    actionsAbove && rows.length > 1 && hasRows && !chartOnly && (!narrow || view === "table")
+  const compareLabel = (
+    <>
       <GitCompareArrows /> Compare{" "}
       <Badge variant={rows.length ? "default" : "secondary"}>
         {rows.length}
         <span aria-hidden="true">/{comparisonLimit}</span>
       </Badge>
       <span className="sr-only">selected {rows.length === 1 ? "trader" : "traders"}</span>
+    </>
+  )
+  const compareAction = (
+    <Button
+      id="compare-traders"
+      variant="ghost"
+      onClick={(event) => compare(event.currentTarget)}
+      disabled={!hasRows}
+    >
+      {compareLabel}
     </Button>
   )
   const missing = missingWallet && (
@@ -369,10 +373,7 @@ export function Discovery({
   ) : null
   return (
     <>
-      <div
-        ref={observeHeading}
-        className="flex flex-wrap items-center gap-x-2 gap-y-1 mb-2 @min-[55rem]:mb-3"
-      >
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mb-2 @min-[55rem]:mb-3">
         <h1
           id="rankings-heading"
           className="@max-[36rem]:text-[1.625rem]"
@@ -381,7 +382,7 @@ export function Discovery({
         >
           Trader discovery
         </h1>
-        <div className="ms-auto flex max-w-full flex-wrap justify-end">
+        <div ref={observeActions} className="ms-auto flex max-w-full flex-wrap justify-end">
           {!chartOnly && (
             <Button
               variant="ghost"
@@ -394,7 +395,18 @@ export function Discovery({
               {discovery.advanced ? "Back to Standard" : "Find traders"}
             </Button>
           )}
-          {compareBelow ? <span className="min-h-target" /> : compareAction}
+          {/* Keep the observed action row the same size when the single button
+              moves. A wrapped heading may still be visible after its actions leave. */}
+          {compareBelow ? (
+            <span
+              aria-hidden="true"
+              className={buttonVariants({ variant: "ghost", className: "invisible" })}
+            >
+              {compareLabel}
+            </span>
+          ) : (
+            compareAction
+          )}
         </div>
         <div className="flex flex-wrap basis-full justify-between items-center gap-x-1 @min-[55rem]:basis-auto @min-[55rem]:gap-x-4">
           {startBudget && startWallet && (
@@ -695,7 +707,7 @@ export function Discovery({
                 <Rankings
                   layout={sample ? columns.applied : undefined}
                   compatible={columns.pair.compatible}
-                  results={sample ? columns.pair.results : undefined}
+                  results={sample ? columns.results : undefined}
                   gesture={activation("table")}
                   board={board}
                   selection={comparison}

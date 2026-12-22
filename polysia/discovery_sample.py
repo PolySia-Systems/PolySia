@@ -7,7 +7,7 @@ import re
 
 from polymarket.errors import UnexpectedResponseError
 
-from polysia import discovery_data as data
+from polysia import discovery_data as data, discovery_measures
 from polysia.errors import Failure, WorkspaceError
 from polysia.public_identity import condition_key, decimal_text, public_trade_key, token_id
 
@@ -148,6 +148,9 @@ def cohort(boards, events):
         last_buy = max(latest["at"], unattributed.get(address, ""))
         findings[address] = dict(**facts, events=len(group), activity=activity(seen[address]),
                                  priority=priority(cutoff, datetime.fromisoformat(last_buy)))
+        study = events.get("studies", {}).get(address)
+        if study:
+            findings[address]["study"] = dict(study, revision=revision)
     return dict(revision=revision, basis=basis, findings=findings)
 
 
@@ -174,7 +177,7 @@ def ordered_buyers(frame, order):
 
 def read_page(index):
     if index == len(PERIODS):
-        return data.public_read(EVENTS, participants)
+        return discovery_measures.with_study(data.public_read(EVENTS, participants))
     return data.leaderboard(PERIODS[index], batch=BOARD_LIMIT)
 
 

@@ -5,31 +5,8 @@ export type { TableLayout }
 import { scaled } from "@/domain/strategy"
 import { instant } from "@/domain/instant"
 import type { ExploreDetailResponse } from "@/generated/api/types.gen"
-export type FieldId = TableLayout["order"][number]
-export const groups = ["Identity", "Leader performance", "Behavior", "Copy results"] as const
-export const fields = {
-  wallet: ["Trader", 0, "Address and source"],
-  priority: ["Review priority", 1, "Comparable peer percentile · 0–100"],
-  daily_copy: ["Daily copy PnL", 3, "14 completed UTC days · simulated USD"],
-  realized: ["Lifetime realized PnL", 1, "All-time Predictions · USDC"],
-  leader_curve: ["Leader PnL history", 1, "Cumulative profile series · USDC"],
-  copy_net: ["Simulated net PnL", 3, "After costs and external flows · USD"],
-  copy_wins: ["Copy win rate", 3, "Wins / non-flat closed markets · %"],
-  profit_gap: ["Copy profit gap", 3, "Shortfall against positive matched reference · %"],
-  profit_factor: ["Copy profit factor", 3, "Positive / absolute negative market outcomes"],
-  active_days: ["Active days", 2, "Distinct observed UTC dates"],
-  recent_net: ["Recent copy PnL", 3, "Frozen recent markets · USD"],
-  recent_wins: ["Recent copy win rate", 3, "Wins / eligible recent markets · %"],
-  recent_gap: ["Recent copy profit gap", 3, "Matched recent total shortfall · %"],
-  markets: ["Markets traded", 2, "Distinct observed conditions"],
-  turnover_return: ["PnL / cash turnover", 1, "Net trading PnL / cash traded · %"],
-  average_buy: ["Average bought per market", 2, "Gross purchases / markets bought · USDC"],
-  opposite_inventory: [
-    "Two-sided exposure",
-    2,
-    "Simultaneous opposite inventory / classified markets · %",
-  ],
-} as const satisfies Record<FieldId, readonly [string, number, string]>
+import { fields, studyReadings, type Reading, type FieldId } from "@/domain/study"
+export { fields, groups, type Reading, type FieldId } from "@/domain/study"
 export const ids = Object.keys(fields) as FieldId[]
 export const questions = {
   personal: "My layout",
@@ -37,8 +14,17 @@ export const questions = {
   risk: "Risk",
   copy: "My copy",
 }
-export type Question = keyof typeof questions
+export const studyQuestions = { ...questions, study: "Test simulation" }
+export type Question = keyof typeof studyQuestions
 const presets: Record<Question, FieldId[]> = {
+  study: [
+    "wallet",
+    "priority",
+    "turnover_return",
+    "opposite_inventory",
+    "profit_gap",
+    "recent_gap",
+  ],
   personal: ["wallet", "active_days", "markets", "realized"],
   trader: [
     "wallet",
@@ -87,13 +73,6 @@ export function layoutKey(l: TableLayout) {
     descending: l.descending,
     widths,
   })
-}
-export type Reading = {
-  value?: string
-  unit?: string
-  detail: string
-  fraction?: [bigint, bigint]
-  revision?: string
 }
 const signedScale = (value: string) =>
   value.startsWith("-") ? -scaled(value.slice(1)) : scaled(value)
@@ -206,6 +185,21 @@ export function observed(
   const known = results?.get(row.address)?.[id]
   if (known && (!known.revision || known.revision === board.discovery?.revision)) return known
   const buyer = board.discovery?.buyers.find((r) => r.address === row.address)
+  if (buyer?.study && board.discovery && board.family === "predictions") {
+    const { revision, basis } = board.discovery
+    const reading = studyReadings(row.address, { buyer, revision, basis })[id]
+    if (
+      reading &&
+      (id === "profit_gap" || id === "recent_gap") &&
+      results &&
+      Array.from(results.values()).some((report) => report.copy_net)
+    )
+      return {
+        detail:
+          "Shadow has no paired reference. Choose Test simulation to inspect the separate study.",
+      }
+    if (reading) return reading
+  }
   const facts = buyer?.activity
   switch (id) {
     case "wallet":
@@ -296,6 +290,18 @@ export function orderHeld(
   results?: OutcomesByWallet,
   compatible = false
 ) {
+  if (
+    ["priority", "turnover_return", "opposite_inventory", "profit_gap", "recent_gap"].includes(key)
+  ) {
+    const available = board.rows
+      .map((row) => observed(board, row, key, results))
+      .filter((reading) => reading.value !== undefined)
+    return (
+      available.length < 2 ||
+      !available[0].source ||
+      available.some((reading) => reading.source !== available[0].source)
+    )
+  }
   return (
     fields[key][1] === 3 &&
     (!compatible ||
@@ -311,11 +317,11 @@ export function readingOrder(
 ) {
   const key = layout.sort
   if (!key || orderHeld(board, key, results, compatible)) return board.rows
-  const values = new Map(board.rows.map((r) => [r.address, observed(board, r, key, results).value]))
+  const values = new Map(board.rows.map((r) => [r.address, observed(board, r, key, results)]))
   const amounts = new Map(board.discovery?.buyers.map((b) => [b.address, b.activity]))
   return [...board.rows].sort((a, b) => {
-    const av = values.get(a.address),
-      bv = values.get(b.address)
+    const av = values.get(a.address)?.value,
+      bv = values.get(b.address)?.value
     if (av === undefined || bv === undefined)
       return Number(av === undefined) - Number(bv === undefined)
     if (key === "average_buy") {
@@ -326,8 +332,8 @@ export function readingOrder(
         scaled(y.bought_usdc!) * BigInt(x.purchased_markets)
       return (delta < 0n ? -1 : delta > 0n ? 1 : 0) * (layout.descending ? -1 : 1)
     }
-    const af = results?.get(a.address)?.[key]?.fraction,
-      bf = results?.get(b.address)?.[key]?.fraction
+    const af = values.get(a.address)?.fraction,
+      bf = values.get(b.address)?.fraction
     if (af && bf) {
       const cross = af[0] * bf[1] - bf[0] * af[1]
       return (cross < 0n ? -1 : cross > 0n ? 1 : 0) * (layout.descending ? -1 : 1)
