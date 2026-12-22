@@ -44,7 +44,13 @@ export function useSample(visible: boolean) {
     if (order === "seed" && page === 1) setVisit(undefined)
     else setVisit({ prior: sample, cursor: sample.discovery.revision + ":" + order + ":" + page })
   }
-  const [limits, setLimits] = useState({ units: 6, cycles: 1, minutes: 5, enrich: false })
+  const [limits, setLimits] = useState({
+    units: 6,
+    cycles: 1,
+    minutes: 5,
+    enrich: false,
+    settlements: false,
+  })
   const operation = useRef<ReturnType<typeof trackCommand> | undefined>(undefined)
   const directory = useQuery({
     enabled: visible && advanced,
@@ -160,6 +166,7 @@ export function useSample(visible: boolean) {
         cycles: limits.cycles,
         minutes: limits.minutes,
         ...(limits.enrich ? { enrich: true } : {}),
+        ...(limits.settlements ? { settlements: true } : {}),
       }),
     limit: (search: string, generation: number, ceiling: number) =>
       status &&

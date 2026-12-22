@@ -227,7 +227,8 @@ function Unconfirmed({
               request.cycles +
               " check(s) · " +
               request.minutes +
-              " min"
+              " min" +
+              (request.settlements ? " · Include market outcomes" : "")
             : request.action === "limit"
               ? "Requested cap · " + request.ceiling + " attempts"
               : request.action === "stop"
@@ -391,6 +392,8 @@ export function SearchControls({
             : limits.cycles === 2
               ? "two checks"
               : limits.cycles + " checks"}
+          {limits.settlements && " · Market outcomes"}
+          {limits.enrich && " · History"}
         </CollapsibleTrigger>
         <CollapsibleContent>
           <div className="grid gap-3 pt-2">
@@ -426,12 +429,17 @@ export function SearchControls({
                           minutes: cycles === 3 ? 15 : cycles === 24 ? 1440 : 129600,
                           units: cycles * 5,
                           enrich: limits.enrich,
+                          settlements: limits.settlements,
                         }
                       : {
                           cycles,
-                          units: scheduled ? 6 : Math.max(cycles * 3, limits.units),
+                          units: Math.max(
+                            scheduled ? 6 : limits.units,
+                            cycles * 3 + (limits.settlements ? 3 : 0)
+                          ),
                           minutes: scheduled ? 5 : limits.minutes,
                           enrich: false,
+                          settlements: limits.settlements,
                         }
                   )
                 }}
@@ -439,10 +447,20 @@ export function SearchControls({
               <ChoiceMenu<string>
                 label="Total public attempts"
                 options={attempts}
-                unavailable={(v) => Number(v) < limits.cycles * 3 + Number(limits.enrich)}
+                unavailable={(v) =>
+                  Number(v) < limits.cycles * 3 + Number(limits.enrich || limits.settlements)
+                }
                 value={String(limits.units)}
                 onChange={(v) => setLimits({ ...limits, units: Number(v) })}
               />
+              <Label className="flex items-center gap-2">
+                <Checkbox
+                  checked={limits.settlements}
+                  disabled={limits.units <= limits.cycles * 3}
+                  onCheckedChange={(settlements) => setLimits({ ...limits, settlements })}
+                />
+                Include market outcomes
+              </Label>
               {scheduled ? (
                 <Label className="flex items-center gap-2">
                   <Checkbox
@@ -464,6 +482,10 @@ export function SearchControls({
             <p className="text-caption">
               Up to {limits.units} provider attempts including retries. Reusing an available page
               costs no attempt.{" "}
+              {limits.units <= limits.cycles * 3
+                ? "Increase the allowance to check outcomes. "
+                : limits.settlements &&
+                  "Spare attempts can check up to 20 markets per check. Unresolved outcomes stay unknown. "}
               {scheduled
                 ? "Matching active schedules share one allowance. The worker continues after you leave. Results expire 90 days after the grant. Extra lookups rotate one buyer at a time and need spare attempts above " +
                   limits.cycles * 3 +
@@ -486,6 +508,8 @@ export function SearchControls({
                       {d.uncertain && "Last confirmed · "}
                       {!g.current && "Historical · "}Search {status.positions.get(g.search)} ·{" "}
                       {g.phase} · {g.completed}/{g.cycles} complete · {g.used} of {g.units} attempts
+                      {g.settlements && " · Market outcomes"}
+                      {g.enrich && " · History"}
                     </strong>
                     <p>
                       {g.pages} pages in progress · {Math.max(0, g.ceiling - g.used)} attempts left

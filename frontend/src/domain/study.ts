@@ -54,7 +54,8 @@ type Evidence = Pick<DiscoveryEvidence, "revision" | "basis" | "buyer"> & {
 }
 type Readings = Partial<Record<FieldId, Reading>>
 
-const amount = (v: string | null) => (v === null ? "unknown" : signed(BigInt(v) * 10n ** 12n))
+export const amount = (v: string | null) =>
+  v === null ? "unknown" : signed(BigInt(v) * 10n ** 12n)
 // A wire value can be syntactically valid yet belong to a different
 // calculation. Check receipts only. Never infer a rate the issuer withheld.
 function agrees(p: Percentage | null, n: bigint, d: bigint) {

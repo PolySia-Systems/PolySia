@@ -1,12 +1,16 @@
 import { nameOf, walletSet, type WalletIdentity } from "@/domain/wallet"
-import type { ExploreBoardResponse as ResearchBoard } from "@/generated/api/types.gen"
+import type { ExploreBoardResponse as ResearchBoard, Publication } from "@/generated/api/types.gen"
 import { hasVolume } from "@/domain/ranking"
 export { hasVolume }
 import { metricKeys } from "@/domain/ranking"
 export { metricKeys }
 export type Sample = import("@/generated/api/types.gen").DiscoverySample
 export type Board = ResearchBoard & {
-  discovery?: Omit<Sample, "ranked"> & { withheld: number; issuedMs: number }
+  discovery?: Omit<Sample, "ranked"> & {
+    withheld: number
+    issuedMs: number
+    publication: Publication
+  }
 }
 export type Trader = Board["rows"][number]
 export type Market = Board["family"]

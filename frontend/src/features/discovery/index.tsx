@@ -211,6 +211,17 @@ export function Discovery({
       </WorkspaceNotice>
     ) : null
   const sample = board?.discovery
+  const publication = sample?.publication
+  const sameSample =
+    publication &&
+    comparison.picks.every(({ board }) => {
+      const pick = board.discovery?.publication
+      return (
+        pick?.reference === publication.reference &&
+        pick.cycle === publication.cycle &&
+        pick.revision === publication.revision
+      )
+    })
   const tryBuy =
     board &&
     active &&
@@ -223,6 +234,7 @@ export function Discovery({
           highlight(active)
           build({
             origin: "Rankings",
+            publication,
             picks: [{ ...researchPick(active.address, board), name: active.name }],
           })
         }
@@ -411,6 +423,8 @@ export function Discovery({
       {discovery.advanced && (
         <ResearchPanel
           discovery={discovery}
+          selected={sameSample ? comparison.picks.map(({ row }) => row.address) : []}
+          build={build}
           busy={research.busy}
           board={board}
           columns={columns}
@@ -747,6 +761,7 @@ export function Discovery({
                 build={() => {
                   build({
                     origin: "Comparison",
+                    publication: sameSample ? publication : undefined,
                     ...(comparison.earlier && { boardTime: board.observed_at }),
                     picks: comparison.picks.map(({ row, board }) => ({
                       ...researchPick(row.address, board),

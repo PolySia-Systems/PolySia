@@ -46,6 +46,7 @@ function inOrder(earlier: Observation, later: Observation) {
     earlier.units === later.units &&
     earlier.cycles === later.cycles &&
     !!earlier.enrich === !!later.enrich &&
+    !!earlier.settlements === !!later.settlements &&
     earlier.minutes === later.minutes &&
     earlier.expires_ms === later.expires_ms &&
     earlier.generation <= later.generation &&
@@ -167,7 +168,7 @@ export function searchView(data: Ledger, before?: SearchState, submitted?: Comma
 }
 
 function normalized(command: Command) {
-  return command.action === "start" ? { enrich: false, ...command } : command
+  return command.action === "start" ? { enrich: false, settlements: false, ...command } : command
 }
 
 function history(
@@ -208,6 +209,7 @@ function history(
           request.units !== applied.units ||
           request.cycles !== applied.cycles ||
           !!request.enrich !== !!applied.enrich ||
+          !!request.settlements !== !!applied.settlements ||
           request.minutes !== applied.minutes ||
           request.units !== applied.ceiling
         : request.search !== applied.search ||
@@ -240,7 +242,10 @@ function history(
   return {
     data,
     historical,
-    board: data.sample && !historical ? sampleBoard(data.sample, data.now_ms, cursor) : undefined,
+    board:
+      data.sample && selected && !historical
+        ? sampleBoard(data.sample, data.now_ms, selected.search, record?.cycle, cursor)
+        : undefined,
   }
 }
 export async function savedSearch(
@@ -273,7 +278,13 @@ export async function browseBuyers(
     throw new ReadError("This sample is no longer available. Reopen the search to check it.")
   return board
 }
-function sampleBoard({ ranked, ...discovery }: Sample, issuedMs: number, cursor?: string): Board {
+function sampleBoard(
+  { ranked, ...discovery }: Sample,
+  issuedMs: number,
+  reference: string,
+  cycle?: number,
+  cursor?: string
+): Board {
   const { basis, buyers: returned } = discovery
   const { page, order, total } = discovery.window
   const first = page === 1 && order === "seed"
@@ -309,7 +320,13 @@ function sampleBoard({ ranked, ...discovery }: Sample, issuedMs: number, cursor?
   const [leader, ...others] = ranked.rows
   return {
     ...ranked,
-    discovery: { ...discovery, issuedMs, buyers, withheld: returned.length - buyers.length },
+    discovery: {
+      ...discovery,
+      issuedMs,
+      buyers,
+      withheld: returned.length - buyers.length,
+      publication: { reference, revision: discovery.revision, ...(cycle && { cycle }) },
+    },
     rows: leader ? [leader, ...entries, ...others] : entries,
   }
 }

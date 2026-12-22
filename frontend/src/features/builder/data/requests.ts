@@ -11,6 +11,7 @@ import { initialExample, reviewRules } from "@/domain/strategy"
 import { verifiedCapacity, verifiedRun } from "@/domain/run"
 import { instant } from "@/domain/instant"
 import { identical } from "@/platform/transport/values"
+import type { Target } from "@/domain/target"
 import { validDecision, validFee, lastAffordableStep, shareStep } from "@/domain/decision"
 import { sampleFacts } from "@/domain/observation"
 import { policy, ReadError } from "@/platform/transport/client"
@@ -42,12 +43,20 @@ function consistent(result: Assessment["results"][number], entry: string, policy
     return false
   return validDecision(result, entry, policy)
 }
-export async function assess({ addresses, plan }: { addresses: string[]; plan: Plan }) {
+export async function assess({
+  addresses,
+  plan,
+  source,
+}: {
+  addresses: string[]
+  plan: Plan
+  source?: Target["publication"]
+}) {
   const [first, ...others] = addresses
   const result = (
     await callResearchShortlist({
       ...policy(),
-      body: { addresses: [first, ...others], ...plan },
+      body: { addresses: [first, ...others], ...plan, ...(source && { source }) },
       headers: { "X-PolySia-Entry-Illustrations": "1" },
     })
   ).data
@@ -78,6 +87,8 @@ export async function assess({ addresses, plan }: { addresses: string[]; plan: P
         row.address !== addresses[i] ||
         !row.reason.trim() ||
         !row.primary_reason.trim() ||
+        (row.projection && !identical(row.projection.suggestion?.source, source)) ||
+        (row.projection?.suggestion && !validSuggestion(row.projection, plan)) ||
         (row.projection && row.projection.budget_usd !== plan.budget_usd) ||
         !consistent(row, plan.entry_usd, plan.policy)
     )
@@ -86,6 +97,24 @@ export async function assess({ addresses, plan }: { addresses: string[]; plan: P
       "The assessment does not match these wallets, allowances or observations. Check again."
     )
   return result
+}
+function validSuggestion(
+  record: NonNullable<Assessment["results"][number]["projection"]>,
+  plan: Plan
+) {
+  const s = record.suggestion!
+  const proposal = s.proposal
+  return (
+    s.profile.address === record.address &&
+    (s.action === "review_fixed"
+      ? record.status === "observed_fit" &&
+        !!proposal &&
+        proposal.address === record.address &&
+        samePlan(proposal, plan) &&
+        s.valid_through_ms !== null &&
+        s.valid_through_ms >= record.decision_ms
+      : proposal === null && s.valid_through_ms === null)
+  )
 }
 export async function describe(input: Draft): Promise<Proposal> {
   const result = (await callPreview({ ...policy(), body: input })).data
@@ -104,7 +133,11 @@ export async function describe(input: Draft): Promise<Proposal> {
       !Number.isFinite(new Date(t.through_ms).getTime()))
   )
     throw new ReadError("Timing evidence changed. Preview the same terms again.")
-  if (!identical(result.base, input) || !identical(result.rules, reviewRules[input.policy]))
+  if (
+    (result.decision && result.decision.terms_id !== result.terms_id) ||
+    !identical(result.base, input) ||
+    !identical(result.rules, reviewRules[input.policy])
+  )
     throw new ReadError(
       "The reviewed strategy or cost model changed. Refresh and check your draft."
     )

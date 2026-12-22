@@ -166,6 +166,34 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
             )}
             <MarketLabel value={proposal.input.rules} market={s.request?.market} />
             <Terms wallets={s.identities} draft={proposal.input} />
+            {"decision" in proposal && proposal.decision && (
+              <p className="my-2 text-sm" role="status">
+                Saved assessment · {utc(proposal.decision.decision_ms)}.{" "}
+                {
+                  {
+                    changed: "Terms changed since the budget check.",
+                    dated: "The price check has expired.",
+                    sampled_fit: "These terms matched the saved sample at preview.",
+                    not_proposed: "The saved research made no proposal.",
+                  }[proposal.decision.state]
+                }{" "}
+                {!!proposal.decision.differences.length &&
+                  "Review " +
+                    proposal.decision.differences
+                      .map(
+                        (key) =>
+                          ({
+                            entry_usd: "entry amount",
+                            budget_usd: "budget",
+                            policy: "exit policy",
+                            sizing: "sizing",
+                            rules: "rules",
+                          })[key]
+                      )
+                      .join(", ") +
+                    "."}
+              </p>
+            )}
             {"timing" in proposal && proposal.timing ? (
               <section aria-label="Historical timing" className="my-3 space-y-1">
                 <h4>Timing of {proposal.timing.total} recorded purchases · supplied Replay</h4>

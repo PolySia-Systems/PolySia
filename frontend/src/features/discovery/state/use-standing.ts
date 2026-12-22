@@ -144,7 +144,11 @@ export function useStanding(
       !standing.stale &&
       !capture.error
         ? () =>
-            build({ origin: "Wallet standing", picks: [researchPick(standing.address, standing)] })
+            build({
+              origin: "Wallet standing",
+              publication: origin ? frame?.publication : undefined,
+              picks: [researchPick(standing.address, standing)],
+            })
         : undefined,
     save: () =>
       standing &&

@@ -406,7 +406,11 @@ export function useBuilder(
     async assess() {
       if (!fixed || !plan || !addresses.length || locked || different) return
       setAssessed(target)
-      const data = await assessRequest.run({ addresses, plan })
+      const data = await assessRequest.run({
+        addresses,
+        plan,
+        source: single ? undefined : request?.publication,
+      })
       if (data) setResult({ target, data, revision: input.revision })
     },
     async preview() {

@@ -1,4 +1,5 @@
 import rule from "@/generated/entry.json"
+export type { Suggestion } from "@/generated/api/types.gen"
 import { instant, sameTime } from "./instant"
 import { exact, unit, type Plan } from "./strategy"
 

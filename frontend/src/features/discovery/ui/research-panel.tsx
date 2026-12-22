@@ -7,15 +7,21 @@ import { Card } from "@/components/ui/card"
 import { observationTime } from "@/platform/format/time"
 import { ColumnTools } from "./columns"
 import { SearchControls, BuyerPages } from "./search-controls"
+import { ReviewBuyers } from "./review-buyers"
+import type { Target } from "@/domain/target"
 
 export function ResearchPanel({
   discovery,
+  selected,
+  build,
   board,
   busy,
   columns,
   zone,
 }: {
   discovery: ReturnType<typeof useSample>
+  selected: string[]
+  build: (target: Target) => void
   board?: Board
   busy: boolean
   columns: Columns
@@ -80,6 +86,22 @@ export function ResearchPanel({
         </p>
       )}
       <SearchControls discovery={discovery} zone={zone} />
+      {sample && board && (
+        <ReviewBuyers
+          key={JSON.stringify([sample.publication, selected])}
+          sample={sample}
+          selected={selected}
+          zone={zone}
+          completed={
+            discovery.status?.history.find(
+              (g) => g.search === sample.publication.reference && g.available
+            )?.completed
+          }
+          disabled={busy || discovery.pending || !!discovery.uncertain || discovery.directoryFailed}
+          build={build}
+          board={board}
+        />
+      )}
       {sample && <BuyerPages discovery={discovery} />}
       {sample && board && <ColumnTools columns={columns} board={board} />}
       {discovery.historical && (
