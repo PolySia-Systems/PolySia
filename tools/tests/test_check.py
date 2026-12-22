@@ -194,6 +194,23 @@ class FocusedFeedback(unittest.TestCase):
                     check.check(False)
                 self.assertFalse((Path(d) / "polysia-check.json").exists())
 
+    def test_dirty_diagnostics_preserve_branch_obligations_without_replaying_work(self):
+        dirty = {"docs/recovery.md"}
+        branch = {"frontend/tests/installed.spec.ts"}
+        with tempfile.TemporaryDirectory() as d, patch.object(os, "environ", {}), \
+                patch.object(check, "git", return_value=os.fsencode(d)), patch.object(check, "browser_graph", return_value={}), \
+                patch.object(check, "snapshot") as snapshot, patch.object(check, "run_stage") as run, patch("builtins.print"):
+            run.return_value.returncode = 0
+            for active in (set(), dirty):
+                snapshot.return_value = ("a"*40, "b"*40, active, branch, b"")
+                run.reset_mock()
+                with self.assertRaisesRegex(ValueError, "exceeds safe local coverage"):
+                    check.check(False)
+                if active:
+                    self.assertEqual([call.args[0][0] for call in run.call_args_list], ["git", "git"])
+            snapshot.return_value = ("c"*40, "b"*40, dirty, set(), b"")
+            self.assertEqual(check.check(False), 0)
+
     def test_frontend_contract_and_theme_gates(self):
         with patch.object(check, "browser_graph", return_value={}):
             theme = "frontend/src/components/theme.css"

@@ -3,6 +3,7 @@
 import argparse
 import ast
 from collections import defaultdict
+from functools import cache
 import hashlib
 from importlib.util import find_spec
 import json
@@ -113,7 +114,17 @@ def browser_graph():
     return edges
 
 
-def select(edits):
+def select(edits, *, branch=frozenset()):
+    # Git owns outstanding impact. A local hint can prioritize a failed command,
+    # but losing that hint or touching another file cannot retire target work.
+    python, browser = cache(python_graph), cache(browser_graph)
+    commands, consumers, pending = plan(edits, python, browser)
+    if branch - edits:
+        pending.update(plan(branch - edits, python, browser)[2])
+    return commands, consumers, pending
+
+
+def plan(edits, python_graph, browser_graph):
     commands = []
     pending = set()
     consumers = set()
@@ -179,7 +190,7 @@ def select(edits):
         browser = sorted(local - {component})
         required = ("frontend", NPM, "run", "required", "--")
         if uncovered:
-            pending.add("unmapped browser consumer, running the controlled partition")
+            pending.add("unmapped browser consumer, controlled partition required")
             commands.extend([("frontend", NPM, "run", "build"), (*required, "controlled")])
         elif component in local:
             # One generation for both hosts. Fail on the minimal host before bundling.
@@ -356,10 +367,11 @@ def check(preview, since=None):
     if not all(map(safe_path, edits)):
         raise ValueError("Unrecognized path")
     print("Owners:", ", ".join(sorted(edits)))
-    commands, consumers, pending = select(edits)
-    if hint is None or (since and INCOMPLETE in pending):
-        commands, consumers, pending = select(edits | branch)
+    commands, consumers, pending = select(edits, branch=branch)
+    if since and INCOMPLETE in pending and branch - edits:
         edits |= branch
+        commands, consumers, pending = select(edits)
+    if hint is None:
         pending.add(INCOMPLETE)
     if consumers:
         print("Affected:", ", ".join(sorted(consumers)[:12]), f"({len(consumers)} paths)")
