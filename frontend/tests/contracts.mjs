@@ -676,12 +676,17 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
       subtotal: a.full.follower,
       gross_wins: "10000000",
       gross_losses: "1000000",
+      win_rate: { numerator: "100", denominator: "2" },
+      profit_factor: { numerator: "10000000", denominator: "1000000" },
+      average_payoff: { numerator: "10000000", denominator: "1000000" },
     }
     const replay = {
       leader: "a",
       run: a.full.follower_id,
       reference_run: a.full.reference_id,
       sequence: 10,
+      terms: a.terms,
+      return_percent: { numerator: "900000000", denominator: a.capital },
       capital: a.capital,
       fees: "0",
       start_ms: a.start_ms,
@@ -697,6 +702,8 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
     const fromReplay = (change = {}, key = "profit_gap") =>
       captured({ copy_status: "recorded_replay", copy_result: { ...replay, ...change } }, key)
     assert.equal(fromReplay().value, "10.00")
+    assert.equal(fromReplay({}, "copy_wins").value, "50.00")
+    assert.equal(fromReplay({}, "profit_factor").value, "10.00")
     for (const reference_status of [
       "interrupted",
       "different_basis",
