@@ -231,6 +231,7 @@ function history(
       (!selected ||
         record.cycle < 1 ||
         record.cycle > selected.completed ||
+        record.cycle !== (cycle ?? selected.completed) ||
         record.used > selected.used ||
         record.observed_at !== data.sample?.basis.observed_at))
   )

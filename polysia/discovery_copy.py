@@ -11,7 +11,7 @@ from polysia import discovery_peers
 from polysia.discovery_sample import digest
 from polysia.pricing import fee
 from polysia.public_identity import condition_key, outcome_key
-from polysia.research import Strict
+from polysia.research import Address, Strict
 from polysia.shadow_period import (
     DAY,
     NON_POSTINGS,
@@ -43,7 +43,9 @@ class Outcomes(Strict):
 
 
 class CopyResult(Strict):
+    leader: Address
     run: str
+    reference_run: str | None
     sequence: int
     terms: metrics.Key
     capital: metrics.Signed
@@ -418,7 +420,14 @@ def compare(copy, reference):
             )
             first, recent = metrics.gaps(metrics.Subject(address=subject, comparison=pair), pair.follower.basis)
             status = first.status
-    return CopyResult(**result, gap=first, recent_gap=recent, reference_status=status)
+    return CopyResult(
+        **result,
+        leader=copy["account"]["address"],
+        reference_run=reference["account"]["id"] if reference else None,
+        gap=first,
+        recent_gap=recent,
+        reference_status=status,
+    )
 
 
 def read_leg(db, run, cfg, state):

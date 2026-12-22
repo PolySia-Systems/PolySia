@@ -212,7 +212,7 @@ test("wire identities, status variants and independently owned representations s
   assert.equal(digest(edited), actual)
   delete schema.properties.address.pattern
   assert.notEqual(digest(edited), actual)
-  assert.equal(actual, "4a5c45e064ce4072be43a19dad9f8c1512db98ff3ac794de8df00d21d4907ba7")
+  assert.equal(actual, "4d45b411574fa2410968f80ebfdf807d0af723ebf2ea9f74ff5c7cc96ed8d8f7")
 })
 
 test("comparison reasons permit future tokens but never prose", () => {
@@ -665,6 +665,51 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
     assert.equal(captured({}, "average_buy").value, "5.50")
     assert.match(captured({}, "copy_net").detail, /batch full/)
     const a = buyers[0].study
+    const outcome = {
+      markets: 2,
+      wins: 1,
+      losses: 1,
+      skipped: 0,
+      flats: 0,
+      unresolved: 0,
+      net: a.full.follower,
+      subtotal: a.full.follower,
+      gross_wins: "10000000",
+      gross_losses: "1000000",
+    }
+    const replay = {
+      leader: "a",
+      run: a.full.follower_id,
+      reference_run: a.full.reference_id,
+      sequence: 10,
+      capital: a.capital,
+      fees: "0",
+      start_ms: a.start_ms,
+      through_ms: a.known_ms,
+      daily: Array(14).fill(null),
+      full: outcome,
+      recent: outcome,
+      gap: a.full,
+      recent_gap: a.recent,
+      reference_status: "matched",
+      interrupted: false,
+    }
+    const fromReplay = (change = {}, key = "profit_gap") =>
+      captured({ copy_status: "recorded_replay", copy_result: { ...replay, ...change } }, key)
+    assert.equal(fromReplay().value, "10.00")
+    for (const broken of [
+      { gap: { ...a.full, follower_id: "other" } },
+      { gap: { ...a.full, reference_id: "other" } },
+      { full: { ...outcome, net: "0" } },
+      { gap: { ...a.full, total: 1, paired: 1 } },
+    ]) {
+      assert.equal(fromReplay(broken).value, undefined)
+      assert.equal(fromReplay(broken, "recent_gap").value, "10.00")
+    }
+    for (const broken of [{ leader: "b" }, { through_ms: a.known_ms + 1 }]) {
+      assert.equal(fromReplay(broken, "copy_net").value, undefined)
+      assert.equal(fromReplay(broken, "realized").value, "0")
+    }
     for (const broken of [
       { status: "basis", paired: 0, difference: null },
       { follower_capital: "100000001" },

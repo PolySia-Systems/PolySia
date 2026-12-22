@@ -7,7 +7,7 @@ from uuid import uuid4
 
 from polysia import backup_contract, discovery_data
 from polysia import discovery_search as jobs
-from polysia.api.models import ChangeSearch, SearchHistory, StartSearch
+from polysia.api.models import ChangeSearch, LimitSearch, SearchHistory, StartSearch
 from polysia.errors import Failure, WorkspaceError
 from polysia.foundation import connect
 from polysia.initialize import initialize_schema
@@ -137,6 +137,72 @@ class Scheduled(TestCase):
             )
             with self.assertRaises(WorkspaceError):
                 jobs.inspect(self.tag, cycle=1)
+
+            self.assertNotIn(self.tag, {row["search"] for row in jobs.inspect()["history"]})
+
+    def test_resume_respects_slot_and_outage_backoff(self):
+        self.start()
+        first = self.collect(3)
+
+        def resume(cap, due):
+            with self.clock():
+
+                def change(model, action, **kwargs):
+                    generation = next(
+                        r["generation"] for r in jobs.inspect()["history"] if r["search"] == self.tag
+                    )
+                    jobs.submit(
+                        model(
+                            action=action,
+                            search=self.tag,
+                            reference=str(uuid4()),
+                            lifetime=self.lifetime,
+                            generation=generation,
+                            **kwargs,
+                        )
+                    )
+
+                change(LimitSearch, "limit", ceiling=cap)
+                change(ChangeSearch, "resume")
+                self.assertIsNone(jobs.claim(self.search))
+                grant = next(r for r in jobs.inspect()["history"] if r["search"] == self.tag)
+                self.assertEqual((grant["due_ms"], grant["used"], grant["completed"]), (due, 3, 1))
+            self.now = due
+
+        resume(11, first.record.next_due_ms)
+        outage = WorkspaceError(Failure.UNAVAILABLE, "synthetic outage", "rate_limited")
+        with self.clock(), patch.object(jobs.sample, "read_page", side_effect=outage):
+            jobs.execute(self.search)
+        resume(12, self.now + jobs.INTERVAL_MS)
+        self.now += 1
+        self.assertEqual(self.collect(4).record.cycle, 2)
+
+    def test_restored_schedule_is_discoverable_without_renewing_ownership(self):
+        from contextlib import nullcontext
+
+        self.start()
+        earlier = self.collect(3)
+        with self.clock(), jobs.locked() as (cur, state):
+            # Apply the search part of the restore fence to this fixture alone.
+            cur.execute(
+                """UPDATE discovery_searches SET phase='stopped', reason='restored',
+                         generation=generation+1, lease_ms=0,checkpoint='[]' WHERE id=%s""",
+                (self.tag,),
+            )
+            restored = dict(state, lifetime=str(uuid4()), held=True)
+            with patch.object(jobs, "locked", side_effect=lambda: nullcontext((cur, restored))):
+                directory = SearchHistory.model_validate(jobs.inspect())
+                old = next(g for g in directory.history if g.search == self.tag)
+                self.assertEqual((old.current, old.closed, old.available, old.actions), (False, True, True, []))
+                self.assertEqual(
+                    SearchHistory.model_validate(jobs.inspect(old.search, cycle=1)).sample, earlier.sample
+                )
+                with self.assertRaises(WorkspaceError):
+                    jobs.origin(earlier.sample.revision)
+                restored.update(held=False)
+                self.assertIsNone(jobs.claim(self.search))
+                restored.update(now=old.retain_until_ms)
+                self.assertNotIn(self.tag, {g["search"] for g in jobs.inspect()["history"]})
 
     def test_http_dated_read_is_strict_and_does_not_dispatch(self):
         from fastapi.testclient import TestClient
@@ -655,6 +721,7 @@ class Scheduled(TestCase):
         self.assertEqual(
             (copy.gap.reference, copy.gap.difference, copy.gap.execution), ("7880000", "8940000", "0")
         )
+        self.assertEqual((copy.leader, copy.run, copy.reference_run), (first.address, runs[1], runs[0]))
         self.assertEqual(copy.gap.missed, "15000000")
         self.assertEqual(copy.recent_gap, copy.gap)
         self.assertEqual(copy.recent, copy.full)

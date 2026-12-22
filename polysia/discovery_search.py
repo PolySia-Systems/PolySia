@@ -192,8 +192,9 @@ def submit(command):
                     phase='paused', reason='adjusted',generation=generation+1,lease_ms=0 WHERE id=%s""",
                     (Jsonb(row["scope"] | dict(ceiling=command.ceiling)),search))
             elif dispatch:
+                # Restoring permission never shortens a scheduled wait or retry delay.
                 cur.execute("""UPDATE public.discovery_searches SET phase='ready',reason='',generation=generation+1,
-                    due_ms=%s WHERE id=%s""", (now, search))
+                    due_ms=greatest(due_ms,%s) WHERE id=%s""", (now, search))
             else:
                 cur.execute("""UPDATE public.discovery_searches SET phase='stopped',reason='retired',
                     generation=generation+1,lease_ms=0,checkpoint='[]',published='[]' WHERE id=%s""", (search,))
@@ -491,8 +492,12 @@ def inspect(reference=None, *, cursor=None, cycle=None):
                 raise WorkspaceError(Failure.ABSENT, "No receipt found. Check the same request before resending.")
         # The client receives the decision and original receipt, never the
         # operation log. An invalid search must not hide a different grant.
-        rows = cur.execute(GRANTS + """ WHERE phase!='stopped' OR id=%s
-            ORDER BY created_ms DESC,id""", (target["search_id"] if reference else None,)).fetchall()
+        # A restore revokes the worker but keeps the dated archive discoverable.
+        # Explicit retirement removes those publications and remains receipt-only.
+        rows = cur.execute(GRANTS + f""" WHERE phase!='stopped' OR id=%s
+            OR (reason='restored' AND (scope->>'cycles')::int>2 AND published!='[]'
+                AND {RETIRE_AT}>%s)
+            ORDER BY created_ms DESC,id""", (target["search_id"] if reference else None, state["now"])).fetchall()
         result = record = None
         history = []
         for row in rows:

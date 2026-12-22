@@ -385,10 +385,26 @@ function capturedReadings(c: CapturedResearch, observed: bigint): Readings {
           series: points.map((p) => [p.at, p.value ?? "Missing"]),
         }
       : { detail: detail.series_at ? "Need two verified endpoints." : pending }
+  const copy = c.copy_result
+  // The issuer determines eligibility. Check that the supplied receipt belongs
+  // to this participant and was knowable at the time of this sample.
+  const r =
+    copy &&
+    c.copy_status === "recorded_replay" &&
+    copy.leader === c.address &&
+    copy.start_ms >= 0 &&
+    copy.start_ms < copy.through_ms &&
+    BigInt(copy.through_ms) * 1000000n <= observed
+      ? copy
+      : undefined
   const peer = c.comparison
   if (
     c.priority &&
     peer &&
+    r &&
+    !r.interrupted &&
+    peer.start_ms === r.start_ms &&
+    peer.end_ms === r.through_ms + 1 &&
     peer.eligible.includes(c.address) &&
     peer.eligible.length === c.priority.peers &&
     peer.pairs.length === c.priority.events
@@ -445,14 +461,13 @@ function capturedReadings(c: CapturedResearch, observed: bigint): Readings {
         "Supply opening balances, wallet fills and transfers for this period. Public trades alone leave balances unknown.",
     }
 
-  const r = c.copy_result
-  if (!r || c.copy_status !== "recorded_replay") {
+  if (!r) {
     const detail = {
       no_replay: "No recorded copy. Run an independent replay with this wallet.",
       capacity: "Replay batch full. Check a later sample.",
       incomplete_replay: "Check the replay journal and settlement evidence.",
       ambiguous_replay: "Several copies qualify. Pair a single replay with a reference.",
-      recorded_replay: "Missing replay receipt.",
+      recorded_replay: "Replay identity or timing does not match this sample.",
     }[c.copy_status]
     for (const id of Object.keys(fields) as FieldId[])
       if (fields[id][1] === 3) values[id] = { detail }
@@ -544,13 +559,28 @@ function capturedReadings(c: CapturedResearch, observed: bigint): Readings {
       context,
   }
   values.profit_gap = values.recent_gap = needs
+  // Compare each window to its own recorded net. An unresolved early
+  // market can leave the recent window fully verified.
+  const bound = (gap: Gap | null, outcome: Outcomes, key: "profit_gap" | "recent_gap") => {
+    if (!gap) return null
+    if (
+      !r.interrupted &&
+      r.reference_run &&
+      gap.reference_id === r.reference_run &&
+      gap.follower_id === r.run &&
+      gap.follower === outcome.net &&
+      gap.total === outcome.markets &&
+      (key !== "profit_gap" || r.reference_status === gap.status)
+    )
+      return gap
+    values[key] = { detail: "Comparison conflicts with the recorded replay." + context }
+    return null
+  }
+  const full = bound(r.gap, r.full, "profit_gap")
+  const recent = bound(r.recent_gap, r.recent, "recent_gap")
   Object.assign(
     values,
-    evidenceReadings(
-      { full: r.gap, recent: r.recent_gap, capital: r.capital, source: r.run },
-      context,
-      " · replay"
-    )
+    evidenceReadings({ full, recent, capital: r.capital, source: r.run }, context, " · replay")
   )
   return values
 }
