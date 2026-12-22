@@ -2,7 +2,13 @@
 
 from polysia.strategy_policy import EXIT_POLICIES, HOLD_TO_RESOLUTION
 
-SCHEMA_VERSION = 13
+SCHEMA_VERSION = 14
+MAX_CYCLES = 2160
+MAX_MINUTES = 90 * 24 * 60
+MAX_ATTEMPTS = 6 * MAX_CYCLES
+# One- and two-check searches retain their original pacing. Longer grants
+# spread the requested cycles over the explicitly authorized time window.
+HISTORY_REFS = "SELECT unnest(parts) FROM public.discovery_history"
 REQUIRED_PREFERENCES = dict(budget_usd="50.00", entry_usd="5.00", policy=HOLD_TO_RESOLUTION,
                            appearance="system", time_zone="UTC")
 # Schema 12 snapshots can predate the optional display choice.
@@ -12,8 +18,22 @@ DEFAULT_READ_CAPS = dict(concurrency=None, budget=None)
 # Correlated with discovery_searches AS s. Only immutable operation effects
 # establish control. A worker pause pins its exact generation and usage until
 # the next command. Joining an existing search confers no authority.
-INVALID_SEARCH = """
-NOT EXISTS (SELECT FROM public.discovery_requests r WHERE r.search_id=s.id AND r.reference=s.id)
+INVALID_SEARCH = f"""
+s.scope->>'method' IS DISTINCT FROM 'overall-buyers.v1'
+OR (jsonb_typeof(s.scope->'units')='number' AND (s.scope->>'units')::int BETWEEN 3 AND {MAX_ATTEMPTS}
+                   AND jsonb_typeof(s.scope->'cycles')='number' AND (s.scope->>'cycles')::int BETWEEN 1 AND {MAX_CYCLES}
+                   AND jsonb_typeof(s.scope->'minutes')='number' AND (s.scope->>'minutes')::int BETWEEN 1 AND {MAX_MINUTES}
+                   AND (s.scope->>'units')::int >= 3*(s.scope->>'cycles')::int
+                   AND (s.scope->>'minutes')::int >= 2*(s.scope->>'cycles')::int-1) IS DISTINCT FROM true
+OR (s.scope ? 'ceiling' AND
+                   (jsonb_typeof(s.scope->'ceiling')='number' AND (s.scope->>'ceiling')::int
+                       BETWEEN 0 AND (s.scope->>'units')::int) IS DISTINCT FROM true)
+OR s.scope->>'seed' IS DISTINCT FROM '576455e'
+OR (s.scope ? 'enrich' AND (jsonb_typeof(s.scope->'enrich')<>'boolean'
+    OR (s.scope->'enrich'='true'::jsonb AND ((s.scope->>'cycles')::int<3
+        OR (s.scope->>'units')::int<=3*(s.scope->>'cycles')::int))))
+OR s.expires_ms IS DISTINCT FROM s.created_ms+60000::bigint*(s.scope->>'minutes')::int
+OR NOT EXISTS (SELECT FROM public.discovery_requests r WHERE r.search_id=s.id AND r.reference=s.id)
 OR EXISTS (SELECT FROM public.discovery_requests r
      CROSS JOIN LATERAL (SELECT r.request->'command' AS cmd,r.request->'applied' AS effect) e
      WHERE r.search_id=s.id AND (cmd->>'lifetime' IS DISTINCT FROM s.lifetime::text
@@ -24,6 +44,7 @@ OR EXISTS (SELECT FROM public.discovery_requests r
         OR effect->>'expires_ms' IS DISTINCT FROM s.expires_ms::text
         OR effect->'units' IS DISTINCT FROM s.scope->'units'
         OR effect->'cycles' IS DISTINCT FROM s.scope->'cycles'
+        OR coalesce(effect->'enrich','false'::jsonb) IS DISTINCT FROM coalesce(s.scope->'enrich','false'::jsonb)
         OR effect->'minutes' IS DISTINCT FROM s.scope->'minutes'
         OR ((effect->>'generation')::int BETWEEN 1 AND s.generation
             AND (effect->>'used')::int BETWEEN 0 AND s.attempts
@@ -32,6 +53,7 @@ OR EXISTS (SELECT FROM public.discovery_requests r
             AND (CASE cmd->>'action'
                 WHEN 'start' THEN cmd->'units'=effect->'units' AND cmd->'minutes'=effect->'minutes'
                     AND cmd->'cycles'=effect->'cycles' AND effect->>'phase' IN ('ready','running')
+                    AND coalesce(cmd->'enrich','false'::jsonb)=coalesce(effect->'enrich','false'::jsonb)
                     AND effect->'ceiling'=effect->'units'
                     AND (r.reference<>s.id OR effect->>'phase'='ready')
                 WHEN 'limit' THEN effect->>'phase'='paused' AND cmd->'ceiling'=effect->'ceiling'
@@ -102,6 +124,9 @@ EXISTS (SELECT FROM pg_constraint
 
 # Match the columns used by installed workspace queries.
 REQUIRED_COLUMNS = {
+    "discovery_flows": dict(search_id="uuid",identity="text",address="text",at_time="timestamp with time zone",
+                            market="text",buy="boolean",quantity="numeric",price="numeric",fingerprint="text",ambiguous="boolean"),
+    "discovery_history": dict(search_id="uuid", cycle="integer", revision="text", parts="text[]", record="jsonb"),
     "discovery_searches": dict(id="uuid", lifetime="uuid", scope="jsonb", generation="integer",
                                phase="text", reason="text", attempts="integer", cycles="integer",
                                created_ms="bigint", expires_ms="bigint", due_ms="bigint", lease_ms="bigint",
@@ -141,6 +166,8 @@ REQUIRED_COLUMNS = {
 
 # Keys used by workspace upserts, single-row lookups, replay ordering and deduplication.
 REQUIRED_KEYS = {
+    ("discovery_history", ("cycle","search_id")),
+    ("discovery_flows", ("identity","search_id")),
     ("discovery_searches", ("id",)),
     ("discovery_requests", ("reference",)),
     ("discovery_pages", ("id",)),
@@ -171,6 +198,7 @@ REQUIRED_KEYS = {
 
 # A deferred duplicate can also be inferred for ON CONFLICT and break the upsert.
 CONFLICT_KEYS = {
+    ("discovery_flows", ("identity","search_id")),
     ("discovery_pages", ("id",)),
     ("discovery_selections", ("address","family")),
     ("discovery_observations", ("id",)),

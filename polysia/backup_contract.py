@@ -41,15 +41,19 @@ BEGIN
             WHERE evidence->'request'->>'reference' IS DISTINCT FROM reference::text
                OR evidence->>'resulting_revision' IS DISTINCT FROM revision::text)
        OR EXISTS (SELECT FROM public.discovery_searches s
-            WHERE s.scope->>'method' IS DISTINCT FROM 'overall-buyers.v1'
-               OR (s.scope->>'units' IN ('3','4','5','6','7','8','9','10','11','12')) IS DISTINCT FROM true
-               OR (s.scope->>'cycles' IN ('1','2')) IS DISTINCT FROM true
-               OR (s.scope ? 'ceiling' AND
-                   (jsonb_typeof(s.scope->'ceiling')='number' AND (s.scope->>'ceiling')::int
-                       BETWEEN 0 AND (s.scope->>'units')::int) IS DISTINCT FROM true)
-               OR ({INVALID_SEARCH})
+            WHERE ({INVALID_SEARCH})
                OR EXISTS (SELECT FROM jsonb_array_elements_text(s.published || s.checkpoint) AS ref(id)
                           WHERE NOT EXISTS (SELECT FROM public.discovery_pages p WHERE p.id=ref.id)))
+       OR EXISTS (SELECT FROM public.discovery_history h JOIN public.discovery_searches s ON s.id=h.search_id
+                  WHERE h.cycle>s.cycles OR (s.scope->>'cycles')::int<=2
+                     OR (h.record#>>'{{summary,cycle}}')::int IS DISTINCT FROM h.cycle
+                     OR ((h.record#>>'{{summary,used}}')::int BETWEEN 0 AND s.attempts) IS DISTINCT FROM true
+                     OR h.record#>>'{{summary,observed_at}}' IS DISTINCT FROM h.record->'times'->>2
+                     OR jsonb_array_length(h.record->'times') IS DISTINCT FROM 3
+                     OR EXISTS (SELECT FROM unnest(h.parts) part
+                                WHERE NOT EXISTS (SELECT FROM public.discovery_pages p WHERE p.id=part)))
+       OR EXISTS (SELECT FROM public.discovery_searches s WHERE (s.scope->>'cycles')::int>2 AND s.published!='[]'
+                  AND s.cycles<>(SELECT count(*) FROM public.discovery_history h WHERE h.search_id=s.id))
        OR EXISTS (SELECT FROM public.discovery_drafts d
           LEFT JOIN public.draft_receipts r ON r.draft_id=d.id
           GROUP BY d.id, d.revision

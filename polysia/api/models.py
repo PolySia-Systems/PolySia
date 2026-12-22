@@ -2,9 +2,11 @@
 
 from typing import Annotated, Literal
 
-from pydantic import Field, StringConstraints
+from pydantic import Field, StringConstraints, field_validator
 
 from polysia.discovery_measures import Measures
+from polysia.discovery_capture import Automatic
+from polysia.storage_schema import MAX_ATTEMPTS, MAX_CYCLES, MAX_MINUTES
 from polysia.pricing import MAX_DELAY_MS, MAX_INTENTS
 from polysia.research import (
     Address,
@@ -91,11 +93,16 @@ class ObservedActivity(Strict):
     latest: Instant
 
 
+class CapturedResearch(Automatic):
+    window: ObservedActivity = None
+
+
 class StudyReceipt(Measures):
     revision: ObservationId
 
 
 class Buyer(AddressQuery):
+    automatic: CapturedResearch = None
     study: StudyReceipt = None
     unattributed_buy_at: Instant = None
     activity: ObservedActivity = None
@@ -216,10 +223,11 @@ class SearchReference(Strict):
 
 
 class StartSearch(SearchReference):
+    enrich: bool = False
     action: Literal["start"]
-    units: Annotated[int, Field(ge=3, le=12)]
-    cycles: Literal[1, 2]
-    minutes: Annotated[int, Field(ge=1, le=30)]
+    units: Annotated[int, Field(ge=3, le=MAX_ATTEMPTS)]
+    cycles: Annotated[int, Field(ge=1, le=MAX_CYCLES)]
+    minutes: Annotated[int, Field(ge=1, le=MAX_MINUTES)]
 
 
 class ChangeSearch(SearchReference):
@@ -232,23 +240,25 @@ class LimitSearch(SearchReference):
     action: Literal["limit"]
     search: Identifier
     generation: ExistingRevision
-    ceiling: Annotated[int, Field(ge=0, le=12)]
+    ceiling: Annotated[int, Field(ge=0, le=MAX_ATTEMPTS)]
 
 
 class AppliedSearch(SearchReference):
+    enrich: bool = False
     search: Identifier
     generation: ExistingRevision
     phase: Literal["ready","running","paused","stopped"]
-    units: Annotated[int, Field(ge=3,le=12)]
-    ceiling: Annotated[int, Field(ge=0,le=12)]
-    minutes: Annotated[int, Field(ge=1,le=30)]
-    cycles: Literal[1,2]
-    completed: Annotated[int, Field(ge=0,le=2)]
-    used: Annotated[int, Field(ge=0,le=12)]
+    units: Annotated[int, Field(ge=3,le=MAX_ATTEMPTS)]
+    ceiling: Annotated[int, Field(ge=0,le=MAX_ATTEMPTS)]
+    minutes: Annotated[int, Field(ge=1,le=MAX_MINUTES)]
+    cycles: Annotated[int, Field(ge=1, le=MAX_CYCLES)]
+    completed: Annotated[int, Field(ge=0,le=MAX_CYCLES)]
+    used: Annotated[int, Field(ge=0,le=MAX_ATTEMPTS)]
     expires_ms: int
 
 
 class SearchGrant(Strict):
+    enrich: bool = False
     control: Identifier | None
     settled: bool
     closed: bool
@@ -270,7 +280,21 @@ class SearchGrant(Strict):
     current: bool
 
 
+class SampleRecord(Strict):
+    cycle: int
+    used: int
+    late_ms: int
+    observed_at: Instant
+    new_buyers: int
+    total_buyers: int
+    changed: int
+    overlap: Literal["initial", "shared", "disjoint", "empty"]
+    interval_ms: int
+    next_due_ms: int | None
+
+
 class SearchHistory(Strict):
+    record: SampleRecord = None
     can_start: bool
     lifetime: Identifier
     now_ms: int
@@ -282,8 +306,19 @@ class SearchHistory(Strict):
 
 
 class SearchLookup(Strict):
+    cycle: Annotated[int, Field(ge=1, le=MAX_CYCLES)] = None
     reference: Identifier = None
     cursor: Annotated[str, Field(pattern="^[a-f0-9]{64}:(seed|days|markets|small|sparse|light):([1-9]|[1-3][0-9]|4[0-2])$")] = None
+
+    @field_validator("cycle", mode="before")
+    @classmethod
+    def parse_cycle(cls, value):
+        # HTTP query parameters arrive as text. Accept only canonical positive
+        # decimal indices. The strict field still owns the supported range.
+        if (isinstance(value, str) and 0 < len(value) <= len(str(MAX_CYCLES))
+                and value.isascii() and value.isdigit() and not value.startswith("0")):
+            return int(value)
+        return value
 
 
 class Scope(Strict):

@@ -2,7 +2,7 @@
 
 Research Polymarket traders, save drafts and simulate Predictions strategies in a self-hosted [NautilusTrader V2 workspace](docs/acceptance.md). Browse Predictions, Combos and Perps standings, monitor public wallets or run Independent Shadow, Shared Forward and Recorded Replay. Funded trading is disabled.
 
-Fresh workspaces use schema 13 on PostgreSQL 19. Keep populated workspaces on their [matching release and recovery tools](docs/recovery.md#match-the-release-before-recovery). Check [current installation status and open gates](docs/project-state.md) before acting.
+Fresh workspaces use schema 14 on PostgreSQL 19. Keep populated workspaces on their [matching release and recovery tools](docs/recovery.md#match-the-release-before-recovery). Check [current installation status and open gates](docs/project-state.md) before acting.
 
 | Goal | Start here |
 | --- | --- |

@@ -13,6 +13,7 @@ from typing import Annotated, Literal
 
 from pydantic import ConfigDict, Field, ValidationError, WrapValidator
 
+from polysia.errors import WorkspaceError, decode
 from polysia.public_identity import token_id
 from polysia.research import Address, Asset, ObservationId, Strict
 
@@ -78,6 +79,20 @@ class Market(Strict):
     closing: Pair[Units] | None
     fills: Annotated[list[Fill], Field(min_length=1, max_length=512)]
     complete: bool
+
+
+class WalletFills(Strict):
+    address: Address
+    markets: Evidence[Annotated[list[Market], Field(min_length=1,max_length=512)]]
+
+
+class FillBatch(Strict):
+    """Raw custody and transfer observations. No performance estimates or account balances in dollars."""
+    method: Literal["predictions-fills.v1"]
+    start_ms: Millis
+    end_ms: Millis
+    known_ms: Millis
+    wallets: Annotated[list[WalletFills], Field(min_length=1,max_length=128)]
 
 
 class Opportunity(Strict):
@@ -191,6 +206,14 @@ class Inventory(Strict):
     net: Signed | None
 
 
+class WalletInventory(Strict):
+    source: ObservationId
+    start_ms: Millis
+    end_ms: Millis
+    known_ms: Millis
+    result: Inventory
+
+
 class Measures(Strict):
     method: Literal["predictions-replay.v1"]
     address: Address
@@ -300,6 +323,14 @@ def inventory(markets, basis):
                      net=str(net) if cash_known else None)
 
 
+def recent_markets(entries):
+    first = {}
+    for market, when, order in entries:
+        stamp = when, order
+        first[market] = min(first.get(market, stamp), stamp)
+    return set(sorted(first, key=lambda k: (-first[k][0], first[k][1], k))[:20])
+
+
 def gaps(subject, basis):
     """Use the first buy per condition, not the last fill or last profitable exit."""
     pair = subject.comparison
@@ -310,11 +341,7 @@ def gaps(subject, basis):
     if (len(ids) != len(entries) or not basis.capital
             or any(not basis.start_ms <= e.first_ms < basis.end_ms for e in entries)):
         return None, None
-    first = {}
-    for entry in entries:
-        stamp = entry.first_ms, entry.order
-        first[entry.condition] = min(first.get(entry.condition, stamp), stamp)
-    recent = set(sorted(first, key=lambda k: (-first[k][0], first[k][1], k))[:20])
+    recent = recent_markets((e.condition,e.first_ms,e.order) for e in entries)
     floor = None if pair.error_bound is None else str(max(1, pair.error_bound))
 
     def index(account):
@@ -376,7 +403,7 @@ def gaps(subject, basis):
                    execution=total(follower, pair.follower, "execution") if difference is not None else None,
                    missed=total(follower, pair.follower, "missed") if difference is not None else None)
 
-    return window(set(first), "full_opening"), window(recent, "recent_opening")
+    return window(set(ids.values()), "full_opening"), window(recent, "recent_opening")
 
 
 def project(study, observed_ms, addresses):
@@ -415,13 +442,26 @@ def with_study(page):
             raw = stream.read(524289)
         if len(raw) > 524288:
             return page
-        study = Study.model_validate_json(raw)
+        payload = decode(raw.decode("utf-8"))
         cutoff = datetime.fromisoformat(page["observed_at"])
         if cutoff.tzinfo is None:
             return page
         elapsed = cutoff - datetime(1970, 1, 1, tzinfo=UTC)
-        results = project(study, elapsed // timedelta(milliseconds=1),
-                          {r["address"] for r in page["rows"] if r["side"] == "BUY"})
-    except (OSError, ValidationError, ValueError):
+        observed = elapsed // timedelta(milliseconds=1)
+        buyers = {r["address"] for r in page["rows"] if r["side"] == "BUY"}
+        if isinstance(payload,dict) and payload.get("method")=="predictions-fills.v1":
+            batch=FillBatch.model_validate(payload)
+            if not batch.start_ms < batch.end_ms <= batch.known_ms <= observed:
+                return page
+            identities=Counter(w.address for w in batch.wallets)
+            receipts={}
+            for w in batch.wallets:
+                if w.address in buyers and identities[w.address]==1 and w.markets:
+                    receipts[w.address]=WalletInventory(source=sha256(raw).hexdigest(),
+                        start_ms=batch.start_ms,end_ms=batch.end_ms,known_ms=batch.known_ms,
+                        result=inventory(w.markets,batch)).model_dump()
+            return dict(page,wallet_receipts=receipts) if receipts else page
+        results = project(Study.model_validate(payload), observed, buyers)
+    except (OSError, ValidationError, ValueError, WorkspaceError):
         return page
     return dict(page, studies=results) if results else page

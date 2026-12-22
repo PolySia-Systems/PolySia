@@ -2,7 +2,7 @@
 
 ## Current source and continuation
 
-[Protected main](https://github.com/PolySia-Systems/PolySia/commits/main) is the integration source. Resolve the current revision and integration status from Git and GitHub and check [CI](https://github.com/PolySia-Systems/PolySia/actions) separately from [acceptance](acceptance.md#requirement-map). [Fresh schema](../polysia/storage_schema.py) is 13. Keep schema 12 stores on their matching release and tools. Use the [qualified runtime](technical-baseline.md).
+[Protected main](https://github.com/PolySia-Systems/PolySia/commits/main) is the integration source. Resolve the current revision and integration status from Git and GitHub and check [CI](https://github.com/PolySia-Systems/PolySia/actions) separately from [acceptance](acceptance.md#requirement-map). [Fresh schema](../polysia/storage_schema.py) is 14. Keep older stores on their matching release and tools. Use the [qualified runtime](technical-baseline.md).
 
 [Block 06 obligations](acceptance.md#evidence-by-decision) and [interface release gates](acceptance.md#interface-qualification) remain open. The bounded public exercise is consumed. Prior schema and recovery permissions do not extend to a new change. No external installation, private access, funding, trading or merge without current owner authorization.
 

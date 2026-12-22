@@ -33,6 +33,16 @@ Start with the map. A result applies only to its stated milestone, release and e
 
 ## Block 06
 
+### Scheduled Predictions evidence
+
+A fresh schema 14 workspace accepts a finite schedule through the existing search operation. Three to 2,160 checks share up to 90 days and 12,960 physical attempts. Allow at least three units per check and at least twice the check count minus one minutes. The supervisor skips missed slots. Retryable failures defer the next attempt under the same grant, counters and installation policy. Expiry prevents new reads. The existing retention window ends 24 hours after expiry, or sooner on explicit retirement. A saved decision keeps its own evidence.
+
+Only an explicit `enrich` choice with spare units permits optional standings and monthly history. A check rotates to at most one wallet with missing or hour-old observations. The worker reserves three units per future check before optional reads. It counts every admitted attempt including retries. The sample records the original times, cumulative spend, changes, newly observed buyers and overlap. A disjoint or overlapping page cannot establish continuous coverage. Rolling counts cover the observed 21 days at most. Ambiguous transfers suppress monetary totals for the affected wallet.
+
+[Isolated checks](../tests/test_discovery_history.py) exercise raw public fixtures, storage bounds, interruption and recovery, conflicting inputs, dated results and the 500-participant page. Copy outcomes require an independent, supported hold-to-resolution Replay journal. Profit gaps require a separate exact-sized reference on matching terms. The 14 daily changes use completed UTC days on the simulation clock. Unmarked positions or missing daily observations leave gaps. Peer priority compares recorded, context-matched events and is descriptive. These tests establish no live coverage, profitability or predictive calibration.
+
+For wallet efficiency and simultaneous exposure, the same bounded input below also accepts [FillBatch](../polysia/discovery_measures.py) using `predictions-fills.v1`. Supply raw, scoped wallet and condition identities, ordered fills with unique IDs, signed transfers, fees, rebates, opening and closing token quantities, completeness and knowledge times. The worker calculates both measures. A cash contradiction can leave verified inventory overlap intact. A public sample alone cannot prove custody, fees or a complete ledger.
+
 ### Supplied Predictions study
 
 Use [the controlled example](../tests/test_discovery_measures.py) in a local nontrading workspace. Run `python -m unittest tests.test_discovery_measures tests.test_explore` from the root. The [sample test](../tests/test_explore.py) binds the study to a simulated participant page, reopens it by revision and checks cache isolation. [Browser example](../tests/study.json) is compared to the producer output in Python. [Discovery](../frontend/tests/discovery.spec.ts) consumes it through **Buyer research**. [Contract tests](../frontend/tests/contracts.mjs) check substitution, exact sorting and independent availability.

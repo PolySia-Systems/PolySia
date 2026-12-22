@@ -148,6 +148,9 @@ def cohort(boards, events):
         last_buy = max(latest["at"], unattributed.get(address, ""))
         findings[address] = dict(**facts, events=len(group), activity=activity(seen[address]),
                                  priority=priority(cutoff, datetime.fromisoformat(last_buy)))
+        automatic = events.get("automatic", {}).get(address)
+        if automatic:
+            findings[address]["automatic"] = automatic
         study = events.get("studies", {}).get(address)
         if study:
             findings[address]["study"] = dict(study, revision=revision)

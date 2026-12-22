@@ -1,0 +1,114 @@
+"""Descriptive comparisons on a fixed set of recorded independent replays."""
+
+from collections import defaultdict
+from decimal import ROUND_FLOOR, Decimal
+
+from polysia import discovery_measures as metrics
+from polysia.public_identity import outcome_key
+from polysia.shadow_period import DAY
+
+
+def decisions(events):
+    """One directional first buy per independent event, without looking at payouts."""
+    groups = defaultdict(list)
+    terminal = {}
+    for event in events:
+        if event["side"] == "BUY" and event.get("event_id"):
+            groups[event["event_id"]].append(event)
+        if event["side"] == "RESOLVE":
+            key = event["asset"]
+            if key in terminal and terminal[key]["payout"] != event["payout"]:
+                return {}
+            terminal[key] = event
+    out = {}
+    for group, buys in groups.items():
+        first = min(buys, key=lambda e: (e["source_ms"], e["id"]))
+        # A directional comparison needs known entry, side, horizon and depth.
+        book = first.get("book") or {}
+        market = first.get("market") or {}
+        at = first["source_ms"]
+        if (
+            len({e["asset"] for e in buys}) != 1
+            or not first.get("complete")
+            or not first.get("tags_complete")
+            or not first.get("tags")
+            or not market.get("verified")
+            or market["status"] != "open"
+            or market["basis"] != "fixed"
+            or market["condition"] != first["condition"]
+            or market["known_ms"] > at
+            or not market["start_ms"] <= at < market["end_ms"]
+            or not book.get("ask_size")
+            or book["source_ms"] > at
+            or Decimal(book["ask_size"]) <= 0
+        ):
+            continue
+        price = Decimal(first["price"])
+        depth = Decimal(book["ask_size"])
+        context = (
+            tuple(sorted(first["tags"])),
+            first["outcome_index"],
+            int(price * 20),
+            depth.adjusted(),
+            (market["end_ms"] - at) // 3600000,
+            at // DAY,
+        )
+        resolved = terminal.get(first["asset"])
+        value = None
+        if resolved and outcome_key(resolved) == outcome_key(first) and resolved["source_ms"] >= market["end_ms"]:
+            value = Decimal(resolved["payout"]) - price
+        out[group] = (context, value)
+    return out
+
+
+def priorities(peers):
+    """Freeze matching first. Use one partner per independent group without replacement.
+
+    The synthetic independent-event contrast is bounded by [-2, 2] dollars.
+    Simultaneous one-sided Hoeffding bounds use a 5% family error budget.
+    No predictive claim, no reuse of a linked event as an independent control.
+    """
+    groups = defaultdict(dict)
+    for address, leg in peers.items():
+        basis = leg["account"]["basis"]
+        evidence = decisions(leg["events"])
+        contexts = tuple(sorted({ctx[0] for ctx, _ in evidence.values()}))
+        groups[basis["start_ms"], basis["end_ms"], contexts][address] = evidence
+    results = {}
+    for panel in groups.values():
+        if len(panel) < 2:
+            continue
+        subjects = []
+        for address, own in sorted(panel.items()):
+            controls = defaultdict(dict)
+            for other, rows in sorted(panel.items()):
+                if other == address:
+                    continue
+                for event, (context, value) in sorted(rows.items()):
+                    if event not in own:
+                        controls[context].setdefault(event, value)
+            contrasts = []
+            used = set()
+            for group, (context, value) in sorted(own.items()):
+                control = next((k for k in controls[context] if k not in used), None)
+                if control is None:
+                    continue
+                used.add(control)
+                peer = controls[context][control]
+                if value is None or peer is None:
+                    contrasts = []
+                    break
+                delta = (value - peer) * 1_000_000
+                if delta != int(delta):
+                    contrasts = []
+                    break
+                contrasts.append(dict(event=group, excess=int(delta)))
+            n = len(contrasts)
+            if n < 2:
+                continue
+            mean = Decimal(sum(c["excess"] for c in contrasts)) / n
+            margin = Decimal(1_000_000) * (8 * Decimal(20 * len(panel)).ln() / n).sqrt()
+            lower = int((mean - margin).to_integral_value(rounding=ROUND_FLOOR))
+            subjects.append(metrics.Subject(address=address, peer=dict(events=contrasts, lower=lower)))
+        results.update(metrics.rankings(subjects))
+    return results
