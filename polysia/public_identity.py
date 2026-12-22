@@ -7,6 +7,13 @@ import re
 EVENT_ID_PATTERN = r"^[1-9][0-9]{0,30}$"
 
 
+def binary_payouts(values):
+    """Only exact complementary, representable per-share amounts are usable."""
+    return (values is not None and len(values) == 2 and
+            all(v.is_finite() and 0 <= v <= 1 and v == v.quantize(Decimal(".000001")) for v in values)
+            and sum(values) == 1)
+
+
 def valid_event_id(value):
     return isinstance(value, str) and re.fullmatch(EVENT_ID_PATTERN, value) is not None
 

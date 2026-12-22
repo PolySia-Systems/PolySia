@@ -1,6 +1,6 @@
 import rule from "@/generated/entry.json"
 import { instant, sameTime } from "./instant"
-import { exact, unit, type Plan } from "./strategy"
+import { exact, unit, samePlan, type Plan } from "./strategy"
 
 export const shareStep = exact(rule.share_increment)
 const maxShares = exact(rule.max_shares)
@@ -26,9 +26,38 @@ export function lastAffordableStep(gross: bigint, price: bigint, allowance: bigi
 const validMilliseconds = (n: number) =>
   Number.isSafeInteger(n) && n >= 0 && Number.isFinite(new Date(n).valueOf())
 type Item = import("@/generated/api/types.gen").AssessedWallet
-type Evidence = import("@/generated/api/types.gen").BudgetEvidence
+export type Evidence = import("@/generated/api/types.gen").BudgetEvidence
 
 export type BudgetDecision = Item | Evidence
+
+export function validSuggestion(record: Evidence) {
+  const s = record.suggestion
+  if (!s) return true
+  const proposal = s.proposal
+  const { cost_to_erase, ...facts } = s.profile.direction
+  const prior = s.comparison?.prior
+  return (
+    s.profile.address === record.address &&
+    (s.later
+      ? s.comparison?.address === record.address &&
+        !!s.source.cycle &&
+        s.later.cycle > s.source.cycle &&
+        !!prior &&
+        cost_to_erase?.numerator === prior.cost_to_erase?.numerator &&
+        cost_to_erase?.denominator === prior.cost_to_erase?.denominator &&
+        Object.entries(facts).every(([key, v]) => prior[key as keyof typeof facts] === v)
+      : !s.comparison) &&
+    (s.action === "review_fixed"
+      ? record.status === "observed_fit" &&
+        !!proposal &&
+        proposal.address === record.address &&
+        samePlan(proposal, record) &&
+        s.valid_through_ms !== null &&
+        validMilliseconds(s.valid_through_ms) &&
+        s.valid_through_ms >= record.decision_ms
+      : proposal === null && s.valid_through_ms === null)
+  )
+}
 
 export function validDecision(result: BudgetDecision, entry: string, policy: Plan["policy"]) {
   const { sample, entry_quote: q, observation_id: id, status, reason_code } = result

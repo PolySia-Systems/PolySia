@@ -803,10 +803,46 @@ async function discoveryReturn(page: Page, prior: Workspace) {
   await button("Open dated result").click()
   await expect(grid).toContainText("Cedar")
   await expect(page.getByText(/pin paused/)).toBeVisible()
+  for (const name of ["Cedar", "Aspen"])
+    await grid.getByRole("checkbox", { name: "Compare " + name, exact: true }).check()
+  const review = button("Review buyer evidence")
+  const evidence = page.getByRole("dialog", { name: "Buyer evidence" })
+  const source = { reference: batch.selected, revision: batch.sample.revision }
+  await page.route(
+    "**/api/research-review",
+    async (route) => {
+      const response = await route.fetch()
+      const body = await response.json()
+      expect(body.source).toEqual(source)
+      await route.fulfill({ response, json: { ...body, profiles: body.profiles.reverse() } })
+    },
+    { times: 1 }
+  )
+  await review.focus()
+  await review.press("Enter")
+  await expect(evidence).toContainText("wallets or dates do not match")
+  await expect(evidence.locator("code")).toHaveCount(0)
+  await button("Retry review").click()
+  await expect(evidence.locator("article code")).toHaveText([cedar, aspen])
+  await expect(evidence.getByText("Too little evidence")).toHaveCount(2)
+  await expect(evidence).toContainText("0 of 3 events shared")
+  const handoff = button("Check 2 buyers in Builder")
+  await handoff.click()
+  await expect(button("Assess budget")).toBeVisible()
+  await button("Back to Discovery").click()
+  await expect(handoff).toBeFocused()
+  await expect(evidence.locator("article code")).toHaveText([cedar, aspen])
+  await page.keyboard.press("Escape")
+  await expect(review).toBeFocused()
+  await grid.getByRole("checkbox", { name: "Compare Cedar", exact: true }).uncheck()
+  await expect(evidence).toHaveCount(0)
   expect(external.filter((c) => c.startsWith("POST"))).toEqual([
     "POST /api/explore-sample",
     "POST /api/settings",
     "POST /api/selection",
+    "POST /api/research-review",
+    "POST /api/research-review",
+    "POST /api/research-review",
   ])
   expect(await snapshot(page)).toEqual(saved)
 }

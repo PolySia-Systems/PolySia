@@ -71,10 +71,6 @@ class Automatic(Strict):
     copy_result: CopyResult | None = None
 
 
-def due(stamp, observed):
-    return not stamp or observed - milliseconds(datetime.fromisoformat(stamp)) >= 3_600_000
-
-
 def details(address, prior, allowance, observed):
     # This is bounded enrichment only. A missing standing must not discard a
     # valid curve. Never infer a lifetime number from a month of change points.
@@ -84,7 +80,7 @@ def details(address, prior, allowance, observed):
         else PublicResult(address=address)
     )
     pending = sorted(
-        (getattr(public, k) or "", k) for k in ("standing_at", "series_at") if due(getattr(public, k), observed)
+        (getattr(public, k) or "", k) for k in ("standing_at", "series_at") if sample.refresh_due(getattr(public, k), observed)
     )
     public.refresh_due = bool(pending)
     if not allowance or not pending:
@@ -121,7 +117,7 @@ def details(address, prior, allowance, observed):
     # Optional reads finish after the trade page. Keep their own cutoff on reuse.
     if before != (public.standing_at, public.series_at):
         public.captured_at = datetime.now(UTC).isoformat()
-    public.refresh_due = due(public.standing_at, observed) or due(public.series_at, observed)
+    public.refresh_due = sample.refresh_due(public.standing_at, observed) or sample.refresh_due(public.series_at, observed)
     count = int(public.realized is not None) + int(public.change is not None)
     public.status = ("unavailable", "partial", "complete")[count]
     return public
@@ -138,14 +134,14 @@ def capture(boards, events, previous, allowance, cycle):
     prior = previous.get("automatic", {}) if previous else {}
     with connect() as db:
         db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-        copies, stamp, panels = available(db, addresses, observed, previous, cycle)
+        copies, stamp, panels, inputs = available(db, addresses, observed, previous, cycle)
     # Give a different outside buyer the first opportunity for additional
     # evidence each cycle. No fan-out. Only the pre-authorized surplus is used.
     start = cycle % len(addresses)
 
     def pending(address):
         facts = prior.get(address, {}).get("public", {})
-        return any(due(facts.get(k), observed) for k in ("standing_at", "series_at"))
+        return any(sample.refresh_due(facts.get(k), observed) for k in ("standing_at", "series_at"))
 
     chosen = next((a for a in addresses[start:] + addresses[:start] if pending(a)), None)
     findings = {}
@@ -155,4 +151,4 @@ def capture(boards, events, previous, allowance, cycle):
         )
         facts = copies.get(address, dict(copy_status="no_replay"))
         findings[address] = Automatic(public=public, wallet_inventory=receipts.get(address), **facts).model_dump()
-    return dict(events, automatic=findings, replay_stamp=stamp, panels=panels)
+    return dict(events, automatic=findings, replay_stamp=stamp, panels=panels, peer_inputs=inputs)

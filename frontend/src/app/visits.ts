@@ -6,6 +6,7 @@ type Visit = {
   route: Destination
   parent?: string
   target?: Target
+  buyerReview?: Target
   run?: string
   anchor?: string
   editorField?: string
@@ -31,6 +32,7 @@ function visitBook() {
 
 export function useVisits(route: Destination, key: string, expected: boolean) {
   const [book] = useState(visitBook)
+  const [dismissed, dismiss] = useState<Target>()
   const current = useMemo((): Visit => {
     const saved = book.get(key)
     return saved?.route === route ? saved : { route, expired: expected }
@@ -95,6 +97,8 @@ export function useVisits(route: Destination, key: string, expected: boolean) {
     // A linked return overrides the editor's last position for this visit.
     book.update(key, {
       scroll: window.scrollY,
+      buyerReview:
+        route === "discovery" && target?.origin === "Buyer research" ? target : undefined,
       ...(!anchor && route === "builder" ? {} : { anchor, editorField: undefined }),
     })
     book.remember(token, { route: destination, target, run, parent: key })
@@ -102,6 +106,16 @@ export function useVisits(route: Destination, key: string, expected: boolean) {
   }
   return {
     current,
+    restoreReview:
+      current.anchor === "buyer-budget" && current.buyerReview && current.buyerReview !== dismissed
+        ? {
+            target: current.buyerReview,
+            dismiss: () => {
+              dismiss(current.buyerReview)
+              book.update(key, { buyerReview: undefined, anchor: undefined })
+            },
+          }
+        : undefined,
     reviewStanding: (address: string) => {
       if (!current.parent) return
       const previous = book.get(current.parent)

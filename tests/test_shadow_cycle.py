@@ -20,7 +20,7 @@ import psycopg
 from polysia import foundation, shadow_worker
 from polysia.shadow import replay, report
 from polysia.shadow_cycle import control, observe, recover
-from polysia.shadow_store import activate_draft, create, now_ms, subscribe
+from polysia.shadow_store import activate_draft, create, now_ms, read, subscribe
 
 
 START = 1_800_000_000_000
@@ -182,6 +182,15 @@ class ShadowCycle(unittest.TestCase):
             self.assertEqual(retained(db, draft, "a"*64), first)
             new_run(db)
             self.assertIsNone(retained(db, draft, "a"*64))
+            db.rollback()  # Remove only the competing run.
+        control(run, "gap", START+301000)
+        control(run, "resume", START+302000)
+        second = event("after", asset="77", leader=leader, offset=305000, source_ms=START+304000,
+                       complete=True, clock="recorded", market=dict(buy["market"], end_ms=START+360000))
+        observe(run, second)
+        with foundation.connect() as db:
+            self.assertFalse(read(db,run)[1]["gap"])
+            self.assertIsNone(retained(db,draft,"a"*64))
 
     def test_ignored_input_is_validated_before_any_replay_or_public_posting(self):
         run = self.run_id()

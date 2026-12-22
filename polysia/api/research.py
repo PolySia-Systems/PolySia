@@ -1,5 +1,6 @@
 """Public observations and private research operations."""
 
+from functools import partial
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, Query
@@ -8,6 +9,7 @@ from polysia import (
     discovery_data,
     discovery_detail,
     discovery_search,
+    discovery_review,
     discovery_timing,
     discovery_schema as store,
     explore,
@@ -84,6 +86,11 @@ def trader(query: Annotated[m.TraderQuery, Query()]):
     return discovery_data.trader(query.address, query.period)
 
 
+@router.post("/research-review", **operation("researchReview", "preview", response_model=discovery_review.Report))
+def buyer_review(body: discovery_review.Review):
+    return discovery_search.review(body)[0]
+
+
 @router.post(
     "/research-shortlist", **operation("researchShortlist", "assessment", response_model=m.Shortlist)
 )
@@ -91,7 +98,17 @@ def assess(
     body: m.Compare,
     illustrations: Annotated[Literal["1"], Header(alias="X-PolySia-Entry-Illustrations")] = None,
 ):
-    return explore.shortlist(body.model_dump(), illustrations=illustrations == "1")
+    advice = None
+    if body.later and not body.source:
+        raise WorkspaceError(Failure.INVALID, "Choose the original check before comparing later results.")
+    if body.source:
+        request = discovery_review.Review.model_validate(
+            body.model_dump(include={"source", "addresses", "later"}, exclude_unset=True)
+        )
+        report, frame = discovery_search.review(request, for_assessment=True)
+        advice = partial(discovery_review.suggestion, report.source, frame, report=report)
+    return explore.shortlist(body.model_dump(exclude={"source", "later"}),
+                             illustrations=illustrations == "1", advice=advice)
 
 
 @router.get("/workspace", **operation("workspace", response_model=m.Workspace))
@@ -129,11 +146,18 @@ def preview(body: DraftCreate | DraftEdit):
     draft = body.model_dump(exclude_unset=True)
     rendered = with_preview(draft)
     with store.connect() as db:
+        db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         instance = store.database_instance(db)
         store.check_edit(db, instance, draft)
         review = review_stamp(instance, "save", draft, rendered["terms_id"])
         proposal = {}
-        timing = discovery_timing.retained(db, draft, rendered["terms_id"])
+        saved = db.execute("""SELECT evidence, floor(extract(epoch FROM clock_timestamp())*1000)::bigint
+            FROM discovery_selections WHERE family='predictions' AND address=%s""", (draft["address"],)).fetchone()
+        if saved:
+            decision = discovery_review.decision_link(saved[0],draft,rendered["terms_id"],saved[1])
+            if decision:
+                proposal["decision"] = decision
+        timing = discovery_timing.retained(db, draft, rendered["terms_id"], selection=saved)
         if timing is not None:
             proposal["timing"] = timing
         if body.revision:

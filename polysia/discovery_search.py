@@ -3,13 +3,14 @@
 from contextlib import contextmanager
 from datetime import datetime
 from functools import partial
+from itertools import batched
 from uuid import UUID
 
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from polysia import (discovery_data as data, discovery_sample as sample, discovery_capture,
-                     discovery_history, read_limits)
+                     discovery_history, discovery_review, read_limits)
 from polysia.backup_capacity import capacity_warning, MIB
 from polysia.errors import Failure, WorkspaceError
 from polysia.foundation import connect, MaintenanceActive
@@ -101,6 +102,7 @@ def receipt(row, reference):
     """Freeze the applied effect in the same transaction, before worker dispatch."""
     scope = row["scope"]
     return dict(reference=str(reference), lifetime=str(row["lifetime"]), search=str(row["id"]),
+                **({"settlements":True} if scope.get("settlements") else {}),
                 enrich=scope.get("enrich",False),
                 generation=row["generation"], phase=row["phase"], used=row["attempts"],
                 completed=row["cycles"], ceiling=ceiling(scope), units=scope["units"],
@@ -138,7 +140,11 @@ def submit(command):
         raise WorkspaceError(Failure.INVALID, "Allow three attempts per check and enough time between checks.")
     if command.action=="start" and command.enrich and (command.cycles<3 or command.units<=3*command.cycles):
         raise WorkspaceError(Failure.INVALID,"Additional public details require a schedule and spare allowance.")
+    if command.action=="start" and command.settlements and command.units<=3*command.cycles:
+        raise WorkspaceError(Failure.INVALID,"Allow at least one additional attempt for settlement checks.")
     request = command.model_dump(exclude_none=True)
+    if not request.get("settlements"):
+        request.pop("settlements",None)
     with locked() as (cur, state):
         if command.lifetime != state["lifetime"]:
             raise conflict()
@@ -152,6 +158,8 @@ def submit(command):
         if command.action == "start":
             scope = dict(method=sample.METHOD, units=command.units, cycles=command.cycles,
                          minutes=command.minutes, seed=sample.SEED, enrich=command.enrich)
+            if command.settlements:
+                scope["settlements"]=True
             if state["held"]:
                 raise conflict()
             retire_expired(cur, now)
@@ -310,13 +318,21 @@ def archive(cur, row, keys, receipts, frame, due):
                    total_buyers=total,changed=changed,overlap=overlap,
                    interval_ms=cadence(row["scope"]),next_due_ms=due,used=row["attempts"],
                    late_ms=max(0,datetime_ms(receipts[2])-row["due_ms"]))
+    plan = discovery_review.freeze((receipts, frame, row["attempts"], None), row["id"], cycle,
+                                    row["created_ms"], cadence(row["scope"]))
+    # Bind the trade page and each batch of up to twenty corrected payouts.
+    plan["trades"] = parts[2]
+    settlements = receipts[2].get("settlements", {})
+    plan["resolutions"] = dict.fromkeys(settlements.get("withheld", [])) | settlements.get("outcomes", {})
+    # The source timestamps and the replay cursor are not knowledge timestamps.
+    plan["sealed_ms"] = cur.execute(f"SELECT {NOW} AS ms").fetchone()["ms"]
     record = dict(summary=summary,first=first,signatures=signatures,
-                  times=[r["observed_at"] for r in receipts])
+                  review=plan, decision=sample.digest(plan), times=[r["observed_at"] for r in receipts])
     cur.execute("""INSERT INTO discovery_history(search_id,cycle,revision,parts,record)
                    VALUES (%s,%s,%s,%s,%s)""", (row["id"],cycle,frame["revision"],parts,Jsonb(record)))
 
 
-def previous(cur, row, cycle):
+def dated(cur, row, cycle):
     item = cur.execute("""SELECT parts,revision,record FROM discovery_history
                           WHERE search_id=%s AND cycle=%s""", (row["id"],cycle)).fetchone()
     if not item:
@@ -326,7 +342,107 @@ def previous(cur, row, cycle):
     frame = sample.cohort(receipts[:2],receipts[2])
     if frame["revision"] != item["revision"]:
         raise conflict()
-    return receipts[0], frame, item["record"]["summary"]
+    return receipts, frame, item["record"]
+
+
+def previous(cur, row, cycle):
+    receipts, frame, record = dated(cur, row, cycle)
+    return receipts[0], frame, record["summary"]
+
+
+def recorded_plan(row, cycle, revision, record):
+    plan = record.get("review")
+    if plan is None:
+        return
+    if (sample.digest(plan) != record.get("decision") or plan["revision"] != revision
+            or plan["search"] != str(row["id"]) or plan["cycle"] != cycle
+            or plan["method"] != discovery_review.METHOD or plan["attempts"] != record["summary"]["used"]
+            or plan["created_ms"] != row["created_ms"] or plan["attempts"] > row["attempts"]
+            or plan["interval_ms"] != cadence(row["scope"])
+            or not row["created_ms"] <= plan["sealed_ms"] < row["expires_ms"]):
+        raise conflict()
+    return plan
+
+
+def comparison_history(cur, row, start, end, facts):
+    """Read compact receipts and each distinct intervening trade page once."""
+    records = []
+    updates = {}
+    middle = set()
+    last = row["created_ms"]-1
+    used = 0
+    cur.execute("""SELECT cycle,revision,record,parts[3] AS trades FROM discovery_history
+                   WHERE search_id=%s AND cycle<=%s ORDER BY cycle""", (row["id"],end))
+    for item in cur:
+        cycle = item["cycle"]
+        record = recorded_plan(row,cycle,item["revision"],item["record"])
+        if (not record or record.get("trades") != item["trades"] or cycle!=len(records)+1
+                or record["sealed_ms"]<=last or record["attempts"]<used):
+            raise conflict()
+        last, used = record["sealed_ms"], record["attempts"]
+        if start < cycle < end:
+            updates.update(record["resolutions"])
+            middle.add(item["trades"])
+        records.append(record)
+    if len(records)!=end:
+        raise conflict()
+    middle.difference_update((records[start-1]["trades"], records[end-1]["trades"]))
+    for batch in batched(middle, 8):
+        for page in pages(cur, list(batch)):
+            facts.observe(page["rows"])
+    return discovery_review.schedule(records), updates
+
+
+def review(request, *, for_assessment=False):
+    first, later = publication(request.source, request.later, for_assessment=for_assessment)
+    frame = discovery_review.Frame(first)
+    return discovery_review.report(request, frame, later), frame
+
+
+def publication(point, follow_up=None, *, for_assessment=False):
+    """Read only the chosen versions from one grant. Never substitute the newest check."""
+    with connect() as db, db.cursor(row_factory=dict_row) as cur:
+        cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        row = cur.execute(GRANTS + f""" WHERE s.id=(
+            SELECT search_id FROM discovery_requests WHERE reference=%s)
+            AND {RETIRE_AT}>{NOW}
+            AND ((s.phase!='stopped' AND s.lifetime=(SELECT instance_id FROM schema_metadata)
+                  AND NOT (SELECT held FROM read_policy WHERE singleton))
+                 OR (%s AND (s.scope->>'cycles')::int>2 AND
+                     (s.phase!='stopped' OR s.reason='restored')))""",
+                          (point.reference, not for_assessment)).fetchone()
+        if not row or row["invalid"] or not row["published"]:
+            raise conflict()
+        def snapshot(cycle, revision):
+            if row["scope"]["cycles"]>2 and cycle:
+                receipts, frame, record = dated(cur, row, cycle)
+                used, sealed = record["summary"]["used"], None
+                plan = recorded_plan(row,cycle,revision,record)
+                if plan:
+                    sealed = plan["sealed_ms"]
+                    frame["review"] = plan
+            elif row["scope"]["cycles"]<=2 and not cycle:
+                receipts = pages(cur,row["published"])
+                frame = sample.cohort(receipts[:2],receipts[2])
+                used, sealed = row["attempts"], None
+            else:
+                raise conflict()
+            if frame["revision"]!=revision:
+                raise conflict()
+            return receipts,frame,used,sealed
+        initial = snapshot(point.cycle,point.revision)
+        if follow_up is None:
+            return initial, None
+        if not point.cycle or follow_up.cycle<=point.cycle:
+            raise conflict()
+        later = snapshot(follow_up.cycle,follow_up.revision)
+        if (not initial[3] or not later[3] or initial[3]>=later[3] or later[2]<initial[2]
+                or datetime_ms(later[0][2])<=initial[3]):
+            raise conflict()
+        facts = discovery_history.PurchaseFacts(initial[0][2]["rows"], later[0][2]["rows"])
+        later[1]["purchase_facts"] = facts
+        later[1]["schedule"], later[1]["updates"] = comparison_history(cur,row,point.cycle,follow_up.cycle,facts)
+        return initial, later
 
 
 def checkpoint(search, generation, index, page):
@@ -344,13 +460,20 @@ def checkpoint(search, generation, index, page):
             return False
         if index==2 and row["scope"]["cycles"]>2:
             discovery_history.retain(cur,search,page)
-        key = sample.digest(page)
-        stored = cur.execute("""WITH input AS (SELECT %s::jsonb AS facts),
-            inserted AS (INSERT INTO discovery_pages SELECT %s,facts FROM input
-                         WHERE octet_length(facts::text)<=%s ON CONFLICT (id) DO NOTHING RETURNING id)
-            SELECT EXISTS (SELECT FROM inserted) OR EXISTS (SELECT FROM discovery_pages WHERE id=%s) AS ok""",
-            (Jsonb(page), key, PAGE_BYTES, key)).fetchone()
-        if not stored["ok"]:
+        # Independent re-matching is optional. Its compact inputs may not
+        # displace the main observation or increase the per-page ceiling.
+        def retain(facts):
+            key = sample.digest(facts)
+            stored = cur.execute("""WITH input AS (SELECT %s::jsonb AS facts),
+                inserted AS (INSERT INTO discovery_pages SELECT %s,facts FROM input
+                             WHERE octet_length(facts::text)<=%s ON CONFLICT (id) DO NOTHING RETURNING id)
+                SELECT EXISTS (SELECT FROM inserted) OR EXISTS (SELECT FROM discovery_pages WHERE id=%s) AS ok""",
+                (Jsonb(facts), key, PAGE_BYTES, key)).fetchone()
+            return key if stored["ok"] else None
+        key = retain(page)
+        if not key and "peer_inputs" in page:
+            key = retain({k: v for k,v in page.items() if k != "peer_inputs"})
+        if not key:
             raise WorkspaceError(Failure.UNAVAILABLE, "The evidence exceeds the storage limit.", "storage")
         keys = [*row["checkpoint"], key]
         if index < 2:
@@ -379,8 +502,10 @@ def checkpoint(search, generation, index, page):
 def complete_sample(search,generation,page):
     """Do the expensive reads outside the grant lock. Check the lease again at commit."""
     with locked() as (cur,state):
-        row=load(cur,search)
-        if row["scope"]["cycles"]<=2 or page["stale"]:
+        row = cur.execute(GRANTS + " WHERE s.id=%s FOR UPDATE OF s", (search,)).fetchone()
+        if not row or row["invalid"]:
+            raise conflict()
+        if page["stale"]:
             return page
         if (row["generation"]!=generation or row["phase"]!="running" or state["held"]
                 or str(row["lifetime"])!=state["lifetime"] or state["now"]>=min(row["expires_ms"],row["lease_ms"])):
@@ -390,9 +515,16 @@ def complete_sample(search,generation,page):
         remaining=row["scope"]["cycles"]-row["cycles"]
         reserve=3*(remaining-1)
         spare=max(0,ceiling(row["scope"])-row["attempts"]-reserve)
-        allowance=min(2,(spare+remaining-1)//remaining) if row["scope"].get("enrich") else 0
+        allowance=(spare+remaining-1)//remaining
+        settlements=row["scope"].get("settlements",False)
+        enrich=row["scope"].get("enrich",False)
     with read_limits.research_debit.set(partial(debit,search,generation,reserve=reserve)):
-        return discovery_capture.capture(boards,page,prior,allowance,row["cycles"])
+        if settlements:
+            check = allowance and (not enrich or allowance>1 or row["cycles"]%2==0)
+            result = sample.settle(page,prior,check)
+            page = dict(page,settlements=result)
+            allowance -= int(bool(result["asked"]))
+        return discovery_capture.capture(boards,page,prior,min(2,allowance) if enrich else 0,row["cycles"])
 
 
 def execute(search):
@@ -517,6 +649,7 @@ def inspect(reference=None, *, cursor=None, cycle=None):
                     frame = sample.cohort([all_time,weekly],events)
                 result = sample_projection(all_time,frame,cursor)
             history.append(dict(search=str(row["id"]), enrich=scope.get("enrich",False),
+                                **({"settlements":True} if scope.get("settlements") else {}),
                                 generation=row["generation"], phase=phase, reason=reason,
                                 control=str(row["control"]) if row["control"] else None,
                                 settled=row["phase"] in ("paused", "stopped", "complete"),

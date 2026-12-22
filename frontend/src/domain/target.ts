@@ -2,6 +2,8 @@ import type {
   Selection,
   StandingEvidence,
   MarketRulesV1Schema,
+  Publication,
+  Later,
 } from "../generated/api/types.gen.ts"
 
 type Source = Pick<
@@ -16,9 +18,18 @@ export type NamedMarket = Pick<
   anchor: string
 }
 export type Target = {
+  publication?: Publication
+  later?: Later
+  researchPicks?: boolean
   boardTime?: string
   market?: NamedMarket
-  origin: "Rankings" | "Comparison" | "Public position" | "Saved research" | "Wallet standing"
+  origin:
+    | "Rankings"
+    | "Comparison"
+    | "Public position"
+    | "Saved research"
+    | "Wallet standing"
+    | "Buyer research"
   picks: (ReturnType<typeof researchPick> & { name?: string | null })[]
 }
 
@@ -47,3 +58,4 @@ export type Directory = {
   watch?: { id: string; address: string; revision: number }
 }
 export type Browse = { directory?: Directory; remember: (view: Directory) => void }
+export type BuyerReturn = { target: Target; dismiss: () => void }

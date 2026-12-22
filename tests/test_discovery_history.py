@@ -85,6 +85,81 @@ class Scheduled(TestCase):
                 self.assertEqual(jobs.supervised_cycle(), "checked")
             return SearchHistory.model_validate(jobs.inspect(self.tag))
 
+    def test_calendar_recovery_late_payout_and_reopening_the_same_choice(self):
+        import asyncio
+        from decimal import Decimal
+        from types import SimpleNamespace
+        from polysia import discovery_review as review
+        from tests.test_discovery_review import buy, iso, A, B, C
+
+        def debit():
+            with connect() as db:
+                self.assertTrue(jobs.read_limits.research_debit.get()(db,self.lifetime,self.now,1))
+
+        class Batch:
+            async def get_resolutions(inner, *, condition_ids):
+                debit()
+                asked.append(condition_ids)
+                return [SimpleNamespace(condition_id=condition, status="resolved", was_disputed=False,
+                         payouts=(Decimal(1), Decimal(0)), resolved_at=datetime.fromisoformat(iso(self.now-2000)),
+                         last_updated_at=datetime.fromisoformat(iso(self.now-1000)))
+                        for condition in condition_ids if self.now>START or int(condition,16)<3]
+
+        def public_read(key, lookup):
+            self.assertEqual(key[0], "settlements")
+            return dict(asyncio.run(lookup(Batch())), stale=False, observed_at=iso(self.now))
+
+        def pages(index):
+            debit()
+            base = page(index,self.now)
+            if index==2:
+                base["rows"] = [buy(w, i, self.now-3000) for i,w in enumerate(group,offset)]
+            return base
+
+        with self.clock():
+            command = StartSearch(reference=self.tag, lifetime=self.lifetime, action="start",
+                                  units=12, minutes=9, cycles=3, settlements=True)
+            self.search, _ = jobs.submit(command)
+        asked = []
+        points = []
+        for offset, group in [(1,[A,A,C,C]),(5,[B,B]),(7,[A,A,B,B])]:
+            with self.clock(), patch.object(jobs.sample,"read_page",pages), patch.object(
+                    discovery_data,"public_read",public_read):
+                self.assertEqual(jobs.supervised_cycle(),"checked")
+                saved = jobs.inspect(self.tag)
+                points.append(dict(cycle=saved["record"]["cycle"],revision=saved["sample"]["revision"]))
+                if len(points)==1:
+                    start = review.Publication(reference=self.tag,**points[0])
+                    first, _ = jobs.publication(start)
+                    original = review.report(review.Review(source=start,addresses=[A,C]),review.Frame(first))
+                    self.assertTrue(original.frozen)
+                    self.assertEqual(original.profiles[1].direction.settled,0)
+                self.now = saved["record"]["next_due_ms"] or self.now
+        self.assertEqual([len(batch) for batch in asked],[4,4,4])
+        with self.clock():
+            finish = review.Later(**points[2])
+            first, final = jobs.publication(start,finish)
+            report = review.report(review.Review(source=start,later=finish,addresses=[A,C]),review.Frame(first),final)
+            self.assertEqual((report.profiles,report.prior_decision),(original.profiles,original.prior_decision))
+            checks = {t.address:t for t in report.checks}
+            self.assertEqual(checks[A].result,"repeated")
+            self.assertEqual((checks[C].revisions,checks[C].updated_prior.settled,checks[C].result),(2,2,"unknown"))
+            history = report.schedule
+            self.assertEqual((history.reviews,history.completed,history.attempts),(3,3,12))
+            method = next(m for m in history.methods if m.method=="research")
+            self.assertEqual((method.observed,method.first,method.recovered,method.lost,method.retained),
+                             (4,2,1,1,1))
+            self.assertEqual(method.attempts_per_observation,(12,4))
+            self.assertIsNone(next(m for m in history.methods if m.method=="pnl").attempts_per_observation)
+            with self.assertRaises(WorkspaceError):
+                jobs.publication(start, review.Later(**points[0]))
+            with jobs.locked() as (cur,_):
+                cur.execute("""UPDATE discovery_history SET record=jsonb_set(record,'{review,sealed_ms}','0')
+                               WHERE search_id=%s AND cycle=2""", (self.tag,))
+            with self.assertRaises(WorkspaceError):
+                jobs.publication(start,finish)
+            self.assertEqual(jobs.publication(start)[0][1]["revision"],start.revision)
+
     def test_scheduled_reentry_reuses_unchanged_sources_and_preserves_history(self):
         self.start()
         first = self.collect(3)
@@ -179,9 +254,13 @@ class Scheduled(TestCase):
 
     def test_restored_schedule_is_discoverable_without_renewing_ownership(self):
         from contextlib import nullcontext
+        from polysia.discovery_review import Review, Publication
 
         self.start()
         earlier = self.collect(3)
+        request = Review(source=Publication(reference=self.tag, cycle=1, revision=earlier.sample.revision))
+        with self.clock():
+            before, _ = jobs.review(request, for_assessment=True)
         with self.clock(), jobs.locked() as (cur, state):
             # Apply the search part of the restore fence to this fixture alone.
             cur.execute(
@@ -203,6 +282,40 @@ class Scheduled(TestCase):
                 self.assertIsNone(jobs.claim(self.search))
                 restored.update(now=old.retain_until_ms)
                 self.assertNotIn(self.tag, {g["search"] for g in jobs.inspect()["history"]})
+        with self.clock():
+            self.assertEqual(jobs.review(request)[0], before)
+            with self.assertRaises(WorkspaceError):
+                jobs.review(request, for_assessment=True)
+        self.now = old.retain_until_ms
+        with self.clock(), self.assertRaises(WorkspaceError):
+            jobs.review(request)
+
+    def test_intervening_dispute_is_visible_only_in_the_later_read(self):
+        from polysia.discovery_review import Review, Publication, Later
+        from tests.test_discovery_review import A, buy
+
+        self.start()
+        original = page
+        def replay(index, now, wallet):
+            result = original(index, now, wallet)
+            if index == 2:
+                result["rows"] = [buy(A, 1, START, price="0.4" if wallet == 1 else "0.5")
+                                  if wallet <= 2 else buy(A, 2, now)]
+            return result
+        points = []
+        with patch(__name__ + ".page", replay):
+            for step in (1, 2, 3):
+                recorded = self.collect(step)
+                points.append(dict(cycle=step, revision=recorded.sample.revision))
+                self.now = recorded.record.next_due_ms
+        with self.clock():
+            source = Publication(reference=self.tag, **points[0])
+            request = Review(source=source, addresses=[A], later=Later(**points[2]))
+            report, _ = jobs.review(request)
+            checked = next(c for c in report.checks if c.address == A)
+            self.assertEqual((checked.prior.ambiguous, checked.updated_prior.ambiguous), (0, 1))
+            self.assertEqual(checked.later.observed, 1)
+            self.assertEqual(jobs.review(Review(source=source, addresses=[A]))[0].profiles, report.profiles)
 
     def test_http_dated_read_is_strict_and_does_not_dispatch(self):
         from fastapi.testclient import TestClient
@@ -420,6 +533,7 @@ class Scheduled(TestCase):
                     id=f"transaction:{k}",
                     side="BUY",
                     source_ms=when,
+                    clock="recorded",
                     received_ms=when + 100,
                     event_id=str(k),
                     transaction=f"0x{k + 500:064x}",
@@ -666,6 +780,23 @@ class Scheduled(TestCase):
                 selection = dict(scope, observation_id=standing.json()["observation_id"])
                 saved = client.post("/api/selection", json=selection)
                 self.assertEqual(saved.status_code, 200, saved.text[:240])
+                # The selected research pair has one follower and one mirror.
+                # The source-time question must reference only the follower.
+                proposal = dict(id=str(uuid4()), revision=0, address=leaders[0], name="Source times",
+                    budget_usd="100", entry_usd="4.04", policy="hold_to_resolution",
+                    rules=dict(version=1, scope="all", clock="recorded", windows=[dict(lower="0", upper="20")]))
+                preview = client.post("/api/preview", json=proposal).json()
+                timing = preview["timing"]
+                self.assertEqual((timing["run"], timing["total"], timing["inside"]), (runs[1],3,3))
+                self.assertEqual(timing["terms_id"],preview["terms_id"])
+                with connect() as db:
+                    db.execute("""UPDATE shadow_observations SET event=jsonb_set(event,'{price}','"0.41"')
+                        WHERE run_id=%s AND event->>'side'='BUY'""", (runs[1],))
+                    from polysia.discovery_timing import retained
+                    selected = db.execute("SELECT evidence FROM discovery_selections WHERE address=%s",
+                                          (leaders[0],)).fetchone()
+                    self.assertIsNone(retained(db,proposal,preview["terms_id"],selection=selected))
+                    db.rollback()
                 library = client.get("/api/workspace")
                 original = next(
                     row["evidence"]["discovery"]
@@ -759,6 +890,11 @@ class Scheduled(TestCase):
         )
         self.assertEqual((copy.leader, copy.run, copy.reference_run), (first.address, runs[1], runs[0]))
         self.assertEqual(copy.reference_status, "paired")
+        self.assertEqual(copy.proof.participation.model_dump(),
+                         dict(complete=1, partial=1, skipped=1, unfilled=0, unknown=0))
+        self.assertEqual((copy.proof.contexts[0].tags, copy.proof.contexts[0].events), (["sport"],3))
+        self.assertEqual((copy.proof.arrival_max_ms, copy.proof.expires_with_extra_second), (100,0))
+        self.assertEqual((copy.proof.strongest,copy.proof.without_best),("2980000","-4040000"))
         self.assertEqual(copy.full.gap.missed, "15000000")
         self.assertEqual(copy.recent, "full")
         with self.assertRaisesRegex(ValueError, "unexpected recent replay window"):
@@ -775,7 +911,7 @@ class Scheduled(TestCase):
         with connect() as db:
             db.execute(backup_contract.CHECK)
             db.execute("UPDATE shadow_runs SET state=jsonb_set(state,'{gap}','true') WHERE id=%s", (runs[0],))
-            actual, _, _ = discovery_copy.available(db, leaders, self.now)
+            actual, _, _, _ = discovery_copy.available(db, leaders, self.now)
             self.assertEqual(actual[leaders[0]]["copy_result"]["full"]["outcomes"]["net"], "-1060000")
             self.assertIsNone(actual[leaders[0]]["copy_result"]["full"]["gap"])
         self.assertEqual(SearchHistory.model_validate(jobs.inspect(self.tag, cycle=1)).sample, result.sample)

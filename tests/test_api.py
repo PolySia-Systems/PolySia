@@ -37,10 +37,10 @@ class Api(unittest.TestCase):
         paths = document()["paths"]
         methods = sorted(method.upper() + " " + path for path, group in paths.items() for method in group)
         # Reviewed method/path pairs including health and binary backup.
-        self.assertEqual(len(methods), 62)
+        self.assertEqual(len(methods), 63)
         self.assertEqual(
             sha256("\n".join(methods).encode()).hexdigest(),
-            "502b12d7df9eb383da6c41da2f79387bf1ff38cca02bb711d06e00f21db3ae02",
+            "fb82897151543402eb62590ac5821af51088824e4fa0cc413aa0ae04a2d5e9a1",
         )
         route = research.router.routes[0]
         with (

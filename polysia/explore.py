@@ -302,7 +302,7 @@ def assess_entry(sample,entry,policy,now):
                             "The actual fill can be smaller or absent."), quote, "fit"
 
 
-def shortlist(body, *, illustrations=False):
+def shortlist(body, *, illustrations=False, advice=None):
     if set(body)!={"addresses","budget_usd","entry_usd","policy"}:
         raise WorkspaceError(Failure.INVALID,"Supply the explicit research list, exact budget, entry allowance and holding policy.")
     addresses = body["addresses"]
@@ -339,6 +339,8 @@ def shortlist(body, *, illustrations=False):
                         source_id="predictions_activity_clob", source_version=2, source=sample.get("source", SAMPLE),
                         observed_at=sample.get("observed_at"), market=sample.get("market"),
                         minimum_cost=(sample.get("book") or {}).get("minimum_cost"), sample=sample, entry_quote=quote)
+        if advice:
+            decision["suggestion"] = advice(decision)
         captured = capture_if_available(decision, "budget")
         projection = dict(decision, observation_id=captured) if captured else None
         if not captured:

@@ -11,7 +11,14 @@ import { initialExample, reviewRules } from "@/domain/strategy"
 import { verifiedCapacity, verifiedRun } from "@/domain/run"
 import { instant } from "@/domain/instant"
 import { identical } from "@/platform/transport/values"
-import { validDecision, validFee, lastAffordableStep, shareStep } from "@/domain/decision"
+import type { Target } from "@/domain/target"
+import {
+  validSuggestion,
+  validDecision,
+  validFee,
+  lastAffordableStep,
+  shareStep,
+} from "@/domain/decision"
 import { sampleFacts } from "@/domain/observation"
 import { policy, ReadError } from "@/platform/transport/client"
 import { exact, unit, sameSize, samePlan, type Draft, type Plan } from "@/domain/strategy"
@@ -42,12 +49,27 @@ function consistent(result: Assessment["results"][number], entry: string, policy
     return false
   return validDecision(result, entry, policy)
 }
-export async function assess({ addresses, plan }: { addresses: string[]; plan: Plan }) {
+export async function assess({
+  addresses,
+  plan,
+  source,
+  later,
+}: {
+  addresses: string[]
+  plan: Plan
+  source?: Target["publication"]
+  later?: Target["later"]
+}) {
   const [first, ...others] = addresses
   const result = (
     await callResearchShortlist({
       ...policy(),
-      body: { addresses: [first, ...others], ...plan },
+      body: {
+        addresses: [first, ...others],
+        ...plan,
+        ...(source && { source }),
+        ...(later && { later }),
+      },
       headers: { "X-PolySia-Entry-Illustrations": "1" },
     })
   ).data
@@ -78,6 +100,9 @@ export async function assess({ addresses, plan }: { addresses: string[]; plan: P
         row.address !== addresses[i] ||
         !row.reason.trim() ||
         !row.primary_reason.trim() ||
+        (row.projection && !identical(row.projection.suggestion?.source, source)) ||
+        (row.projection && !identical(row.projection.suggestion?.later, later)) ||
+        (row.projection?.suggestion && !validSuggestion(row.projection)) ||
         (row.projection && row.projection.budget_usd !== plan.budget_usd) ||
         !consistent(row, plan.entry_usd, plan.policy)
     )
@@ -104,7 +129,11 @@ export async function describe(input: Draft): Promise<Proposal> {
       !Number.isFinite(new Date(t.through_ms).getTime()))
   )
     throw new ReadError("Timing evidence changed. Preview the same terms again.")
-  if (!identical(result.base, input) || !identical(result.rules, reviewRules[input.policy]))
+  if (
+    (result.decision && result.decision.terms_id !== result.terms_id) ||
+    !identical(result.base, input) ||
+    !identical(result.rules, reviewRules[input.policy])
+  )
     throw new ReadError(
       "The reviewed strategy or cost model changed. Refresh and check your draft."
     )

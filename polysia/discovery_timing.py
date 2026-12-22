@@ -1,7 +1,7 @@
 """An inactive draft's source-time question over retained independent receipts."""
 from collections import defaultdict
 
-from polysia import strategy_policy as policy
+from polysia import discovery_copy, discovery_schema, strategy_policy as policy
 from polysia.public_identity import outcome_key, token_id
 
 
@@ -53,7 +53,7 @@ def counts(rules, leaders, observations):
     return dict(tally, total=tally["inside"] + tally["outside"] + tally["unknown"])
 
 
-def retained(db, draft, terms_id):
+def retained(db, draft, terms_id, *, selection=None):
     """Use one unambiguous supplied tape, atomically bound to a journal cutoff.
 
     Public activity cannot attest complete economic buys. Never substitute it for
@@ -63,25 +63,47 @@ def retained(db, draft, terms_id):
     if not any(k in rules for k in ("windows", "first_seconds", "last_seconds")):
         return
     address = draft["address"]
-    rows = db.execute("""
-        WITH runs AS (
-            SELECT id, config, state FROM shadow_runs
-            WHERE config->>'mode'='shadow' AND config->>'source'='replay'
-              AND config->>'leader'=%s LIMIT 2
-        )
-        SELECT r.id, (r.config->>'start_ms')::bigint, (r.state->>'cursor_ms')::bigint,
-               (SELECT max(seq) FROM shadow_journal WHERE run_id=r.id),
-               o.source_id, o.event
-        FROM runs r LEFT JOIN shadow_observations o ON o.run_id=r.id
-        WHERE (SELECT count(*) FROM runs)=1 AND NOT (r.state ? 'disputes')
-        LIMIT 513
-    """, (address,)).fetchall()
-    if not rows or len(rows) > 512:
+    pin = None
+    if selection:
+        evidence = selection[0]
+        origin = evidence.get("discovery")
+        if origin:
+            accuracy = discovery_schema.observation_identity(
+                {k:v for k,v in evidence.items() if k not in ("budget_review","first_budget_review")}, "standing")
+            if evidence.get("observation_id") != accuracy:
+                return
+            pin = (origin["buyer"].get("automatic") or {}).get("copy_result")
+    # Only a dated choice may disambiguate several independent recordings.
+    # An explicitly linked mirror never competes with its own follower.
+    records = db.execute("""
+        SELECT id::text,config,state,(SELECT max(seq) FROM shadow_journal WHERE run_id=r.id),
+               EXISTS (SELECT FROM shadow_journal WHERE run_id=r.id
+                       AND kind IN ('gap','pause','restored_paused','observation_capacity','conflicting_identity'))
+        FROM shadow_runs r WHERE config->>'mode'='shadow' AND config->>'source'='replay'
+            AND config->>'leader'=%s AND (%s::text IS NULL OR id::text=%s)
+        LIMIT 3
+    """, (address, pin and pin["run"], pin and pin["run"])).fetchall()
+    followers = [row for row in records if row[1].get("sizing",{}).get("mode") != "mirror"]
+    if len(followers) != 1 or len(records)>2:
         return
-    run, start, end, cutoff = rows[0][:4]
-    events = [event for *_, key, event in rows if key is not None and key == event.get("id")
-              and event.get("leader") == address and start <= event["received_ms"] <= end]
-    if not events or len(events) != len(rows) or not cutoff or end < start:
+    run, cfg, state, cutoff, interrupted = followers[0]
+    # Resume clears the current flag. A full-window count still needs uninterrupted coverage.
+    if interrupted or state.get("paused"):
         return
-    return dict(counts(rules, {address}, events), address=address, terms_id=terms_id,
-                run=str(run), cutoff=str(cutoff), start_ms=start, through_ms=end, clock=rules["clock"])
+    if len(records)==2:
+        other = next(r for r in records if r[0] != run)
+        if cfg.get("reference_run") != other[0] or other[1]["start_ms"] != cfg["start_ms"]:
+            return
+    start, end = cfg["start_ms"], state["cursor_ms"]
+    if not cutoff or end < start or any(state.get(k) for k in ("disputes","truncated","gap","interrupted_ms")):
+        return
+    rows = db.execute("SELECT source_id,event FROM shadow_observations WHERE run_id=%s LIMIT 513", (run,)).fetchall()
+    if not rows or len(rows)>512 or any(key != event.get("id") or event.get("leader") != address
+                                       or not start <= event["received_ms"] <= end for key,event in rows):
+        return
+    if pin and (pin["leader"] != address or pin["sequence"] != cutoff or pin["interrupted"]
+                or (pin["start_ms"],pin["through_ms"]) != (start,end)
+                or not pin.get("proof") or pin["proof"]["observations"] != discovery_copy.source_stamp(dict(rows))):
+        return
+    return dict(counts(rules, {address}, dict(rows).values()), address=address, terms_id=terms_id,
+                run=run, cutoff=str(cutoff), start_ms=start, through_ms=end, clock=rules["clock"])

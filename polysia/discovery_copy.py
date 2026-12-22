@@ -2,6 +2,7 @@
 
 from collections import Counter, defaultdict
 from decimal import Decimal
+from operator import is_none
 from typing import Annotated, Literal
 
 from pydantic import Field, model_validator
@@ -9,8 +10,8 @@ from pydantic import Field, model_validator
 from polysia import discovery_measures as metrics
 from polysia import discovery_peers
 from polysia.discovery_sample import digest
-from polysia.pricing import fee
-from polysia.public_identity import condition_key, outcome_key
+from polysia.pricing import fee, MAX_DELAY_MS
+from polysia.public_identity import condition_key, outcome_key, valid_event_id
 from polysia.research import Address, Strict
 from polysia.shadow_period import (
     DAY,
@@ -47,7 +48,39 @@ class ReplayWindow(Strict):
     gap: metrics.Gap | None
 
 
+class Participation(Strict):
+    complete: metrics.Count
+    partial: metrics.Count
+    unfilled: metrics.Count
+    skipped: metrics.Count
+    unknown: metrics.Count
+
+
+class ReplayContext(Strict):
+    tags: list[str]
+    events: metrics.Count
+    gains: metrics.Count
+    net: metrics.Signed
+
+
+class ReplayProof(Strict):
+    contexts: list[ReplayContext]
+    arrival_max_ms: int
+    expires_with_extra_second: metrics.Count
+    settings: metrics.Key
+    observations: metrics.Key
+    entry: metrics.Signed
+    fixed: bool
+    participation: Participation
+    event_count: metrics.Count
+    strongest: metrics.Signed | None
+    without_best: metrics.Signed | None
+    positive: metrics.Signed | None
+    adverse: metrics.Signed | None
+
+
 class CopyResult(Strict):
+    proof: ReplayProof = Field(default=None, exclude_if=is_none)
     leader: Address
     run: str
     reference_run: str | None
@@ -83,6 +116,58 @@ def micro(value):
 def require(condition):
     if not condition:
         raise ValueError("unreconciled simulation")
+
+
+def source_stamp(observations):
+    return digest(sorted(observations.items()))
+
+
+def proof(cfg, entries, observations, outcomes, activity):
+    # A linked group contributes once, including all of its losses. A cash
+    # total can remain known when a grouping or timing fact is unavailable.
+    groups = defaultdict(int)
+    identities = {}
+    tags = {}
+    ages = []
+    attributable = outcomes.net is not None
+    for key, entry in entries.items():
+        row = observations[key]
+        ages.append(row["received_ms"] - row["source_ms"])
+        event = row.get("event_id")
+        if not valid_event_id(event) or identities.setdefault(entry["condition"], event) != event:
+            attributable = False
+        elif entry["net"] is not None:
+            groups[event] += entry["net"]
+            topic = tuple(sorted(set(row["tags"]))) if row.get("tags_complete") and row.get("tags") else ()
+            if tags.setdefault(event, topic) != topic:
+                tags[event] = ()
+    values = list(groups.values()) if attributable else []
+    strongest = max([0, *values])
+    by_topic = defaultdict(list)
+    if attributable:
+        for event, value in groups.items():
+            by_topic[tags[event]].append(value)
+    # Exact settings across periods. The journal identity and the time of
+    # each simulation are reported separately and never used as strategy terms.
+    settings = {k:v for k,v in cfg.items() if k not in ("start_ms", "reference_run", "draft", "leader")}
+    for k in ("budget", "entry"):
+        settings[k] = micro(settings[k])
+    return ReplayProof(
+        settings=digest(settings),
+        contexts=[ReplayContext(tags=list(topic), events=len(ns), gains=sum(n > 0 for n in ns), net=str(sum(ns)))
+                  for topic, ns in sorted(by_topic.items())],
+        arrival_max_ms=max(ages),
+        expires_with_extra_second=sum(age <= MAX_DELAY_MS < age+1000 for age in ages),
+        observations=source_stamp(observations), entry=str(micro(cfg["entry"])),
+        fixed=cfg.get("sizing", {}).get("mode", "fixed") == "fixed" and not cfg.get("rules"),
+        participation=Participation(**{k:activity[k] for k in ("complete","partial","unfilled","skipped")},
+                                    unknown=len(entries)-sum(activity.values())),
+        event_count=len(groups) if attributable else 0,
+        strongest=str(strongest) if values else None,
+        without_best=str(sum(values)-strongest) if values else None,
+        positive=str(sum(v for v in values if v>0)) if values else None,
+        adverse=str(min([0,*values])) if values else None,
+    )
 
 
 def totals(grouped):
@@ -177,6 +262,7 @@ def project(run, cfg, state, rows, observations):
     sequence, clock = 0, start
     orders, manifest, recorded = [], [], set()
     last_buy = {}
+    targets, activity = {}, Counter()
     payouts = {}
     asset_keys = {}
     coverage = []
@@ -259,6 +345,7 @@ def project(run, cfg, state, rows, observations):
             if key in entries:
                 require(entries[key]["net"] is None and key not in intents.values())
                 entries[key].update(net=0, execution=0)
+                activity["skipped"] += 1
             continue
         require(kind not in NON_POSTINGS and clock <= at)
         clock = at
@@ -279,6 +366,7 @@ def project(run, cfg, state, rows, observations):
                 and d["source_entry_ms"] == event["source_ms"]
             )
             intents[d["id"]] = key
+            targets[key] = Decimal(d["size"])
         elif kind == "matched":
             key = intents[d["intent_id"]]
             entry, event = entries[key], observations[key]
@@ -288,6 +376,10 @@ def project(run, cfg, state, rows, observations):
                 and Decimal(d["fee_usd"]) == fee(Decimal(d["gross_usd"]))
             )
             units = sum((Decimal(f["size"]) for f in fills), Decimal(0))
+            # Compare with the submitted target, not the leader's quantity.
+            target = targets.pop(key)
+            require(0 <= units <= target)
+            activity["unfilled" if not units else "complete" if units == target else "partial"] += 1
             require(all(Decimal(f["size"]) > 0 and 0 <= Decimal(f["price"]) <= 1 for f in fills))
             common = min(units, Decimal(event["shares"]))
             # A split with unequal prices cannot infer execution on a subset.
@@ -390,6 +482,7 @@ def project(run, cfg, state, rows, observations):
         full=full,
         recent=recent,
         result=dict(
+            proof=proof(cfg, entries, observations, full, activity),
             run=str(run),
             sequence=sequence,
             interrupted=interrupted,
@@ -457,7 +550,7 @@ def read_leg(db, run, cfg, state):
 def available(db, addresses, cutoff, previous=None, cycle=0):
     """Bound journal work, never select by outcome. The caller holds one read-only snapshot."""
     if not addresses:
-        return {}, None, {}
+        return {}, None, {}, {}
     # Empty and inapplicable runs cannot displace a usable recording. Prefer
     # explicitly paired followers, then the latest start. Never resolve a tie
     # by profitability, arrival order or an arbitrary UUID.
@@ -492,7 +585,7 @@ def available(db, addresses, cutoff, previous=None, cycle=0):
     answers = {a: dict(copy_status="ambiguous_replay") for a, v in choices.items() if not v}
     queue = [a for a, v in choices.items() if v]
     if not queue:
-        return answers, None, {}
+        return answers, None, {}, {}
     limit = 24
     offset = (cycle * limit) % len(queue) if len(queue) > limit else 0
     selected = (queue[offset:] + queue[:offset])[:limit]
@@ -517,11 +610,11 @@ def available(db, addresses, cutoff, previous=None, cycle=0):
             [[a, len(choices[a][3])] for a in selected],
         ]
     )
-    if previous and previous.get("replay_stamp") == stamp:
+    if previous and "peer_inputs" in previous and previous.get("replay_stamp") == stamp:
         return {
             key: {k: v for k, v in entry.items() if k in ("copy_status", "copy_result", "panel")}
             for key, entry in previous["automatic"].items()
-        }, stamp, previous.get("panels", {})
+        }, stamp, previous.get("panels", {}), previous["peer_inputs"]
     sources = {key: (cfg, state) for key, cfg, state, _ in records}
 
     def resolve(run):
@@ -544,7 +637,8 @@ def available(db, addresses, cutoff, previous=None, cycle=0):
         answers[address] = dict(copy_result=result.model_dump(), copy_status="recorded_replay")
         if not follower["interrupted"]:
             peers[address] = follower
-    comparisons, panels = discovery_peers.priorities(peers)
+    inputs = discovery_peers.inputs(peers)
+    comparisons, panels = discovery_peers.matched(inputs)
     for address, panel_id in comparisons.items():
         answers[address]["panel"] = panel_id
-    return answers, stamp, panels
+    return answers, stamp, panels, inputs

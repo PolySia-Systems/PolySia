@@ -29,6 +29,8 @@ OR (s.scope ? 'ceiling' AND
                    (jsonb_typeof(s.scope->'ceiling')='number' AND (s.scope->>'ceiling')::int
                        BETWEEN 0 AND (s.scope->>'units')::int) IS DISTINCT FROM true)
 OR s.scope->>'seed' IS DISTINCT FROM '576455e'
+OR (s.scope ? 'settlements' AND (s.scope->'settlements'<>'true'::jsonb
+    OR (s.scope->>'units')::int<=3*(s.scope->>'cycles')::int))
 OR (s.scope ? 'enrich' AND (jsonb_typeof(s.scope->'enrich')<>'boolean'
     OR (s.scope->'enrich'='true'::jsonb AND ((s.scope->>'cycles')::int<3
         OR (s.scope->>'units')::int<=3*(s.scope->>'cycles')::int))))
@@ -45,6 +47,7 @@ OR EXISTS (SELECT FROM public.discovery_requests r
         OR effect->'units' IS DISTINCT FROM s.scope->'units'
         OR effect->'cycles' IS DISTINCT FROM s.scope->'cycles'
         OR coalesce(effect->'enrich','false'::jsonb) IS DISTINCT FROM coalesce(s.scope->'enrich','false'::jsonb)
+        OR effect->'settlements' IS DISTINCT FROM s.scope->'settlements'
         OR effect->'minutes' IS DISTINCT FROM s.scope->'minutes'
         OR ((effect->>'generation')::int BETWEEN 1 AND s.generation
             AND (effect->>'used')::int BETWEEN 0 AND s.attempts
@@ -54,6 +57,7 @@ OR EXISTS (SELECT FROM public.discovery_requests r
                 WHEN 'start' THEN cmd->'units'=effect->'units' AND cmd->'minutes'=effect->'minutes'
                     AND cmd->'cycles'=effect->'cycles' AND effect->>'phase' IN ('ready','running')
                     AND coalesce(cmd->'enrich','false'::jsonb)=coalesce(effect->'enrich','false'::jsonb)
+                    AND (cmd->'settlements' IS NOT DISTINCT FROM effect->'settlements')
                     AND effect->'ceiling'=effect->'units'
                     AND (r.reference<>s.id OR effect->>'phase'='ready')
                 WHEN 'limit' THEN effect->>'phase'='paused' AND cmd->'ceiling'=effect->'ceiling'

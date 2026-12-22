@@ -6,7 +6,52 @@ from datetime import datetime, timedelta
 from psycopg.types.json import Jsonb
 
 from polysia import discovery_sample as sample
-from polysia.public_identity import decimal_text
+from polysia.public_identity import decimal_text, outcome_key
+
+
+def movement(row):
+    return row["address"], row["transaction"].lower(), row["side"], row["asset"]
+
+
+def leg(row):
+    return row["at"], row["condition"], decimal_text(row["shares"]), decimal_text(row["price"])
+
+
+class PurchaseFacts:
+    """Reconcile the requested observations before filtering by wallet or date.
+
+    An intervening page can dispute a purchase but cannot add a candidate.
+    Keep only keys present at the endpoints. Compare complete fill multisets.
+    """
+
+    def __init__(self, *endpoints):
+        self.claims = {}
+        self.disputed = set()
+        for rows in endpoints:
+            self.observe(rows, endpoint=True)
+
+    def observe(self, rows, *, endpoint=False):
+        def claim(key, value):
+            if (endpoint or key in self.claims) and self.claims.setdefault(key, value) != value:
+                self.disputed.add(key)
+
+        fills = defaultdict(list)
+        for row in rows:
+            asset = row["asset"]
+            outcome = outcome_key(row)
+            if outcome:
+                claim(asset, outcome)
+                claim(outcome, asset)
+            if row.get("event"):
+                claim(row["condition"], row["event"].strip())
+            key = movement(row)
+            if endpoint or key in self.claims:
+                fills[key].append(leg(row))
+        for key, items in fills.items():
+            claim(key, sorted(items))
+
+    def conflicts(self, row):
+        return not self.disputed.isdisjoint((row["asset"], outcome_key(row), row["condition"], movement(row)))
 
 
 def movements(page):
@@ -18,11 +63,11 @@ def movements(page):
     for row in page["rows"]:
         at = datetime.fromisoformat(row["at"])
         if cutoff - timedelta(days=sample.LIGHT_DAYS) <= at <= cutoff:
-            key = sample.digest([row[f] for f in ("address", "transaction", "side", "asset")])
+            key = sample.digest(movement(row))
             groups[key].append(row)
     for key, rows in groups.items():
         first = rows[0]
-        fingerprint = sample.digest(sorted([x[k] for k in ("at", "condition", "shares", "price")] for x in rows))
+        fingerprint = sample.digest(sorted(map(leg, rows)))
         yield dict(
             identity=key,
             address=first["address"],

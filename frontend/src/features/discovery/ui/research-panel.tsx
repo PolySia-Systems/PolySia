@@ -7,21 +7,32 @@ import { Card } from "@/components/ui/card"
 import { observationTime } from "@/platform/format/time"
 import { ColumnTools } from "./columns"
 import { SearchControls, BuyerPages } from "./search-controls"
+import { ReviewBuyers } from "./review-buyers"
+import type { BuyerReturn, Target } from "@/domain/target"
 
 export function ResearchPanel({
   discovery,
+  restore,
+  selected,
+  build,
   board,
   busy,
   columns,
   zone,
 }: {
   discovery: ReturnType<typeof useSample>
+  restore?: BuyerReturn
+  selected: string[]
+  build: (target: Target) => void
   board?: Board
   busy: boolean
   columns: Columns
   zone: string
 }) {
   const sample = board?.discovery
+  const grant = discovery.status?.history.find(
+    (g) => g.search === sample?.publication.reference && g.available
+  )
   return (
     <Card as="section" aria-label="Advanced discovery" className="mb-4 gap-3 p-4 @max-[36rem]:p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -80,6 +91,19 @@ export function ResearchPanel({
         </p>
       )}
       <SearchControls discovery={discovery} zone={zone} />
+      {sample && board && (
+        <ReviewBuyers
+          key={JSON.stringify([sample.publication, selected])}
+          sample={sample}
+          restore={restore}
+          selected={selected}
+          zone={zone}
+          completed={grant?.completed}
+          disabled={busy || discovery.pending || !!discovery.uncertain || discovery.directoryFailed}
+          build={grant?.current && grant.phase !== "stopped" ? build : undefined}
+          board={board}
+        />
+      )}
       {sample && <BuyerPages discovery={discovery} />}
       {sample && board && <ColumnTools columns={columns} board={board} />}
       {discovery.historical && (
