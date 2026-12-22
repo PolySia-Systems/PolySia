@@ -44,11 +44,17 @@ export function ResearchPanel({
         >
           {discovery.pending
             ? "Checking public activity…"
-            : discovery.limits.cycles === 2
-              ? "Start two checks"
-              : sample
-                ? "Check again"
-                : "Search once"}
+            : discovery.limits.cycles > 2
+              ? (discovery.record ? "Start or join " : "Start ") +
+                discovery.limits.cycles +
+                " checks"
+              : discovery.limits.cycles === 2
+                ? "Start two checks"
+                : discovery.record
+                  ? "Start new search"
+                  : sample
+                    ? "Check again"
+                    : "Search once"}
         </Button>
       </div>
       {sample ? (
@@ -64,7 +70,7 @@ export function ResearchPanel({
           </p>
           <p className="text-caption text-muted-foreground">
             Sampled {observationTime(sample.basis.observed_at, zone)} · Activity alone cannot
-            establish skill.
+            establish skill. {discovery.record && "Choose Dated sample for all recorded measures."}
           </p>
         </>
       ) : (
@@ -84,15 +90,6 @@ export function ResearchPanel({
       {!!sample?.withheld && (
         <Alert>
           {sample.withheld} buyer records withheld. Event details or timing could not be verified.
-        </Alert>
-      )}
-      {discovery.error && !discovery.uncertain && (
-        <Alert>
-          {discovery.error.message} {sample && "Previous sample retained."}
-          {(!discovery.status ||
-            (discovery.directoryFailed && !discovery.status.conflicts.length)) && (
-            <Button onClick={() => discovery.refresh()}>Check search history</Button>
-          )}
         </Alert>
       )}
     </Card>

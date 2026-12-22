@@ -11,6 +11,7 @@ import {
   SheetDescription,
   SheetTrigger,
 } from "@/components/ui/sheet"
+import { ObservationSeries } from "@/components/observation-series"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import {
   fields,
@@ -20,7 +21,7 @@ import {
   orderHeld,
   preset,
   questions,
-  studyQuestions,
+  type Question,
   visible,
   size,
   type FieldId,
@@ -32,12 +33,20 @@ import { WalletReference } from "@/financial/identity"
 import { walletSet } from "@/domain/wallet"
 
 function QuestionMenu({ columns, boards }: { columns: Columns; boards: Board[] }) {
-  const available = boards.some((board) => board.discovery?.buyers.some((buyer) => buyer.study))
-  const props = { label: "Research view", onChange: columns.choose }
-  return available || columns.question === "study" ? (
-    <ChoiceMenu {...props} value={columns.question} options={studyQuestions} />
-  ) : (
-    <ChoiceMenu<keyof typeof questions> {...props} value={columns.question} options={questions} />
+  const visible = (field: "study" | "automatic") =>
+    boards.some((b) => b.discovery?.buyers.some((buyer) => buyer[field]))
+  const options = {
+    ...questions,
+    ...((visible("automatic") || columns.question === "dated") && { dated: "Dated sample" }),
+    ...((visible("study") || columns.question === "study") && { study: "Test simulation" }),
+  }
+  return (
+    <ChoiceMenu<Question>
+      label="Research view"
+      onChange={columns.choose}
+      value={columns.question}
+      options={options as Record<Question, string>}
+    />
   )
 }
 function coverage(board: Board, key: FieldId, c: Columns) {
@@ -324,6 +333,7 @@ export function ColumnEvidence({
                         <>
                           <p className="text-sm font-medium mt-1">Unavailable</p>
                           <p className="text-muted-foreground">{reading.detail}</p>
+                          <ObservationSeries rows={reading.series} />
                         </>
                       ) : (
                         <p className="mt-1">
@@ -344,6 +354,7 @@ export function ColumnEvidence({
                         <div key={row.address} className="border-s-2 ps-3">
                           <WalletReference address={row.address} wallets={ids} />
                           <p className="mt-1">{reading.detail}</p>
+                          <ObservationSeries rows={reading.series} />
                         </div>
                       ))}
                     </CollapsibleContent>

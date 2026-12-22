@@ -1,5 +1,7 @@
+import { instant } from "@/domain/instant"
 import { fields, studyReadings, type FieldId } from "@/domain/study"
 import { Label } from "@/components/ui/label"
+import { ObservationSeries } from "@/components/observation-series"
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible"
 import { Alert } from "@/components/ui/alert"
 import { formatDecimal } from "@/financial/decimal"
@@ -32,7 +34,10 @@ export function BookmarkView({
   const review = s.comparison.data
   const disabled = s.busy || !!s.pending || s.discard
   const predictions = r.family === "predictions"
-  const measures = predictions && e.discovery ? studyReadings(r.address, e.discovery) : {}
+  const measures =
+    predictions && e.discovery
+      ? studyReadings(r.address, { ...e.discovery, through: instant(r.saved_at) })
+      : {}
   return (
     <div className="grid gap-4 min-w-0 wrap-anywhere text-sm">
       <WalletAddress address={r.address} />
@@ -89,6 +94,7 @@ export function BookmarkView({
                   {reading.value === undefined ? "Unavailable" : reading.value + " " + reading.unit}
                 </strong>
                 <p>{reading.detail}</p>
+                <ObservationSeries rows={reading.series} />
               </div>
             ))}
           </CollapsibleContent>

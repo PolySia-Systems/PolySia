@@ -13,7 +13,7 @@ from psycopg.types.json import Jsonb
 
 from polysia import research
 from polysia.strategy_policy import EXIT_POLICIES
-from polysia.storage_schema import DEFAULT_PREFERENCES
+from polysia.storage_schema import DEFAULT_PREFERENCES, MAX_CYCLES, MAX_ATTEMPTS
 from polysia.foundation import connect, control_stamp, database_instance
 from polysia.preview import review_stamp, save_reference, terms_id, with_preview
 from polysia.projections import projected
@@ -37,14 +37,14 @@ class RetainedSelection(SelectionReceipt):
 
 
 def create_schema(db):
-    db.execute("""
+    db.execute(f"""
         CREATE TABLE discovery_searches (
             id uuid PRIMARY KEY, lifetime uuid NOT NULL, scope jsonb NOT NULL,
             generation integer NOT NULL DEFAULT 1 CHECK(generation>0),
             phase text NOT NULL CHECK(phase IN ('ready','running','paused','complete','stopped')),
             reason text NOT NULL DEFAULT '',
-            attempts integer NOT NULL DEFAULT 0 CHECK(attempts BETWEEN 0 AND 12),
-            cycles integer NOT NULL DEFAULT 0 CHECK(cycles BETWEEN 0 AND 2),
+            attempts integer NOT NULL DEFAULT 0 CHECK(attempts BETWEEN 0 AND {MAX_ATTEMPTS}),
+            cycles integer NOT NULL DEFAULT 0 CHECK(cycles BETWEEN 0 AND {MAX_CYCLES}),
             created_ms bigint NOT NULL, expires_ms bigint NOT NULL CHECK(expires_ms>created_ms),
             due_ms bigint NOT NULL, lease_ms bigint NOT NULL DEFAULT 0,
             checkpoint jsonb NOT NULL DEFAULT '[]' CHECK(jsonb_array_length(checkpoint)<=3),
@@ -52,6 +52,25 @@ def create_schema(db):
             CHECK (jsonb_typeof(scope)='object' AND attempts<=(scope->>'units')::integer
                    AND cycles<=(scope->>'cycles')::integer)
         );
+        CREATE TABLE discovery_flows (
+            search_id uuid NOT NULL REFERENCES discovery_searches(id) ON DELETE CASCADE,
+            identity text NOT NULL, address text NOT NULL, at_time timestamptz NOT NULL,
+            market text NOT NULL, buy boolean NOT NULL, quantity numeric NOT NULL CHECK(quantity>0),
+            price numeric NOT NULL CHECK(price BETWEEN 0 AND 1), fingerprint text NOT NULL,
+            ambiguous boolean NOT NULL, PRIMARY KEY(search_id,identity)
+        );
+        CREATE INDEX discovery_flows_wallet ON discovery_flows(search_id,address,at_time);
+        CREATE TABLE discovery_history (
+            search_id uuid NOT NULL REFERENCES discovery_searches(id) ON DELETE CASCADE,
+            cycle integer NOT NULL CHECK (cycle BETWEEN 1 AND {MAX_CYCLES}),
+            revision text NOT NULL CHECK (revision ~ '^[0-9a-f]{{64}}$'),
+            parts text[] NOT NULL CHECK (cardinality(parts)=3),
+            record jsonb NOT NULL CHECK (jsonb_typeof(record)='object'),
+            PRIMARY KEY(search_id,cycle)
+        );
+    """)
+    db.execute("""
+        CREATE INDEX discovery_history_revision ON discovery_history(revision);
         CREATE TABLE discovery_requests (
             reference uuid PRIMARY KEY, search_id uuid NOT NULL REFERENCES discovery_searches(id),
             request jsonb NOT NULL

@@ -601,10 +601,14 @@ async function compareExamples(page: Page, wallet: string) {
     [1280, 720],
     [390, 844],
   ]) {
+    // This checks the top-of-page layout. A focused preset below the fold
+    // would correctly bring itself back into view as the sidebar collapses.
+    await main.focus()
     await page.setViewportSize({ width, height })
     await page.evaluate(() => {
       window.scrollTo({ top: 0, behavior: "instant" })
     })
+    await expect(main).toBeFocused()
     await expect(verdict).toBeInViewport({ ratio: 1 })
     await expect(box.getByRole("table")).toBeInViewport({ ratio: 1 })
     for (const text of ["۱۲٫۵۰", "١٢٫٥٠", "12.50"]) {

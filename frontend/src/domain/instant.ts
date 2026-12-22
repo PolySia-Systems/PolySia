@@ -5,7 +5,11 @@ export function instant(stamp: unknown) {
     stamp
   )
   if (!parts) return
-  const ms = Date.parse(parts[1] + parts[3])
+  // Date.parse normalizes some nonexistent dates. Check the calendar before applying the offset.
+  const local = parts[1].toUpperCase()
+  const civil = Date.parse(local + "Z")
+  if (!Number.isFinite(civil) || new Date(civil).toISOString().slice(0, 19) !== local) return
+  const ms = Date.parse(local + parts[3])
   if (Number.isFinite(ms)) return BigInt(ms) * 1000000n + BigInt((parts[2] ?? "").padEnd(9, "0"))
 }
 export function sameTime(left: unknown, right: unknown) {

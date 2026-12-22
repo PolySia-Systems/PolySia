@@ -136,6 +136,8 @@ def cohort(boards, events):
                  observed_at=events["observed_at"], more=events["more"],
                  boards=[dict(period=b["period"], observed_at=b["observed_at"], size=len(b["rows"]),
                               more=bool(b["next_cursor"])) for b in boards])
+    if events.get("panels"):
+        basis["panels"] = events["panels"]
     revision = digest([basis, boards, events])
     findings = {}
     for address in outside:
@@ -148,6 +150,9 @@ def cohort(boards, events):
         last_buy = max(latest["at"], unattributed.get(address, ""))
         findings[address] = dict(**facts, events=len(group), activity=activity(seen[address]),
                                  priority=priority(cutoff, datetime.fromisoformat(last_buy)))
+        automatic = events.get("automatic", {}).get(address)
+        if automatic:
+            findings[address]["automatic"] = dict(automatic, address=address, revision=revision)
         study = events.get("studies", {}).get(address)
         if study:
             findings[address]["study"] = dict(study, revision=revision)
@@ -167,12 +172,12 @@ def ordered_buyers(frame, order):
         return [r for r in rows if r["priority"] == "light"]
     if order == "small":
         def average(r):
-            facts = r["activity"]
+            facts = r.get("automatic",{}).get("window") or r["activity"]
             n = facts["purchased_markets"]
             cash = facts["bought_usdc"]
             return (not cash or not n, Fraction(cash)/n if cash and n else 0, r["address"])
         return sorted(rows, key=average)
-    return sorted(rows, key=lambda r: (-r["activity"][order], r["address"]))
+    return sorted(rows, key=lambda r: (-(r.get("automatic",{}).get("window") or r["activity"])[order], r["address"]))
 
 
 def read_page(index):

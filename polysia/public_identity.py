@@ -4,6 +4,13 @@ from decimal import Decimal
 import re
 
 
+EVENT_ID_PATTERN = r"^[1-9][0-9]{0,30}$"
+
+
+def valid_event_id(value):
+    return isinstance(value, str) and re.fullmatch(EVENT_ID_PATTERN, value) is not None
+
+
 def condition_key(value):
     """Only provider bytes32 conditions are case-insensitive. Keep the receipt untouched."""
     if isinstance(value,str) and re.fullmatch("0x[0-9a-fA-F]{64}",value):

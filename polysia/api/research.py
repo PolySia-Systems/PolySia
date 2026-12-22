@@ -41,13 +41,11 @@ def board(query: Annotated[m.BoardQuery, Query()], load=Depends(rankings)):
 
 @router.get("/explore-sample", **operation("searchHistory", response_model=m.SearchHistory))
 def history(query: Annotated[m.SearchLookup, Query()]):
-    return discovery_search.inspect(query.reference, cursor=query.cursor)
+    return discovery_search.inspect(query.reference, cursor=query.cursor, cycle=query.cycle)
 
 
 @router.post("/explore-sample", **operation("exploreSample", "save", response_model=m.SearchHistory))
 def sample(body: m.StartSearch | m.ChangeSearch | m.LimitSearch):
-    if isinstance(body, m.StartSearch) and (body.units < 3 * body.cycles or body.minutes < 2 * body.cycles - 1):
-        raise WorkspaceError(Failure.INVALID, "Allow three units per cycle and enough time for the second check.")
     search, dispatch = discovery_search.submit(body)
     if dispatch:
         discovery_search.execute(search)

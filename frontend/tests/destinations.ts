@@ -46,6 +46,9 @@ export function checkDestinations<T extends Partial<Record<Destination, Task>>>(
         }
         await expect(page).toHaveTitle(label + " · PolySia")
         if (id !== "operations") {
+          // Retry can replace the navigation while the title stays unchanged.
+          const heading = page.getByRole("heading", { level: 1, name: task.title, exact: true })
+          await expect(heading).toBeVisible()
           const menu = page.getByRole("button", { name: /Workspace menu/ })
           const visit = async (name: string) => {
             if (width === 390) await menu.click()
@@ -62,7 +65,6 @@ export function checkDestinations<T extends Partial<Record<Destination, Task>>>(
           const name = id === "library" ? "Research library" : label
           await visit(name)
           await expect(page).toHaveTitle(label + " · PolySia")
-          const heading = page.getByRole("heading", { level: 1, name: task.title, exact: true })
           await expect(heading).toBeInViewport({ ratio: 1 })
           const isolated = () => departed.evaluate((el) => !el.getClientRects().length)
           await expect.poll(isolated).toBe(true)

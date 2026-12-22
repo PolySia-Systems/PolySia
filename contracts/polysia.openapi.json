@@ -762,24 +762,27 @@
         "additionalProperties": false,
         "properties": {
           "ceiling": {
-            "maximum": 12.0,
+            "maximum": 12960.0,
             "minimum": 0.0,
             "title": "Ceiling",
             "type": "integer"
           },
           "completed": {
-            "maximum": 2.0,
+            "maximum": 2160.0,
             "minimum": 0.0,
             "title": "Completed",
             "type": "integer"
           },
           "cycles": {
-            "enum": [
-              1,
-              2
-            ],
+            "maximum": 2160.0,
+            "minimum": 1.0,
             "title": "Cycles",
             "type": "integer"
+          },
+          "enrich": {
+            "default": false,
+            "title": "Enrich",
+            "type": "boolean"
           },
           "expires_ms": {
             "title": "Expires Ms",
@@ -797,7 +800,7 @@
             "type": "string"
           },
           "minutes": {
-            "maximum": 30.0,
+            "maximum": 129600.0,
             "minimum": 1.0,
             "title": "Minutes",
             "type": "integer"
@@ -823,13 +826,13 @@
             "type": "string"
           },
           "units": {
-            "maximum": 12.0,
+            "maximum": 12960.0,
             "minimum": 3.0,
             "title": "Units",
             "type": "integer"
           },
           "used": {
-            "maximum": 12.0,
+            "maximum": 12960.0,
             "minimum": 0.0,
             "title": "Used",
             "type": "integer"
@@ -1414,6 +1417,9 @@
             "title": "At",
             "type": "string"
           },
+          "automatic": {
+            "$ref": "#/components/schemas/CapturedResearch"
+          },
           "condition": {
             "pattern": "^0x[0-9a-fA-F]{64}$",
             "title": "Condition",
@@ -1545,6 +1551,78 @@
           "action"
         ],
         "title": "Cancel",
+        "type": "object"
+      },
+      "CapturedResearch": {
+        "additionalProperties": false,
+        "properties": {
+          "address": {
+            "pattern": "^0x[0-9a-fA-F]{40}$",
+            "title": "Address",
+            "type": "string"
+          },
+          "copy_result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CopyResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "copy_status": {
+            "enum": [
+              "no_replay",
+              "recorded_replay",
+              "ambiguous_replay",
+              "incomplete_replay",
+              "capacity"
+            ],
+            "title": "Copy Status",
+            "type": "string"
+          },
+          "panel": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Panel"
+          },
+          "public": {
+            "$ref": "#/components/schemas/PublicResult"
+          },
+          "revision": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Revision",
+            "type": "string"
+          },
+          "wallet_inventory": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WalletInventory"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "window": {
+            "$ref": "#/components/schemas/ObservedActivity"
+          }
+        },
+        "required": [
+          "public",
+          "copy_status",
+          "address",
+          "revision"
+        ],
+        "title": "CapturedResearch",
         "type": "object"
       },
       "ChangePeriod": {
@@ -1691,6 +1769,39 @@
         "title": "Compare",
         "type": "object"
       },
+      "ComparisonPanel": {
+        "additionalProperties": false,
+        "properties": {
+          "end_ms": {
+            "title": "End Ms",
+            "type": "integer"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/PanelMember"
+            },
+            "title": "Members",
+            "type": "array"
+          },
+          "method": {
+            "const": "matched-events.v1",
+            "title": "Method",
+            "type": "string"
+          },
+          "start_ms": {
+            "title": "Start Ms",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "method",
+          "start_ms",
+          "end_ms",
+          "members"
+        ],
+        "title": "ComparisonPanel",
+        "type": "object"
+      },
       "ControlReceipt": {
         "additionalProperties": false,
         "properties": {
@@ -1795,6 +1906,120 @@
           "restore_hold"
         ],
         "title": "ControlReceipt",
+        "type": "object"
+      },
+      "CopyResult": {
+        "additionalProperties": false,
+        "properties": {
+          "capital": {
+            "$ref": "#/components/schemas/Signed"
+          },
+          "daily": {
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Signed"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "maxItems": 14,
+            "minItems": 14,
+            "title": "Daily",
+            "type": "array"
+          },
+          "fees": {
+            "$ref": "#/components/schemas/Signed"
+          },
+          "full": {
+            "$ref": "#/components/schemas/ReplayWindow"
+          },
+          "interrupted": {
+            "title": "Interrupted",
+            "type": "boolean"
+          },
+          "leader": {
+            "pattern": "^0x[0-9a-fA-F]{40}$",
+            "title": "Leader",
+            "type": "string"
+          },
+          "recent": {
+            "anyOf": [
+              {
+                "const": "full",
+                "type": "string"
+              },
+              {
+                "$ref": "#/components/schemas/ReplayWindow"
+              }
+            ],
+            "title": "Recent"
+          },
+          "reference_run": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference Run"
+          },
+          "reference_status": {
+            "title": "Reference Status",
+            "type": "string"
+          },
+          "return_percent": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Percentage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "run": {
+            "title": "Run",
+            "type": "string"
+          },
+          "sequence": {
+            "title": "Sequence",
+            "type": "integer"
+          },
+          "start_ms": {
+            "title": "Start Ms",
+            "type": "integer"
+          },
+          "terms": {
+            "$ref": "#/components/schemas/Key"
+          },
+          "through_ms": {
+            "title": "Through Ms",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "leader",
+          "run",
+          "reference_run",
+          "sequence",
+          "terms",
+          "capital",
+          "start_ms",
+          "through_ms",
+          "daily",
+          "full",
+          "recent",
+          "reference_status",
+          "interrupted",
+          "fees",
+          "return_percent"
+        ],
+        "title": "CopyResult",
         "type": "object"
       },
       "CopyRules": {
@@ -3635,6 +3860,32 @@
         "title": "EmptyBook",
         "type": "object"
       },
+      "Endpoint": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "title": "At",
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "at",
+          "value"
+        ],
+        "title": "Endpoint",
+        "type": "object"
+      },
       "EntryExample": {
         "additionalProperties": false,
         "properties": {
@@ -3879,6 +4130,16 @@
         ],
         "title": "EventExposure",
         "type": "object"
+      },
+      "Evidence_ComparisonPanel_": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/ComparisonPanel"
+          },
+          {
+            "type": "null"
+          }
+        ]
       },
       "ExampleCopy": {
         "additionalProperties": false,
@@ -5395,7 +5656,7 @@
             "type": "string"
           },
           "ceiling": {
-            "maximum": 12.0,
+            "maximum": 12960.0,
             "minimum": 0.0,
             "title": "Ceiling",
             "type": "integer"
@@ -5574,6 +5835,31 @@
           "verified"
         ],
         "title": "MarketInterval",
+        "type": "object"
+      },
+      "MatchedEvent": {
+        "additionalProperties": false,
+        "properties": {
+          "control": {
+            "title": "Control",
+            "type": "string"
+          },
+          "event": {
+            "title": "Event",
+            "type": "string"
+          },
+          "wallet": {
+            "pattern": "^0x[0-9a-fA-F]{40}$",
+            "title": "Wallet",
+            "type": "string"
+          }
+        },
+        "required": [
+          "event",
+          "wallet",
+          "control"
+        ],
+        "title": "MatchedEvent",
         "type": "object"
       },
       "MatchedTrade": {
@@ -6289,6 +6575,101 @@
         "title": "OutcomeExposure",
         "type": "object"
       },
+      "Outcomes": {
+        "additionalProperties": false,
+        "properties": {
+          "average_payoff": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Ratio"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "flats": {
+            "title": "Flats",
+            "type": "integer"
+          },
+          "gross_losses": {
+            "$ref": "#/components/schemas/Signed"
+          },
+          "gross_wins": {
+            "$ref": "#/components/schemas/Signed"
+          },
+          "losses": {
+            "title": "Losses",
+            "type": "integer"
+          },
+          "markets": {
+            "title": "Markets",
+            "type": "integer"
+          },
+          "net": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Signed"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "profit_factor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Ratio"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "skipped": {
+            "title": "Skipped",
+            "type": "integer"
+          },
+          "subtotal": {
+            "$ref": "#/components/schemas/Signed"
+          },
+          "unresolved": {
+            "title": "Unresolved",
+            "type": "integer"
+          },
+          "win_rate": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Percentage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "wins": {
+            "title": "Wins",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "markets",
+          "wins",
+          "losses",
+          "flats",
+          "skipped",
+          "unresolved",
+          "net",
+          "win_rate",
+          "gross_wins",
+          "gross_losses",
+          "profit_factor",
+          "average_payoff",
+          "subtotal"
+        ],
+        "title": "Outcomes",
+        "type": "object"
+      },
       "Packages": {
         "additionalProperties": false,
         "properties": {
@@ -6364,6 +6745,40 @@
           "section"
         ],
         "title": "Panel",
+        "type": "object"
+      },
+      "PanelMember": {
+        "additionalProperties": false,
+        "properties": {
+          "address": {
+            "pattern": "^0x[0-9a-fA-F]{40}$",
+            "title": "Address",
+            "type": "string"
+          },
+          "pairs": {
+            "items": {
+              "$ref": "#/components/schemas/MatchedEvent"
+            },
+            "title": "Pairs",
+            "type": "array"
+          },
+          "priority": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PeerRank"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "address",
+          "priority",
+          "pairs"
+        ],
+        "title": "PanelMember",
         "type": "object"
       },
       "Payout": {
@@ -7303,6 +7718,101 @@
         "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$",
         "type": "string"
       },
+      "PublicResult": {
+        "additionalProperties": false,
+        "properties": {
+          "address": {
+            "pattern": "^0x[0-9a-fA-F]{40}$",
+            "title": "Address",
+            "type": "string"
+          },
+          "captured_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Captured At"
+          },
+          "change": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change"
+          },
+          "realized": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Realized"
+          },
+          "refresh_due": {
+            "default": true,
+            "title": "Refresh Due",
+            "type": "boolean"
+          },
+          "series": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/Endpoint"
+            },
+            "maxItems": 35,
+            "title": "Series",
+            "type": "array"
+          },
+          "series_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Series At"
+          },
+          "standing_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Standing At"
+          },
+          "status": {
+            "default": "pending",
+            "enum": [
+              "complete",
+              "partial",
+              "pending",
+              "unavailable"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "address"
+        ],
+        "title": "PublicResult",
+        "type": "object"
+      },
       "Quote": {
         "additionalProperties": false,
         "description": "At the matching ask, round shares down to hundredths and fees up to millionths of a simulated USD. Visible depth can limit fills.",
@@ -7417,6 +7927,23 @@
           "volume"
         ],
         "title": "Ranking",
+        "type": "object"
+      },
+      "Ratio": {
+        "additionalProperties": false,
+        "properties": {
+          "denominator": {
+            "$ref": "#/components/schemas/Signed"
+          },
+          "numerator": {
+            "$ref": "#/components/schemas/Signed"
+          }
+        },
+        "required": [
+          "numerator",
+          "denominator"
+        ],
+        "title": "Ratio",
         "type": "object"
       },
       "ReadCaps": {
@@ -8222,6 +8749,30 @@
         "maxItems": 64,
         "minItems": 1,
         "type": "array"
+      },
+      "ReplayWindow": {
+        "additionalProperties": false,
+        "properties": {
+          "gap": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Gap"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "outcomes": {
+            "$ref": "#/components/schemas/Outcomes"
+          }
+        },
+        "required": [
+          "outcomes",
+          "gap"
+        ],
+        "title": "ReplayWindow",
+        "type": "object"
       },
       "ResearchBoard": {
         "additionalProperties": false,
@@ -9224,6 +9775,79 @@
         "title": "SampleBoard",
         "type": "object"
       },
+      "SampleRecord": {
+        "additionalProperties": false,
+        "properties": {
+          "changed": {
+            "title": "Changed",
+            "type": "integer"
+          },
+          "cycle": {
+            "title": "Cycle",
+            "type": "integer"
+          },
+          "interval_ms": {
+            "title": "Interval Ms",
+            "type": "integer"
+          },
+          "late_ms": {
+            "title": "Late Ms",
+            "type": "integer"
+          },
+          "new_buyers": {
+            "title": "New Buyers",
+            "type": "integer"
+          },
+          "next_due_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Due Ms"
+          },
+          "observed_at": {
+            "format": "date-time",
+            "title": "Observed At",
+            "type": "string"
+          },
+          "overlap": {
+            "enum": [
+              "initial",
+              "shared",
+              "disjoint",
+              "empty"
+            ],
+            "title": "Overlap",
+            "type": "string"
+          },
+          "total_buyers": {
+            "title": "Total Buyers",
+            "type": "integer"
+          },
+          "used": {
+            "title": "Used",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "cycle",
+          "used",
+          "late_ms",
+          "observed_at",
+          "new_buyers",
+          "total_buyers",
+          "changed",
+          "overlap",
+          "interval_ms",
+          "next_due_ms"
+        ],
+        "title": "SampleRecord",
+        "type": "object"
+      },
       "SampleScope": {
         "additionalProperties": false,
         "properties": {
@@ -9259,6 +9883,14 @@
           "overlap": {
             "title": "Overlap",
             "type": "integer"
+          },
+          "panels": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Evidence_ComparisonPanel_"
+            },
+            "default": {},
+            "title": "Panels",
+            "type": "object"
           },
           "participants": {
             "title": "Participants",
@@ -9549,6 +10181,11 @@
             "title": "Due Ms",
             "type": "integer"
           },
+          "enrich": {
+            "default": false,
+            "title": "Enrich",
+            "type": "boolean"
+          },
           "expires_ms": {
             "title": "Expires Ms",
             "type": "integer"
@@ -9581,6 +10218,10 @@
           "reason": {
             "title": "Reason",
             "type": "string"
+          },
+          "retain_until_ms": {
+            "title": "Retain Until Ms",
+            "type": "integer"
           },
           "search": {
             "format": "uuid",
@@ -9656,6 +10297,9 @@
           "now_ms": {
             "title": "Now Ms",
             "type": "integer"
+          },
+          "record": {
+            "$ref": "#/components/schemas/SampleRecord"
           },
           "request": {
             "anyOf": [
@@ -10059,6 +10703,9 @@
               }
             ],
             "title": "Condition"
+          },
+          "covered_from_ms": {
+            "$ref": "#/components/schemas/ReceiptTime"
           },
           "detail": {
             "title": "Detail",
@@ -10969,12 +11616,15 @@
             "type": "string"
           },
           "cycles": {
-            "enum": [
-              1,
-              2
-            ],
+            "maximum": 2160.0,
+            "minimum": 1.0,
             "title": "Cycles",
             "type": "integer"
+          },
+          "enrich": {
+            "default": false,
+            "title": "Enrich",
+            "type": "boolean"
           },
           "lifetime": {
             "format": "uuid",
@@ -10982,7 +11632,7 @@
             "type": "string"
           },
           "minutes": {
-            "maximum": 30.0,
+            "maximum": 129600.0,
             "minimum": 1.0,
             "title": "Minutes",
             "type": "integer"
@@ -10993,7 +11643,7 @@
             "type": "string"
           },
           "units": {
-            "maximum": 12.0,
+            "maximum": 12960.0,
             "minimum": 3.0,
             "title": "Units",
             "type": "integer"
@@ -12142,6 +12792,43 @@
           "side"
         ],
         "title": "UnsupportedActivity",
+        "type": "object"
+      },
+      "WalletInventory": {
+        "additionalProperties": false,
+        "properties": {
+          "address": {
+            "pattern": "^0x[0-9a-fA-F]{40}$",
+            "title": "Address",
+            "type": "string"
+          },
+          "end_ms": {
+            "$ref": "#/components/schemas/Millis"
+          },
+          "known_ms": {
+            "$ref": "#/components/schemas/Millis"
+          },
+          "result": {
+            "$ref": "#/components/schemas/Inventory"
+          },
+          "source": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Source",
+            "type": "string"
+          },
+          "start_ms": {
+            "$ref": "#/components/schemas/Millis"
+          }
+        },
+        "required": [
+          "address",
+          "source",
+          "start_ms",
+          "end_ms",
+          "known_ms",
+          "result"
+        ],
+        "title": "WalletInventory",
         "type": "object"
       },
       "WorkedEntry": {
@@ -13343,6 +14030,17 @@
       "get": {
         "operationId": "searchHistory",
         "parameters": [
+          {
+            "in": "query",
+            "name": "cycle",
+            "required": false,
+            "schema": {
+              "maximum": 2160,
+              "minimum": 1,
+              "title": "Cycle",
+              "type": "integer"
+            }
+          },
           {
             "in": "query",
             "name": "reference",

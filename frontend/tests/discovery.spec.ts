@@ -2036,7 +2036,7 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
   await limits.click()
   await option(page, "Cycles", "Twice · 90 s apart")
   await button(page, "Start two checks").click()
-  for (let i = 0; i < 2; i++) {
+  for (let i = 0; i < 3; i++) {
     await button(page, "Check search receipt").click()
     await expect(page.getByText(/Search receipt mismatch/)).toBeVisible()
     await expect(button(page, "Start two checks")).toBeDisabled()
@@ -2648,7 +2648,7 @@ async function searchReplies(
             ...(checks === 13 && { used: 4 }),
           }
         : applied,
-      request: editing ? stored : { ...stored, units },
+      request: editing ? stored : { ...stored, units, enrich: loseFirst && checks === 3 },
       sample:
         lookup && !loseFirst
           ? response(new URL(route.request().url()).searchParams.get("cursor") ?? undefined)

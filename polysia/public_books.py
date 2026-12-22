@@ -1,7 +1,6 @@
 """Coalesce concurrent public reads without retaining quotes for execution."""
 
 import asyncio
-import re
 from concurrent.futures import Future
 from decimal import Decimal, DecimalException, ROUND_DOWN
 from threading import Lock
@@ -9,7 +8,7 @@ from threading import Lock
 from polymarket import PolymarketError
 
 from polysia.pricing import BOOK_PLACES, CENT, MAX_AMOUNT, SIZE_PLACES, milliseconds, number
-from polysia.public_identity import decimal_text, same_condition
+from polysia.public_identity import decimal_text, same_condition, valid_event_id
 from polysia.shadow_store import now_ms
 
 
@@ -63,7 +62,7 @@ def market_event(market, row):
     if getattr(row, "event_slug", None) and row.event_slug != parent.slug:
         return None
     key = str(parent.id)
-    return key if re.fullmatch(r"[1-9][0-9]{0,30}", key) else None
+    return key if valid_event_id(key) else None
 
 
 async def executable_book(client, row, *, allow_one_sided):

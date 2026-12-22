@@ -212,7 +212,7 @@ test("wire identities, status variants and independently owned representations s
   assert.equal(digest(edited), actual)
   delete schema.properties.address.pattern
   assert.notEqual(digest(edited), actual)
-  assert.equal(actual, "e7a8e96fc9a3bf9b69494365a761b721882e34ba0fd06501e1f9810d515be293")
+  assert.equal(actual, "c8f332eb6d16edafca3bdf36ba05823b94f84e0b0a136427f8379160ef103a32")
 })
 
 test("comparison reasons permit future tokens but never prose", () => {
@@ -609,15 +609,19 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
     assert.equal(count(coverage("gap", 0)), 1)
     assert.equal(count(coverage("gap", 1)), 1)
     assert.deepEqual(coverage("gap", 1, true).slice(0, 5), [true, false, true, true, false])
-    const board = { rows: [{ address: "a" }, { address: "b" }] }
+    const alice = "0x" + "a".repeat(40)
+    const bob = "0x" + "b".repeat(40)
+    const controlWallet = "0x" + "c".repeat(40)
+    const outsider = "0x" + "d".repeat(40)
+    const board = { rows: [{ address: alice }, { address: bob }] }
     const results = new Map([
-      ["a", { copy_net: { value: "1" } }],
-      ["b", { copy_net: { value: "2" } }],
+      [alice, { copy_net: { value: "1" } }],
+      [bob, { copy_net: { value: "2" } }],
     ])
     const sort = { sort: "copy_net", descending: true }
     assert.deepEqual(readingOrder(sort, board, results, true), [board.rows[1], board.rows[0]])
     assert.equal(readingOrder(sort, board, results, false), board.rows)
-    results.delete("a")
+    results.delete(alice)
     assert.equal(readingOrder(sort, board, results, true), board.rows)
     // Two distinct fractions render alike. Sorting must use the frozen operands.
     const supplied = JSON.parse(readFileSync("../tests/study.json", "utf8"))
@@ -630,7 +634,378 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
     const simulated = { ...board, family: "predictions", discovery: { revision, basis, buyers } }
     const gap = { sort: "profit_gap", descending: true }
     const measure = (key = gap.sort) => observed(simulated, board.rows[0], key)
+    // A scheduled receipt is usable only for its own wallet and publication.
+    const dated = {
+      address: alice,
+      revision,
+      copy_status: "capacity",
+      public: {
+        address: alice,
+        realized: "0",
+        standing_at: basis.observed_at,
+        captured_at: new Date(supplied.known_ms + 2).toISOString(),
+        series_at: new Date(supplied.known_ms + 1).toISOString(),
+        change: "2",
+        series: [
+          { at: basis.observed_at, value: "5.000000000000000001" },
+          { at: new Date(supplied.known_ms + 1).toISOString(), value: "7.000000000000000001" },
+        ],
+      },
+      window: {
+        days: 4,
+        markets: 3,
+        purchases: 2,
+        purchased_markets: 2,
+        bought_usdc: "11",
+        ambiguous: 0,
+      },
+    }
+    const captured = (change = {}, key = "realized", panels) =>
+      observed(
+        {
+          ...simulated,
+          discovery: {
+            revision,
+            basis: { ...basis, panels },
+            issuedMs: supplied.known_ms + 2,
+            buyers: [{ address: alice, automatic: { ...dated, ...change } }],
+          },
+        },
+        { address: alice, pnl: null },
+        key,
+        new Map()
+      )
+    assert.equal(captured().value, "0")
+    assert.equal(captured({ address: bob }).value, undefined)
+    assert.equal(captured({ revision: "d".repeat(64) }).value, undefined)
+    assert.equal(captured({}, "average_buy").value, "5.50")
+    const curve = dated.public
+    assert.equal(captured({}, "leader_curve").value, "2")
+    const publicValue = (change) => captured({ public: { ...curve, ...change } }).value
+    assert.equal(publicValue({ standing_at: "2024-02-29T23:59:59Z" }), "0")
+    assert.equal(publicValue({ standing_at: "2026-02-30T00:00:00Z" }), undefined)
+    const future = new Date(supplied.known_ms + 3).toISOString()
+    assert.equal(publicValue({ standing_at: future, captured_at: future }), undefined)
+    const sameMillisecond = curve.captured_at.replace("Z", "999999Z")
+    assert.equal(publicValue({ standing_at: sameMillisecond, captured_at: sameMillisecond }), "0")
+    for (const patch of [
+      { change: "-298" },
+      { series: [{ ...curve.series[0], at: "2026-02-30T00:00:00Z" }, curve.series[1]] },
+      { series: [{ ...curve.series[0], value: null }, curve.series[1]] },
+      { series: [...curve.series].reverse() },
+      { series: [curve.series[0], curve.series[0]] },
+      { series_at: basis.observed_at },
+      { series_at: new Date(supplied.known_ms + 3).toISOString() },
+    ]) {
+      const bad = { public: { ...curve, ...patch } }
+      assert.equal(captured(bad, "leader_curve").value, undefined)
+      assert.equal(captured(bad).value, "0")
+    }
+    const invalidStanding = { public: { ...curve, standing_at: "malformed" } }
+    assert.equal(captured(invalidStanding).value, undefined)
+    assert.equal(captured(invalidStanding, "leader_curve").value, "2")
+    for (const key of ["realized", "leader_curve"])
+      assert.equal(captured({ public: { ...curve, address: bob } }, key).value, undefined)
+    for (const patch of [
+      { purchases: 0 },
+      { purchased_markets: 4 },
+      { turnover_usdc: "10" },
+      { purchases: 0, purchased_markets: 0, ambiguous: 1, bought_usdc: null, turnover_usdc: null },
+    ]) {
+      const bad = { window: { ...dated.window, ...patch } }
+      assert.equal(captured(bad, "average_buy").value, undefined)
+      assert.equal(captured(bad, "active_days").value, "4")
+      assert.equal(captured(bad, "markets").value, "3")
+    }
+    const ranked = {
+      ...simulated,
+      discovery: {
+        revision,
+        basis,
+        buyers: [
+          { address: alice, automatic: { ...dated, window: { ...dated.window, purchases: 0 } } },
+          { address: bob, automatic: { ...dated, address: bob } },
+        ],
+      },
+    }
+    assert.deepEqual(readingOrder({ sort: "average_buy", descending: true }, ranked, new Map()), [
+      board.rows[1],
+      board.rows[0],
+    ])
+    assert.match(captured({}, "copy_net").detail, /batch full/)
     const a = buyers[0].study
+    const outcome = {
+      markets: 2,
+      wins: 1,
+      losses: 1,
+      skipped: 0,
+      flats: 0,
+      unresolved: 0,
+      net: a.full.follower,
+      subtotal: a.full.follower,
+      gross_wins: "10000000",
+      gross_losses: "1000000",
+      win_rate: { numerator: "100", denominator: "2" },
+      profit_factor: { numerator: "10000000", denominator: "1000000" },
+      average_payoff: { numerator: "10000000", denominator: "1000000" },
+    }
+    const replay = {
+      leader: alice,
+      run: a.full.follower_id,
+      reference_run: a.full.reference_id,
+      sequence: 10,
+      terms: a.terms,
+      return_percent: { numerator: "900000000", denominator: a.capital },
+      capital: a.capital,
+      fees: "0",
+      start_ms: a.start_ms,
+      through_ms: a.known_ms,
+      daily: Array(14).fill(null),
+      full: { outcomes: outcome, gap: a.full },
+      recent: "full",
+      reference_status: "paired",
+      interrupted: false,
+    }
+    const first = { event: "1", wallet: bob, control: "3" }
+    const second = { event: "2", wallet: controlWallet, control: "4" }
+    const priority = {
+      score: { numerator: "200", denominator: "2" },
+      below: 1,
+      tied: 1,
+      peers: 2,
+      events: 2,
+      survives: false,
+      lower: "-3341292",
+      without_best: "0",
+    }
+    const aMember = { address: alice, priority, pairs: [first, second] }
+    const bMember = {
+      address: bob,
+      pairs: [
+        { event: "3", wallet: alice, control: "1" },
+        { event: "4", wallet: alice, control: "2" },
+      ],
+      priority: {
+        ...priority,
+        below: 0,
+        lower: "-4000000",
+        score: { numerator: "0", denominator: "2" },
+      },
+    }
+    const unranked = { address: controlWallet, priority: null, pairs: [] }
+    const panel = {
+      method: "matched-events.v1",
+      start_ms: replay.start_ms,
+      end_ms: replay.through_ms + 1,
+      members: [aMember, bMember, unranked],
+    }
+    const compared = { copy_status: "recorded_replay", copy_result: replay, panel: revision }
+    const panels = { [revision]: panel }
+    // The transport admits the receipt. The presenter rejects a bad comparison only.
+    const validScope = ajv.getSchema(uri + "#/components/schemas/SampleScope")
+    const scope = {
+      ...basis,
+      method: "overall-buyers.v1",
+      participants: 3,
+      buyers: 2,
+      additional: 2,
+      overlap: 0,
+      more: false,
+      rejected: 0,
+      boards: [],
+      panels,
+    }
+    assert.ok(validScope(scope))
+    assert.equal(validScope({ ...scope, buyers: "two" }), false)
+    for (const key of ["event", "control"]) {
+      const altered = structuredClone(scope)
+      altered.panels[revision].members[1].pairs[1][key] = "0111"
+      assert.ok(validScope(altered))
+      assert.equal(captured(compared, "priority", altered.panels).value, undefined)
+      assert.equal(captured(compared, "copy_net", altered.panels).value, "9.00")
+    }
+    const withheld = { [revision]: null }
+    assert.ok(validScope({ ...scope, panels: withheld }))
+    assert.equal(captured(compared, "priority", withheld).value, undefined)
+    assert.equal(captured(compared, "copy_net", withheld).value, "9.00")
+    // Only the subject needs to be on this page. Its matched control can be unranked.
+    assert.equal(captured(compared, "priority", panels).value, "100.00")
+    assert.equal(captured(compared, "priority").value, undefined)
+    const longest = "9".repeat(31)
+    const boundaryPanel = JSON.parse(
+      JSON.stringify(panel, (key, value) =>
+        (key === "event" || key === "control") && value === "1" ? longest : value
+      )
+    )
+    assert.equal(captured(compared, "priority", { [revision]: boundaryPanel }).value, "100.00")
+    assert.equal(
+      captured({ ...compared, panel: "bad" }, "priority", { bad: panel }).value,
+      undefined
+    )
+    const tied = { ...priority, below: 0, tied: 2, score: { numerator: "100", denominator: "2" } }
+    const draw = {
+      ...panel,
+      members: [{ ...aMember, priority: tied }, { ...bMember, priority: tied }, unranked],
+    }
+    assert.equal(captured(compared, "priority", { [revision]: draw }).value, "50.00")
+    const corruptions = [
+      { events: 1 },
+      { events: 3 },
+      { events: 2.5 },
+      { peers: 3 },
+      { tied: 2 },
+      { survives: true },
+      { without_best: "1" },
+      { lower: "invalid" },
+      { lower: priority.lower },
+      { lower: "-1000000" },
+      { score: priority.score },
+      priority,
+    ]
+    const badGroups = [
+      [aMember, bMember, unranked, { ...unranked, address: "invalid" }],
+      [aMember, aMember, unranked],
+      [aMember, bMember],
+      [aMember, bMember, { ...unranked, address: outsider }],
+      [aMember, bMember, unranked, { ...unranked, address: "0x" + "A".repeat(40) }],
+      [aMember, bMember, { ...unranked, pairs: [first] }],
+      ...corruptions.map((patch) => [
+        aMember,
+        { ...bMember, priority: { ...bMember.priority, ...patch } },
+        unranked,
+      ]),
+    ]
+    // The broken pairs can belong to the visible buyer or to someone on another page.
+    for (const member of [aMember, bMember]) {
+      const [one, two] = member.pairs
+      for (const item of [
+        one,
+        { ...two, wallet: member.address },
+        { ...two, wallet: outsider },
+        { ...two, control: one.control },
+        { ...two, control: one.event },
+        ...[
+          "0",
+          "0" + one.event,
+          "0111",
+          "1.0",
+          "1e2",
+          " 5",
+          "5\n",
+          "9".repeat(32),
+          5,
+          null,
+        ].flatMap((id) => [
+          { ...two, event: id },
+          { ...two, control: id },
+        ]),
+      ]) {
+        badGroups.push(panel.members.map((m) => (m === member ? { ...m, pairs: [one, item] } : m)))
+      }
+    }
+    for (const members of badGroups) {
+      const bad = { [revision]: { ...panel, members } }
+      assert.equal(captured(compared, "priority", bad).value, undefined)
+      assert.equal(captured(compared, "copy_net", bad).value, "9.00")
+      assert.equal(
+        captured(compared, "priority", { ...panels, other: bad[revision] }).value,
+        "100.00"
+      )
+    }
+    const fromReplay = (change = {}, key = "profit_gap") =>
+      captured({ copy_status: "recorded_replay", copy_result: { ...replay, ...change } }, key)
+    assert.equal(fromReplay().value, "10.00")
+    assert.equal(fromReplay({}, "copy_wins").value, "50.00")
+    assert.equal(fromReplay({}, "profit_factor").value, "10.00")
+    for (const reference_status of [
+      "interrupted",
+      "different_basis",
+      "unmatched_reference",
+      "missing_reference",
+      "unknown",
+    ]) {
+      assert.equal(fromReplay({ reference_status }).value, undefined)
+      assert.equal(fromReplay({ reference_status }, "recent_gap").value, undefined)
+      assert.equal(fromReplay({ reference_status }, "copy_net").value, "9.00")
+    }
+    assert.equal(fromReplay({}, "recent_gap").value, "10.00")
+    const duplicate = {
+      outcomes: outcome,
+      gap: {
+        ...a.full,
+        reference: "15000000",
+        difference: "6000000",
+        rate: { numerator: "600000000", denominator: "15000000" },
+      },
+    }
+    assert.equal(fromReplay({ recent: duplicate }, "recent_gap").value, undefined)
+    assert.equal(fromReplay({ recent: duplicate }).value, "10.00")
+    const window = (markets) => ({
+      outcomes: { ...outcome, markets, flats: markets - 2 },
+      gap: { ...a.full, total: markets, paired: markets },
+    })
+    const separate = { full: window(21), recent: window(20) }
+    const boundary = { full: window(20) }
+    assert.equal(fromReplay(boundary, "recent_gap").value, "10.00")
+    assert.equal(fromReplay({ full: separate.full }, "recent_gap").value, undefined)
+    for (const patch of [
+      { subtotal: "0" },
+      { unresolved: 1, losses: 0 },
+      { gross_wins: "11111111" },
+    ]) {
+      const bad = { full: { ...replay.full, outcomes: { ...outcome, ...patch } } }
+      for (const key of ["copy_net", "recent_net", "profit_gap", "recent_gap"])
+        assert.equal(fromReplay(bad, key).value, undefined)
+      for (const [name, net, gap, other] of [
+        ["full", "copy_net", "profit_gap", "recent_gap"],
+        ["recent", "recent_net", "recent_gap", "profit_gap"],
+      ]) {
+        const part = separate[name]
+        const change = {
+          ...separate,
+          [name]: { ...part, outcomes: { ...part.outcomes, ...patch } },
+        }
+        assert.equal(fromReplay(change, net).value, undefined)
+        assert.equal(fromReplay(change, gap).value, undefined)
+        assert.equal(fromReplay(change, other).value, "10.00")
+      }
+    }
+    const short = { ...separate, recent: window(19) }
+    assert.equal(fromReplay(short, "recent_gap").value, undefined)
+    assert.equal(fromReplay(short).value, "10.00")
+    const oldGap = {
+      ...separate,
+      full: {
+        outcomes: { ...outcome, markets: 21, flats: 18, unresolved: 1, net: null },
+        gap: {
+          ...a.full,
+          total: 21,
+          paired: 20,
+          status: "coverage",
+          difference: null,
+          rate: null,
+          follower: null,
+        },
+      },
+    }
+    assert.equal(fromReplay(oldGap).value, undefined)
+    assert.equal(fromReplay(oldGap, "recent_gap").value, "10.00")
+    for (const patch of [
+      { follower_id: "other" },
+      { reference_id: "other" },
+      { total: 1, paired: 1 },
+    ]) {
+      const broken = {
+        ...separate,
+        full: { ...separate.full, gap: { ...separate.full.gap, ...patch } },
+      }
+      assert.equal(fromReplay(broken).value, undefined)
+      assert.equal(fromReplay(broken, "recent_gap").value, "10.00")
+    }
+    for (const broken of [{ leader: bob }, { through_ms: a.known_ms + 1 }]) {
+      assert.equal(fromReplay(broken, "copy_net").value, undefined)
+      assert.equal(fromReplay(broken, "realized").value, "0")
+    }
     for (const broken of [
       { status: "basis", paired: 0, difference: null },
       { follower_capital: "100000001" },
@@ -666,7 +1041,9 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
     assert.deepEqual(readingOrder(gap, simulated), [...board.rows].reverse())
     buyers[1].study.source = "e".repeat(64)
     assert.equal(readingOrder(gap, simulated), board.rows)
-    const shadow = new Map([["a", { copy_net: { value: "1.00" }, recent_net: { value: "0.20" } }]])
+    const shadow = new Map([
+      [alice, { copy_net: { value: "1.00" }, recent_net: { value: "0.20" } }],
+    ])
     for (const k of ["profit_gap", "recent_gap"])
       assert.equal(observed(simulated, board.rows[0], k, shadow).value, undefined)
     for (const [diff, expected] of [
@@ -686,7 +1063,7 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
     assert.match(measure().detail, /must exceed/)
     assert.equal(measure("recent_gap").value, "10.00")
     for (const change of [
-      { address: "b" },
+      { address: bob },
       { revision: "c".repeat(64) },
       { known_ms: supplied.known_ms + 1 },
     ]) {
