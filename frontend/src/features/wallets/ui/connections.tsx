@@ -279,12 +279,12 @@ function Account({
   row: Access
   lifetime: string
 }) {
-  const { busy, clock, change } = connection
+  const { busy, change } = connection
   const [expanded, toggle] = useState(true)
   const orderId = useId()
   const active = !busy && !row.paused
   const exercise = !!connection.scope?.exercises?.includes(row.wallet)
-  const facts = useAccount(lifetime, row, clock, active, exercise)
+  const facts = useAccount(lifetime, row, active, exercise)
   const show = active && !facts.blocked
   return (
     <div className="grid @min-[56rem]:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]">

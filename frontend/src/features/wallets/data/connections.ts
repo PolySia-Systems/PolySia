@@ -1,7 +1,7 @@
 import { accountSection, connections, changeConnection } from "@/generated/api/sdk.gen"
 import type { AccountSectionData, Decision, Access } from "@/generated/api/types.gen"
 import { policy, ReadError, UnverifiedScope } from "@/platform/transport/client"
-import { instant } from "@/domain/instant"
+import { instant, displayDeadline } from "@/domain/instant"
 import { scaled } from "@/domain/strategy"
 
 export type { Access, Decision }
@@ -17,16 +17,21 @@ function verify(ok: unknown): asserts ok {
   if (!ok) throw new UnverifiedScope("Account evidence changed. Check access again.")
 }
 export async function offers(signal: AbortSignal) {
+  const started = performance.now()
   const { data } = await connections(policy(signal))
   verify(new Set(data.accounts.map((a) => a.wallet)).size === data.accounts.length)
-  for (const a of data.accounts) {
-    verify(
-      a.status !== "readable" ||
-        (a.operation && a.revision > 0 && Date.parse(a.expires) > Date.now())
-    )
-  }
-  return data
+  const verified = instant(data.verified_at)
+  verify(verified !== undefined)
+  const accounts = data.accounts.map((account) => {
+    const end = instant(account.expires)
+    verify(end !== undefined)
+    if (account.status === "readable")
+      verify(account.operation && account.revision > 0 && end > verified)
+    return { ...account, deadline: displayDeadline(started, verified, end) }
+  })
+  return { ...data, accounts }
 }
+
 export async function decide(body: Decision) {
   const { data } = await changeConnection({ ...policy(), body })
   verify(
@@ -38,7 +43,7 @@ export async function decide(body: Decision) {
   return data
 }
 export async function section(query: Query, signal: AbortSignal, expires: string) {
-  const started = Date.now()
+  const started = performance.now()
   const { data } = await accountSection({ ...policy(signal), body: query })
   verify(
     data.wallet === query.wallet &&
@@ -55,8 +60,7 @@ export async function section(query: Query, signal: AbortSignal, expires: string
   verify(observed !== undefined && verified !== undefined && end !== undefined && end > verified)
   const age = verified - observed
   if (coverage === "complete") verify(age >= 0n && age < 30000000000n)
-  const validUntil =
-    started + Math.min(Number((end - verified) / 1000000n), Number((30000000000n - age) / 1000000n))
+  const validUntil = displayDeadline(started, verified, end, observed)
   verify(new Set(data.holdings.map((h) => h.asset)).size === data.holdings.length)
   verify((data.section === "positions" && coverage === "complete") || data.holdings.length === 0)
   verify((data.section === "history" && coverage === "complete") === (data.history_count !== null))
@@ -96,7 +100,7 @@ export async function section(query: Query, signal: AbortSignal, expires: string
         balance === null &&
         available === null
     )
-  return { ...data, validUntil: age < 0n ? started : validUntil }
+  return { ...data, validUntil }
 }
 export function unsupported(error: unknown) {
   return (

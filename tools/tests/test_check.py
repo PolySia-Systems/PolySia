@@ -2,8 +2,10 @@
 
 import json
 import os
+import posixpath
 from pathlib import Path
 import re
+from subprocess import CompletedProcess
 import tempfile
 import tomllib
 import unittest
@@ -100,11 +102,20 @@ class FocusedFeedback(unittest.TestCase):
                 self.assertEqual(re.findall(r"POLYSIA_EXECUTION_SETUP\.md#[\w-]+", role["developer_instructions"]),
                                  [guide + "#" + target.lower()], name)
                 link = path.relative_to(check.ROOT).as_posix()
-                rows = [line.split("|")[2].strip() for line in text.splitlines()
-                        if line.startswith("|") and f"]({link})" in line]
-                self.assertEqual(len(rows), 1, link)
-                model, effort = rows[0].lower().rsplit(" ", 1)
-                self.assertEqual(settings(role), (model.replace(" ", "-"), effort))
+                responsibility = {
+                    "polysia_executor": "Complex or high-risk implementation",
+                    "polysia_routine_executor": "Routine implementation",
+                    "polysia_reviewer": "Independent review, including consequential and final acceptance",
+                }[name]
+                self.assertEqual([row.split("|")[1].strip() for row in text.splitlines()
+                                  if f"]({link})" in row], [responsibility])
+                # Independent acceptance pins. Rendering the guide is not configuration.
+                expected = {
+                    "polysia_executor": ("gpt-6.3-astra", "high"),
+                    "polysia_routine_executor": ("gpt-6.2-sol", "xhigh"),
+                    "polysia_reviewer": ("gpt-6.3-astra", "xhigh"),
+                }
+                self.assertEqual(settings(role), expected[name])
                 if name == "polysia_executor":
                     self.assertEqual(settings(role), settings(config))
                 if name == "polysia_routine_executor":
@@ -124,6 +135,137 @@ class FocusedFeedback(unittest.TestCase):
                 commands, _, pending = check.select({path})
                 self.assertIn(("root", *check.PYTHON, "tools/tests", "test_check.py"), commands)
                 self.assertNotIn(check.INCOMPLETE, pending)
+
+    def test_guidance_destinations_and_fragments(self):
+        def verify(path, text):
+            for url in re.findall(r"\]\(([^)]+)\)", text):
+                if re.match(r"\w+:|//", url):
+                    continue
+                name, _, anchor = url.partition("#")
+                dest = posixpath.normpath(posixpath.join(posixpath.dirname(path), name)) if name else path
+                file = check.ROOT / dest
+                self.assertTrue(file.exists(), (path, url))
+                if anchor and file.suffix == ".md":
+                    body = file.read_text(encoding="utf-8") if name else text
+                    headings = re.findall(r"(?m)^#+ (.+)$", body)
+                    self.assertIn(anchor, [re.sub(r"[^\w -]", "", h.lower()).replace(" ", "-")
+                                           for h in headings], (path, url))
+        for path in check.ENTRY | {p for p in check.GUIDANCE if p.endswith(".md")}:
+            verify(path, (check.ROOT / path).read_text(encoding="utf-8"))
+            commands, _, pending = check.select({path})
+            self.assertTrue(any("test_check.py" in c for c in commands))
+            self.assertEqual(any("assignment" in d for d in pending), path in check.ROUTING)
+        for link in ("#lost", "missing.md", "docs/acceptance.md#lost"):
+            with self.assertRaises(AssertionError):
+                verify("AGENTS.md", f"**Lost** [target]({link})")
+
+    def test_local_deltas_and_uncertain_progress(self):
+        head, base, checkpoint = "a"*40, "b"*40, "c"*40
+        previous = dict(head=checkpoint, base=base, branch="topic")
+        with patch.object(check, "git", side_effect=[b"topic", checkpoint.encode(), b"old\0new\0"]):
+            self.assertEqual(check.delta(checkpoint, head, base, previous), {"old", "new"})
+        with patch.object(check, "git", return_value=b"topic"):
+            for bad in ({}, dict(previous, base=head), dict(previous, branch="other"), previous):
+                with self.assertRaises(ValueError):
+                    check.delta(checkpoint, head, base, bad)
+        clean = (head, base, set(), set(), b"")
+        with tempfile.TemporaryDirectory() as d, patch.object(os, "environ", {}), \
+                patch.object(check, "git", return_value=os.fsencode(d)), patch.object(check, "snapshot", return_value=clean), \
+                patch.object(check, "run_stage") as run, patch("builtins.print"):
+            hint = Path(d) / "polysia-check.json"
+            for preview in (True, False):
+                self.assertEqual(check.check(preview), 0)
+                self.assertFalse(hint.exists())
+            for content in ("{", "[]", "{}", '{"edits":[]}', '{"head":3}'):
+                hint.write_text(content)
+                self.assertEqual(check.check(True), 2)
+            run.assert_not_called()
+            check.write_hint(hint, previous)
+            self.assertEqual(check.progress(hint), previous)
+
+    def test_installed_coverage_cannot_be_credited_by_an_unrelated_edit(self):
+        for other in (set(), {"docs/recovery.md"}):
+            edited = {"frontend/tests/installed.spec.ts"} | other
+            snapshot = ("a"*40, "b"*40, set(), edited, b"")
+            with tempfile.TemporaryDirectory() as d, patch.object(os, "environ", {}), \
+                    patch.object(check, "git", return_value=os.fsencode(d)), patch.object(check, "browser_graph", return_value={}), \
+                    patch.object(check, "snapshot", return_value=snapshot), patch.object(check, "run_stage") as run, patch("builtins.print"):
+                run.return_value.returncode = 0
+                with self.assertRaisesRegex(ValueError, "exceeds safe local coverage"):
+                    check.check(False)
+                self.assertFalse((Path(d) / "polysia-check.json").exists())
+
+    def test_dirty_diagnostics_preserve_branch_obligations_without_replaying_work(self):
+        dirty = {"docs/recovery.md"}
+        branch = {"frontend/tests/installed.spec.ts"}
+        with tempfile.TemporaryDirectory() as d, patch.object(os, "environ", {}), \
+                patch.object(check, "git", return_value=os.fsencode(d)), patch.object(check, "browser_graph", return_value={}), \
+                patch.object(check, "snapshot") as snapshot, patch.object(check, "run_stage") as run, patch("builtins.print"):
+            run.return_value.returncode = 0
+            for active in (set(), dirty):
+                snapshot.return_value = ("a"*40, "b"*40, active, branch, b"")
+                run.reset_mock()
+                with self.assertRaisesRegex(ValueError, "exceeds safe local coverage"):
+                    check.check(False)
+                if active:
+                    self.assertEqual([call.args[0][0] for call in run.call_args_list], ["git", "git"])
+            snapshot.return_value = ("c"*40, "b"*40, dirty, set(), b"")
+            self.assertEqual(check.check(False), 0)
+
+    def test_checkpoint_requires_the_whole_clean_branch_after_a_failed_edit(self):
+        head, base = "a"*40, "b"*40
+        owner = "tools/tests/test_operator_output.py"
+        clean = (head, base, set(), {owner}, b"")
+        with tempfile.TemporaryDirectory() as d, patch.object(os, "environ", {}), \
+                patch.object(check, "snapshot") as snapshot, patch.object(check, "run_stage") as run, \
+                patch.object(check, "python_graph", return_value=({owner: set()}, set(), set())), \
+                patch.object(check, "git", side_effect=lambda op, *_: os.fsencode(d) if op == "rev-parse" else b"topic"), \
+                patch("builtins.print"):
+            hint = Path(d) / "polysia-check.json"
+            snapshot.return_value = (head, base, {"docs/recovery.md"}, {owner}, b"dirty")
+            run.return_value.returncode = 9
+            self.assertEqual(check.check(False), 9)
+            # Even after discarding the dirty edit, an operator failure blocks --since.
+            snapshot.return_value = clean
+
+            def diagnose(argv, _cwd):
+                return CompletedProcess(argv, 7 if Path(owner).name in argv else 0)
+
+            run.side_effect = diagnose
+            self.assertEqual(check.check(False), 7)
+            self.assertEqual(check.check(False, since=head), 7)
+            self.assertNotIn("base", check.progress(hint))
+            run.side_effect = None
+            run.return_value.returncode = 0
+            self.assertEqual(check.check(False), 0)
+            self.assertEqual(check.progress(hint), dict(head=head, base=base, branch="topic"))
+
+    def test_zero_delta_reports_outstanding_work_without_replaying_the_branch(self):
+        head, base = "a"*40, "b"*40
+        branch = {"contracts/polysia.openapi.json"}
+        with tempfile.TemporaryDirectory() as d, patch.object(os, "environ", {}), \
+                patch.object(check, "snapshot", return_value=(head, base, set(), branch, b"")), \
+                patch.object(check, "git", side_effect=[os.fsencode(d), b"topic", head.encode(), b""]), \
+                patch.object(check, "run_stage") as run, patch("builtins.print") as output:
+            hint = Path(d) / "polysia-check.json"
+            checkpoint = dict(head=head, base=base, branch="topic")
+            check.write_hint(hint, checkpoint)
+            self.assertEqual(check.check(False, since=head), 2)
+            output.assert_any_call("Repository check still required for", "installed samples and shipped contract consumers")
+            run.assert_not_called()
+            self.assertEqual(check.progress(hint), checkpoint)
+
+    def test_frontend_contract_and_theme_gates(self):
+        with patch.object(check, "browser_graph", return_value={}):
+            theme = "frontend/src/components/theme.css"
+            steps, _, _ = check.select({theme})
+            self.assertEqual([s[-1] for s in steps], ["build", "architecture", "controlled"])
+            steps, _, _ = check.select({theme, "contracts/polysia.openapi.json", "frontend/tests/editing.spec.ts"})
+            order = [s[-1] for s in steps]
+            self.assertEqual(order.count("contracts"), 1)
+            self.assertNotIn("build", order)
+            self.assertLess(order.index("verify-contracts"), order.index("compile"))
+            self.assertLess(order.index("compile"), order.index("controlled"))
 
     def test_consumers_follow_real_imports_and_configuration_broadens(self):
         commands, consumers, pending = check.select({"polysia/pricing.py"})
@@ -177,7 +319,9 @@ class FocusedFeedback(unittest.TestCase):
             commands, _, due = check.select({name, "contracts/polysia.openapi.json"})
             self.assertEqual([c[-1] for c in commands if c[0] == "frontend"].count("typecheck"), 1)
             self.assertFalse(any(c[-1] == "contracts" for c in commands))
-            self.assertIn(check.INCOMPLETE, due)
+            self.assertNotIn(check.INCOMPLETE, due)
+            self.assertIn("--check", commands[0])
+            self.assertIn("verify-contracts", [c[-1] for c in commands])
         emitter = "frontend/generator/emit.mjs"
         samples = "frontend/tests/installed-contracts.mjs"
         commands, _, due = check.select({emitter})
@@ -221,30 +365,38 @@ class FocusedFeedback(unittest.TestCase):
                     self.assertEqual([list(c[6:]) for c in commands if "selected" in c], expected)
                     self.assertEqual(sum(c[-1] in ("build", "contracts") for c in commands), 1)
                     if len(expected) == 2:
-                        self.assertEqual([c[-1] for c in commands[:3]],
-                                         ["contracts", "components.spec.ts", "compile"])
+                        setup = ["contracts", "lint"] if target in edits else ["contracts"]
+                        prefix = setup + ["components.spec.ts", "compile"]
+                        self.assertEqual([c[-1] for c in commands[:len(prefix)]], prefix)
                     self.assertEqual(any("research on verified" in d for d in due), target in edits)
             commands, _, due = check.select({component, "frontend/src/app/App.tsx"})
             self.assertEqual([c[-1] for c in commands], ["build", "controlled"])
             self.assertTrue(any("unmapped" in note for note in due))
             for spec, mode in ((research, "research"), (shadow, "shadow"), (execution, "execution")):
                 commands, _, due = check.select({spec})
-                self.assertEqual(commands, [])
-                self.assertEqual(due, {f"{mode} on verified target ({Path(spec).name})"})
-                commands, _, due = check.select({component, spec})
-                self.assertEqual([c[-1] for c in commands if "selected" in c], ["components.spec.ts"])
-                self.assertTrue(any(mode in d for d in due))
+                self.assertEqual([c[-1] for c in commands], ["typecheck", "lint"])
+                self.assertEqual(due, {check.NEEDS_TARGET, f"{mode} on verified target ({Path(spec).name})"})
+                for other in (component, edit, "frontend/src/components/theme.css", "contracts/polysia.openapi.json"):
+                    commands, _, mixed = check.select({other, spec})
+                    self.assertLessEqual(due, mixed)
+                    steps = [c[-1] for c in commands]
+                    self.assertEqual(steps.count("lint"), 1)
+                    self.assertEqual(sum(name in ("contracts", "build", "typecheck") for name in steps), 1)
+                    if other != "contracts/polysia.openapi.json":
+                        journey, = (c for c in commands if "required" in c)
+                        self.assertEqual(journey[-1], "controlled" if other.endswith(".css") else Path(other).name)
+                        self.assertLess(steps.index("lint"), commands.index(journey))
 
     def test_unfinished_group_precedes_others_and_input_drift_is_incomplete(self):
         first = ("root", *check.PYTHON, "tests", "test_a.py")
         second = ("root", *check.PYTHON, "tests", "test_b.py")
-        tree = ("head", "base", {"tests/test_a.py"}, {"README.md"}, b"tree")
+        tree = ("a"*40, "b"*40, {"tests/test_a.py"}, {"README.md"}, b"tree")
         changed = (*tree[:-1], b"new")
-        with tempfile.TemporaryDirectory() as d, patch.dict(os.environ, {}, clear=True), \
+        with tempfile.TemporaryDirectory() as d, patch.object(os, "environ", {}), \
                 patch.object(check, "git", return_value=os.fsencode(d)), \
                 patch.object(check, "snapshot", side_effect=[tree, tree, changed, tree, tree]), \
                 patch.object(check, "select", return_value=([first, second], set(), set())), \
-                patch.object(check.subprocess, "run") as run, patch("builtins.print") as output:
+                patch.object(check, "run_stage") as run, patch("builtins.print") as output:
             run.side_effect = [type("Result", (), {"returncode": code}) for code in (0, 9, 0, 0, 0, 0)]
             self.assertEqual(check.check(False), 9)
             output.assert_any_call("Incomplete. Reproduce in", "root", "with",

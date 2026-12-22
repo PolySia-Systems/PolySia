@@ -11,17 +11,59 @@ export function signed(value: bigint) {
   return (value < 0n ? "-" : "") + decimal(value < 0n ? -value : value, 2)
 }
 
-// A balance and a poll answer different questions. Only a chain of complete public
-// pages can cover an interval. Polls after a declared gap cannot authorize resumption.
-export function dailyEvidence(report: IndependentPeriodSchema, ledger: RunExportResponse) {
+type JournalRow = RunExportResponse["journal"][number]
+
+// Replay entry state once for both the snapshot and dated coverage. A successful
+// poll can establish observation while copying is still held.
+export function entryHistory(report?: IndependentPeriodSchema) {
+  const window = report && dailyWindow(report)
+  const state = { paused: false, gap: false, capacityReached: false, intentLimit: false }
+  let hold: string | undefined
+  function record(row: JournalRow) {
+    if (report && row.seq > (report.period.journal_through_seq ?? 0)) return
+    switch (row.kind) {
+      case "conflicting_identity":
+      case "gap":
+        state.gap = true
+        hold = row.kind === "gap" ? "Observation gap" : "Conflicting observation identity"
+        break
+      case "subscription_stopped":
+      case "pause":
+        state.paused = true
+        hold = row.kind === "pause" ? "Entries paused" : "Monitoring stopped"
+        break
+      case "restored_paused":
+      case "settlement_disputed":
+        state.gap = state.paused = true
+        hold = row.kind === "restored_paused" ? "Restored on hold" : "Settlement disputed"
+        break
+      case "observation_capacity":
+        state.capacityReached = state.paused = true
+        hold = "Observation capacity reached"
+        break
+      case "skipped":
+        if (row.evidence.intent_limit) {
+          state.intentLimit = state.paused = true
+          hold = "Entry limit reached"
+        }
+        break
+      case "resume":
+        state.paused = state.gap = false
+        hold = undefined
+        break
+    }
+    window?.record(row, hold)
+  }
+  return { state, record, finish: () => window?.finish() }
+}
+
+function dailyWindow(report: IndependentPeriodSchema) {
   const { period: p, config } = report
   const stop = p.end_exclusive_ms,
     start = p.start_ms
   const cutoff = p.journal_through_seq
   const points = p.equity.boundaries
   if (
-    ledger.run !== report.run ||
-    "period" in ledger ||
     !cutoff ||
     config.source !== "public" ||
     stop - start !== 14 * day ||
@@ -39,10 +81,10 @@ export function dailyEvidence(report: IndependentPeriodSchema, ledger: RunExport
     () => [] as { seq: number; at: number; id: string; fee: string; gross: string; fills: number }[]
   )
   let prior = config.start_ms
-  let blocked = false
+  let blockedFrom = Infinity
   let through = 0
-  for (const row of ledger.journal) {
-    if (row.seq > cutoff) break
+  const reasons = Array<string | undefined>(14)
+  function record(row: JournalRow, hold?: string) {
     through = row.seq
     const t = row.occurred_ms
     if (row.kind === "matched" && t >= start && t < stop) {
@@ -56,17 +98,28 @@ export function dailyEvidence(report: IndependentPeriodSchema, ledger: RunExport
         fills: e.result.fills.length,
       })
     }
-    if (
-      row.kind === "gap" ||
-      row.kind === "pause" ||
-      row.kind === "restored_paused" ||
-      row.kind === "subscription_stopped" ||
-      (row.kind === "public_continuity" && row.evidence.status === "gap")
-    ) {
-      blocked = true
-    } else if (row.kind === "resume") {
-      prior = Math.max(t, row.evidence.floor_ms)
-      blocked = false
+    if (row.kind === "public_continuity") {
+      const { status, previous_ms } = row.evidence
+      if (status === "interrupted" || status === "recovered") {
+        // Opportunities since the last complete read are suppressed through recovery.
+        // Mark only those dates. A separate pause or gap still requires Resume.
+        for (
+          let i = Math.max(0, Math.floor((previous_ms - start) / day));
+          i < 14 && start + i * day < t;
+          i++
+        )
+          reasons[i] ??= "Public read interrupted"
+      } else if (status === "gap") hold ??= "Observation gap"
+    }
+    if (hold) {
+      // A held poll ending at midnight describes the preceding interval only.
+      // Do not mark the next date when a resume shares that boundary.
+      if (t < blockedFrom && t >= start && t < stop) reasons[Math.floor((t - start) / day)] = hold
+      blockedFrom = Math.min(t, blockedFrom)
+    }
+    if (row.kind === "resume") {
+      prior = Math.max(prior, t, row.evidence.floor_ms)
+      blockedFrom = Infinity
     } else if (row.kind === "public_poll") {
       if (
         t < prior ||
@@ -74,55 +127,61 @@ export function dailyEvidence(report: IndependentPeriodSchema, ledger: RunExport
         row.evidence.floor_ms > prior ||
         t - prior > config.latency_limit_ms
       )
-        blocked = true
-      if (!blocked && t > start && prior < stop) {
+        blockedFrom = Math.min(prior, t, blockedFrom)
+      if (t > start && prior < stop) {
         for (
           let i = Math.max(0, Math.floor((prior - start) / day));
           i < 14 && start + i * day < t;
           i++
         ) {
           const left = start + i * day
-          observed[i] += Math.min(t, left + day) - Math.max(left, prior)
+          if (blockedFrom < Math.min(t, left + day)) reasons[i] ??= hold ?? "Observation gap"
+          else observed[i] += Math.min(t, left + day) - Math.max(left, prior)
         }
       }
-      prior = t
+      prior = Math.max(prior, t)
     }
   }
-  if (through !== cutoff) return
-  let index = 0
-  for (let i = 0; i < 15; i++) {
-    const at = start + i * day
-    while (index + 1 < points.length && points[index + 1].at_ms <= at) index++
-    const point = points[index]
-    if (point.status === "verified flat" && point.equity_usd !== null)
-      covered[i] = { equity: exact(point.equity_usd), allocation: exact(point.allocation_usd) }
-  }
-  return observed.map((duration, i) => {
-    const a = covered[i],
-      b = covered[i + 1]
-    const date = new Date(start + i * day).toISOString().slice(0, 10)
-    if (a === undefined || b === undefined) return { date, gap: "Valuation unavailable" }
-    if (duration !== day) return { date, gap: "Observation gap" }
-    const flow = b.allocation - a.allocation
-    return {
-      date,
-      net: b.equity - a.equity - flow,
-      start: a.equity,
-      end: b.equity,
-      flow,
-      postings: postings[i],
+  return { record, finish }
+  function finish() {
+    if (through !== cutoff) return
+    let index = 0
+    for (let i = 0; i < 15; i++) {
+      const at = start + i * day
+      while (index + 1 < points.length && points[index + 1].at_ms <= at) index++
+      const point = points[index]
+      if (point.status === "verified flat" && point.equity_usd !== null)
+        covered[i] = { equity: exact(point.equity_usd), allocation: exact(point.allocation_usd) }
     }
-  })
+    return observed.map((duration, i) => {
+      const a = covered[i],
+        b = covered[i + 1]
+      const date = new Date(start + i * day).toISOString().slice(0, 10)
+      if (reasons[i]) return { date, gap: reasons[i], postings: postings[i] }
+      if (a === undefined || b === undefined) return { date, gap: "Valuation unavailable", postings: postings[i] }
+      if (duration !== day) return { date, gap: "Observation gap", postings: postings[i] }
+      const flow = b.allocation - a.allocation
+      return {
+        date,
+        net: b.equity - a.equity - flow,
+        start: a.equity,
+        end: b.equity,
+        flow,
+        postings: postings[i],
+      }
+    })
+  }
 }
+
+type Days = NonNullable<ReturnType<ReturnType<typeof entryHistory>["finish"]>>
 
 export function closedResult(
   report: IndependentPeriodSchema,
   ledger: RunExportResponse,
-  days = dailyEvidence(report, ledger)
+  days: Days
 ) {
   const p = report.period
   if (
-    !days ||
     days.some((d) => d.gap) ||
     !p.activity ||
     (p.activity.allocated_usd !== "0" && exact(p.activity.allocated_usd) !== 0n) ||
@@ -165,11 +224,7 @@ function summarize(entries: Position[]) {
   }
   return { entries, positive, negative, net: positive - negative, wins, losses, flats, missed }
 }
-export function marketEvidence(
-  report: IndependentPeriodSchema,
-  ledger: RunExportResponse,
-  net: bigint
-) {
+function marketEvidence(report: IndependentPeriodSchema, ledger: RunExportResponse, net: bigint) {
   const p = report.period
   if (!p.journal_through_seq || !ledger.observations) return
   const facts = new Map<string, Position>()

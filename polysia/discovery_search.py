@@ -134,7 +134,7 @@ def submit(command):
         now = state["now"]
         if command.action == "start":
             scope = dict(method=sample.METHOD, units=command.units, cycles=command.cycles,
-                         minutes=command.minutes, seed="576455e")
+                         minutes=command.minutes, seed=sample.SEED)
             if state["held"]:
                 raise conflict()
             retire_expired(cur, now)
@@ -326,8 +326,14 @@ def origin(revision):
         rows = cur.execute("""SELECT published FROM public.discovery_searches WHERE phase!='stopped'
             AND lifetime=%s AND jsonb_array_length(published)=3 AND expires_ms>%s""",
             (state["lifetime"],state["now"])).fetchall()
+        # Multiple grants may publish the same ordered pages within one freshness window.
+        seen = set()
         for row in rows:
+            keys = tuple(row["published"])
+            if keys in seen:
+                continue
             receipts = pages(cur, row["published"])
+            seen.add(keys)
             if not current_pages(receipts, state["now"]):
                 continue
             frame = sample.cohort(receipts[:2], receipts[2])

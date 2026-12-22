@@ -91,6 +91,7 @@ class ObservedActivity(Strict):
 
 
 class Buyer(AddressQuery):
+    unattributed_buy_at: Instant = None
     activity: ObservedActivity = None
     name: str
     side: Literal["BUY"]

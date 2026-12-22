@@ -33,12 +33,13 @@ export function Controls({
   activity: ControlActivity
 }) {
   const { review, slots, submit, current, open, close } = useControls(run, activity, blocked)
-  const stale = blocked || (!!review && review.version !== run.control_version)
+  const stale =
+    blocked ||
+    (review?.action === "resume" && run.resume_blocker !== null) ||
+    (!!review && review.version !== run.control_version)
   const focus = useReviewFocus(open, close, "independent-" + run.run, stale)
   if (run.config.source !== "public") return null
   const { state, config } = run
-  const held =
-    !!Object.keys(state.disputes ?? {}).length || state.capacity_reached || state.intent_limit
   const busy = (!!current && !current.result) || submit.isPending || !!review || blocked
   return (
     <section className="text-sm grid gap-2">
@@ -52,7 +53,7 @@ export function Controls({
           <Button
             key={action}
             variant="outline"
-            disabled={busy || (action === "resume" && !!held)}
+            disabled={busy || (action === "resume" && run.resume_blocker !== null)}
             onClick={(e) => focus.review(e.currentTarget, action)}
           >
             {labels[action]}
@@ -62,6 +63,7 @@ export function Controls({
           Monitoring shows the saved setting. Check Operations for worker evidence.
         </span>
       </div>
+      {(state.paused || state.gap) && run.resume_blocker && <p>{run.resume_blocker}</p>}
       {review && (
         <Card className="p-4 grid gap-3" onKeyDown={focus.onKeyDown}>
           <strong tabIndex={-1} ref={focusHeading}>

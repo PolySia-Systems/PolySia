@@ -1220,13 +1220,30 @@ test("stale, unavailable, empty, retry and expired cursor recovery", async ({ pa
   await expect(button(page, "Compare 0 selected traders")).toBeDisabled()
   await page.getByRole("main").getByRole("button", { name: "Reset filters" }).last().click()
   await expect(table(page)).toContainText("Northstar")
-  await page.route(board, (r) => r.fulfill({ status: 503 }), { times: 1 })
-  await button(page, "Refresh rankings").click()
-  await expect(page.getByRole("alert")).toContainText("Showing the last verified page")
-  await expect(table(page)).toContainText("Northstar")
-  await capture(page, info, "last-verified")
-  await button(page, "Retry").click()
-  await expect(page.getByRole("alert")).toHaveCount(0)
+  const reference = "ae".repeat(16)
+  for (const contentType of ["text/plain", "application/json"]) {
+    await page.route(
+      board,
+      (r) =>
+        r.fulfill({
+          status: 503,
+          headers: { "X-PolySia-Reference": reference },
+          contentType,
+          body: "private upstream detail",
+        }),
+      { times: 1 }
+    )
+    await button(page, "Refresh rankings").click()
+    await expect(page.getByRole("alert")).toContainText("Showing the last verified page")
+    await expect(page.getByRole("alert")).toContainText("Support reference " + reference)
+    await expect(page.getByRole("alert")).not.toContainText("private upstream detail")
+    await expect(table(page)).toContainText("Northstar")
+    if (contentType === "text/plain") await capture(page, info, "last-verified")
+    await button(page, "Retry").press("Enter")
+    await expect(page.getByRole("alert")).toHaveCount(0)
+    await expect(page.getByRole("heading", { name: "Trader discovery", exact: true })).toBeFocused()
+    await expect(button(page, "Refresh rankings")).toBeEnabled()
+  }
   await page.goto("/?cursor=expired")
   await expect(page.getByRole("alert")).toContainText("expired")
   await button(page, "First page").click()
@@ -1943,6 +1960,21 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
   const enter = button(page, "Find traders")
   type Grant = import("../src/generated/api/types.gen.ts").SearchGrant
   const retry = button(page, "Check search history")
+  // A repeated warning can still describe the preceding read. Keep each
+  // directory substitution in force until its own response has arrived.
+  async function recheck() {
+    const read = page.waitForResponse(
+      (r) =>
+        r.request().method() === "GET" &&
+        new URL(r.url()).pathname === "/api/explore-sample" &&
+        !new URL(r.url()).searchParams.has("reference")
+    )
+    await retry.click()
+    const response = await read
+    expect(response.ok()).toBe(true)
+    expect(await response.finished()).toBeNull()
+    return (await response.json()).history as Grant[]
+  }
   const conflict = page.getByRole("alert").filter({ hasText: "Current allowance unknown" })
   // A settled pause cannot be rewritten under the same server control, even
   // if a contradictory directory also offers an action. No mutation follows.
@@ -1956,7 +1988,7 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
   expect(grantFlow.writes).toEqual(["start", "limit"])
   // The same paused state can be read-only. Only the server grants actions.
   grantFlow.refresh = (rows) => [{ ...(rows[0] as Grant), actions: [] }]
-  await retry.click()
+  await recheck()
   await expect(conflict).toHaveCount(0)
   await expect(button(page, "Resume within grant")).toHaveCount(0)
   await expect(button(page, "Stop & retire")).toHaveCount(0)
@@ -2048,11 +2080,14 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
     [11, true, 5, true],
   ] as const) {
     changeDirectory(generation, distinct, spent, invalid)
-    await retry.click()
+    const [, observed] = await recheck()
+    expect(observed).toMatchObject({ generation, used: spent })
+    expect(observed.control === newer).toBe(distinct)
+    expect(observed.actions === null).toBe(invalid)
     await withheld()
   }
   changeDirectory(11, true)
-  await retry.click()
+  await recheck()
   await expect(conflict).toHaveCount(0)
   await expect(page.getByRole("group", { name: "Search allowance 1" })).toBeFocused()
   await expect(
@@ -2069,6 +2104,7 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
   await button(page, "Compare 2 selected traders").click()
   const sheet = page.getByRole("dialog")
   await expect(sheet).toContainText("Outside both sampled lists")
+  await expect(sheet.getByText(/Device dates .* UTC/)).toBeVisible()
   await button(page, "Compare 14 days of Shadow results").click()
   const result = page.getByRole("region", { name: "Shadow comparison" })
   for (const width of [1440, 320]) {
@@ -2111,6 +2147,15 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
     await button(page, "Check report again").click()
     await expect(result).toContainText("B led by 0.30 USD")
   }
+  await test.step("Separate valid results when the frozen terms differ", async () => {
+    await page.evaluate(() => window.dispatchEvent(new Event("different-terms")))
+    await expect(result).toContainText("Separate results only")
+    await expect(result).not.toContainText("led by")
+    await expect(button(page, "Compare daily changes")).toHaveCount(0)
+    await expect(result.getByRole("button", { name: "Daily changes and receipt" })).toHaveCount(2)
+    await page.evaluate(() => window.dispatchEvent(new Event("same-terms")))
+    await expect(result).toContainText("B led by 0.30 USD")
+  })
   const receipts = result.getByRole("button", { name: "Daily changes and receipt" })
   for (const [i, amount] of ["−0.24", "0.02"].entries()) {
     await receipts.nth(i).click()
@@ -2146,6 +2191,11 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
   await expect(series).toContainText("No match recorded this day.")
   await page.evaluate(() => window.dispatchEvent(new Event("unmarked")))
   await expect(series).toContainText("12/14 days covered")
+  await button(page, "Daily evidence · B").click()
+  await expect(result).toContainText("Valuation unavailable")
+  await expect(result).toContainText("buy-1 · 1 fill · gross 0.18 USD · fee 0.10 USD")
+  await expect(result).not.toContainText("led by")
+  await button(page, "Daily evidence · B").click()
   await page.evaluate(() => window.dispatchEvent(new Event("original")))
   await expect(result).toContainText("B led by 0.30 USD")
   await page.keyboard.press("Escape")
@@ -2153,10 +2203,12 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
   await expect(table(page)).toBeVisible()
   await button(page, "Find traders").click()
   await expect(button(page, "Compare 2 selected traders")).toBeEnabled()
-  await exerciseColumns(page, info, { ...workspace, drafts, linked_runs, selections })
+  await test.step("Persist and reopen the same column choices", () =>
+    exerciseColumns(page, info, { ...workspace, drafts, linked_runs, selections }))
   expect(reads).toBe(1)
-  await checkRunningLimit(page)
-  await checkFrozenPair(page, ranked, workspace)
+  await test.step("Read the remaining grant without resubmitting", () => checkRunningLimit(page))
+  await test.step("Reopen the original buyer and board evidence", () =>
+    checkFrozenPair(page, ranked, workspace))
 })
 
 async function exerciseColumns(

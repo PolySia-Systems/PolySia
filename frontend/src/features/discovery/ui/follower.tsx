@@ -1,13 +1,14 @@
 import { type ReactNode, useState } from "react"
-import { signed, ratio } from "@/domain/follower"
-import { type FollowerPair, matchingTerms, type Result, type Dates } from "../state/use-closed"
+import { signed, ratio, completedDays } from "@/domain/follower"
+import { type FollowerPair, type Dates } from "../state/use-closed"
 import { walletSet } from "@/domain/wallet"
 import { MetricValue } from "@/financial/values"
 import { utc } from "@/platform/format/time"
 import { Button } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { HistoryChart } from "./plot"
-function FollowerDifference({ a, b, dates }: { a: Result; b: Result; dates: Dates }) {
+function FollowerDifference({ pair, dates }: { pair: FollowerPair; dates: Dates }) {
+  const { left: a, right: b } = pair
   const [previous, remember] = useState("")
   const historical = previous && (
     <p className="text-muted-foreground">Previous comparison only · {previous}</p>
@@ -19,12 +20,7 @@ function FollowerDifference({ a, b, dates }: { a: Result; b: Result; dates: Date
         {historical}
       </>
     )
-  if (
-    !matchingTerms(a.report.config, b.report.config) ||
-    a.report.period.start_ms !== b.report.period.start_ms ||
-    a.report.period.end_exclusive_ms !== b.report.period.end_exclusive_ms ||
-    a.report.config.leader === b.report.config.leader
-  )
+  if (!pair.compatible)
     return (
       <>
         <p>Separate results only. The wallets, terms or dates do not support this comparison.</p>
@@ -65,6 +61,15 @@ function FollowerDifference({ a, b, dates }: { a: Result; b: Result; dates: Date
     </p>
   )
 }
+function matches(postings: NonNullable<FollowerPair["left"]["days"]>[number]["postings"]) {
+  return postings.map((p) => (
+    <p key={p.seq}>
+      #{p.seq} · {utc(p.at)} · {p.id} · {p.fills} {p.fills === 1 ? "fill" : "fills"} · gross{" "}
+      {p.gross} USD · fee {p.fee} USD
+    </p>
+  ))
+}
+
 function Pair({
   pair,
   addresses,
@@ -84,9 +89,9 @@ function Pair({
       <p>
         {dates.from} through {dates.through} UTC
       </p>
-      <FollowerDifference a={left} b={right} dates={dates} />
+      <FollowerDifference key={addresses.join("/")} pair={pair} dates={dates} />
       <div className="grid gap-2 @min-[40rem]:grid-cols-2">
-        {[left, right].map(({ facts, gap, report, retry }, index) => (
+        {[left, right].map(({ facts, gap, report, retry, days }, index) => (
           <div key={addresses[index]} className="min-w-0">
             <strong>
               {index === 0 ? "A" : "B"} · {ids.short(addresses[index])}
@@ -163,11 +168,34 @@ function Pair({
                 )}
               </p>
             )}
+            {!facts && days && report && (
+              <Collapsible>
+                <CollapsibleTrigger>Daily evidence · {index === 0 ? "A" : "B"}</CollapsibleTrigger>
+                <CollapsibleContent>
+                  <p>
+                    Run {report.run} · journal through {report.period.journal_through_seq}
+                  </p>
+                  {days.map((d) => (
+                    <div key={d.date}>
+                      <p>
+                        {d.date} ·{" "}
+                        {d.net === undefined ? (
+                          d.gap
+                        ) : (
+                          <MetricValue kind="change" value={signed(d.net)} />
+                        )}
+                      </p>
+                      {matches(d.postings)}
+                    </div>
+                  ))}
+                </CollapsibleContent>
+              </Collapsible>
+            )}
           </div>
         ))}
       </div>
       {action}
-      {left.days && right.days && matchingTerms(left.report.config, right.report.config) && (
+      {left.days && right.days && pair.compatible && (
         <Collapsible>
           <CollapsibleTrigger>Compare daily changes</CollapsibleTrigger>
           <CollapsibleContent>
@@ -205,13 +233,7 @@ function Pair({
                               ? "Same-day matches · fees included once."
                               : "No match recorded this day."}
                           </p>
-                          {d.postings.map((p) => (
-                            <p key={p.seq}>
-                              #{p.seq} · {utc(p.at)} · {p.id} · {p.fills}{" "}
-                              {p.fills === 1 ? "fill" : "fills"} · gross {p.gross} USD · fee {p.fee}{" "}
-                              USD
-                            </p>
-                          ))}
+                          {matches(d.postings)}
                         </CollapsibleContent>
                       </Collapsible>
                     ),
@@ -236,11 +258,15 @@ export function FollowerCheck({
   pair: FollowerPair
 }) {
   const { dates, check } = pair
+  const [proposed] = useState(() => completedDays(Date.now()))
   return dates ? (
     <Pair pair={pair} dates={dates} addresses={addresses} action={action} />
   ) : (
     <>
-      <Button variant="outline" onClick={check}>
+      <p className="text-caption text-muted-foreground">
+        Device dates · {proposed.from} through {proposed.through} UTC
+      </p>
+      <Button variant="outline" onClick={() => check(proposed)}>
         Compare 14 days of Shadow results
       </Button>
       {action}

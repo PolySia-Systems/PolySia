@@ -12,6 +12,18 @@ from polysia import shadow_worker
 
 
 class RollingPolling(unittest.TestCase):
+    def test_poll_links_only_bounded_failures_and_propagates_invariants(self):
+        with patch.object(shadow_worker, "poll", side_effect=[
+            RuntimeError("private upstream detail"), {"ok": True}, AssertionError("invalid state")
+        ]):
+            failed = shadow_worker.poll_one(("first", 1, False))
+            self.assertRegex(failed["reference"], r"^[0-9a-f]{32}$")
+            self.assertEqual(failed["error"], "RuntimeError")
+            self.assertNotIn("private", json.dumps(failed))
+            self.assertEqual(shadow_worker.poll_one(("second", 1, False)), {"ok": True, "run": "second"})
+            with self.assertRaisesRegex(AssertionError, "invalid state"):
+                shadow_worker.poll_one(("broken", 1, False))
+
     def test_idle_scan_reports_no_work(self):
         with (patch.object(shadow_worker, "subscriptions", return_value=[]),
               patch.object(shadow_worker, "poll_one") as attempt, contextlib.redirect_stdout(StringIO()) as output):

@@ -99,18 +99,23 @@ export function validSample(basis: Frame["basis"]) {
     instant(basis.observed_at) !== undefined
   )
 }
+export const buyerPageSize = 12
+
 export function validBuyer(buyer: Frame["buyer"], basis: Frame["basis"]) {
   const at = instant(buyer.at)
   const received = instant(basis.observed_at)
   if (at === undefined || received === undefined) return false
-  const age = received - at
   const day = 86_400_000_000_000n
+  const other = buyer.unattributed_buy_at === undefined ? at : instant(buyer.unattributed_buy_at)
+  if (other === undefined || received - other > 21n * day || received - at > 21n * day) return false
+  const latest = other > at ? other : at
+  const age = received - latest
   const facts = buyer.activity
   if (facts) {
     const last = instant(facts.latest)
     if (
       last === undefined ||
-      last < at ||
+      last < latest ||
       last > received ||
       facts.days < 1 ||
       facts.days > 22 ||

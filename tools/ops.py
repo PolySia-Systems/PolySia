@@ -146,6 +146,10 @@ class InstallError(Exception):
     """Safe repair guidance for an incomplete install."""
 
 
+class MonitoringError(InstallError):
+    """The workspace passed its HTTP check but monitoring still needs repair."""
+
+
 def check_install(project, port):
     if not sys.platform.startswith("linux") or platform.machine() not in ("x86_64", "amd64"):
         raise InstallError("Open the trusted release on the supported Linux x86_64 host.")
@@ -181,7 +185,7 @@ def install(project, port, view):
             monitor_port, sign_in = provision(project, port, image, quiet=bool(view))
     except (OSError, ValueError, subprocess.SubprocessError, InstallError) as exc:
         monitoring_failure = str(exc) if isinstance(exc, InstallError) else (
-            f"Monitoring setup failed ({type(exc).__name__}). Read its status and repeat Quick Install.")
+            f"Monitoring setup failed ({type(exc).__name__}). Read its status.")
     with phase(view, "Start workspace and Shadow worker"):
         start(project, port, view)
     with phase(view, "Verify both images and workspace readiness"):
@@ -190,14 +194,15 @@ def install(project, port, view):
         facts = status_facts(state)
         if not monitoring_failure:
             facts.append(("Monitoring", f"Port {monitor_port} / sign-in file {literal(sign_in)}"))
-        view.report("Workspace ready", open_workspace(port), facts)
+        view.report("Workspace HTTP ready", open_workspace(port), facts)
     else:
-        present("OK", f"{project} ready in {monotonic()-started:.1f} s | Shadow | schema {state['schema']} | {revision}")
+        present("OK", f"{project} HTTP ready in {monotonic()-started:.1f} s | Shadow | schema {state['schema']} | {revision}")
         present("OK", open_workspace(port))
         if not monitoring_failure:
             present("OK", f"Grafana is on loopback port {monitor_port}. Operator sign-in file: {sign_in}")
     if monitoring_failure:
-        raise InstallError(monitoring_failure)
+        raise MonitoringError(monitoring_failure + " After repair run python3 tools/ops.py monitoring start. "
+                              "Verify fresh app and worker heartbeats. Collection is unverified.")
 
 
 def start(project, port, view):
@@ -218,7 +223,8 @@ def verify_install(project, port, revision, state=None):
 
 
 def open_workspace(port):
-    return f"Check http://127.0.0.1:{port}/health through the workspace SSH tunnel."
+    return (f"Check http://127.0.0.1:{port}/health through the workspace SSH tunnel. "
+            "Check worker progress and telemetry separately.")
 
 
 def status_facts(state):
@@ -254,7 +260,9 @@ def returning_command(args, project, port):
                 title, action = "Monitoring stopped", "Monitoring data is retained. Check /health or run python3 tools/ops.py status."
             else:
                 monitor_port, _ = result
-                title, action = "Monitoring ready", f"Open Grafana at http://127.0.0.1:{monitor_port}/ through the SSH tunnel."
+                title = "Grafana reachable"
+                action = (f"Open http://127.0.0.1:{monitor_port}/ through the SSH tunnel. "
+                          "Verify fresh app and worker heartbeats for this release. Collection is unverified.")
                 facts.append(("Grafana", f"Loopback port {monitor_port}"))
         elif args.action == "setup":
             setup(project, view)
@@ -278,7 +286,7 @@ def returning_command(args, project, port):
                     reason = detail if isinstance(detail, str) and detail in HEALTH_ERRORS else "unavailable"
                     raise InstallError(f"Readiness check failed ({reason}). {repair}")
                 verify_install(project, port, revision, state)
-            title, action, facts = "Workspace ready", open_workspace(port), status_facts(state)
+            title, action, facts = "Workspace HTTP ready", open_workspace(port), status_facts(state)
     except (KeyboardInterrupt, InstallError, OSError, subprocess.SubprocessError, ValueError) as error:
         if not view:
             raise
@@ -310,7 +318,8 @@ def install_entry(project, port):
         facts = [("Completed", ", ".join(view.completed) or "No confirmed phases")]
         if view.current:
             facts.append(("Unfinished", view.current))
-        facts.append(("Retry", "Repeat Quick Install from this release after checking its state."))
+        if not isinstance(error, MonitoringError):
+            facts.append(("Retry", "Repeat Quick Install from this release after checking its state."))
         view.report("Install interrupted" if interrupted else "Install incomplete", action, facts, failed=True)
         return 130 if interrupted else 1
     return 0
@@ -403,11 +412,11 @@ def dispatch(args, project, port):
             if args.json:
                 print(json.dumps(state, sort_keys=True))
             elif view and state["ready"]:
-                view.report("Workspace ready", open_workspace(port), status_facts(state))
+                view.report("Workspace HTTP ready", open_workspace(port), status_facts(state))
             elif state["ready"]:
                 database = re.match(r"[0-9]+(?:\.[0-9]+)*", str(state.get("database", "")))
                 schema = state.get("schema")
-                present("OK", f"Ready | Shadow | PostgreSQL {database[0] if database else 'unknown'} "
+                present("OK", f"HTTP ready | Shadow | PostgreSQL {database[0] if database else 'unknown'} "
                         f"| schema {schema if isinstance(schema, int) else 'unknown'}")
             else:
                 reason = state.get("error")

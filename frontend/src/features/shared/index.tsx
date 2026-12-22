@@ -1,3 +1,4 @@
+import { memberSummary } from "@/domain/run"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { memberLabel, pairName } from "./model/decision"
 import { WalletReference } from "@/financial/identity"
@@ -237,12 +238,7 @@ export default function Shared({
                         <span key={key}>
                           {memberLabel(key, row.members)} ·{" "}
                           <WalletReference wallets={wallets} address={member.leader} abbreviate /> ·{" "}
-                          {row.paused[key]
-                            ? "Entries paused"
-                            : row.interrupted?.[key] !== undefined
-                              ? "Entries held"
-                              : "Entries allowed"}
-                          {row.interrupted?.[key] !== undefined && " · Read interrupted"}
+                          {memberSummary(row, key)}
                         </span>
                       ))}
                       <span className="text-caption text-muted-foreground">{row.id}</span>

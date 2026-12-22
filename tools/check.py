@@ -3,6 +3,7 @@
 import argparse
 import ast
 from collections import defaultdict
+from functools import cache
 import hashlib
 from importlib.util import find_spec
 import json
@@ -11,6 +12,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -18,13 +20,17 @@ UI = ROOT / "frontend"
 GUIDANCE = {"AGENTS.md", "PRODUCT.md", "DESIGN.md", ".agents/skills/polysia-design/SKILL.md",
             "docs/capabilities.md", "POLYSIA_EXECUTION_SETUP.md", ".codex/config.toml",
             *(path.relative_to(ROOT).as_posix() for path in (ROOT / ".codex/agents").glob("polysia-*.toml"))}
+ROUTING = {p for p in GUIDANCE if p.startswith(".codex/")} | {"POLYSIA_EXECUTION_SETUP.md"}
+ENTRY = {"docs/acceptance.md", "docs/project-state.md", "docs/architecture.md",
+         "docs/product-interaction-requirements.md", "POLYSIA_MASTER_PLAN.md", "README.md"}
 INCOMPLETE = "unknown, shared or removed input"
+NEEDS_TARGET = "installed browser evidence required"
 PYTHON = (sys.executable, "-B", "-m", "tests.required_unittest")
 NPM = "npm.cmd" if os.name == "nt" else "npm"
 
 
 def git(*args):
-    return subprocess.check_output(["git", *args], cwd=ROOT)
+    return subprocess.check_output(["git", *args], cwd=ROOT, timeout=60)
 
 
 def names(*args):
@@ -94,7 +100,7 @@ def browser_graph():
     files = sorted(p.relative_to(UI).as_posix() for p in (UI / "tests").glob("*.ts*"))
     command = ["node", "node_modules/dependency-cruiser/bin/dependency-cruiser.mjs",
                "--config", ".dependency-cruiser.mjs", "--output-type", "json", "src", *files]
-    graph = json.loads(subprocess.check_output(command, cwd=UI))
+    graph = json.loads(subprocess.check_output(command, cwd=UI, timeout=90))
     edges = defaultdict(set)
     for path in files:
         # Vite substitutions are resolved at build time, outside the ESM graph.
@@ -108,7 +114,17 @@ def browser_graph():
     return edges
 
 
-def select(edits):
+def select(edits, *, branch=frozenset()):
+    # Git owns outstanding impact. A local hint can prioritize a failed command,
+    # but losing that hint or touching another file cannot retire target work.
+    python, browser = cache(python_graph), cache(browser_graph)
+    commands, consumers, pending = plan(edits, python, browser)
+    if branch - edits:
+        pending.update(plan(branch - edits, python, browser)[2])
+    return commands, consumers, pending
+
+
+def plan(edits, python_graph, browser_graph):
     commands = []
     pending = set()
     consumers = set()
@@ -116,13 +132,16 @@ def select(edits):
     ui = {p for p in edits if p.startswith(("frontend/src/", "frontend/tests/")) and p.endswith((".ts", ".tsx"))}
     docs = {p for p in edits if p.endswith(".md")}
     other = edits - py - ui - docs - GUIDANCE
+    theme = "frontend/src/components/theme.css" in edits
+    other.discard("frontend/src/components/theme.css")
     if docs:
         commands.append(("root", "git", "diff", "--check", "HEAD"))
         commands.append(("root", "git", "diff", "--cached", "--check"))
         pending.add("review instructions, links and obligations")
-    if edits & GUIDANCE or any(Path(path).name.casefold() in {"design.md", "product.md", "skill.md"}
+    if edits & (GUIDANCE | ENTRY) or any(Path(path).name.casefold() in {"design.md", "product.md", "skill.md"}
                                for path in docs):
-        pending.add("confirm effective assignment and review routes in the client")
+        if edits & ROUTING:
+            pending.add("confirm effective assignment and review routes in the client")
         if py:
             py.add("tools/tests/test_check.py")
         else:
@@ -153,25 +172,29 @@ def select(edits):
                 if modules:
                     commands.append(("root", *PYTHON, folder, *modules))
     prepared = False
-    if ui:
+    suites = []
+    if ui or theme:
         edges = browser_graph()
         impact = affected(edges, ui)
         consumers |= impact - ui
         spec_paths = {p for p in impact if re.fullmatch(r"frontend/tests/[\w.-]+\.spec\.ts", p)}
-        uncovered = any(not affected(edges, {path}) & spec_paths for path in ui)
+        uncovered = theme or any(not affected(edges, {path}) & spec_paths for path in ui)
         specs = {Path(p).name for p in spec_paths}
         partitions = json.loads((UI / "tests/partitions.json").read_text())
         local = specs.difference(partitions.values())
         for mode, file in partitions.items():
             if file in specs:
-                pending.add(f"{mode} on verified target ({file})")
+                pending.update((NEEDS_TARGET, f"{mode} on verified target ({file})"))
+        # Installed TypeScript still needs lint when a local journey supplies the build.
+        if NEEDS_TARGET in pending:
+            suites.append("lint")
         if any(p.startswith("frontend/src/") for p in ui):
             pending.add("application wiring and installed journeys")
         component = "components.spec.ts"
         browser = sorted(local - {component})
         required = ("frontend", NPM, "run", "required", "--")
         if uncovered:
-            pending.add("unmapped browser consumer, running the controlled partition")
+            pending.add("unmapped browser consumer, controlled partition required")
             commands.extend([("frontend", NPM, "run", "build"), (*required, "controlled")])
         elif component in local:
             # One generation for both hosts. Fail on the minimal host before bundling.
@@ -183,11 +206,14 @@ def select(edits):
                 commands.append(("frontend", "node", "node_modules/typescript/bin/tsc", "-b"))
         elif browser:
             commands.append(("frontend", NPM, "run", "build"))
-        prepared = bool(local or uncovered)
+        else:
+            commands.append(("frontend", NPM, "run", "typecheck"))
+        prepared = True
         if browser and not uncovered:
             commands.append((*required, "selected", *browser))
     # Resolve the package's native checks and prepare their shared inputs once.
-    suites = []
+    if theme:
+        suites.append("architecture")
     if any(p.startswith("frontend/tests/") and p.endswith(".mjs") for p in other):
         scripts = json.loads((UI / "package.json").read_text())["scripts"]
         for name, script in scripts.items():
@@ -202,15 +228,20 @@ def select(edits):
             if re.fullmatch(r"frontend/tests/installed-[\w.-]+\.mjs", path):
                 workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
                 if f"node {path.removeprefix('frontend/')}" in workflow:
-                    pending.add(f"installed samples on verified target ({path})")
+                    pending.update((NEEDS_TARGET, f"installed samples on verified target ({path})"))
                     other.remove(path)
-    if any(p.startswith(("contracts/", "frontend/generator/")) for p in other):
+    wire = any(p.startswith(("contracts/", "frontend/generator/")) for p in other)
+    if wire:
+        if "contracts/polysia.openapi.json" in other:
+            commands.insert(0, ("root", sys.executable, "-B", "-m", "polysia.api.export", "--check"))
         suites.extend(("verify-contracts", "architecture"))
         if not prepared:
             commands.append(("frontend", NPM, "run", "typecheck"))
         # The generator fingerprints all its sibling modules. Shared schema,
         # dependency and unrelated edits still widen the check independently.
         other -= {p for p in other if re.fullmatch(r"frontend/generator/[\w.-]+\.mjs", p)}
+        # Storage and recovery contracts still need the host checks.
+        other.discard("contracts/polysia.openapi.json")
         pending.add("installed samples and shipped contract consumers")
     elif not prepared and any(name != "verify-browser" for name in suites):
         commands.append(("frontend", NPM, "run", "contracts"))
@@ -218,7 +249,16 @@ def select(edits):
            if p.endswith((".mjs", ".config.ts", "/required.ts", "/partitions.json"))):
         suites.append("verify-browser")
         other |= ui
-    commands.extend(("frontend", NPM, "run", name) for name in suites)
+    if wire and (ui or theme):
+        commands = [("frontend", NPM, "run", "compile") if c[-1] == "build" else
+                    ("frontend", "node", "node_modules/typescript/bin/tsc", "-b") if c[-1] == "typecheck"
+                    else c for c in commands]
+        suites = ["contracts", "lint", "verify-contracts", *suites]
+    if suites:
+        index = next((i for i, c in enumerate(commands) if c[0] == "frontend"), len(commands))
+        if not (wire and (ui or theme)) and index < len(commands) and commands[index][-1] in ("build", "contracts", "typecheck"):
+            index += 1
+        commands[index:index] = [("frontend", NPM, "run", name) for name in suites]
     if other or any(not (ROOT / p).is_file() for p in edits):
         pending.add(INCOMPLETE)
         if not py:
@@ -239,16 +279,85 @@ def select(edits):
     return list(dict.fromkeys(commands)), consumers, pending
 
 
-def check(preview):
+def run_stage(command, cwd):
+    # Bound diagnostics and only terminate children of the process we started.
+    with subprocess.Popen(command, cwd=cwd, start_new_session=os.name != "nt") as child:
+        try:
+            child.wait(timeout=900)
+        except subprocess.TimeoutExpired:
+            if os.name == "nt":
+                subprocess.run(["taskkill", "/T", "/F", "/PID", str(child.pid)], timeout=15, check=False)
+            else:
+                import signal
+                os.killpg(child.pid, signal.SIGKILL)
+            raise
+        return child
+
+
+def write_hint(record, value):
+    with tempfile.NamedTemporaryFile(dir=record.parent, delete=False, mode="w") as f:
+        json.dump(value, f)
+    try:
+        os.replace(f.name, record)
+    finally:
+        Path(f.name).unlink(missing_ok=True)
+
+
+def safe_path(p):
+    return (isinstance(p, str) and re.fullmatch(r"[a-zA-Z0-9_./@-]+", p)
+            and not p.startswith(("/", "-")) and ".." not in p.split("/"))
+
+
+def progress(record):
+    if not record.is_file():
+        return {}
+    try:
+        value = json.loads(record.read_text())
+        if isinstance(value, dict) and isinstance(value.get("head"), str) and re.fullmatch("[0-9a-f]{40}", value["head"]):
+            if (set(value) == {"head", "base", "branch"} and isinstance(value["branch"], str)
+                    and isinstance(value["base"], str) and re.fullmatch("[0-9a-f]{40}", value["base"])):
+                return value
+            if (set(value) == {"head", "command", "edits"} and isinstance(value.get("edits"), list) and value["edits"] and all(map(safe_path, value["edits"]))
+                    and isinstance(value.get("command"), list) and value["command"]
+                    and all(isinstance(s, str) for s in value["command"])):
+                return value
+    except (ValueError, OSError):
+        pass
+    print("Invalid progress record. Prior coverage unknown. Full Repository check required.")
+    return None
+
+
+def delta(since, head, base, checkpoint):
+    if not re.fullmatch("[0-9a-f]{40}", since):
+        raise ValueError("--since requires a full local commit ID")
+    branch = git("symbolic-ref", "--short", "HEAD").decode().strip()
+    if (checkpoint != dict(head=since, base=base, branch=branch)
+            or git("merge-base", since, head).decode().strip() != since):
+        raise ValueError("No matching clean local checkpoint on this branch. Omit --since.")
+    return names("diff", "--name-only", "--no-renames", "-z", since, head)
+
+
+def check(preview, since=None):
     if any(key.startswith(("POLYSIA_TEST_", "POLYSIA_SAMPLE_", "POLYSIA_RECOVERY_")) or
            key.endswith("_TEST_DB") or key == "GITHUB_ACTIONS" for key in os.environ):
         raise ValueError("Use a local shell without fixture or CI overrides")
     before = snapshot()
     head, base, dirty, branch, _ = before
     record = Path(git("rev-parse", "--absolute-git-dir").decode().strip()) / "polysia-check.json"
-    previous = json.loads(record.read_text()) if record.is_file() else {}
+    hint = progress(record)
+    previous = hint if hint and "command" in hint else {}
     print(f"PARTIAL local feedback at {head[:10]} | {len(branch)} branch paths since {base[:10]}")
-    edits = dirty.copy() if dirty or previous else branch.copy()
+    # Select from Git first. Failed work may widen this scope, never replace it.
+    edits = (dirty or branch).copy()
+    if hint is None:
+        edits |= branch
+    elif since and not previous:
+        edits = dirty | delta(since, head, base, hint)
+        if any(not p.startswith(("frontend/src/", "frontend/tests/", "docs/", "polysia/", "tests/"))
+               or p in GUIDANCE or p.endswith((".mjs", ".json", ".config.ts")) for p in edits):
+            edits |= branch
+    elif since:
+        edits |= branch
     if previous:
         print("Previous incomplete run:", previous["head"][:10])
         if previous["head"] == head:
@@ -256,19 +365,30 @@ def check(preview):
         else:
             print("Changed revision. Discarding priorities and checking accumulated changes.")
             edits |= branch | set(previous["edits"])
-    if not edits:
-        raise ValueError("No edit to select")
-    if any(not re.fullmatch(r"[a-zA-Z0-9_./@-]+", p) or p.startswith(("/", "-"))
-           or ".." in Path(p).parts for p in edits):
+    if not edits and not branch:
+        if hint is None:
+            return 2
+        print("No applicable edit. No checks ran. Qualification unchanged.")
+        return 0
+    if not all(map(safe_path, edits)):
         raise ValueError("Unrecognized path")
-    print("Owners:", ", ".join(sorted(edits)))
-    commands, consumers, pending = select(edits)
+    commands, consumers, pending = select(edits, branch=branch)
+    if since and INCOMPLETE in pending and branch - edits:
+        edits |= branch
+        commands, consumers, pending = select(edits)
+    if hint is None:
+        pending.add(INCOMPLETE)
+    if edits:
+        print("Owners:", ", ".join(sorted(edits)))
     if consumers:
         print("Affected:", ", ".join(sorted(consumers)[:12]), f"({len(consumers)} paths)")
     if pending:
         print("Repository check still required for", ", ".join(sorted(pending)))
     if not commands:
-        print("No safe local execution. Use the verified Repository check.")
+        if not edits:
+            print("No new changes since the local checkpoint. Full Repository check remains required.")
+        else:
+            print("No safe local execution. Use the verified Repository check.")
         return 0 if preview else 2
     if previous.get("head") == head:
         # Keep setup ahead of dependent commands. Never execute stored arguments.
@@ -288,17 +408,19 @@ def check(preview):
     if preview:
         return 0
     for directory, *command in commands:
-        record.write_text(json.dumps(dict(head=head, edits=sorted(edits), command=[directory, *command])))
+        write_hint(record, dict(head=head, edits=sorted(edits), command=[directory, *command]))
         print("Running", subprocess.list2cmdline(command), flush=True)
-        result = subprocess.run(command, cwd=ROOT if directory == "root" else UI)
+        result = run_stage(command, ROOT if directory == "root" else UI)
         if result.returncode:
             print("Incomplete. Reproduce in", directory, "with", subprocess.list2cmdline(command))
             return result.returncode
     if snapshot() != before:
         raise ValueError("Inputs changed during execution")
     record.unlink()
-    if INCOMPLETE in pending:
+    if pending & {INCOMPLETE, NEEDS_TARGET}:
         raise ValueError("Impact exceeds safe local coverage")
+    if not dirty and branch and branch <= edits:
+        write_hint(record, dict(head=head, base=base, branch=git("symbolic-ref", "--short", "HEAD").decode().strip()))
     print("Partial diagnostics passed. Full Repository check remains required.")
     return 0
 
@@ -306,8 +428,10 @@ def check(preview):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--preview", action="store_true", help="show selection without executing checks")
+    parser.add_argument("--since", help="diagnose changes since a checked clean commit on this branch")
+    args = parser.parse_args()
     try:
-        sys.exit(check(parser.parse_args().preview))
-    except (OSError, ValueError, SyntaxError, subprocess.CalledProcessError) as error:
+        sys.exit(check(args.preview, args.since))
+    except (OSError, ValueError, SyntaxError, subprocess.SubprocessError) as error:
         print(f"Incomplete ({error}). Run the full Repository check.", file=sys.stderr)
         sys.exit(2)

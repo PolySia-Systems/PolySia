@@ -290,9 +290,27 @@ export function observed(
       return { detail: "Select two wallets to check compatible Shadow receipts." }
   }
 }
-export function readingOrder(layout: TableLayout, board: Board, results?: OutcomesByWallet) {
+export function orderHeld(
+  board: Board,
+  key: FieldId,
+  results?: OutcomesByWallet,
+  compatible = false
+) {
+  return (
+    fields[key][1] === 3 &&
+    (!compatible ||
+      board.rows.filter((r) => results?.get(r.address)?.[key]?.value !== undefined).length !== 2)
+  )
+}
+
+export function readingOrder(
+  layout: TableLayout,
+  board: Board,
+  results?: OutcomesByWallet,
+  compatible = false
+) {
   const key = layout.sort
-  if (!key) return board.rows
+  if (!key || orderHeld(board, key, results, compatible)) return board.rows
   const values = new Map(board.rows.map((r) => [r.address, observed(board, r, key, results).value]))
   const amounts = new Map(board.discovery?.buyers.map((b) => [b.address, b.activity]))
   return [...board.rows].sort((a, b) => {

@@ -77,6 +77,7 @@ const column = createColumnHelper<typeof features, Trader>()
 type Props = {
   layout?: TableLayout
   results?: OutcomesByWallet
+  compatible?: boolean
   gesture: Activation
   board: Board
   selection: Selection
@@ -190,6 +191,7 @@ function Inspect({ row }: { row: { original: Trader } }) {
                   buyer.events +
                   " sampled " +
                   (buyer.events === 1 ? "event" : "events") +
+                  (buyer.unattributed_buy_at ? " · Incomplete event data" : "") +
                   " · Rank unchecked"
                 : "All-time board · #" + row.original.rank}
             </small>
@@ -369,7 +371,7 @@ export const Rankings = memo(function Rankings(props: Props) {
   }, [board])
   const table = useTable({
     features,
-    data: layout ? readingOrder(layout, board, props.results) : board.rows,
+    data: layout ? readingOrder(layout, board, props.results, props.compatible) : board.rows,
     columns,
     getRowId: (row) => row.address,
     state: {

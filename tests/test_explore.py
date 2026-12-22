@@ -71,6 +71,74 @@ class DiscoverySampleTests(TestCase):
         with self.assertRaises(WorkspaceError):
             page(2)
 
+    def test_origin_checks_each_distinct_publication_once_per_lookup(self):
+        from polysia import discovery_search as jobs
+        from unittest.mock import MagicMock
+        cur = MagicMock()
+        rows = [dict(published=keys) for keys in (["a","b","c"], ["a","b","c"], ["b","a","c"])]
+        cur.execute.return_value.fetchall.return_value = rows
+        with (patch.object(jobs, "locked") as lock, patch.object(jobs, "pages") as pages,
+              patch.object(jobs, "current_pages", return_value=True),
+              patch.object(jobs.sample, "cohort", side_effect=lambda pair, _: {"revision": pair[0]})):
+            lock.return_value.__enter__.return_value = (cur, {"lifetime":"sample", "now":1})
+            pages.side_effect = lambda _, keys: keys
+            self.assertEqual(jobs.origin("b"), {"revision":"b"})
+            self.assertEqual([call.args[1] for call in pages.call_args_list], [rows[0]["published"], rows[2]["published"]])
+            pages.side_effect = WorkspaceError(Failure.INCOMPATIBLE, "Corrupt page")
+            with self.assertRaisesRegex(WorkspaceError, "Corrupt page"):
+                jobs.origin("a")
+
+    def test_buyer_recency_and_event_identity_are_distinct(self):
+        import asyncio
+        from datetime import UTC, datetime, timedelta
+        from types import SimpleNamespace
+        from polymarket.models.data.activity import Trade
+        from polysia import discovery_sample as sample
+        from polysia.api.models import DiscoverySample
+
+        now = datetime(2026, 12, 21, 12, tzinfo=UTC)
+        wallet = "0x" + "a"*40
+        boards = [dict(rows=[dict(address="0x"+digit*40, name="Board", rank=1, pnl="0", volume="1")],
+                       source="Polymarket Predictions Data API v2", period=period,
+                       observed_at=now.isoformat(), stale=False, next_cursor=None)
+                  for period, digit in zip(sample.PERIODS, "12", strict=True)]
+
+        def buy(i, days, event, side="BUY", extra=0):
+            return Trade(proxy_wallet=wallet, condition_id=f"0x{i:064x}",
+                         timestamp=int((now-timedelta(days=days, seconds=extra)).timestamp()),
+                         size=2, price=0.4, side=side, event_slug=event, transaction_hash=f"0x{i:064x}",
+                         token_id=str(i), name="Example")
+
+        def cohort(*trades):
+            async def first_page():
+                return SimpleNamespace(items=trades, has_more=False)
+            provider = SimpleNamespace(list_trades=lambda **kw: SimpleNamespace(first_page=first_page))
+            events = asyncio.run(sample.participants(provider))
+            return sample.cohort(boards, dict(**events, stale=False, observed_at=now.isoformat()))
+
+        old = buy(1, 10, "known")
+        for slug in (None, "", "  "):
+            missing = buy(2, 1, slug)
+            self.assertFalse(cohort(missing)["findings"])
+            for frame in (cohort(old, missing), cohort(missing, old)):
+                buyer = DiscoverySample.model_validate(explore.sample_projection(boards[0], frame)).buyers[0]
+                self.assertEqual((buyer.events, buyer.activity.purchases, buyer.priority), (1, 2, "recent"))
+                self.assertEqual(datetime.fromisoformat(buyer.at), now-timedelta(days=10))
+                self.assertEqual(datetime.fromisoformat(buyer.unattributed_buy_at), now-timedelta(days=1))
+                for order in ("light", "sparse"):
+                    page = explore.sample_projection(boards[0], frame, frame["revision"]+":"+order+":1")
+                    self.assertEqual((page["window"]["total"], page["buyers"]), (0, []))
+        for trade, sparse, light in [(buy(2, 1, " known "), 1, 0), (buy(2, 1, "other"), 0, 0),
+                                     (buy(2, 1, None, "SELL"), 1, 1), (buy(2, 7, None), 0, 0),
+                                     (buy(2, 7, None, extra=1), 0, 1), (buy(2, 21, None), 0, 1),
+                                     (buy(2, 21, None, extra=1), 1, 1)]:
+            frame = cohort(old, trade)
+            self.assertEqual([len(sample.ordered_buyers(frame, k)) for k in ("sparse", "light")], [sparse, light])
+        for duplicate in (old, buy(1, 1, None)):
+            facts = cohort(old, duplicate)["findings"][wallet]["activity"]
+            self.assertIsNone(facts["bought_usdc"])
+            self.assertEqual(facts["ambiguous"], 1)
+
     def test_outside_both_boards_and_saving_a_verified_empty_standing(self):
         from datetime import UTC, datetime, timedelta
         from decimal import Decimal

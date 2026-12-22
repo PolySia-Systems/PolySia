@@ -16,6 +16,7 @@ TRADE_LIMIT = 500
 EVENTS = ("participants", TRADE_LIMIT, False)
 PERIODS = ("all", "week")
 METHOD = "overall-buyers.v1"
+SEED = "576455e"
 RECENT_DAYS, LIGHT_DAYS = (7, 21)
 
 
@@ -91,6 +92,10 @@ def activity(records):
                 turnover_usdc=None if ambiguous else decimal_text(turnover), ambiguous=ambiguous, latest=latest)
 
 
+def trade_order(row):
+    return row["at"], row["transaction"], row["asset"], row["condition"], row["event"]
+
+
 def cohort(boards, events):
     """Resolve membership before slicing. Only source rows can supply a board rank."""
     if not events or events["stale"] or any(
@@ -108,18 +113,24 @@ def cohort(boards, events):
     cutoff = datetime.fromisoformat(events["observed_at"])
     buyers = {}
     seen = {}
+    unattributed = {}
     for row in events["rows"]:
         at = datetime.fromisoformat(row["at"])
         if not cutoff-timedelta(days=LIGHT_DAYS) <= at <= cutoff:
             continue
         address = row["address"]
         seen.setdefault(address, []).append(row)
-        if row["side"] == "BUY" and row["event"]:
-            grouped = buyers.setdefault(address, {})
-            old = grouped.get(row["event"])
-            if old is None or (row["at"],row["transaction"],row["asset"]) > (old["at"],old["transaction"],old["asset"]):
-                grouped[row["event"]] = row
-    outside = sorted(buyers.keys()-union, key=lambda a: sha256(("576455e:"+a).encode()).digest())
+        if row["side"] != "BUY":
+            continue
+        event = (row["event"] or "").strip()
+        if not event:
+            unattributed[address] = max(unattributed.get(address, row["at"]), row["at"])
+            continue
+        grouped = buyers.setdefault(address, {})
+        old = grouped.get(event)
+        if old is None or trade_order(row) > trade_order(old):
+            grouped[event] = dict(row, event=event)
+    outside = sorted(buyers.keys()-union, key=lambda a: sha256((SEED+":"+a).encode()).digest())
     basis = dict(method=METHOD, participants=len(seen), buyers=len(buyers), additional=len(outside),
                  overlap=len(scopes[0] & scopes[1]), rejected=events["rejected"],
                  observed_at=events["observed_at"], more=events["more"],
@@ -129,10 +140,14 @@ def cohort(boards, events):
     findings = {}
     for address in outside:
         group = buyers[address]
-        latest = max(group.values(), key=lambda r: (r["at"],r["transaction"],r["asset"]))
+        latest = max(group.values(), key=trade_order)
         facts = {key:value for key,value in latest.items() if key not in ("price","shares")}
+        # Keep the actual trade behind the example. All buys determine recency.
+        if address in unattributed:
+            facts["unattributed_buy_at"] = unattributed[address]
+        last_buy = max(latest["at"], unattributed.get(address, ""))
         findings[address] = dict(**facts, events=len(group), activity=activity(seen[address]),
-                                 priority=priority(cutoff,datetime.fromisoformat(latest["at"])))
+                                 priority=priority(cutoff, datetime.fromisoformat(last_buy)))
     return dict(revision=revision, basis=basis, findings=findings)
 
 
@@ -143,8 +158,10 @@ def ordered_buyers(frame, order):
     rows = list(frame["findings"].values())
     if order == "seed":
         return rows
-    if order in ("sparse","light"):
-        return [r for r in rows if (r["events"] == 1 if order == "sparse" else r["priority"] == "light")]
+    if order == "sparse":
+        return [r for r in rows if r["events"] == 1 and "unattributed_buy_at" not in r]
+    if order == "light":
+        return [r for r in rows if r["priority"] == "light"]
     if order == "small":
         def average(r):
             facts = r["activity"]

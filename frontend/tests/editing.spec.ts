@@ -1,4 +1,4 @@
-import { interruptedHistory } from "./destinations.ts"
+import { accountFixture, interruptedHistory } from "./destinations.ts"
 import { researchPick, savedTarget } from "../src/domain/target.ts"
 import rules from "../src/generated/entry.json" with { type: "json" }
 import {
@@ -215,11 +215,39 @@ async function contradictoryPairs(page: Page) {
     await page.getByRole("option", { name }).click()
   }
   let requests = 0
-  let change: "size" | "limit" | "mapping" | "refusal" | "copy" | undefined
-  let rows = [0, 1]
+  type Change = "size" | "limit" | "mapping" | "refusal" | "copy"
+  function substitution(change: Change, target: string, rows = [0, 1]) {
+    return { change, target, rows, received: 0, delivered: 0 }
+  }
+  let pending: ReturnType<typeof substitution> | undefined
+  // Revisiting an errored key exposes its old rejection before the new request starts.
+  const revisited = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
   await page.route("**/api/entry-example", async (r) => {
     requests++
     const plan = r.request().postDataJSON()
+    const next = pending
+    const target = next?.target
+    const applies =
+      next?.change === "size"
+        ? plan.sizing.mode === target && plan.entry_usd === "5.01"
+        : next?.change === "limit"
+          ? plan.rules?.price_max === target
+          : next?.change === "mapping"
+            ? plan.rules?.exclude_tags?.map(String).includes(target)
+            : next?.change === "copy"
+              ? plan.entry_usd === target && !!plan.rules?.windows
+              : next?.change === "refusal" && plan.entry_usd === target
+    const injection = applies ? next : undefined
+    if (injection) expect(++injection.received).toBe(1)
+    const change = injection?.change
+    const rows = injection?.rows ?? []
+    if (change === "size" && rows.length === 1 && rows[0] === 1) {
+      expect(plan.sizing.mode).toBe("minimum")
+      expect(plan.entry_usd).toBe("5.01")
+      revisited.resolve()
+      await release.promise
+    }
     const response = await r.fetch()
     const data = await response.json()
     if (change) {
@@ -252,8 +280,11 @@ async function contradictoryPairs(page: Page) {
       }
     }
     await r.fulfill({ response, json: data })
+    if (injection) injection.delivered++
   })
   const reject = async () => {
+    await expect.poll(() => pending?.delivered).toBe(1)
+    pending = undefined
     await expect(example).toContainText("Cannot verify · Debit unknown")
     await expect(result).toHaveCount(0)
     await expect(status).toHaveAttribute("aria-atomic", "true")
@@ -261,20 +292,26 @@ async function contradictoryPairs(page: Page) {
     await expect(status).not.toContainText(/USD debit|Retry example/)
     await expect(button(page, "Save inactive draft")).toBeDisabled()
   }
-  change = "size"
+  pending = substitution("size", "minimum")
   await choose("Market minimum")
   const cap = page.getByLabel("Max per buy · USD", { exact: true })
   await cap.fill("5.01")
   await reject()
   await expect(cap).toBeFocused()
-  rows = [0]
+  pending = substitution("size", "fixed", [0])
   await choose("Fixed amount")
   await reject()
-  rows = [1]
+  pending = substitution("size", "minimum", [1])
   await choose("Market minimum")
+  await revisited.promise
+  try {
+    await expect(status).toHaveAttribute("aria-busy", "true")
+  } finally {
+    release.resolve()
+  }
   await reject()
-  change = undefined
   const retry = button(page, "Retry example")
+  await expect(retry).toBeEnabled()
   {
     const announcement = await status.elementHandle()
     const n = requests
@@ -289,7 +326,7 @@ async function contradictoryPairs(page: Page) {
     await expect(result).toContainText("2.525000 USD debit")
     expect(requests).toBe(n + 2)
   }
-  change = "refusal"
+  pending = substitution("refusal", "5.13", [1])
   const viewport = page.viewportSize()!
   await page.setViewportSize({ width: 390, height: 844 })
   await cap.evaluate((field) => field.scrollIntoView({ block: "center" }))
@@ -302,7 +339,6 @@ async function contradictoryPairs(page: Page) {
   const nearby = retry.locator("..")
   await expect(nearby).toContainText("Cannot verify · Debit unknown")
   await expect(nearby).toBeInViewport({ ratio: 1 })
-  change = undefined
   const attempts = requests
   await retry.click()
   await expect(result).toContainText("2.525000 USD debit")
@@ -321,11 +357,10 @@ async function contradictoryPairs(page: Page) {
   await button(page, "Customize this draft").click()
   const timing = page.getByRole("combobox", { name: "Entry timing" })
   await expect(result).toContainText("2.525000 USD debit")
-  change = "copy"
+  pending = substitution("copy", "5.01", [1])
   await timing.click()
   await page.getByRole("option", { name: "Early · first 20%" }).click()
   await reject()
-  change = undefined
   await retry.click()
   await expect(result).toContainText("source and dispatch must fit the same entry window")
   await expect(result).toContainText("0 USD debit")
@@ -351,23 +386,17 @@ async function contradictoryPairs(page: Page) {
   const ceiling = page.getByLabel("Maximum · USD/share", { exact: true })
   await page.getByLabel("Against trader · ¢/share").fill("2")
   await page.getByLabel("From my quote · ¢/share").fill("2")
-  change = "limit"
-  rows = [0, 1]
   for (const [price, cost] of [
     ["0.51", "2.575500"],
     ["0.54", "2.626000"],
   ]) {
+    pending = substitution("limit", price)
     await ceiling.fill(price)
     await reject()
     await expect(ceiling).toHaveValue(price)
-    {
-      change = undefined
-      await retry.click()
-      await expect(result).toContainText(cost + " USD debit")
-      change = "limit"
-    }
+    await retry.click()
+    await expect(result).toContainText(cost + " USD debit")
   }
-  change = undefined
   await page.getByLabel("Against trader · ¢/share").fill("1.75")
   await expect(result).toContainText("2.575500 USD debit")
   await page.getByLabel("From my quote · ¢/share").fill("0.5")
@@ -377,11 +406,10 @@ async function contradictoryPairs(page: Page) {
   await tags.fill("301")
   await expect(result).toContainText("No verified market or tag mapping")
   await expect(result).toContainText("Debit unknown")
-  change = "mapping"
+  pending = substitution("mapping", "302")
   await tags.fill("302")
   await reject()
   await expect(tags).toHaveValue("302")
-  change = undefined
   await retry.click()
   await expect(result).toContainText("Debit unknown")
   await ceiling.fill("0.49")
@@ -833,6 +861,58 @@ test("a verified changed preview preserves typed inputs and requires review agai
   await save.click()
   await expect(page.getByText(/Inactive draft saved/)).toBeVisible()
   expect(writes).toMatchObject([{ entry_usd: "7.50", review: "c".repeat(64) }])
+})
+
+test("private readings expire independently through clock changes and late recovery", async ({
+  page,
+}) => {
+  await setup(page)
+  const { state, reads, commands, scope } = await accountFixture(page)
+  state.restored = true
+  state.historyAge = 27000
+  await page.clock.install({ time: new Date("2027-01-01T00:00:00Z") })
+  await page.goto("/?tool=wallets")
+  await button(page, "Check account access").click()
+  const cash = page.getByRole("group", { name: "Available cash in pUSD" })
+  const history = page.getByText("12 history records")
+  const retry = button(page, "Retry history")
+  await expect(cash).toHaveText("126.20 pUSD")
+  await expect(history).toBeVisible()
+  await page.clock.setSystemTime(new Date("2025-01-01T00:00:00Z"))
+  await page.clock.fastForward(3100)
+  await expect(history).toHaveCount(0)
+  await expect(retry).toBeEnabled()
+  await expect(cash).toHaveText("126.20 pUSD")
+
+  // Charge the time in transit even when the response arrives after a clock rollback.
+  const sent = Promise.withResolvers<void>()
+  const deliver = Promise.withResolvers<void>()
+  await page.route("**/api/account-section", async (route) => {
+    if (route.request().postDataJSON().section === "history") {
+      sent.resolve()
+      await deliver.promise
+    }
+    await route.fallback()
+  })
+  await retry.click()
+  await sent.promise
+  await page.clock.fastForward(3100)
+  deliver.resolve()
+  await expect(retry).toBeEnabled()
+  await expect(history).toHaveCount(0)
+  await expect(cash).toHaveText("126.20 pUSD")
+  state.historyAge = 0
+  await retry.click()
+  await expect(history).toBeVisible()
+  expect([...reads].sort()).toEqual(["funds", "history", "history", "history", "positions"])
+  expect(commands).toHaveLength(0)
+
+  scope.accounts[0].status = "expired"
+  scope.verified_at = scope.accounts[0].expires
+  await page.clock.fastForward(5000)
+  await expect(page.getByText("Verify a new session before reconnecting.")).toBeVisible()
+  await expect(history).toHaveCount(0)
+  await expect(cash).toHaveCount(0)
 })
 
 test("a late commit stays recoverable after negative readback, discard and navigation", async ({

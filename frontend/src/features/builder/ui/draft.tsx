@@ -232,8 +232,8 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
               <>
                 {" "}
                 Saved revision {current.revision} · {current.name} ·{" "}
-                {formatDecimal(current.budget_usd)} USD budget · {formatDecimal(current.entry_usd)}{" "}
-                USD per entry · {exitLabel(current)}.
+                {formatDecimal(current.budget_usd)} USD budget · Max{" "}
+                {formatDecimal(current.entry_usd)} USD per entry · {exitLabel(current)}.
               </>
             ) : (
               " The saved draft is unavailable."
@@ -274,8 +274,8 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
                   <FileCheck2 aria-hidden /> Revision {receipt.revision} · {receipt.name}
                 </p>
                 <p>
-                  {formatDecimal(receipt.budget_usd)} USD · {formatDecimal(receipt.entry_usd)} USD
-                  per entry · {exitLabel(receipt)}
+                  {formatDecimal(receipt.budget_usd)} USD · Max {formatDecimal(receipt.entry_usd)}{" "}
+                  USD per entry · {exitLabel(receipt)}
                 </p>
                 <p className="mt-1">
                   <code>{receipt.id}</code>
@@ -371,7 +371,7 @@ export function DraftRecovery({ state: s }: { state: BuilderState }) {
             {record.intent.input.revision + 1}
           </p>
           <p>
-            {formatDecimal(record.intent.input.budget_usd)} USD ·{" "}
+            {formatDecimal(record.intent.input.budget_usd)} USD · Max{" "}
             {formatDecimal(record.intent.input.entry_usd)} USD per entry ·{" "}
             {exitLabel(record.intent.input)}
           </p>

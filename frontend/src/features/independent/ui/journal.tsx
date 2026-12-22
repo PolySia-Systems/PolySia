@@ -146,7 +146,11 @@ function Evidence({
             </dd>
           </div>
           <div className="flex flex-wrap justify-between gap-1">
-            <dt>Required per buy</dt>
+            <dt>
+              {(report.config.sizing?.mode ?? "fixed") === "fixed"
+                ? "Required per buy"
+                : "Required for this buy"}
+            </dt>
             <dd className="font-semibold">
               <MetricValue kind="amount" value={short.required_entry_usd ?? null} /> USD
             </dd>

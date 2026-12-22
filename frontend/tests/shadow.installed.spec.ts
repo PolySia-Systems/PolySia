@@ -153,29 +153,28 @@ test.describe("shared draft choice", () => {
         await Promise.all(popup.getAnimations().map((animation) => animation.finished))
       })
       await row.scrollIntoViewIfNeeded()
-      const [inside] = await Promise.all([
-        row.evaluate(
-          (el) =>
-            new Promise<boolean>((resolve) => {
-              document.addEventListener(
-                "pointerdown",
-                (event) => {
-                  const { left, right, top, bottom } = el.getBoundingClientRect()
-                  resolve(
-                    event.pointerType === "touch" &&
-                      event.clientX >= left &&
-                      event.clientX < right &&
-                      event.clientY >= top &&
-                      event.clientY < bottom
-                  )
-                },
-                { capture: true, once: true }
-              )
-            })
-        ),
-        row.tap({ force: disabled }),
-      ])
-      expect(inside).toBe(true)
+      // Arm the witness before the tap. A forced tap can beat a concurrent
+      // evaluation, leaving it waiting for an event that already happened.
+      const touch = await row.evaluateHandle((el) => {
+        const observed = { inside: false }
+        document.addEventListener(
+          "pointerdown",
+          (event) => {
+            const { left, right, top, bottom } = el.getBoundingClientRect()
+            observed.inside =
+              event.pointerType === "touch" &&
+              event.clientX >= left &&
+              event.clientX < right &&
+              event.clientY >= top &&
+              event.clientY < bottom
+          },
+          { capture: true, once: true }
+        )
+        return observed
+      })
+      await row.tap({ force: disabled })
+      expect(await touch.jsonValue()).toEqual({ inside: true })
+      await touch.dispose()
     }
     await expect(first).toContainText("Choose a saved draft")
     await first.tap()
@@ -2153,6 +2152,7 @@ test("competing controls distinguish a committed request from the later state", 
     await request.get("/api/run-export", { params: { run, ...dates }, headers })
   ).json()
   expect(previous.period.journal_through_seq).toBe(initial.journal.at(-1).seq)
+  expect(previous.snapshot_at_export.resume_blocker).toBe(initial.resume_blocker)
   expect(initial.state.supervised).toBe(true)
   expect(initial.entry_approvals).toBe(initial.intents.length)
   expect((await (await peer("supervise", initial.control_version)).json()).outcome).toBe(
@@ -2257,6 +2257,8 @@ test("competing controls distinguish a committed request from the later state", 
   await expect(button("Resume entries")).toBeEnabled()
   const paused = await snapshot()
   expect(paused.state.paused).toBe(true)
+  // The committed pause is why Resume is available. The reviewed version must still match.
+  expect(paused.resume_blocker).toBeNull()
   expect((await peer("resume", initial.control_version)).status()).toBe(409)
   expect(await snapshot().then((v) => v.control_version)).toBe(paused.control_version)
   variant = "wrong effect"

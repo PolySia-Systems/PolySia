@@ -87,7 +87,7 @@ def create(db, *, leader, budget, entry, policy, source, start_ms, draft=None, s
         raise ValueError("Choose public observation or a recorded replay")
     if not all(n.is_finite() and 0 < n <= Decimal("1000000") and n == n.quantize(Decimal(".01"))
                for n in (entry, budget)) or entry > budget:
-        raise ValueError("Require 0.01 <= fixed entry <= budget <= 1000000 USD")
+        raise ValueError("Require 0.01 <= entry ceiling <= budget <= 1000000 USD")
     run_id = uuid4()
     config = dict(leader=leader, budget=format(budget, "f"), entry=format(entry, "f"), policy=policy,
                   mode="shadow", source=source, draft=draft, start_ms=start_ms,
@@ -99,11 +99,13 @@ def create(db, *, leader, budget, entry, policy, source, start_ms, draft=None, s
                   engine_version=required_package_version("nautilus-trader"),
                   sdk_version=required_package_version("polymarket-client"))
     if rules is not None:
-        from polysia.research import CopyRules
-        config["rules"] = CopyRules.model_validate(rules).model_dump(exclude_unset=True)
+        raise ValueError("Independent runs do not support advanced rules. Use Shared supplied Replay.")
     if sizing is not None:
         from polysia.research import CopySize
+        from polysia.strategy_policy import supplied_only
         config["sizing"] = CopySize.model_validate(sizing).model_dump(exclude_unset=True)
+        if source == "public" and supplied_only(config):
+            raise ValueError("Share sizing requires a recorded source")
     if policy == EXIT_ON_LATER_SALE:
         config.update(book_model="L2_MBP", capacity=sale_capacity(),
                       exit_rule="Request the remaining copied shares on a strictly later eligible sale of this outcome.")

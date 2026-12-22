@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url"
 // Review additions, removals and replacements against the previous inventory
 // before updating these digests. Each covers sorted, complete Playwright title paths.
 export const reviewed = {
-  controlled: "67a191ebcb8b7da0efcde7db94976bd6e82a50ac1259f1caabfdc9867f2bd6c7",
+  controlled: "5d8add76f944f02364df92ca0b913af9edaa226828c8194babbe6fe84f6169fe",
   research: "7ff19b4e8d34db634562f32ecce419705b394431cccc436b41a53d73eb98a561",
   shadow: "9ce396ea72603d9850f94c7ded8629c7b10f2a96bb69d651b951931d2382112b",
   execution: "0bd8910fa918ba077a9528973c3e3c9f6cb1ee809e77ff381f469de118168562",
@@ -98,6 +98,16 @@ export function reconcile(actual, expected, mode) {
   )
 }
 
+export function verifyInventory(listed, expected = reviewed) {
+  for (const [mode, hash] of Object.entries(expected)) {
+    assert.equal(
+      digest(identities(listed, mode)),
+      hash,
+      "Incomplete or changed " + mode + " inventory. Review npm run required -- inventory."
+    )
+  }
+}
+
 function run(mode, ...files) {
   if (mode === "selected") {
     assert(files.length && files.length === new Set(files).size)
@@ -131,7 +141,8 @@ function run(mode, ...files) {
     )
   // Local additions should run immediately. No changed partition can pass
   // until its identity changes are accounted for, even on a selected run.
-  if (mode !== "selected") verify()
+  if (mode === "controlled") verifyInventory(listed)
+  else if (mode !== "selected") verify()
   if (files.length === 1 && files[0] === "components.spec.ts")
     process.env.POLYSIA_SAMPLE_CONTAINER = "1"
   const actual = playwright(

@@ -88,6 +88,8 @@ For each affected decision on 1280 × 720 and 390 × 844 check these pairs indep
 
 ## Strategy, simulation and operations
 
+State the fixed allowance or the variable ceiling at the decision. Zero full allowances does not settle variable affordability. For an actual shortage, show available and required simulated USD together from that same decision. Keep a reason-only observation as recorded. Tell the user when a read is interrupted even if the entry switch was not paused. A dated comparison shows the exact proposed UTC dates and their clock source before the request. Retry the same interval. Keep valid daily facts visible across incomplete windows.
+
 | ID | Required outcome and due interaction evidence |
 | --- | --- |
 | UX25 | Show authoritative cash, reservations, admission limits and fixed-allowance assumptions. Verify current and historical insufficient-cash cases. |

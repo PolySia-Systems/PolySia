@@ -1,13 +1,11 @@
-import { useState, useMemo } from "react"
+import { useState } from "react"
 import { copyReadings, type OutcomesByWallet } from "../model/columns"
-import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { useQuery } from "@tanstack/react-query"
 import { workspaceQuery } from "@/platform/workspace/query"
-import { reportQuery, type Report, matchingTerms } from "@/platform/workspace/independent"
-export { matchingTerms }
-import { closedResult, completedDays, dailyEvidence } from "@/domain/follower"
+import { reportQuery, matchingTerms } from "@/platform/workspace/independent"
+import { type completedDays } from "@/domain/follower"
 export type Dates = ReturnType<typeof completedDays>
 function useClosed(address: string, dates?: Dates) {
-  const client = useQueryClient()
   const records = useQuery({ ...workspaceQuery, select: (w) => w.linked_runs })
   const runs =
     dates &&
@@ -21,13 +19,7 @@ function useClosed(address: string, dates?: Dates) {
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   })
-  const report = query.data
-  const ledger = link && client.getQueryData<Report>(["runExport", link.run_id, undefined])
-  const { facts, days } = useMemo(() => {
-    if (!report || !("period" in report) || !ledger) return {}
-    const days = dailyEvidence(report, ledger)
-    return { days, facts: days && closedResult(report, ledger, days) }
-  }, [report, ledger])
+  const { raw: report, days, facts } = query.data ?? {}
   if (!link || !dates)
     return {
       gap: records.error
@@ -42,7 +34,6 @@ function useClosed(address: string, dates?: Dates) {
     query.isPaused ||
     !report ||
     !("period" in report) ||
-    !ledger ||
     report.run !== link.run_id ||
     report.config.leader !== address ||
     report.config.start_ms !== link.start_ms ||
@@ -62,7 +53,9 @@ function useClosed(address: string, dates?: Dates) {
     : {
         days,
         report,
-        gap: "The 14 days need verified coverage, closed balances and filled orders.",
+        gap:
+          days?.find((d) => d.gap)?.gap ??
+          "The 14 days need verified coverage, closed balances and filled orders.",
         retry: query.refetch,
       }
 }
@@ -77,6 +70,14 @@ export function useFollowerPair(addresses: string[]) {
       : undefined
   const left = useClosed(addresses[0], dates)
   const right = useClosed(addresses[1], dates)
+  const compatible =
+    !!left.report &&
+    !!right.report &&
+    left.report.run !== right.report.run &&
+    left.report.config.leader !== right.report.config.leader &&
+    left.report.period.start_ms === right.report.period.start_ms &&
+    left.report.period.end_exclusive_ms === right.report.period.end_exclusive_ms &&
+    matchingTerms(left.report.config, right.report.config)
   const results: OutcomesByWallet = new Map()
   if (dates)
     for (const [index, result] of [left, right].entries()) {
@@ -100,7 +101,8 @@ export function useFollowerPair(addresses: string[]) {
     right,
     dates,
     results,
-    check: () => request({ addresses, dates: completedDays(Date.now()) }),
+    compatible,
+    check: (proposed: Dates) => request({ addresses, dates: proposed }),
   }
 }
 export type FollowerPair = ReturnType<typeof useFollowerPair>

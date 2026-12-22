@@ -350,7 +350,12 @@ export function Discovery({
     </Alert>
   )
   const freshness = sample ? null : query.isError ? (
-    <ReadFailure error={query.error} retry={() => query.refetch()} retained={!!board}>
+    <ReadFailure
+      error={query.error}
+      resultsId="rankings-heading"
+      retry={() => query.refetch()}
+      retained={!!board}
+    >
       {cursor && (
         <Button variant="outline" onClick={() => adjust({})}>
           First page
@@ -368,7 +373,12 @@ export function Discovery({
         ref={observeHeading}
         className="flex flex-wrap items-center gap-x-2 gap-y-1 mb-2 @min-[55rem]:mb-3"
       >
-        <h1 className="@max-[36rem]:text-[1.625rem]" ref={rankStart} tabIndex={-1}>
+        <h1
+          id="rankings-heading"
+          className="@max-[36rem]:text-[1.625rem]"
+          ref={rankStart}
+          tabIndex={-1}
+        >
           Trader discovery
         </h1>
         <div className="ms-auto flex max-w-full flex-wrap justify-end">
@@ -684,6 +694,7 @@ export function Discovery({
               <Card className={sample ? "overflow-clip" : undefined}>
                 <Rankings
                   layout={sample ? columns.applied : undefined}
+                  compatible={columns.pair.compatible}
                   results={sample ? columns.pair.results : undefined}
                   gesture={activation("table")}
                   board={board}
