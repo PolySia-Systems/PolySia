@@ -39,6 +39,12 @@ type Evidence = Pick<DiscoveryEvidence, "revision" | "basis" | "buyer">
 type Readings = Partial<Record<FieldId, Reading>>
 
 const amount = (v: string | null) => (v === null ? "unknown" : signed(BigInt(v) * 10n ** 12n))
+// A wire value can be syntactically valid yet belong to a different
+// calculation. Check receipts only. Never infer a rate the issuer withheld.
+function agrees(p: Percentage | null, n: bigint, d: bigint) {
+  return p !== null && d > 0n && p.numerator === String(100n * n) && p.denominator === String(d)
+}
+
 function display(p: Percentage) {
   const n = BigInt(p.numerator),
     d = BigInt(p.denominator)
@@ -92,62 +98,133 @@ export function studyReadings(address: string, evidence: Evidence): Readings {
     unit: unit + " · test simulation",
     source: study.source,
   })
+  const conflict = read(null, "Conflicting evidence. Check the original receipt.")
   const values: Readings = {}
   const peer = study.priority
-  if (peer)
-    values.priority = read(
-      peer.score,
-      peer.below +
-        " of " +
-        peer.peers +
-        " below, " +
-        peer.tied +
-        " tied. " +
-        peer.events +
-        " matched events · lower bound " +
-        amount(peer.lower) +
-        " USD/share. " +
-        "Without the strongest event, total excess " +
-        amount(peer.without_best) +
-        " USD per one-share entry. " +
-        (peer.survives ? "Still positive." : "No positive margin.") +
-        " Order by surviving margin first, then lower bound and event count. Relative standing only.",
-      "/ 100"
-    )
+  if (peer) {
+    const valid =
+      peer.events >= 2 &&
+      peer.peers >= 2 &&
+      peer.tied > 0 &&
+      peer.below + peer.tied <= peer.peers &&
+      peer.survives === BigInt(peer.without_best) > 0n &&
+      agrees(peer.score, BigInt(2 * peer.below + peer.tied - 1), BigInt(2 * (peer.peers - 1)))
+    values.priority = !valid
+      ? conflict
+      : read(
+          peer.score,
+          peer.below +
+            " of " +
+            peer.peers +
+            " below, " +
+            peer.tied +
+            " tied. " +
+            peer.events +
+            " matched events · lower bound " +
+            amount(peer.lower) +
+            " USD/share. " +
+            "Without the strongest event, total excess " +
+            amount(peer.without_best) +
+            " USD per one-share entry. " +
+            (peer.survives ? "Still positive." : "No positive margin.") +
+            " Order by surviving margin first, then lower bound and event count. Relative standing only.",
+          "/ 100"
+        )
+  }
   const position = study.inventory
   if (position) {
     const coverage = position.classified + "/" + position.total + " classified"
-    values.turnover_return = read(
-      position.efficiency,
-      position.net === null
-        ? "Need reconciled trading cash and flat opening and closing positions. " + coverage + "."
-        : "Leader net " +
-            amount(position.net) +
-            " USD after fees and rebates on " +
-            amount(position.turnover) +
-            " USD gross buys and sales. Flat at both ends. " +
-            (position.efficiency ? "No marks needed." : "Zero cash turnover.")
-    )
-    values.opposite_inventory = read(
-      position.exposure,
-      position.overlapping +
-        " markets with overlap · " +
-        coverage +
-        " · " +
-        position.duration_ms +
-        " ms summed across markets. " +
-        (position.classified < position.total
-          ? "All-market range " +
-            display(position.minimum) +
-            "–" +
-            display(position.maximum) +
-            "%. "
-          : "") +
-        "Intent unknown.",
-      "% · " + coverage
-    )
+    const { total, classified, overlapping, duration_ms, efficiency, net, turnover } = position
+    const cash =
+      net === null && turnover === null
+        ? !efficiency
+        : total > 0 &&
+          classified === total &&
+          net !== null &&
+          turnover !== null &&
+          (turnover === "0" ? !efficiency : agrees(efficiency, BigInt(net), BigInt(turnover)))
+    values.turnover_return = !cash
+      ? conflict
+      : read(
+          position.efficiency,
+          position.net === null
+            ? "Need reconciled trading cash and flat opening and closing positions. " +
+                coverage +
+                "."
+            : "Leader net " +
+                amount(position.net) +
+                " USD after fees and rebates on " +
+                amount(position.turnover) +
+                " USD gross buys and sales. Flat at both ends. " +
+                (position.efficiency ? "No marks needed." : "Zero cash turnover.")
+        )
+    const history =
+      total > 0 &&
+      classified <= total &&
+      overlapping <= classified &&
+      duration_ms >= overlapping &&
+      duration_ms <= overlapping * (study.end_ms - study.start_ms) &&
+      (classified === 0
+        ? !position.exposure
+        : agrees(position.exposure, BigInt(overlapping), BigInt(classified))) &&
+      agrees(position.minimum, BigInt(overlapping), BigInt(total)) &&
+      agrees(position.maximum, BigInt(overlapping + total - classified), BigInt(total))
+    values.opposite_inventory = !history
+      ? conflict
+      : read(
+          position.exposure,
+          position.overlapping +
+            " markets with overlap · " +
+            coverage +
+            " · " +
+            position.duration_ms +
+            " ms summed across markets. " +
+            (position.classified < position.total
+              ? "All-market range " +
+                display(position.minimum) +
+                "–" +
+                display(position.maximum) +
+                "%. "
+              : "") +
+            "Intent unknown.",
+          "% · " + coverage
+        )
   }
-  function gap(g: Gap, window: string) {
+  const capital = study.capital
+  function gap(g: Gap, window: string, limit: number) {
+    const { reference, follower, difference, rate, floor, status } = g
+    const paired =
+      g.total > 0 &&
+      g.total <= limit &&
+      g.paired === g.total &&
+      !!g.reference_id &&
+      !!g.follower_id &&
+      g.reference_id !== g.follower_id &&
+      BigInt(capital) > 0n &&
+      g.reference_capital === capital &&
+      g.follower_capital === capital
+    const aligned =
+      paired &&
+      reference !== null &&
+      follower !== null &&
+      difference !== null &&
+      (status === "matched" || status === "floor") &&
+      BigInt(reference) - BigInt(follower) === BigInt(difference)
+    const above =
+      reference !== null &&
+      floor !== null &&
+      BigInt(floor) >= 1n &&
+      BigInt(reference) > BigInt(floor)
+    const verified =
+      aligned &&
+      above &&
+      status === "matched" &&
+      agrees(rate, BigInt(difference), BigInt(reference))
+    const consistent =
+      status === "matched"
+        ? verified
+        : !rate && (status === "floor" ? aligned && !above : difference === null)
+
     const reason = {
       matched: "Positive means the copy earned less.",
       basis: "Need distinct accounts with the same capital and terms.",
@@ -164,30 +241,30 @@ export function studyReadings(address: string, evidence: Evidence): Readings {
       amount(budget) +
       " USD. "
     return read(
-      g.rate,
+      verified ? rate : null,
       window +
         " · " +
         g.paired +
         "/" +
         g.total +
         " markets paired. " +
-        reason[g.status] +
+        (consistent ? reason[status] : "Conflicting comparison evidence.") +
         " " +
         leg("Reference", g.reference_id, g.reference, g.reference_capital) +
         leg("Copy", g.follower_id, g.follower, g.follower_capital) +
         "Gap " +
-        amount(g.difference) +
+        amount(aligned ? difference : null) +
         " USD · floor " +
         amount(g.floor) +
         " USD. " +
         "Matched execution cost " +
-        amount(g.execution) +
+        amount(aligned ? g.execution : null) +
         " USD · missed " +
-        amount(g.missed) +
+        amount(aligned ? g.missed : null) +
         " shares."
     )
   }
-  if (study.full) values.profit_gap = gap(study.full, "Full window")
-  if (study.recent) values.recent_gap = gap(study.recent, "Latest first buys · up to 20")
+  if (study.full) values.profit_gap = gap(study.full, "Full window", 512)
+  if (study.recent) values.recent_gap = gap(study.recent, "Latest first buys · up to 20", 20)
   return values
 }

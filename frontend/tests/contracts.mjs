@@ -620,7 +620,7 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
     results.delete("a")
     assert.equal(readingOrder(sort, board, results, true), board.rows)
     // Two distinct fractions render alike. Sorting must use the frozen operands.
-    const supplied = JSON.parse(readFileSync("tests/study.json", "utf8"))
+    const supplied = JSON.parse(readFileSync("../tests/study.json", "utf8"))
     const revision = "b".repeat(64)
     const basis = { observed_at: new Date(supplied.known_ms).toISOString() }
     const buyers = board.rows.map(({ address }) => ({
@@ -631,6 +631,32 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
     const gap = { sort: "profit_gap", descending: true }
     const measure = (key = gap.sort) => observed(simulated, board.rows[0], key)
     const a = buyers[0].study
+    for (const broken of [
+      { status: "basis", paired: 0, difference: null },
+      { follower_capital: "100000001" },
+      { reference_id: a.full.follower_id },
+      { floor: a.full.reference },
+      { difference: "999999" },
+      { rate: { ...a.full.rate, numerator: "99999999" } },
+    ]) {
+      buyers[0].study = { ...a, full: { ...a.full, ...broken } }
+      assert.equal(measure().value, undefined)
+      assert.equal(measure().fraction, undefined)
+      assert.match(measure().detail, /9.00 USD/)
+      assert.equal(measure("recent_gap").value, "10.00")
+      assert.equal(readingOrder(gap, simulated), board.rows)
+    }
+    buyers[0].study = structuredClone(a)
+    buyers[0].study.priority.tied += 1
+    buyers[0].study.inventory.overlapping = 0
+    assert.equal(measure("priority").value, undefined)
+    assert.equal(measure("opposite_inventory").value, undefined)
+    assert.equal(measure("turnover_return").value, "7.69")
+    buyers[0].study = structuredClone(a)
+    buyers[0].study.inventory.net = "10000001"
+    assert.equal(measure("turnover_return").value, undefined)
+    assert.equal(measure("opposite_inventory").value, "100.00")
+    buyers[0].study = a
     a.full.follower = "9000001"
     a.full.difference = "999999"
     a.full.rate.numerator = "99999900"

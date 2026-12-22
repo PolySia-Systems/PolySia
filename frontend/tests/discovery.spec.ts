@@ -1,4 +1,4 @@
-import study from "./study.json" with { type: "json" }
+import study from "../../tests/study.json" with { type: "json" }
 import { frozenPair, sample, standingFacts } from "./observations.ts"
 import { test, expect, type Page, type TestInfo } from "@playwright/test"
 import { AxeBuilder } from "@axe-core/playwright"

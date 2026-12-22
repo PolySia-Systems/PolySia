@@ -59,11 +59,33 @@ def value(rate):
 
 class DiscoveryMeasuresTests(TestCase):
     def test_browser_example_uses_the_same_projection(self):
-        fixture = Path(__file__).resolve().parents[1] / "frontend/tests/study.json"
+        fixture = Path(__file__).with_name("study.json")
         address = "0x" + "1"*10 + "b" + "1"*29
         raw = example(address)
         study = Study.model_validate_json(json.dumps(raw))
         self.assertEqual(project(study, raw["known_ms"], {address})[address], json.loads(fixture.read_text()))
+
+    def test_local_damage_is_scoped_but_shared_clocks_are_binding(self):
+        raw = example()
+        other = raw["subjects"][1]
+        subject = raw["subjects"][0]
+        expected = results(raw)
+        other["markets"] = deepcopy(subject["markets"])
+        other["markets"][0]["condition"] = condition(1)[:-1]
+        intact = results(raw)
+        for key in ["priority", "inventory", "full", "recent"]:
+            self.assertEqual(intact[key], expected[key])
+        subject["markets"] = other["markets"]
+        damaged = results(raw)
+        self.assertIsNone(damaged["inventory"])
+        self.assertEqual(damaged["full"], expected["full"])
+        self.assertEqual(damaged["priority"], expected["priority"])
+        subject["comparison"]["reference"]["basis"]["currency"] = "USDC"
+        gap = results(raw)["recent"]
+        self.assertEqual(gap["follower"], "9000000")
+        self.assertIsNone(gap["rate"])
+        raw["known_ms"] += 1
+        self.assertFalse(project(Study.model_validate_json(json.dumps(raw)), START+86400000, {SUBJECT}))
 
     def test_priority_freezes_true_ties_before_filter_and_identity(self):
         raw = example()
@@ -130,6 +152,21 @@ class DiscoveryMeasuresTests(TestCase):
         self.assertEqual(value(row["recent"]["rate"]), 100)
         self.assertEqual(row["recent"]["total"], 20)
         entries = pair["reference"]["entries"]
+        for change in (dict(condition=condition(1)[:-1]), dict(net="bad"), dict(extra=1)):
+            original = entries[0]
+            entries[0] = dict(original, **change)
+            partial = results(raw)
+            self.assertEqual(partial["recent"], row["recent"])
+            self.assertEqual(partial["full"]["paired"], 20)
+            self.assertIsNone(partial["full"]["rate"])
+            self.assertEqual(partial["full"]["follower"], row["full"]["follower"])
+            entries[0] = original
+        entries.append(dict(entries[1], condition=condition(2)[:-1]))
+        self.assertEqual(results(raw)["recent"]["paired"], 19)
+        self.assertIsNone(results(raw)["recent"]["rate"])
+        entries[-1] = dict(entries[1], decision="unknown", net=None)
+        self.assertIsNone(results(raw)["recent"]["rate"])
+        entries.pop()
         entries.append(dict(entries[0], net=0))
         duplicate = results(raw)
         self.assertEqual(duplicate["recent"], row["recent"])

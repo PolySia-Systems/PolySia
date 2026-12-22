@@ -11,7 +11,7 @@ import os
 from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import Field, ValidationError
+from pydantic import ConfigDict, Field, ValidationError, WrapValidator
 
 from polysia.public_identity import token_id
 from polysia.research import Address, Asset, ObservationId, Strict
@@ -24,6 +24,18 @@ type Micro = Annotated[int, Field(ge=-10**18, le=10**18)]
 type Units = Annotated[int, Field(ge=0, le=10**18)]
 type Signed = Annotated[str, Field(pattern=r"^-?[0-9]{1,28}$")]
 type Count = Annotated[int, Field(ge=0, le=512)]
+
+
+def optional_evidence(value, validate):
+    """Quarantine an invalid component, never trim it into a complete sample."""
+    try:
+        return validate(value)
+    except ValidationError:
+        return None
+
+
+type Pair[T] = Annotated[list[T], Field(min_length=2, max_length=2)]
+type Evidence[T] = Annotated[T | None, WrapValidator(optional_evidence)]
 
 
 class Basis(Strict):
@@ -61,9 +73,9 @@ class Fill(Strict):
 class Market(Strict):
     condition: Condition
     # Incomplete histories still occupy their slot. Never assume a flat opening.
-    outcomes: tuple[Asset, Asset] | None
-    opening: tuple[Units, Units] | None
-    closing: tuple[Units, Units] | None
+    outcomes: Pair[Asset] | None
+    opening: Pair[Units] | None
+    closing: Pair[Units] | None
     fills: Annotated[list[Fill], Field(min_length=1, max_length=512)]
     complete: bool
 
@@ -84,12 +96,22 @@ class Contribution(Strict):
     missed: Units
 
 
+class UnverifiedDecision(Strict):
+    # Identity is independent of the financial claim. A rejected payload
+    # occupies the decision's slot, including for duplicate detection.
+    model_config = ConfigDict(strict=True, extra="ignore")
+    decision: Key
+
+
+type Entry = Annotated[Contribution | UnverifiedDecision, Field(union_mode="left_to_right")]
+
+
 class Account(Strict):
     id: Key
     address: Address
     basis: Basis
     # Reconciled contributions include attributed costs and terminal marks.
-    entries: Annotated[list[Contribution], Field(max_length=512)]
+    entries: Annotated[list[Entry], Field(max_length=512)]
     # Independently proven opening balances and funding continuity by window.
     full_opening: bool
     recent_opening: bool
@@ -97,16 +119,16 @@ class Account(Strict):
 
 class Comparison(Strict):
     opportunities: Annotated[list[Opportunity], Field(min_length=1, max_length=512)]
-    reference: Account | None
-    follower: Account | None
-    error_bound: Units | None
+    reference: Evidence[Account] = None
+    follower: Evidence[Account] = None
+    error_bound: Evidence[Units] = None
 
 
 class Subject(Strict):
     address: Address
-    peer: Peer | None
-    markets: Annotated[list[Market], Field(max_length=512)]
-    comparison: Comparison | None
+    peer: Evidence[Peer] = None
+    markets: Evidence[Annotated[list[Market], Field(max_length=512)]] = None
+    comparison: Evidence[Comparison] = None
 
 
 class Study(Strict):
@@ -114,7 +136,7 @@ class Study(Strict):
     context: Key
     known_ms: Millis
     basis: Basis
-    subjects: Annotated[list[Subject], Field(min_length=1, max_length=128)]
+    subjects: Annotated[list[Evidence[Subject]], Field(min_length=1, max_length=128)]
 
 
 # One compact projection travels with the buyer through paging, lookup and saving.
@@ -259,7 +281,7 @@ def inventory(markets, basis):
             turnover += fill.principal
             net += cash
         else:
-            if tuple(held) != market.closing:
+            if held != market.closing:
                 cash_known = False
                 continue
             if any(market.opening) or any(held):
@@ -299,12 +321,19 @@ def gaps(subject, basis):
         if (not account or account.address != subject.address or not account.basis.capital
                 or account.basis.model_copy(update={"capital": basis.capital}) != basis):
             return None
-        # Duplicate IDs invalidate only the dependent opportunities. Never
-        # choose a winning version or erase an independently covered window.
-        counts = Counter(r.decision for r in account.entries)
-        if not counts.keys() <= ids.keys():
-            return None
-        return {r.decision: r for r in account.entries if counts[r.decision] == 1}
+        # Join by manifest identity before either window is evaluated.
+        # Unknown keys cannot be localized. Known slots never borrow evidence.
+        verified = {}
+        for row in account.entries:
+            key = row.decision
+            if key not in ids:
+                return None
+            if (key in verified or not isinstance(row, Contribution)
+                    or row.condition != ids[key] or row.net is None):
+                verified[key] = None
+            else:
+                verified[key] = row
+        return verified
 
     reference, follower = index(pair.reference), index(pair.follower)
     distinct = pair.reference and pair.follower and pair.reference.id != pair.follower.id
@@ -313,7 +342,7 @@ def gaps(subject, basis):
         selected = [k for k, condition in ids.items() if condition in markets]
 
         def covered(rows, k):
-            return rows is not None and k in rows and rows[k].condition == ids[k] and rows[k].net is not None
+            return rows is not None and rows.get(k) is not None
 
         def total(rows, account, key):
             if (not account or not getattr(account, opening)
@@ -353,13 +382,14 @@ def gaps(subject, basis):
 def project(study, observed_ms, addresses):
     """A later correction cannot revise an earlier observation."""
     basis = study.basis
-    if (not basis.start_ms < basis.end_ms <= study.known_ms <= observed_ms
-            or len({s.address for s in study.subjects}) != len(study.subjects)):
+    if not basis.start_ms < basis.end_ms <= study.known_ms <= observed_ms:
         return {}
-    order = rankings(study.subjects)
+    counts = Counter(s.address for s in study.subjects if s)
+    unique = [s for s in study.subjects if s and counts[s.address] == 1]
+    order = rankings(unique)
     source = sha256(study.model_dump_json().encode()).hexdigest()
     results = {}
-    for subject in study.subjects:
+    for subject in unique:
         address = subject.address
         if address not in addresses:
             continue
