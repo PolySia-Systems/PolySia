@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from decimal import Decimal, localcontext
 from typing import Annotated, Literal
 
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from polysia import discovery_data as data
 from polysia import discovery_detail
@@ -14,7 +14,7 @@ from polysia.discovery_measures import PeerRank, WalletInventory
 from polysia.errors import WorkspaceError
 from polysia.foundation import connect
 from polysia.pricing import milliseconds
-from polysia.public_identity import EventId
+from polysia.public_identity import valid_event_id
 from polysia.research import Address, ObservationId, Strict
 
 
@@ -36,9 +36,18 @@ class PublicResult(Strict):
 
 
 class MatchedEvent(Strict):
-    event: EventId
+    event: str
     wallet: Address
-    control: EventId
+    control: str
+
+    # A bad identifier invalidates its optional panel. A transport pattern
+    # here would reject the entire workspace before the panel can be isolated.
+    @field_validator("event", "control")
+    @classmethod
+    def check_identity(cls, value):
+        if not valid_event_id(value):
+            raise ValueError("Invalid source event ID")
+        return value
 
 
 class PanelMember(Strict):

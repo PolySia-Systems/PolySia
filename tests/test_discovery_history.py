@@ -735,6 +735,15 @@ class Scheduled(TestCase):
             for side in ("event", "control"):
                 with self.assertRaises(ValueError):
                     MatchedEvent(**{**match, side: invalid})
+        # A damaged optional panel cannot discard the buyer or other panels.
+        sample = result.sample.model_dump(exclude_unset=True)
+        panels = sample["basis"]["panels"]
+        panels["d" * 64] = group.model_dump()
+        panels[panel_id]["members"][1]["pairs"][1]["event"] = "0111"
+        restored = type(result.sample).model_validate(sample)
+        self.assertIsNone(restored.basis.panels[panel_id])
+        self.assertEqual(restored.basis.panels["d" * 64], group)
+        self.assertEqual(restored.buyers, result.sample.buyers)
         events = tape(0, False)
         self.assertTrue(discovery_peers.decisions(events))
         self.assertFalse(discovery_peers.decisions([*events, dict(side="BUY", event_id="0111")]))

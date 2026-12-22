@@ -212,7 +212,7 @@ test("wire identities, status variants and independently owned representations s
   assert.equal(digest(edited), actual)
   delete schema.properties.address.pattern
   assert.notEqual(digest(edited), actual)
-  assert.equal(actual, "bb4fddb43a0418886300f39ad1adde0316024880e0235b4c19007de8e3540524")
+  assert.equal(actual, "c8f332eb6d16edafca3bdf36ba05823b94f84e0b0a136427f8379160ef103a32")
 })
 
 test("comparison reasons permit future tokens but never prose", () => {
@@ -801,6 +801,33 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
     }
     const compared = { copy_status: "recorded_replay", copy_result: replay, panel: revision }
     const panels = { [revision]: panel }
+    // The transport admits the receipt. The presenter rejects a bad comparison only.
+    const validScope = ajv.getSchema(uri + "#/components/schemas/SampleScope")
+    const scope = {
+      ...basis,
+      method: "overall-buyers.v1",
+      participants: 3,
+      buyers: 2,
+      additional: 2,
+      overlap: 0,
+      more: false,
+      rejected: 0,
+      boards: [],
+      panels,
+    }
+    assert.ok(validScope(scope))
+    assert.equal(validScope({ ...scope, buyers: "two" }), false)
+    for (const key of ["event", "control"]) {
+      const altered = structuredClone(scope)
+      altered.panels[revision].members[1].pairs[1][key] = "0111"
+      assert.ok(validScope(altered))
+      assert.equal(captured(compared, "priority", altered.panels).value, undefined)
+      assert.equal(captured(compared, "copy_net", altered.panels).value, "9.00")
+    }
+    const withheld = { [revision]: null }
+    assert.ok(validScope({ ...scope, panels: withheld }))
+    assert.equal(captured(compared, "priority", withheld).value, undefined)
+    assert.equal(captured(compared, "copy_net", withheld).value, "9.00")
     // Only the subject needs to be on this page. Its matched control can be unranked.
     assert.equal(captured(compared, "priority", panels).value, "100.00")
     assert.equal(captured(compared, "priority").value, undefined)

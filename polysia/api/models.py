@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, StringConstraints, field_validator
 
-from polysia.discovery_measures import Measures
+from polysia.discovery_measures import Evidence, Measures
 from polysia.discovery_capture import Automatic, ComparisonPanel
 from polysia.storage_schema import MAX_ATTEMPTS, MAX_CYCLES, MAX_MINUTES
 from polysia.pricing import MAX_DELAY_MS, MAX_INTENTS
@@ -80,7 +80,7 @@ class SampleScope(Strict):
     more: bool
     rejected: int
     boards: list[SampleBoard]
-    panels: dict[str, ComparisonPanel] = {}
+    panels: dict[str, Evidence[ComparisonPanel]] = {}
 
 
 class ObservedActivity(Strict):

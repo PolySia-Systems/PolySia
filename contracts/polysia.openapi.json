@@ -4131,6 +4131,16 @@
         "title": "EventExposure",
         "type": "object"
       },
+      "Evidence_ComparisonPanel_": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/ComparisonPanel"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
       "ExampleCopy": {
         "additionalProperties": false,
         "properties": {
@@ -5831,12 +5841,10 @@
         "additionalProperties": false,
         "properties": {
           "control": {
-            "pattern": "^[1-9][0-9]{0,30}$",
             "title": "Control",
             "type": "string"
           },
           "event": {
-            "pattern": "^[1-9][0-9]{0,30}$",
             "title": "Event",
             "type": "string"
           },
@@ -9878,7 +9886,7 @@
           },
           "panels": {
             "additionalProperties": {
-              "$ref": "#/components/schemas/ComparisonPanel"
+              "$ref": "#/components/schemas/Evidence_ComparisonPanel_"
             },
             "default": {},
             "title": "Panels",
