@@ -1064,6 +1064,7 @@ test("keyboard and wallet selection stay scoped through pagination and history",
   await expect(button(page, "Compare 0 selected traders")).toBeDisabled()
   await expect(table(page).getByRole("columnheader", { name: /Volume/ })).toHaveCount(0)
   await expect(by).toHaveCount(0)
+  await capture(page, info, "saved-picks")
   await button(page, "Return to ranking").click()
   await expect(first).toBeChecked()
   await expect(pair).toBeEnabled()
@@ -1116,6 +1117,7 @@ test("keyboard and wallet selection stay scoped through pagination and history",
   await north.check()
   await second.check()
   await expect(preview).toContainText("65,325.38 USDC")
+  await capture(page, info, "comparison-preview")
   await button(page, "Return to trader details").press("Enter")
   await expect(button(page, "Inspect Northstar")).toBeFocused()
   await expect(profile).toHaveAttribute("aria-expanded", "true")
@@ -1374,7 +1376,7 @@ for (const width of [375, 720, 1440]) {
 }
 test.describe("touch and narrow layouts", () => {
   test.use({ hasTouch: true, viewport: { width: 375, height: 812 } })
-  test("refresh cannot redirect an open inspection to another wallet", async ({ page }) => {
+  test("refresh cannot redirect an open inspection to another wallet", async ({ page }, info) => {
     const touch = await page.context().newCDPSession(page)
     const by = page.getByRole("combobox", { name: "Rank by", exact: true })
     const leader = table(page).locator("tbody tr").first()
@@ -1457,6 +1459,7 @@ test.describe("touch and narrow layouts", () => {
         )
         expect(bounds[0]).toEqual(bounds[1])
         expect(bounds[0]).toEqual(bounds[2])
+        if (width === 390) await capture(page, info, "phone-volume")
       } else {
         await button(page, reply === "error" ? "Retry" : "Refresh rankings").tap()
         await expect(leader).toContainText("meridian.eth")
@@ -1691,9 +1694,22 @@ test.describe("touch and narrow layouts", () => {
     expect(reads).toHaveLength(1)
     await expect(button(page, "Compare 0 selected traders")).toBeVisible()
     await expect(button(page, "Compare 0 selected traders")).toContainText("0/3")
+    await page.setViewportSize({ width: 360, height: 732 })
     await button(page, "Inspect Northstar").tap()
-    await button(page, "Add to comparison").tap()
+    const add = button(page, "Add to comparison")
+    await expect(add).toBeInViewport({ ratio: 1 })
+    const hit = (await add.boundingBox())!
+    const tapHere = () => page.touchscreen.tap(hit.x + hit.width / 2, hit.y + hit.height / 2)
+    await tapHere()
+    const remove = button(page, "Remove from comparison")
+    await expect(remove).toBeFocused()
+    await expect(remove).toBeInViewport({ ratio: 1 })
+    await tapHere()
+    await expect(add).toBeFocused()
+    await tapHere()
+    await expect(remove).toBeFocused()
     await button(page, "Close").tap()
+    await page.setViewportSize({ width: 375, height: 812 })
     await expect(dialog).toHaveCount(0)
     await expect(page.getByRole("checkbox", { name: "Compare Northstar" })).toBeChecked()
     await page

@@ -29,7 +29,7 @@ cd ..
 python -B -m tests.discovery_preview
 ```
 
-Open [Discovery](http://127.0.0.1:18785/), choose a ranking and inspect a trader. This loopback preview supplies synthetic rankings and initial settings without a database, credentials or provider. Stop it with Ctrl+C. Rebuild after source edits. Use `--assets PATH` for extracted `/app/polysia/ui` files.
+Open [Discovery](http://127.0.0.1:18785/), choose a ranking and inspect a trader. Use **Rank by** on a phone or the column headings on a wide screen. Select two traders to compare them. On a phone, open **Compare**. After changing filters, use **Return to ranking** to revisit saved picks when offered. This loopback preview supplies synthetic rankings and initial settings without a database, credentials or provider. Stop it with Ctrl+C. Rebuild after source edits. Use `--assets PATH` for extracted `/app/polysia/ui` files.
 
 For a first test, run `npm --prefix frontend run required -- selected components.spec.ts` in the prepared checkout. It exercises formatting, keyboard navigation and focus without a running workspace. After an edit, [run the automatic check](POLYSIA_EXECUTION_SETUP.md#edit-and-test-the-workspace) from the root. Only the complete [Repository check](.github/workflows/ci.yml) qualifies a candidate for independent acceptance. It includes a real installation, controlled providers, PostgreSQL, separate browser modes and physical recovery on disposable targets.
 

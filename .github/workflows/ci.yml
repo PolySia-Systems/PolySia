@@ -127,7 +127,8 @@ jobs:
           # Retain hashes of the controlled Discovery views. No raw browser outputs in public artifacts.
           printf 'PRIVATE-TEST-MARKER' > test-results/private-note.png
           for view in desktop-{light,dark} phone-{light,dark}{,-chart} type-200-{375,720,1440,chart} \
-                      two-traders last-verified phone-{details,comparison} extreme-320 double-text loading; do
+                      two-traders last-verified phone-{details,comparison,volume} extreme-320 double-text loading \
+                      saved-picks comparison-preview columns-{wide,narrow} study-{wide,summary,phone} costs-{1440,320}; do
             files=(test-results/discovery-*/"$view.png")
             test "${#files[@]}" = 1 && test -s "${files[0]}" || exit 1
             digest=$(sha256sum "${files[0]}" | cut -d' ' -f1)

@@ -199,13 +199,14 @@ export function TraderDetails({
         {board.sort === "pnl" && ` (${metricNames.pnl.toLowerCase()})`}. It does not measure copy
         suitability.
       </p>
-      <div className="flex flex-wrap gap-1.5 [&>button]:flex-auto">
+      {/* Changing the pick label must never put Builder under the same tap. */}
+      <div className={tryBuy ? "grid gap-1.5 @min-[19rem]:grid-cols-[2fr_3fr]" : "grid"}>
         {tryBuy && (
           <Button
             id={"try-" + row.address}
             aria-label="Try in Builder"
             aria-describedby={"target-" + row.address}
-            className="flex-wrap gap-y-0 px-3"
+            className="flex-wrap gap-y-0 px-2"
             onClick={tryBuy}
           >
             Try in Builder <ArrowUpRight aria-hidden />
@@ -219,7 +220,7 @@ export function TraderDetails({
           </Button>
         )}
         <Button
-          className="px-3"
+          className="px-2"
           variant={tryBuy || added ? "outline" : "default"}
           disabled={disabled}
           onClick={(event) => {
