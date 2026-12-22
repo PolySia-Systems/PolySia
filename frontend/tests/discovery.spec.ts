@@ -1,4 +1,4 @@
-import study from "../../tests/study.json" with { type: "json" }
+import { readFileSync } from "node:fs"
 import { frozenPair, sample, standingFacts } from "./observations.ts"
 import { test, expect, type Page, type TestInfo } from "@playwright/test"
 import { AxeBuilder } from "@axe-core/playwright"
@@ -1819,6 +1819,9 @@ test("a long RTL reading keeps the signed amount, unit and clipboard identity", 
 test("one search retains an event buyer and a leader through interrupted Shadow comparison", async ({
   page,
 }, info) => {
+  // The image type-checks this spec without the repository's test fixtures.
+  const fixture = new URL("../../tests/study.json", import.meta.url)
+  const study = JSON.parse(readFileSync(fixture, "utf8"))
   const ranked = await sampleLeaders(page)
   const address = (digit: string) => "0x" + "1".repeat(10) + digit + "1".repeat(29)
   const leader = { ...ranked.rows[0], address: address("a"), name: "Namesake" }
