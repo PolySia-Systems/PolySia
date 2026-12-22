@@ -180,10 +180,14 @@ export function observed(
   if (known && (!known.revision || known.revision === board.discovery?.revision)) return known
   const buyer = board.discovery?.buyers.find((r) => r.address === row.address)
   if ((buyer?.study || buyer?.automatic) && board.discovery && board.family === "predictions") {
-    const { revision, basis } = board.discovery
+    const { revision, basis, issuedMs } = board.discovery
+    // The response clock is floored to whole milliseconds.
+    const through = Number.isSafeInteger(issuedMs)
+      ? BigInt(issuedMs) * 1000000n + 999999n
+      : undefined
     const reading = studyReadings(
       row.address,
-      { buyer, revision, basis },
+      { buyer, revision, basis, through },
       !results && !!buyer.study
     )[id]
     if (

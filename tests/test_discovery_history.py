@@ -700,6 +700,7 @@ class Scheduled(TestCase):
         self.assertEqual((wallet.exposure.numerator, wallet.efficiency.numerator), ("100", "1000000000"))
         self.assertEqual(first.automatic.comparison.priority.below, 1)
         self.assertEqual(set(first.automatic.comparison.eligible), set(leaders))
+        self.assertEqual(first.automatic.comparison.unranked, [])
         self.assertEqual(first.automatic.revision, result.sample.revision)
         # Disjoint price contexts cannot change the denominator, even when
         # both added wallets would qualify for their own comparison.

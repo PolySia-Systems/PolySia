@@ -47,7 +47,9 @@ export type Reading = {
   revision?: string
   source?: string
 }
-type Evidence = Pick<DiscoveryEvidence, "revision" | "basis" | "buyer">
+type Evidence = Pick<DiscoveryEvidence, "revision" | "basis" | "buyer"> & {
+  through: bigint | undefined
+}
 type Readings = Partial<Record<FieldId, Reading>>
 
 const amount = (v: string | null) => (v === null ? "unknown" : signed(BigInt(v) * 10n ** 12n))
@@ -403,13 +405,47 @@ function windowEvidence(o: Outcomes, size: number) {
   return { cash, rate, gross, positive, negative }
 }
 
-function capturedReadings(c: CapturedResearch, observed: bigint): Readings {
+function matchesPanel(peer: NonNullable<CapturedResearch["comparison"]>, subject: string) {
+  // A control can come from an unranked participant in this same frozen panel.
+  if (![peer.eligible, peer.unranked, peer.pairs].every(Array.isArray)) return false
+  const members = [...peer.eligible, ...peer.unranked]
+  if (members.some((wallet) => !wallet || typeof wallet !== "string")) return false
+  const panel = new Set(members.map((wallet) => wallet.toLowerCase()))
+  return (
+    peer.address === subject &&
+    peer.eligible.includes(subject) &&
+    panel.size === members.length &&
+    peer.eligible.length === peer.priority.peers &&
+    peer.pairs.length === peer.priority.events &&
+    peer.pairs.every(
+      ({ wallet, event, control }) =>
+        typeof wallet === "string" &&
+        panel.has(wallet.toLowerCase()) &&
+        wallet.toLowerCase() !== subject.toLowerCase() &&
+        event &&
+        control
+    ) &&
+    new Set(peer.pairs.flatMap((p) => [p.event, p.control])).size === 2 * peer.pairs.length
+  )
+}
+
+function capturedReadings(
+  c: CapturedResearch,
+  observed: bigint,
+  through: bigint | undefined
+): Readings {
   const values: Readings = {}
   const detail = c.public
   const cutoff = detail.address === c.address ? instant(detail.captured_at) : undefined
   const known = (stamp: string | null | undefined) => {
     const at = instant(stamp)
-    return at !== undefined && cutoff !== undefined && at <= cutoff
+    return (
+      at !== undefined &&
+      cutoff !== undefined &&
+      through !== undefined &&
+      at <= cutoff &&
+      cutoff <= through
+    )
   }
   const reminder = detail.refresh_due ? " Refresh due at capture." : ""
   const pending = "Needs a scheduled standing and PnL lookup with spare attempts."
@@ -457,21 +493,12 @@ function capturedReadings(c: CapturedResearch, observed: bigint): Readings {
   const peer = c.comparison
   if (
     peer?.priority &&
-    peer.address === c.address &&
     r &&
     !r.interrupted &&
     peer.start_ms === r.start_ms &&
     peer.end_ms === r.through_ms + 1 &&
     peer.method === "matched-events.v1" &&
-    peer.eligible.includes(c.address) &&
-    new Set(peer.eligible.map((address) => address.toLowerCase())).size === peer.eligible.length &&
-    peer.excluded >= 0 &&
-    peer.pairs.every(
-      (p) => p.wallet.toLowerCase() !== c.address.toLowerCase() && p.event && p.control
-    ) &&
-    new Set(peer.pairs.flatMap((p) => [p.event, p.control])).size === 2 * peer.pairs.length &&
-    peer.eligible.length === peer.priority.peers &&
-    peer.pairs.length === peer.priority.events
+    matchesPanel(peer, c.address)
   ) {
     Object.assign(
       values,
@@ -484,7 +511,7 @@ function capturedReadings(c: CapturedResearch, observed: bigint): Readings {
           " to " +
           utc(peer.end_ms) +
           " · " +
-          peer.excluded +
+          peer.unranked.length +
           " excluded. Descriptive only.",
         " · replay"
       )
@@ -690,7 +717,7 @@ export function studyReadings(address: string, evidence: Evidence, offline = fal
   const observed = instant(evidence.basis.observed_at)
   if (c && !offline && address === c.address && observed !== undefined)
     return {
-      ...capturedReadings(c, observed),
+      ...capturedReadings(c, observed, evidence.through),
       ...Object.fromEntries(
         (["active_days", "markets", "average_buy"] as const).map((id) => [
           id,

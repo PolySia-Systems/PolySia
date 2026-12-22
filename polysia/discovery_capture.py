@@ -48,7 +48,7 @@ class ComparisonProof(Strict):
     start_ms: int
     end_ms: int
     eligible: list[Address]
-    excluded: int
+    unranked: list[Address]
     pairs: list[MatchedEvent]
 
 

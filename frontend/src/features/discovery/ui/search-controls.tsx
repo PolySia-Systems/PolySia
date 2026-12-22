@@ -165,13 +165,20 @@ function DatedResult({
             max={grant.completed}
             required
             defaultValue={String(record.cycle)}
-            disabled={blocked}
+            readOnly={d.pending}
+            disabled={!!d.uncertain || !grant.available}
           />
         </Label>
-        <Button type="submit" variant="outline" disabled={blocked}>
+        <Button type="submit" variant="outline" disabled={blocked} focusableWhenDisabled>
           Open check
         </Button>
-        <Button type="button" variant="outline" disabled={blocked} onClick={() => d.check(opened)}>
+        <Button
+          type="button"
+          variant="outline"
+          disabled={blocked}
+          focusableWhenDisabled
+          onClick={() => d.check(opened)}
+        >
           Latest result
         </Button>
       </form>

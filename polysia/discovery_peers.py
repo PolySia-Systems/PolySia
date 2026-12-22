@@ -124,7 +124,7 @@ def priorities(peers):
                 start_ms=start,
                 end_ms=end,
                 eligible=sorted(matches),
-                excluded=len(panel) - len(matches),
+                unranked=sorted(panel.keys() - matches.keys()),
                 pairs=[dict(event=g, wallet=a, control=c) for g, a, c in links],
             )
             results[address] = (rank, proof)

@@ -212,7 +212,7 @@ test("wire identities, status variants and independently owned representations s
   assert.equal(digest(edited), actual)
   delete schema.properties.address.pattern
   assert.notEqual(digest(edited), actual)
-  assert.equal(actual, "a741c30da6b90ee22f77a2df5a24809bb21ff8921571cec82834383924c6f22a")
+  assert.equal(actual, "ded0b55827f9c2dacbb0e25db066fe223a5a6e23e297bcc6287a167b364f6f80")
 })
 
 test("comparison reasons permit future tokens but never prose", () => {
@@ -663,6 +663,7 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
           discovery: {
             revision,
             basis,
+            issuedMs: supplied.known_ms + 2,
             buyers: [{ address: "a", automatic: { ...dated, ...change } }],
           },
         },
@@ -676,8 +677,16 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
     assert.equal(captured({}, "average_buy").value, "5.50")
     const curve = dated.public
     assert.equal(captured({}, "leader_curve").value, "2")
+    const publicValue = (change) => captured({ public: { ...curve, ...change } }).value
+    assert.equal(publicValue({ standing_at: "2024-02-29T23:59:59Z" }), "0")
+    assert.equal(publicValue({ standing_at: "2026-02-30T00:00:00Z" }), undefined)
+    const future = new Date(supplied.known_ms + 3).toISOString()
+    assert.equal(publicValue({ standing_at: future, captured_at: future }), undefined)
+    const sameMillisecond = curve.captured_at.replace("Z", "999999Z")
+    assert.equal(publicValue({ standing_at: sameMillisecond, captured_at: sameMillisecond }), "0")
     for (const patch of [
       { change: "-298" },
+      { series: [{ ...curve.series[0], at: "2026-02-30T00:00:00Z" }, curve.series[1]] },
       { series: [{ ...curve.series[0], value: null }, curve.series[1]] },
       { series: [...curve.series].reverse() },
       { series: [curve.series[0], curve.series[0]] },
@@ -761,7 +770,7 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
       start_ms: replay.start_ms,
       end_ms: replay.through_ms + 1,
       eligible: ["a", "b"],
-      excluded: 1,
+      unranked: ["c"],
       pairs: [first, second],
       address: "a",
       priority: {
@@ -779,6 +788,10 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
     assert.equal(captured(compared, "priority").value, "100.00")
     for (const patch of [
       { eligible: ["a", "a"] },
+      { unranked: undefined },
+      { unranked: [] },
+      { unranked: ["d"] },
+      { unranked: ["c", "a"] },
       { address: "b" },
       ...[
         first,

@@ -240,7 +240,7 @@ function history(
   return {
     data,
     historical,
-    board: data.sample && !historical ? sampleBoard(data.sample, cursor) : undefined,
+    board: data.sample && !historical ? sampleBoard(data.sample, data.now_ms, cursor) : undefined,
   }
 }
 export async function savedSearch(
@@ -273,7 +273,7 @@ export async function browseBuyers(
     throw new ReadError("This sample is no longer available. Reopen the search to check it.")
   return board
 }
-function sampleBoard({ ranked, ...discovery }: Sample, cursor?: string): Board {
+function sampleBoard({ ranked, ...discovery }: Sample, issuedMs: number, cursor?: string): Board {
   const { basis, buyers: returned } = discovery
   const { page, order, total } = discovery.window
   const first = page === 1 && order === "seed"
@@ -309,7 +309,7 @@ function sampleBoard({ ranked, ...discovery }: Sample, cursor?: string): Board {
   const [leader, ...others] = ranked.rows
   return {
     ...ranked,
-    discovery: { ...discovery, buyers, withheld: returned.length - buyers.length },
+    discovery: { ...discovery, issuedMs, buyers, withheld: returned.length - buyers.length },
     rows: leader ? [leader, ...entries, ...others] : entries,
   }
 }
