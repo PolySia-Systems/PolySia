@@ -136,6 +136,8 @@ def cohort(boards, events):
                  observed_at=events["observed_at"], more=events["more"],
                  boards=[dict(period=b["period"], observed_at=b["observed_at"], size=len(b["rows"]),
                               more=bool(b["next_cursor"])) for b in boards])
+    if events.get("panels"):
+        basis["panels"] = events["panels"]
     revision = digest([basis, boards, events])
     findings = {}
     for address in outside:

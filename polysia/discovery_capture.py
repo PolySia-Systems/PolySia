@@ -40,15 +40,21 @@ class MatchedEvent(Strict):
     control: str
 
 
-class ComparisonProof(Strict):
+class PanelMember(Strict):
     address: Address
-    priority: PeerRank
+    priority: PeerRank | None
+
+
+class ComparisonPanel(Strict):
     method: Literal["matched-events.v1"]
-    panel: ObservationId
     start_ms: int
     end_ms: int
-    eligible: list[Address]
-    unranked: list[Address]
+    members: list[PanelMember]
+
+
+class ComparisonProof(Strict):
+    address: Address
+    panel: ObservationId
     pairs: list[MatchedEvent]
 
 
@@ -127,7 +133,7 @@ def capture(boards, events, previous, allowance, cycle):
     prior = previous.get("automatic", {}) if previous else {}
     with connect() as db:
         db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-        copies, stamp = available(db, addresses, observed, previous, cycle)
+        copies, stamp, panels = available(db, addresses, observed, previous, cycle)
     # Give a different outside buyer the first opportunity for additional
     # evidence each cycle. No fan-out. Only the pre-authorized surplus is used.
     start = cycle % len(addresses)
@@ -144,4 +150,4 @@ def capture(boards, events, previous, allowance, cycle):
         )
         facts = copies.get(address, dict(copy_status="no_replay"))
         findings[address] = Automatic(public=public, wallet_inventory=receipts.get(address), **facts).model_dump()
-    return dict(events, automatic=findings, replay_stamp=stamp)
+    return dict(events, automatic=findings, replay_stamp=stamp, panels=panels)

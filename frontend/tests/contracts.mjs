@@ -212,7 +212,7 @@ test("wire identities, status variants and independently owned representations s
   assert.equal(digest(edited), actual)
   delete schema.properties.address.pattern
   assert.notEqual(digest(edited), actual)
-  assert.equal(actual, "ded0b55827f9c2dacbb0e25db066fe223a5a6e23e297bcc6287a167b364f6f80")
+  assert.equal(actual, "15733cb3fd1a91d2acf8a20e032450557ed810dda97af491341c0c1b0eeedc4e")
 })
 
 test("comparison reasons permit future tokens but never prose", () => {
@@ -656,13 +656,13 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
         ambiguous: 0,
       },
     }
-    const captured = (change = {}, key = "realized") =>
+    const captured = (change = {}, key = "realized", panels) =>
       observed(
         {
           ...simulated,
           discovery: {
             revision,
-            basis,
+            basis: { ...basis, panels },
             issuedMs: supplied.known_ms + 2,
             buyers: [{ address: "a", automatic: { ...dated, ...change } }],
           },
@@ -764,34 +764,51 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
     }
     const first = { event: "1", wallet: "b", control: "3" }
     const second = { event: "2", wallet: "c", control: "4" }
-    const comparison = {
-      method: "matched-events.v1",
-      panel: revision,
-      start_ms: replay.start_ms,
-      end_ms: replay.through_ms + 1,
-      eligible: ["a", "b"],
-      unranked: ["c"],
-      pairs: [first, second],
-      address: "a",
+    const comparison = { panel: revision, pairs: [first, second], address: "a" }
+    const priority = {
+      score: { numerator: "200", denominator: "2" },
+      below: 1,
+      tied: 1,
+      peers: 2,
+      events: 2,
+      survives: false,
+      lower: "-3341292",
+      without_best: "0",
+    }
+    const aMember = { address: "a", priority }
+    const bMember = {
+      address: "b",
       priority: {
-        score: { numerator: "200", denominator: "2" },
-        below: 1,
-        tied: 1,
-        peers: 2,
-        events: 2,
-        survives: false,
-        lower: "-3341292",
-        without_best: "0",
+        ...priority,
+        below: 0,
+        lower: "-4000000",
+        score: { numerator: "0", denominator: "2" },
       },
     }
+    const unranked = { address: "c", priority: null }
+    const panel = {
+      method: "matched-events.v1",
+      start_ms: replay.start_ms,
+      end_ms: replay.through_ms + 1,
+      members: [aMember, bMember, unranked],
+    }
     const compared = { copy_status: "recorded_replay", copy_result: replay, comparison }
-    assert.equal(captured(compared, "priority").value, "100.00")
+    const panels = { [revision]: panel }
+    // Only the subject needs to be on this page. Its matched control can be unranked.
+    assert.equal(captured(compared, "priority", panels).value, "100.00")
+    assert.equal(captured(compared, "priority").value, undefined)
+    for (const members of [
+      [aMember, aMember, unranked],
+      [aMember, bMember],
+      [aMember, bMember, { ...unranked, address: "d" }],
+      [aMember, bMember, unranked, { ...unranked, address: "a" }],
+      [aMember, { ...bMember, priority: aMember.priority }, unranked],
+    ]) {
+      const bad = { [revision]: { ...panel, members } }
+      assert.equal(captured(compared, "priority", bad).value, undefined)
+      assert.equal(captured(compared, "copy_net", bad).value, "9.00")
+    }
     for (const patch of [
-      { eligible: ["a", "a"] },
-      { unranked: undefined },
-      { unranked: [] },
-      { unranked: ["d"] },
-      { unranked: ["c", "a"] },
       { address: "b" },
       ...[
         first,
@@ -801,8 +818,8 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
       ].map((item) => ({ pairs: [first, item] })),
     ]) {
       const broken = { ...compared, comparison: { ...comparison, ...patch } }
-      assert.equal(captured(broken, "priority").value, undefined)
-      assert.equal(captured(broken, "copy_net").value, "9.00")
+      assert.equal(captured(broken, "priority", panels).value, undefined)
+      assert.equal(captured(broken, "copy_net", panels).value, "9.00")
     }
     const fromReplay = (change = {}, key = "profit_gap") =>
       captured({ copy_status: "recorded_replay", copy_result: { ...replay, ...change } }, key)

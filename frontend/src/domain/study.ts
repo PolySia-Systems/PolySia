@@ -405,34 +405,55 @@ function windowEvidence(o: Outcomes, size: number) {
   return { cash, rate, gross, positive, negative }
 }
 
-function matchesPanel(peer: NonNullable<CapturedResearch["comparison"]>, subject: string) {
-  // A control can come from an unranked participant in this same frozen panel.
-  if (![peer.eligible, peer.unranked, peer.pairs].every(Array.isArray)) return false
-  const members = [...peer.eligible, ...peer.unranked]
-  if (members.some((wallet) => !wallet || typeof wallet !== "string")) return false
-  const panel = new Set(members.map((wallet) => wallet.toLowerCase()))
-  return (
-    peer.address === subject &&
-    peer.eligible.includes(subject) &&
-    panel.size === members.length &&
-    peer.eligible.length === peer.priority.peers &&
-    peer.pairs.length === peer.priority.events &&
-    peer.pairs.every(
-      ({ wallet, event, control }) =>
-        typeof wallet === "string" &&
-        panel.has(wallet.toLowerCase()) &&
-        wallet.toLowerCase() !== subject.toLowerCase() &&
-        event &&
-        control
-    ) &&
-    new Set(peer.pairs.flatMap((p) => [p.event, p.control])).size === 2 * peer.pairs.length
+function panelReading(c: CapturedResearch, panels: Evidence["basis"]["panels"]) {
+  const proof = c.comparison
+  const panel = proof && panels?.[proof.panel]
+  if (
+    !proof ||
+    !panel ||
+    proof.address !== c.address ||
+    panel.method !== "matched-events.v1" ||
+    !Array.isArray(panel.members) ||
+    !Array.isArray(proof.pairs)
   )
+    return
+  const members = new Set(panel.members.map((m) => m.address.toLowerCase()))
+  const ranked = panel.members.flatMap((m) => (m.priority ? [m.priority] : []))
+  const priority = panel.members.find((m) => m.address === c.address)?.priority
+  // Check membership and the partition of places, without ranking the evidence again.
+  if (
+    !priority ||
+    members.size !== panel.members.length ||
+    ranked.some(
+      (r) =>
+        r.peers !== ranked.length ||
+        r.below !== ranked.filter((x) => x.below < r.below).length ||
+        r.tied !== ranked.filter((x) => x.below === r.below).length
+    )
+  )
+    return
+  const pairs = proof.pairs
+  if (
+    pairs.length !== priority.events ||
+    pairs.some(
+      ({ wallet, event, control }) =>
+        !wallet ||
+        !members.has(wallet.toLowerCase()) ||
+        wallet.toLowerCase() === c.address.toLowerCase() ||
+        !event ||
+        !control
+    ) ||
+    new Set(pairs.flatMap((p) => [p.event, p.control])).size !== 2 * pairs.length
+  )
+    return
+  return { panel, priority, source: proof.panel, excluded: members.size - ranked.length }
 }
 
 function capturedReadings(
   c: CapturedResearch,
   observed: bigint,
-  through: bigint | undefined
+  through: bigint | undefined,
+  panels: Evidence["basis"]["panels"]
 ): Readings {
   const values: Readings = {}
   const detail = c.public
@@ -490,28 +511,26 @@ function capturedReadings(
     BigInt(copy.through_ms) * 1000000n <= observed
       ? copy
       : undefined
-  const peer = c.comparison
+  const peer = panelReading(c, panels)
   if (
-    peer?.priority &&
+    peer &&
     r &&
     !r.interrupted &&
-    peer.start_ms === r.start_ms &&
-    peer.end_ms === r.through_ms + 1 &&
-    peer.method === "matched-events.v1" &&
-    matchesPanel(peer, c.address)
+    peer.panel.start_ms === r.start_ms &&
+    peer.panel.end_ms === r.through_ms + 1
   ) {
     Object.assign(
       values,
       evidenceReadings(
-        { priority: peer.priority, source: peer.panel },
+        { priority: peer.priority, source: peer.source },
         " " +
-          peer.method +
+          peer.panel.method +
           " · " +
-          utc(peer.start_ms) +
+          utc(peer.panel.start_ms) +
           " to " +
-          utc(peer.end_ms) +
+          utc(peer.panel.end_ms) +
           " · " +
-          peer.unranked.length +
+          peer.excluded +
           " excluded. Descriptive only.",
         " · replay"
       )
@@ -717,7 +736,7 @@ export function studyReadings(address: string, evidence: Evidence, offline = fal
   const observed = instant(evidence.basis.observed_at)
   if (c && !offline && address === c.address && observed !== undefined)
     return {
-      ...capturedReadings(c, observed, evidence.through),
+      ...capturedReadings(c, observed, evidence.through, evidence.basis.panels),
       ...Object.fromEntries(
         (["active_days", "markets", "average_buy"] as const).map((id) => [
           id,

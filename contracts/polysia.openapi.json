@@ -1767,29 +1767,45 @@
         "title": "Compare",
         "type": "object"
       },
+      "ComparisonPanel": {
+        "additionalProperties": false,
+        "properties": {
+          "end_ms": {
+            "title": "End Ms",
+            "type": "integer"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/PanelMember"
+            },
+            "title": "Members",
+            "type": "array"
+          },
+          "method": {
+            "const": "matched-events.v1",
+            "title": "Method",
+            "type": "string"
+          },
+          "start_ms": {
+            "title": "Start Ms",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "method",
+          "start_ms",
+          "end_ms",
+          "members"
+        ],
+        "title": "ComparisonPanel",
+        "type": "object"
+      },
       "ComparisonProof": {
         "additionalProperties": false,
         "properties": {
           "address": {
             "pattern": "^0x[0-9a-fA-F]{40}$",
             "title": "Address",
-            "type": "string"
-          },
-          "eligible": {
-            "items": {
-              "pattern": "^0x[0-9a-fA-F]{40}$",
-              "type": "string"
-            },
-            "title": "Eligible",
-            "type": "array"
-          },
-          "end_ms": {
-            "title": "End Ms",
-            "type": "integer"
-          },
-          "method": {
-            "const": "matched-events.v1",
-            "title": "Method",
             "type": "string"
           },
           "pairs": {
@@ -1803,32 +1819,11 @@
             "pattern": "^[a-f0-9]{64}$",
             "title": "Panel",
             "type": "string"
-          },
-          "priority": {
-            "$ref": "#/components/schemas/PeerRank"
-          },
-          "start_ms": {
-            "title": "Start Ms",
-            "type": "integer"
-          },
-          "unranked": {
-            "items": {
-              "pattern": "^0x[0-9a-fA-F]{40}$",
-              "type": "string"
-            },
-            "title": "Unranked",
-            "type": "array"
           }
         },
         "required": [
           "address",
-          "priority",
-          "method",
           "panel",
-          "start_ms",
-          "end_ms",
-          "eligible",
-          "unranked",
           "pairs"
         ],
         "title": "ComparisonProof",
@@ -6769,6 +6764,32 @@
         "title": "Panel",
         "type": "object"
       },
+      "PanelMember": {
+        "additionalProperties": false,
+        "properties": {
+          "address": {
+            "pattern": "^0x[0-9a-fA-F]{40}$",
+            "title": "Address",
+            "type": "string"
+          },
+          "priority": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PeerRank"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "address",
+          "priority"
+        ],
+        "title": "PanelMember",
+        "type": "object"
+      },
       "Payout": {
         "description": "Terminal payout in USD per share, including zero.",
         "maxLength": 80,
@@ -9871,6 +9892,14 @@
           "overlap": {
             "title": "Overlap",
             "type": "integer"
+          },
+          "panels": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ComparisonPanel"
+            },
+            "default": {},
+            "title": "Panels",
+            "type": "object"
           },
           "participants": {
             "title": "Participants",

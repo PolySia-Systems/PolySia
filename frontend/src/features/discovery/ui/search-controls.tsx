@@ -120,6 +120,9 @@ function DatedResult({
   format: (ms: number) => string
 }) {
   const { record, opened, status } = d
+  // A failed read keeps the draft. Every successful read replaces its receipt,
+  // even when Latest returns the same cycle. Keep the focused input mounted.
+  const [edit, setEdit] = useState<{ record: typeof record; value: string }>()
   const grant = status?.history.find((g) => g.search === opened)
   if (!record || !opened || !grant) return null
   const blocked = d.pending || !!d.uncertain || !grant.available
@@ -157,14 +160,14 @@ function DatedResult({
         <Label>
           Check{" "}
           <Input
-            key={opened + record.cycle}
             name="cycle"
             className="w-24"
             type="number"
             min={1}
             max={grant.completed}
             required
-            defaultValue={String(record.cycle)}
+            value={edit?.record === record ? edit.value : String(record.cycle)}
+            onChange={(event) => setEdit({ record, value: event.currentTarget.value })}
             readOnly={d.pending}
             disabled={!!d.uncertain || !grant.available}
           />

@@ -457,7 +457,7 @@ def read_leg(db, run, cfg, state):
 def available(db, addresses, cutoff, previous=None, cycle=0):
     """Bound journal work, never select by outcome. The caller holds one read-only snapshot."""
     if not addresses:
-        return {}, None
+        return {}, None, {}
     # Empty and inapplicable runs cannot displace a usable recording. Prefer
     # explicitly paired followers, then the latest start. Never resolve a tie
     # by profitability, arrival order or an arbitrary UUID.
@@ -492,7 +492,7 @@ def available(db, addresses, cutoff, previous=None, cycle=0):
     answers = {a: dict(copy_status="ambiguous_replay") for a, v in choices.items() if not v}
     queue = [a for a, v in choices.items() if v]
     if not queue:
-        return answers, None
+        return answers, None, {}
     limit = 24
     offset = (cycle * limit) % len(queue) if len(queue) > limit else 0
     selected = (queue[offset:] + queue[:offset])[:limit]
@@ -521,7 +521,7 @@ def available(db, addresses, cutoff, previous=None, cycle=0):
         return {
             key: {k: v for k, v in entry.items() if k in ("copy_status", "copy_result", "comparison")}
             for key, entry in previous["automatic"].items()
-        }, stamp
+        }, stamp, previous.get("panels", {})
     sources = {key: (cfg, state) for key, cfg, state, _ in records}
 
     def resolve(run):
@@ -544,6 +544,7 @@ def available(db, addresses, cutoff, previous=None, cycle=0):
         answers[address] = dict(copy_result=result.model_dump(), copy_status="recorded_replay")
         if not follower["interrupted"]:
             peers[address] = follower
-    for address, (rank, proof) in discovery_peers.priorities(peers).items():
-        answers[address]["comparison"] = dict(proof, address=address, priority=rank.model_dump())
-    return answers, stamp
+    comparisons, panels = discovery_peers.priorities(peers)
+    for address, proof in comparisons.items():
+        answers[address]["comparison"] = proof
+    return answers, stamp, panels

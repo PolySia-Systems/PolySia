@@ -75,7 +75,7 @@ def priorities(peers):
         evidence = decisions(leg["events"])
         contexts = tuple(sorted({ctx for ctx, _ in evidence.values()}))
         groups[basis["start_ms"], basis["end_ms"], contexts][address] = evidence
-    results = {}
+    results, panels = {}, {}
     for (start, end, contexts), panel in groups.items():
         if len(panel) < 2:
             continue
@@ -115,17 +115,18 @@ def priorities(peers):
             margin = Decimal(1_000_000) * (8 * Decimal(20 * len(panel)).ln() / n).sqrt()
             lower = int((mean - margin).to_integral_value(rounding=ROUND_FLOOR))
             subjects.append(metrics.Subject(address=address, peer=dict(events=contrasts, lower=lower)))
-        panel_id = digest([start, end, contexts, sorted(panel), matches])
-        for address, rank in metrics.rankings(subjects).items():
-            links = matches[address]
-            proof = dict(
-                method="matched-events.v1",
+        ranks = metrics.rankings(subjects)
+        if not ranks:
+            continue
+        members = [
+            dict(address=a, priority=ranks[a].model_dump() if a in ranks else None) for a in sorted(panel)
+        ]
+        panel_id = digest([start, end, contexts, members, matches])
+        panels[panel_id] = dict(method="matched-events.v1", start_ms=start, end_ms=end, members=members)
+        for address in ranks:
+            results[address] = dict(
+                address=address,
                 panel=panel_id,
-                start_ms=start,
-                end_ms=end,
-                eligible=sorted(matches),
-                unranked=sorted(panel.keys() - matches.keys()),
-                pairs=[dict(event=g, wallet=a, control=c) for g, a, c in links],
+                pairs=[dict(event=g, wallet=a, control=c) for g, a, c in matches[address]],
             )
-            results[address] = (rank, proof)
-    return results
+    return results, panels
