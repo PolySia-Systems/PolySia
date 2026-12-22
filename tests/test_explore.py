@@ -76,6 +76,8 @@ class DiscoverySampleTests(TestCase):
         from unittest.mock import MagicMock
         cur = MagicMock()
         rows = [dict(published=keys) for keys in (["a","b","c"], ["a","b","c"], ["b","a","c"])]
+        # No scheduled revision matches. Search the distinct one-off publications.
+        cur.execute.return_value.fetchone.return_value = None
         cur.execute.return_value.fetchall.return_value = rows
         with (patch.object(jobs, "locked") as lock, patch.object(jobs, "pages") as pages,
               patch.object(jobs, "current_pages", return_value=True),
