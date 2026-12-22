@@ -54,31 +54,34 @@ export function useRankingSort(sort: Metric, visible: boolean) {
   const sortFocus = useRef<HTMLElement | null>(null)
   const previousHeader = useRef<HTMLButtonElement | null>(null)
   // Observe the actual column. The sidebar, table and view switch reflow independently.
-  const observeSort = useCallback((element: HTMLButtonElement) => {
-    const fit = () => {
-      if (element.id === "rank-by-volume") setCompactSort(!element.getClientRects().length)
-      if (!element.getClientRects().length && sortFocus.current === element)
-        sortMenu.current?.querySelector<HTMLElement>('[role="combobox"]')?.focus()
-    }
-    const observer = new ResizeObserver(fit)
-    observer.observe(element)
-    const remember = () => {
-      sortFocus.current = element
-      previousHeader.current = element
-    }
-    const forget = () => {
-      if (element.getClientRects().length) sortFocus.current = null
-    }
-    element.addEventListener("focus", remember)
-    element.addEventListener("blur", forget)
-    fit()
-    return () => {
-      observer.disconnect()
-      element.removeEventListener("focus", remember)
-      element.removeEventListener("blur", forget)
-      if (sortFocus.current === element) sortFocus.current = null
-    }
-  }, [])
+  const observeSort = useCallback(
+    (element: HTMLButtonElement) => {
+      const fit = () => {
+        if (element.id !== "rank-by-" + sort) setCompactSort(!element.getClientRects().length)
+        if (!element.getClientRects().length && sortFocus.current === element)
+          sortMenu.current?.querySelector<HTMLElement>('[role="combobox"]')?.focus()
+      }
+      const observer = new ResizeObserver(fit)
+      observer.observe(element)
+      const remember = () => {
+        sortFocus.current = element
+        previousHeader.current = element
+      }
+      const forget = () => {
+        if (element.getClientRects().length) sortFocus.current = null
+      }
+      element.addEventListener("focus", remember)
+      element.addEventListener("blur", forget)
+      fit()
+      return () => {
+        observer.disconnect()
+        element.removeEventListener("focus", remember)
+        element.removeEventListener("blur", forget)
+        if (sortFocus.current === element) sortFocus.current = null
+      }
+    },
+    [sort]
+  )
   useLayoutEffect(() => {
     const previous = sortFocus.current
     if (
@@ -114,4 +117,47 @@ export function useRankingSort(sort: Metric, visible: boolean) {
       },
     },
   }
+}
+
+// A single Compare action moves between the toolbar and the sticky footer.
+// Only carry focus across the move when the old instance actually owned it.
+export function useComparisonFocus() {
+  const moving = useRef(false)
+  const origin = useRef<HTMLButtonElement | null>(null)
+  const attachCompare = useCallback((button: HTMLButtonElement) => {
+    if (moving.current && document.activeElement === document.body)
+      button.focus({ preventScroll: true })
+    moving.current = false
+    return () => {
+      moving.current = document.activeElement === button
+    }
+  }, [])
+
+  function fromInspector(trigger: HTMLButtonElement) {
+    if (!trigger.matches(":focus-visible")) return
+    requestAnimationFrame(() => {
+      const back = document.getElementById("back-to-trader")
+      if (
+        !back?.getClientRects().length ||
+        trigger.getClientRects().length ||
+        (document.activeElement !== document.body && document.activeElement !== trigger)
+      )
+        return
+      origin.current = trigger
+      back.focus()
+    })
+  }
+  function restoreDetails(address?: string) {
+    const trigger = origin.current
+    origin.current = null
+    requestAnimationFrame(() => {
+      if (trigger?.getClientRects().length) trigger.focus()
+      else {
+        const row = document.getElementById("inspect-" + address)
+        if (row?.getClientRects().length) row.focus()
+        else document.getElementById("rankings-heading")?.focus()
+      }
+    })
+  }
+  return { attachCompare, fromInspector, restoreDetails }
 }

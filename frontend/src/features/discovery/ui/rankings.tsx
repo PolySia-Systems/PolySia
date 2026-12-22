@@ -1,8 +1,7 @@
 import type { Activation } from "../state/use-rankings"
 import { Label } from "@/components/ui/label"
 import { Button } from "@/components/ui/button"
-import { walletSet } from "@/domain/wallet"
-import { comparisonLimit, type Selection } from "../state/comparison"
+import type { Selection } from "../state/comparison"
 import {
   createContext,
   memo,
@@ -50,6 +49,8 @@ import { columnScale, MetricValue } from "@/financial/values"
 import {
   presentation,
   metricOptions,
+  rankedMetrics,
+  traderIdentities,
   metrics,
   type Board,
   type Trader,
@@ -60,8 +61,9 @@ const columnLayout: Record<string, string> = {
   pick: "w-[3.375rem] p-0 @max-[43rem]:w-target @max-[18rem]:row-span-2",
   rank: "text-center w-[3.25rem] p-0 wrap-anywhere text-muted-foreground @max-[43rem]:w-10 @max-[36rem]:w-8 @max-[36rem]:text-xs @max-[18rem]:w-auto @max-[18rem]:text-start",
   name: "@max-[36rem]:px-1 @max-[18rem]:col-start-2 @max-[18rem]:px-0",
-  pnl: "w-[22%] text-end @max-[47rem]:w-[10.25rem] @max-[36rem]:w-[39%] @max-[24rem]:w-[9.125rem] @max-[36rem]:ps-0.5 @max-[36rem]:pe-2.5 @max-[18rem]:col-span-full @max-[18rem]:w-auto @max-[18rem]:px-0 @max-[18rem]:text-start",
-  volume: "w-[22%] text-end @max-[36rem]:hidden",
+  primary:
+    "w-[22%] text-end @max-[36rem]:font-semibold @max-[47rem]:w-[10.25rem] @max-[36rem]:w-[39%] @max-[24rem]:w-[9.875rem] @max-[22rem]:w-[9rem] @max-[36rem]:ps-0.5 @max-[36rem]:pe-2.5 @max-[18rem]:col-span-full @max-[18rem]:w-auto @max-[18rem]:px-0 @max-[18rem]:text-start",
+  secondary: "w-[22%] text-end @max-[36rem]:hidden",
   detail:
     "w-10 text-muted-foreground @max-[43rem]:w-7 @max-[43rem]:px-0 @max-[36rem]:hidden group-data-[current=true]:text-primary",
 }
@@ -90,7 +92,7 @@ type Props = {
 // Keep renderer identities stable when new evidence arrives or the host reflows.
 // Context supplies current callbacks and evidence without remounting the controls.
 const RankingContext = createContext<
-  (Props & { wallets: ReturnType<typeof walletSet>; priority?: FieldId }) | null
+  (Props & { wallets: ReturnType<typeof traderIdentities>; priority?: FieldId }) | null
 >(null)
 function useRanking() {
   const value = useContext(RankingContext)
@@ -134,19 +136,21 @@ function Pick({
   row: { id: string; original: Trader; getCanSelect: () => boolean; getIsSelected: () => boolean }
 }) {
   const {
-    selection: { toggle },
+    selection: { toggle, toggleLabel },
     wallets,
   } = useRanking()
   const disabled = !row.getCanSelect()
+  const label = toggleLabel(row.id)
   return (
     <Label
       className="relative z-10 flex min-h-target min-w-target items-center justify-center cursor-pointer"
-      title={disabled ? "Choose up to " + comparisonLimit + " traders" : "Add to comparison"}
+      title={label}
     >
       <Checkbox
         checked={row.getIsSelected()}
         disabled={disabled}
         aria-label={"Compare " + wallets.name(row.original)}
+        aria-description={disabled ? label : undefined}
         onCheckedChange={() => toggle(row.id)}
       />
     </Label>
@@ -307,7 +311,8 @@ export const Rankings = memo(function Rankings(props: Props) {
   }, [])
   const view = presentationState(layout, room, rem)
   const cellClass = (key: string) => {
-    if (!layout) return columnLayout[key]
+    if (!layout)
+      return columnLayout[key] ?? columnLayout[key === board.sort ? "primary" : "secondary"]
     return (
       (key === "name" || key === "pick" ? columnLayout[key] : "text-end wrap-anywhere") +
       " " +
@@ -317,9 +322,10 @@ export const Rankings = memo(function Rankings(props: Props) {
     )
   }
   const { rowSelection, canToggle } = selection
-  const wallets = useMemo(() => walletSet(board.rows.map((r) => r.address)), [board.rows])
+  const wallets = useMemo(() => traderIdentities(board.rows), [board.rows])
   const columns = useMemo(() => {
     const available = board.discovery ? [] : metricOptions(board.family)
+    const [primary, ...secondaryMetrics] = rankedMetrics(board)
     const scales = new Map(
       available.map((metric) => [metric, columnScale(board.rows.map((row) => row[metric]))])
     )
@@ -343,7 +349,7 @@ export const Rankings = memo(function Rankings(props: Props) {
         cell: Inspect,
       }),
       ...(board.discovery ? measures : []),
-      ...available.map((metric, index) =>
+      ...available.map((metric) =>
         column.accessor(metric, {
           header: heading(metric),
           cell: ({ row }) => {
@@ -357,16 +363,19 @@ export const Rankings = memo(function Rankings(props: Props) {
                   decimals={scales.get(metric)}
                   value={row.original[metric]}
                 />
-                {index === 0 &&
-                  available.slice(1).map((secondary) => (
+                {metric === primary &&
+                  secondaryMetrics.map((secondary) => (
                     <small
                       key={secondary}
-                      className="hidden @max-[36rem]:block text-xs leading-tight mt-0.5 text-muted-foreground wrap-anywhere"
+                      className="hidden @max-[36rem]:block font-normal text-xs leading-tight mt-0.5 text-muted-foreground wrap-anywhere"
                     >
-                      <span className="hidden @max-[18rem]:inline">{metrics[secondary]} </span>
+                      <span className={secondary === "pnl" ? "" : "sr-only"}>
+                        {metrics[secondary]}{" "}
+                      </span>
                       <MetricValue
                         kind={presentation[secondary]}
                         value={row.original[secondary]}
+                        decimals={scales.get(secondary)}
                       />{" "}
                       {board.definitions[secondary].unit}
                     </small>

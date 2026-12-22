@@ -9,7 +9,6 @@ import { observationTime, providerTime } from "@/platform/format/time"
 import { lazy, Suspense, useState, useRef } from "react"
 import {
   ArrowLeft,
-  ArrowRight,
   CalendarDays,
   ChartColumn,
   PanelRightClose,
@@ -32,6 +31,7 @@ import {
 } from "@/components/ui/sheet"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ChoiceMenu, Segments, ReadFailure } from "@/components/controls"
+import { RankingCard } from "./ui/ranking-card"
 import { Rankings } from "./ui/rankings"
 import { useColumns } from "./state/use-columns"
 import { Comparison, EvidenceSheet, TraderDetails, useAboveViewport } from "./ui/evidence"
@@ -42,15 +42,19 @@ import {
   type Trader,
   type Period,
 } from "@/features/discovery/model/markets"
-import { rankingLabel, markets, periods, topics } from "./model/scope"
+import { rankingLabel, marketScope, markets, periods, topics } from "./model/scope"
 import { useRankings, type Activation } from "./state/use-rankings"
 import { WorkspaceNotice } from "@/workspace/shell"
 import { Badge } from "@/components/ui/badge"
 import { useStanding } from "./state/use-standing"
 import { comparisonLimit } from "./state/comparison"
 import type { Target } from "@/domain/target"
-import { views, useRankingPanes, useRankingSort } from "./ui/ranking-layout"
+import { views, useRankingPanes, useRankingSort, useComparisonFocus } from "./ui/ranking-layout"
 const RankChart = lazy(() => import("./ui/rank-chart"))
+// Share the spare width after measuring the labels. Equal columns split long words.
+const rankingFilter =
+  "@max-[46rem]:flex-auto @max-[36rem]:[&>svg:first-child]:hidden @max-[36rem]:gap-1 @max-[22rem]:px-1 @max-[18rem]:w-full"
+
 function InspectionSteps({
   gesture,
   board,
@@ -151,7 +155,7 @@ export function Discovery({
 }) {
   const [actionsAbove, observeActions] = useAboveViewport(true)
   const [hidePanel, setHidePanel] = useState(false)
-  const [dismissed, dismiss] = useState<string>()
+  const { attachCompare, fromInspector, restoreDetails } = useComparisonFocus()
   const { view, narrow, singlePane, observeViewControls, chooseView, positionChart } =
     useRankingPanes()
   const {
@@ -232,7 +236,7 @@ export function Discovery({
       else rankStart.current?.focus()
     })
   }
-  const { rows, hidden, clear } = comparison
+  const { rows, hidden, hiddenBoard, clear, closePreview } = comparison
   const hasRows = !!board?.rows.length
   const compareBelow =
     actionsAbove && rows.length > 1 && hasRows && !chartOnly && (!narrow || view === "table")
@@ -250,24 +254,39 @@ export function Discovery({
   const summary = board
     ? comparisonView(comparison, board, !!isStale || (!sample && query.isFetching))
     : null
-  const pairKey = rows.map((r) => r.address).join("/")
+  const returnScope =
+    hiddenBoard &&
+    !hiddenBoard.discovery &&
+    board &&
+    !sample &&
+    (hiddenBoard.family !== board.family ||
+      hiddenBoard.period !== board.period ||
+      hiddenBoard.category !== board.category)
+      ? marketScope(
+          hiddenBoard.family,
+          hiddenBoard.period,
+          hiddenBoard.sort,
+          hiddenBoard.category ?? undefined
+        )
+      : undefined
   const preview =
     !narrow &&
     !chartOnly &&
     !sample &&
     !restoreInspection &&
     rows.length >= 2 &&
-    pairKey !== dismissed
+    !comparison.previewClosed
   const compareAction = (
     <Button
       id="compare-traders"
+      ref={attachCompare}
       className={compareClass}
       variant={rows.length >= 2 ? "default" : "ghost"}
       onClick={(event) => {
-        dismiss(pairKey)
+        closePreview()
         compare(event.currentTarget)
       }}
-      disabled={!hasRows}
+      disabled={!hasRows || !!hidden}
     >
       {compareLabel}
     </Button>
@@ -306,7 +325,7 @@ export function Discovery({
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mb-2 @min-[57rem]:mb-3">
         <h1
           id="rankings-heading"
-          className="me-auto @max-[36rem]:text-[1.55rem] @max-[22rem]:text-xl"
+          className="me-auto @max-[36rem]:text-[1.55rem] @max-[24rem]:text-[1.375rem] @max-[22rem]:text-xl"
           ref={rankStart}
           tabIndex={-1}
         >
@@ -361,6 +380,9 @@ export function Discovery({
             <Button
               variant="outline"
               className="@max-[36rem]:px-2 @max-[36rem]:text-xs"
+              title={
+                discovery.advanced ? "Return to the rankings" : "Find buyers outside the rankings"
+              }
               aria-expanded={discovery.advanced}
               onClick={() => {
                 chooseView("table")
@@ -368,7 +390,7 @@ export function Discovery({
               }}
             >
               <SlidersHorizontal className="@max-[36rem]:hidden" />
-              {discovery.advanced ? "Back to Standard" : "Find traders"}
+              {discovery.advanced ? "Back to Standard" : "Buyer research"}
             </Button>
           )}
           {compareBelow ? (
@@ -406,7 +428,7 @@ export function Discovery({
         <div className="flex flex-1 flex-wrap min-w-0 items-center gap-2 @max-[46rem]:basis-full @max-[18rem]:flex-col @max-[18rem]:items-stretch">
           {family === "predictions" && (
             <ChoiceMenu
-              className="@max-[46rem]:flex-1 @max-[36rem]:text-caption @max-[18rem]:w-full @max-[36rem]:[&>svg:first-child]:hidden @max-[36rem]:px-2 @max-[36rem]:gap-1"
+              className={rankingFilter}
               label="Category"
               icon={<SlidersHorizontal />}
               options={topics}
@@ -415,7 +437,7 @@ export function Discovery({
             />
           )}
           <ChoiceMenu
-            className="@max-[46rem]:flex-1 @max-[36rem]:text-caption @max-[18rem]:w-full @max-[36rem]:[&>svg:first-child]:hidden @max-[36rem]:px-2 @max-[36rem]:gap-1"
+            className={rankingFilter}
             label="Period"
             icon={<CalendarDays />}
             options={periods}
@@ -428,7 +450,7 @@ export function Discovery({
                 label="Rank by"
                 options={metrics}
                 prefix="By "
-                className="min-w-[5.5rem] @max-[36rem]:text-caption @max-[36rem]:px-2 @max-[36rem]:gap-1 @max-[18rem]:w-full"
+                className={"min-w-[5.5rem] " + rankingFilter}
                 value={sort}
                 onChange={sortBy}
               />
@@ -479,8 +501,22 @@ export function Discovery({
 
       {hidden > 0 && (
         <Alert role="status">
-          {hidden} selected {hidden === 1 ? "trader belongs" : "traders belong"} to another scope or
-          definition. Return to that ranking or clear the selection to choose different wallets.
+          <span className="min-w-0 grow basis-80">
+            {hidden} {hidden === 1 ? "pick" : "picks"} saved in this tab for{" "}
+            <strong>{hiddenBoard && rankingLabel(hiddenBoard)}</strong>.{" "}
+            {!returnScope && "These picks use different evidence. Clear them to select others."}
+          </span>
+          {returnScope && (
+            <Button
+              variant="outline"
+              onClick={() => {
+                adjust(returnScope)
+                rankStart.current?.focus()
+              }}
+            >
+              Return to ranking
+            </Button>
+          )}
           <Button variant="outline" onClick={clear}>
             Clear selection
           </Button>
@@ -554,7 +590,12 @@ export function Discovery({
         <>
           <div className={chartOnly || (hidePanel && !narrow) ? "grid min-w-0" : boardLayout}>
             <div hidden={chartOnly || (narrow && view === "chart")}>
-              <Card className="overflow-clip">
+              <RankingCard
+                board={board}
+                paging={paging}
+                cursor={cursor}
+                compare={compareBelow && compareAction}
+              >
                 <Rankings
                   layout={sample ? columns.applied : undefined}
                   compatible={columns.pair.compatible}
@@ -562,61 +603,16 @@ export function Discovery({
                   gesture={activation("table")}
                   board={board}
                   selection={comparison}
-                  active={active?.address}
+                  active={preview && !hidePanel ? undefined : active?.address}
                   inspect={(row, trigger) => {
-                    dismiss(pairKey)
+                    closePreview()
                     if (!narrow) setHidePanel(false)
                     inspect(row, trigger)
                   }}
                   sortBy={sortBy}
                   observeSort={observeSort}
                 />
-                <footer
-                  className={
-                    (compareBelow ? "sticky bottom-0 z-10 bg-card " : "") +
-                    "flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-t text-caption text-muted-foreground @max-[36rem]:px-2 @max-[36rem]:text-xs [&>div]:flex [&>div]:gap-2"
-                  }
-                >
-                  <span>
-                    {sample ? (
-                      board.rows.length +
-                      " shown · " +
-                      sample.basis.participants +
-                      " observed participants"
-                    ) : (
-                      <>
-                        {board.rows.length} {board.rows.length === 1 ? "trader" : "traders"}{" "}
-                        {paging.number === null ? "on this page" : "on page " + paging.number} ·{" "}
-                        {board.total === null ? "Total unknown" : board.total + " total"}
-                        {cursor && <> · {paging.distinct} distinct wallets in loaded pages</>}
-                      </>
-                    )}
-                  </span>
-                  {compareBelow && compareAction}
-                  {!sample && (
-                    <div>
-                      <Button
-                        variant="outline"
-                        size="icon"
-                        disabled={!cursor}
-                        aria-label="Previous page"
-                        onClick={paging.previous}
-                      >
-                        <ArrowLeft className="rtl:-scale-x-100" />
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="icon"
-                        disabled={!paging.canAdvance}
-                        aria-label="Next page"
-                        onClick={paging.advance}
-                      >
-                        <ArrowRight className="rtl:-scale-x-100" />
-                      </Button>
-                    </div>
-                  )}
-                </footer>
-              </Card>
+              </RankingCard>
               {paging.cycle && <Alert>The next page repeats. Return to the first page.</Alert>}
               <div className="mt-4 px-1 text-caption text-muted-foreground wrap-anywhere">
                 <span>{board.coverage}</span>
@@ -647,18 +643,20 @@ export function Discovery({
                     zone={zone}
                     summary={summary}
                     dismiss={() => {
-                      dismiss(pairKey)
-                      rankStart.current?.focus()
+                      closePreview()
+                      restoreDetails(active?.address)
                     }}
                     open={compare}
                   />
                 </Card>
-              ) : active ? (
-                <Card className="p-4 @container">
+              ) : null}
+              {active ? (
+                <Card hidden={preview} className="p-4 @container">
                   <h2 className="sr-only">Inspected trader</h2>
                   <TraderDetails
                     columns={sample ? columns : undefined}
                     chartFirst={narrow && view === "chart"}
+                    onPanelPick={fromInspector}
                     reviewTarget={
                       panel !== "trader" && restoreInspection === "standing-" + active.address
                     }
@@ -690,7 +688,7 @@ export function Discovery({
                     )}
                   </TraderDetails>
                 </Card>
-              ) : chartOnly ? (
+              ) : preview ? null : chartOnly ? (
                 <Button onClick={showList}>Restore rankings</Button>
               ) : (
                 <p>Select a trader in the rankings to inspect their details.</p>
@@ -760,7 +758,7 @@ export function Discovery({
               <>
                 <SheetHeader>
                   <SheetTitle>Trader details</SheetTitle>
-                  <SheetDescription>
+                  <SheetDescription className="text-caption">
                     {rankingLabel(board)} · {board.source}
                     <br />
                     Observed {observationTime(board.observed_at, zone, true)} ·{" "}
@@ -802,7 +800,7 @@ export function Discovery({
         </Sheet>
       )}
       <span className="sr-only" aria-live={panel === "compare" ? "off" : "polite"}>
-        {rows.length} of {comparisonLimit} traders selected
+        {rows.length} of {comparisonLimit} traders selected{hidden ? " in this ranking" : ""}
       </span>
     </>
   )

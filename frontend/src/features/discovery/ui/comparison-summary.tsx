@@ -1,11 +1,16 @@
 import { observationTime } from "@/platform/format/time"
 import { Button } from "@/components/ui/button"
 import { Alert } from "@/components/ui/alert"
-import { nameOf, walletSet } from "@/domain/wallet"
 import { chartAmount, formatDecimal } from "@/financial/decimal"
 import { MetricValue } from "@/financial/values"
 import { X, ArrowRight } from "lucide-react"
-import { metricOptions, metricNames, presentation, type Board } from "../model/markets"
+import {
+  traderIdentities,
+  rankedMetrics,
+  metricNames,
+  presentation,
+  type Board,
+} from "../model/markets"
 import { rankingLabel } from "../model/scope"
 import { assessComparison, type Selection } from "../state/comparison"
 
@@ -15,7 +20,7 @@ export function comparisonView(selection: Selection, board: Board, blocked: bool
   const { picks } = selection
   const scale: Measures = {}
   if (basis.gap) {
-    for (const key of metricOptions(basis.first.family)) {
+    for (const key of rankedMetrics(basis.first)) {
       const amounts = picks.map(({ row }) => chartAmount(row[key]))
       if (amounts.every((v): v is number => v !== null && v >= 0)) {
         const max = Math.max(...amounts)
@@ -23,14 +28,8 @@ export function comparisonView(selection: Selection, board: Board, blocked: bool
       }
     }
   }
-  const wallets = walletSet(picks.map((p) => p.row.address))
-  function label(row: Board["rows"][number]) {
-    const name = nameOf(row)
-    return picks.some((p) => p.row.address !== row.address && nameOf(p.row) === name)
-      ? name + " · " + wallets.short(row.address)
-      : name
-  }
-  return { ...basis, scale, wallets, label, picks }
+  const wallets = traderIdentities(picks.map((p) => p.row))
+  return { ...basis, scale, wallets, label: wallets.name, picks }
 }
 type Summary = ReturnType<typeof comparisonView>
 
@@ -81,62 +80,69 @@ export function ComparisonPreview({
   dismiss: () => void
   open: (button: HTMLButtonElement) => void
 }) {
-  const { first, metric, scale, label, picks } = summary
+  const { first, scale, label, picks } = summary
   return (
     <section aria-label="Comparison preview" className="grid gap-4 min-w-0">
       <div className="flex items-center justify-between">
         <h2>Compare traders</h2>
-        <Button variant="ghost" size="icon" aria-label="Return to trader details" onClick={dismiss}>
+        <Button
+          id="back-to-trader"
+          variant="ghost"
+          size="icon"
+          aria-label="Return to trader details"
+          onClick={dismiss}
+        >
           <X />
         </Button>
       </div>
-      <Difference summary={summary} />
+      <div role="status" aria-atomic="true">
+        <Difference summary={summary} />
+      </div>
       {summary.shared && (
         <p className="text-caption text-muted-foreground">
           Observed {observationTime(first.observed_at, zone)}
         </p>
       )}
-      {metricOptions(first.family)
-        .toSorted((a, b) => Number(b === metric) - Number(a === metric))
-        .map((key) => (
-          <div key={key} className="grid gap-3 border-b pb-4">
-            <h3 className="text-sm">
-              {metricNames[key]} · {first.definitions[key].unit}
-            </h3>
-            {picks.map(({ row, board }, i) => {
-              const amount = chartAmount(row[key]),
-                max = scale[key]
-              return (
-                <div key={row.address} className="min-w-0">
-                  <div className="flex flex-wrap justify-between gap-1 text-caption wrap-anywhere">
-                    <bdi>{label(row)}</bdi>
-                    <strong>
-                      <MetricValue kind={presentation[key]} value={row[key]} />
-                    </strong>
-                  </div>
-                  {!summary.shared && (
-                    <p className="text-caption text-muted-foreground">
-                      {metricNames[board.sort]} · {observationTime(board.observed_at, zone, true)}
-                    </p>
-                  )}
-                  {max != null && amount != null && (
-                    <div className="mt-1 h-1.5 rounded-full bg-muted" aria-hidden>
-                      <div
-                        className={
-                          "h-full rounded-full " +
-                          ["bg-primary", "bg-comparison", "bg-muted-foreground"][i]
-                        }
-                        style={{ width: (amount / max) * 100 + "%" }}
-                      />
-                    </div>
-                  )}
+      {rankedMetrics(first).map((key) => (
+        <div key={key} className="grid gap-3 border-b pb-4">
+          <h3 className="text-sm">
+            {metricNames[key]} · {first.definitions[key].unit}
+          </h3>
+          {picks.map(({ row, board }, i) => {
+            const amount = chartAmount(row[key]),
+              max = scale[key]
+            return (
+              <div key={row.address} className="min-w-0">
+                <div className="flex flex-wrap justify-between gap-1 text-caption wrap-anywhere">
+                  <bdi>{label(row)}</bdi>
+                  <strong>
+                    <MetricValue kind={presentation[key]} value={row[key]} />
+                  </strong>
                 </div>
-              )
-            })}
-          </div>
-        ))}
+                {!summary.shared && (
+                  <p className="text-caption text-muted-foreground">
+                    {metricNames[board.sort]} · {observationTime(board.observed_at, zone, true)}
+                  </p>
+                )}
+                {max != null && amount != null && (
+                  <div className="mt-1 h-1.5 rounded-full bg-muted" aria-hidden>
+                    <div
+                      className={
+                        "h-full rounded-full " +
+                        ["bg-primary", "bg-comparison", "bg-muted-foreground"][i]
+                      }
+                      style={{ width: (amount / max) * 100 + "%" }}
+                    />
+                  </div>
+                )}
+              </div>
+            )
+          })}
+        </div>
+      ))}
       <p className="text-caption text-muted-foreground">
-        Rank alone cannot establish copy suitability.
+        {Object.keys(scale).length > 0 && "Bars compare values within each measure. "}Rank alone
+        cannot establish copy suitability.
       </p>
       <Button
         id="review-comparison"

@@ -28,6 +28,7 @@ import {
   metrics,
   metricNames,
   metricOptions,
+  rankedMetrics,
   type Board,
   type Trader,
 } from "@/features/discovery/model/markets"
@@ -105,51 +106,50 @@ function TraderEvidence({
         className={
           action
             ? "grid gap-x-3 grid-cols-2 @max-[18rem]:grid-cols-1 @min-[54rem]:grid-cols-1 @min-[54rem]:divide-y"
-            : "grid gap-2 mt-1 mb-3"
+            : "grid gap-2 mt-1 mb-3 rounded-lg border border-primary/10 bg-picked text-foreground p-3 @min-[24rem]:p-4"
         }
       >
-        {metricOptions(board.family)
-          .toSorted((a, b) => Number(b === board.sort) - Number(a === board.sort))
-          .map((metric) => {
-            const maximum = scale?.[metric]
-            const amount = chartAmount(row[metric])
-            return (
-              <div
-                key={metric}
+        {rankedMetrics(board).map((metric) => {
+          const leading = !action && metric === board.sort
+          const maximum = scale?.[metric]
+          const amount = chartAmount(row[metric])
+          return (
+            <div
+              key={metric}
+              className={
+                action
+                  ? "min-w-0 @min-[54rem]:py-3"
+                  : metric === board.sort
+                    ? "min-w-0"
+                    : "flex items-baseline gap-1 flex-wrap justify-between border-t border-primary/15 pt-2 min-w-0"
+              }
+            >
+              <dt className="text-caption text-muted-foreground">
+                {metrics[metric]} · {board.definitions[metric].unit}
+              </dt>
+              <dd
                 className={
-                  action
-                    ? "min-w-0 @min-[54rem]:py-3"
-                    : metric === board.sort
-                      ? "min-w-0"
-                      : "flex items-baseline gap-1 flex-wrap justify-between border-t pt-2 min-w-0"
+                  leading
+                    ? "font-semibold tabular-nums text-2xl @min-[20rem]:text-3xl @min-[24rem]:text-4xl tracking-tight wrap-anywhere"
+                    : "font-semibold text-base tabular-nums wrap-anywhere @min-[54rem]:text-2xl"
                 }
               >
-                <dt className="text-caption text-muted-foreground">
-                  {metrics[metric]} · {board.definitions[metric].unit}
-                </dt>
-                <dd
-                  className={
-                    !action && metric === board.sort
-                      ? "font-semibold tabular-nums mt-1 text-2xl @min-[19rem]:text-3xl @min-[24rem]:text-4xl tracking-tight wrap-anywhere"
-                      : "font-semibold text-base tabular-nums wrap-anywhere @min-[54rem]:text-2xl"
-                  }
-                >
-                  <MetricValue kind={presentation[metric]} value={row[metric]} />
-                  {maximum !== undefined && amount !== null && (
+                <MetricValue kind={presentation[metric]} value={row[metric]} />
+                {maximum !== undefined && amount !== null && (
+                  <span
+                    aria-hidden
+                    className="block h-1 rounded-full bg-muted @max-[22rem]:hidden @min-[54rem]:mt-2"
+                  >
                     <span
-                      aria-hidden
-                      className="block h-1 rounded-full bg-muted @max-[22rem]:hidden @min-[54rem]:mt-2"
-                    >
-                      <span
-                        className="block rounded-full h-full bg-primary"
-                        style={{ width: (amount / maximum) * 100 + "%" }}
-                      />
-                    </span>
-                  )}
-                </dd>
-              </div>
-            )
-          })}
+                      className="block rounded-full h-full bg-primary"
+                      style={{ width: (amount / maximum) * 100 + "%" }}
+                    />
+                  </span>
+                )}
+              </dd>
+            </div>
+          )
+        })}
       </dl>
     </>
   )
@@ -168,6 +168,7 @@ export function TraderDetails({
   tryBuy,
   reviewTarget,
   chartFirst,
+  onPanelPick,
   children,
 }: {
   board: Board
@@ -178,6 +179,7 @@ export function TraderDetails({
   tryBuy?: () => void
   reviewTarget?: boolean
   chartFirst?: boolean
+  onPanelPick?: (trigger: HTMLButtonElement) => void
   columns?: Columns
   children?: React.ReactNode
 }) {
@@ -193,39 +195,43 @@ export function TraderDetails({
       <p className="text-caption text-muted-foreground">{board.definitions[board.sort].meaning}</p>
       <p className="my-2 flex gap-2 items-start text-caption text-muted-foreground">
         <Info aria-hidden className="size-4 shrink-0 mt-0.5" />
-        Rank reflects {metrics[board.sort]}. It does not measure copy suitability.
+        Rank reflects {metrics[board.sort]}
+        {board.sort === "pnl" && ` (${metricNames.pnl.toLowerCase()})`}. It does not measure copy
+        suitability.
       </p>
-      {tryBuy && (
-        <Button
-          id={"try-" + row.address}
-          aria-label="Try in Builder"
-          aria-describedby={"target-" + row.address}
-          className="w-full flex-wrap gap-y-0"
-          onClick={tryBuy}
-        >
-          Try in Builder <ArrowUpRight aria-hidden />
-          <span
-            id={"target-" + row.address}
-            className={identityAbove ? "text-caption min-w-0" : "sr-only"}
+      <div className="flex flex-wrap gap-1.5 [&>button]:flex-auto">
+        {tryBuy && (
+          <Button
+            id={"try-" + row.address}
+            aria-label="Try in Builder"
+            aria-describedby={"target-" + row.address}
+            className="flex-wrap gap-y-0 px-3"
+            onClick={tryBuy}
           >
-            <bdi>{nameOf(row)}</bdi> ·{" "}
-            <bdi>{walletSet(board.rows.map((r) => r.address)).short(row.address)}</bdi>
-          </span>
+            Try in Builder <ArrowUpRight aria-hidden />
+            <span
+              id={"target-" + row.address}
+              className={identityAbove ? "text-caption min-w-0" : "sr-only"}
+            >
+              <bdi>{nameOf(row)}</bdi> ·{" "}
+              <bdi>{walletSet(board.rows.map((r) => r.address)).short(row.address)}</bdi>
+            </span>
+          </Button>
+        )}
+        <Button
+          className="px-3"
+          variant={tryBuy || added ? "outline" : "default"}
+          disabled={disabled}
+          onClick={(event) => {
+            if (!added && selection.rows.length > 0) onPanelPick?.(event.currentTarget)
+            toggle(row.address)
+          }}
+        >
+          {!disabled &&
+            (added ? <Check data-icon="inline-start" /> : <Plus data-icon="inline-start" />)}
+          {selection.toggleLabel(row.address)}
         </Button>
-      )}
-      <Button
-        className="mt-1 w-full"
-        variant={tryBuy || added ? "outline" : "default"}
-        disabled={disabled}
-        onClick={() => toggle(row.address)}
-      >
-        {added ? <Check data-icon="inline-start" /> : <Plus data-icon="inline-start" />}
-        {added
-          ? "Remove from comparison"
-          : disabled
-            ? comparisonLimit + " traders selected"
-            : "Add to comparison"}
-      </Button>
+      </div>
       <Profile
         key={research.scope.family + row.address}
         inspector
@@ -412,7 +418,7 @@ export function Comparison({
                 key={row.address}
                 id={"choice-" + row.address}
                 tabIndex={-1}
-                aria-label={wallets.name(row)}
+                aria-label={summary.label(row)}
                 className="py-0.5 @min-[54rem]:p-4"
               >
                 <ItemContent className="gap-0">
@@ -427,7 +433,7 @@ export function Comparison({
                         <Button
                           size="icon"
                           variant="ghost"
-                          aria-label={"Remove " + wallets.name(row)}
+                          aria-label={"Remove " + summary.label(row)}
                           onClick={() => remove(i)}
                         >
                           <X />

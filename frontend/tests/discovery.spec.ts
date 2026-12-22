@@ -1055,9 +1055,18 @@ test("keyboard and wallet selection stay scoped through pagination and history",
   await expect(page.getByRole("checkbox", { name: "Compare Nadir" })).toBeChecked()
   await expect(dialog).toHaveCount(0)
   await button(page, "Combos").click()
-  await expect(page.getByText(/another scope/)).toBeVisible()
+  await expect(page.getByText(/2 picks saved in this tab for/)).toContainText("Predictions")
+  await expect(page.getByText(/2 picks saved in this tab for/)).toContainText("Week")
+  await expect(button(page, "2 picks in another ranking")).toBeDisabled()
+  await expect(table(page).getByRole("checkbox").first()).toHaveAccessibleDescription(
+    "2 picks in another ranking"
+  )
+  await expect(button(page, "Compare 0 selected traders")).toBeDisabled()
   await expect(table(page).getByRole("columnheader", { name: /Volume/ })).toHaveCount(0)
   await expect(by).toHaveCount(0)
+  await button(page, "Return to ranking").click()
+  await expect(first).toBeChecked()
+  await expect(pair).toBeEnabled()
   await button(page, "Perps").click()
   await expect(table(page)).toContainText("USD notional")
   await expect(table(page)).not.toContainText("USDC")
@@ -1102,9 +1111,26 @@ test("keyboard and wallet selection stay scoped through pagination and history",
   await page.goto("/")
   const north = page.getByRole("checkbox", { name: "Compare Northstar" })
   const second = page.getByRole("checkbox", { name: "Compare meridian.eth" })
+  const profile = button(page, "Standing & public profile")
+  await profile.click()
   await north.check()
   await second.check()
   await expect(preview).toContainText("65,325.38 USDC")
+  await button(page, "Return to trader details").press("Enter")
+  await expect(button(page, "Inspect Northstar")).toBeFocused()
+  await expect(profile).toHaveAttribute("aria-expanded", "true")
+  await profile.click()
+  await second.uncheck()
+  await second.check()
+  await expect(preview).toContainText("65,325.38 USDC")
+  await second.uncheck()
+  await button(page, "Inspect meridian.eth").click()
+  await button(page, "Add to comparison").press("Enter")
+  const backToTrader = button(page, "Return to trader details")
+  await expect(backToTrader).toBeFocused()
+  await backToTrader.press("Enter")
+  await expect(button(page, "Remove from comparison")).toBeFocused()
+  await button(page, "Inspect Northstar").click()
   await button(page, "Compare 2 selected traders").click()
   await expect(dialog).not.toContainText("Earlier snapshot")
   await expect(dialog).toContainText("14:32")
@@ -1414,7 +1440,23 @@ test.describe("touch and narrow layouts", () => {
       expect(requests).toHaveLength(1)
       if (reply === "rows") {
         await page.keyboard.press("Tab")
-        await expect(page.locator("#rank-by-pnl")).toBeFocused()
+        await expect(page.locator("#rank-by-volume")).toBeFocused()
+        await expect(table(page).getByRole("columnheader", { name: /Volume/ })).toHaveAttribute(
+          "aria-sort",
+          "descending"
+        )
+        const primary = leader.getByRole("cell").last()
+        await expect(primary).toContainText(/12,859,917.34.*PnL.*219,405.20.*USDC/)
+        const filters = page.getByRole("combobox", { name: /^(Category|Period|Rank by)$/ })
+        await expect(filters).toHaveCount(3)
+        const bounds = await filters.evaluateAll((controls) =>
+          controls.map((control) => {
+            const { top, bottom } = control.getBoundingClientRect()
+            return [Math.round(top), Math.round(bottom)]
+          })
+        )
+        expect(bounds[0]).toEqual(bounds[1])
+        expect(bounds[0]).toEqual(bounds[2])
       } else {
         await button(page, reply === "error" ? "Retry" : "Refresh rankings").tap()
         await expect(leader).toContainText("meridian.eth")
@@ -1599,6 +1641,12 @@ test.describe("touch and narrow layouts", () => {
     const source = await (await firstPage).json()
     expect(source.rows[1].name).toBe(source.rows[2].name)
     expect(source.rows[1].address).not.toBe(source.rows[2].address)
+    const twins = page.getByRole("checkbox", { name: /Compare meridian.eth/ })
+    for (const [index, row] of source.rows.slice(1, 3).entries()) {
+      await expect(twins.nth(index)).toHaveAccessibleName(
+        "Compare meridian.eth · " + row.address.slice(0, 6) + "…" + row.address.slice(-4)
+      )
+    }
     await openEvidence(page, () => button(page, "Inspect Northstar").tap(), "+284,730.58")
     const dialog = page.getByRole("dialog")
     await expect(dialog.locator("code")).toHaveText(/^0x[0-9a-f]{40}$/)
@@ -1653,7 +1701,9 @@ test.describe("touch and narrow layouts", () => {
       .nth(1)
       .tap()
     await page.getByRole("checkbox", { name: "Compare Atlas Capital" }).tap()
-    await expect(page.getByRole("checkbox", { name: "Compare Tidal" })).toBeDisabled()
+    const fourth = page.getByRole("checkbox", { name: "Compare Tidal" })
+    await expect(fourth).toBeDisabled()
+    await expect(fourth).toHaveAccessibleDescription("3 traders selected")
     await expect(button(page, "Compare 3 selected traders")).toContainText("3/3")
     await button(page, "Compare 3 selected traders").tap()
     await capture(page, info, "phone-comparison")
@@ -1663,6 +1713,26 @@ test.describe("touch and narrow layouts", () => {
     await button(page, "Close").tap()
     await expect(button(page, "Compare 2 selected traders")).toContainText("2/3")
     await expect(page.getByRole("checkbox", { name: "Compare Tidal" })).toBeEnabled()
+    // Cover a row with the sticky actions before tabbing into it. The viewport alone
+    // cannot tell whether the user's next focused control is obscured.
+    const footer = button(page, "Compare 2 selected traders")
+    const blocked = page.getByRole("checkbox", { name: "Compare Lyra" })
+    await button(page, "Inspect Boreal").focus()
+    await page.evaluate(() => window.scrollTo(0, 180))
+    await expect(footer).toBeInViewport({ ratio: 1 })
+    await blocked.evaluate((el) => {
+      const box = el.getBoundingClientRect()
+      window.scrollBy(0, box.y + box.height / 2 - innerHeight + 24)
+    })
+    const visibleTarget = () =>
+      blocked.evaluate((el) => {
+        const r = el.getBoundingClientRect()
+        return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+      })
+    await expect.poll(visibleTarget).toBe(false)
+    await page.keyboard.press("Tab")
+    await expect(blocked).toBeFocused()
+    await expect.poll(visibleTarget).toBe(true)
     await button(page, "Inspect Tidal").tap()
     await page.context().grantPermissions([])
     await button(page, "Copy full wallet address").tap()
@@ -1925,7 +1995,7 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
     r.fulfill({ json: { ...workspace, drafts, linked_runs, selections } })
   )
   await substitute(page, info, "follower")
-  await button(page, "Find traders").click()
+  await button(page, "Buyer research").click()
   expect(reads).toBe(0)
   const limits = page.getByRole("button", { name: /Scope and limits/ })
   await limits.click()
@@ -1966,7 +2036,7 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
   // The directory arrives after a verified receipt. It cannot acknowledge
   // a command, replace the tab's evidence or change its identity.
   const back = button(page, "Back to Standard")
-  const enter = button(page, "Find traders")
+  const enter = button(page, "Buyer research")
   type Grant = import("../src/generated/api/types.gen.ts").SearchGrant
   const retry = button(page, "Check search history")
   // A repeated warning can still describe the preceding read. Keep each
@@ -2210,7 +2280,7 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
   await page.keyboard.press("Escape")
   await button(page, "Back to Standard").click()
   await expect(table(page)).toBeVisible()
-  await button(page, "Find traders").click()
+  await button(page, "Buyer research").click()
   await expect(button(page, "Compare 2 selected traders")).toBeEnabled()
   await test.step("Persist and reopen the same column choices", () =>
     exerciseColumns(page, info, { ...workspace, drafts, linked_runs, selections }))
@@ -2710,7 +2780,7 @@ async function checkRunningLimit(page: Page) {
     await page.route(route, handler)
     if (mode === "same") await page.goto("/")
     else await page.reload()
-    await button(page, "Find traders").click()
+    await button(page, "Buyer research").click()
     await page.getByRole("button", { name: /Scope and limits/ }).click()
     await option(page, "Pause and change limit for search 1", "2 attempts")
     const check = button(page, "Check search receipt")
@@ -2718,7 +2788,7 @@ async function checkRunningLimit(page: Page) {
       await check.click()
       await reading.promise
       await button(page, "Back to Standard").click()
-      await button(page, "Find traders").click()
+      await button(page, "Buyer research").click()
       await listing.promise
       // The settled edit is older than the current directory and newer than
       // submission. Neither delivery order can erase it or acknowledge a write.
@@ -2864,7 +2934,7 @@ async function checkFrozenPair(
     return r.abort()
   })
   await page.reload()
-  await button(page, "Find traders").click()
+  await button(page, "Buyer research").click()
   await button(page, "Search once").click()
   const grid = page.getByRole("table", { name: "Traders in the sample" })
   const boxes = grid.getByRole("checkbox")

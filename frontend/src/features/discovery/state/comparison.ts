@@ -17,15 +17,26 @@ function compatible(a: Board, b: Board) {
 }
 export function useComparison(board: Board | undefined) {
   const [picks, setPicks] = useState<Picked[]>([])
+  const [previewClosed, setPreviewClosed] = useState(false)
   return useMemo(() => {
     const available = board ? picks.filter((p) => compatible(board, p.board)) : []
     const hidden = board ? picks.length - available.length : 0
     const rowSelection = Object.fromEntries(
       available.map(({ row }) => [row.address, true as const])
     )
+    function canToggle(address: string) {
+      return hidden === 0 && (available.length < comparisonLimit || !!rowSelection[address])
+    }
+    function toggleLabel(address: string) {
+      if (hidden)
+        return hidden === 1 ? "1 pick in another ranking" : hidden + " picks in another ranking"
+      if (!canToggle(address)) return comparisonLimit + " traders selected"
+      return rowSelection[address] ? "Remove from comparison" : "Add to comparison"
+    }
     function toggle(address: string) {
       if (!board || hidden) return
       const row = board.rows.find((r) => r.address === address)
+      setPreviewClosed(false)
       setPicks((prev) => {
         if (prev.some((p) => p.row.address === address))
           return prev.filter((p) => p.row.address !== address)
@@ -35,6 +46,9 @@ export function useComparison(board: Board | undefined) {
     }
     return {
       rowSelection,
+      hiddenBoard: hidden ? picks[0]?.board : undefined,
+      previewClosed,
+      closePreview: () => setPreviewClosed(true),
       picks: available,
       earlierSample: available.some(
         (p) => p.board.discovery && p.board.discovery.revision !== board?.discovery?.revision
@@ -50,11 +64,11 @@ export function useComparison(board: Board | undefined) {
       rows: available.map((p) => p.row),
       hidden,
       toggle,
-      canToggle: (address: string) =>
-        hidden === 0 && (available.length < comparisonLimit || !!rowSelection[address]),
+      canToggle,
+      toggleLabel,
       clear: () => setPicks([]),
     }
-  }, [board, picks])
+  }, [board, picks, previewClosed])
 }
 export type Selection = ReturnType<typeof useComparison>
 
@@ -71,15 +85,17 @@ export function assessComparison(selection: Selection, board: Board, blocked: bo
     picks.every((p) => p.board.stale === first.stale && p.board.source === first.source)
   const metric = first.sort
   const reason =
-    blocked || first.stale || board.stale
-      ? "Wait for a verified ranking."
-      : earlier || earlierSample
-        ? "Reselect traders from the current snapshot."
-        : !shared || metric !== board.sort
-          ? "Choose the same ranking and observation time."
-          : picks.some(({ row }) => !canScale(row[metric] ?? ""))
-            ? "A value is unavailable or outside the supported precision."
-            : null
+    first.stale || board.stale || picks.some((p) => p.board.stale)
+      ? "The data is stale. Refresh and reselect the traders."
+      : blocked
+        ? "Wait for a verified ranking."
+        : earlier || earlierSample
+          ? "Reselect traders from the current snapshot."
+          : !shared || metric !== board.sort
+            ? "Choose the same ranking and observation time."
+            : picks.some(({ row }) => !canScale(row[metric] ?? ""))
+              ? "A value is unavailable or outside the supported precision."
+              : null
   const basis = { first, clocks, sorts, shared, metric, reason }
   if (reason || picks.length < 2) return { ...basis, gap: null }
   const ranked = picks
