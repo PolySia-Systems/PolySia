@@ -74,6 +74,35 @@ async function reflow(p: Page) {
     )
   ).toEqual([])
 }
+// A viewport assertion alone misses an action covered by the sticky footer.
+async function tabToBottomPick(page: Page, count: 1 | 2) {
+  const pick = page.getByRole("checkbox", { name: "Compare Lyra" })
+  await button(page, "Inspect Boreal").focus()
+  await pick.evaluate((el) => {
+    const box = el.getBoundingClientRect()
+    window.scrollBy(0, box.y + box.height / 2 - innerHeight + 24)
+  })
+  const visibleTarget = () =>
+    pick.evaluate((el) => {
+      const r = el.getBoundingClientRect()
+      return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+    })
+  await expect(
+    button(page, count === 1 ? "Compare 1 selected trader" : "Compare 2 selected traders")
+  ).toBeInViewport({ ratio: 1 })
+  await expect.poll(visibleTarget).toBe(false)
+  await page.keyboard.press("Tab")
+  await expect(pick).toBeFocused()
+  await expect.poll(visibleTarget).toBe(true)
+  if (count === 1) {
+    await page.keyboard.press("Space")
+    await expect(pick).toBeChecked()
+    await expect(pick).toBeFocused()
+    await expect.poll(visibleTarget).toBe(true)
+    await page.keyboard.press("Space")
+    await expect(pick).not.toBeChecked()
+  }
+}
 test.beforeEach(async ({ page, baseURL }) => {
   page.on("pageerror", (error) => {
     throw error
@@ -759,11 +788,17 @@ test("system changes, shared tokens and restoration", async ({ page }) => {
   await nested.evaluate((inner) => inner.remove())
   await expect(neighbor).toHaveCSS("height", "54px")
   await expect(rank).toHaveCSS("height", "54px")
-  await button(page, "Collapse navigation").click()
-  await expect(button(page, "Expand navigation")).toBeFocused()
+  const workspace = page.getByRole("navigation", { name: "Workspace" })
+  const collapse = workspace.getByRole("button", { name: "Collapse navigation" })
+  const expand = workspace.getByRole("button", { name: "Expand navigation" })
+  await expect(collapse).toHaveAttribute("aria-expanded", "true")
+  await expect(collapse).toBeInViewport({ ratio: 1 })
+  await collapse.click()
+  await expect(expand).toBeFocused()
+  await expect(expand).toHaveAttribute("aria-expanded", "false")
   await expect.poll(fit).toBeGreaterThanOrEqual(8)
-  await button(page, "Expand navigation").press("Enter")
-  await expect(button(page, "Collapse navigation")).toBeFocused()
+  await expand.press("Enter")
+  await expect(collapse).toBeFocused()
   await page.setViewportSize({ width: 1440, height: 980 })
   await expect(rank).toHaveCSS("height", "62px")
   await expect(rank).toHaveCSS("font-size", original)
@@ -909,10 +944,16 @@ test("keyboard and wallet selection stay scoped through pagination and history",
   const last = page.getByRole("checkbox", { name: "Compare Lyra" })
   await expect(page.locator("[data-rank-marker]")).toBeVisible()
   await page.evaluate(() => document.fonts.ready)
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await tabToBottomPick(page, 1)
+  await page.setViewportSize({ width: 1440, height: 800 })
   await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
   await expect(last).toBeInViewport({ ratio: 1 })
   await last.click()
+  const preview = page.getByRole("region", { name: "Comparison preview" })
+  await expect(preview).toContainText("236,334.83 USDC")
   await button(page, "Inspect Lyra").click()
+  await expect(preview).toHaveCount(0)
   const launch = button(page, "Try in Builder")
   const pair = button(page, "Compare 2 selected traders")
   await expect(launch).toHaveAccessibleDescription("Lyra · 0x7cd4…47e7")
@@ -1033,6 +1074,7 @@ test("keyboard and wallet selection stay scoped through pagination and history",
   await button(page, "Compare 2 selected traders").click()
   const dialog = page.getByRole("dialog")
   await expect(dialog).toContainText(/Northstar.*Nadir/)
+  await expect(dialog).toContainText("313,811.97 USDC")
   await expect(dialog).not.toContainText("Earlier snapshot")
   await expect(dialog.locator("code")).toHaveCount(2)
   await capture(page, info, "two-traders")
@@ -1051,9 +1093,19 @@ test("keyboard and wallet selection stay scoped through pagination and history",
   await expect(page.getByRole("checkbox", { name: "Compare Nadir" })).toBeChecked()
   await expect(dialog).toHaveCount(0)
   await button(page, "Combos").click()
-  await expect(page.getByText(/another scope/)).toBeVisible()
+  await expect(page.getByText(/2 picks saved in this tab for/)).toContainText("Predictions")
+  await expect(page.getByText(/2 picks saved in this tab for/)).toContainText("Week")
+  await expect(button(page, "2 picks in another ranking")).toBeDisabled()
+  await expect(table(page).getByRole("checkbox").first()).toHaveAccessibleDescription(
+    "2 picks in another ranking"
+  )
+  await expect(button(page, "Compare 0 selected traders")).toBeDisabled()
   await expect(table(page).getByRole("columnheader", { name: /Volume/ })).toHaveCount(0)
   await expect(by).toHaveCount(0)
+  await capture(page, info, "saved-picks")
+  await button(page, "Return to ranking").click()
+  await expect(first).toBeChecked()
+  await expect(pair).toBeEnabled()
   await button(page, "Perps").click()
   await expect(table(page)).toContainText("USD notional")
   await expect(table(page)).not.toContainText("USDC")
@@ -1098,8 +1150,27 @@ test("keyboard and wallet selection stay scoped through pagination and history",
   await page.goto("/")
   const north = page.getByRole("checkbox", { name: "Compare Northstar" })
   const second = page.getByRole("checkbox", { name: "Compare meridian.eth" })
+  const profile = button(page, "Standing & public profile")
+  await profile.click()
   await north.check()
   await second.check()
+  await expect(preview).toContainText("65,325.38 USDC")
+  await capture(page, info, "comparison-preview")
+  await button(page, "Return to trader details").press("Enter")
+  await expect(button(page, "Inspect Northstar")).toBeFocused()
+  await expect(profile).toHaveAttribute("aria-expanded", "true")
+  await profile.click()
+  await second.uncheck()
+  await second.check()
+  await expect(preview).toContainText("65,325.38 USDC")
+  await second.uncheck()
+  await button(page, "Inspect meridian.eth").click()
+  await button(page, "Add to comparison").press("Enter")
+  const backToTrader = button(page, "Return to trader details")
+  await expect(backToTrader).toBeFocused()
+  await backToTrader.press("Enter")
+  await expect(button(page, "Remove from comparison")).toBeFocused()
+  await button(page, "Inspect Northstar").click()
   await button(page, "Compare 2 selected traders").click()
   await expect(dialog).not.toContainText("Earlier snapshot")
   await expect(dialog).toContainText("14:32")
@@ -1126,6 +1197,9 @@ test("keyboard and wallet selection stay scoped through pagination and history",
   await expect(disclosure).toHaveAttribute("aria-expanded", "true")
   await button(page, "Compare 2 selected traders").click()
   await expect(dialog).toContainText(/14:32.*Earlier snapshot.*14:37/)
+  await expect(dialog).toContainText("No verified difference")
+  await expect(dialog).not.toContainText("65,325.38")
+  await expect(dialog).not.toContainText("Each measure scaled")
   await expect(dialog.locator("#choice-" + a.address)).toContainText("+284,730.58")
   await expect(dialog).not.toContainText("Stale evidence")
   await button(page, "Check budget in Builder").click()
@@ -1340,7 +1414,7 @@ for (const width of [375, 720, 1440]) {
 }
 test.describe("touch and narrow layouts", () => {
   test.use({ hasTouch: true, viewport: { width: 375, height: 812 } })
-  test("refresh cannot redirect an open inspection to another wallet", async ({ page }) => {
+  test("refresh cannot redirect an open inspection to another wallet", async ({ page }, info) => {
     const touch = await page.context().newCDPSession(page)
     const by = page.getByRole("combobox", { name: "Rank by", exact: true })
     const leader = table(page).locator("tbody tr").first()
@@ -1406,7 +1480,23 @@ test.describe("touch and narrow layouts", () => {
       expect(requests).toHaveLength(1)
       if (reply === "rows") {
         await page.keyboard.press("Tab")
-        await expect(page.locator("#rank-by-pnl")).toBeFocused()
+        await expect(page.locator("#rank-by-volume")).toBeFocused()
+        const volume = table(page).getByRole("columnheader", { name: /Volume.*shares/ })
+        await expect(volume).toHaveAttribute("aria-sort", "descending")
+        await expect(volume.getByText("shares", { exact: true })).toBeVisible()
+        const primary = leader.getByRole("cell").last()
+        await expect(primary).toContainText(/12,859,917\.34.*PnL.*219,405\.20.*USDC/)
+        const filters = page.getByRole("combobox", { name: /^(Category|Period|Rank by)$/ })
+        await expect(filters).toHaveCount(3)
+        const bounds = await filters.evaluateAll((controls) =>
+          controls.map((control) => {
+            const { top, bottom } = control.getBoundingClientRect()
+            return [Math.round(top), Math.round(bottom)]
+          })
+        )
+        expect(bounds[0]).toEqual(bounds[1])
+        expect(bounds[0]).toEqual(bounds[2])
+        if (width === 390) await capture(page, info, "phone-volume")
       } else {
         await button(page, reply === "error" ? "Retry" : "Refresh rankings").tap()
         await expect(leader).toContainText("meridian.eth")
@@ -1591,6 +1681,12 @@ test.describe("touch and narrow layouts", () => {
     const source = await (await firstPage).json()
     expect(source.rows[1].name).toBe(source.rows[2].name)
     expect(source.rows[1].address).not.toBe(source.rows[2].address)
+    const twins = page.getByRole("checkbox", { name: /Compare meridian.eth/ })
+    for (const [index, row] of source.rows.slice(1, 3).entries()) {
+      await expect(twins.nth(index)).toHaveAccessibleName(
+        "Compare meridian.eth · " + row.address.slice(0, 6) + "…" + row.address.slice(-4)
+      )
+    }
     await openEvidence(page, () => button(page, "Inspect Northstar").tap(), "+284,730.58")
     const dialog = page.getByRole("dialog")
     await expect(dialog.locator("code")).toHaveText(/^0x[0-9a-f]{40}$/)
@@ -1635,17 +1731,33 @@ test.describe("touch and narrow layouts", () => {
     expect(reads).toHaveLength(1)
     await expect(button(page, "Compare 0 selected traders")).toBeVisible()
     await expect(button(page, "Compare 0 selected traders")).toContainText("0/3")
+    await page.setViewportSize({ width: 360, height: 732 })
     await button(page, "Inspect Northstar").tap()
-    await button(page, "Add to comparison").tap()
+    const add = button(page, "Add to comparison")
+    await expect(add).toBeInViewport({ ratio: 1 })
+    const hit = (await add.boundingBox())!
+    const tapHere = () => page.touchscreen.tap(hit.x + hit.width / 2, hit.y + hit.height / 2)
+    await tapHere()
+    const remove = button(page, "Remove from comparison")
+    await expect(remove).toBeFocused()
+    await expect(remove).toBeInViewport({ ratio: 1 })
+    await tapHere()
+    await expect(add).toBeFocused()
+    await tapHere()
+    await expect(remove).toBeFocused()
     await button(page, "Close").tap()
+    await page.setViewportSize({ width: 375, height: 812 })
     await expect(dialog).toHaveCount(0)
     await expect(page.getByRole("checkbox", { name: "Compare Northstar" })).toBeChecked()
+    await tabToBottomPick(page, 1)
     await page
       .getByRole("checkbox", { name: /Compare meridian.eth/ })
       .nth(1)
       .tap()
     await page.getByRole("checkbox", { name: "Compare Atlas Capital" }).tap()
-    await expect(page.getByRole("checkbox", { name: "Compare Tidal" })).toBeDisabled()
+    const fourth = page.getByRole("checkbox", { name: "Compare Tidal" })
+    await expect(fourth).toBeDisabled()
+    await expect(fourth).toHaveAccessibleDescription("3 traders selected")
     await expect(button(page, "Compare 3 selected traders")).toContainText("3/3")
     await button(page, "Compare 3 selected traders").tap()
     await capture(page, info, "phone-comparison")
@@ -1655,6 +1767,7 @@ test.describe("touch and narrow layouts", () => {
     await button(page, "Close").tap()
     await expect(button(page, "Compare 2 selected traders")).toContainText("2/3")
     await expect(page.getByRole("checkbox", { name: "Compare Tidal" })).toBeEnabled()
+    await tabToBottomPick(page, 2)
     await button(page, "Inspect Tidal").tap()
     await page.context().grantPermissions([])
     await button(page, "Copy full wallet address").tap()
@@ -1917,7 +2030,7 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
     r.fulfill({ json: { ...workspace, drafts, linked_runs, selections } })
   )
   await substitute(page, info, "follower")
-  await button(page, "Find traders").click()
+  await button(page, "Buyer research").click()
   expect(reads).toBe(0)
   const limits = page.getByRole("button", { name: /Scope and limits/ })
   await limits.click()
@@ -1958,7 +2071,7 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
   // The directory arrives after a verified receipt. It cannot acknowledge
   // a command, replace the tab's evidence or change its identity.
   const back = button(page, "Back to Standard")
-  const enter = button(page, "Find traders")
+  const enter = button(page, "Buyer research")
   type Grant = import("../src/generated/api/types.gen.ts").SearchGrant
   const retry = button(page, "Check search history")
   // A repeated warning can still describe the preceding read. Keep each
@@ -2202,7 +2315,7 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
   await page.keyboard.press("Escape")
   await button(page, "Back to Standard").click()
   await expect(table(page)).toBeVisible()
-  await button(page, "Find traders").click()
+  await button(page, "Buyer research").click()
   await expect(button(page, "Compare 2 selected traders")).toBeEnabled()
   await test.step("Persist and reopen the same column choices", () =>
     exerciseColumns(page, info, { ...workspace, drafts, linked_runs, selections }))
@@ -2341,6 +2454,9 @@ async function exerciseColumns(
   await page.setViewportSize({ width: 390, height: 844 })
   await expect(page.getByText(/pin paused/)).toBeVisible()
   await expect(grid.getByRole("checkbox", { checked: true })).toHaveCount(2)
+  const priority = grid.locator("tbody tr")
+  await expect(priority.nth(0)).toContainText(/Markets traded.*Unavailable/)
+  await expect(priority.nth(1)).toContainText(/Markets traded.*2.*observed/)
   // The action observer can move Compare during resize. Verify the one
   // actionable target before measuring every control on the settled layout.
   const compare = button(page, "Compare 2 selected traders")
@@ -2360,6 +2476,15 @@ async function exerciseColumns(
   await compare.click()
   const measures = page.getByRole("dialog")
   await measures.getByRole("button", { name: /Compare research measures/ }).click()
+  const gap = measures.getByRole("button", { name: "Evidence for Copy profit gap", exact: true })
+  await gap.scrollIntoViewIfNeeded()
+  await expect(gap).toHaveAttribute("aria-expanded", "false")
+  await expect(measures).toContainText("10.00 % · test simulation")
+  await capture(page, info, "study-summary")
+  for (const trigger of await measures.getByRole("button", { name: /^Evidence for / }).all()) {
+    await trigger.click()
+    await expect(trigger).toHaveAttribute("aria-expanded", "true")
+  }
   await expect(measures).toContainText("2 of 5 below, 2 tied")
   await expect(measures).toContainText("Leader net 10.00 USD")
   await expect(measures).toContainText("1000 ms summed across markets")
@@ -2690,7 +2815,7 @@ async function checkRunningLimit(page: Page) {
     await page.route(route, handler)
     if (mode === "same") await page.goto("/")
     else await page.reload()
-    await button(page, "Find traders").click()
+    await button(page, "Buyer research").click()
     await page.getByRole("button", { name: /Scope and limits/ }).click()
     await option(page, "Pause and change limit for search 1", "2 attempts")
     const check = button(page, "Check search receipt")
@@ -2698,7 +2823,7 @@ async function checkRunningLimit(page: Page) {
       await check.click()
       await reading.promise
       await button(page, "Back to Standard").click()
-      await button(page, "Find traders").click()
+      await button(page, "Buyer research").click()
       await listing.promise
       // The settled edit is older than the current directory and newer than
       // submission. Neither delivery order can erase it or acknowledge a write.
@@ -2844,7 +2969,7 @@ async function checkFrozenPair(
     return r.abort()
   })
   await page.reload()
-  await button(page, "Find traders").click()
+  await button(page, "Buyer research").click()
   await button(page, "Search once").click()
   const grid = page.getByRole("table", { name: "Traders in the sample" })
   const boxes = grid.getByRole("checkbox")

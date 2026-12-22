@@ -43,6 +43,10 @@ Separate checks performed from inspected reports, claims and assumptions. For ea
 
 ## Edit and test the workspace
 
+For a Discovery change, start with the [user decision and regression cases](docs/acceptance.md#discovery-rankings-and-comparisons) and the [implementation owners](docs/architecture.md#discovery-delivery). Reproduce the affected task on a phone and desktop. Group fixes by shared cause before the local check. Reuse unchanged evidence and add the failing interaction to the closest case.
+
+The [browser configuration](frontend/playwright.config.ts) runs isolated cases with two workers locally and in CI. Installed effects stay serial. Inspect the local captures under `frontend/test-results` before another run replaces them. The CI receipt includes their named Discovery hashes. Do not commit generated screenshots or local logs.
+
 Before new work after integration, confirm the preceding PR's merge in GitHub, fetch `origin/main` and compare the finished topic and current main trees. A clean merged topic is not a fresh base after a squash merge. Start new work from current `origin/main` (on an appropriate new branch), retaining any unique or unfinished work; never reset a dirty or divergent checkout. Retire merged local branches only after verifying merge, unique work, worktrees and deletion authority. No remote deletion is implied. Fetching alone does not change an old topic's merge base or clear Git-derived outstanding checks.
 
 After [locked setup](README.md#preview-discovery) activate the same Python environment. In a local shell without fixture or CI overrides run this from the checkout root.

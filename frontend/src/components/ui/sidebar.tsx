@@ -141,20 +141,14 @@ function SidebarTrigger({ location }: { location: string }) {
   return (
     <Button
       variant="ghost"
-      size={collapsed ? "icon" : "default"}
-      className="justify-start px-2 text-muted-foreground"
+      size="icon"
+      title={collapsed ? "Expand navigation" : "Collapse navigation"}
+      className={cn("text-muted-foreground", collapsed ? "self-center" : "absolute top-3 end-3")}
       aria-expanded={!collapsed}
       aria-label={collapsed ? "Expand navigation" : "Collapse navigation"}
       onClick={toggleSidebar}
     >
-      {collapsed ? (
-        <PanelLeftOpen />
-      ) : (
-        <>
-          <PanelLeftClose />
-          Collapse navigation
-        </>
-      )}
+      {collapsed ? <PanelLeftOpen /> : <PanelLeftClose />}
     </Button>
   )
 }
@@ -238,7 +232,7 @@ function SidebarMenuLink({
       aria-current={isActive ? "page" : undefined}
       className={cn(
         buttonVariants({ variant: "ghost", size: collapsed ? "icon" : "default" }),
-        "w-full gap-3 text-foreground data-[active=true]:font-semibold data-[active=true]:text-nav-current data-[active=true]:bg-sidebar-active data-[active=true]:shadow-current",
+        "w-full gap-3 [&_svg:not([class*='size-'])]:size-5 text-foreground data-[active=true]:font-semibold data-[active=true]:text-nav-current data-[active=true]:bg-sidebar-active data-[active=true]:shadow-current",
         !collapsed && "justify-start px-2 text-start"
       )}
       {...props}

@@ -1,8 +1,7 @@
 import type { Activation } from "../state/use-rankings"
 import { Label } from "@/components/ui/label"
 import { Button } from "@/components/ui/button"
-import { walletSet } from "@/domain/wallet"
-import { comparisonLimit, type Selection } from "../state/comparison"
+import type { Selection } from "../state/comparison"
 import {
   createContext,
   memo,
@@ -50,6 +49,8 @@ import { columnScale, MetricValue } from "@/financial/values"
 import {
   presentation,
   metricOptions,
+  rankedMetrics,
+  traderIdentities,
   metrics,
   type Board,
   type Trader,
@@ -60,8 +61,9 @@ const columnLayout: Record<string, string> = {
   pick: "w-[3.375rem] p-0 @max-[43rem]:w-target @max-[18rem]:row-span-2",
   rank: "text-center w-[3.25rem] p-0 wrap-anywhere text-muted-foreground @max-[43rem]:w-10 @max-[36rem]:w-8 @max-[36rem]:text-xs @max-[18rem]:w-auto @max-[18rem]:text-start",
   name: "@max-[36rem]:px-1 @max-[18rem]:col-start-2 @max-[18rem]:px-0",
-  pnl: "w-[22%] text-end @max-[47rem]:w-[10.25rem] @max-[36rem]:w-[39%] @max-[24rem]:w-[9.125rem] @max-[36rem]:ps-0.5 @max-[36rem]:pe-2.5 @max-[18rem]:col-span-full @max-[18rem]:w-auto @max-[18rem]:px-0 @max-[18rem]:text-start",
-  volume: "w-[22%] text-end @max-[36rem]:hidden",
+  primary:
+    "w-[22%] text-end @max-[36rem]:font-semibold @max-[47rem]:w-[10.25rem] @max-[36rem]:w-[39%] @max-[24rem]:w-[9.875rem] @max-[22rem]:w-[9rem] @max-[36rem]:ps-0.5 @max-[36rem]:pe-2.5 @max-[18rem]:col-span-full @max-[18rem]:w-auto @max-[18rem]:px-0 @max-[18rem]:text-start",
+  secondary: "w-[22%] text-end @max-[36rem]:hidden",
   detail:
     "w-10 text-muted-foreground @max-[43rem]:w-7 @max-[43rem]:px-0 @max-[36rem]:hidden group-data-[current=true]:text-primary",
 }
@@ -89,9 +91,9 @@ type Props = {
 
 // Keep renderer identities stable when new evidence arrives or the host reflows.
 // Context supplies current callbacks and evidence without remounting the controls.
-const RankingContext = createContext<(Props & { wallets: ReturnType<typeof walletSet> }) | null>(
-  null
-)
+const RankingContext = createContext<
+  (Props & { wallets: ReturnType<typeof traderIdentities>; priority?: FieldId }) | null
+>(null)
 function useRanking() {
   const value = useContext(RankingContext)
   if (!value) throw Error("Ranking controls need a board")
@@ -134,26 +136,28 @@ function Pick({
   row: { id: string; original: Trader; getCanSelect: () => boolean; getIsSelected: () => boolean }
 }) {
   const {
-    selection: { toggle },
+    selection: { toggle, toggleLabel },
     wallets,
   } = useRanking()
   const disabled = !row.getCanSelect()
+  const label = toggleLabel(row.id)
   return (
     <Label
       className="relative z-10 flex min-h-target min-w-target items-center justify-center cursor-pointer"
-      title={disabled ? "Choose up to " + comparisonLimit + " traders" : "Add to comparison"}
+      title={label}
     >
       <Checkbox
         checked={row.getIsSelected()}
         disabled={disabled}
         aria-label={"Compare " + wallets.name(row.original)}
+        aria-description={disabled ? label : undefined}
         onCheckedChange={() => toggle(row.id)}
       />
     </Label>
   )
 }
 function Inspect({ row }: { row: { original: Trader } }) {
-  const { inspect, wallets, board, gesture, layout } = useRanking()
+  const { inspect, wallets, board, gesture, layout, priority } = useRanking()
   const buyer = board.discovery?.buyers.find((r) => r.address === row.original.address)
   const pressed = useRef<Board | null>(null)
   return (
@@ -162,7 +166,7 @@ function Inspect({ row }: { row: { original: Trader } }) {
         id={"inspect-" + row.original.address}
         variant="plain"
         size="plain"
-        className="flex items-center min-h-target w-full justify-start text-start after:absolute after:inset-0"
+        className="flex items-center gap-1 min-h-target w-full justify-start text-start after:absolute after:inset-0 @max-[24rem]:flex-wrap"
         onPointerDown={() => {
           pressed.current = board
         }}
@@ -178,7 +182,7 @@ function Inspect({ row }: { row: { original: Trader } }) {
         }}
       >
         <span className="sr-only">Inspect</span>
-        <span className="min-w-0">
+        <span className="min-w-0 flex-1">
           {layout?.hidden.includes("wallet") ? (
             <bdi className="wrap-anywhere">{wallets.short(row.original.address)}</bdi>
           ) : (
@@ -197,6 +201,12 @@ function Inspect({ row }: { row: { original: Trader } }) {
             </small>
           )}
         </span>
+        {priority && (
+          <span className="text-end min-w-0 w-2/5 shrink-0 wrap-anywhere">
+            <span className="text-muted-foreground text-xs block">{fields[priority][0]}</span>
+            <MeasureValue id={priority} trader={row.original} />
+          </span>
+        )}
       </Button>
       {gesture.feedback && gesture.address === row.original.address && (
         <span role="status" className="text-warning text-caption wrap-anywhere">
@@ -206,18 +216,21 @@ function Inspect({ row }: { row: { original: Trader } }) {
     </>
   )
 }
+function MeasureValue({ id, trader }: { id: FieldId; trader: Trader }) {
+  const { board, results } = useRanking()
+  const result = observed(board, trader, id, results)
+  if (result.value === undefined)
+    return <span className="text-muted-foreground text-caption">Unavailable</span>
+  return (
+    <>
+      <span className="font-medium tabular-nums">{result.value}</span>
+      <small className="block text-xs text-muted-foreground">{result.unit}</small>
+    </>
+  )
+}
 function measure(id: FieldId) {
   return function Reading({ row }: { row: { original: Trader } }) {
-    const { board, results } = useRanking()
-    const result = observed(board, row.original, id, results)
-    if (result.value === undefined)
-      return <span className="text-muted-foreground text-caption">Unavailable</span>
-    return (
-      <>
-        <span className="font-medium tabular-nums">{result.value}</span>
-        <small className="block text-xs text-muted-foreground">{result.unit}</small>
-      </>
-    )
+    return <MeasureValue id={id} trader={row.original} />
   }
 }
 const measures = ids
@@ -271,6 +284,11 @@ function presentationState(layout: TableLayout | undefined, room: number, rem: n
     start,
     width,
     anchored,
+    priority: narrow
+      ? pin && pin !== "wallet" && order.includes(pin)
+        ? pin
+        : order[0]
+      : undefined,
     narrow,
     columnVisibility,
     columnOrder: layout ? ["pick", "name", ...order] : [],
@@ -293,19 +311,21 @@ export const Rankings = memo(function Rankings(props: Props) {
   }, [])
   const view = presentationState(layout, room, rem)
   const cellClass = (key: string) => {
-    if (!layout) return columnLayout[key]
+    if (!layout)
+      return columnLayout[key] ?? columnLayout[key === board.sort ? "primary" : "secondary"]
     return (
       (key === "name" || key === "pick" ? columnLayout[key] : "text-end wrap-anywhere") +
       " " +
       (view.shift && view.start.includes(key)
-        ? "bg-card group-data-[current=true]:bg-picked border-e"
+        ? "bg-card group-data-[current=true]:bg-picked group-data-[picked=true]:bg-picked border-e"
         : "")
     )
   }
   const { rowSelection, canToggle } = selection
-  const wallets = useMemo(() => walletSet(board.rows.map((r) => r.address)), [board.rows])
+  const wallets = useMemo(() => traderIdentities(board.rows), [board.rows])
   const columns = useMemo(() => {
     const available = board.discovery ? [] : metricOptions(board.family)
+    const [primary, ...secondaryMetrics] = rankedMetrics(board)
     const scales = new Map(
       available.map((metric) => [metric, columnScale(board.rows.map((row) => row[metric]))])
     )
@@ -329,7 +349,7 @@ export const Rankings = memo(function Rankings(props: Props) {
         cell: Inspect,
       }),
       ...(board.discovery ? measures : []),
-      ...available.map((metric, index) =>
+      ...available.map((metric) =>
         column.accessor(metric, {
           header: heading(metric),
           cell: ({ row }) => {
@@ -343,16 +363,19 @@ export const Rankings = memo(function Rankings(props: Props) {
                   decimals={scales.get(metric)}
                   value={row.original[metric]}
                 />
-                {index === 0 &&
-                  available.slice(1).map((secondary) => (
+                {metric === primary &&
+                  secondaryMetrics.map((secondary) => (
                     <small
                       key={secondary}
-                      className="hidden @max-[36rem]:block text-xs leading-tight mt-0.5 text-muted-foreground wrap-anywhere"
+                      className="hidden @max-[36rem]:block font-normal text-xs leading-tight mt-0.5 text-muted-foreground wrap-anywhere"
                     >
-                      <span className="hidden @max-[18rem]:inline">{metrics[secondary]} </span>
+                      <span className={secondary === "pnl" ? "" : "sr-only"}>
+                        {metrics[secondary]}{" "}
+                      </span>
                       <MetricValue
                         kind={presentation[secondary]}
                         value={row.original[secondary]}
+                        decimals={scales.get(secondary)}
                       />{" "}
                       {board.definitions[secondary].unit}
                     </small>
@@ -384,7 +407,7 @@ export const Rankings = memo(function Rankings(props: Props) {
     enableRowSelection: (row) => canToggle(row.id),
   })
   return (
-    <RankingContext.Provider value={{ ...props, wallets }}>
+    <RankingContext.Provider value={{ ...props, wallets, priority: view.priority }}>
       {layout && (view.narrow || (layout.pinned && !view.anchored)) && (
         <p className="px-3 py-1 text-caption text-muted-foreground">
           {view.narrow && "Inspect a trader for all selected measures. "}
@@ -430,8 +453,9 @@ export const Rankings = memo(function Rankings(props: Props) {
             <TableRow
               key={row.id}
               data-current={row.id === active}
+              data-picked={row.getIsSelected()}
               aria-current={row.id === active ? "true" : undefined}
-              className="group relative isolate @max-[18rem]:grid @max-[18rem]:grid-cols-[auto_minmax(0,1fr)] @max-[18rem]:items-center @max-[18rem]:gap-x-1 @max-[18rem]:gap-y-1 @max-[18rem]:p-2"
+              className="group relative isolate data-[picked=true]:bg-picked @max-[18rem]:grid @max-[18rem]:grid-cols-[auto_minmax(0,1fr)] @max-[18rem]:items-center @max-[18rem]:gap-x-1 @max-[18rem]:gap-y-1 @max-[18rem]:p-2"
             >
               {row.getVisibleCells().map((cell) => (
                 <TableCell

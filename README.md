@@ -29,7 +29,7 @@ cd ..
 python -B -m tests.discovery_preview
 ```
 
-Open [Discovery](http://127.0.0.1:18785/), choose a ranking and inspect a trader. This loopback preview supplies synthetic rankings and initial settings without a database, credentials or provider. Stop it with Ctrl+C. Rebuild after source edits. Use `--assets PATH` for extracted `/app/polysia/ui` files.
+Open [Discovery](http://127.0.0.1:18785/), choose a ranking and inspect a trader. Use **Rank by** on a phone or the column headings on a wide screen. Select two traders to compare them. On a phone, open **Compare**. After changing filters, use **Return to ranking** to revisit saved picks when offered. This loopback preview supplies synthetic rankings and initial settings without a database, credentials or provider. Stop it with Ctrl+C. Rebuild after source edits. Use `--assets PATH` for extracted `/app/polysia/ui` files.
 
 For a first test, run `npm --prefix frontend run required -- selected components.spec.ts` in the prepared checkout. It exercises formatting, keyboard navigation and focus without a running workspace. After an edit, [run the automatic check](POLYSIA_EXECUTION_SETUP.md#edit-and-test-the-workspace) from the root. Only the complete [Repository check](.github/workflows/ci.yml) qualifies a candidate for independent acceptance. It includes a real installation, controlled providers, PostgreSQL, separate browser modes and physical recovery on disposable targets.
 
@@ -51,7 +51,7 @@ Public research requires no trading credentials. Private account access and fund
 
 ## Find and revisit a trader
 
-On a verified, authorized research workspace open **Discovery → Find traders**. Review **Scope and limits** before starting. The first check compares up to 100 all-time and 100 weekly Predictions entries with up to 500 public trade records. “Outside” means absent from both observed lists. An empty view tells you only what those samples covered. A name or an event never identifies a wallet by itself.
+On a verified, authorized research workspace open **Discovery → Buyer research**. Review **Scope and limits** before starting. The first check compares up to 100 all-time and 100 weekly Predictions entries with up to 500 public trade records. “Outside” means absent from both observed lists. An empty view tells you only what those samples covered. A name or an event never identifies a wallet by itself.
 
 - Choose **Search once** for one check. Choosing two checks allows the supervisor to start the second 90 seconds after the first completes, including after you leave. The installation limits and original expiry still apply. In **Scope and limits**, a cap change pauses future work and preserves prior charges. Use **Check search receipt** after an interruption. If a later edit applies, use its current allowance. **Resume within grant** is explicit. **Stop & retire** releases the search result and keeps saved decisions.
 - Browse outside buyers by sample order, observed dates, distinct markets or average purchase amount per market. Try one-event buyers or buyers last seen buying more than seven days ago. These use the retained sample. **Customize** changes the displayed measures and local order. Temporary questions leave your saved layout intact. A standing, profile or budget check can make additional public reads.

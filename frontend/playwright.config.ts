@@ -15,7 +15,9 @@ export default defineConfig({
   forbidOnly: true,
   failOnFlakyTests: true,
   retries: 0,
-  workers: effects ? 1 : process.env.GITHUB_ACTIONS ? 2 : 1,
+  // Isolated browser cases use the same concurrency locally and in CI.
+  // Installed effects share a workspace and must stay ordered.
+  workers: effects ? 1 : 2,
   fullyParallel: !effects,
   timeout: 50000,
   globalSetup: "./tests/target.mjs",

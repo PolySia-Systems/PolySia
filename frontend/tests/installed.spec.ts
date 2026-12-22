@@ -728,7 +728,7 @@ async function discoveryReturn(page: Page, prior: Workspace) {
   })
   await page.setViewportSize({ width: 1280, height: 720 })
   await page.goto("/")
-  await button("Find traders").click()
+  await button("Buyer research").click()
   const acquisition = page.waitForResponse(
     (r) => r.request().method() === "POST" && r.url().endsWith("/api/explore-sample")
   )
@@ -798,7 +798,7 @@ async function discoveryReturn(page: Page, prior: Workspace) {
   await page.locator('[data-slot="collapsible-trigger"]').filter({ hasText: "Cedar" }).click()
   await expect(page.getByText(/Found through a buy in winter-/)).toBeVisible()
   await page.goto("/")
-  await button("Find traders").click()
+  await button("Buyer research").click()
   await page.getByRole("button", { name: /Scope and limits/ }).click()
   await button("Open dated result").click()
   await expect(grid).toContainText("Cedar")

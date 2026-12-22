@@ -29,8 +29,9 @@ export function SearchWallet({ research, zone }: { research: Standing; zone: str
           <Button
             variant="outline"
             size="responsive"
+            className="@min-[58rem]:w-[clamp(13rem,18vw,22rem)] @min-[58rem]:justify-start text-muted-foreground"
             aria-label="Find a wallet"
-            title="Find a wallet"
+            title="Look up a name, profile or wallet address"
           />
         }
       >
@@ -59,6 +60,7 @@ export function SearchWallet({ research, zone }: { research: Standing; zone: str
                 spellCheck={false}
                 id="find"
                 autoComplete="off"
+                placeholder="Name, @handle or 0x…"
                 maxLength={150}
                 required
                 value={s.input}

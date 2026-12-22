@@ -11,6 +11,12 @@ The [installed HTTP service](../polysia/web.py) serves authoritative readiness, 
 
 ### Discovery delivery
 
+For changes to the rankings, keep these decisions in their current owners.
+
+- [Metric order and wallet labels](../frontend/src/features/discovery/model/markets.ts) serve compact rows, details and comparisons. Keep wide columns stable. Identify picks by address even when names match.
+- [Comparison state](../frontend/src/features/discovery/state/comparison.ts) owns selection limits, blocked actions and whether observations support a difference. [Exact amounts](../frontend/src/features/discovery/model/amounts.ts) serve both differences and history. Use chart numbers only for drawing.
+- [Pane layout](../frontend/src/features/discovery/ui/ranking-layout.ts) preserves focus across layout changes. [The ranking card](../frontend/src/features/discovery/ui/ranking-card.tsx) keeps focused rows clear of sticky actions. [Research fields](../polysia/research.py) define the saved layout limits. Use the same priority field for every narrow row.
+
 The Node stage builds [one Vite entry](../frontend/index.html). Only the packaged files enter the Python image. [Graphical delivery](../polysia/graphical.py) permits the local root, notices and fingerprinted asset types. HTML is uncached and static assets revalidate by content digest. API, health, backup and retired paths keep their distinct handlers and failure semantics. The isolated [preview](../tests/discovery_preview.py) lives outside the application image.
 
 The uncached document reads one appearance value from Workspace settings after the installed file and local host checks. Only Light and Dark can replace the System default. A tab override takes precedence. The shared resolver paints before the bundle and keeps the same scheme through startup. With the database unavailable the entry still serves System and the client exposes retry. The full validated Workspace stays in the existing query cache.

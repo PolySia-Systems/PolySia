@@ -89,6 +89,11 @@
   --input: var(--base-steel);
   --picked: var(--base-blue-50);
   --price-direction: var(--base-ink);
+  --spotlight: var(--base-blue-950);
+  --spotlight-accent: var(--base-blue-300);
+  --spotlight-ink: var(--base-white);
+  --spotlight-muted: var(--base-haze);
+  --comparison: var(--base-jade-700);
   --operation: var(--base-blue-700);
   --gain: var(--base-jade-700);
   --loss: var(--base-rose-700);
@@ -114,6 +119,8 @@
   --input: var(--base-fog);
   --picked: var(--base-blue-900);
   --price-direction: var(--base-white);
+  --spotlight: var(--base-blue-900);
+  --comparison: var(--base-jade-300);
   --operation: var(--base-blue-300);
   --gain: var(--base-jade-300);
   --loss: var(--base-rose-300);
@@ -159,6 +166,10 @@
   --spacing-record: var(--record-height);
   --spacing-target: var(--target);
   --color-price-direction: var(--price-direction);
+  --color-spotlight: var(--spotlight);
+  --color-spotlight-foreground: var(--spotlight-ink);
+  --color-spotlight-muted: var(--spotlight-muted);
+  --color-comparison: var(--comparison);
   --color-operation: var(--operation);
   --color-gain: var(--gain);
   --color-loss: var(--loss);

@@ -3,6 +3,7 @@ import type { TableLayout } from "@/generated/api/types.gen"
 import type { Board, Trader } from "./markets"
 export type { TableLayout }
 import { scaled } from "@/domain/strategy"
+import { signedScale, differenceText, canScale } from "./amounts"
 import { instant } from "@/domain/instant"
 import type { ExploreDetailResponse } from "@/generated/api/types.gen"
 import { fields, studyReadings, type Reading, type FieldId } from "@/domain/study"
@@ -74,8 +75,6 @@ export function layoutKey(l: TableLayout) {
     widths,
   })
 }
-const signedScale = (value: string) =>
-  value.startsWith("-") ? -scaled(value.slice(1)) : scaled(value)
 export function historyReading(data: ExploreDetailResponse): Reading {
   const rows = data.rows,
     first = rows[0],
@@ -89,13 +88,11 @@ export function historyReading(data: ExploreDetailResponse): Reading {
     !last.value ||
     observed === undefined ||
     stamps.some((t, i) => t === undefined || t > observed || (i > 0 && t <= stamps[i - 1]!)) ||
-    rows.some((r) => r.value !== null && !/^-?\d{1,512}(?:\.\d{1,256})?$/.test(r.value))
+    rows.some((r) => r.value !== null && !canScale(r.value))
   )
     return { detail: "Need two ordered cumulative endpoints known at observation." }
   const diff = signedScale(last.value) - signedScale(first.value)
-  const text = (diff < 0n ? -diff : diff).toString().padStart(257, "0")
-  const value =
-    (diff < 0n ? "-" : "") + text.slice(0, -256) + "." + text.slice(-256).replace(/0{1,254}$/, "")
+  const value = differenceText(diff)
   return {
     value,
     unit: "USDC",
