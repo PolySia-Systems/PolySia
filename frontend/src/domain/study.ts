@@ -7,6 +7,7 @@ import type {
   StudyReceipt,
   Outcomes,
   Gap,
+  PeerRank,
   Percentage,
   TableLayout,
 } from "@/generated/api/types.gen"
@@ -114,6 +115,24 @@ type Scope = Pick<StudyReceipt, "source"> &
       "priority" | "inventory" | "start_ms" | "end_ms" | "capital" | "full" | "recent"
     >
   >
+const signedInteger = (v: string) => typeof v === "string" && /^-?[0-9]{1,28}$/.test(v)
+function validPriority(peer: PeerRank) {
+  return (
+    [peer.events, peer.peers, peer.below, peer.tied].every(
+      (n) => Number.isSafeInteger(n) && n >= 0 && n <= 512
+    ) &&
+    peer.events >= 2 &&
+    peer.peers >= 2 &&
+    peer.tied > 0 &&
+    peer.below + peer.tied <= peer.peers &&
+    signedInteger(peer.lower) &&
+    signedInteger(peer.without_best) &&
+    peer.survives === BigInt(peer.without_best) > 0n &&
+    peer.score != null &&
+    agrees(peer.score, BigInt(2 * peer.below + peer.tied - 1), BigInt(2 * (peer.peers - 1)))
+  )
+}
+
 function evidenceReadings(study: Scope, context: string, suffix: string) {
   const read = (p: Percentage | null, detail: string, unit = "%"): Reading => ({
     detail: detail + context,
@@ -126,15 +145,7 @@ function evidenceReadings(study: Scope, context: string, suffix: string) {
   const values: Readings = {}
   const peer = study.priority
   if (peer) {
-    const valid =
-      peer.events >= 2 &&
-      peer.peers >= 2 &&
-      peer.below >= 0 &&
-      peer.tied > 0 &&
-      peer.below + peer.tied <= peer.peers &&
-      peer.survives === BigInt(peer.without_best) > 0n &&
-      agrees(peer.score, BigInt(2 * peer.below + peer.tied - 1), BigInt(2 * (peer.peers - 1)))
-    values.priority = !valid
+    values.priority = !validPriority(peer)
       ? conflict
       : read(
           peer.score,
@@ -405,48 +416,58 @@ function windowEvidence(o: Outcomes, size: number) {
   return { cash, rate, gross, positive, negative }
 }
 
+// Compare the issuer's declared places with its tie key. Never generate a replacement score.
+function order(a: PeerRank, b: PeerRank) {
+  if (a.survives !== b.survives) return a.survives ? 1 : -1
+  const difference = BigInt(a.lower) - BigInt(b.lower)
+  return difference === 0n ? Math.sign(a.events - b.events) : difference > 0n ? 1 : -1
+}
+
 function panelReading(c: CapturedResearch, panels: Evidence["basis"]["panels"]) {
-  const proof = c.comparison
-  const panel = proof && panels?.[proof.panel]
-  if (
-    !proof ||
-    !panel ||
-    proof.address !== c.address ||
-    panel.method !== "matched-events.v1" ||
-    !Array.isArray(panel.members) ||
-    !Array.isArray(proof.pairs)
-  )
-    return
-  const members = new Set(panel.members.map((m) => m.address.toLowerCase()))
-  const ranked = panel.members.flatMap((m) => (m.priority ? [m.priority] : []))
-  const priority = panel.members.find((m) => m.address === c.address)?.priority
-  // Check membership and the partition of places, without ranking the evidence again.
-  if (
-    !priority ||
-    members.size !== panel.members.length ||
-    ranked.some(
-      (r) =>
-        r.peers !== ranked.length ||
-        r.below !== ranked.filter((x) => x.below < r.below).length ||
-        r.tied !== ranked.filter((x) => x.below === r.below).length
+  if (!c.panel) return
+  const panel = panels?.[c.panel]
+  if (!panel || panel.method !== "matched-events.v1" || !Array.isArray(panel.members)) return
+
+  // One percentile depends on every contributor, including those outside the visible page.
+  const members = new Set<string>()
+  for (const m of panel.members) {
+    if (typeof m?.address !== "string" || !m.address || members.has(m.address.toLowerCase())) return
+    members.add(m.address.toLowerCase())
+  }
+  const ranked: PeerRank[] = []
+  for (const { address, priority, pairs } of panel.members) {
+    if (!Array.isArray(pairs)) return
+    if (priority === null && pairs.length === 0) continue
+    if (!priority || !validPriority(priority) || pairs.length !== priority.events) return
+    const used = new Set<string>()
+    for (const pair of pairs) {
+      if (
+        typeof pair?.wallet !== "string" ||
+        !members.has(pair.wallet.toLowerCase()) ||
+        pair.wallet.toLowerCase() === address.toLowerCase() ||
+        typeof pair.event !== "string" ||
+        !pair.event.trim() ||
+        typeof pair.control !== "string" ||
+        !pair.control.trim()
+      )
+        return
+      used.add(pair.event)
+      used.add(pair.control)
+    }
+    if (used.size !== 2 * pairs.length) return
+    ranked.push(priority)
+  }
+  for (const r of ranked) {
+    if (
+      r.peers !== ranked.length ||
+      r.below !== ranked.filter((x) => x.below < r.below).length ||
+      r.tied !== ranked.filter((x) => x.below === r.below).length ||
+      ranked.some((x) => order(r, x) !== Math.sign(r.below - x.below))
     )
-  )
-    return
-  const pairs = proof.pairs
-  if (
-    pairs.length !== priority.events ||
-    pairs.some(
-      ({ wallet, event, control }) =>
-        !wallet ||
-        !members.has(wallet.toLowerCase()) ||
-        wallet.toLowerCase() === c.address.toLowerCase() ||
-        !event ||
-        !control
-    ) ||
-    new Set(pairs.flatMap((p) => [p.event, p.control])).size !== 2 * pairs.length
-  )
-    return
-  return { panel, priority, source: proof.panel, excluded: members.size - ranked.length }
+      return
+  }
+  const priority = panel.members.find((m) => m.address === c.address)?.priority
+  if (priority) return { panel, priority, source: c.panel, excluded: members.size - ranked.length }
 }
 
 function capturedReadings(

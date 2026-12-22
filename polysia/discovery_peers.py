@@ -119,14 +119,15 @@ def priorities(peers):
         if not ranks:
             continue
         members = [
-            dict(address=a, priority=ranks[a].model_dump() if a in ranks else None) for a in sorted(panel)
+            dict(
+                address=a,
+                priority=ranks[a].model_dump() if a in ranks else None,
+                pairs=[dict(event=g, wallet=w, control=c) for g, w, c in matches[a]] if a in ranks else [],
+            )
+            for a in sorted(panel)
         ]
-        panel_id = digest([start, end, contexts, members, matches])
+        panel_id = digest([start, end, contexts, members])
         panels[panel_id] = dict(method="matched-events.v1", start_ms=start, end_ms=end, members=members)
         for address in ranks:
-            results[address] = dict(
-                address=address,
-                panel=panel_id,
-                pairs=[dict(event=g, wallet=a, control=c) for g, a, c in matches[address]],
-            )
+            results[address] = panel_id
     return results, panels

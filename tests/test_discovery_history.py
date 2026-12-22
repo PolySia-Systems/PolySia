@@ -694,16 +694,20 @@ class Scheduled(TestCase):
         for stamp in (public.standing_at, public.series_at):
             self.assertLessEqual(datetime.fromisoformat(stamp), datetime.fromisoformat(public.captured_at))
         self.assertEqual(first.automatic.wallet_inventory.address, first.address)
-        self.assertEqual(first.automatic.comparison.address, first.address)
         wallet = first.automatic.wallet_inventory.result
         self.assertEqual((wallet.turnover, wallet.net, wallet.duration_ms), ("130000000", "10000000", 1000))
         self.assertEqual((wallet.exposure.numerator, wallet.efficiency.numerator), ("100", "1000000000"))
         self.assertEqual(len(result.sample.basis.panels), 1)
-        panel_id = first.automatic.comparison.panel
-        self.assertEqual({b.automatic.comparison.panel for b in buyers}, {panel_id})
+        panel_id = first.automatic.panel
+        self.assertEqual({b.automatic.panel for b in buyers}, {panel_id})
         group = result.sample.basis.panels[panel_id]
         scores = {m.address: m.priority for m in group.members}
         self.assertEqual(set(scores), set(leaders))
+        for member in group.members:
+            self.assertEqual(len(member.pairs), member.priority.events)
+            self.assertEqual({p.wallet for p in member.pairs}, set(leaders) - {member.address})
+            events = {event for p in member.pairs for event in (p.event, p.control)}
+            self.assertEqual(len(events), 2 * len(member.pairs))
         self.assertEqual(scores[first.address].below, 1)
         self.assertEqual(first.automatic.revision, result.sample.revision)
         # Disjoint price contexts cannot change the denominator, even when
@@ -721,7 +725,7 @@ class Scheduled(TestCase):
         extended, panels = discovery_peers.priorities(panel)
         self.assertEqual(len(extended), 4)
         self.assertEqual(len(panels), 2)
-        self.assertEqual(extended[leaders[0]]["panel"], panel_id)
+        self.assertEqual(extended[leaders[0]], panel_id)
         self.assertEqual(panels[panel_id], group.model_dump())
         copy = first.automatic.copy_result
         outcomes = copy.full.outcomes

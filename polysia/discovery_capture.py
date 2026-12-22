@@ -43,6 +43,7 @@ class MatchedEvent(Strict):
 class PanelMember(Strict):
     address: Address
     priority: PeerRank | None
+    pairs: list[MatchedEvent]
 
 
 class ComparisonPanel(Strict):
@@ -52,14 +53,8 @@ class ComparisonPanel(Strict):
     members: list[PanelMember]
 
 
-class ComparisonProof(Strict):
-    address: Address
-    panel: ObservationId
-    pairs: list[MatchedEvent]
-
-
 class Automatic(Strict):
-    comparison: ComparisonProof | None = None
+    panel: ObservationId | None = None
     public: PublicResult
     wallet_inventory: WalletInventory | None = None
     copy_status: Literal["no_replay", "recorded_replay", "ambiguous_replay", "incomplete_replay", "capacity"]

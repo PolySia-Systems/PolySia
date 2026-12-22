@@ -212,7 +212,7 @@ test("wire identities, status variants and independently owned representations s
   assert.equal(digest(edited), actual)
   delete schema.properties.address.pattern
   assert.notEqual(digest(edited), actual)
-  assert.equal(actual, "15733cb3fd1a91d2acf8a20e032450557ed810dda97af491341c0c1b0eeedc4e")
+  assert.equal(actual, "fb196d7b64b698ce8d7f03d5c3129767ca5b77e73b0da60c5b7f184b6444f395")
 })
 
 test("comparison reasons permit future tokens but never prose", () => {
@@ -764,7 +764,6 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
     }
     const first = { event: "1", wallet: "b", control: "3" }
     const second = { event: "2", wallet: "c", control: "4" }
-    const comparison = { panel: revision, pairs: [first, second], address: "a" }
     const priority = {
       score: { numerator: "200", denominator: "2" },
       below: 1,
@@ -775,9 +774,13 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
       lower: "-3341292",
       without_best: "0",
     }
-    const aMember = { address: "a", priority }
+    const aMember = { address: "a", priority, pairs: [first, second] }
     const bMember = {
       address: "b",
+      pairs: [
+        { event: "3", wallet: "a", control: "1" },
+        { event: "4", wallet: "a", control: "2" },
+      ],
       priority: {
         ...priority,
         below: 0,
@@ -785,41 +788,71 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
         score: { numerator: "0", denominator: "2" },
       },
     }
-    const unranked = { address: "c", priority: null }
+    const unranked = { address: "c", priority: null, pairs: [] }
     const panel = {
       method: "matched-events.v1",
       start_ms: replay.start_ms,
       end_ms: replay.through_ms + 1,
       members: [aMember, bMember, unranked],
     }
-    const compared = { copy_status: "recorded_replay", copy_result: replay, comparison }
+    const compared = { copy_status: "recorded_replay", copy_result: replay, panel: revision }
     const panels = { [revision]: panel }
     // Only the subject needs to be on this page. Its matched control can be unranked.
     assert.equal(captured(compared, "priority", panels).value, "100.00")
     assert.equal(captured(compared, "priority").value, undefined)
-    for (const members of [
+    const tied = { ...priority, below: 0, tied: 2, score: { numerator: "100", denominator: "2" } }
+    const draw = {
+      ...panel,
+      members: [{ ...aMember, priority: tied }, { ...bMember, priority: tied }, unranked],
+    }
+    assert.equal(captured(compared, "priority", { [revision]: draw }).value, "50.00")
+    const corruptions = [
+      { events: 1 },
+      { events: 3 },
+      { events: 2.5 },
+      { peers: 3 },
+      { tied: 2 },
+      { survives: true },
+      { without_best: "1" },
+      { lower: "invalid" },
+      { lower: priority.lower },
+      { lower: "-1000000" },
+      { score: priority.score },
+      priority,
+    ]
+    const badGroups = [
       [aMember, aMember, unranked],
       [aMember, bMember],
       [aMember, bMember, { ...unranked, address: "d" }],
-      [aMember, bMember, unranked, { ...unranked, address: "a" }],
-      [aMember, { ...bMember, priority: aMember.priority }, unranked],
-    ]) {
+      [aMember, bMember, unranked, { ...unranked, address: "A" }],
+      [aMember, bMember, { ...unranked, pairs: [first] }],
+      ...corruptions.map((patch) => [
+        aMember,
+        { ...bMember, priority: { ...bMember.priority, ...patch } },
+        unranked,
+      ]),
+    ]
+    // The broken pairs can belong to the visible buyer or to someone on another page.
+    for (const member of [aMember, bMember]) {
+      const [one, two] = member.pairs
+      for (const item of [
+        one,
+        { ...two, wallet: member.address },
+        { ...two, wallet: "d" },
+        { ...two, control: one.control },
+        { ...two, control: one.event },
+      ]) {
+        badGroups.push(panel.members.map((m) => (m === member ? { ...m, pairs: [one, item] } : m)))
+      }
+    }
+    for (const members of badGroups) {
       const bad = { [revision]: { ...panel, members } }
       assert.equal(captured(compared, "priority", bad).value, undefined)
       assert.equal(captured(compared, "copy_net", bad).value, "9.00")
-    }
-    for (const patch of [
-      { address: "b" },
-      ...[
-        first,
-        { ...second, wallet: "a" },
-        { ...second, control: "3" },
-        { ...second, control: "1" },
-      ].map((item) => ({ pairs: [first, item] })),
-    ]) {
-      const broken = { ...compared, comparison: { ...comparison, ...patch } }
-      assert.equal(captured(broken, "priority", panels).value, undefined)
-      assert.equal(captured(broken, "copy_net", panels).value, "9.00")
+      assert.equal(
+        captured(compared, "priority", { ...panels, other: bad[revision] }).value,
+        "100.00"
+      )
     }
     const fromReplay = (change = {}, key = "profit_gap") =>
       captured({ copy_status: "recorded_replay", copy_result: { ...replay, ...change } }, key)

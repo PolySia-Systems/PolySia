@@ -519,7 +519,7 @@ def available(db, addresses, cutoff, previous=None, cycle=0):
     )
     if previous and previous.get("replay_stamp") == stamp:
         return {
-            key: {k: v for k, v in entry.items() if k in ("copy_status", "copy_result", "comparison")}
+            key: {k: v for k, v in entry.items() if k in ("copy_status", "copy_result", "panel")}
             for key, entry in previous["automatic"].items()
         }, stamp, previous.get("panels", {})
     sources = {key: (cfg, state) for key, cfg, state, _ in records}
@@ -545,6 +545,6 @@ def available(db, addresses, cutoff, previous=None, cycle=0):
         if not follower["interrupted"]:
             peers[address] = follower
     comparisons, panels = discovery_peers.priorities(peers)
-    for address, proof in comparisons.items():
-        answers[address]["comparison"] = proof
+    for address, panel_id in comparisons.items():
+        answers[address]["panel"] = panel_id
     return answers, stamp, panels
