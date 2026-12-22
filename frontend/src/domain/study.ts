@@ -527,8 +527,11 @@ function capturedReadings(c: CapturedResearch, observed: bigint): Readings {
       "14 completed UTC days. Missing dates need observed intervals and both balances." + context,
   }
   const conflict = { detail: "Conflicting replay receipt. Check the original journal." + context }
-  const outcomes = (o: Outcomes, recent: boolean) => {
-    const evidence = windowEvidence(o, recent ? Math.min(20, r.full.markets) : o.markets)
+  const all = r.full.outcomes
+  const shared = all.markets <= 20
+  const resolved = r.recent === "full" ? r.full : r.recent
+  const latestWindow = shared === (r.recent === "full") ? resolved : null
+  const outcomes = (o: Outcomes, recent: boolean, evidence: ReturnType<typeof windowEvidence>) => {
     const summary =
       (recent ? "Latest first buys · up to 20. " : "Full window. ") +
       o.wins +
@@ -572,20 +575,22 @@ function capturedReadings(c: CapturedResearch, observed: bigint): Readings {
           unit: "%",
           detail: summary + (o.win_rate ? "" : " Need a non-flat closed market.") + context,
         }
-    return evidence
   }
-  const whole = outcomes(r.full, false)
-  const latest = outcomes(r.recent, true)
-  const { profit_factor: factor, average_payoff: payoff } = r.full
+  const whole = windowEvidence(all, all.markets)
+  const latest = latestWindow && (shared ? whole : windowEvidence(latestWindow.outcomes, 20))
+  outcomes(all, false, whole)
+  if (latestWindow && latest) outcomes(latestWindow.outcomes, true, latest)
+  else values.recent_net = values.recent_wins = conflict
+  const { profit_factor: factor, average_payoff: payoff } = all
   const factorAgrees =
     whole.gross &&
     (whole.negative === 0n
       ? !factor
-      : factor?.numerator === r.full.gross_wins && factor.denominator === r.full.gross_losses)
+      : factor?.numerator === all.gross_wins && factor.denominator === all.gross_losses)
   const payoffAgrees =
     payoff &&
-    payoff.numerator === String(whole.positive * BigInt(r.full.losses)) &&
-    payoff.denominator === String(whole.negative * BigInt(r.full.wins))
+    payoff.numerator === String(whole.positive * BigInt(all.losses)) &&
+    payoff.denominator === String(whole.negative * BigInt(all.wins))
   values.profit_factor = !factorAgrees
     ? conflict
     : {
@@ -594,9 +599,9 @@ function capturedReadings(c: CapturedResearch, observed: bigint): Readings {
         detail:
           (factor
             ? "Gross wins " +
-              amount(r.full.gross_wins) +
+              amount(all.gross_wins) +
               " USD / losses " +
-              amount(r.full.gross_losses) +
+              amount(all.gross_losses) +
               " USD."
             : "No realized losses.") +
           (payoff && payoffAgrees ? " Average win / loss " + display(payoff) + "×." : "") +
@@ -615,7 +620,7 @@ function capturedReadings(c: CapturedResearch, observed: bigint): Readings {
         "." +
         context,
     }
-    values.profit_gap = values.recent_gap = r.gap || r.recent_gap ? conflict : needs
+    values.profit_gap = values.recent_gap = r.full.gap || latestWindow?.gap ? conflict : needs
     return values
   }
   values.profit_gap = values.recent_gap = conflict
@@ -633,8 +638,11 @@ function capturedReadings(c: CapturedResearch, observed: bigint): Readings {
       return gap
     return null
   }
-  const full = bound(r.gap, r.full, whole.cash)
-  const recent = bound(r.recent_gap, r.recent, latest.cash)
+  const full = bound(r.full.gap, all, whole.cash)
+  const recent =
+    latestWindow &&
+    latest &&
+    (shared ? full : bound(latestWindow.gap, latestWindow.outcomes, latest.cash))
   Object.assign(
     values,
     evidenceReadings({ full, recent, capital: r.capital, source: r.run }, context, " · replay")

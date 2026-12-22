@@ -403,7 +403,14 @@ def gaps(subject, basis):
                    execution=total(follower, pair.follower, "execution") if difference is not None else None,
                    missed=total(follower, pair.follower, "missed") if difference is not None else None)
 
-    return window(set(ids.values()), "full_opening"), window(recent, "recent_opening")
+    markets = set(ids.values())
+    full = window(markets, "full_opening")
+    if markets == recent and all(
+        not account or account.full_opening == account.recent_opening
+        for account in (pair.reference, pair.follower)
+    ):
+        return full, full
+    return full, window(recent, "recent_opening")
 
 
 def project(study, observed_ms, addresses):

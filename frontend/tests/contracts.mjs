@@ -212,7 +212,7 @@ test("wire identities, status variants and independently owned representations s
   assert.equal(digest(edited), actual)
   delete schema.properties.address.pattern
   assert.notEqual(digest(edited), actual)
-  assert.equal(actual, "4d45b411574fa2410968f80ebfdf807d0af723ebf2ea9f74ff5c7cc96ed8d8f7")
+  assert.equal(actual, "dbb986d9b66d1300fce324e12a1ae3d9f9772811134a791dfc5419b052c81630")
 })
 
 test("comparison reasons permit future tokens but never prose", () => {
@@ -692,10 +692,8 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
       start_ms: a.start_ms,
       through_ms: a.known_ms,
       daily: Array(14).fill(null),
-      full: outcome,
-      recent: outcome,
-      gap: a.full,
-      recent_gap: a.recent,
+      full: { outcomes: outcome, gap: a.full },
+      recent: "full",
       reference_status: "paired",
       interrupted: false,
     }
@@ -715,57 +713,77 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
       assert.equal(fromReplay({ reference_status }, "recent_gap").value, undefined)
       assert.equal(fromReplay({ reference_status }, "copy_net").value, "9.00")
     }
+    assert.equal(fromReplay({}, "recent_gap").value, "10.00")
+    const duplicate = {
+      outcomes: outcome,
+      gap: {
+        ...a.full,
+        reference: "15000000",
+        difference: "6000000",
+        rate: { numerator: "600000000", denominator: "15000000" },
+      },
+    }
+    assert.equal(fromReplay({ recent: duplicate }, "recent_gap").value, undefined)
+    assert.equal(fromReplay({ recent: duplicate }).value, "10.00")
+    const window = (markets) => ({
+      outcomes: { ...outcome, markets, flats: markets - 2 },
+      gap: { ...a.full, total: markets, paired: markets },
+    })
+    const separate = { full: window(21), recent: window(20) }
+    const boundary = { full: window(20) }
+    assert.equal(fromReplay(boundary, "recent_gap").value, "10.00")
+    assert.equal(fromReplay({ full: separate.full }, "recent_gap").value, undefined)
     for (const patch of [
       { subtotal: "0" },
       { unresolved: 1, losses: 0 },
       { gross_wins: "11111111" },
     ]) {
-      const broken = { ...outcome, ...patch }
+      const bad = { full: { ...replay.full, outcomes: { ...outcome, ...patch } } }
+      for (const key of ["copy_net", "recent_net", "profit_gap", "recent_gap"])
+        assert.equal(fromReplay(bad, key).value, undefined)
       for (const [name, net, gap, other] of [
         ["full", "copy_net", "profit_gap", "recent_gap"],
         ["recent", "recent_net", "recent_gap", "profit_gap"],
       ]) {
-        const change = { [name]: broken }
+        const part = separate[name]
+        const change = {
+          ...separate,
+          [name]: { ...part, outcomes: { ...part.outcomes, ...patch } },
+        }
         assert.equal(fromReplay(change, net).value, undefined)
         assert.equal(fromReplay(change, gap).value, undefined)
         assert.equal(fromReplay(change, other).value, "10.00")
       }
     }
-    const short = {
-      recent: {
-        ...outcome,
-        markets: 1,
-        wins: 1,
-        losses: 0,
-        gross_wins: "9000000",
-        gross_losses: "0",
-      },
-      recent_gap: { ...a.recent, total: 1, paired: 1 },
-    }
+    const short = { ...separate, recent: window(19) }
     assert.equal(fromReplay(short, "recent_gap").value, undefined)
     assert.equal(fromReplay(short).value, "10.00")
     const oldGap = {
-      full: { ...outcome, markets: 21, flats: 18, unresolved: 1, net: null },
-      recent: { ...outcome, markets: 20, flats: 18 },
-      gap: {
-        ...a.full,
-        total: 21,
-        paired: 20,
-        status: "coverage",
-        difference: null,
-        rate: null,
-        follower: null,
+      ...separate,
+      full: {
+        outcomes: { ...outcome, markets: 21, flats: 18, unresolved: 1, net: null },
+        gap: {
+          ...a.full,
+          total: 21,
+          paired: 20,
+          status: "coverage",
+          difference: null,
+          rate: null,
+          follower: null,
+        },
       },
-      recent_gap: { ...a.recent, total: 20, paired: 20 },
     }
     assert.equal(fromReplay(oldGap).value, undefined)
     assert.equal(fromReplay(oldGap, "recent_gap").value, "10.00")
-    for (const broken of [
-      { gap: { ...a.full, follower_id: "other" } },
-      { gap: { ...a.full, reference_id: "other" } },
-      { full: { ...outcome, net: "0" } },
-      { gap: { ...a.full, total: 1, paired: 1 } },
+    for (const patch of [
+      { follower_id: "other" },
+      { reference_id: "other" },
+      { total: 1, paired: 1 },
     ]) {
+      const broken = {
+        ...separate,
+        full: { ...separate.full, gap: { ...separate.full.gap, ...patch } },
+      }
       assert.equal(fromReplay(broken).value, undefined)
       assert.equal(fromReplay(broken, "recent_gap").value, "10.00")
     }

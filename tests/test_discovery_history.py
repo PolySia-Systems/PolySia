@@ -712,20 +712,21 @@ class Scheduled(TestCase):
         self.assertEqual(len(extended), 4)
         self.assertEqual(extended[leaders[0]][0], first.automatic.priority)
         copy = first.automatic.copy_result
+        outcomes = copy.full.outcomes
+        self.assertEqual((outcomes.net, outcomes.wins, outcomes.losses, outcomes.skipped), ("-1060000", 1, 1, 1))
+        self.assertEqual(outcomes.win_rate.numerator, "100")
+        self.assertEqual(outcomes.profit_factor.denominator, "4040000")
+        self.assertEqual((outcomes.gross_wins, outcomes.gross_losses), ("2980000", "4040000"))
         self.assertEqual(
-            (copy.full.net, copy.full.wins, copy.full.losses, copy.full.skipped), ("-1060000", 1, 1, 1)
-        )
-        self.assertEqual(copy.full.win_rate.numerator, "100")
-        self.assertEqual(copy.full.profit_factor.denominator, "4040000")
-        self.assertEqual((copy.full.gross_wins, copy.full.gross_losses), ("2980000", "4040000"))
-        self.assertEqual(
-            (copy.gap.reference, copy.gap.difference, copy.gap.execution), ("7880000", "8940000", "0")
+            (copy.full.gap.reference, copy.full.gap.difference, copy.full.gap.execution),
+            ("7880000", "8940000", "0"),
         )
         self.assertEqual((copy.leader, copy.run, copy.reference_run), (first.address, runs[1], runs[0]))
         self.assertEqual(copy.reference_status, "paired")
-        self.assertEqual(copy.gap.missed, "15000000")
-        self.assertEqual(copy.recent_gap, copy.gap)
-        self.assertEqual(copy.recent, copy.full)
+        self.assertEqual(copy.full.gap.missed, "15000000")
+        self.assertEqual(copy.recent, "full")
+        with self.assertRaisesRegex(ValueError, "unexpected recent replay window"):
+            discovery_copy.CopyResult.model_validate({**copy.model_dump(), "recent": copy.full})
         self.assertEqual(copy.daily, ["2980000", "-4040000"] + ["0"] * 12)
         self.assertEqual(copy.fees, "60000")
         self.assertEqual(
@@ -739,6 +740,6 @@ class Scheduled(TestCase):
             db.execute(backup_contract.CHECK)
             db.execute("UPDATE shadow_runs SET state=jsonb_set(state,'{gap}','true') WHERE id=%s", (runs[0],))
             actual, _ = discovery_copy.available(db, leaders, self.now)
-            self.assertEqual(actual[leaders[0]]["copy_result"]["full"]["net"], "-1060000")
-            self.assertIsNone(actual[leaders[0]]["copy_result"]["gap"])
+            self.assertEqual(actual[leaders[0]]["copy_result"]["full"]["outcomes"]["net"], "-1060000")
+            self.assertIsNone(actual[leaders[0]]["copy_result"]["full"]["gap"])
         self.assertEqual(SearchHistory.model_validate(jobs.inspect(self.tag, cycle=1)).sample, result.sample)

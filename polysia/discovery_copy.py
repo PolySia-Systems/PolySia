@@ -2,9 +2,9 @@
 
 from collections import Counter, defaultdict
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Literal
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from polysia import discovery_measures as metrics
 from polysia import discovery_peers
@@ -42,6 +42,11 @@ class Outcomes(Strict):
     subtotal: metrics.Signed
 
 
+class ReplayWindow(Strict):
+    outcomes: Outcomes
+    gap: metrics.Gap | None
+
+
 class CopyResult(Strict):
     leader: Address
     run: str
@@ -52,14 +57,20 @@ class CopyResult(Strict):
     start_ms: int
     through_ms: int
     daily: Annotated[list[metrics.Signed | None], Field(min_length=14, max_length=14)]
-    full: Outcomes
-    recent: Outcomes
-    gap: metrics.Gap | None
-    recent_gap: metrics.Gap | None
+    full: ReplayWindow
+    recent: Literal["full"] | ReplayWindow
     reference_status: str
     interrupted: bool
     fees: metrics.Signed
     return_percent: metrics.Percentage | None
+
+    @model_validator(mode="after")
+    def check_windows(self):
+        if (self.full.outcomes.markets <= 20) != (self.recent == "full"):
+            raise ValueError("unexpected recent replay window")
+        if self.recent != "full" and self.recent.outcomes.markets != 20:
+            raise ValueError("incomplete recent replay window")
+        return self
 
 
 def micro(value):
@@ -325,12 +336,10 @@ def project(run, cfg, state, rows, observations):
     full = totals(grouped)
     if full.net is not None:
         require(int(full.net) == micro(ledger.cash - ledger.allocated))
-    recent = totals(
-        {
-            market: grouped[market]
-            for market in metrics.recent_markets((o["condition"], o["first_ms"], o["order"]) for o in orders)
-        }
-    )
+    recent = None
+    if full.markets > 20:
+        markets = metrics.recent_markets((o["condition"], o["first_ms"], o["order"]) for o in orders)
+        recent = totals({market: grouped[market] for market in markets})
     if blocked is not None:
         interruptions.append((blocked, end + 1))
     require((blocked is not None) == bool(state["gap"] or state.get("paused")))
@@ -378,6 +387,8 @@ def project(run, cfg, state, rows, observations):
         mirror=mirror,
         interrupted=interrupted,
         events=list(observations.values()),
+        full=full,
+        recent=recent,
         result=dict(
             run=str(run),
             sequence=sequence,
@@ -389,8 +400,6 @@ def project(run, cfg, state, rows, observations):
             start_ms=start,
             through_ms=end,
             daily=daily(points, start, end, covered),
-            full=full,
-            recent=recent,
         ),
     )
 
@@ -419,14 +428,13 @@ def compare(copy, reference):
                 error_bound=1,
             )
             first, recent = metrics.gaps(metrics.Subject(address=subject, comparison=pair), pair.follower.basis)
-            # Pair eligibility is shared. Each window owns its coverage and floor.
             status = "paired"
     return CopyResult(
         **result,
         leader=copy["account"]["address"],
         reference_run=reference["account"]["id"] if reference else None,
-        gap=first,
-        recent_gap=recent,
+        full=ReplayWindow(outcomes=copy["full"], gap=first),
+        recent="full" if copy["recent"] is None else ReplayWindow(outcomes=copy["recent"], gap=recent),
         reference_status=status,
     )
 

@@ -1962,17 +1962,7 @@
             "$ref": "#/components/schemas/Signed"
           },
           "full": {
-            "$ref": "#/components/schemas/Outcomes"
-          },
-          "gap": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Gap"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "$ref": "#/components/schemas/ReplayWindow"
           },
           "interrupted": {
             "title": "Interrupted",
@@ -1984,17 +1974,16 @@
             "type": "string"
           },
           "recent": {
-            "$ref": "#/components/schemas/Outcomes"
-          },
-          "recent_gap": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Gap"
+                "const": "full",
+                "type": "string"
               },
               {
-                "type": "null"
+                "$ref": "#/components/schemas/ReplayWindow"
               }
-            ]
+            ],
+            "title": "Recent"
           },
           "reference_run": {
             "anyOf": [
@@ -2053,8 +2042,6 @@
           "daily",
           "full",
           "recent",
-          "gap",
-          "recent_gap",
           "reference_status",
           "interrupted",
           "fees",
@@ -8727,6 +8714,30 @@
         "maxItems": 64,
         "minItems": 1,
         "type": "array"
+      },
+      "ReplayWindow": {
+        "additionalProperties": false,
+        "properties": {
+          "gap": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Gap"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "outcomes": {
+            "$ref": "#/components/schemas/Outcomes"
+          }
+        },
+        "required": [
+          "outcomes",
+          "gap"
+        ],
+        "title": "ReplayWindow",
+        "type": "object"
       },
       "ResearchBoard": {
         "additionalProperties": false,
