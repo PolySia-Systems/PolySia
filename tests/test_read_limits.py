@@ -68,7 +68,7 @@ class Limits(TestCase):
         from functools import partial
         from polysia import discovery_search as jobs, backup_contract
         from polysia.api.models import StartSearch, ChangeSearch, LimitSearch
-        from polysia.errors import WorkspaceError
+        from polysia.errors import Failure, WorkspaceError
 
         lifetime = self.initial["lifetime"]
         keys = []
@@ -104,7 +104,20 @@ class Limits(TestCase):
         for request in (first,peer):
             receipt = jobs.inspect(request.reference)
             self.assertEqual(receipt["selected"],str(search))
-            self.assertEqual(receipt["request"],request.model_dump())
+            # Outcome lookup is opt-in. The stored command and effect omit a disabled grant.
+            self.assertEqual(receipt["request"], dict(
+                action="start", lifetime=lifetime, reference=request.reference,
+                units=6, cycles=1, minutes=4, enrich=False,
+            ))
+            self.assertNotIn("settlements", receipt["applied"])
+            self.assertNotIn("settlements", receipt["history"][0])
+            self.assertEqual(jobs.submit(request.model_copy(update={"settlements": False})), (search, False))
+            with self.assertRaises(WorkspaceError) as changed:
+                jobs.submit(request.model_copy(update={"settlements": True}))
+            self.assertIs(changed.exception.kind, Failure.CONFLICT)
+            after = jobs.inspect(request.reference)
+            for field in ("request", "applied", "selected", "history"):
+                self.assertEqual(after[field], receipt[field])
             self.assertEqual(receipt["history"][0]["minutes"],4)
             self.assertEqual(receipt["history"][0]["control"], str(search))
             self.assertNotIn("controls", receipt)
