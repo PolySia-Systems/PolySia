@@ -15,6 +15,7 @@ import type { BuilderState } from "../state/use-builder"
 
 export function DraftEditor({ state: s }: { state: BuilderState }) {
   const { input, current, proposal, receipt } = s
+  const saved = s.selected?.budget_review
   const { base, discard } = s
   const canPreview = !!(
     input.address &&
@@ -166,34 +167,37 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
             )}
             <MarketLabel value={proposal.input.rules} market={s.request?.market} />
             <Terms wallets={s.identities} draft={proposal.input} />
-            {"decision" in proposal && proposal.decision && (
-              <p className="my-2 text-sm" role="status">
-                Saved assessment · {utc(proposal.decision.decision_ms)}.{" "}
-                {
+            {"decision" in proposal &&
+              proposal.decision &&
+              saved?.observation_id === proposal.decision.observation_id &&
+              saved.decision_ms === proposal.decision.decision_ms && (
+                <p className="my-2 text-sm" role="status">
+                  Saved assessment · {utc(proposal.decision.decision_ms)}.{" "}
                   {
-                    changed: "Terms changed since the budget check.",
-                    dated: "The price check has expired.",
-                    sampled_fit: "These terms matched the saved sample at preview.",
-                    not_proposed: "The saved research made no proposal.",
-                  }[proposal.decision.state]
-                }{" "}
-                {!!proposal.decision.differences.length &&
-                  "Review " +
-                    proposal.decision.differences
-                      .map(
-                        (key) =>
-                          ({
-                            entry_usd: "entry amount",
-                            budget_usd: "budget",
-                            policy: "exit policy",
-                            sizing: "sizing",
-                            rules: "rules",
-                          })[key]
-                      )
-                      .join(", ") +
-                    "."}
-              </p>
-            )}
+                    {
+                      changed: "Terms changed since the budget check.",
+                      dated: "The price check has expired.",
+                      sampled_fit: "These terms matched the saved sample at preview.",
+                      not_proposed: "The saved research made no proposal.",
+                    }[proposal.decision.state]
+                  }{" "}
+                  {!!proposal.decision.differences.length &&
+                    "Review " +
+                      proposal.decision.differences
+                        .map(
+                          (key) =>
+                            ({
+                              entry_usd: "entry amount",
+                              budget_usd: "budget",
+                              policy: "exit policy",
+                              sizing: "sizing",
+                              rules: "rules",
+                            })[key]
+                        )
+                        .join(", ") +
+                      "."}
+                </p>
+              )}
             {"timing" in proposal && proposal.timing ? (
               <section aria-label="Historical timing" className="my-3 space-y-1">
                 <h4>Timing of {proposal.timing.total} recorded purchases · supplied Replay</h4>

@@ -15,7 +15,7 @@ from pydantic import Field
 
 from polysia import discovery_peers
 from polysia import discovery_sample as sample
-from polysia.discovery_copy import ReplayContext
+from polysia.discovery_copy import Participation, ReplayContext
 from polysia.discovery_measures import Percentage, percent
 from polysia.errors import Failure, WorkspaceError
 from polysia.pricing import milliseconds
@@ -58,6 +58,13 @@ class Track(Strict):
     conclusion: Literal["insufficient", "negative", "concentrated", "recurring"]
 
 
+class CopyCoverage(Strict):
+    start_ms: int
+    through_ms: int
+    fees_micro: str
+    participation: Participation
+
+
 class TradingProfile(Strict):
     address: Address
     board_rank: int | None
@@ -86,6 +93,7 @@ class TradingProfile(Strict):
     copy_after_best_micro: str | None
     copy_run: Identifier | None
     copy_sequence: int | None
+    copy_coverage: CopyCoverage = None
 
 
 class Overlap(Strict):
@@ -457,6 +465,10 @@ class Frame:
             copy_after_best_micro=(closed.get("proof") or {}).get("without_best"),
             copy_run=replay.get("run"),
             copy_sequence=replay.get("sequence"),
+            **({"copy_coverage": CopyCoverage(
+                start_ms=closed["start_ms"], through_ms=closed["through_ms"],
+                fees_micro=closed["fees"], participation=proof["participation"],
+            )} if proof else {}),
         )
         self.profiles[address] = profile
         return profile
@@ -682,6 +694,8 @@ class FixedPlan(Allocation):
 
 class Suggestion(Strict):
     source: Publication
+    later: Later = None
+    comparison: Check = None
     profile: TradingProfile
     action: Literal["review_fixed", "no_fit", "need_evidence", "counterevidence"]
     simulation: Literal["missing", "incomplete", "different_terms", "same_allocation"]
@@ -698,7 +712,7 @@ class DecisionLink(Strict):
     state: Literal["changed", "dated", "sampled_fit", "not_proposed"]
 
 
-def suggestion(source, frame, decision):
+def suggestion(source, frame, decision, report=None):
     """Offer one exploratory draft. A price check does not imply transfer."""
     wallet = decision["address"]
     profile = frame.profile(wallet)
@@ -717,7 +731,17 @@ def suggestion(source, frame, decision):
             status = "same_allocation"
         else:
             status = "different_terms"
+    follow = None
+    if report and report.later:
+        follow = next(c for c in report.checks if c.address == wallet)
     track = profile.direction
+    adverse = ("negative", "concentrated")
+    contrary = follow and (
+        follow.updated_prior.conclusion in adverse
+        or follow.later.conclusion in adverse
+        or (follow.later_matched_after_best_micro is not None and int(follow.later_matched_after_best_micro) <= 0)
+        or (status == "same_allocation" and follow.copy_status in ("loss", "concentrated"))
+    )
     negative_copy = status == "same_allocation" and (
         int(profile.copy_net_micro) <= 0
         or (profile.copy_after_best_micro is not None and int(profile.copy_after_best_micro) <= 0)
@@ -729,13 +753,16 @@ def suggestion(source, frame, decision):
         action = "need_evidence"
     elif (
         negative_copy
-        or track.conclusion in ("negative", "concentrated")
+        or contrary
+        or track.conclusion in adverse
         or (profile.net_trading_micro is not None and int(profile.net_trading_micro) <= 0)
         or (profile.leader_before_rebates_micro is not None and int(profile.leader_before_rebates_micro) <= 0)
         or (matched is not None and int(matched) <= 0)
     ):
         action = "counterevidence"
-    elif track.conclusion == "recurring" or (matched and int(matched) > 0):
+    elif (track.conclusion == "recurring" and (not follow or follow.updated_prior.conclusion == "recurring")) or (
+        matched and int(matched) > 0
+    ):
         action = "review_fixed"
     else:
         action = "need_evidence"
@@ -755,6 +782,7 @@ def suggestion(source, frame, decision):
         )
     return Suggestion(
         source=source,
+        **({"later": report.later, "comparison": follow} if follow else {}),
         profile=profile,
         action=action,
         simulation=status,

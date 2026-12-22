@@ -3,6 +3,7 @@ import type {
   StandingEvidence,
   MarketRulesV1Schema,
   Publication,
+  Later,
 } from "../generated/api/types.gen.ts"
 
 type Source = Pick<
@@ -18,6 +19,8 @@ export type NamedMarket = Pick<
 }
 export type Target = {
   publication?: Publication
+  later?: Later
+  researchPicks?: boolean
   boardTime?: string
   market?: NamedMarket
   origin:

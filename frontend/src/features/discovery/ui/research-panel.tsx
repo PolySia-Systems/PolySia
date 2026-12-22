@@ -12,6 +12,7 @@ import type { Target } from "@/domain/target"
 
 export function ResearchPanel({
   discovery,
+  restore,
   selected,
   build,
   board,
@@ -20,6 +21,7 @@ export function ResearchPanel({
   zone,
 }: {
   discovery: ReturnType<typeof useSample>
+  restore?: Target
   selected: string[]
   build: (target: Target) => void
   board?: Board
@@ -90,6 +92,7 @@ export function ResearchPanel({
         <ReviewBuyers
           key={JSON.stringify([sample.publication, selected])}
           sample={sample}
+          restore={restore}
           selected={selected}
           zone={zone}
           completed={

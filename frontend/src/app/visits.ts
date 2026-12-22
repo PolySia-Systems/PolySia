@@ -6,6 +6,7 @@ type Visit = {
   route: Destination
   parent?: string
   target?: Target
+  buyerReview?: Target
   run?: string
   anchor?: string
   editorField?: string
@@ -95,6 +96,8 @@ export function useVisits(route: Destination, key: string, expected: boolean) {
     // A linked return overrides the editor's last position for this visit.
     book.update(key, {
       scroll: window.scrollY,
+      buyerReview:
+        route === "discovery" && target?.origin === "Buyer research" ? target : undefined,
       ...(!anchor && route === "builder" ? {} : { anchor, editorField: undefined }),
     })
     book.remember(token, { route: destination, target, run, parent: key })

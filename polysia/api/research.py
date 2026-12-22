@@ -1,5 +1,6 @@
 """Public observations and private research operations."""
 
+from functools import partial
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, Query
@@ -86,9 +87,8 @@ def trader(query: Annotated[m.TraderQuery, Query()]):
 
 
 @router.post("/research-review", **operation("researchReview", "preview", response_model=discovery_review.Report))
-def review(body: discovery_review.Review):
-    first, later = discovery_search.publication(body.source, body.later)
-    return discovery_review.report(body, discovery_review.Frame(first), later)
+def buyer_review(body: discovery_review.Review):
+    return discovery_search.review(body)[0]
 
 
 @router.post(
@@ -98,13 +98,17 @@ def assess(
     body: m.Compare,
     illustrations: Annotated[Literal["1"], Header(alias="X-PolySia-Entry-Illustrations")] = None,
 ):
-    frame = None
+    advice = None
+    if body.later and not body.source:
+        raise WorkspaceError(Failure.INVALID, "Choose the original check before comparing later results.")
     if body.source:
-        frame = discovery_review.Frame(discovery_search.publication(body.source)[0])
-        if not set(body.addresses)<=frame.population:
-            raise WorkspaceError(Failure.INVALID,"Choose wallets from the same observation.")
-    return explore.shortlist(body.model_dump(exclude={"source"}), illustrations=illustrations == "1",
-                             source=body.source, frame=frame)
+        request = discovery_review.Review.model_validate(
+            body.model_dump(include={"source", "addresses", "later"}, exclude_unset=True)
+        )
+        report, frame = discovery_search.review(request)
+        advice = partial(discovery_review.suggestion, report.source, frame, report=report)
+    return explore.shortlist(body.model_dump(exclude={"source", "later"}),
+                             illustrations=illustrations == "1", advice=advice)
 
 
 @router.get("/workspace", **operation("workspace", response_model=m.Workspace))

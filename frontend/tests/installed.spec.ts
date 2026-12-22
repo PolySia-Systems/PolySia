@@ -826,12 +826,19 @@ async function discoveryReturn(page: Page, prior: Workspace) {
   await expect(evidence.locator("article code")).toHaveText([cedar, aspen])
   await expect(evidence.getByText("Too little evidence")).toHaveCount(2)
   await expect(evidence).toContainText("0 of 3 events shared")
+  const handoff = button("Check 2 buyers in Builder")
+  await handoff.click()
+  await expect(button("Assess budget")).toBeVisible()
+  await button("Back to Discovery").click()
+  await expect(handoff).toBeFocused()
+  await expect(evidence.locator("article code")).toHaveText([cedar, aspen])
   await page.keyboard.press("Escape")
   await expect(review).toBeFocused()
   expect(external.filter((c) => c.startsWith("POST"))).toEqual([
     "POST /api/explore-sample",
     "POST /api/settings",
     "POST /api/selection",
+    "POST /api/research-review",
     "POST /api/research-review",
     "POST /api/research-review",
   ])

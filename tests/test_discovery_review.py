@@ -129,6 +129,14 @@ class FixedDecisions(TestCase):
             )
             check = next(t for t in result.checks if t.address == A)
             self.assertEqual((check.result, check.excluded, check.later.observed), (verdict, 2, 2))
+            terms = dict(address=A, status="observed_fit", budget_usd="50", entry_usd="5",
+                         policy="hold_to_resolution", age_limit_ms=30000,
+                         sample=dict(trade_at=iso(BASE), book=dict(source_ms=BASE, received_ms=BASE)))
+            advice = review.suggestion(source, base, terms, result)
+            self.assertEqual(advice["comparison"]["result"], verdict)
+            self.assertEqual(advice["action"], "review_fixed" if wins else "counterevidence")
+            self.assertEqual(bool(advice["proposal"]), bool(wins))
+            self.assertEqual(review.suggestion(source, base, terms)["action"], "review_fixed")
             self.assertEqual(result.additional_attempts, 4)
             self.assertEqual(next(t.result for t in result.checks if t.address == C), "unknown")
             for arm in result.controls:
@@ -301,12 +309,13 @@ class FixedDecisions(TestCase):
                         through_ms=start + 9000,
                         sequence=8,
                         interrupted=False,
+                        fees="0",
                         full=dict(outcomes=dict(net=str(net))),
                         proof=dict(
                             fixed=True,
                             settings=settings,
                             without_best=str(net - 1),
-                            participation=dict(unknown=0),
+                            participation=dict(complete=len(groups), partial=0, unfilled=0, skipped=0, unknown=0),
                         ),
                     ),
                 )
@@ -539,6 +548,8 @@ class ResearchJourney(TestCase):
             self.assertEqual(len(requests), 4)
             terms = dict(budget_usd="100.00", entry_usd="4.04", policy="hold_to_resolution")
             invalid = dict(terms, addresses=wallets, source=dict(point, revision="0" * 64))
+            orphan = dict(terms, addresses=wallets, later=dict(cycle=2,revision=point["revision"]))
+            self.assertEqual(client.post("/api/research-shortlist", json=orphan).status_code, 400)
             self.assertEqual(client.post("/api/research-shortlist", json=invalid).status_code, 409)
             self.assertEqual(len(requests), 4)
             scope = dict(family="predictions", period="all", category="overall", address=a)

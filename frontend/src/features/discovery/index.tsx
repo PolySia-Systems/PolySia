@@ -141,6 +141,7 @@ export function Discovery({
   resume,
   restoreComparison = false,
   restoreInspection,
+  restoreReview,
   build,
 }: {
   startBudget?: () => void
@@ -151,6 +152,7 @@ export function Discovery({
   resume?: () => void
   restoreComparison?: boolean
   restoreInspection?: string
+  restoreReview?: Target
   build: (intent: Target) => void
 }) {
   const [actionsAbove, observeActions] = useAboveViewport(true)
@@ -423,6 +425,7 @@ export function Discovery({
       {discovery.advanced && (
         <ResearchPanel
           discovery={discovery}
+          restore={restoreReview}
           selected={sameSample ? comparison.picks.map(({ row }) => row.address) : []}
           build={build}
           busy={research.busy}

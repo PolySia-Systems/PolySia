@@ -1,7 +1,7 @@
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible"
 import { formatDecimal } from "@/financial/decimal"
 import type { BuilderState } from "../state/use-builder"
-import type { Suggestion } from "@/domain/decision"
+import { ResearchAdvice } from "@/financial/research-advice"
 import { Button } from "@/components/ui/button"
 import { Alert } from "@/components/ui/alert"
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react"
@@ -20,44 +20,6 @@ const outcomes = {
   observed_fit: "Observed fit",
   no_match: "No match",
   insufficient_evidence: "Insufficient evidence",
-}
-
-function ResearchAdvice({ review, zone }: { review: Suggestion; zone: string }) {
-  const { proposal, source, simulation, profile } = review
-  return (
-    <div className="my-2 grid gap-1 text-sm">
-      <strong>
-        {
-          {
-            review_fixed: "Review a fixed entry in an inactive draft",
-            counterevidence: "Research suggests caution even at this price",
-            no_fit: "The amount does not fit the sampled buy",
-            need_evidence: "More evidence needed before suggesting a draft",
-          }[review.action]
-        }
-      </strong>
-      {proposal && (
-        <p>
-          <MetricValue kind="amount" value={proposal.entry_usd} /> USD per entry from{" "}
-          <MetricValue kind="amount" value={proposal.budget_usd} /> USD. Price check expires{" "}
-          {observationTime(review.valid_through_ms!, zone, true)}.
-        </p>
-      )}
-      <p className="text-caption text-muted-foreground">
-        {source.cycle ? "Check " + source.cycle : "Buyer sample"} · {profile.direction.settled}{" "}
-        settled events · {profile.matched_events} matched.{" "}
-        {
-          {
-            missing: "No recorded copy.",
-            incomplete: "Copy evidence is incomplete.",
-            different_terms: "The simulation used different terms.",
-            same_allocation: "Simulation used the same allocation.",
-          }[simulation]
-        }{" "}
-        No fill or return is guaranteed.
-      </p>
-    </div>
-  )
 }
 
 function DraftChoice({ state: s, address }: { state: BuilderState; address: string }) {
@@ -161,7 +123,9 @@ export function Assessment({ state: s, children }: { state: BuilderState; childr
           : !addresses.length
             ? "Choose a wallet to assess recent buys."
             : !s.single && s.request?.publication
-              ? "Checks current prices against the selected research. Records a new sample. No cash is reserved."
+              ? "Checks current prices against the selected research" +
+                (s.request.later ? " through check " + s.request.later.cycle : "") +
+                ". Records a new sample. No cash is reserved."
               : "Records a sample. No cash is reserved."}
       </p>
       <div
@@ -501,7 +465,7 @@ export function Assessment({ state: s, children }: { state: BuilderState; childr
                 <h3 className="mb-1">{outcomes[row.status]}</h3>
                 <p>{row.primary_reason}</p>
                 {row.projection?.suggestion && (
-                  <ResearchAdvice review={row.projection.suggestion} zone={preferences.time_zone} />
+                  <ResearchAdvice record={row.projection} zone={preferences.time_zone} />
                 )}
                 {sample && (
                   <p className="mt-2 text-muted-foreground text-caption">

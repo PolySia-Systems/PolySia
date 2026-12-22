@@ -1,5 +1,7 @@
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
 import { Alert } from "@/components/ui/alert"
 import {
   Sheet,
@@ -22,6 +24,7 @@ type Props = {
   board: Board
   sample: NonNullable<Board["discovery"]>
   selected: string[]
+  restore?: Target
   completed?: number
   disabled: boolean
   zone: string
@@ -63,6 +66,8 @@ function Buyer({
   later?: BuyerReview["checks"][number]
   zone: string
 }) {
+  const copy = p.copy_coverage
+  const fills = copy?.participation
   return (
     <article className="border-t py-3">
       <h3>
@@ -102,7 +107,7 @@ function Buyer({
                 "."}
           </p>
           <p>
-            Later copy ·{" "}
+            Later simulated copy ·{" "}
             {
               {
                 missing: "Missing comparison",
@@ -120,11 +125,12 @@ function Buyer({
                 " USD · Without best " +
                 amount(c.later_after_best_micro) +
                 " USD"}
+            {c.later_run && <> · Run {c.later_run}</>}
           </p>
           {!!c.later_matched_events && (
             <p>
-              {c.later_matched_events} independent matches · Without best{" "}
-              {amount(c.later_matched_after_best_micro)} USD
+              {c.later_matched_events} independent matches · Difference from matched buyers without
+              best event {amount(c.later_matched_after_best_micro)} USD
             </p>
           )}
         </div>
@@ -148,9 +154,20 @@ function Buyer({
             {amount(p.leader_before_rebates_micro)} USD
           </p>
           <p>
-            Simulated copy net · {amount(p.copy_net_micro)} USD · Without best{" "}
+            Original simulated copy net · {amount(p.copy_net_micro)} USD · Without best{" "}
             {amount(p.copy_after_best_micro)} USD
           </p>
+          {copy && fills && (
+            <p>
+              {fills.complete + fills.partial} of{" "}
+              {fills.complete + fills.partial + fills.unfilled + fills.skipped + fills.unknown}{" "}
+              recorded opportunities filled at least partly. {fills.complete} full · {fills.partial}{" "}
+              partial · {fills.unfilled} unfilled · {fills.skipped} skipped · {fills.unknown}{" "}
+              unknown. Fees {amount(copy.fees_micro)} USD ·{" "}
+              {observationTime(copy.start_ms, zone, true)} to{" "}
+              {observationTime(copy.through_ms, zone, true)}
+            </p>
+          )}
           {p.copy_run && (
             <p>
               Run {p.copy_run} · through {p.copy_sequence}. Maximum delay{" "}
@@ -160,12 +177,14 @@ function Buyer({
           )}
           {p.copy_contexts.map((x, i) => (
             <p key={i}>
-              {x.tags.join(" · ")} · {x.gains} gains in {x.events} events · {amount(x.net)} USD net
+              {x.tags.join(" · ") || "No verified category"} · {x.gains} gains in {x.events} events
+              · {amount(x.net)} USD net
             </p>
           ))}
           <p>
-            {p.matched_events} matched events · Lower bound {amount(p.matched_lower_micro)} USD ·
-            Without best {amount(p.matched_without_best_micro)} USD
+            {p.matched_events} matched events · Difference from matched buyers · Lower bound{" "}
+            {amount(p.matched_lower_micro)} USD · Without best{" "}
+            {amount(p.matched_without_best_micro)} USD
           </p>
         </CollapsibleContent>
       </Collapsible>
@@ -309,23 +328,30 @@ function Results({ report: r, zone }: { report: BuyerReview; zone: string }) {
   )
 }
 
-function ReviewBody({ sample, completed, selected, zone, build, board }: Props) {
-  const [automatic, setAutomatic] = useState(false)
-  const [follow, setFollow] = useState(false)
+function ReviewBody({ sample, completed, selected, zone, build, board, restore, disabled }: Props) {
+  const [automatic, setAutomatic] = useState(restore?.researchPicks ?? false)
+  const [follow, setFollow] = useState<number | null>(restore?.later?.cycle ?? null)
+  const [choice, setChoice] = useState<string>()
   const addresses = automatic ? [] : selected
   const first = useReview(sample, addresses)
   const { cycle } = sample.publication
-  const later =
-    cycle && completed && completed > cycle && first.data?.frozen ? completed : undefined
-  const second = useReview(sample, addresses, later, !!later && follow)
-  const compared = later && follow && second.data
-  const mismatch = compared && compared.prior_decision !== first.data?.prior_decision
+  const later = Number(choice ?? completed)
+  const second = useReview(sample, addresses, follow, first.data)
+  const request = follow && first.data ? second : first
+  const compared = follow && second.data
+  const mismatch = !!(
+    compared &&
+    restore?.later?.cycle === follow &&
+    restore.later.revision !== compared.later?.revision
+  )
   const report = compared && !mismatch ? compared : first.data
-  const request = later && follow ? second : first
+  const ready = !request.error && !mismatch && !request.isFetching && (!follow || !!compared)
   return (
     <>
       <SheetHeader>
-        <SheetTitle>Buyer evidence{cycle && " · Check " + cycle}</SheetTitle>
+        <SheetTitle tabIndex={-1} id="buyer-evidence-title">
+          Buyer evidence{cycle && " · Check " + cycle}
+        </SheetTitle>
         <SheetDescription>
           {observationTime(sample.basis.observed_at, zone, true)} ·{" "}
           {addresses.length ? "Your picks" : "Up to three research picks"}. One share per event at
@@ -338,17 +364,49 @@ function ReviewBody({ sample, completed, selected, zone, build, board }: Props) 
             variant="outline"
             onClick={() => {
               setAutomatic(!automatic)
-              setFollow(false)
+              setFollow(null)
             }}
           >
             {automatic ? "Review my picks" : "Show research picks"}
           </Button>
         )}
-        {later && (
-          <Button variant="outline" onClick={() => setFollow(!follow)}>
-            {follow ? "Original only" : "Compare with check " + later}
+        {follow ? (
+          <Button
+            variant="outline"
+            onClick={() => {
+              setChoice(String(follow))
+              setFollow(null)
+            }}
+          >
+            Original only
           </Button>
-        )}
+        ) : cycle && completed && completed > cycle && first.data?.frozen ? (
+          <>
+            {completed > cycle + 1 && (
+              <Label>
+                Later check
+                <Input
+                  name="later-check"
+                  type="number"
+                  className="w-24"
+                  min={cycle + 1}
+                  max={completed}
+                  value={choice ?? completed}
+                  onChange={(e) => setChoice(e.target.value)}
+                />
+              </Label>
+            )}
+            <Button
+              variant="outline"
+              disabled={!Number.isSafeInteger(later) || later <= cycle || later > completed}
+              onClick={() => setFollow(later)}
+            >
+              {later > cycle && later <= completed && Number.isInteger(later)
+                ? "Compare with check " + later
+                : "Compare checks"}
+            </Button>
+          </>
+        ) : null}
       </div>
       {cycle && completed && completed > 1 && cycle === completed && (
         <p className="text-caption">Open an earlier check to compare its picks with this one.</p>
@@ -356,9 +414,14 @@ function ReviewBody({ sample, completed, selected, zone, build, board }: Props) 
       {request.isFetching && <p role="status">Reading retained evidence…</p>}
       {(request.error || mismatch) && (
         <Alert>
-          {mismatch ? "The original decision changed." : request.error?.message}{" "}
+          {mismatch ? "The later check changed. Reopen the schedule." : request.error?.message}{" "}
           {first.data && "Showing the original check."}
-          <Button variant="outline" onClick={() => request.refetch()} disabled={request.isFetching}>
+          <Button
+            id="buyer-budget"
+            variant="outline"
+            onClick={() => request.refetch()}
+            disabled={request.isFetching}
+          >
             Retry review
           </Button>
         </Alert>
@@ -369,11 +432,14 @@ function ReviewBody({ sample, completed, selected, zone, build, board }: Props) 
           {!!report.profiles.length && (
             <Button
               variant="outline"
-              disabled={!!request.error || !!mismatch || request.isFetching}
+              id={ready && !disabled && completed ? "buyer-budget" : undefined}
+              disabled={!ready || disabled || !completed}
               onClick={() =>
                 build({
                   origin: "Buyer research",
                   publication: sample.publication,
+                  later: report.later ?? undefined,
+                  researchPicks: !addresses.length,
                   picks: report.profiles.map((p) =>
                     researchPick(p.address, {
                       ...board,
@@ -396,8 +462,21 @@ function ReviewBody({ sample, completed, selected, zone, build, board }: Props) 
 }
 
 export function ReviewBuyers(props: Props) {
+  const source = props.restore?.publication
+  const current = props.sample.publication
+  const [resume, setResume] = useState(
+    !!source &&
+      source.reference === current.reference &&
+      source.cycle === current.cycle &&
+      source.revision === current.revision
+  )
   return (
-    <Sheet>
+    <Sheet
+      defaultOpen={resume}
+      onOpenChange={(open) => {
+        if (!open) setResume(false)
+      }}
+    >
       <SheetTrigger
         render={
           <Button
@@ -409,8 +488,13 @@ export function ReviewBuyers(props: Props) {
       >
         Review buyer evidence
       </SheetTrigger>
-      <SheetContent className="w-full max-w-[38rem]">
-        <ReviewBody {...props} />
+      <SheetContent
+        className="w-full max-w-[38rem]"
+        initialFocus={() =>
+          document.getElementById("buyer-budget") ?? document.getElementById("buyer-evidence-title")
+        }
+      >
+        <ReviewBody {...props} restore={resume ? props.restore : undefined} />
       </SheetContent>
     </Sheet>
   )

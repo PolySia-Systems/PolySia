@@ -145,8 +145,10 @@ export function App() {
     const anchor =
       discovering && intent?.origin === "Comparison"
         ? "comparison-budget"
-        : (intent?.market?.anchor ??
-          ((intent || operations) && trigger instanceof HTMLElement ? trigger.id : undefined))
+        : discovering && intent?.origin === "Buyer research"
+          ? "buyer-budget"
+          : (intent?.market?.anchor ??
+            ((intent || operations) && trigger instanceof HTMLElement ? trigger.id : undefined))
     const visit = next(tool, intent ?? target, undefined, originId ?? anchor)
     push(destinationUrl(tool, entry.search), {
       ...entry.state,
@@ -282,6 +284,7 @@ export function App() {
               resume={() => navigate(home)}
               restoreComparison={current.anchor?.startsWith("comparison-")}
               restoreInspection={current.anchor}
+              restoreReview={current.anchor === "buyer-budget" ? current.buyerReview : undefined}
               visible={discovering && !shield}
               savedPeriod={settings.data.period}
               zone={settings.data.zone}

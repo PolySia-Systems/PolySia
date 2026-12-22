@@ -1874,6 +1874,9 @@
             "title": "Entry Usd",
             "type": "string"
           },
+          "later": {
+            "$ref": "#/components/schemas/Later"
+          },
           "policy": {
             "enum": [
               "hold_to_resolution",
@@ -2112,6 +2115,34 @@
           "restore_hold"
         ],
         "title": "ControlReceipt",
+        "type": "object"
+      },
+      "CopyCoverage": {
+        "additionalProperties": false,
+        "properties": {
+          "fees_micro": {
+            "title": "Fees Micro",
+            "type": "string"
+          },
+          "participation": {
+            "$ref": "#/components/schemas/Participation"
+          },
+          "start_ms": {
+            "title": "Start Ms",
+            "type": "integer"
+          },
+          "through_ms": {
+            "title": "Through Ms",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "start_ms",
+          "through_ms",
+          "fees_micro",
+          "participation"
+        ],
+        "title": "CopyCoverage",
         "type": "object"
       },
       "CopyResult": {
@@ -13022,6 +13053,12 @@
             "title": "Action",
             "type": "string"
           },
+          "comparison": {
+            "$ref": "#/components/schemas/Check"
+          },
+          "later": {
+            "$ref": "#/components/schemas/Later"
+          },
           "profile": {
             "$ref": "#/components/schemas/TradingProfile"
           },
@@ -13696,6 +13733,9 @@
             },
             "title": "Copy Contexts",
             "type": "array"
+          },
+          "copy_coverage": {
+            "$ref": "#/components/schemas/CopyCoverage"
           },
           "copy_net_micro": {
             "anyOf": [
@@ -17708,7 +17748,7 @@
             "$ref": "#/components/responses/Problem503"
           }
         },
-        "summary": "Review",
+        "summary": "Buyer Review",
         "tags": [
           "Research",
           "Browser"

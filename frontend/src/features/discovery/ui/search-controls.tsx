@@ -394,6 +394,7 @@ export function SearchControls({
               : limits.cycles + " checks"}
           {limits.settlements && " · Market outcomes"}
           {limits.enrich && " · History"}
+          {!!status?.history.length && " · Search history (" + status.history.length + ")"}
         </CollapsibleTrigger>
         <CollapsibleContent>
           <div className="grid gap-3 pt-2">

@@ -385,6 +385,12 @@ def comparison_history(cur, row, start, end):
     return discovery_review.schedule(records), updates
 
 
+def review(request):
+    first, later = publication(request.source, request.later)
+    frame = discovery_review.Frame(first)
+    return discovery_review.report(request, frame, later), frame
+
+
 def publication(point, follow_up=None):
     """Read only the chosen versions from one grant. Never substitute the newest check."""
     with connect() as db, db.cursor(row_factory=dict_row) as cur:

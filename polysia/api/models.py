@@ -6,7 +6,7 @@ from pydantic import Field, StringConstraints, field_validator
 
 from polysia.discovery_measures import Evidence, Measures
 from polysia.discovery_capture import Automatic, ComparisonPanel
-from polysia.discovery_review import DecisionLink, Publication, Suggestion
+from polysia.discovery_review import DecisionLink, Later, Publication, Suggestion
 from polysia.storage_schema import MAX_ATTEMPTS, MAX_CYCLES, MAX_MINUTES
 from polysia.pricing import MAX_DELAY_MS, MAX_INTENTS
 from polysia.research import (
@@ -405,6 +405,7 @@ class Detail(Observed):
 
 class Compare(Allocation):
     source: Publication = None
+    later: Later = None
     addresses: Annotated[
         list[Address], Field(min_length=1, max_length=3, json_schema_extra={"uniqueItems": True})
     ]
