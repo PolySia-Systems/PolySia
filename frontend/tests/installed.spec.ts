@@ -834,6 +834,8 @@ async function discoveryReturn(page: Page, prior: Workspace) {
   await expect(evidence.locator("article code")).toHaveText([cedar, aspen])
   await page.keyboard.press("Escape")
   await expect(review).toBeFocused()
+  await grid.getByRole("checkbox", { name: "Compare Cedar", exact: true }).uncheck()
+  await expect(evidence).toHaveCount(0)
   expect(external.filter((c) => c.startsWith("POST"))).toEqual([
     "POST /api/explore-sample",
     "POST /api/settings",

@@ -32,6 +32,7 @@ function visitBook() {
 
 export function useVisits(route: Destination, key: string, expected: boolean) {
   const [book] = useState(visitBook)
+  const [dismissed, dismiss] = useState<Target>()
   const current = useMemo((): Visit => {
     const saved = book.get(key)
     return saved?.route === route ? saved : { route, expired: expected }
@@ -105,6 +106,16 @@ export function useVisits(route: Destination, key: string, expected: boolean) {
   }
   return {
     current,
+    restoreReview:
+      current.anchor === "buyer-budget" && current.buyerReview && current.buyerReview !== dismissed
+        ? {
+            target: current.buyerReview,
+            dismiss: () => {
+              dismiss(current.buyerReview)
+              book.update(key, { buyerReview: undefined, anchor: undefined })
+            },
+          }
+        : undefined,
     reviewStanding: (address: string) => {
       if (!current.parent) return
       const previous = book.get(current.parent)

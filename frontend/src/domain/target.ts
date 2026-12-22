@@ -58,3 +58,4 @@ export type Directory = {
   watch?: { id: string; address: string; revision: number }
 }
 export type Browse = { directory?: Directory; remember: (view: Directory) => void }
+export type BuyerReturn = { target: Target; dismiss: () => void }

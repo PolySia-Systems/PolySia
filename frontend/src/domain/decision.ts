@@ -34,15 +34,18 @@ export function validSuggestion(record: Evidence) {
   const s = record.suggestion
   if (!s) return true
   const proposal = s.proposal
+  const { cost_to_erase, ...facts } = s.profile.direction
+  const prior = s.comparison?.prior
   return (
     s.profile.address === record.address &&
     (s.later
       ? s.comparison?.address === record.address &&
         !!s.source.cycle &&
         s.later.cycle > s.source.cycle &&
-        Object.entries(s.profile.direction).every(
-          ([key, v]) => s.comparison?.prior[key as keyof typeof s.profile.direction] === v
-        )
+        !!prior &&
+        cost_to_erase?.numerator === prior.cost_to_erase?.numerator &&
+        cost_to_erase?.denominator === prior.cost_to_erase?.denominator &&
+        Object.entries(facts).every(([key, v]) => prior[key as keyof typeof facts] === v)
       : !s.comparison) &&
     (s.action === "review_fixed"
       ? record.status === "observed_fit" &&

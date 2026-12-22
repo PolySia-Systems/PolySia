@@ -92,11 +92,15 @@ export function App() {
     discovery: discovering,
   } = active
   const key: string = entry.state.visit
-  const { current, next, saveDirectory, previousVisit, rememberEditor, reviewStanding } = useVisits(
-    route,
-    key,
-    !!entry.state.context
-  )
+  const {
+    current,
+    restoreReview,
+    next,
+    saveDirectory,
+    previousVisit,
+    rememberEditor,
+    reviewStanding,
+  } = useVisits(route, key, !!entry.state.context)
   const { run, target } = current
   const origin = destinations.find((d) => d.id === previousVisit?.route && d.id !== route)?.label
   const [visited, setVisited] = useState(active)
@@ -284,7 +288,7 @@ export function App() {
               resume={() => navigate(home)}
               restoreComparison={current.anchor?.startsWith("comparison-")}
               restoreInspection={current.anchor}
-              restoreReview={current.anchor === "buyer-budget" ? current.buyerReview : undefined}
+              restoreReview={restoreReview}
               visible={discovering && !shield}
               savedPeriod={settings.data.period}
               zone={settings.data.zone}

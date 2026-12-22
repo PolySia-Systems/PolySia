@@ -15,7 +15,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { MetricValue } from "@/financial/values"
 import { WalletAddress } from "@/financial/identity"
 import { observationTime } from "@/platform/format/time"
-import { researchPick, type Target } from "@/domain/target"
+import { researchPick, type BuyerReturn, type Target } from "@/domain/target"
 import { amount } from "@/domain/study"
 import { type BuyerReview, useReview } from "../state/use-review"
 import type { Board } from "../model/markets"
@@ -24,11 +24,11 @@ type Props = {
   board: Board
   sample: NonNullable<Board["discovery"]>
   selected: string[]
-  restore?: Target
+  restore?: BuyerReturn
   completed?: number
   disabled: boolean
   zone: string
-  build: (target: Target) => void
+  build?: (target: Target) => void
 }
 
 const conclusion = {
@@ -102,7 +102,7 @@ function Buyer({
             {c.excluded} linked or earlier purchases excluded.{" "}
             {c.revisions > 0 &&
               c.revisions +
-                " earlier outcomes updated. Revised reading · " +
+                " earlier markets revised or disputed. Revised reading · " +
                 conclusion[c.updated_prior.conclusion] +
                 "."}
           </p>
@@ -305,7 +305,8 @@ function Results({ report: r, zone }: { report: BuyerReview; zone: string }) {
         <CollapsibleContent className="grid gap-1">
           <p>
             {r.population} wallets · {r.outside} outside both boards · {r.excluded_rows} rows
-            excluded · {r.attempts} attempts recorded.{" "}
+            excluded · {r.attempts} attempts{" "}
+            {r.frozen ? "at publication" : "on this grant at review"}.{" "}
             {r.more && "Only part of the source was read."}
           </p>
           <p>
@@ -328,7 +329,17 @@ function Results({ report: r, zone }: { report: BuyerReview; zone: string }) {
   )
 }
 
-function ReviewBody({ sample, completed, selected, zone, build, board, restore, disabled }: Props) {
+function ReviewBody({
+  sample,
+  completed,
+  selected,
+  zone,
+  build,
+  board,
+  restore: returning,
+  disabled,
+}: Props) {
+  const restore = returning?.target
   const [automatic, setAutomatic] = useState(restore?.researchPicks ?? false)
   const [follow, setFollow] = useState<number | null>(restore?.later?.cycle ?? null)
   const [choice, setChoice] = useState<string>()
@@ -429,7 +440,10 @@ function ReviewBody({ sample, completed, selected, zone, build, board, restore, 
       {report && (
         <>
           <Results report={report} zone={zone} />
-          {!!report.profiles.length && (
+          {!build && completed && !disabled && (
+            <p>This review is read-only. Start a new search to check a current budget.</p>
+          )}
+          {build && !!report.profiles.length && (
             <Button
               variant="outline"
               id={ready && !disabled && completed ? "buyer-budget" : undefined}
@@ -462,19 +476,18 @@ function ReviewBody({ sample, completed, selected, zone, build, board, restore, 
 }
 
 export function ReviewBuyers(props: Props) {
-  const source = props.restore?.publication
+  const source = props.restore?.target.publication
   const current = props.sample.publication
-  const [resume, setResume] = useState(
+  const resume =
     !!source &&
-      source.reference === current.reference &&
-      source.cycle === current.cycle &&
-      source.revision === current.revision
-  )
+    source.reference === current.reference &&
+    source.cycle === current.cycle &&
+    source.revision === current.revision
   return (
     <Sheet
       defaultOpen={resume}
       onOpenChange={(open) => {
-        if (!open) setResume(false)
+        if (!open) props.restore?.dismiss()
       }}
     >
       <SheetTrigger

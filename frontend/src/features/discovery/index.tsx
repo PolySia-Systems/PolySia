@@ -48,7 +48,7 @@ import { WorkspaceNotice } from "@/workspace/shell"
 import { Badge } from "@/components/ui/badge"
 import { useStanding } from "./state/use-standing"
 import { comparisonLimit } from "./state/comparison"
-import type { Target } from "@/domain/target"
+import type { BuyerReturn, Target } from "@/domain/target"
 import { views, useRankingPanes, useRankingSort, useComparisonFocus } from "./ui/ranking-layout"
 const RankChart = lazy(() => import("./ui/rank-chart"))
 // Share the spare width after measuring the labels. Equal columns split long words.
@@ -152,7 +152,7 @@ export function Discovery({
   resume?: () => void
   restoreComparison?: boolean
   restoreInspection?: string
-  restoreReview?: Target
+  restoreReview?: BuyerReturn
   build: (intent: Target) => void
 }) {
   const [actionsAbove, observeActions] = useAboveViewport(true)
