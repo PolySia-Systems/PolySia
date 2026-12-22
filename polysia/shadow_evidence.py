@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 from pydantic import AfterValidator, AwareDatetime, BaseModel, Field, TypeAdapter, ValidationError
 
 from polysia.pricing import BOOK_PLACES, SIZE_PLACES, TRADE_PLACES, number
-from polysia.public_identity import EventId
+from polysia.public_identity import EVENT_ID_PATTERN
 from polysia.strategy_policy import HOLD_TO_RESOLUTION
 
 
@@ -171,7 +171,7 @@ class SourceTrade(Delivery):
     fragments: Annotated[list[Fragment],Field(min_length=1,max_length=64)] = None
     before_shares: SourceShares = None
     contiguous: bool = None
-    event_id: EventId = None
+    event_id: Annotated[str, Field(pattern=EVENT_ID_PATTERN)] = None
     side: Literal["BUY", "SELL"]
     price: SourcePrice
     shares: SourceShares
