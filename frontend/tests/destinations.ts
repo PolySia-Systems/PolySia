@@ -254,8 +254,7 @@ export const shadowTasks = {
   },
 } satisfies Partial<Record<Destination, Task>>
 
-export async function interruptedHistory(page: Page, name: string) {
-  const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true })
+export async function accountFixture(page: Page) {
   const account = {
     wallet: "0x" + "7".repeat(40),
     signer: "0x" + "8".repeat(40),
@@ -321,8 +320,7 @@ export async function interruptedHistory(page: Page, name: string) {
     })
   )
   const reads: string[] = []
-  let restored = false
-  let book = "buys"
+  const state = { restored: false, book: "buys", historyAge: 0 }
   await page.route("**/api/watched", (r) => r.fulfill({ json: { wallets: [] } }))
   await page.route("**/api/connections", (r) => r.fulfill({ json: scope }))
   await page.route("**/api/account-section", async (r) => {
@@ -333,6 +331,7 @@ export async function interruptedHistory(page: Page, name: string) {
       session: account.session,
       revision: account.revision,
     })
+    const { book, restored, historyAge } = state
     reads.push(query.section)
     const observed =
       query.section === "positions" ? "2026-12-13T23:59:58.900Z" : "2026-12-14T00:00:02.700Z"
@@ -342,7 +341,10 @@ export async function interruptedHistory(page: Page, name: string) {
       json: {
         ...query,
         coverage: "complete",
-        observed,
+        observed:
+          query.section === "history"
+            ? new Date(Date.parse(observed) - historyAge).toISOString()
+            : observed,
         verified_at: observed,
         holdings: [],
         history_count: query.section === "history" ? 12 : null,
@@ -373,6 +375,12 @@ export async function interruptedHistory(page: Page, name: string) {
       },
     })
   })
+  return { scope, account, commands, protection, state, reads }
+}
+
+export async function interruptedHistory(page: Page, name: string) {
+  const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true })
+  const { scope, account, commands, protection, state, reads } = await accountFixture(page)
   await page.getByRole("link", { name: "Wallets", exact: true }).click()
   await button(page, "Check account access").click()
   const cash = page.getByRole("group", { name: "Available cash in pUSD" })
@@ -432,7 +440,7 @@ export async function interruptedHistory(page: Page, name: string) {
     ).toBe(true)
   }
   expect(reads.length).toBe(count)
-  restored = true
+  state.restored = true
   await retry.press("Enter")
   await expect(page.getByText("12 history records")).toBeVisible()
   expect(reads.slice(count)).toEqual(["history"])
@@ -440,7 +448,8 @@ export async function interruptedHistory(page: Page, name: string) {
   await expect(page.getByRole("table", { name: "Open orders" }).getByRole("row")).toHaveCount(5)
   await page.setViewportSize({ width: 1280, height: 720 })
   await button(page, "Hide account details").click()
-  for (book of ["sells", "empty"]) {
+  for (const book of ["sells", "empty"]) {
+    state.book = book
     await button(page, "Check account access").click()
     await expect(cash).toHaveText("150.00 pUSD")
     await expect(page.getByText(/open buys may still fill/)).toHaveCount(0)

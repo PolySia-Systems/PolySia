@@ -1,4 +1,4 @@
-import { interruptedHistory } from "./destinations.ts"
+import { accountFixture, interruptedHistory } from "./destinations.ts"
 import { researchPick, savedTarget } from "../src/domain/target.ts"
 import rules from "../src/generated/entry.json" with { type: "json" }
 import {
@@ -861,6 +861,58 @@ test("a verified changed preview preserves typed inputs and requires review agai
   await save.click()
   await expect(page.getByText(/Inactive draft saved/)).toBeVisible()
   expect(writes).toMatchObject([{ entry_usd: "7.50", review: "c".repeat(64) }])
+})
+
+test("private readings expire independently through clock changes and late recovery", async ({
+  page,
+}) => {
+  await setup(page)
+  const { state, reads, commands, scope } = await accountFixture(page)
+  state.restored = true
+  state.historyAge = 27000
+  await page.clock.install({ time: new Date("2027-01-01T00:00:00Z") })
+  await page.goto("/?tool=wallets")
+  await button(page, "Check account access").click()
+  const cash = page.getByRole("group", { name: "Available cash in pUSD" })
+  const history = page.getByText("12 history records")
+  const retry = button(page, "Retry history")
+  await expect(cash).toHaveText("126.20 pUSD")
+  await expect(history).toBeVisible()
+  await page.clock.setSystemTime(new Date("2025-01-01T00:00:00Z"))
+  await page.clock.fastForward(3100)
+  await expect(history).toHaveCount(0)
+  await expect(retry).toBeEnabled()
+  await expect(cash).toHaveText("126.20 pUSD")
+
+  // Charge the time in transit even when the response arrives after a clock rollback.
+  const sent = Promise.withResolvers<void>()
+  const deliver = Promise.withResolvers<void>()
+  await page.route("**/api/account-section", async (route) => {
+    if (route.request().postDataJSON().section === "history") {
+      sent.resolve()
+      await deliver.promise
+    }
+    await route.fallback()
+  })
+  await retry.click()
+  await sent.promise
+  await page.clock.fastForward(3100)
+  deliver.resolve()
+  await expect(retry).toBeEnabled()
+  await expect(history).toHaveCount(0)
+  await expect(cash).toHaveText("126.20 pUSD")
+  state.historyAge = 0
+  await retry.click()
+  await expect(history).toBeVisible()
+  expect([...reads].sort()).toEqual(["funds", "history", "history", "history", "positions"])
+  expect(commands).toHaveLength(0)
+
+  scope.accounts[0].status = "expired"
+  scope.verified_at = scope.accounts[0].expires
+  await page.clock.fastForward(5000)
+  await expect(page.getByText("Verify a new session before reconnecting.")).toBeVisible()
+  await expect(history).toHaveCount(0)
+  await expect(cash).toHaveCount(0)
 })
 
 test("a late commit stays recoverable after negative readback, discard and navigation", async ({

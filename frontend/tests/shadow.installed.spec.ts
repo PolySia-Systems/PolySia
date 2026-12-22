@@ -153,29 +153,28 @@ test.describe("shared draft choice", () => {
         await Promise.all(popup.getAnimations().map((animation) => animation.finished))
       })
       await row.scrollIntoViewIfNeeded()
-      const [inside] = await Promise.all([
-        row.evaluate(
-          (el) =>
-            new Promise<boolean>((resolve) => {
-              document.addEventListener(
-                "pointerdown",
-                (event) => {
-                  const { left, right, top, bottom } = el.getBoundingClientRect()
-                  resolve(
-                    event.pointerType === "touch" &&
-                      event.clientX >= left &&
-                      event.clientX < right &&
-                      event.clientY >= top &&
-                      event.clientY < bottom
-                  )
-                },
-                { capture: true, once: true }
-              )
-            })
-        ),
-        row.tap({ force: disabled }),
-      ])
-      expect(inside).toBe(true)
+      // Arm the witness before the tap. A forced tap can beat a concurrent
+      // evaluation, leaving it waiting for an event that already happened.
+      const touch = await row.evaluateHandle((el) => {
+        const observed = { inside: false }
+        document.addEventListener(
+          "pointerdown",
+          (event) => {
+            const { left, right, top, bottom } = el.getBoundingClientRect()
+            observed.inside =
+              event.pointerType === "touch" &&
+              event.clientX >= left &&
+              event.clientX < right &&
+              event.clientY >= top &&
+              event.clientY < bottom
+          },
+          { capture: true, once: true }
+        )
+        return observed
+      })
+      await row.tap({ force: disabled })
+      expect(await touch.jsonValue()).toEqual({ inside: true })
+      await touch.dispose()
     }
     await expect(first).toContainText("Choose a saved draft")
     await first.tap()
