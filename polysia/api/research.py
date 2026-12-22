@@ -8,6 +8,7 @@ from polysia import (
     discovery_data,
     discovery_detail,
     discovery_search,
+    discovery_review,
     discovery_timing,
     discovery_schema as store,
     explore,
@@ -84,6 +85,12 @@ def trader(query: Annotated[m.TraderQuery, Query()]):
     return discovery_data.trader(query.address, query.period)
 
 
+@router.post("/research-review", **operation("researchReview", "preview", response_model=discovery_review.Report))
+def review(body: discovery_review.Review):
+    first, later = discovery_search.publication(body.source, body.later)
+    return discovery_review.report(body, discovery_review.Frame(first), later)
+
+
 @router.post(
     "/research-shortlist", **operation("researchShortlist", "assessment", response_model=m.Shortlist)
 )
@@ -91,7 +98,13 @@ def assess(
     body: m.Compare,
     illustrations: Annotated[Literal["1"], Header(alias="X-PolySia-Entry-Illustrations")] = None,
 ):
-    return explore.shortlist(body.model_dump(), illustrations=illustrations == "1")
+    frame = None
+    if body.source:
+        frame = discovery_review.Frame(discovery_search.publication(body.source)[0])
+        if not set(body.addresses)<=frame.population:
+            raise WorkspaceError(Failure.INVALID,"Choose wallets from the same observation.")
+    return explore.shortlist(body.model_dump(exclude={"source"}), illustrations=illustrations == "1",
+                             source=body.source, frame=frame)
 
 
 @router.get("/workspace", **operation("workspace", response_model=m.Workspace))
@@ -129,11 +142,18 @@ def preview(body: DraftCreate | DraftEdit):
     draft = body.model_dump(exclude_unset=True)
     rendered = with_preview(draft)
     with store.connect() as db:
+        db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         instance = store.database_instance(db)
         store.check_edit(db, instance, draft)
         review = review_stamp(instance, "save", draft, rendered["terms_id"])
         proposal = {}
-        timing = discovery_timing.retained(db, draft, rendered["terms_id"])
+        saved = db.execute("""SELECT evidence, floor(extract(epoch FROM clock_timestamp())*1000)::bigint
+            FROM discovery_selections WHERE family='predictions' AND address=%s""", (draft["address"],)).fetchone()
+        if saved:
+            decision = discovery_review.decision_link(saved[0],draft,rendered["terms_id"],saved[1])
+            if decision:
+                proposal["decision"] = decision
+        timing = discovery_timing.retained(db, draft, rendered["terms_id"], selection=saved)
         if timing is not None:
             proposal["timing"] = timing
         if body.revision:

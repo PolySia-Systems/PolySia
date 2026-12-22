@@ -825,6 +825,11 @@
             "title": "Search",
             "type": "string"
           },
+          "settlements": {
+            "default": false,
+            "title": "Settlements",
+            "type": "boolean"
+          },
           "units": {
             "maximum": 12960.0,
             "minimum": 3.0,
@@ -1367,6 +1372,9 @@
             ],
             "title": "Status",
             "type": "string"
+          },
+          "suggestion": {
+            "$ref": "#/components/schemas/Suggestion"
           }
         },
         "required": [
@@ -1727,6 +1735,44 @@
         "title": "ChangeSearch",
         "type": "object"
       },
+      "Check": {
+        "additionalProperties": false,
+        "properties": {
+          "address": {
+            "pattern": "^0x[0-9a-fA-F]{40}$",
+            "title": "Address",
+            "type": "string"
+          },
+          "excluded": {
+            "title": "Excluded",
+            "type": "integer"
+          },
+          "later": {
+            "$ref": "#/components/schemas/Track"
+          },
+          "prior": {
+            "$ref": "#/components/schemas/Track"
+          },
+          "result": {
+            "enum": [
+              "repeated",
+              "contradicted",
+              "unknown"
+            ],
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "address",
+          "prior",
+          "later",
+          "excluded",
+          "result"
+        ],
+        "title": "Check",
+        "type": "object"
+      },
       "Compare": {
         "additionalProperties": false,
         "properties": {
@@ -1758,6 +1804,9 @@
             ],
             "title": "Policy",
             "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/Publication"
           }
         },
         "required": [
@@ -1800,6 +1849,71 @@
           "members"
         ],
         "title": "ComparisonPanel",
+        "type": "object"
+      },
+      "Control": {
+        "additionalProperties": false,
+        "properties": {
+          "contradicted": {
+            "title": "Contradicted",
+            "type": "integer"
+          },
+          "eligible": {
+            "title": "Eligible",
+            "type": "integer"
+          },
+          "method": {
+            "enum": [
+              "research",
+              "board",
+              "weekly",
+              "turnover",
+              "seed"
+            ],
+            "title": "Method",
+            "type": "string"
+          },
+          "off_board": {
+            "title": "Off Board",
+            "type": "integer"
+          },
+          "picks": {
+            "items": {
+              "pattern": "^0x[0-9a-fA-F]{40}$",
+              "type": "string"
+            },
+            "title": "Picks",
+            "type": "array"
+          },
+          "repeated": {
+            "title": "Repeated",
+            "type": "integer"
+          },
+          "sparse": {
+            "title": "Sparse",
+            "type": "integer"
+          },
+          "unknown": {
+            "title": "Unknown",
+            "type": "integer"
+          },
+          "unused": {
+            "title": "Unused",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "method",
+          "eligible",
+          "picks",
+          "off_board",
+          "sparse",
+          "repeated",
+          "contradicted",
+          "unknown",
+          "unused"
+        ],
+        "title": "Control",
         "type": "object"
       },
       "ControlReceipt": {
@@ -1944,6 +2058,9 @@
             "pattern": "^0x[0-9a-fA-F]{40}$",
             "title": "Leader",
             "type": "string"
+          },
+          "proof": {
+            "$ref": "#/components/schemas/ReplayProof"
           },
           "recent": {
             "anyOf": [
@@ -2678,6 +2795,11 @@
         "title": "CreateReviewedDraft",
         "type": "object"
       },
+      "Cycle": {
+        "maximum": 2160.0,
+        "minimum": 1.0,
+        "type": "integer"
+      },
       "Decision": {
         "additionalProperties": false,
         "properties": {
@@ -2728,6 +2850,62 @@
           "action"
         ],
         "title": "Decision",
+        "type": "object"
+      },
+      "DecisionLink": {
+        "additionalProperties": false,
+        "properties": {
+          "decision_ms": {
+            "title": "Decision Ms",
+            "type": "integer"
+          },
+          "differences": {
+            "items": {
+              "enum": [
+                "budget_usd",
+                "entry_usd",
+                "policy",
+                "sizing",
+                "rules"
+              ],
+              "type": "string"
+            },
+            "title": "Differences",
+            "type": "array"
+          },
+          "observation_id": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Observation Id",
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/Publication"
+          },
+          "state": {
+            "enum": [
+              "changed",
+              "dated",
+              "sampled_fit",
+              "not_proposed"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "terms_id": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Terms Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "observation_id",
+          "source",
+          "terms_id",
+          "decision_ms",
+          "differences",
+          "state"
+        ],
+        "title": "DecisionLink",
         "type": "object"
       },
       "DecisionTrace": {
@@ -4558,6 +4736,42 @@
         "title": "FillComparison",
         "type": "object"
       },
+      "FixedPlan": {
+        "additionalProperties": false,
+        "properties": {
+          "address": {
+            "pattern": "^0x[0-9a-fA-F]{40}$",
+            "title": "Address",
+            "type": "string"
+          },
+          "budget_usd": {
+            "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
+            "title": "Budget Usd",
+            "type": "string"
+          },
+          "entry_usd": {
+            "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
+            "title": "Entry Usd",
+            "type": "string"
+          },
+          "policy": {
+            "enum": [
+              "hold_to_resolution",
+              "exit_on_later_sale"
+            ],
+            "title": "Policy",
+            "type": "string"
+          }
+        },
+        "required": [
+          "budget_usd",
+          "entry_usd",
+          "policy",
+          "address"
+        ],
+        "title": "FixedPlan",
+        "type": "object"
+      },
       "Forward": {
         "additionalProperties": false,
         "properties": {
@@ -5480,6 +5694,25 @@
       "Key": {
         "pattern": "^[a-zA-Z0-9._-]{1,64}$",
         "type": "string"
+      },
+      "Later": {
+        "additionalProperties": false,
+        "properties": {
+          "cycle": {
+            "$ref": "#/components/schemas/Cycle"
+          },
+          "revision": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Revision",
+            "type": "string"
+          }
+        },
+        "required": [
+          "cycle",
+          "revision"
+        ],
+        "title": "Later",
+        "type": "object"
       },
       "LeaderAddress": {
         "pattern": "^0x[0-9a-f]{40}$",
@@ -6670,6 +6903,63 @@
         "title": "Outcomes",
         "type": "object"
       },
+      "Overlap": {
+        "additionalProperties": false,
+        "properties": {
+          "common": {
+            "title": "Common",
+            "type": "integer"
+          },
+          "left": {
+            "pattern": "^0x[0-9a-fA-F]{40}$",
+            "title": "Left",
+            "type": "string"
+          },
+          "opposing": {
+            "title": "Opposing",
+            "type": "integer"
+          },
+          "parallel": {
+            "title": "Parallel",
+            "type": "integer"
+          },
+          "ratio": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Percentage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "right": {
+            "pattern": "^0x[0-9a-fA-F]{40}$",
+            "title": "Right",
+            "type": "string"
+          },
+          "union": {
+            "title": "Union",
+            "type": "integer"
+          },
+          "unresolved": {
+            "title": "Unresolved",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "left",
+          "right",
+          "union",
+          "common",
+          "parallel",
+          "opposing",
+          "unresolved",
+          "ratio"
+        ],
+        "title": "Overlap",
+        "type": "object"
+      },
       "Packages": {
         "additionalProperties": false,
         "properties": {
@@ -6779,6 +7069,35 @@
           "pairs"
         ],
         "title": "PanelMember",
+        "type": "object"
+      },
+      "Participation": {
+        "additionalProperties": false,
+        "properties": {
+          "complete": {
+            "$ref": "#/components/schemas/Count"
+          },
+          "partial": {
+            "$ref": "#/components/schemas/Count"
+          },
+          "skipped": {
+            "$ref": "#/components/schemas/Count"
+          },
+          "unfilled": {
+            "$ref": "#/components/schemas/Count"
+          },
+          "unknown": {
+            "$ref": "#/components/schemas/Count"
+          }
+        },
+        "required": [
+          "complete",
+          "partial",
+          "unfilled",
+          "skipped",
+          "unknown"
+        ],
+        "title": "Participation",
         "type": "object"
       },
       "Payout": {
@@ -7331,6 +7650,9 @@
             ],
             "title": "Base"
           },
+          "decision": {
+            "$ref": "#/components/schemas/DecisionLink"
+          },
           "live": {
             "$ref": "#/components/schemas/InactiveProposal"
           },
@@ -7811,6 +8133,30 @@
           "address"
         ],
         "title": "PublicResult",
+        "type": "object"
+      },
+      "Publication": {
+        "additionalProperties": false,
+        "properties": {
+          "cycle": {
+            "$ref": "#/components/schemas/Cycle"
+          },
+          "reference": {
+            "format": "uuid",
+            "title": "Reference",
+            "type": "string"
+          },
+          "revision": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Revision",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reference",
+          "revision"
+        ],
+        "title": "Publication",
         "type": "object"
       },
       "Quote": {
@@ -8706,6 +9052,80 @@
           }
         ]
       },
+      "ReplayProof": {
+        "additionalProperties": false,
+        "properties": {
+          "adverse": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Signed"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "entry": {
+            "$ref": "#/components/schemas/Signed"
+          },
+          "event_count": {
+            "$ref": "#/components/schemas/Count"
+          },
+          "fixed": {
+            "title": "Fixed",
+            "type": "boolean"
+          },
+          "observations": {
+            "$ref": "#/components/schemas/Key"
+          },
+          "participation": {
+            "$ref": "#/components/schemas/Participation"
+          },
+          "positive": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Signed"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "strongest": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Signed"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "without_best": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Signed"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "observations",
+          "entry",
+          "fixed",
+          "participation",
+          "event_count",
+          "strongest",
+          "without_best",
+          "positive",
+          "adverse"
+        ],
+        "title": "ReplayProof",
+        "type": "object"
+      },
       "ReplayReceipt": {
         "additionalProperties": false,
         "properties": {
@@ -8772,6 +9192,198 @@
           "gap"
         ],
         "title": "ReplayWindow",
+        "type": "object"
+      },
+      "Report": {
+        "additionalProperties": false,
+        "properties": {
+          "additional_attempts": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Additional Attempts"
+          },
+          "attempts": {
+            "title": "Attempts",
+            "type": "integer"
+          },
+          "audit": {
+            "items": {
+              "pattern": "^0x[0-9a-fA-F]{40}$",
+              "type": "string"
+            },
+            "title": "Audit",
+            "type": "array"
+          },
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/Check"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "common": {
+            "title": "Common",
+            "type": "integer"
+          },
+          "controls": {
+            "items": {
+              "$ref": "#/components/schemas/Control"
+            },
+            "title": "Controls",
+            "type": "array"
+          },
+          "excluded_rows": {
+            "title": "Excluded Rows",
+            "type": "integer"
+          },
+          "later": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Later"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "later_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Later At"
+          },
+          "method": {
+            "const": "observed-first-buys.v1",
+            "title": "Method",
+            "type": "string"
+          },
+          "more": {
+            "title": "More",
+            "type": "boolean"
+          },
+          "observed_at": {
+            "title": "Observed At",
+            "type": "string"
+          },
+          "omitted": {
+            "title": "Omitted",
+            "type": "integer"
+          },
+          "outside": {
+            "title": "Outside",
+            "type": "integer"
+          },
+          "overlap": {
+            "items": {
+              "$ref": "#/components/schemas/Overlap"
+            },
+            "title": "Overlap",
+            "type": "array"
+          },
+          "pending": {
+            "title": "Pending",
+            "type": "integer"
+          },
+          "picks": {
+            "items": {
+              "pattern": "^0x[0-9a-fA-F]{40}$",
+              "type": "string"
+            },
+            "title": "Picks",
+            "type": "array"
+          },
+          "population": {
+            "title": "Population",
+            "type": "integer"
+          },
+          "prior_decision": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Prior Decision",
+            "type": "string"
+          },
+          "profiles": {
+            "items": {
+              "$ref": "#/components/schemas/TradingProfile"
+            },
+            "title": "Profiles",
+            "type": "array"
+          },
+          "sealed_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sealed Ms"
+          },
+          "settlement_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Settlement At"
+          },
+          "settlements": {
+            "enum": [
+              "off",
+              "empty",
+              "deferred",
+              "checked",
+              "stale",
+              "unavailable"
+            ],
+            "title": "Settlements",
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/Publication"
+          }
+        },
+        "required": [
+          "method",
+          "source",
+          "observed_at",
+          "sealed_ms",
+          "attempts",
+          "population",
+          "outside",
+          "excluded_rows",
+          "more",
+          "settlements",
+          "settlement_at",
+          "pending",
+          "omitted",
+          "picks",
+          "audit",
+          "profiles",
+          "overlap",
+          "controls",
+          "common",
+          "later",
+          "later_at",
+          "additional_attempts",
+          "checks",
+          "prior_decision"
+        ],
+        "title": "Report",
         "type": "object"
       },
       "ResearchBoard": {
@@ -8985,6 +9597,32 @@
           "blocked"
         ],
         "title": "Restriction",
+        "type": "object"
+      },
+      "Review": {
+        "additionalProperties": false,
+        "properties": {
+          "addresses": {
+            "default": [],
+            "items": {
+              "pattern": "^0x[0-9a-fA-F]{40}$",
+              "type": "string"
+            },
+            "maxItems": 3,
+            "title": "Addresses",
+            "type": "array"
+          },
+          "later": {
+            "$ref": "#/components/schemas/Later"
+          },
+          "source": {
+            "$ref": "#/components/schemas/Publication"
+          }
+        },
+        "required": [
+          "source"
+        ],
+        "title": "Review",
         "type": "object"
       },
       "ReviewRules": {
@@ -10230,6 +10868,11 @@
           },
           "settled": {
             "title": "Settled",
+            "type": "boolean"
+          },
+          "settlements": {
+            "default": false,
+            "title": "Settlements",
             "type": "boolean"
           },
           "units": {
@@ -11642,6 +12285,11 @@
             "title": "Reference",
             "type": "string"
           },
+          "settlements": {
+            "default": false,
+            "title": "Settlements",
+            "type": "boolean"
+          },
           "units": {
             "maximum": 12960.0,
             "minimum": 3.0,
@@ -12022,6 +12670,68 @@
         "title": "SubscriptionReceipt",
         "type": "object"
       },
+      "Suggestion": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "review_fixed",
+              "no_fit",
+              "need_evidence",
+              "counterevidence"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "profile": {
+            "$ref": "#/components/schemas/TradingProfile"
+          },
+          "proposal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FixedPlan"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "simulation": {
+            "enum": [
+              "missing",
+              "incomplete",
+              "different_terms",
+              "same_allocation"
+            ],
+            "title": "Simulation",
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/Publication"
+          },
+          "valid_through_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Valid Through Ms"
+          }
+        },
+        "required": [
+          "source",
+          "profile",
+          "action",
+          "simulation",
+          "valid_through_ms",
+          "proposal"
+        ],
+        "title": "Suggestion",
+        "type": "object"
+      },
       "Summary": {
         "additionalProperties": false,
         "properties": {
@@ -12318,6 +13028,94 @@
         "title": "TableLayout",
         "type": "object"
       },
+      "Track": {
+        "additionalProperties": false,
+        "properties": {
+          "ambiguous": {
+            "title": "Ambiguous",
+            "type": "integer"
+          },
+          "conclusion": {
+            "enum": [
+              "insufficient",
+              "negative",
+              "concentrated",
+              "recurring"
+            ],
+            "title": "Conclusion",
+            "type": "string"
+          },
+          "gross": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gross"
+          },
+          "largest_gain": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Largest Gain"
+          },
+          "observed": {
+            "title": "Observed",
+            "type": "integer"
+          },
+          "positive": {
+            "title": "Positive",
+            "type": "integer"
+          },
+          "settled": {
+            "title": "Settled",
+            "type": "integer"
+          },
+          "without_best": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Without Best"
+          },
+          "worst": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Worst"
+          }
+        },
+        "required": [
+          "observed",
+          "ambiguous",
+          "settled",
+          "positive",
+          "gross",
+          "without_best",
+          "largest_gain",
+          "worst",
+          "conclusion"
+        ],
+        "title": "Track",
+        "type": "object"
+      },
       "Trader": {
         "additionalProperties": false,
         "properties": {
@@ -12476,6 +13274,201 @@
           "partial"
         ],
         "title": "Trader",
+        "type": "object"
+      },
+      "TradingProfile": {
+        "additionalProperties": false,
+        "properties": {
+          "activity": {
+            "enum": [
+              "recent",
+              "light",
+              "unknown"
+            ],
+            "title": "Activity",
+            "type": "string"
+          },
+          "address": {
+            "pattern": "^0x[0-9a-fA-F]{40}$",
+            "title": "Address",
+            "type": "string"
+          },
+          "board_rank": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Board Rank"
+          },
+          "buys": {
+            "title": "Buys",
+            "type": "integer"
+          },
+          "copy_after_best_micro": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Copy After Best Micro"
+          },
+          "copy_net_micro": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Copy Net Micro"
+          },
+          "copy_run": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Copy Run"
+          },
+          "copy_sequence": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Copy Sequence"
+          },
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "direction": {
+            "$ref": "#/components/schemas/Track"
+          },
+          "first_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First At"
+          },
+          "latest_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest At"
+          },
+          "markets": {
+            "title": "Markets",
+            "type": "integer"
+          },
+          "matched_events": {
+            "title": "Matched Events",
+            "type": "integer"
+          },
+          "matched_lower_micro": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matched Lower Micro"
+          },
+          "matched_without_best_micro": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matched Without Best Micro"
+          },
+          "net_trading_micro": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Trading Micro"
+          },
+          "price_bands": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Price Bands",
+            "type": "array"
+          },
+          "unlinked": {
+            "title": "Unlinked",
+            "type": "integer"
+          },
+          "weekly_rank": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weekly Rank"
+          }
+        },
+        "required": [
+          "address",
+          "board_rank",
+          "weekly_rank",
+          "days",
+          "buys",
+          "markets",
+          "first_at",
+          "latest_at",
+          "price_bands",
+          "activity",
+          "unlinked",
+          "direction",
+          "matched_events",
+          "matched_lower_micro",
+          "matched_without_best_micro",
+          "net_trading_micro",
+          "copy_net_micro",
+          "copy_after_best_micro",
+          "copy_run",
+          "copy_sequence"
+        ],
+        "title": "TradingProfile",
         "type": "object"
       },
       "TwoSidedBook": {
@@ -16216,6 +17209,81 @@
         ],
         "x-access": "loopback",
         "x-effect": "read"
+      }
+    },
+    "/api/research-review": {
+      "post": {
+        "operationId": "researchReview",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Review"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Report"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-PolySia-Reference": {
+                "$ref": "#/components/headers/Reference"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "414": {
+            "$ref": "#/components/responses/Problem414"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Problem502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "Review",
+        "tags": [
+          "Research",
+          "Browser"
+        ],
+        "x-access": "same-origin",
+        "x-effect": "preview"
       }
     },
     "/api/research-shortlist": {

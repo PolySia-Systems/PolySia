@@ -10,7 +10,7 @@ from polysia import discovery_measures as metrics
 from polysia import discovery_peers
 from polysia.discovery_sample import digest
 from polysia.pricing import fee
-from polysia.public_identity import condition_key, outcome_key
+from polysia.public_identity import condition_key, outcome_key, valid_event_id
 from polysia.research import Address, Strict
 from polysia.shadow_period import (
     DAY,
@@ -47,7 +47,28 @@ class ReplayWindow(Strict):
     gap: metrics.Gap | None
 
 
+class Participation(Strict):
+    complete: metrics.Count
+    partial: metrics.Count
+    unfilled: metrics.Count
+    skipped: metrics.Count
+    unknown: metrics.Count
+
+
+class ReplayProof(Strict):
+    observations: metrics.Key
+    entry: metrics.Signed
+    fixed: bool
+    participation: Participation
+    event_count: metrics.Count
+    strongest: metrics.Signed | None
+    without_best: metrics.Signed | None
+    positive: metrics.Signed | None
+    adverse: metrics.Signed | None
+
+
 class CopyResult(Strict):
+    proof: ReplayProof = None
     leader: Address
     run: str
     reference_run: str | None
@@ -83,6 +104,37 @@ def micro(value):
 def require(condition):
     if not condition:
         raise ValueError("unreconciled simulation")
+
+
+def source_stamp(observations):
+    return digest(sorted(observations.items()))
+
+
+def proof(cfg, entries, observations, outcomes, activity):
+    # A linked group contributes once, including all of its losses. A cash
+    # total can remain known when a grouping or timing fact is unavailable.
+    groups = defaultdict(int)
+    identities = {}
+    attributable = outcomes.net is not None
+    for key, entry in entries.items():
+        event = observations[key].get("event_id")
+        if not valid_event_id(event) or identities.setdefault(entry["condition"], event) != event:
+            attributable = False
+        elif entry["net"] is not None:
+            groups[event] += entry["net"]
+    values = list(groups.values()) if attributable else []
+    strongest = max([0, *values])
+    return ReplayProof(
+        observations=source_stamp(observations), entry=str(micro(cfg["entry"])),
+        fixed=cfg.get("sizing", {}).get("mode", "fixed") == "fixed" and not cfg.get("rules"),
+        participation=Participation(**{k:activity[k] for k in ("complete","partial","unfilled","skipped")},
+                                    unknown=len(entries)-sum(activity.values())),
+        event_count=len(groups) if attributable else 0,
+        strongest=str(strongest) if values else None,
+        without_best=str(sum(values)-strongest) if values else None,
+        positive=str(sum(v for v in values if v>0)) if values else None,
+        adverse=str(min([0,*values])) if values else None,
+    )
 
 
 def totals(grouped):
@@ -177,6 +229,7 @@ def project(run, cfg, state, rows, observations):
     sequence, clock = 0, start
     orders, manifest, recorded = [], [], set()
     last_buy = {}
+    targets, activity = {}, Counter()
     payouts = {}
     asset_keys = {}
     coverage = []
@@ -259,6 +312,7 @@ def project(run, cfg, state, rows, observations):
             if key in entries:
                 require(entries[key]["net"] is None and key not in intents.values())
                 entries[key].update(net=0, execution=0)
+                activity["skipped"] += 1
             continue
         require(kind not in NON_POSTINGS and clock <= at)
         clock = at
@@ -279,6 +333,7 @@ def project(run, cfg, state, rows, observations):
                 and d["source_entry_ms"] == event["source_ms"]
             )
             intents[d["id"]] = key
+            targets[key] = Decimal(d["size"])
         elif kind == "matched":
             key = intents[d["intent_id"]]
             entry, event = entries[key], observations[key]
@@ -288,6 +343,10 @@ def project(run, cfg, state, rows, observations):
                 and Decimal(d["fee_usd"]) == fee(Decimal(d["gross_usd"]))
             )
             units = sum((Decimal(f["size"]) for f in fills), Decimal(0))
+            # Compare with the submitted target, not the leader's quantity.
+            target = targets.pop(key)
+            require(0 <= units <= target)
+            activity["unfilled" if not units else "complete" if units == target else "partial"] += 1
             require(all(Decimal(f["size"]) > 0 and 0 <= Decimal(f["price"]) <= 1 for f in fills))
             common = min(units, Decimal(event["shares"]))
             # A split with unequal prices cannot infer execution on a subset.
@@ -390,6 +449,7 @@ def project(run, cfg, state, rows, observations):
         full=full,
         recent=recent,
         result=dict(
+            proof=proof(cfg, entries, observations, full, activity),
             run=str(run),
             sequence=sequence,
             interrupted=interrupted,

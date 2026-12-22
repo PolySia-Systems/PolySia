@@ -15,7 +15,7 @@ from pydantic import ValidationError
 
 from polysia.strategy_policy import EXIT_ON_LATER_SALE
 from polysia.foundation import connect
-from polysia.public_identity import condition_key, same_condition, decimal_text, public_trade_key, same_source_facts
+from polysia.public_identity import binary_payouts, condition_key, same_condition, decimal_text, public_trade_key, same_source_facts
 from polysia import public_books, read_limits
 from polysia.pricing import MAX_DELAY_MS, milliseconds
 from polysia.shadow_evidence import validate_observation
@@ -151,9 +151,7 @@ async def resolved_holdings(client, cfg, lots):
                 continue
             status = str(resolved.status)
             payouts = resolved.payouts
-            valid = (payouts is not None and len(payouts) == 2 and
-                     all(v.is_finite() and 0 <= v <= 1 and v == v.quantize(Decimal(".000001")) for v in payouts)
-                     and sum(payouts) == 1)
+            valid = binary_payouts(payouts)
             pair = tuple(decimal_text(v) for v in payouts) if valid else ()
             detail = dict(status=status, disputed=resolved.was_disputed, updated=resolved.last_updated_at.isoformat(),
                           payouts_available=payouts is not None, payouts_valid=valid, payouts=list(pair))

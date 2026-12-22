@@ -4,7 +4,7 @@ from collections import defaultdict
 from decimal import ROUND_FLOOR, Decimal
 
 from polysia import discovery_measures as metrics
-from polysia.public_identity import outcome_key, valid_event_id
+from polysia.public_identity import outcome_key, same_condition, valid_event_id
 from polysia.discovery_sample import digest
 from polysia.shadow_period import DAY
 
@@ -25,20 +25,23 @@ def decisions(events):
             terminal[key] = event
     out = {}
     for group, buys in groups.items():
-        first = min(buys, key=lambda e: (e["source_ms"], e["id"]))
+        first = min(buys, key=lambda e: e["source_ms"])
         # A directional comparison needs known entry, side, horizon and depth.
         book = first.get("book") or {}
         market = first.get("market") or {}
         at = first["source_ms"]
         if (
-            len({e["asset"] for e in buys}) != 1
+            # An opaque ID gives no economic ordering within a timestamp or fragment interval.
+            any(e is not first and e["source_ms"] <= first.get("source_until_ms", at) for e in buys)
+            or len({(e["asset"], outcome_key(e)) for e in buys}) != 1
+            or not outcome_key(first)
             or not first.get("complete")
             or not first.get("tags_complete")
             or not first.get("tags")
             or not market.get("verified")
             or market["status"] != "open"
             or market["basis"] != "fixed"
-            or market["condition"] != first["condition"]
+            or not same_condition(market["condition"], first["condition"])
             or market["known_ms"] > at
             or not market["start_ms"] <= at < market["end_ms"]
             or not book.get("ask_size")

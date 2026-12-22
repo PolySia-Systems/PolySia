@@ -6,6 +6,7 @@ from pydantic import Field, StringConstraints, field_validator
 
 from polysia.discovery_measures import Evidence, Measures
 from polysia.discovery_capture import Automatic, ComparisonPanel
+from polysia.discovery_review import DecisionLink, Publication, Suggestion
 from polysia.storage_schema import MAX_ATTEMPTS, MAX_CYCLES, MAX_MINUTES
 from polysia.pricing import MAX_DELAY_MS, MAX_INTENTS
 from polysia.research import (
@@ -226,6 +227,7 @@ class SearchReference(Strict):
 
 
 class StartSearch(SearchReference):
+    settlements: bool = False
     enrich: bool = False
     action: Literal["start"]
     units: Annotated[int, Field(ge=3, le=MAX_ATTEMPTS)]
@@ -247,6 +249,7 @@ class LimitSearch(SearchReference):
 
 
 class AppliedSearch(SearchReference):
+    settlements: bool = False
     enrich: bool = False
     search: Identifier
     generation: ExistingRevision
@@ -261,6 +264,7 @@ class AppliedSearch(SearchReference):
 
 
 class SearchGrant(Strict):
+    settlements: bool = False
     retain_until_ms: int = None
     enrich: bool = False
     control: Identifier | None
@@ -400,6 +404,7 @@ class Detail(Observed):
 
 
 class Compare(Allocation):
+    source: Publication = None
     addresses: Annotated[
         list[Address], Field(min_length=1, max_length=3, json_schema_extra={"uniqueItems": True})
     ]
@@ -484,6 +489,7 @@ class Assessment(Strict):
 
 
 class BudgetEvidence(Assessment, Allocation):
+    suggestion: Suggestion = None
     family: Literal["predictions"]
     observation_id: ObservationId
     source: str
@@ -701,6 +707,7 @@ class HistoricalTiming(Strict):
 
 
 class Preview(Strict):
+    decision: DecisionLink = None
     timing: HistoricalTiming = None
     live: InactiveProposal = None
     base: DraftCreate | DraftEdit

@@ -420,6 +420,7 @@ class Scheduled(TestCase):
                     id=f"transaction:{k}",
                     side="BUY",
                     source_ms=when,
+                    clock="recorded",
                     received_ms=when + 100,
                     event_id=str(k),
                     transaction=f"0x{k + 500:064x}",
@@ -666,6 +667,23 @@ class Scheduled(TestCase):
                 selection = dict(scope, observation_id=standing.json()["observation_id"])
                 saved = client.post("/api/selection", json=selection)
                 self.assertEqual(saved.status_code, 200, saved.text[:240])
+                # The selected research pair has one follower and one mirror.
+                # The source-time question must reference only the follower.
+                proposal = dict(id=str(uuid4()), revision=0, address=leaders[0], name="Source times",
+                    budget_usd="100", entry_usd="4.04", policy="hold_to_resolution",
+                    rules=dict(version=1, scope="all", clock="recorded", windows=[dict(lower="0", upper="20")]))
+                preview = client.post("/api/preview", json=proposal).json()
+                timing = preview["timing"]
+                self.assertEqual((timing["run"], timing["total"], timing["inside"]), (runs[1],3,3))
+                self.assertEqual(timing["terms_id"],preview["terms_id"])
+                with connect() as db:
+                    db.execute("""UPDATE shadow_observations SET event=jsonb_set(event,'{price}','"0.41"')
+                        WHERE run_id=%s AND event->>'side'='BUY'""", (runs[1],))
+                    from polysia.discovery_timing import retained
+                    selected = db.execute("SELECT evidence FROM discovery_selections WHERE address=%s",
+                                          (leaders[0],)).fetchone()
+                    self.assertIsNone(retained(db,proposal,preview["terms_id"],selection=selected))
+                    db.rollback()
                 library = client.get("/api/workspace")
                 original = next(
                     row["evidence"]["discovery"]
@@ -759,6 +777,9 @@ class Scheduled(TestCase):
         )
         self.assertEqual((copy.leader, copy.run, copy.reference_run), (first.address, runs[1], runs[0]))
         self.assertEqual(copy.reference_status, "paired")
+        self.assertEqual(copy.proof.participation.model_dump(),
+                         dict(complete=1, partial=1, skipped=1, unfilled=0, unknown=0))
+        self.assertEqual((copy.proof.strongest,copy.proof.without_best),("2980000","-4040000"))
         self.assertEqual(copy.full.gap.missed, "15000000")
         self.assertEqual(copy.recent, "full")
         with self.assertRaisesRegex(ValueError, "unexpected recent replay window"):

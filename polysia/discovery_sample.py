@@ -9,7 +9,7 @@ from polymarket.errors import UnexpectedResponseError
 
 from polysia import discovery_data as data, discovery_measures
 from polysia.errors import Failure, WorkspaceError
-from polysia.public_identity import condition_key, decimal_text, public_trade_key, token_id
+from polysia.public_identity import binary_payouts, condition_key, decimal_text, public_trade_key, token_id
 
 BOARD_LIMIT = 100
 TRADE_LIMIT = 500
@@ -58,10 +58,58 @@ async def participants(client):
                    event=trade.event_slug, transaction=trade.transaction_hash.lower(),
                    shares=decimal_text(trade.size),price=decimal_text(trade.price),
                    asset=str(trade.asset_id), at=trade.timestamp.astimezone(UTC).isoformat())
+        index = getattr(trade, "outcome_index", None)
+        if type(index) is int and index in (0, 1):
+            row["outcome_index"] = index
         if (token_id(row["asset"]) and public_trade_key(row)
                 and all(re.fullmatch(r"[0-9]{1,20}(?:[.][0-9]{1,18})?", row[k]) for k in ("shares","price"))):
             rows.append(row)
     return dict(rows=rows, rejected=len(page.items)-len(rows), more=page.has_more)
+
+
+def settle(page, previous, allowance):
+    """One optional SDK batch. Rotate pending contracts even after a wallet leaves the page."""
+    prior = (previous or {}).get("settlements", {})
+    pending = prior.get("queue", [])
+    groups = sorted({row["condition"] for row in page["rows"]
+                     if row["side"] == "BUY" and row.get("event") and "outcome_index" in row})
+    # Keep one page of work. Never evict outstanding checks just because a new page is busy.
+    pool = list(dict.fromkeys([*pending, *groups]))
+    queue = pool[:TRADE_LIMIT]
+    asked = tuple(queue[:20]) if allowance else ()
+    result = dict(queue=queue, omitted=len(pool)-len(queue), asked=len(asked), outcomes={},
+                  status="deferred" if queue else "empty")
+    if not asked:
+        return result
+
+    async def lookup(client):
+        claims = {}
+        for item in await client.get_resolutions(condition_ids=list(asked)):
+            condition = condition_key(item.condition_id)
+            if condition not in asked:
+                continue
+            fact = None
+            if (str(item.status) == "resolved" and not item.was_disputed and binary_payouts(item.payouts)
+                    and item.resolved_at and item.resolved_at.tzinfo and item.last_updated_at.tzinfo
+                    and item.resolved_at <= item.last_updated_at):
+                fact = dict(payouts=list(map(decimal_text, item.payouts)),
+                            resolved=item.resolved_at.astimezone(UTC).isoformat(),
+                            updated=item.last_updated_at.astimezone(UTC).isoformat())
+            if claims.setdefault(condition, fact) != fact:
+                claims[condition] = None
+        return dict(claims=claims)
+
+    try:
+        receipt = data.public_read(("settlements", *sorted(asked)), lookup)
+    except (WorkspaceError, ValueError, ArithmeticError, TypeError):
+        return dict(result, status="unavailable")
+    if receipt["stale"]:
+        return dict(result, status="stale")
+    known = receipt["observed_at"]
+    outcomes = {key: value for key, value in receipt["claims"].items()
+                if value and datetime.fromisoformat(value["updated"]) <= datetime.fromisoformat(known)}
+    return dict(result, observed_at=known, status="checked",
+                queue=queue[len(asked):] + [k for k in asked if k not in outcomes], outcomes=outcomes)
 
 
 def activity(records):
@@ -143,7 +191,7 @@ def cohort(boards, events):
     for address in outside:
         group = buyers[address]
         latest = max(group.values(), key=trade_order)
-        facts = {key:value for key,value in latest.items() if key not in ("price","shares")}
+        facts = {key:value for key,value in latest.items() if key not in ("price","shares","outcome_index")}
         # Keep the actual trade behind the example. All buys determine recency.
         if address in unattributed:
             facts["unattributed_buy_at"] = unattributed[address]
