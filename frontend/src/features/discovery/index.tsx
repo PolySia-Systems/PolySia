@@ -23,7 +23,6 @@ import {
   Table2,
 } from "lucide-react"
 import { Button, buttonVariants } from "@/components/ui/button"
-import { cn } from "cn"
 import { Card } from "@/components/ui/card"
 import {
   Sheet,
@@ -323,7 +322,6 @@ export function Discovery({
   const hasRows = !!board?.rows.length
   const compareBelow =
     actionsAbove && rows.length > 1 && hasRows && !chartOnly && (!narrow || view === "table")
-  const compareStyle = "px-2 @max-[36rem]:justify-self-end"
   const compareLabel = (
     <>
       <GitCompareArrows /> Compare{" "}
@@ -338,7 +336,6 @@ export function Discovery({
     <Button
       id="compare-traders"
       variant="ghost"
-      className={compareStyle}
       onClick={(event) => compare(event.currentTarget)}
       disabled={!hasRows}
     >
@@ -403,7 +400,7 @@ export function Discovery({
           {compareBelow ? (
             <span
               aria-hidden="true"
-              className={cn(buttonVariants({ variant: "ghost" }), compareStyle, "invisible")}
+              className={buttonVariants({ variant: "ghost", className: "invisible" })}
             >
               {compareLabel}
             </span>
