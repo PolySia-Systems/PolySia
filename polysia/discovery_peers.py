@@ -103,7 +103,6 @@ def priorities(peers):
                     continue
                 used.add(control)
                 other, peer = controls[context][control]
-                links.append((group, other, control))
                 if value is None or peer is None:
                     contrasts = []
                     break
@@ -111,6 +110,7 @@ def priorities(peers):
                 if delta != int(delta):
                     contrasts = []
                     break
+                links.append(dict(event=group, wallet=other, control=control, excess=str(int(delta))))
                 contrasts.append(dict(event=group, excess=int(delta)))
             n = len(contrasts)
             if n < 2:
@@ -127,7 +127,7 @@ def priorities(peers):
             dict(
                 address=a,
                 priority=ranks[a].model_dump() if a in ranks else None,
-                pairs=[dict(event=g, wallet=w, control=c) for g, w, c in matches[a]] if a in ranks else [],
+                pairs=matches[a] if a in ranks else [],
             )
             for a in sorted(panel)
         ]

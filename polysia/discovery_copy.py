@@ -9,7 +9,7 @@ from pydantic import Field, model_validator
 from polysia import discovery_measures as metrics
 from polysia import discovery_peers
 from polysia.discovery_sample import digest
-from polysia.pricing import fee
+from polysia.pricing import fee, MAX_DELAY_MS
 from polysia.public_identity import condition_key, outcome_key, valid_event_id
 from polysia.research import Address, Strict
 from polysia.shadow_period import (
@@ -55,7 +55,18 @@ class Participation(Strict):
     unknown: metrics.Count
 
 
+class ReplayContext(Strict):
+    tags: list[str]
+    events: metrics.Count
+    gains: metrics.Count
+    net: metrics.Signed
+
+
 class ReplayProof(Strict):
+    contexts: list[ReplayContext]
+    arrival_max_ms: int
+    expires_with_extra_second: metrics.Count
+    settings: metrics.Key
     observations: metrics.Key
     entry: metrics.Signed
     fixed: bool
@@ -115,16 +126,37 @@ def proof(cfg, entries, observations, outcomes, activity):
     # total can remain known when a grouping or timing fact is unavailable.
     groups = defaultdict(int)
     identities = {}
+    tags = {}
+    ages = []
     attributable = outcomes.net is not None
     for key, entry in entries.items():
-        event = observations[key].get("event_id")
+        row = observations[key]
+        ages.append(row["received_ms"] - row["source_ms"])
+        event = row.get("event_id")
         if not valid_event_id(event) or identities.setdefault(entry["condition"], event) != event:
             attributable = False
         elif entry["net"] is not None:
             groups[event] += entry["net"]
+            topic = tuple(sorted(set(row["tags"]))) if row.get("tags_complete") and row.get("tags") else ()
+            if tags.setdefault(event, topic) != topic:
+                tags[event] = ()
     values = list(groups.values()) if attributable else []
     strongest = max([0, *values])
+    by_topic = defaultdict(list)
+    if attributable:
+        for event, value in groups.items():
+            by_topic[tags[event]].append(value)
+    # Exact settings across periods. The journal identity and the time of
+    # each simulation are reported separately and never used as strategy terms.
+    settings = {k:v for k,v in cfg.items() if k not in ("start_ms", "reference_run", "draft", "leader")}
+    for k in ("budget", "entry"):
+        settings[k] = micro(settings[k])
     return ReplayProof(
+        settings=digest(settings),
+        contexts=[ReplayContext(tags=list(topic), events=len(ns), gains=sum(n > 0 for n in ns), net=str(sum(ns)))
+                  for topic, ns in sorted(by_topic.items())],
+        arrival_max_ms=max(ages),
+        expires_with_extra_second=sum(age <= MAX_DELAY_MS < age+1000 for age in ages),
         observations=source_stamp(observations), entry=str(micro(cfg["entry"])),
         fixed=cfg.get("sizing", {}).get("mode", "fixed") == "fixed" and not cfg.get("rules"),
         participation=Participation(**{k:activity[k] for k in ("complete","partial","unfilled","skipped")},

@@ -9,7 +9,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from polysia import (discovery_data as data, discovery_sample as sample, discovery_capture,
-                     discovery_history, read_limits)
+                     discovery_history, discovery_review, read_limits)
 from polysia.backup_capacity import capacity_warning, MIB
 from polysia.errors import Failure, WorkspaceError
 from polysia.foundation import connect, MaintenanceActive
@@ -317,11 +317,16 @@ def archive(cur, row, keys, receipts, frame, due):
                    total_buyers=total,changed=changed,overlap=overlap,
                    interval_ms=cadence(row["scope"]),next_due_ms=due,used=row["attempts"],
                    late_ms=max(0,datetime_ms(receipts[2])-row["due_ms"]))
-    # A provider date or simulated journal time is not a first-knowledge boundary.
-    # Include the latest optional source and the actual publication transaction.
+    plan = discovery_review.freeze((receipts, frame, row["attempts"], None), row["id"], cycle,
+                                    row["created_ms"], cadence(row["scope"]))
+    # Retain this batch (at most twenty receipts) for later corrections
+    # without replaying every archived trade page on a return visit.
+    settlements = receipts[2].get("settlements", {})
+    plan["resolutions"] = dict.fromkeys(settlements.get("withheld", [])) | settlements.get("outcomes", {})
+    # The source timestamps and the replay cursor are not knowledge timestamps.
+    plan["sealed_ms"] = cur.execute(f"SELECT {NOW} AS ms").fetchone()["ms"]
     record = dict(summary=summary,first=first,signatures=signatures,
-                  sealed_ms=cur.execute(f"SELECT {NOW} AS ms").fetchone()["ms"],
-                  times=[r["observed_at"] for r in receipts])
+                  review=plan, decision=sample.digest(plan), times=[r["observed_at"] for r in receipts])
     cur.execute("""INSERT INTO discovery_history(search_id,cycle,revision,parts,record)
                    VALUES (%s,%s,%s,%s,%s)""", (row["id"],cycle,frame["revision"],parts,Jsonb(record)))
 
@@ -344,6 +349,42 @@ def previous(cur, row, cycle):
     return receipts[0], frame, record["summary"]
 
 
+def recorded_plan(row, cycle, revision, record):
+    plan = record.get("review")
+    if plan is None:
+        return
+    if (sample.digest(plan) != record.get("decision") or plan["revision"] != revision
+            or plan["search"] != str(row["id"]) or plan["cycle"] != cycle
+            or plan["method"] != discovery_review.METHOD or plan["attempts"] != record["summary"]["used"]
+            or plan["created_ms"] != row["created_ms"] or plan["attempts"] > row["attempts"]
+            or plan["interval_ms"] != cadence(row["scope"])
+            or not row["created_ms"] <= plan["sealed_ms"] < row["expires_ms"]):
+        raise conflict()
+    return plan
+
+
+def comparison_history(cur, row, start, end):
+    """Read compact receipts only. The work is bounded by the authorized grant."""
+    records = []
+    updates = {}
+    last = row["created_ms"]-1
+    used = 0
+    cur.execute("""SELECT cycle,revision,record FROM discovery_history
+                   WHERE search_id=%s AND cycle<=%s ORDER BY cycle""", (row["id"],end))
+    for item in cur:
+        cycle = item["cycle"]
+        record = recorded_plan(row,cycle,item["revision"],item["record"])
+        if (not record or cycle!=len(records)+1 or record["sealed_ms"]<=last or record["attempts"]<used):
+            raise conflict()
+        last, used = record["sealed_ms"], record["attempts"]
+        if start < cycle < end:
+            updates.update(record["resolutions"])
+        records.append(record)
+    if len(records)!=end:
+        raise conflict()
+    return discovery_review.schedule(records), updates
+
+
 def publication(point, follow_up=None):
     """Read only the chosen versions from one grant. Never substitute the newest check."""
     with connect() as db, db.cursor(row_factory=dict_row) as cur:
@@ -357,7 +398,11 @@ def publication(point, follow_up=None):
         def snapshot(cycle, revision):
             if row["scope"]["cycles"]>2 and cycle:
                 receipts, frame, record = dated(cur, row, cycle)
-                used, sealed = record["summary"]["used"], record.get("sealed_ms")
+                used, sealed = record["summary"]["used"], None
+                plan = recorded_plan(row,cycle,revision,record)
+                if plan:
+                    sealed = plan["sealed_ms"]
+                    frame["review"] = plan
             elif row["scope"]["cycles"]<=2 and not cycle:
                 receipts = pages(cur,row["published"])
                 frame = sample.cohort(receipts[:2],receipts[2])
@@ -376,6 +421,7 @@ def publication(point, follow_up=None):
         if (not initial[3] or not later[3] or initial[3]>=later[3] or later[2]<initial[2]
                 or datetime_ms(later[0][2])<=initial[3]):
             raise conflict()
+        later[1]["schedule"], later[1]["updates"] = comparison_history(cur,row,point.cycle,follow_up.cycle)
         return initial, later
 
 
@@ -429,7 +475,9 @@ def checkpoint(search, generation, index, page):
 def complete_sample(search,generation,page):
     """Do the expensive reads outside the grant lock. Check the lease again at commit."""
     with locked() as (cur,state):
-        row=load(cur,search)
+        row = cur.execute(GRANTS + " WHERE s.id=%s FOR UPDATE OF s", (search,)).fetchone()
+        if not row or row["invalid"]:
+            raise conflict()
         if page["stale"]:
             return page
         if (row["generation"]!=generation or row["phase"]!="running" or state["held"]

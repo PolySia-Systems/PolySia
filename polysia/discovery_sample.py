@@ -8,6 +8,7 @@ import re
 from polymarket.errors import UnexpectedResponseError
 
 from polysia import discovery_data as data, discovery_measures
+from polysia.pricing import milliseconds
 from polysia.errors import Failure, WorkspaceError
 from polysia.public_identity import binary_payouts, condition_key, decimal_text, public_trade_key, token_id
 
@@ -67,18 +68,29 @@ async def participants(client):
     return dict(rows=rows, rejected=len(page.items)-len(rows), more=page.has_more)
 
 
+def refresh_due(stamp, observed):
+    if not stamp:
+        return True
+    age = observed - milliseconds(datetime.fromisoformat(stamp))
+    return not 0 <= age < 3_600_000
+
+
 def settle(page, previous, allowance):
     """One optional SDK batch. Rotate pending contracts even after a wallet leaves the page."""
     prior = (previous or {}).get("settlements", {})
     pending = prior.get("queue", [])
     groups = sorted({row["condition"] for row in page["rows"]
                      if row["side"] == "BUY" and row.get("event") and "outcome_index" in row})
+    retained = prior.get("reused", {}) | prior.get("outcomes", {})
+    now = milliseconds(datetime.fromisoformat(page["observed_at"])) if retained and page.get("observed_at") else None
+    reused = {k: retained[k] for k in groups if k in retained and now is not None
+              and not refresh_due(retained[k].get("verified"), now)}
     # Keep one page of work. Never evict outstanding checks just because a new page is busy.
-    pool = list(dict.fromkeys([*pending, *groups]))
+    pool = [k for k in dict.fromkeys([*pending, *groups]) if k not in reused]
     queue = pool[:TRADE_LIMIT]
     asked = tuple(queue[:20]) if allowance else ()
-    result = dict(queue=queue, omitted=len(pool)-len(queue), asked=len(asked), outcomes={},
-                  status="deferred" if queue else "empty")
+    result = dict(queue=queue, omitted=len(pool)-len(queue), asked=len(asked), outcomes={}, reused=reused,
+                  status="deferred" if queue else "reused" if reused else "empty")
     if not asked:
         return result
 
@@ -89,7 +101,8 @@ def settle(page, previous, allowance):
             if condition not in asked:
                 continue
             fact = None
-            if (str(item.status) == "resolved" and not item.was_disputed and binary_payouts(item.payouts)
+            if (str(item.status) == "resolved" and item.was_disputed is False and binary_payouts(item.payouts)
+                    and not getattr(item, "question_rules_updated", False)
                     and item.resolved_at and item.resolved_at.tzinfo and item.last_updated_at.tzinfo
                     and item.resolved_at <= item.last_updated_at):
                 fact = dict(payouts=list(map(decimal_text, item.payouts)),
@@ -106,10 +119,11 @@ def settle(page, previous, allowance):
     if receipt["stale"]:
         return dict(result, status="stale")
     known = receipt["observed_at"]
-    outcomes = {key: value for key, value in receipt["claims"].items()
+    outcomes = {key: dict(value,verified=known) for key, value in receipt["claims"].items()
                 if value and datetime.fromisoformat(value["updated"]) <= datetime.fromisoformat(known)}
     return dict(result, observed_at=known, status="checked",
-                queue=queue[len(asked):] + [k for k in asked if k not in outcomes], outcomes=outcomes)
+                queue=queue[len(asked):] + [k for k in asked if k not in outcomes],
+                withheld=sorted(set(receipt["claims"]) - outcomes.keys()), outcomes=outcomes)
 
 
 def activity(records):

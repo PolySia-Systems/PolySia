@@ -72,7 +72,7 @@ def retained(db, draft, terms_id, *, selection=None):
                 {k:v for k,v in evidence.items() if k not in ("budget_review","first_budget_review")}, "standing")
             if evidence.get("observation_id") != accuracy:
                 return
-            pin = origin["buyer"].get("automatic", {}).get("copy_result")
+            pin = (origin["buyer"].get("automatic") or {}).get("copy_result")
     # Only a dated choice may disambiguate several independent recordings.
     # An explicitly linked mirror never competes with its own follower.
     records = db.execute("""

@@ -85,6 +85,81 @@ class Scheduled(TestCase):
                 self.assertEqual(jobs.supervised_cycle(), "checked")
             return SearchHistory.model_validate(jobs.inspect(self.tag))
 
+    def test_calendar_recovery_late_payout_and_reopening_the_same_choice(self):
+        import asyncio
+        from decimal import Decimal
+        from types import SimpleNamespace
+        from polysia import discovery_review as review
+        from tests.test_discovery_review import buy, iso, A, B, C
+
+        def debit():
+            with connect() as db:
+                self.assertTrue(jobs.read_limits.research_debit.get()(db,self.lifetime,self.now,1))
+
+        class Batch:
+            async def get_resolutions(inner, *, condition_ids):
+                debit()
+                asked.append(condition_ids)
+                return [SimpleNamespace(condition_id=condition, status="resolved", was_disputed=False,
+                         payouts=(Decimal(1), Decimal(0)), resolved_at=datetime.fromisoformat(iso(self.now-2000)),
+                         last_updated_at=datetime.fromisoformat(iso(self.now-1000)))
+                        for condition in condition_ids if self.now>START or int(condition,16)<3]
+
+        def public_read(key, lookup):
+            self.assertEqual(key[0], "settlements")
+            return dict(asyncio.run(lookup(Batch())), stale=False, observed_at=iso(self.now))
+
+        def pages(index):
+            debit()
+            base = page(index,self.now)
+            if index==2:
+                base["rows"] = [buy(w, i, self.now-3000) for i,w in enumerate(group,offset)]
+            return base
+
+        with self.clock():
+            command = StartSearch(reference=self.tag, lifetime=self.lifetime, action="start",
+                                  units=12, minutes=9, cycles=3, settlements=True)
+            self.search, _ = jobs.submit(command)
+        asked = []
+        points = []
+        for offset, group in [(1,[A,A,C,C]),(5,[B,B]),(7,[A,A,B,B])]:
+            with self.clock(), patch.object(jobs.sample,"read_page",pages), patch.object(
+                    discovery_data,"public_read",public_read):
+                self.assertEqual(jobs.supervised_cycle(),"checked")
+                saved = jobs.inspect(self.tag)
+                points.append(dict(cycle=saved["record"]["cycle"],revision=saved["sample"]["revision"]))
+                if len(points)==1:
+                    start = review.Publication(reference=self.tag,**points[0])
+                    first, _ = jobs.publication(start)
+                    original = review.report(review.Review(source=start,addresses=[A,C]),review.Frame(first))
+                    self.assertTrue(original.frozen)
+                    self.assertEqual(original.profiles[1].direction.settled,0)
+                self.now = saved["record"]["next_due_ms"] or self.now
+        self.assertEqual([len(batch) for batch in asked],[4,4,4])
+        with self.clock():
+            finish = review.Later(**points[2])
+            first, final = jobs.publication(start,finish)
+            report = review.report(review.Review(source=start,later=finish,addresses=[A,C]),review.Frame(first),final)
+            self.assertEqual((report.profiles,report.prior_decision),(original.profiles,original.prior_decision))
+            checks = {t.address:t for t in report.checks}
+            self.assertEqual(checks[A].result,"repeated")
+            self.assertEqual((checks[C].revisions,checks[C].updated_prior.settled,checks[C].result),(2,2,"unknown"))
+            history = report.schedule
+            self.assertEqual((history.reviews,history.completed,history.attempts),(3,3,12))
+            method = next(m for m in history.methods if m.method=="research")
+            self.assertEqual((method.observed,method.first,method.recovered,method.lost,method.retained),
+                             (4,2,1,1,1))
+            self.assertEqual(method.attempts_per_observation,(12,4))
+            self.assertIsNone(next(m for m in history.methods if m.method=="pnl").attempts_per_observation)
+            with self.assertRaises(WorkspaceError):
+                jobs.publication(start, review.Later(**points[0]))
+            with jobs.locked() as (cur,_):
+                cur.execute("""UPDATE discovery_history SET record=jsonb_set(record,'{review,sealed_ms}','0')
+                               WHERE search_id=%s AND cycle=2""", (self.tag,))
+            with self.assertRaises(WorkspaceError):
+                jobs.publication(start,finish)
+            self.assertEqual(jobs.publication(start)[0][1]["revision"],start.revision)
+
     def test_scheduled_reentry_reuses_unchanged_sources_and_preserves_history(self):
         self.start()
         first = self.collect(3)
@@ -779,6 +854,8 @@ class Scheduled(TestCase):
         self.assertEqual(copy.reference_status, "paired")
         self.assertEqual(copy.proof.participation.model_dump(),
                          dict(complete=1, partial=1, skipped=1, unfilled=0, unknown=0))
+        self.assertEqual((copy.proof.contexts[0].tags, copy.proof.contexts[0].events), (["sport"],3))
+        self.assertEqual((copy.proof.arrival_max_ms, copy.proof.expires_with_extra_second), (100,0))
         self.assertEqual((copy.proof.strongest,copy.proof.without_best),("2980000","-4040000"))
         self.assertEqual(copy.full.gap.missed, "15000000")
         self.assertEqual(copy.recent, "full")

@@ -213,6 +213,7 @@ class WalletInventory(Strict):
     end_ms: Millis
     known_ms: Millis
     result: Inventory
+    rebates: Signed | None = None
 
 
 class Measures(Strict):
@@ -465,9 +466,11 @@ def with_study(page):
             receipts={}
             for w in batch.wallets:
                 if w.address in buyers and identities[w.address]==1 and w.markets:
+                    result = inventory(w.markets, batch)
+                    rebates = sum(f.rebate for m in w.markets for f in m.fills) if result.net is not None else None
                     receipts[w.address]=WalletInventory(address=w.address,source=sha256(raw).hexdigest(),
                         start_ms=batch.start_ms,end_ms=batch.end_ms,known_ms=batch.known_ms,
-                        result=inventory(w.markets,batch)).model_dump()
+                        rebates=str(rebates) if rebates is not None else None, result=result).model_dump()
             return dict(page,wallet_receipts=receipts) if receipts else page
         results = project(Study.model_validate(payload), observed, buyers)
     except (OSError, ValidationError, ValueError, WorkspaceError):

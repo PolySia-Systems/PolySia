@@ -1743,12 +1743,74 @@
             "title": "Address",
             "type": "string"
           },
+          "copy_status": {
+            "enum": [
+              "missing",
+              "incompatible",
+              "linked",
+              "incomplete",
+              "loss",
+              "concentrated",
+              "positive"
+            ],
+            "title": "Copy Status",
+            "type": "string"
+          },
           "excluded": {
             "title": "Excluded",
             "type": "integer"
           },
           "later": {
             "$ref": "#/components/schemas/Track"
+          },
+          "later_after_best_micro": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Later After Best Micro"
+          },
+          "later_matched_after_best_micro": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Later Matched After Best Micro"
+          },
+          "later_matched_events": {
+            "title": "Later Matched Events",
+            "type": "integer"
+          },
+          "later_net_micro": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Later Net Micro"
+          },
+          "later_run": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Later Run"
           },
           "prior": {
             "$ref": "#/components/schemas/Track"
@@ -1761,10 +1823,25 @@
             ],
             "title": "Result",
             "type": "string"
+          },
+          "revisions": {
+            "title": "Revisions",
+            "type": "integer"
+          },
+          "updated_prior": {
+            "$ref": "#/components/schemas/Track"
           }
         },
         "required": [
           "address",
+          "updated_prior",
+          "revisions",
+          "copy_status",
+          "later_run",
+          "later_net_micro",
+          "later_after_best_micro",
+          "later_matched_events",
+          "later_matched_after_best_micro",
           "prior",
           "later",
           "excluded",
@@ -1854,6 +1931,14 @@
       "Control": {
         "additionalProperties": false,
         "properties": {
+          "common_picks": {
+            "items": {
+              "pattern": "^0x[0-9a-fA-F]{40}$",
+              "type": "string"
+            },
+            "title": "Common Picks",
+            "type": "array"
+          },
           "contradicted": {
             "title": "Contradicted",
             "type": "integer"
@@ -1862,11 +1947,16 @@
             "title": "Eligible",
             "type": "integer"
           },
+          "later_positive_copies": {
+            "title": "Later Positive Copies",
+            "type": "integer"
+          },
           "method": {
             "enum": [
               "research",
               "board",
               "weekly",
+              "pnl",
               "turnover",
               "seed"
             ],
@@ -1911,7 +2001,9 @@
           "repeated",
           "contradicted",
           "unknown",
-          "unused"
+          "unused",
+          "common_picks",
+          "later_positive_copies"
         ],
         "title": "Control",
         "type": "object"
@@ -6081,6 +6173,9 @@
             "title": "Event",
             "type": "string"
           },
+          "excess": {
+            "$ref": "#/components/schemas/Signed"
+          },
           "wallet": {
             "pattern": "^0x[0-9a-fA-F]{40}$",
             "title": "Wallet",
@@ -9029,6 +9124,35 @@
         "title": "Replay",
         "type": "object"
       },
+      "ReplayContext": {
+        "additionalProperties": false,
+        "properties": {
+          "events": {
+            "$ref": "#/components/schemas/Count"
+          },
+          "gains": {
+            "$ref": "#/components/schemas/Count"
+          },
+          "net": {
+            "$ref": "#/components/schemas/Signed"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "array"
+          }
+        },
+        "required": [
+          "tags",
+          "events",
+          "gains",
+          "net"
+        ],
+        "title": "ReplayContext",
+        "type": "object"
+      },
       "ReplayEvent": {
         "allOf": [
           {
@@ -9065,10 +9189,24 @@
               }
             ]
           },
+          "arrival_max_ms": {
+            "title": "Arrival Max Ms",
+            "type": "integer"
+          },
+          "contexts": {
+            "items": {
+              "$ref": "#/components/schemas/ReplayContext"
+            },
+            "title": "Contexts",
+            "type": "array"
+          },
           "entry": {
             "$ref": "#/components/schemas/Signed"
           },
           "event_count": {
+            "$ref": "#/components/schemas/Count"
+          },
+          "expires_with_extra_second": {
             "$ref": "#/components/schemas/Count"
           },
           "fixed": {
@@ -9090,6 +9228,9 @@
                 "type": "null"
               }
             ]
+          },
+          "settings": {
+            "$ref": "#/components/schemas/Key"
           },
           "strongest": {
             "anyOf": [
@@ -9113,6 +9254,10 @@
           }
         },
         "required": [
+          "contexts",
+          "arrival_max_ms",
+          "expires_with_extra_second",
+          "settings",
           "observations",
           "entry",
           "fixed",
@@ -9231,6 +9376,13 @@
             "title": "Common",
             "type": "integer"
           },
+          "common_methods": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Common Methods",
+            "type": "array"
+          },
           "controls": {
             "items": {
               "$ref": "#/components/schemas/Control"
@@ -9238,9 +9390,35 @@
             "title": "Controls",
             "type": "array"
           },
+          "earliest_retained_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Earliest Retained At"
+          },
+          "elapsed_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Elapsed Ms"
+          },
           "excluded_rows": {
             "title": "Excluded Rows",
             "type": "integer"
+          },
+          "frozen": {
+            "title": "Frozen",
+            "type": "boolean"
           },
           "later": {
             "anyOf": [
@@ -9267,6 +9445,14 @@
             "const": "observed-first-buys.v1",
             "title": "Method",
             "type": "string"
+          },
+          "missed_repeats": {
+            "items": {
+              "pattern": "^0x[0-9a-fA-F]{40}$",
+              "type": "string"
+            },
+            "title": "Missed Repeats",
+            "type": "array"
           },
           "more": {
             "title": "More",
@@ -9319,6 +9505,20 @@
             "title": "Profiles",
             "type": "array"
           },
+          "reused": {
+            "title": "Reused",
+            "type": "integer"
+          },
+          "schedule": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Schedule"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "sealed_ms": {
             "anyOf": [
               {
@@ -9346,6 +9546,7 @@
               "off",
               "empty",
               "deferred",
+              "reused",
               "checked",
               "stale",
               "unavailable"
@@ -9358,6 +9559,7 @@
           }
         },
         "required": [
+          "schedule",
           "method",
           "source",
           "observed_at",
@@ -9369,6 +9571,8 @@
           "more",
           "settlements",
           "settlement_at",
+          "reused",
+          "earliest_retained_at",
           "pending",
           "omitted",
           "picks",
@@ -9381,6 +9585,10 @@
           "later_at",
           "additional_attempts",
           "checks",
+          "frozen",
+          "elapsed_ms",
+          "common_methods",
+          "missed_repeats",
           "prior_decision"
         ],
         "title": "Report",
@@ -9603,7 +9811,6 @@
         "additionalProperties": false,
         "properties": {
           "addresses": {
-            "default": [],
             "items": {
               "pattern": "^0x[0-9a-fA-F]{40}$",
               "type": "string"
@@ -9708,6 +9915,94 @@
           "sale_limits"
         ],
         "title": "ReviewRules",
+        "type": "object"
+      },
+      "ReviewYield": {
+        "additionalProperties": false,
+        "properties": {
+          "attempts_per_observation": {
+            "anyOf": [
+              {
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "integer"
+                  }
+                ],
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attempts Per Observation"
+          },
+          "empty_slots": {
+            "title": "Empty Slots",
+            "type": "integer"
+          },
+          "first": {
+            "title": "First",
+            "type": "integer"
+          },
+          "first_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Ms"
+          },
+          "lost": {
+            "title": "Lost",
+            "type": "integer"
+          },
+          "method": {
+            "title": "Method",
+            "type": "string"
+          },
+          "observed": {
+            "title": "Observed",
+            "type": "integer"
+          },
+          "possible": {
+            "title": "Possible",
+            "type": "integer"
+          },
+          "recovered": {
+            "title": "Recovered",
+            "type": "integer"
+          },
+          "retained": {
+            "title": "Retained",
+            "type": "integer"
+          },
+          "unknown": {
+            "title": "Unknown",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "method",
+          "observed",
+          "possible",
+          "first",
+          "first_ms",
+          "retained",
+          "lost",
+          "recovered",
+          "unknown",
+          "empty_slots",
+          "attempts_per_observation"
+        ],
+        "title": "ReviewYield",
         "type": "object"
       },
       "ReviewedForward": {
@@ -10667,6 +10962,53 @@
           "revision"
         ],
         "title": "SavedBookmark",
+        "type": "object"
+      },
+      "Schedule": {
+        "additionalProperties": false,
+        "properties": {
+          "attempts": {
+            "title": "Attempts",
+            "type": "integer"
+          },
+          "completed": {
+            "title": "Completed",
+            "type": "integer"
+          },
+          "initial_attempts": {
+            "title": "Initial Attempts",
+            "type": "integer"
+          },
+          "interval_ms": {
+            "title": "Interval Ms",
+            "type": "integer"
+          },
+          "methods": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewYield"
+            },
+            "title": "Methods",
+            "type": "array"
+          },
+          "missing": {
+            "title": "Missing",
+            "type": "integer"
+          },
+          "reviews": {
+            "title": "Reviews",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "interval_ms",
+          "reviews",
+          "completed",
+          "missing",
+          "attempts",
+          "initial_attempts",
+          "methods"
+        ],
+        "title": "Schedule",
         "type": "object"
       },
       "Scope": {
@@ -13045,6 +13387,16 @@
             "title": "Conclusion",
             "type": "string"
           },
+          "cost_to_erase": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Percentage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "gross": {
             "anyOf": [
               {
@@ -13111,6 +13463,7 @@
           "without_best",
           "largest_gain",
           "worst",
+          "cost_to_erase",
           "conclusion"
         ],
         "title": "Track",
@@ -13293,6 +13646,17 @@
             "title": "Address",
             "type": "string"
           },
+          "arrival_max_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Arrival Max Ms"
+          },
           "board_rank": {
             "anyOf": [
               {
@@ -13318,6 +13682,23 @@
               }
             ],
             "title": "Copy After Best Micro"
+          },
+          "copy_concentration": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Percentage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "copy_contexts": {
+            "items": {
+              "$ref": "#/components/schemas/ReplayContext"
+            },
+            "title": "Copy Contexts",
+            "type": "array"
           },
           "copy_net_micro": {
             "anyOf": [
@@ -13353,12 +13734,32 @@
             ],
             "title": "Copy Sequence"
           },
+          "coverage": {
+            "enum": [
+              "unlinked",
+              "fragmented",
+              "observed"
+            ],
+            "title": "Coverage",
+            "type": "string"
+          },
           "days": {
             "title": "Days",
             "type": "integer"
           },
           "direction": {
             "$ref": "#/components/schemas/Track"
+          },
+          "expires_with_extra_second": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires With Extra Second"
           },
           "first_at": {
             "anyOf": [
@@ -13381,6 +13782,17 @@
               }
             ],
             "title": "Latest At"
+          },
+          "leader_before_rebates_micro": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Leader Before Rebates Micro"
           },
           "markets": {
             "title": "Markets",
@@ -13430,6 +13842,10 @@
             "title": "Price Bands",
             "type": "array"
           },
+          "role_unknown": {
+            "title": "Role Unknown",
+            "type": "integer"
+          },
           "unlinked": {
             "title": "Unlinked",
             "type": "integer"
@@ -13458,6 +13874,13 @@
           "price_bands",
           "activity",
           "unlinked",
+          "leader_before_rebates_micro",
+          "copy_concentration",
+          "copy_contexts",
+          "arrival_max_ms",
+          "expires_with_extra_second",
+          "role_unknown",
+          "coverage",
           "direction",
           "matched_events",
           "matched_lower_micro",
@@ -13800,6 +14223,16 @@
           },
           "known_ms": {
             "$ref": "#/components/schemas/Millis"
+          },
+          "rebates": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Signed"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "result": {
             "$ref": "#/components/schemas/Inventory"
