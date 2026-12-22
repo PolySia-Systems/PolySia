@@ -105,7 +105,7 @@ def assess(
         request = discovery_review.Review.model_validate(
             body.model_dump(include={"source", "addresses", "later"}, exclude_unset=True)
         )
-        report, frame = discovery_search.review(request)
+        report, frame = discovery_search.review(request, for_assessment=True)
         advice = partial(discovery_review.suggestion, report.source, frame, report=report)
     return explore.shortlist(body.model_dump(exclude={"source", "later"}),
                              illustrations=illustrations == "1", advice=advice)

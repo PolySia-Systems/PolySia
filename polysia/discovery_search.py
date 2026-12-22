@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 from datetime import datetime
 from functools import partial
+from itertools import batched
 from uuid import UUID
 
 from psycopg.rows import dict_row
@@ -319,8 +320,8 @@ def archive(cur, row, keys, receipts, frame, due):
                    late_ms=max(0,datetime_ms(receipts[2])-row["due_ms"]))
     plan = discovery_review.freeze((receipts, frame, row["attempts"], None), row["id"], cycle,
                                     row["created_ms"], cadence(row["scope"]))
-    # Retain this batch (at most twenty receipts) for later corrections
-    # without replaying every archived trade page on a return visit.
+    # Bind the trade page and each batch of up to twenty corrected payouts.
+    plan["trades"] = parts[2]
     settlements = receipts[2].get("settlements", {})
     plan["resolutions"] = dict.fromkeys(settlements.get("withheld", [])) | settlements.get("outcomes", {})
     # The source timestamps and the replay cursor are not knowledge timestamps.
@@ -363,42 +364,53 @@ def recorded_plan(row, cycle, revision, record):
     return plan
 
 
-def comparison_history(cur, row, start, end):
-    """Read compact receipts only. The work is bounded by the authorized grant."""
+def comparison_history(cur, row, start, end, facts):
+    """Read compact receipts and each distinct intervening trade page once."""
     records = []
     updates = {}
+    middle = set()
     last = row["created_ms"]-1
     used = 0
-    cur.execute("""SELECT cycle,revision,record FROM discovery_history
+    cur.execute("""SELECT cycle,revision,record,parts[3] AS trades FROM discovery_history
                    WHERE search_id=%s AND cycle<=%s ORDER BY cycle""", (row["id"],end))
     for item in cur:
         cycle = item["cycle"]
         record = recorded_plan(row,cycle,item["revision"],item["record"])
-        if (not record or cycle!=len(records)+1 or record["sealed_ms"]<=last or record["attempts"]<used):
+        if (not record or record.get("trades") != item["trades"] or cycle!=len(records)+1
+                or record["sealed_ms"]<=last or record["attempts"]<used):
             raise conflict()
         last, used = record["sealed_ms"], record["attempts"]
         if start < cycle < end:
             updates.update(record["resolutions"])
+            middle.add(item["trades"])
         records.append(record)
     if len(records)!=end:
         raise conflict()
+    middle.difference_update((records[start-1]["trades"], records[end-1]["trades"]))
+    for batch in batched(middle, 8):
+        for page in pages(cur, list(batch)):
+            facts.observe(page["rows"])
     return discovery_review.schedule(records), updates
 
 
-def review(request):
-    first, later = publication(request.source, request.later)
+def review(request, *, for_assessment=False):
+    first, later = publication(request.source, request.later, for_assessment=for_assessment)
     frame = discovery_review.Frame(first)
     return discovery_review.report(request, frame, later), frame
 
 
-def publication(point, follow_up=None):
+def publication(point, follow_up=None, *, for_assessment=False):
     """Read only the chosen versions from one grant. Never substitute the newest check."""
     with connect() as db, db.cursor(row_factory=dict_row) as cur:
         cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         row = cur.execute(GRANTS + f""" WHERE s.id=(
             SELECT search_id FROM discovery_requests WHERE reference=%s)
-            AND s.phase!='stopped' AND {RETIRE_AT}>{NOW}
-            AND s.lifetime=(SELECT instance_id FROM schema_metadata)""", (point.reference,)).fetchone()
+            AND {RETIRE_AT}>{NOW}
+            AND ((s.phase!='stopped' AND s.lifetime=(SELECT instance_id FROM schema_metadata)
+                  AND NOT (SELECT held FROM read_policy WHERE singleton))
+                 OR (%s AND (s.scope->>'cycles')::int>2 AND
+                     (s.phase!='stopped' OR s.reason='restored')))""",
+                          (point.reference, not for_assessment)).fetchone()
         if not row or row["invalid"] or not row["published"]:
             raise conflict()
         def snapshot(cycle, revision):
@@ -427,7 +439,9 @@ def publication(point, follow_up=None):
         if (not initial[3] or not later[3] or initial[3]>=later[3] or later[2]<initial[2]
                 or datetime_ms(later[0][2])<=initial[3]):
             raise conflict()
-        later[1]["schedule"], later[1]["updates"] = comparison_history(cur,row,point.cycle,follow_up.cycle)
+        facts = discovery_history.PurchaseFacts(initial[0][2]["rows"], later[0][2]["rows"])
+        later[1]["purchase_facts"] = facts
+        later[1]["schedule"], later[1]["updates"] = comparison_history(cur,row,point.cycle,follow_up.cycle,facts)
         return initial, later
 
 

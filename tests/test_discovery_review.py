@@ -142,6 +142,45 @@ class FixedDecisions(TestCase):
             for arm in result.controls:
                 self.assertEqual(arm.unknown + arm.contradicted + arm.repeated + arm.unused, 3)
 
+    def test_disputes_change_only_the_updated_reading_and_its_dependents(self):
+        buys = [buy(A, 1), buy(A, 2)]
+        snapshot = frame(buys, {r["condition"] for r in buys}, BASE + 10000, 4)
+        first = review.Frame(snapshot)
+        point = review.Publication(reference=str(uuid4()), revision=first.revision)
+        unscheduled = review.Review(source=point)
+        progress = review.Frame((*snapshot[:2], 5, None))
+        original = review.report(unscheduled, first)
+        current = review.report(unscheduled, progress)
+        self.assertEqual((original.attempts, current.attempts), (4, 5))
+        self.assertEqual(original.prior_decision, current.prior_decision)
+        source = point.model_copy(update={"cycle": 1})
+        fresh = [buy(A, i, BASE + DAY) for i in (3, 4)]
+        terms = dict(address=A, status="observed_fit", budget_usd="50", entry_usd="5",
+                     policy="hold_to_resolution", age_limit_ms=30000,
+                     sample=dict(trade_at=iso(BASE), book=dict(source_ms=BASE, received_ms=BASE)))
+        other = dict(buy(B, 1, BASE + 100), transaction=buy(B, 7)["transaction"])
+        for repeated, valid in (
+            (dict(buys[0], price="0.4", shares="10.0"), True),
+            (other, True),
+            (dict(other, outcome_index=1), False),
+            (dict(other, asset="88"), False),
+            (dict(buys[0], price="1"), False),
+            (dict(buys[0], shares="1000"), False),
+            (dict(buys[0], event="renamed"), False),
+        ):
+            later = frame([repeated, *fresh], {r["condition"] for r in fresh}, BASE + DAY + 10000, 8)
+            later[0][2]["settlements"]["outcomes"].update(first.outcomes)
+            later[1].update(sample.cohort(later[0][:2], later[0][2]))
+            call = review.Review(source=source, addresses=[A], later=review.Later(cycle=2, revision=later[1]["revision"]))
+            report = review.report(call, first, later)
+            checked = next(c for c in report.checks if c.address == A)
+            self.assertEqual((checked.prior.settled, checked.later.settled), (2, 2))
+            self.assertEqual(checked.updated_prior.settled, 2 if valid else 1)
+            self.assertEqual(checked.result, "repeated" if valid else "unknown")
+            self.assertEqual(review.suggestion(source, first, terms, report)["action"],
+                             "review_fixed" if valid else "need_evidence")
+        self.assertEqual(review.report(unscheduled, first), original)
+
     def test_scale_and_luck_do_not_create_skill(self):
         rows = [buy(A, i, price="0.95") for i in range(1, 11)]
         good = {r["condition"] for r in rows[:-1]}

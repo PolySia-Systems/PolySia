@@ -254,9 +254,13 @@ class Scheduled(TestCase):
 
     def test_restored_schedule_is_discoverable_without_renewing_ownership(self):
         from contextlib import nullcontext
+        from polysia.discovery_review import Review, Publication
 
         self.start()
         earlier = self.collect(3)
+        request = Review(source=Publication(reference=self.tag, cycle=1, revision=earlier.sample.revision))
+        with self.clock():
+            before, _ = jobs.review(request, for_assessment=True)
         with self.clock(), jobs.locked() as (cur, state):
             # Apply the search part of the restore fence to this fixture alone.
             cur.execute(
@@ -278,6 +282,40 @@ class Scheduled(TestCase):
                 self.assertIsNone(jobs.claim(self.search))
                 restored.update(now=old.retain_until_ms)
                 self.assertNotIn(self.tag, {g["search"] for g in jobs.inspect()["history"]})
+        with self.clock():
+            self.assertEqual(jobs.review(request)[0], before)
+            with self.assertRaises(WorkspaceError):
+                jobs.review(request, for_assessment=True)
+        self.now = old.retain_until_ms
+        with self.clock(), self.assertRaises(WorkspaceError):
+            jobs.review(request)
+
+    def test_intervening_dispute_is_visible_only_in_the_later_read(self):
+        from polysia.discovery_review import Review, Publication, Later
+        from tests.test_discovery_review import A, buy
+
+        self.start()
+        original = page
+        def replay(index, now, wallet):
+            result = original(index, now, wallet)
+            if index == 2:
+                result["rows"] = [buy(A, 1, START, price="0.4" if wallet == 1 else "0.5")
+                                  if wallet <= 2 else buy(A, 2, now)]
+            return result
+        points = []
+        with patch(__name__ + ".page", replay):
+            for step in (1, 2, 3):
+                recorded = self.collect(step)
+                points.append(dict(cycle=step, revision=recorded.sample.revision))
+                self.now = recorded.record.next_due_ms
+        with self.clock():
+            source = Publication(reference=self.tag, **points[0])
+            request = Review(source=source, addresses=[A], later=Later(**points[2]))
+            report, _ = jobs.review(request)
+            checked = next(c for c in report.checks if c.address == A)
+            self.assertEqual((checked.prior.ambiguous, checked.updated_prior.ambiguous), (0, 1))
+            self.assertEqual(checked.later.observed, 1)
+            self.assertEqual(jobs.review(Review(source=source, addresses=[A]))[0].profiles, report.profiles)
 
     def test_http_dated_read_is_strict_and_does_not_dispatch(self):
         from fastapi.testclient import TestClient

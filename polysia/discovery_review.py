@@ -16,6 +16,7 @@ from pydantic import Field
 from polysia import discovery_peers
 from polysia import discovery_sample as sample
 from polysia.discovery_copy import Participation, ReplayContext
+from polysia.discovery_history import PurchaseFacts
 from polysia.discovery_measures import Percentage, percent
 from polysia.errors import Failure, WorkspaceError
 from polysia.pricing import milliseconds
@@ -257,7 +258,7 @@ def number(value):
     return format(value, "f") if value is not None else None
 
 
-def directional(groups, outcomes, *, covered):
+def directional(groups, outcomes, *, covered, facts=None):
     # One equal-share observed entry per named event, including unresolved slots.
     # A missing opening inventory never becomes an inferred opening position.
     values = []
@@ -267,6 +268,7 @@ def directional(groups, outcomes, *, covered):
         key = outcome_key(first)
         if (
             not key
+            or (facts is not None and any(facts.conflicts(row) for row in group))
             or len({(e["asset"], outcome_key(e)) for e in group}) != 1
             or sum(e["at"] == first["at"] for e in group) != 1
         ):
@@ -366,15 +368,10 @@ class Frame:
         self.auto = page.get("automatic", {})
         self.profiles = {}
         self.lost = 0
-        # First isolate conflicting outcome mappings across the entire page.
-        assets, identities, names = defaultdict(set), defaultdict(set), defaultdict(set)
-        for row in page["rows"]:
-            key = outcome_key(row)
-            if key:
-                assets[row["asset"]].add(key)
-                identities[key].add(row["asset"])
-            if row.get("event"):
-                names[row["condition"]].add(row["event"].strip())
+        self.observations = page["rows"]
+        self.facts = frame.get("purchase_facts") or PurchaseFacts(
+            previous.observations if previous else (), self.observations
+        )
         for row, keys in zip(page["rows"], links, strict=True):
             at = datetime.fromisoformat(row["at"])
             if not self.cutoff - timedelta(days=sample.LIGHT_DAYS) <= at <= self.cutoff:
@@ -391,12 +388,7 @@ class Frame:
             if not slug:
                 self.unknown[wallet] += 1
                 continue
-            if (
-                not keys.isdisjoint(blocked)
-                or len(assets[row["asset"]]) != 1
-                or len(identities[outcome_key(row)]) != 1
-                or len(names[row["condition"]]) != 1
-            ):
+            if not keys.isdisjoint(blocked) or self.facts.conflicts(row):
                 row = dict(row, outcome_index=None)
             self.groups[wallet][slug].append(row)
         for wallet, rows in self.rows.items():
@@ -588,8 +580,9 @@ def check(earlier, later, wallet, updates):
         return None if not value else (value["resolved"], value["payouts"])
 
     revised = {c: v for c, v in updates.items() if c in conditions and fact(v) != fact(earlier.outcomes.get(c))}
+    disputed = {row["condition"] for row in earlier.rows[wallet] if later.facts.conflicts(row)}
     updated = directional(
-        earlier.groups[wallet], earlier.outcomes | revised, covered=original.coverage == "observed"
+        earlier.groups[wallet], earlier.outcomes | revised, covered=original.coverage == "observed", facts=later.facts
     )
     result = "unknown"
     if prior.conclusion == updated.conclusion == "recurring" and subsequent.conclusion != "insufficient":
@@ -599,7 +592,7 @@ def check(earlier, later, wallet, updates):
         address=wallet,
         prior=prior,
         updated_prior=updated,
-        revisions=len(revised),
+        revisions=len(disputed.union(revised)),
         later=subsequent,
         excluded=later.excluded[wallet],
         result=result,
@@ -620,7 +613,8 @@ def report(review, frame, following=None):
         raise WorkspaceError(Failure.CONFLICT, "The original selection method or evidence changed.")
     picks = slots["research"]
     selected = review.addresses or picks
-    frozen = sample.digest([METHOD, frame.revision, frame.sealed, frame.attempts, slots, audit, frame.record])
+    # Unscheduled grants expose current spend, not a publication-time counter.
+    frozen = sample.digest([METHOD, frame.revision, slots, audit, frame.record])
     common_methods = [name for name, values in arms.items() if values]
     common = set.intersection(*(set(arms[name]) for name in common_methods)) if common_methods else set()
     later = None
@@ -750,6 +744,8 @@ def suggestion(source, frame, decision, report=None):
     if decision["status"] == "no_match":
         action = "no_fit"
     elif decision["status"] != "observed_fit":
+        action = "need_evidence"
+    elif follow and follow.updated_prior.ambiguous > track.ambiguous:
         action = "need_evidence"
     elif (
         negative_copy
