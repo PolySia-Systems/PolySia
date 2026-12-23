@@ -77,7 +77,7 @@ class PublicObservations:
         rows = self.list_trader_leaderboard(category=category, window=window, sort_by="PNL", page_size=12)
         row = (rows.items + rows.continuation.items[1:])[WALLETS.index(user)]
         return Record(wallet=user, user_name=row.user_name, pnl_rank=row.rank,
-                      volume_rank=(3, 1, 2)[row.rank-1], pnl=row.pnl, volume=row.volume)
+                      pnl=row.pnl, volume=row.volume)
 
     def search(self, *, q, **kwargs):
         profiles = [Record(wallet=w, name=name) for w, name in zip(WALLETS, ("Aspen", "Birch", "Cedar"))

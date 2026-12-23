@@ -641,7 +641,6 @@ class Scheduled(TestCase):
                     wallet=user,
                     user_name="Namesake",
                     pnl_rank=500,
-                    volume_rank=30,
                     pnl=Decimal("-1.12"),
                     volume=Decimal("70"),
                 )

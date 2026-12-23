@@ -275,7 +275,7 @@ def pnl_standing(address, period, category="overall"):
         if row and row.wallet.lower() != address:
             raise UnexpectedResponseError("Returned standing belongs to another wallet.")
         return {**STANDING_SOURCE, "available": row is not None, "rank": row.pnl_rank if row else None,
-                "volume_rank": row.volume_rank if row else None, "pnl": format(row.pnl,"f") if row else None,
+                "pnl": format(row.pnl,"f") if row else None,
                 "volume": format(row.volume,"f") if row else None, "name": row.user_name if row else None}
 
     return public_read(("standing", address, period, category), standing)
@@ -288,7 +288,6 @@ def profile_stats(address):
             raise UnexpectedResponseError("Returned statistics belong to another wallet.")
         return {"available": row is not None, "markets_traded": row.traded_market_count if row else None,
                 "biggest_win": format(row.biggest_win,"f") if row else None,
-                "profile_wallet": row.wallet.lower() if row else None,
                 "trade_count_as_of": row.all_time_pnl.timestamp.isoformat() if row and row.all_time_pnl else None,
                 "trade_count": row.all_time_pnl.trade_count if row and row.all_time_pnl else None}
 

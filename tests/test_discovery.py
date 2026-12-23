@@ -137,24 +137,27 @@ class DiscoveryTests(unittest.TestCase):
         wallet = "/api/explore-wallet?family=predictions&period=week&address=" + ADDRESS
         panel = "/api/explore-detail?family=predictions&panel=statistics&address=" + ADDRESS
         page = dict(source=data.SOURCE, observed_at="2026-01-01T12:00:00Z", stale=False)
-        with patch("polysia.explore.standing", return_value=dict(page, rows=[])), \
-                patch("polysia.explore.capture_if_available", return_value=None):
-            code, empty = self.request("GET", wallet)
-            self.assertEqual((code, empty["rows"], empty["projection"]), (200, [], None))
+        outage = WorkspaceError(Failure.UNAVAILABLE, "outage")
         stats = dict(page, available=True, markets_traded=0, trade_count=0, biggest_win=None)
-        with patch.object(data, "profile_stats", return_value=stats):
+        with patch("polysia.explore.standing", side_effect=outage), patch.object(data, "profile_stats", return_value=stats):
+            code, failed = self.request("GET", wallet)
+            self.assertEqual(code, 503)
+            self.assertNotIn("rows", failed)
             code, values = self.request("GET", panel)
             self.assertEqual(code, 200)
             self.assertEqual([row["value"] for row in values["rows"]], ["0", "0", None])
+        with patch.object(data, "profile_stats", side_effect=outage), \
+                patch("polysia.explore.standing", return_value=dict(page, rows=[])), \
+                patch("polysia.explore.capture_if_available", return_value=None):
+            code, failed = self.request("GET", panel)
+            self.assertEqual(code, 503)
+            self.assertNotIn("rows", failed)
+            code, empty = self.request("GET", wallet)
+            self.assertEqual((code, empty["rows"], empty["projection"]), (200, [], None))
         with patch.object(data, "profile_stats", return_value=dict(page, available=False)):
             code, absent = self.request("GET", panel)
             self.assertEqual((code, absent["rows"]), (200, []))
             self.assertTrue(absent["reason"])
-        for path, target in ((wallet, "polysia.explore.standing"), (panel, "polysia.discovery_data.profile_stats")):
-            with self.subTest(path=path), patch(target, side_effect=WorkspaceError(Failure.UNAVAILABLE, "outage")):
-                code, failed = self.request("GET", path)
-                self.assertEqual(code, 503)
-                self.assertNotIn("rows", failed)
 
 
 @unittest.skipUnless(database_enabled("POLYSIA_TEST_DATABASE"), "Requires PostgreSQL test workspace")
