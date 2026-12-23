@@ -138,6 +138,37 @@ test("unready is a verified status during a Workspace outage, unrelated errors s
   await expect(preview).not.toContainText(reference)
 })
 
+test("Discovery mounts on its first visit and survives leaving it", async ({ page }) => {
+  await signals(page)
+  let reads = 0
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/api/workspace") reads++
+  })
+  await page.addInitScript(() => {
+    const get = Storage.prototype.getItem
+    Storage.prototype.getItem = function (key) {
+      if (key === "polysia.discovery.stars") performance.mark("read-discovery-stars")
+      return get.call(this, key)
+    }
+  })
+  const starReads = () =>
+    page.evaluate(() => performance.getEntriesByName("read-discovery-stars").length)
+  const navigation = page.getByRole("navigation", { name: "Workspace" })
+  const discovery = navigation.locator('a[href="/"]')
+  await page.goto("/?tool=operations")
+  await expect(page.getByText("Private backup", { exact: true })).toBeVisible()
+  expect(await starReads()).toBe(0)
+  await discovery.click()
+  const pick = page.getByRole("checkbox", { name: "Compare Northstar" })
+  await pick.click()
+  await navigation.locator('a[href="/?tool=operations"]').click()
+  await expect(pick).toBeHidden()
+  await discovery.click()
+  await expect(pick).toBeChecked()
+  expect(await starReads()).toBe(1)
+  expect(reads).toBe(1)
+})
+
 test("empty backup request verifies actual bytes before offering a file", async ({ page }) => {
   await signals(page)
   const bytes = Buffer.from("-- Dedicated synthetic transfer fixture")
