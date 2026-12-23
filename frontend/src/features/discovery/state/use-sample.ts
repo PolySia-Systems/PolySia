@@ -140,6 +140,7 @@ export function useSample(visible: boolean) {
       // replacement sample cannot hand its actions to another participant.
       setAnchors({ "seed:1": subject ?? reply.board.rows[0]?.address })
       setSample(reply.board)
+      return true
     }
   }
   return {

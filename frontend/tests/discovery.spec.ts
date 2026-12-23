@@ -2037,6 +2037,14 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
   await option(page, "Cycles", "Every 2 weeks · 8 weeks")
   const consent = page.getByRole("checkbox", { name: "Simulate copying with local recordings" })
   await expect(consent).not.toBeChecked()
+  for (const label of [
+    "Include market outcomes",
+    "Include standing and PnL history",
+    "Simulate copying with local recordings",
+  ]) {
+    const target = page.locator("label").filter({ hasText: label })
+    expect((await target.boundingBox())?.height).toBeGreaterThanOrEqual(44)
+  }
   await consent.press("Space")
   const startTrial = button(page, "Start 4 checks with simulation")
   const budget = page.locator("input[name=trial-budget]")
@@ -2047,6 +2055,7 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
   await page.locator("input[name=trial-entry]").fill("۴٫۰۴")
   await expect(startTrial).toBeEnabled()
   await limits.click()
+  await expect(limits).toContainText("Every 2 weeks · 8 weeks · Continues after you leave")
   await expect(limits).toContainText(
     "12 local runs maximum · 100 USD per run · 4.04 USD per copy entry"
   )
@@ -2087,7 +2096,7 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
   ).toBeVisible()
   await expect(page.getByRole("group", { name: "Search allowance 1" })).toBeFocused()
   await expect(button(page, "Open dated result")).toBeInViewport({ ratio: 1 })
-  await expect(page.getByText(/1 attempts left/)).toBeVisible()
+  await expect(page.getByText(/1 attempt left/)).toBeVisible()
   await expect(button(page, "Resume within grant")).toBeInViewport({ ratio: 1 })
   // The directory arrives after a verified receipt. It cannot acknowledge
   // a command, replace the tab's evidence or change its identity.

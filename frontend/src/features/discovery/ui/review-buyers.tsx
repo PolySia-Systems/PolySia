@@ -87,9 +87,11 @@ const explanation = new Map([
 
 function Verdict({
   result,
+  cycle,
   zone,
 }: {
   result: BuyerReview["profiles"][number]["qualification"]
+  cycle?: number | null
   zone: string
 }) {
   if (!result) return null
@@ -97,7 +99,7 @@ function Verdict({
   return (
     <div className="my-2 grid gap-1">
       <strong>
-        Copy test at this check ·{" "}
+        Copy test{cycle && " · Check " + cycle} ·{" "}
         {
           {
             confirmed: "Passed",
@@ -121,13 +123,14 @@ function Verdict({
 
 function Buyer({
   profile: p,
-  later: c,
+  report,
   zone,
 }: {
   profile: BuyerReview["profiles"][number]
-  later?: BuyerReview["checks"][number]
+  report: BuyerReview
   zone: string
 }) {
+  const c = report.checks.find((item) => item.address === p.address)
   const copy = p.copy_coverage
   const fills = copy?.participation
   return (
@@ -141,7 +144,7 @@ function Buyer({
             (p.weekly_rank ?? "unranked")}
       </h3>
       <WalletAddress address={p.address} />
-      <Verdict result={p.qualification} zone={zone} />
+      <Verdict result={p.qualification} cycle={report.source.cycle} zone={zone} />
       <Outcome track={p.direction} separate={!!p.qualification} />
       {p.coverage !== "observed" && (
         <p>
@@ -150,7 +153,7 @@ function Buyer({
       )}
       {c && (
         <div className="border-s-2 ps-3 mt-3 grid gap-1">
-          <h4>
+          <h4 className="text-pretty">
             {c.qualification && "Public sample · "}
             {
               {
@@ -161,7 +164,7 @@ function Buyer({
             }{" "}
             · Later check
           </h4>
-          <Verdict result={c.qualification} zone={zone} />
+          <Verdict result={c.qualification} cycle={report.later?.cycle} zone={zone} />
           <Outcome track={c.later} separate={!!c.qualification} />
           <p>
             {c.excluded} linked or earlier purchases excluded.{" "}
@@ -267,11 +270,13 @@ const methods = {
 }
 type Schedule = NonNullable<BuyerReview["schedule"]>
 
+function unitCost(pair: [number, number] | null) {
+  return pair
+    ? ratio(BigInt(pair[0]), BigInt(pair[1]), 2) + " attempts (" + pair.join("/") + ")"
+    : "unavailable"
+}
+
 function Yield({ result: q }: { result: Schedule["methods"][number]["qualification"] }) {
-  const unitCost = (pair: [number, number] | null) =>
-    pair
-      ? ratio(BigInt(pair[0]), BigInt(pair[1]), 2) + " attempts (" + pair.join("/") + ")"
-      : "unavailable"
   const span = q.first_ms
   return (
     <div className="grid gap-1">
@@ -284,14 +289,9 @@ function Yield({ result: q }: { result: Schedule["methods"][number]["qualificati
               : ratio(BigInt(span), 86400000n, 2) + " days")}
       </p>
       <p>
-        Confirmed passes · {q.confirmed} · {q.unknown} unknown · {q.expired} expired. Upper bound
-        within this group · {q.possible}
+        Expired · {q.expired}. Upper bound within this group · {q.possible}
       </p>
-      <p>
-        Initial cost per distinct pass · {unitCost(q.startup_per_first)}
-        <br />
-        Upkeep per passing observation · {unitCost(q.upkeep_per_observation)}
-      </p>
+      <p>Initial cost per distinct pass · {unitCost(q.startup_per_first)}</p>
       <p>
         Independent estimate ·{" "}
         {q.comparable_units === null
@@ -360,6 +360,11 @@ function Comparison({ report: r }: { report: BuyerReview }) {
                       selection
                     </>
                   )}
+                  <span className="block font-normal">
+                    All checks · {passes.confirmed} confirmed · {passes.unknown} unknown
+                    <br />
+                    Upkeep per passing observation · {unitCost(passes.upkeep_per_observation)}
+                  </span>
                 </p>
               )}
               <p>
@@ -371,22 +376,22 @@ function Comparison({ report: r }: { report: BuyerReview }) {
                   {c.later_positive_copies} positive copy comparisons
                 </p>
               )}
-              {y && (
-                <p>
-                  Gross signals · {y.observed} total · {y.first} distinct · {y.retained} retained ·{" "}
-                  {y.lost} lost · {y.recovered} recovered · {y.unknown} unknown · {y.empty_slots}{" "}
-                  empty
-                  {y.first_ms !== null && " · First after " + y.first_ms + " ms"}
-                  {y.attempts_per_observation &&
-                    " · " + y.attempts_per_observation[0] + " shared attempts"}
-                </p>
-              )}
               <Collapsible>
                 <CollapsibleTrigger>
                   {passes ? "Costs and wallets" : "Wallets"} · {methods[c.method]}
                 </CollapsibleTrigger>
                 <CollapsibleContent>
                   {passes && <Yield result={passes} />}
+                  {y && (
+                    <p>
+                      Gross signals · {y.observed} total · {y.first} distinct · {y.retained}{" "}
+                      retained · {y.lost} lost · {y.recovered} recovered · {y.unknown} unknown ·{" "}
+                      {y.empty_slots} empty
+                      {y.first_ms !== null && " · First after " + y.first_ms + " ms"}
+                      {y.attempts_per_observation &&
+                        " · " + y.attempts_per_observation[0] + " shared attempts"}
+                    </p>
+                  )}
                   {c.picks.length
                     ? c.picks.map((a) => <WalletAddress key={a} address={a} />)
                     : "No qualifying wallets."}
@@ -429,7 +434,7 @@ function Results({ report: r, zone }: { report: BuyerReview; zone: string }) {
       {r.profiles.map((p, i) => (
         <div key={p.address}>
           {r.profiles.length > 1 && <p className="text-caption mt-2">Buyer {i + 1}</p>}
-          <Buyer profile={p} later={r.checks.find((c) => c.address === p.address)} zone={zone} />
+          <Buyer profile={p} report={r} zone={zone} />
         </div>
       ))}
       {r.overlap.map((pair) => (

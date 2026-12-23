@@ -1,5 +1,5 @@
 import { buyerPageSize } from "@/domain/ranking"
-import { useLayoutEffect, useRef, useState } from "react"
+import { type Ref, useLayoutEffect, useRef, useState } from "react"
 import { Alert } from "@/components/ui/alert"
 import type { useSample } from "../state/use-sample"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -114,7 +114,7 @@ function Simulation({ discovery: d }: { discovery: ReturnType<typeof useSample> 
   return (
     <FieldSet className="gap-2 border-t pt-2">
       <FieldLegend className="sr-only">Local copy test</FieldLegend>
-      <Label className="flex items-center gap-2">
+      <Label className="min-h-target">
         <Checkbox
           checked={!!trial}
           disabled={!spare || d.pending || !!d.uncertain || !d.status?.can_start}
@@ -199,9 +199,11 @@ function capOptions(units: number, used: number, ceiling: number) {
 function DatedResult({
   discovery: d,
   format,
+  ref,
 }: {
   discovery: ReturnType<typeof useSample>
   format: (ms: number) => string
+  ref: Ref<HTMLParagraphElement>
 }) {
   const { record, opened, status } = d
   // A failed read keeps the draft. Every successful read replaces its receipt,
@@ -213,7 +215,7 @@ function DatedResult({
   const input = record.recording
   return (
     <div className="grid gap-2 text-caption tabular-nums">
-      <p role="status">
+      <p ref={ref} role="status" tabIndex={-1}>
         Search {status?.positions.get(opened)} · Check {record.cycle} of {grant.completed} recorded
         · {record.new_buyers} new buyers · {record.total_buyers} distinct so far · {record.changed}{" "}
         changed · {record.used} attempts used so far.
@@ -401,10 +403,19 @@ export function SearchControls({
   const [open, setOpen] = useState(false)
   const rechecking = useRef(false)
   const disclosure = useRef<HTMLButtonElement>(null)
+  const result = useRef<HTMLParagraphElement>(null)
+  const revealResult = useRef(false)
   const failure = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
-    if (d.error && d.record && !d.uncertain) failure.current?.scrollIntoView({ block: "nearest" })
-  }, [d.error, d.record, d.uncertain])
+    if (d.error && !d.uncertain) failure.current?.scrollIntoView({ block: "nearest" })
+  }, [d.error, d.uncertain])
+  useLayoutEffect(() => {
+    if (open || !revealResult.current) return
+    revealResult.current = false
+    const target = result.current ?? disclosure.current
+    target?.focus({ preventScroll: true })
+    target?.scrollIntoView({ block: "center" })
+  }, [open])
   const action = d.confirmed?.action
   const summary = !d.uncertain && receipt && latest && action && action !== "start" && (
     <p role="status" className="text-caption">
@@ -492,7 +503,7 @@ export function SearchControls({
             )}
           </div>
         )}
-      <DatedResult discovery={d} format={format} />
+      <DatedResult ref={result} discovery={d} format={format} />
       {d.error && !d.uncertain && (
         <Alert ref={failure} className="mb-0">
           {d.error.message}{" "}
@@ -508,11 +519,9 @@ export function SearchControls({
         <CollapsibleTrigger ref={disclosure} disabled={!!d.uncertain && d.pending}>
           Scope and limits · {d.record && "New search · "}
           {limits.units} attempts ·{" "}
-          {limits.cycles === 1
-            ? "once"
-            : limits.cycles === 2
-              ? "two checks"
-              : limits.cycles + " checks"}
+          {cycleChoices[String(limits.cycles) as keyof typeof cycleChoices]}
+          {!scheduled && " · " + limits.minutes + " min limit"}
+          {limits.cycles > 1 && " · Continues after you leave"}
           {limits.settlements && " · Market outcomes"}
           {limits.enrich && " · History"}
           {d.trial && (d.assessment?.plan ? " · " + terms(d.trial) : " · Check simulation amounts")}
@@ -584,7 +593,7 @@ export function SearchControls({
                 value={String(limits.units)}
                 onChange={(v) => setLimits({ ...limits, units: Number(v) })}
               />
-              <Label className="flex items-center gap-2">
+              <Label className="min-h-target">
                 <Checkbox
                   checked={limits.settlements}
                   disabled={limits.units <= limits.cycles * 3}
@@ -596,7 +605,7 @@ export function SearchControls({
                 Include market outcomes
               </Label>
               {scheduled ? (
-                <Label className="flex items-center gap-2">
+                <Label className="min-h-target">
                   <Checkbox
                     checked={limits.enrich}
                     disabled={limits.units <= limits.cycles * 3}
@@ -616,7 +625,7 @@ export function SearchControls({
                 />
               )}
             </div>
-            <p className="text-caption">
+            <p className="text-caption max-w-prose">
               Up to {limits.units} provider attempts including retries. Reusing an available page
               costs no attempt.{" "}
               {limits.units <= limits.cycles * 3
@@ -624,10 +633,10 @@ export function SearchControls({
                 : limits.settlements &&
                   "Spare attempts can check up to 20 markets per check. Unresolved outcomes stay unknown. "}
               {scheduled
-                ? "Matching schedules share one limit and continue after you leave. History lasts 90 days after expiry. Extra lookups rotate by buyer and need attempts above " +
+                ? "Matching schedules share one limit. History lasts 90 days after expiry. Extra lookups rotate by buyer and need attempts above " +
                   limits.cycles * 3 +
                   "."
-                : "A second check can continue after leaving. Standing lookups are separate."}
+                : "Standing lookups are separate."}
             </p>
             {scheduled ? (
               <Simulation discovery={d} />
@@ -661,8 +670,9 @@ export function SearchControls({
                       </p>
                     )}
                     <p>
-                      {g.pages} pages in progress · {Math.max(0, g.ceiling - g.used)} attempts left
-                      · Expires {format(g.expires_ms)}
+                      {g.pages} pages in progress · {Math.max(0, g.ceiling - g.used)}{" "}
+                      {g.ceiling - g.used === 1 ? "attempt" : "attempts"} left · Expires{" "}
+                      {format(g.expires_ms)}
                     </p>
                     {g.reason && (
                       <p>
@@ -703,7 +713,18 @@ export function SearchControls({
                       <Button
                         variant="outline"
                         disabled={blocked}
-                        onClick={() => d.check(g.search)}
+                        focusableWhenDisabled
+                        onClick={async (event) => {
+                          const trigger = event.currentTarget
+                          if (!(await d.check(g.search)) || !trigger.isConnected) return
+                          if (
+                            document.activeElement !== trigger &&
+                            document.activeElement !== document.body
+                          )
+                            return
+                          revealResult.current = true
+                          setOpen(false)
+                        }}
                       >
                         {g.closed && !(g.cycles > 2 && g.available)
                           ? "Check closed grant"
