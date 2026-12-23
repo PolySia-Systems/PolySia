@@ -207,6 +207,15 @@ class Inventory(Strict):
     net: Signed | None
 
 
+class Qualification(Strict):
+    state: Literal["waiting", "unknown", "confirmed", "failed", "expired"]
+    reason: str
+    selected_ms: Millis | None
+    expires_ms: Millis | None
+    events: Count
+    delayed_net: Signed | None
+
+
 class WalletInventory(Strict):
     address: Address
     source: ObservationId
@@ -215,6 +224,8 @@ class WalletInventory(Strict):
     known_ms: Millis
     result: Inventory
     rebates: Signed | None = Field(default=None, exclude_if=is_none)
+    gross_buys: Signed | None = Field(default=None, exclude_if=is_none)
+    purchased_markets: Count | None = Field(default=None, exclude_if=is_none)
 
 
 class Measures(Strict):
@@ -265,11 +276,11 @@ def rankings(subjects):
     }
 
 
-def inventory(markets, basis):
-    if not markets:
+def inventory(markets, basis, *, cash_known=True, unobserved=0):
+    if not markets and not unobserved:
         return
+    cash_known = cash_known and not unobserved
     classified = overlaps = duration = turnover = net = 0
-    cash_known = True
     identities = Counter(fill.id for market in markets for fill in market.fills)
     conditions = Counter(m.condition for m in markets)
     assets = Counter(a for m in markets if m.outcomes for a in m.outcomes)
@@ -317,7 +328,7 @@ def inventory(markets, basis):
             classified += 1
             overlaps += int(elapsed > 0)
             duration += elapsed
-    total = len(conditions)
+    total = len(conditions) + unobserved
     return Inventory(efficiency=percent(net, turnover) if cash_known else None,
                      exposure=percent(overlaps, classified), minimum=percent(overlaps, total),
                      maximum=percent(overlaps + total - classified, total),

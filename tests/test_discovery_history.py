@@ -564,6 +564,7 @@ class Scheduled(TestCase):
                         received_ms=when + 100,
                     ),
                 )
+                buy["prior_book"] = dict(buy["book"], ask_size="10", received_ms=when - 10)
                 rows.extend(
                     [
                         buy,

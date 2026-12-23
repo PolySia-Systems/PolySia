@@ -166,6 +166,12 @@ class Allocation(Strict):
         return self
 
 
+class ResearchTrial(Allocation):
+    """An explicit ceiling for independent, local recorded runs on this search."""
+    policy: Literal[HOLD_TO_RESOLUTION]
+    max_runs: Annotated[int, Field(ge=3, le=24)]
+
+
 class CopySize(Strict):
     mode: Literal["fixed", "minimum", "percentage", "mirror"] = choice("target basis")
     percent: Annotated[str, Field(pattern=r"^[0-9]{1,2}(?:\.[0-9]{1,6})?$")] = choice("percent of executed shares", "Off")

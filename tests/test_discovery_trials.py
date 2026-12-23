@@ -1,0 +1,830 @@
+"""Run the production search with raw source payloads, native matching and a controlled clock."""
+
+from copy import deepcopy
+from datetime import UTC, datetime
+from decimal import Decimal
+from fractions import Fraction
+import json
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest import TestCase, skipUnless
+from unittest.mock import patch
+from uuid import uuid4
+
+from fastapi.testclient import TestClient
+from polymarket.models.data.activity import Trade
+from psycopg.types.json import Jsonb
+
+from polysia import discovery_copy as copies, discovery_cost, discovery_data as data, discovery_recording as raw
+from polysia import discovery_search as jobs, discovery_review as review, shadow_store, web
+from polysia import discovery_trials as trials, shadow_cycle, shadow_match_worker
+from polysia.api.models import SearchHistory, StartSearch, ChangeSearch
+from polysia.errors import WorkspaceError
+from polysia.foundation import connect
+from polysia.initialize import initialize_schema
+from polysia.shadow_period import DAY
+from tests.qa_database import database_enabled
+from tests.research_fixture import Page, PublicObservations
+
+START = 1796000000000 // DAY * DAY
+A, B = ("0x" + c * 40 for c in "56")
+
+
+def stamp(t):
+    return datetime.fromtimestamp(t / 1000, UTC)
+
+
+def hexa(k):
+    return f"0x{k:064x}"
+
+
+def window(base=START, offset=0, size=20):
+    end = base + 15 * DAY
+    wallets = []
+    for j, address in enumerate([A, B]):
+        markets = []
+        for i in range(size):
+            k = 1100 + offset + j * 100 + i
+            when = base + DAY + i * DAY // 2 + 10000
+            win = int(j == 0 and i < size - 1)
+            facts = dict(
+                proxy_wallet=address,
+                condition_id=hexa(k),
+                token_id=str(k),
+                size="5",
+                type="TRADE",
+                outcome="Yes",
+                outcome_index=0,
+                title="Market",
+                slug=f"m-{k}",
+                event_slug=f"e-{k}",
+            )
+            trades = []
+            for ordinal, (side, price, amount) in enumerate(
+                [("BUY", "0.40", -2000000), ("SELL", "0.70" if win else "0.10", 3500000 if win else 500000)]
+            ):
+                t = when + 60000 * ordinal
+                tx = hexa(k * 2 + ordinal)
+                order = hexa(k * 4 + ordinal)
+                activity = dict(
+                    facts,
+                    timestamp=t // 1000,
+                    transaction_hash=tx,
+                    price=price,
+                    side=side,
+                    usdc_size=str(Decimal(abs(amount - 10000)) / 1000000),
+                )
+                row = dict(
+                    activity=activity,
+                    received_ms=t + 100,
+                    order=order,
+                    receipt=dict(
+                        transaction=tx,
+                        order=order,
+                        ordinal=ordinal,
+                        wallet=address,
+                        asset=str(k),
+                        side=side,
+                        role="taker",
+                        quantity=5000000,
+                        principal=abs(amount),
+                        fee=10000,
+                        rebate=0,
+                        transfers=[amount, -10000],
+                    ),
+                )
+                if side == "BUY":
+                    book = dict(bid="0.39", ask="0.40", bid_size="20", ask_size="20", minimum="1", tick="0.01")
+                    row.update(
+                        before=dict(book, source_ms=t - 100, received_ms=t - 50),
+                        execution=dict(book, source_ms=t + 105, received_ms=t + 110),
+                        delayed=dict(book, source_ms=t + 1110, received_ms=t + 1120),
+                    )
+                trades.append(row)
+            markets.append(
+                dict(
+                    condition=hexa(k),
+                    outcomes=[str(k), str(90000 + k)],
+                    opening=[0, 0],
+                    closing=[0, 0],
+                    event_id=str(k),
+                    tags=["sport"],
+                    trades=trades,
+                    market=dict(
+                        condition=hexa(k),
+                        revision="v1",
+                        cycle="regular",
+                        basis="fixed",
+                        status="open",
+                        verified=True,
+                        start_ms=when - 1000,
+                        end_ms=when + 300000,
+                        known_ms=when - 2000,
+                    ),
+                    resolution=dict(
+                        source_ms=when + 310000,
+                        received_ms=when + 310010,
+                        payouts=[str(win), str(1 - win)],
+                        status="resolved",
+                        disputed=False,
+                    ),
+                )
+            )
+        wallets.append(dict(address=address, complete=True, markets=markets))
+    return dict(method="predictions-recording.v1", wallets=wallets, start_ms=base, end_ms=end, known_ms=end + 1)
+
+
+def trades(batch):
+    return [t["activity"] for w in batch["wallets"] for m in w["markets"] for t in m["trades"]]
+
+
+class Inputs(TestCase):
+    def test_scheduled_costs_do_not_infer_recovery_from_a_missing_check(self):
+        def period(n, passed, expired=()):
+            verdicts = {
+                w: dict(
+                    state="confirmed"
+                    if w in passed
+                    else "expired"
+                    if w in expired
+                    else "failed"
+                    if w == "B"
+                    else "unknown",
+                    selected_cycle=1 if w != "D" else 2,
+                )
+                for w in "ABCD"
+            }
+            group = list("ABC" if n == 1 else "ABD")
+            return dict(
+                cycle=n,
+                created_ms=START,
+                interval_ms=1000,
+                planned=3,
+                attempts=4 + 6 * (n - 1),
+                sealed_ms=START + (n - 1) * 1000 + 100,
+                slots={"research": group},
+                signals=dict.fromkeys(group, "recurring"),
+                qualifications=verdicts,
+                audit=[],
+            )
+
+        records = [period(1, "A"), period(2, "D", "A"), period(3, "AD")]
+        summary = review.schedule(records).methods[0].qualification
+        self.assertEqual(
+            (summary.counts, summary.first, summary.recovered, summary.lost, summary.retained),
+            ([1, 1, 2], 2, 1, 1, 1),
+        )
+        self.assertEqual((summary.startup_per_first, summary.upkeep_per_observation), ((4, 2), (12, 4)))
+        interrupted = review.schedule([records[0], records[2]]).methods[0].qualification
+        self.assertEqual((interrupted.lost, interrupted.recovered, interrupted.retained), (0, 0, 0))
+        self.assertEqual(review.schedule(records[:1], as_of=START + 3000).missing, 2)
+        zero = review.schedule([period(1, "")]).methods[0].qualification
+        self.assertIsNone(zero.upkeep_per_observation)
+        self.assertIsNone(zero.startup_per_first)
+
+    def test_audit_and_cohort_survive_absence_without_counting_expired_evidence(self):
+        names = list("ABCDEFGHIJKL")
+        base = dict(
+            created_ms=START,
+            interval_ms=10,
+            slots={"research": names},
+            signals=dict.fromkeys(names, "insufficient"),
+        )
+        grades = {
+            a: dict(state="confirmed" if i < 2 else "failed" if i < 7 else "unknown", selected_cycle=1)
+            for i, a in enumerate(names)
+        }
+        first = dict(
+            base, cycle=1, sealed_ms=START + 1, attempts=4, qualifications=grades, audit=["X", "Y", "Z"]
+        )
+        q = review.schedule([first]).methods[0].qualification
+        self.assertEqual((q.confirmed, q.possible, q.audit_unknown), (2, 7, 3))
+        revised = grades | {
+            "X": dict(state="confirmed", selected_cycle=1),
+            "Y": dict(state="confirmed", selected_cycle=1, expires_ms=START + 12),
+        }
+        records = [
+            first,
+            *(
+                dict(
+                    base,
+                    cycle=i,
+                    sealed_ms=START + 10 * (i - 1) + 2,
+                    attempts=4 * i,
+                    qualifications=revised,
+                    audit=[],
+                )
+                for i in [2, 3]
+            ),
+        ]
+        later = review.schedule(records).methods[0].qualification
+        self.assertEqual((later.audit_misses, later.audit_unknown), (1, 1))
+
+    def test_independent_comparison_costs(self):
+        reads = [(arm, [dict(source="fact", at=t, units=3, duration=3)]) for arm, t in (("x", 2), ("y", 9))]
+        for order in (reads, reads[::-1]):
+            pairs = discovery_cost.compare_requests(dict(order), 10, 3)
+            self.assertEqual(
+                pairs, {"x": dict(units=3, ready=5, timely=True), "y": dict(units=3, ready=12, timely=False)}
+            )
+            frame = dict(
+                created_ms=START,
+                interval_ms=10,
+                sealed_ms=START + 9,
+                cycle=1,
+                attempts=3,
+                costs=pairs,
+                slots={n: [A, A] for n in pairs},
+                signals={A: "recurring"},
+                qualifications={A: dict(state="confirmed", selected_cycle=1)},
+            )
+            schedule = review.schedule([frame])
+            self.assertEqual(schedule.attempts, 3)
+            self.assertEqual(
+                {
+                    m.method: (m.qualification.comparable_units, m.qualification.comparable_observations)
+                    for m in schedule.methods
+                },
+                {"x": (3, 1), "y": (3, 0)},
+            )
+        self.assertFalse(
+            discovery_cost.compare_requests({"x": [dict(source="fact", at=2, units=0, duration=0)]}, 10, 3)[
+                "x"
+            ]["timely"]
+        )
+
+    def normal(self, batch):
+        return raw.recording(
+            raw.Batch.model_validate(batch), raw.Recording.model_validate(batch["wallets"][0]), dict(rows=[])
+        )
+
+    def test_receipt_identity_and_clocks(self):
+        batch = window(size=4)
+        one = batch["wallets"][0]["markets"][0]["trades"][0]
+        facts, tapes = self.normal(batch)
+        self.assertEqual(
+            (facts["wallet_inventory"]["result"]["net"], facts["leader_after_best"]), ("2920000", "1440000")
+        )
+        self.assertEqual(set(tapes), {"mirror", "follower", "delayed"})
+        for key, value in dict(
+            side="SELL",
+            order=hexa(8),
+            quantity=5000001,
+            transfers=[-2010001],
+            wallet=B,
+            asset="55",
+            principal=1999999,
+            fee=20000,
+        ).items():
+            with self.subTest(key=key), patch.dict(one["receipt"], {key: value}):
+                altered, copies = self.normal(batch)
+                self.assertIsNone(altered["wallet_inventory"]["result"]["net"])
+                self.assertIn("follower", copies)
+        with patch.dict(one["activity"], usdc_size="2"):
+            inventory = self.normal(batch)[0]["wallet_inventory"]["result"]
+            self.assertIsNone(inventory["net"])
+            self.assertEqual(inventory["classified"], 4)
+        wrong = dict(
+            condition=hexa(1100),
+            asset="1100",
+            shares="5",
+            price="0.41",
+            event="e-1100",
+            at=stamp(one["activity"]["timestamp"] * 1000).isoformat(),
+            side="BUY",
+            address=A,
+            transaction=one["activity"]["transaction_hash"],
+            outcome_index=0,
+        )
+        with self.assertRaises(ValueError):
+            raw.recording(
+                raw.Batch.model_validate(batch),
+                raw.Recording.model_validate(batch["wallets"][0]),
+                dict(rows=[wrong]),
+            )
+        when = one["activity"]["timestamp"] * 1000
+        with patch.dict(one["before"], received_ms=when + 1):
+            self.assertNotIn("prior_book", self.normal(batch)[1]["follower"][0])
+        with patch.dict(one["delayed"], received_ms=when + 1109):
+            self.assertNotIn("delayed", self.normal(batch)[1])
+        with patch.dict(batch["wallets"][0], complete=False):
+            self.assertEqual(self.normal(batch)[1], {})
+        for trade in batch["wallets"][0]["markets"][0]["trades"]:
+            del trade["receipt"]
+        missing, arms = self.normal(batch)
+        inventory = missing["wallet_inventory"]["result"]
+        self.assertEqual((inventory["total"], inventory["classified"], inventory["net"]), (4, 3, None))
+        self.assertIn("follower", arms)
+
+    def test_tape_limit_preserves_verified_cash(self):
+        self.assertEqual(len(self.normal(window(size=21))[1]["follower"]), 64)
+        packet = window(size=22)
+        for market in packet["wallets"][0]["markets"][-2:]:
+            market["trades"].pop()
+        self.assertFalse(self.normal(packet)[1])
+        facts, arms = self.normal(window(size=22))
+        self.assertFalse(arms)
+        self.assertIsNotNone(facts["wallet_inventory"]["result"]["net"])
+        packet = window(size=1)
+        book = packet["wallets"][0]["markets"][0]["trades"][0]["execution"]
+        book["hash"] = ""
+        size = len(json.dumps(self.normal(packet)[1]["follower"], separators=(",", ":")).encode())
+        book["hash"] = "x" * (262144 - size)
+        self.assertIn("follower", self.normal(packet)[1])
+        book["hash"] += "x"
+        self.assertFalse(self.normal(packet)[1])
+
+
+@skipUnless(database_enabled("POLYSIA_TEST_DATABASE"), "requires disposable PostgreSQL")
+class AutomaticResearch(TestCase):
+    @classmethod
+    def setUpClass(cls):
+        initialize_schema()
+
+    def setUp(self):
+        self.search = str(uuid4())
+        self.now = START + 15 * DAY + 10000
+        self.batch = window(size=16)
+        self.calls = []
+        self.listed = False
+        self.absent = False
+        with jobs.locked() as (_, state):
+            self.lifetime = state["lifetime"]
+        self.addCleanup(self.remove_grant, self.search)
+
+    def remove_grant(self, search):
+        with jobs.locked() as (cur, _):
+            for table in ("shadow_journal", "shadow_intents", "shadow_observations"):
+                cur.execute(
+                    f"DELETE FROM {table} WHERE run_id IN (SELECT id FROM shadow_runs WHERE config#>>'{{research,search}}'=%s)",
+                    (search,),
+                )
+            cur.execute("DELETE FROM shadow_runs WHERE config#>>'{research,search}'=%s", (search,))
+            cur.execute("DELETE FROM discovery_requests WHERE search_id=%s", (search,))
+            cur.execute("DELETE FROM discovery_searches WHERE id=%s", (search,))
+            jobs.prune(cur)
+
+    def grant(self):
+        return dict(
+            reference=self.search,
+            lifetime=self.lifetime,
+            action="start",
+            units=18,
+            cycles=3,
+            minutes=48 * 1440,
+            enrich=True,
+            settlements=True,
+            trial=dict(max_runs=12, policy="hold_to_resolution", entry_usd="4.04", budget_usd="100.00"),
+        )
+
+    def provider(self):
+        def debit(key):
+            with connect() as db:
+                self.assertTrue(jobs.read_limits.research_debit.get()(db, self.lifetime, self.now, 1))
+            self.calls.append(key)
+
+        class Public(PublicObservations):
+            def list_trader_leaderboard(inner, **kw):
+                debit(kw["window"])
+                result = super().list_trader_leaderboard(**kw)
+                if self.listed:
+                    result.items[0].wallet = A
+                return result
+
+            def list_trades(inner, *, taker_only, page_size):
+                debit("sample")
+                return Page([] if self.absent else [Trade.model_validate(row) for row in trades(self.batch)])
+
+            async def get_resolutions(inner, *, condition_ids):
+                debit("settlement")
+                return [
+                    SimpleNamespace(
+                        condition_id=m["condition"],
+                        status="resolved",
+                        was_disputed=False,
+                        payouts=tuple(map(Decimal, m["resolution"]["payouts"])),
+                        resolved_at=stamp(m["resolution"]["source_ms"]),
+                        last_updated_at=stamp(m["resolution"]["received_ms"]),
+                    )
+                    for w in self.batch["wallets"]
+                    for m in w["markets"]
+                    if m["condition"] in condition_ids
+                ]
+
+            async def get_trader_leaderboard_standing(inner, *, user, category, window):
+                debit("standing")
+                return SimpleNamespace(
+                    wallet=user,
+                    user_name="Buyer",
+                    pnl_rank=500,
+                    volume_rank=25,
+                    pnl=Decimal("20.68"),
+                    volume=Decimal("160"),
+                )
+
+            async def get_user_pnl(inner, *, user, interval, fidelity):
+                debit("history")
+                return SimpleNamespace(
+                    wallet=user,
+                    interval=interval,
+                    fidelity=fidelity,
+                    source_fidelity="1d",
+                    points=[
+                        SimpleNamespace(timestamp=stamp(self.now - i * DAY), realized_pnl=Decimal(v))
+                        for i, v in ((14, "0"), (8, "15"), (1, "20.68"))
+                    ],
+                )
+
+        return Public
+
+    def test_invalid_trial_does_not_hide_another_grant(self):
+        healthy = str(uuid4())
+        with patch.object(jobs, "NOW", f"{self.now}::bigint"):
+            jobs.submit(StartSearch.model_validate(self.grant()))
+            other = dict(self.grant(), reference=healthy)
+            del other["trial"]
+            jobs.submit(StartSearch.model_validate(other))
+            self.addCleanup(self.remove_grant, healthy)
+            for change in (
+                dict(max_runs=25),
+                dict(entry_usd="bad"),
+                dict(extra=True),
+                dict(budget_usd=100),
+                dict(entry_usd="01.00"),
+            ):
+                with self.subTest(change=change), connect() as db:
+                    db.execute(
+                        "UPDATE discovery_searches SET scope=jsonb_set(scope,'{trial}',%s) WHERE id=%s",
+                        (Jsonb(self.grant()["trial"] | change), self.search),
+                    )
+                rows = {g.search: g for g in SearchHistory.model_validate(jobs.inspect(healthy)).history}
+                self.assertIsNone(rows[self.search].actions)
+                self.assertIsNone(rows[self.search].trial)
+                self.assertIn("stop", rows[healthy].actions)
+                with self.assertRaises(WorkspaceError):
+                    jobs.inspect(self.search)
+
+    def test_interrupted_match_keeps_pending_and_charges_once(self):
+        from tests.test_discovery_history import page
+
+        packet = window(size=2)
+        batch = raw.Batch.model_validate(packet)
+
+        def tapes(n):
+            return raw.recording(batch, raw.Recording.model_validate(batch.wallets[n]), dict(rows=[]))[1]
+
+        source = tapes(0)
+        native = shadow_match_worker.match
+
+        def expire(*args, **kwargs):
+            # A second transaction can still serve protected reads and change permission.
+            with connect() as db:
+                db.execute("SELECT singleton FROM read_policy WHERE singleton FOR UPDATE NOWAIT")
+                db.execute("SELECT id FROM discovery_searches WHERE id=%s FOR UPDATE NOWAIT", (self.search,))
+            self.now += jobs.LEASE_MS + 1
+            jobs.NOW = f"{self.now}::bigint"
+            return native(*args, **kwargs)
+
+        with patch.object(jobs, "NOW", f"{self.now}::bigint"):
+            request = StartSearch.model_validate(
+                dict(self.grant(), trial=dict(self.grant()["trial"], max_runs=6))
+            )
+            search, _ = jobs.submit(request)
+            generation, _ = jobs.claim(search)
+
+            def allocate(epoch):
+                return trials.reserve(search, epoch, request.trial, A, START, source)
+
+            original = allocate(generation)
+            key, permit = original["follower"]
+            self.assertEqual(shadow_cycle.observe(key, source["follower"][0], permit=permit), "recorded")
+            with (
+                patch.object(shadow_match_worker, "match", side_effect=expire),
+                self.assertRaises(WorkspaceError),
+            ):
+                shadow_cycle.recover(key, permit=permit)
+            with connect() as db:
+                state = shadow_store.read(db, key)[1]
+                self.assertTrue(state["pending"])
+                self.assertGreater(Decimal(state["reserved"]), 0)
+                self.assertEqual(
+                    db.execute(
+                        "SELECT count(*) FROM shadow_intents WHERE run_id=%s AND result IS NOT NULL", (key,)
+                    ).fetchone()[0],
+                    0,
+                )
+            epoch, _ = jobs.claim(search)
+            with self.assertRaises(WorkspaceError):
+                shadow_cycle.recover(key, permit=permit)
+            resumed = allocate(epoch)
+            self.assertEqual(key, resumed["follower"][0])
+            result = trials.leg(*resumed["follower"], source["follower"])
+            self.assertFalse(result["interrupted"])
+
+            def publish(epoch):
+                for i in range(3):
+                    with connect() as db:
+                        self.assertTrue(jobs.debit(search, epoch, db, self.lifetime, self.now, 1))
+                    current = page(i, self.now)
+                    if i == 2:
+                        trials.capture(search, epoch, request.trial, [], current, None, self.now)
+                        self.assertEqual(current["recording"]["status"], "missing")
+                    jobs.checkpoint(search, epoch, i, current)
+                status = jobs.inspect(self.search)
+                return review.Publication(
+                    reference=self.search,
+                    cycle=status["record"]["cycle"],
+                    revision=status["sample"]["revision"],
+                ), status["record"]["next_due_ms"]
+
+            def usage(point):
+                return jobs.review(review.Review(source=point))[0].schedule.run_count
+
+            with patch.dict(os.environ, POLYSIA_DISCOVERY_RECORDING=""):
+                first, self.now = publish(epoch)
+                self.assertEqual(usage(first), 3)
+                jobs.NOW = f"{self.now}::bigint"
+                epoch, _ = jobs.claim(search)
+                second = trials.reserve(search, epoch, request.trial, B, START, tapes(1))
+                self.assertEqual(usage(first), 6)
+                self.now += jobs.LEASE_MS + 1
+                jobs.NOW = f"{self.now}::bigint"
+                epoch, _ = jobs.claim(search)
+                last, _ = publish(epoch)
+                self.assertEqual((usage(first), usage(last)), (3, 6))
+                grant = next(g for g in jobs.inspect(self.search)["history"] if g["search"] == self.search)
+                self.assertEqual(grant["runs"], 6)
+                jobs.submit(
+                    ChangeSearch(
+                        action="stop",
+                        reference=str(uuid4()),
+                        lifetime=self.lifetime,
+                        search=self.search,
+                        generation=grant["generation"],
+                    )
+                )
+                with self.assertRaises(WorkspaceError):
+                    shadow_cycle.recover(second["mirror"][0], permit=second["mirror"][1])
+
+    def test_only_the_affected_attribution_window_loses_its_rate(self):
+        batch = raw.Batch.model_validate(window(size=21))
+        _, tapes = raw.recording(batch, raw.Recording.model_validate(batch.wallets[0]), dict(rows=[]))
+        with patch.object(jobs, "NOW", f"{self.now}::bigint"):
+            request = StartSearch.model_validate(self.grant())
+            search, _ = jobs.submit(request)
+            generation, _ = jobs.claim(search)
+            arms = trials.reserve(search, generation, request.trial, A, START, tapes)
+            follower = trials.leg(*arms["follower"], tapes["follower"])
+            mirror = trials.leg(*arms["mirror"], tapes["mirror"])
+        good = copies.compare(follower, mirror)
+        self.assertEqual((good.full.gap.paired, good.recent.gap.paired), (21, 20))
+        self.assertIsNotNone(good.recent.gap.rate)
+        self.assertIn(None, good.daily)
+        # Alter a copy of the derived attribution. The original, reconciled journal stays intact.
+        partial = deepcopy(mirror)
+        oldest = partial["orders"].pop(0)
+        account = partial["account"]
+        account["entries"] = [e for e in account["entries"] if e["decision"] != oldest["decision"]]
+        changed = copies.compare(follower, partial)
+        self.assertIsNone(changed.full.gap.rate)
+        self.assertEqual(changed.recent, good.recent)
+        self.assertEqual(changed.full.outcomes, good.full.outcomes)
+        with patch.dict(account, recent_opening=False):
+            self.assertIsNone(copies.compare(follower, partial).recent.gap.rate)
+        account["entries"].pop()
+        self.assertIsNone(copies.compare(follower, partial).recent.gap.rate)
+
+    def clock(self):
+        owner = self
+
+        class Clock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return stamp(owner.now).astimezone(tz)
+
+        return patch.object(data, "datetime", Clock)
+
+    def test_configured_input_does_not_authorize_an_ordinary_search(self):
+        grant = self.grant()
+        del grant["trial"]
+        with (
+            TemporaryDirectory() as folder,
+            data.sdk_factory.set(self.provider()),
+            self.clock(),
+            patch.object(jobs, "NOW", f"{self.now}::bigint"),
+            patch.dict(os.environ, POLYSIA_DISCOVERY_RECORDING=str(Path(folder) / "input.json")),
+            patch.object(raw, "read_batch", wraps=raw.read_batch) as read,
+        ):
+            Path(folder, "input.json").write_text(json.dumps(self.batch), encoding="utf-8")
+            search, _ = jobs.submit(StartSearch.model_validate(grant))
+            jobs.execute(search)
+            self.assertEqual(jobs.inspect(self.search)["record"]["cycle"], 1)
+            read.assert_not_called()
+            with jobs.locked() as (cur, _):
+                self.assertEqual(jobs.run_count(cur, search), 0)
+
+    def test_expired_worker_cannot_pause_the_replacement(self):
+        self.batch = window(size=2)
+        native = shadow_match_worker.match
+
+        def finish_late(*args, **kwargs):
+            self.now += jobs.LEASE_MS + 1
+            jobs.NOW = f"{self.now}::bigint"
+            return native(*args, **kwargs)
+
+        with (
+            TemporaryDirectory() as folder,
+            data.sdk_factory.set(self.provider()),
+            self.clock(),
+            patch.object(jobs, "NOW", f"{self.now}::bigint"),
+            patch.dict(os.environ, POLYSIA_DISCOVERY_RECORDING=str(Path(folder) / "input.json")),
+        ):
+            Path(folder, "input.json").write_text(json.dumps(self.batch), encoding="utf-8")
+            request = self.grant()
+            request["trial"]["max_runs"] = 3
+            search, _ = jobs.submit(StartSearch.model_validate(request))
+            with patch.object(shadow_match_worker, "match", side_effect=finish_late):
+                jobs.execute(search)
+            self.assertIsNone(jobs.inspect(self.search).get("record"))
+            self.assertEqual(jobs.next_due(), search)
+            self.assertEqual(jobs.supervised_cycle(), "checked")
+            status = SearchHistory.model_validate(jobs.inspect(self.search))
+            grant = next(g for g in status.history if g.search == self.search)
+            self.assertEqual((grant.completed, grant.runs, grant.used), (1, 3, len(self.calls)))
+            self.assertEqual(
+                {e.automatic.qualification.reason for e in status.sample.buyers}, {"trading", "capacity"}
+            )
+
+    def test_cold_start_native_simulations_and_forward_holdout(self):
+        provider = self.provider()
+        path = "/api/explore-sample"
+        headers = {"origin": "http://localhost", "X-PolySia-Tab": str(uuid4())}
+        with (
+            TemporaryDirectory() as folder,
+            data.sdk_factory.set(provider),
+            self.clock(),
+            patch.dict(os.environ, POLYSIA_DISCOVERY_RECORDING=str(Path(folder) / "input.json")),
+            TestClient(
+                web.application(provider=provider), base_url="http://localhost", headers=headers
+            ) as client,
+        ):
+
+            def publish():
+                Path(folder, "input.json").write_text(json.dumps(self.batch), encoding="utf-8")
+
+            def inspect(response):
+                self.assertEqual(response.status_code, 200, response.text[:350])
+                result = SearchHistory.model_validate(response.json())
+                grant = next(x for x in result.history if x.search == self.search)
+                self.assertEqual(grant.used, len(self.calls))
+                return result, grant
+
+            publish()
+            with patch.object(jobs, "NOW", f"{self.now}::bigint"):
+                initial, grant = inspect(client.post(path, json=self.grant()))
+                self.assertEqual((grant.runs, grant.completed, grant.phase), (6, 1, "ready"))
+                self.assertEqual(initial.applied.trial, grant.trial)
+                self.assertEqual(
+                    client.post(
+                        path, json=dict(self.grant(), trial=dict(self.grant()["trial"], max_runs=13))
+                    ).status_code,
+                    409,
+                )
+                first = dict(cycle=1, revision=initial.sample.revision, reference=self.search)
+                entry = next(w for w in initial.sample.buyers if w.address == A)
+                self.assertEqual(entry.automatic.qualification.state, "waiting")
+                self.assert_fields(entry, initial.sample)
+                self.assertEqual(inspect(client.post(path, json=self.grant()))[0].sample, initial.sample)
+                self.assertEqual(len(self.calls), 6)
+            self.listed = True
+            self.now = initial.record.next_due_ms
+            self.batch = window(START + 16 * DAY, offset=1000, size=16)
+            publish()
+            with patch.object(jobs, "NOW", f"{self.now}::bigint"), data.sdk_factory.set(self.provider()):
+                jobs.execute(self.search)
+                second, grant = inspect(client.get(path, params={"reference": self.search}))
+                self.assertEqual((grant.runs, grant.completed), (12, 2))
+                self.assertNotIn(A, {item.address for item in second.sample.buyers})
+                later = dict(cycle=2, revision=second.sample.revision)
+                response = client.post(
+                    "/api/research-review", json=dict(source=first, later=later, addresses=[A, B])
+                )
+                self.assertEqual(response.status_code, 200, response.text[:240])
+                report = review.Report.model_validate_json(response.content)
+                checked = {item.address: item for item in report.checks}
+                self.assertEqual(checked[A].qualification.state, "confirmed")
+                self.assertEqual(checked[B].qualification.state, "failed")
+                self.assertEqual(report.profiles[0].qualification.state, "waiting")
+                self.assertEqual(checked[A].qualification.delayed_net, "85360000")
+                cost = next(m.qualification for m in report.schedule.methods if m.method == "research")
+                self.assertEqual((cost.counts, cost.first, cost.upkeep_per_observation), ([0, 1], 1, (6, 1)))
+                self.assertEqual((report.schedule.run_count, report.schedule.attempts), (12, 12))
+                self.assertGreater(report.schedule.recording_bytes, 0)
+                self.assertGreater(report.schedule.retained_bytes, 0)
+                self.check_holdout_controls(first, later)
+            self.now = second.record.next_due_ms
+            self.absent = True
+            self.listed = False
+            with patch.object(jobs, "NOW", f"{self.now}::bigint"), data.sdk_factory.set(self.provider()):
+                jobs.execute(self.search)
+                third, grant = inspect(client.get(path, params={"reference": self.search}))
+                self.assertEqual((grant.runs, grant.completed, grant.phase), (12, 3, "complete"))
+                report = review.Report.model_validate_json(
+                    client.post(
+                        "/api/research-review",
+                        json=dict(
+                            source=first, later=dict(cycle=3, revision=third.sample.revision), addresses=[A]
+                        ),
+                    ).content
+                )
+                self.assertEqual(
+                    next(c for c in report.checks if c.address == A).qualification.state, "confirmed"
+                )
+                self.assertEqual(report.schedule.methods[0].qualification.counts, [0, 1, 1])
+                self.assertEqual(
+                    inspect(client.get(path, params={"reference": self.search, "cycle": 1}))[0].sample,
+                    initial.sample,
+                )
+                with connect() as db:
+                    from polysia import backup_contract
+
+                    db.execute(backup_contract.CHECK)
+                    with self.assertRaises(ValueError):
+                        shadow_store.read(db, entry.automatic.copy_result.run, locked=True)
+
+    def check_holdout_controls(self, first, later):
+        past, current = jobs.publication(review.Publication(**first), review.Later(**later))
+        selection, observed = past[0][2], current[0][2]
+
+        def verify(page, expected, *, prior=selection, at=self.now):
+            review.qualify(page, prior, past[3], at, 2)
+            self.assertEqual(page["automatic"][A]["qualification"]["reason"], expected)
+            self.assertEqual(page["automatic"][A]["copy_result"]["full"]["outcomes"]["net"], "85360000")
+
+        # Keep the earnings and change only one prerequisite at a time.
+        linked = deepcopy(observed)
+        linked["peer_inputs"][B]["links"].append(["event:1100"])
+        verify(linked, "linked")
+        for field, value, answer in [("valid", False, "execution"), ("net", "-1", "transfer")]:
+            delayed = deepcopy(observed)
+            delayed["recording"]["wallets"][A]["delay"][field] = value
+            verify(delayed, answer)
+        changed = deepcopy(observed)
+        changed["automatic"][A]["panel"] = None
+        verify(changed, "coverage", prior=observed)
+        verify(deepcopy(observed), "age", prior=observed, at=self.batch["end_ms"] + 21 * DAY)
+
+    def assert_fields(self, entry, sample):
+        def ratio(m):
+            return Fraction(int(m.numerator), int(m.denominator))
+
+        output = entry.automatic
+        panel = sample.basis.panels[output.panel]
+        score = next(m.priority.score for m in panel.members if m.address == A)
+        cp = output.copy_result
+        full = cp.full.outcomes
+        wallet = output.wallet_inventory
+        recent = cp.full if cp.recent == "full" else cp.recent
+        fields = (
+            entry.address,
+            ratio(score),
+            cp.daily,
+            Decimal(output.public.realized),
+            Decimal(output.public.change),
+            full.net,
+            ratio(full.win_rate),
+            ratio(cp.full.gap.rate),
+            ratio(full.profit_factor),
+            output.window.days,
+            recent.outcomes.net,
+            ratio(recent.outcomes.win_rate),
+            ratio(recent.gap.rate),
+            output.window.markets,
+            ratio(wallet.result.efficiency),
+            Fraction(int(wallet.gross_buys), wallet.purchased_markets),
+            ratio(wallet.result.exposure),
+        )
+        self.assertEqual(
+            fields,
+            (
+                A,
+                100,
+                ["11920000"] * 7 + ["1920000"] + ["0"] * 6,
+                Decimal("20.68"),
+                Decimal("20.68"),
+                "85360000",
+                Fraction(375, 4),
+                -100,
+                Fraction(15 * 596, 404),
+                8,
+                "85360000",
+                Fraction(375, 4),
+                -100,
+                16,
+                Fraction(2068, 85),
+                2000000,
+                0,
+            ),
+        )

@@ -101,7 +101,7 @@ def report(run_id, *, export=False, dates=None):
         return out
 
 
-def replay(run_id, events):
+def replay(run_id, events, *, permit=None):
     from polysia.foundation import connect
     from polysia.shadow_cycle import observe, recover
     from polysia.shadow_evidence import MAX_EVENTS, validate_observation
@@ -122,9 +122,9 @@ def replay(run_id, events):
                 sale.get("side") == "SELL" and sale.get("leader") == cfg["leader"]
                 and sale.get("asset") == event.get("asset") and sale.get("received_ms") == event["received_ms"]
                 and event["source_ms"] <= sale["source_ms"] <= sale["received_ms"] for sale in events))
-        decision = observe(run_id, event, superseded=superseded)
+        decision = observe(run_id, event, superseded=superseded, permit=permit)
         if decision == "recorded":
-            recover(run_id)
+            recover(run_id, permit=permit)
         decisions.append(decision)
     return dict(decisions=decisions, run=str(run_id))
 

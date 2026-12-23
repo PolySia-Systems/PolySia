@@ -167,6 +167,8 @@ class Delivery(BaseModel, strict=True, extra="forbid", hide_input_in_errors=True
 class SourceTrade(Delivery):
     """Complete leader trade required for a purchase or a later-sale strategy."""
 
+    prior_book: ShadowBook = None
+    role: Literal["maker","taker"] = None
     complete: bool = None
     fragments: Annotated[list[Fragment],Field(min_length=1,max_length=64)] = None
     before_shares: SourceShares = None

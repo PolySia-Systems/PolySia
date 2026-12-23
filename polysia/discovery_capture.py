@@ -2,6 +2,7 @@
 
 from datetime import UTC, datetime
 from decimal import Decimal, localcontext
+from operator import is_none
 from typing import Annotated, Literal
 
 from pydantic import Field, field_validator
@@ -10,7 +11,7 @@ from polysia import discovery_data as data
 from polysia import discovery_detail
 from polysia import discovery_sample as sample
 from polysia.discovery_copy import CopyResult, available
-from polysia.discovery_measures import PeerRank, WalletInventory
+from polysia.discovery_measures import PeerRank, Qualification, WalletInventory
 from polysia.errors import WorkspaceError
 from polysia.foundation import connect
 from polysia.pricing import milliseconds
@@ -64,6 +65,7 @@ class ComparisonPanel(Strict):
 
 
 class Automatic(Strict):
+    qualification: Qualification | None = Field(default=None, exclude_if=is_none)
     panel: ObservationId | None = None
     public: PublicResult
     wallet_inventory: WalletInventory | None = None
@@ -123,18 +125,20 @@ def details(address, prior, allowance, observed):
     return public
 
 
-def capture(boards, events, previous, allowance, cycle):
+def capture(boards, events, previous, allowance, cycle, *, tracked=(), work=None):
     events = dict(events)
     receipts = events.pop("wallet_receipts", {})
     frame = sample.cohort(boards, events)
-    addresses = list(frame["findings"])
+    addresses = list(dict.fromkeys([*tracked, *frame["findings"]]))
     if not addresses:
         return events
     observed = milliseconds(datetime.fromisoformat(events["observed_at"]))
     prior = previous.get("automatic", {}) if previous else {}
     with connect() as db:
         db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-        copies, stamp, panels, inputs = available(db, addresses, observed, previous, cycle)
+        # A scoped research publication must not become the cache for ordinary independent runs.
+        prior_manual = previous if not (previous or {}).get("recording") else None
+        copies, stamp, panels, inputs = available(db, addresses, observed, prior_manual, cycle)
     # Give a different outside buyer the first opportunity for additional
     # evidence each cycle. No fan-out. Only the pre-authorized surplus is used.
     start = cycle % len(addresses)
@@ -146,9 +150,8 @@ def capture(boards, events, previous, allowance, cycle):
     chosen = next((a for a in addresses[start:] + addresses[:start] if pending(a)), None)
     findings = {}
     for address in addresses:
-        public = details(
-            address, prior.get(address, {}).get("public"), allowance if address == chosen else 0, observed
-        )
+        args = (address, prior.get(address, {}).get("public"), allowance if address == chosen else 0, observed)
+        public = work.read(address,details,*args) if work and address==chosen and allowance else details(*args)
         facts = copies.get(address, dict(copy_status="no_replay"))
         findings[address] = Automatic(public=public, wallet_inventory=receipts.get(address), **facts).model_dump()
     return dict(events, automatic=findings, replay_stamp=stamp, panels=panels, peer_inputs=inputs)

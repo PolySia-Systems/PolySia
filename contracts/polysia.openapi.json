@@ -830,6 +830,9 @@
             "title": "Settlements",
             "type": "boolean"
           },
+          "trial": {
+            "$ref": "#/components/schemas/ResearchTrial"
+          },
           "units": {
             "maximum": 12960.0,
             "minimum": 3.0,
@@ -1605,6 +1608,16 @@
           "public": {
             "$ref": "#/components/schemas/PublicResult"
           },
+          "qualification": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Qualification"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "revision": {
             "pattern": "^[a-f0-9]{64}$",
             "title": "Revision",
@@ -1814,6 +1827,16 @@
           },
           "prior": {
             "$ref": "#/components/schemas/Track"
+          },
+          "qualification": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Qualification"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "result": {
             "enum": [
@@ -8282,6 +8305,226 @@
         "title": "Publication",
         "type": "object"
       },
+      "Qualification": {
+        "additionalProperties": false,
+        "properties": {
+          "delayed_net": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Signed"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "events": {
+            "$ref": "#/components/schemas/Count"
+          },
+          "expires_ms": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Millis"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "selected_ms": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Millis"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "enum": [
+              "waiting",
+              "unknown",
+              "confirmed",
+              "failed",
+              "expired"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "reason",
+          "selected_ms",
+          "expires_ms",
+          "events",
+          "delayed_net"
+        ],
+        "title": "Qualification",
+        "type": "object"
+      },
+      "Qualified": {
+        "additionalProperties": false,
+        "properties": {
+          "audit_misses": {
+            "title": "Audit Misses",
+            "type": "integer"
+          },
+          "audit_unknown": {
+            "title": "Audit Unknown",
+            "type": "integer"
+          },
+          "comparable_observations": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comparable Observations"
+          },
+          "comparable_units": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comparable Units"
+          },
+          "confirmed": {
+            "title": "Confirmed",
+            "type": "integer"
+          },
+          "counts": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Counts",
+            "type": "array"
+          },
+          "expired": {
+            "title": "Expired",
+            "type": "integer"
+          },
+          "first": {
+            "title": "First",
+            "type": "integer"
+          },
+          "first_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Ms"
+          },
+          "lost": {
+            "title": "Lost",
+            "type": "integer"
+          },
+          "possible": {
+            "title": "Possible",
+            "type": "integer"
+          },
+          "priced_checks": {
+            "title": "Priced Checks",
+            "type": "integer"
+          },
+          "recovered": {
+            "title": "Recovered",
+            "type": "integer"
+          },
+          "retained": {
+            "title": "Retained",
+            "type": "integer"
+          },
+          "startup_per_first": {
+            "anyOf": [
+              {
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "integer"
+                  }
+                ],
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Startup Per First"
+          },
+          "timely_inputs": {
+            "title": "Timely Inputs",
+            "type": "integer"
+          },
+          "unknown": {
+            "title": "Unknown",
+            "type": "integer"
+          },
+          "upkeep_per_observation": {
+            "anyOf": [
+              {
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "integer"
+                  }
+                ],
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Upkeep Per Observation"
+          }
+        },
+        "required": [
+          "counts",
+          "confirmed",
+          "possible",
+          "unknown",
+          "expired",
+          "first",
+          "retained",
+          "recovered",
+          "lost",
+          "first_ms",
+          "startup_per_first",
+          "upkeep_per_observation",
+          "comparable_units",
+          "comparable_observations",
+          "timely_inputs",
+          "priced_checks",
+          "audit_misses",
+          "audit_unknown"
+        ],
+        "title": "Qualified",
+        "type": "object"
+      },
       "Quote": {
         "additionalProperties": false,
         "description": "At the matching ask, round shares down to hundredths and fees up to millionths of a simulated USD. Visible depth can limit fills.",
@@ -9762,6 +10005,41 @@
         "title": "ResearchBoard",
         "type": "object"
       },
+      "ResearchTrial": {
+        "additionalProperties": false,
+        "description": "An explicit ceiling for independent, local recorded runs on this search.",
+        "properties": {
+          "budget_usd": {
+            "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
+            "title": "Budget Usd",
+            "type": "string"
+          },
+          "entry_usd": {
+            "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
+            "title": "Entry Usd",
+            "type": "string"
+          },
+          "max_runs": {
+            "maximum": 24.0,
+            "minimum": 3.0,
+            "title": "Max Runs",
+            "type": "integer"
+          },
+          "policy": {
+            "const": "hold_to_resolution",
+            "title": "Policy",
+            "type": "string"
+          }
+        },
+        "required": [
+          "budget_usd",
+          "entry_usd",
+          "policy",
+          "max_runs"
+        ],
+        "title": "ResearchTrial",
+        "type": "object"
+      },
       "Restriction": {
         "additionalProperties": false,
         "properties": {
@@ -10004,6 +10282,9 @@
             "title": "Possible",
             "type": "integer"
           },
+          "qualification": {
+            "$ref": "#/components/schemas/Qualified"
+          },
           "recovered": {
             "title": "Recovered",
             "type": "integer"
@@ -10019,6 +10300,7 @@
         },
         "required": [
           "method",
+          "qualification",
           "observed",
           "possible",
           "first",
@@ -11003,6 +11285,10 @@
             "title": "Completed",
             "type": "integer"
           },
+          "compute_ms": {
+            "title": "Compute Ms",
+            "type": "integer"
+          },
           "initial_attempts": {
             "title": "Initial Attempts",
             "type": "integer"
@@ -11022,12 +11308,33 @@
             "title": "Missing",
             "type": "integer"
           },
+          "planned": {
+            "title": "Planned",
+            "type": "integer"
+          },
+          "recording_bytes": {
+            "title": "Recording Bytes",
+            "type": "integer"
+          },
+          "retained_bytes": {
+            "title": "Retained Bytes",
+            "type": "integer"
+          },
           "reviews": {
             "title": "Reviews",
+            "type": "integer"
+          },
+          "run_count": {
+            "title": "Run Count",
             "type": "integer"
           }
         },
         "required": [
+          "planned",
+          "run_count",
+          "recording_bytes",
+          "compute_ms",
+          "retained_bytes",
           "interval_ms",
           "reviews",
           "completed",
@@ -11231,6 +11538,11 @@
             "title": "Retain Until Ms",
             "type": "integer"
           },
+          "runs": {
+            "default": 0,
+            "title": "Runs",
+            "type": "integer"
+          },
           "search": {
             "format": "uuid",
             "title": "Search",
@@ -11244,6 +11556,9 @@
             "default": false,
             "title": "Settlements",
             "type": "boolean"
+          },
+          "trial": {
+            "$ref": "#/components/schemas/ResearchTrial"
           },
           "units": {
             "title": "Units",
@@ -12120,6 +12435,9 @@
           "price": {
             "$ref": "#/components/schemas/SourcePrice"
           },
+          "prior_book": {
+            "$ref": "#/components/schemas/ShadowBook"
+          },
           "reason": {
             "minLength": 1,
             "title": "Reason",
@@ -12127,6 +12445,14 @@
           },
           "received_ms": {
             "$ref": "#/components/schemas/ReceiptTime"
+          },
+          "role": {
+            "enum": [
+              "maker",
+              "taker"
+            ],
+            "title": "Role",
+            "type": "string"
           },
           "shares": {
             "$ref": "#/components/schemas/SourceShares"
@@ -12659,6 +12985,9 @@
             "default": false,
             "title": "Settlements",
             "type": "boolean"
+          },
+          "trial": {
+            "$ref": "#/components/schemas/ResearchTrial"
           },
           "units": {
             "maximum": 12960.0,
@@ -13880,6 +14209,16 @@
             "title": "Price Bands",
             "type": "array"
           },
+          "qualification": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Qualification"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "role_unknown": {
             "title": "Role Unknown",
             "type": "integer"
@@ -14259,8 +14598,28 @@
           "end_ms": {
             "$ref": "#/components/schemas/Millis"
           },
+          "gross_buys": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Signed"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "known_ms": {
             "$ref": "#/components/schemas/Millis"
+          },
+          "purchased_markets": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Count"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "rebates": {
             "anyOf": [
