@@ -5,6 +5,14 @@ import { destinations, type Destination } from "../src/app/destinations.js"
 type Exercise = (page: Page) => Promise<void>
 type Task = { title: string; exercise: Exercise }
 
+export async function sampleBoard(page: Page) {
+  await page.route("**/api/explore-board?*", async (route) => {
+    const url = new URL(route.request().url())
+    const response = await page.request.get(sample + url.pathname + url.search)
+    await route.fulfill({ response })
+  })
+}
+
 // Navigation and the two installed fixtures must all cover the same production registry.
 export function checkDestinations<T extends Partial<Record<Destination, Task>>>(
   tasks: T,
@@ -24,14 +32,7 @@ export function checkDestinations<T extends Partial<Record<Destination, Task>>>(
         page.on("request", (r) => {
           if (r.method() !== "GET") effects.push(new URL(r.url()).pathname)
         })
-        if (fixture === "sample") {
-          await page.route("**/api/explore-board?*", async (r) => {
-            const u = new URL(r.request().url())
-            return r.fulfill({
-              response: await page.request.get(sample + u.pathname + u.search),
-            })
-          })
-        }
+        if (fixture === "sample") await sampleBoard(page)
         const service =
           id === "independent" ? "runs*" : id === "operations" ? "supervision" : "workspace"
         await page.route("**/api/" + service, (r) => r.fulfill({ status: 403 }), { times: 1 })

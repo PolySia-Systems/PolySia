@@ -1,4 +1,4 @@
-import { checkDestinations, shadowTasks } from "./destinations.ts"
+import { checkDestinations, sampleBoard, shadowTasks } from "./destinations.ts"
 import { test, expect, type Page } from "@playwright/test"
 import { coverage, inScope } from "../src/features/wallets/data/coverage.js"
 import type { WalletOverview, WalletOverviewRow } from "../src/generated/api/types.gen.ts"
@@ -140,6 +140,7 @@ test("unready is a verified status during a Workspace outage, unrelated errors s
 
 test("Discovery mounts on its first visit and survives leaving it", async ({ page }) => {
   await signals(page)
+  await sampleBoard(page)
   let reads = 0
   page.on("request", (request) => {
     if (new URL(request.url()).pathname === "/api/workspace") reads++
