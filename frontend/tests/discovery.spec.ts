@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs"
 import { frozenPair, sample, standingFacts } from "./observations.ts"
-import { test, expect, type Page, type TestInfo } from "@playwright/test"
+import { test, expect, type Locator, type Page, type TestInfo } from "@playwright/test"
 import { AxeBuilder } from "@axe-core/playwright"
 import { substitute } from "./substitution.ts"
 
@@ -2972,6 +2972,43 @@ async function checkRunningLimit(page: Page) {
   }
 }
 
+async function checkPinnedReadings(page: Page, grid: Locator) {
+  // Center the same amount under each pinned control after reading it in the open.
+  await page.setViewportSize({ width: 840, height: 820 })
+  const firstRow = grid.locator("tbody tr").first()
+  await expect(firstRow.getByRole("cell").first()).toHaveCSS("position", "sticky")
+  const amount = firstRow.locator("[data-reading=realized]")
+  const readout = page.getByRole("status").filter({ hasText: "Lifetime realized PnL" })
+  await amount.scrollIntoViewIfNeeded()
+  for (const control of [
+    firstRow.getByRole("button", { name: /^Inspect/ }),
+    firstRow.getByRole("checkbox"),
+  ]) {
+    const target = (await control.boundingBox())!
+    const x = target.x + target.width / 2
+    const box = (await amount.boundingBox())!
+    const y = box.y + box.height / 2
+    await page.mouse.move(box.x + box.width / 2, y)
+    await expect(readout).toContainText("USDC")
+    await grid.evaluate(
+      (table, shift) => {
+        table.parentElement!.scrollLeft = shift
+      },
+      box.x + box.width / 2 - x
+    )
+    await expect
+      .poll(async () => Math.abs((await amount.boundingBox())!.x + box.width / 2 - x))
+      .toBeLessThan(1)
+    await expect(readout).toHaveCount(0)
+    await page.mouse.move(x, y)
+    await page.evaluate(() => new Promise(requestAnimationFrame))
+    await expect(readout).toHaveCount(0)
+    await grid.evaluate((table) => {
+      table.parentElement!.scrollLeft = 0
+    })
+  }
+}
+
 async function checkFrozenPair(
   page: Page,
   board: import("../src/generated/api/types.gen.ts").ResearchBoard,
@@ -3211,6 +3248,7 @@ async function checkFrozenPair(
     )
   else await expect(page.getByRole("combobox", { name: "Research view" })).toContainText("All 17")
   await expect(button(page, "Advanced")).toHaveAttribute("aria-pressed", "true")
+  await checkPinnedReadings(page, grid)
   await page.setViewportSize({ width: 1920, height: 720 })
   await button(page, "Focus table").click()
   await expect(button(page, "Exit table focus")).toBeVisible()

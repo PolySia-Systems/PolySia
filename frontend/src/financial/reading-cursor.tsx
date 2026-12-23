@@ -121,15 +121,14 @@ export function ReadingCursor<T extends Subject>({
     }
     function move(event: PointerEvent) {
       if (event.pointerType !== "mouse" || event.buttons) return
-      const cell = document
-        .elementsFromPoint(event.clientX, event.clientY)
-        .find(
-          (el): el is HTMLElement =>
-            el instanceof HTMLElement && el.hasAttribute("data-reading") && table.contains(el)
-        )
-      if (!cell || (event.target instanceof Element && event.target.closest("thead")))
-        return clear()
-      inspect(cell, event.clientX)
+      // Look through the row's stretched inspection button, but stop at the
+      // first cell. A pinned cell can cover another measure after scrolling.
+      for (const el of document.elementsFromPoint(event.clientX, event.clientY)) {
+        if (el instanceof HTMLTableCellElement) break
+        if (el instanceof HTMLElement && el.hasAttribute("data-reading") && table.contains(el))
+          return inspect(el, event.clientX)
+      }
+      clear()
     }
     function key(event: KeyboardEvent) {
       if (event.key === "Escape") return clear()
