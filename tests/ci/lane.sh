@@ -37,12 +37,12 @@ case "$lane" in
     if [[ $PARALLEL == true ]]; then bash tests/ci/shutdown.sh monitored; fi
     ;;
   backend)
-    docker compose stop shadow-worker
+    bash tests/ci/shutdown.sh worker
     bash tests/ci/backend.sh
     if [[ $PARALLEL == true ]]; then bash tests/ci/shutdown.sh plain; fi
     ;;
   decisions)
-    docker compose stop shadow-worker
+    bash tests/ci/shutdown.sh worker
     bash tests/ci/decisions.sh
     if [[ $PARALLEL == true ]]; then
       bash tests/ci/shutdown.sh plain
