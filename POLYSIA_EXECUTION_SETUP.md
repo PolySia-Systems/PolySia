@@ -89,7 +89,7 @@ Check [current state](docs/project-state.md), relevant [acceptance rows](docs/ac
 
 Use `python tools/check.py --preview` to see local scope. Product Python needs the release interpreter and locked Grimp. In frontend, use the pinned Node version and `npm run contracts` before graph selection. Local diagnostics cannot replace Repository check. When comparing an export across systems, use `git -c core.autocrlf=false archive` to preserve the committed bytes.
 
-Quick Install, host and frontend checks start together. The installed test image runs the offline architecture diagnostic. The full backend still executes every required case. The serial reference and the parallel trial share [the same checks](tests/ci/lane.sh). Run the CI workflow manually with the parallel input to compare them on the same revision. Keep `POLYSIA_PARALLEL_TRIAL` unset for serial PR and main runs until the [trial criteria](docs/acceptance.md#ci-qualification-trial) pass. Set it to `true` for parallel runs. Unset it and rerun the full workflow to roll back. Rerun all jobs together because evidence cannot cross attempts.
+Quick Install, host and frontend checks start together. The installed test image runs the offline architecture diagnostic. Four [independent jobs](tests/ci/lane.sh) qualify the same build against the [acceptance criteria](docs/acceptance.md#ci-qualification). Backend executes the complete suite. Run CI manually for a full check on a selected revision. Rerun all jobs together because evidence cannot cross attempts.
 
 ### After a merge
 

@@ -25,9 +25,6 @@ host=$!
   npm run architecture && touch "$RUNNER_TEMP/architecture.ok" || exit 1
   npm run verify-contracts
   npm run verify-browser
-  if [[ $PARALLEL == false ]]; then
-    node node_modules/@playwright/test/cli.js install --with-deps chromium --only-shell
-  fi
   echo "Frontend preparation complete at $SECONDS s"
 ) &
 frontend=$!

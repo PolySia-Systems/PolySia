@@ -2,9 +2,6 @@
 set -euo pipefail
 test "$POLYSIA_PROJECT" = "polysia-recovery-qa-${POLYSIA_TEST_REVISION:0:12}"
 test "$POLYSIA_PROJECT" = "$POLYSIA_TEST_PROJECT"
-if [[ $1 == serial ]]; then
-  docker compose --env-file /dev/null --project-name "$POLYSIA_PROJECT" down --volumes
-fi
 python3 tools/ops.py setup
 test "$(docker image inspect -f '{{.Id}}' "$POLYSIA_PROJECT-app")" = "$APP_IMAGE"
 docker compose up --no-start --no-deps --no-build --pull never app shadow-worker

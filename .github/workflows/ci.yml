@@ -5,11 +5,6 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
-    inputs:
-      parallel:
-        description: Run independent jobs on the same image
-        type: boolean
-        default: true
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
@@ -81,10 +76,7 @@ jobs:
       needs.route.result == 'success' && needs.route.outputs.mode == 'full')
     name: Quick Install and early checks
     runs-on: ubuntu-latest
-    env:
-      PARALLEL: ${{ (github.event_name == 'workflow_dispatch' && inputs.parallel || github.event_name != 'workflow_dispatch' && vars.POLYSIA_PARALLEL_TRIAL == 'true') && 'true' || 'false' }}
     outputs:
-      parallel: ${{ steps.identity.outputs.parallel }}
       app: ${{ steps.identity.outputs.app }}
       tests: ${{ steps.identity.outputs.tests }}
       candidate: ${{ steps.candidate.outputs.artifact-id }}
@@ -113,21 +105,12 @@ jobs:
           APP_IMAGE=$(docker image inspect -f '{{.Id}}' polysia-ci-tested-app)
           TEST_IMAGE=$(docker image inspect -f '{{.Id}}' "$POLYSIA_TEST_IMAGE")
           bash tests/ci/lane.sh prepare
-          printf 'app=%s\ntests=%s\nparallel=%s\n' "$APP_IMAGE" "$TEST_IMAGE" "$PARALLEL" >> "$GITHUB_OUTPUT"
+          printf 'app=%s\ntests=%s\n' "$APP_IMAGE" "$TEST_IMAGE" >> "$GITHUB_OUTPUT"
           printf 'APP_IMAGE=%s\nTEST_IMAGE=%s\n' "$APP_IMAGE" "$TEST_IMAGE" >> "$GITHUB_ENV"
-      - name: Serial reference
-        if: env.PARALLEL == 'false'
-        working-directory: ${{ runner.temp }}/polysia-release
-        run: |
-          for lane in browser backend decisions recovery; do
-            bash tests/ci/lane.sh "$lane"
-          done
       - name: Package immutable images and generated dependencies
         id: pack
-        if: env.PARALLEL == 'true'
         run: bash tests/ci/transfer.sh pack
-      - name: Transfer the trial inputs
-        if: env.PARALLEL == 'true'
+      - name: Transfer the verified inputs
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: inputs-${{ env.POLYSIA_TEST_RUN }}
@@ -177,7 +160,7 @@ jobs:
 
   qualify:
     needs: prepare
-    if: "!cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.parallel == 'true'"
+    if: "!cancelled() && needs.prepare.result == 'success'"
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -185,7 +168,6 @@ jobs:
         lane: [decisions, browser, backend, recovery]
     name: Qualify ${{ matrix.lane }}
     env:
-      PARALLEL: 'true'
       APP_IMAGE: ${{ needs.prepare.outputs.app }}
       TEST_IMAGE: ${{ needs.prepare.outputs.tests }}
       TRANSFER_SHA: ${{ needs.prepare.outputs.transfer }}
@@ -215,39 +197,21 @@ jobs:
 
   full:
     name: Full qualification
-    if: always() && needs.prepare.result == 'success'
+    if: always() && needs.prepare.result == 'success' && needs.qualify.result == 'success'
     needs: [prepare, qualify]
     runs-on: ubuntu-latest
     env:
       APP_IMAGE: ${{ needs.prepare.outputs.app }}
       TEST_IMAGE: ${{ needs.prepare.outputs.tests }}
-      PARALLEL: ${{ needs.prepare.outputs.parallel }}
     steps:
-      - name: Require every scheduled job and its cleanup
-        env:
-          PREPARE: ${{ needs.prepare.result }}
-          QUALIFY: ${{ needs.qualify.result }}
-        run: |
-          test "$PREPARE" = success
-          case "$PARALLEL:$QUALIFY" in
-            true:success|false:skipped) ;;
-            *) echo "::error::Incomplete qualification"; exit 1 ;;
-          esac
       - *checkout
       - *node
       - name: Export the revision for independent reconciliation
         run: bash tests/ci/export.sh
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        if: env.PARALLEL == 'true'
         with:
           pattern: checks-${{ env.POLYSIA_TEST_RUN }}-*
           path: ${{ runner.temp }}/incoming
-          digest-mismatch: error
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        if: env.PARALLEL == 'false'
-        with:
-          name: checks-${{ env.POLYSIA_TEST_RUN }}-prepare
-          path: ${{ runner.temp }}/incoming/checks-${{ env.POLYSIA_TEST_RUN }}-prepare
           digest-mismatch: error
       - name: Reconcile the five outcomes, shipped assets and browser partitions
         env:
@@ -262,9 +226,7 @@ jobs:
           mkdir "$RUNNER_TEMP/records"
           for evidence in "$RUNNER_TEMP"/incoming/*/*; do
             lane=$(basename "$evidence")
-            owner=prepare
-            if [[ $PARALLEL == true ]]; then owner=$lane; fi
-            test "$(basename "$(dirname "$evidence")")" = "checks-$POLYSIA_TEST_RUN-$owner"
+            test "$(basename "$(dirname "$evidence")")" = "checks-$POLYSIA_TEST_RUN-$lane"
             test ! -e "$RUNNER_TEMP/records/$lane"
             mv "$evidence" "$RUNNER_TEMP/records/$lane"
           done
@@ -298,7 +260,6 @@ jobs:
           ROUTE: ${{ needs.route.result }}
           PREPARE: ${{ needs.prepare.result }}
           QUALIFY: ${{ needs.qualify.result }}
-          PARALLEL: ${{ needs.prepare.outputs.parallel }}
           FULL: ${{ needs.full.result }}
           EVENT: ${{ github.event_name }}
           PROTECTED: ${{ github.ref_protected }}
@@ -307,8 +268,6 @@ jobs:
           set -euo pipefail
           case "$ROUTE:$MODE:$PREPARE:$QUALIFY:$FULL" in
             skipped::success:success:success|success:full:success:success:success) ;;
-            skipped::success:skipped:success|success:full:success:skipped:success)
-              test "$PARALLEL" = false ;;
             success:integration:skipped:skipped:skipped)
               test "$EVENT:$PROTECTED" = push:true ;;
             success:docs:skipped:skipped:skipped)
