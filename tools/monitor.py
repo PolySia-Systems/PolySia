@@ -93,36 +93,39 @@ def set_marker(project, image, port):
 
 
 
-def stop_companion(project, image):
+def running_companions(project):
     from workspace import PREFIX, compatible_checkout, docker, inspect_many, require
 
     monitor = project + "-monitor"
-    def running():
-        active = []
-        ids = docker("container", "ls", "-aq", "--no-trunc", "--filter", "label=" + PREFIX + "project=" + monitor)
-        for cid, info in inspect_many("container", ids.splitlines()).items():
-            labels = info["Config"].get("Labels") or {}
-            service = labels.get(PREFIX + "service")
-            directory = Path(labels.get(PREFIX + "project.working_dir", ""))
-            require(info["Id"] == cid and labels.get(PREFIX + "project") == monitor
-                    and labels.get(PREFIX + "oneoff", "").lower() == "false"
-                    and service in {"collector", "metrics", "logs", "traces", "query", "grafana"}
-                    and info["Name"] == f"/{monitor}-{service}-1"
-                    and directory.is_absolute() and directory.resolve() == directory
-                    and directory.parts[-2:] == ("deploy", "monitoring"),
-                    "Unexpected monitoring service or checkout.")
-            compatible_checkout(project, directory.parents[1], ROOT)
-            if info["State"]["Running"]:
-                active.append(cid)
-        return active
+    active = []
+    ids = docker("container", "ls", "-aq", "--no-trunc", "--filter", "label=" + PREFIX + "project=" + monitor)
+    for cid, info in inspect_many("container", ids.splitlines()).items():
+        labels = info["Config"].get("Labels") or {}
+        service = labels.get(PREFIX + "service")
+        directory = Path(labels.get(PREFIX + "project.working_dir", ""))
+        require(info["Id"] == cid and labels.get(PREFIX + "project") == monitor
+                and labels.get(PREFIX + "oneoff", "").lower() == "false"
+                and service in {"collector", "metrics", "logs", "traces", "query", "grafana"}
+                and info["Name"] == f"/{monitor}-{service}-1"
+                and directory.is_absolute() and directory.resolve() == directory
+                and directory.parts[-2:] == ("deploy", "monitoring"),
+                "Unexpected monitoring service or checkout.")
+        compatible_checkout(project, directory.parents[1], ROOT)
+        if info["State"]["Running"]:
+            active.append(cid)
+    return active
+
+
+def stop_companion(project, image):
+    from workspace import require
 
     # Stop only inspected IDs. Compose interpolation needs the start-only
     # credentials and bind paths, which can be unavailable during recovery.
-    active = running()
+    active = running_companions(project)
     if active:
         subprocess.run(["docker", "container", "stop", *active], check=True, timeout=120,
                        stdout=subprocess.DEVNULL)
-        require(not running(), "Monitoring shutdown was incomplete.")
+        require(not running_companions(project), "Monitoring shutdown was incomplete.")
     set_marker(project, image, 0)
 
 
@@ -207,6 +210,7 @@ def provision(project, port, image, *, stop=False, quiet=False):
     monitor_port = os.getenv("POLYSIA_MONITOR_PORT") or str(int(port) + 1)
     if not monitor_port.isascii() or not monitor_port.isdecimal() or not 1 <= int(monitor_port) <= 65535 or int(monitor_port) == int(port):
         raise InstallError("Choose a distinct available loopback POLYSIA_MONITOR_PORT between 1 and 65535.")
+    running_companions(project)
     password = credential(project)
     dashboards, alerting = render_configuration(password.parent, project, port)
     monitor = project + "-monitor"

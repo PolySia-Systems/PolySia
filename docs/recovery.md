@@ -114,6 +114,8 @@ Verify the target host, administrative and reprovisioning access, and which envi
 
 ## System Monitoring
 
+Before repairing or stopping monitoring, check that its containers still belong to the same project and compatible installation. A mismatch stops the operation before credentials or dashboards change. Inspect the original checkout and project selection before retrying.
+
 Quick Install provisions Grafana and read-only sources. Sign in as `operator` on the reported loopback port using the indicated private file. The default SSH launcher forwards both ports. For custom installations use separate `-L` arguments. Launch, status, backup, restore and the privileged updater work independently of Grafana.
 
 Monitor containers and data belong to the separate `<project>-monitor` Compose project. The only connection to the product network is its OTLP receiver. Only three named Linux counters are mounted from the host. The monitor has no PostgreSQL socket, trading data, Docker socket or mount of the project's update state. Grafana's data sources query only diagnostic services. Its administrative credential stays outside the release. Preserve the private operator state directory in protected storage for recovery. Never include sign-in material in command arguments, screenshots, receipts or exports.

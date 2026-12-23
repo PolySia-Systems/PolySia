@@ -291,8 +291,10 @@ class MonitoringOwnership(unittest.TestCase):
         def stop():
             monitor.provision(PROJECT, "18765", IMAGE, stop=True)
         for key, value in (("project", "neighbor"), ("project.working_dir", str(ops.ROOT.parent))):
-            with patch.dict(labels, {workspace.PREFIX + key: value}), self.assertRaises(ops.InstallError):
-                stop()
+            with patch.dict(labels, {workspace.PREFIX + key: value}):
+                for stopping in (True, False):
+                    with self.subTest(key=key, stopping=stopping), self.assertRaises(ops.InstallError):
+                        monitor.provision(PROJECT, "18765", IMAGE, stop=stopping)
         launch.assert_not_called()
         launch.side_effect = subprocess.CalledProcessError(1, ["docker"])
         with self.assertRaises(subprocess.CalledProcessError):
