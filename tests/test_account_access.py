@@ -74,11 +74,13 @@ class Lifecycle(TestCase):
                 original, operation=self.operation, action="connect")).status_code, 403)
         self.peer.allowed = False
         denied = self.client.get("/api/connections")
-        self.assertEqual(denied.status_code,403)
+        with self.subTest(stage="refused grant"):
+            self.assertEqual(denied.status_code,403)
         self.assertEqual(denied.json()["diagnostic"]["reason"],"rejected")
         self.peer.allowed = True
         self.peer.interrupted = True
-        self.assertEqual(self.change("connect").status_code, 500)
+        with self.subTest(stage="lost response"):
+            self.assertEqual(self.change("connect").status_code, 500)
         self.assertEqual(self.change("connect", **original).status_code, 409)
         self.assertEqual(self.change("reconcile").json()["status"], "readable")
         self.assertEqual(len(self.peer.results), 1)
@@ -107,7 +109,8 @@ class Lifecycle(TestCase):
         self.assertNotIn("nested-must-not-leak", result.text)
         self.assertEqual(self.client.post("/operations/backup").status_code, 409)
         paused = self.change("pause").json()
-        self.assertEqual((paused["paused"],paused["operation"],paused["revision"]),(True,self.operation,3))
+        with self.subTest(stage="pause"):
+            self.assertEqual((paused["paused"],paused["operation"],paused["revision"]),(True,self.operation,3))
         self.assertEqual(read().status_code, 409)
         resumed = self.change("resume").json()
         self.assertEqual((resumed["paused"],resumed["operation"],resumed["revision"]),(False,self.operation,4))
@@ -120,10 +123,12 @@ class Lifecycle(TestCase):
             self.peer.allowed = False
             return answer
         with patch.object(self.peer, "balance", late):
-            self.assertEqual(read().status_code, 409)
+            with self.subTest(stage="scope withdrawn"):
+                self.assertEqual(read().status_code, 409)
         self.assertEqual(read().status_code, 403)
         self.peer.allowed, self.peer.interrupted = True, False
-        self.assertEqual(self.change("revoke").json()["status"], "revoked")
+        with self.subTest(stage="revocation"):
+            self.assertEqual(self.change("revoke").json()["status"], "revoked")
         self.assertEqual(read().status_code, 409)
         self.assertEqual(self.change("connect").status_code, 409)
 

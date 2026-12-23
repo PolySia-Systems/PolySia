@@ -212,7 +212,11 @@ test("wire identities, status variants and independently owned representations s
   assert.equal(digest(edited), actual)
   delete schema.properties.address.pattern
   assert.notEqual(digest(edited), actual)
-  assert.equal(actual, "47ea181383b0fb1b64c1b80756c299e6971af033a471e98c7d04336671bd25c3")
+  assert.equal(
+    actual,
+    "47ea181383b0fb1b64c1b80756c299e6971af033a471e98c7d04336671bd25c3",
+    "Review changed fields with git diff <reviewed-revision> -- contracts/ before accepting a new fingerprint"
+  )
 })
 
 test("comparison reasons permit future tokens but never prose", () => {
@@ -392,7 +396,7 @@ test("all JSON representations and local references compile in strict mode", () 
   assert.deepEqual(failures, [])
 })
 
-test("directory, nullable wallet kind, exact initial capacity and command errors", () => {
+test("skipped decisions distinguish insufficient capacity from a missing quote", () => {
   const decision = ajv.getSchema(new URL("independent-run.schema.json#/$defs/Decision", base).href)
   const fixed = "fixed entry exceeds remaining spendable cash"
   const target = "target exceeds remaining spendable cash"
@@ -415,6 +419,9 @@ test("directory, nullable wallet kind, exact initial capacity and command errors
     ["missing quote", "0", "2.525000"],
   ])
     assert.equal(skipped(reason, available, cost), false)
+})
+
+test("directory and nullable wallet identity", () => {
   const directory = ajv.getSchema(new URL("run-directory-v1.schema.json", base).href)
   assert.ok(directory({ runs: [], next_cursor: null }))
   assert.equal(directory({ runs: [] }), false)
@@ -431,6 +438,9 @@ test("directory, nullable wallet kind, exact initial capacity and command errors
   }
   assert.ok(lookup({ ...identity, wallet_type: null }))
   assert.equal(lookup(identity), false)
+})
+
+test("exact initial capacity", () => {
   const initial = ajv.getSchema(uri + "#/components/schemas/InitialCapacity")
   const capacity = {
     basis: "initial_budget",
@@ -449,11 +459,14 @@ test("directory, nullable wallet kind, exact initial capacity and command errors
     { funded: true },
   ])
     assert.equal(initial({ ...capacity, ...edit }), false)
+})
+
+test("command errors and incomplete settings", () => {
   const diagnostic = {
     scope: "draft",
     reason: "rejected",
     reference: "a".repeat(32),
-    observed_at,
+    observed_at: "2026-12-01T10:00:00Z",
     next_action: "Check inputs.",
   }
   const refusal = { error: "Check inputs.", diagnostic, outcome: "refused" }
@@ -471,6 +484,13 @@ test("directory, nullable wallet kind, exact initial capacity and command errors
 })
 
 test("verified cutoffs, paired ordering and elapsed display bounds keep independent facts", async () => {
+  async function check(stage, verify) {
+    try {
+      await verify()
+    } catch (cause) {
+      throw new Error(stage, { cause })
+    }
+  }
   const { createServer } = await import("vite")
   const server = await createServer({
     configFile: false,
@@ -521,52 +541,55 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
     const { independentStatus, memberSummary } = await server.ssrLoadModule("/src/domain/run.ts")
     const day = 86400000,
       start = Date.UTC(2026, 11, 1)
-    assert.equal(completedDays(start - 1).through, "2026-11-29")
-    assert.equal(completedDays(start).through, "2026-11-30")
-
-    // Exercise the real dated query with only the transport substituted. Losing
-    // the lifetime cache cannot authorize a different configuration or rewind.
-    const { QueryClient } = await import("@tanstack/react-query")
-    const { reportQuery } = await server.ssrLoadModule("/src/platform/workspace/independent.ts")
-    const { replies } = await server.ssrLoadModule("/src/platform/transport/client.ts")
-    const client = new QueryClient()
-    const query = reportQuery("run", completedDays(start))
-    const frozen = {
-      run: "run",
-      config: { entry: "5" },
-      journal: [{ seq: 10, occurred_ms: start + 20 }],
-      period: { journal_through_seq: 12 },
-    }
-    client.setQueryData(query.queryKey, { raw: frozen })
-    const lifetime = reportQuery("run").queryKey
-    for (const repopulated of [false, true]) {
-      for (const changed of [
-        { config: { entry: "6" } },
-        { period: { journal_through_seq: 11 }, journal: [] },
-        { journal: [{ seq: 10, occurred_ms: start + 30 }] },
-        { journal: [...frozen.journal, { seq: 11 }] },
-      ]) {
-        const replacement = { ...frozen, ...changed }
-        client.removeQueries({ queryKey: lifetime, exact: true })
-        if (repopulated)
-          client.setQueryData(lifetime, {
-            raw: { run: frozen.run, config: replacement.config, journal: replacement.journal },
-          })
-        replies.push({ data: replacement })
-        await assert.rejects(client.fetchQuery(query), /export snapshot conflicts/)
-        assert.equal(client.getQueryData(query.queryKey).raw, frozen)
+    await check("completed UTC days", async () => {
+      assert.equal(completedDays(start - 1).through, "2026-11-29")
+      assert.equal(completedDays(start).through, "2026-11-30")
+    })
+    await check("dated report reconciliation", async () => {
+      // Exercise the real dated query with only the transport substituted. Losing
+      // the lifetime cache cannot authorize a different configuration or rewind.
+      const { QueryClient } = await import("@tanstack/react-query")
+      const { reportQuery } = await server.ssrLoadModule("/src/platform/workspace/independent.ts")
+      const { replies } = await server.ssrLoadModule("/src/platform/transport/client.ts")
+      const client = new QueryClient()
+      const query = reportQuery("run", completedDays(start))
+      const frozen = {
+        run: "run",
+        config: { entry: "5" },
+        journal: [{ seq: 10, occurred_ms: start + 20 }],
+        period: { journal_through_seq: 12 },
       }
-    }
-    const late = Promise.withResolvers()
-    replies.push(late.promise)
-    const earlier = client.fetchQuery(query)
-    await client.cancelQueries({ queryKey: query.queryKey })
-    const latest = { ...frozen, period: { journal_through_seq: 13 } }
-    client.setQueryData(query.queryKey, { raw: latest })
-    late.resolve({ data: frozen })
-    await earlier
-    assert.deepEqual(client.getQueryData(query.queryKey).raw, latest)
-    client.clear()
+      client.setQueryData(query.queryKey, { raw: frozen })
+      const lifetime = reportQuery("run").queryKey
+      for (const repopulated of [false, true]) {
+        for (const changed of [
+          { config: { entry: "6" } },
+          { period: { journal_through_seq: 11 }, journal: [] },
+          { journal: [{ seq: 10, occurred_ms: start + 30 }] },
+          { journal: [...frozen.journal, { seq: 11 }] },
+        ]) {
+          const replacement = { ...frozen, ...changed }
+          client.removeQueries({ queryKey: lifetime, exact: true })
+          if (repopulated)
+            client.setQueryData(lifetime, {
+              raw: { run: frozen.run, config: replacement.config, journal: replacement.journal },
+            })
+          replies.push({ data: replacement })
+          await assert.rejects(client.fetchQuery(query), /export snapshot conflicts/)
+          assert.equal(client.getQueryData(query.queryKey).raw, frozen)
+        }
+      }
+      const late = Promise.withResolvers()
+      replies.push(late.promise)
+      const earlier = client.fetchQuery(query)
+      await client.cancelQueries({ queryKey: query.queryKey })
+      const latest = { ...frozen, period: { journal_through_seq: 13 } }
+      client.setQueryData(query.queryKey, { raw: latest })
+      late.resolve({ data: frozen })
+      await earlier
+      assert.deepEqual(client.getQueryData(query.queryKey).raw, latest)
+      client.clear()
+    })
     assert.equal(ratio(1n, 0n, 2), undefined)
     const point = (at_ms) => ({
       at_ms,
@@ -638,15 +661,17 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
     const controlWallet = "0x" + "c".repeat(40)
     const outsider = "0x" + "d".repeat(40)
     const board = { rows: [{ address: alice }, { address: bob }] }
-    const results = new Map([
-      [alice, { copy_net: { value: "1" } }],
-      [bob, { copy_net: { value: "2" } }],
-    ])
-    const sort = { sort: "copy_net", descending: true }
-    assert.deepEqual(readingOrder(sort, board, results, true), [board.rows[1], board.rows[0]])
-    assert.equal(readingOrder(sort, board, results, false), board.rows)
-    results.delete(alice)
-    assert.equal(readingOrder(sort, board, results, true), board.rows)
+    await check("paired sorting with missing results", async () => {
+      const results = new Map([
+        [alice, { copy_net: { value: "1" } }],
+        [bob, { copy_net: { value: "2" } }],
+      ])
+      const sort = { sort: "copy_net", descending: true }
+      assert.deepEqual(readingOrder(sort, board, results, true), [board.rows[1], board.rows[0]])
+      assert.equal(readingOrder(sort, board, results, false), board.rows)
+      results.delete(alice)
+      assert.equal(readingOrder(sort, board, results, true), board.rows)
+    })
     // Two distinct fractions render alike. Sorting must use the frozen operands.
     const supplied = JSON.parse(readFileSync("../tests/study.json", "utf8"))
     const revision = "b".repeat(64)

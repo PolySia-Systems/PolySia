@@ -578,7 +578,8 @@ class ResearchJourney(TestCase):
                 settlements=True,
             )
             result = query("explore-sample", start)
-            self.assertEqual(result["record"]["used"], 4)
+            with self.subTest(stage="SDK accounting"):
+                self.assertEqual(result["record"]["used"], 4)
             self.assertTrue(result["applied"]["settlements"])
             self.assertEqual(
                 client.post("/api/explore-sample", json=dict(start, settlements=False)).status_code, 409
@@ -607,7 +608,8 @@ class ResearchJourney(TestCase):
             reads = requests.copy()
             draft = dict(suggestions[0]["proposal"], id=draft_id, revision=0, name="Observed fit")
             preview = query("preview", draft)
-            self.assertEqual(preview["decision"]["observation_id"], token)
+            with self.subTest(stage="reviewed terms"):
+                self.assertEqual(preview["decision"]["observation_id"], token)
             edited = dict(draft, entry_usd="4.03")
             self.assertEqual(query("preview", edited)["decision"]["differences"], ["entry_usd"])
             self.assertIn(
@@ -623,13 +625,15 @@ class ResearchJourney(TestCase):
             checked = query("preview", {k: v for k, v in reopened.items() if k not in ("preview", "terms_id")})
             self.assertEqual(checked["decision"]["differences"], [])
             with connect() as db:
-                self.assertFalse(
-                    db.execute("SELECT id FROM shadow_runs WHERE config->>'leader'=%s", (a,)).fetchall()
-                )
+                with self.subTest(stage="no implicit activation"):
+                    self.assertFalse(
+                        db.execute("SELECT id FROM shadow_runs WHERE config->>'leader'=%s", (a,)).fetchall()
+                    )
             action = dict(key, review=checked["activation_review"])
             run = query("activate", action)
             activated.append(run["run"])
-            self.assertEqual(run, query("activate", action))
+            with self.subTest(stage="explicit start"):
+                self.assertEqual(run, query("activate", action))
             self.assertEqual(report, query("research-review", dict(source=point, addresses=wallets)))
             self.assertEqual(requests, reads)
             with jobs.locked() as (cur, _):

@@ -7,7 +7,7 @@ import {run} from "node:test";
 // Review the full literal title set before changing a frontend suite fingerprint.
 const reviewed = {
   "tests/architecture.mjs": "97defed74b01ad9d5e64eff18927b40a463bff9083b394bbb9d16a3cee189a22",
-  "tests/contracts.mjs": "7e53b7384b2f13a3895f25280bc34fd2123e4d4a10f325a9c421fcf82285514c",
+  "tests/contracts.mjs": "49e2205faa73d0d2512f9eee2568d795db058f1bfd689a54861db7d4b6a580c0",
   "tests/required.mjs": "c92f9e03852c672639c8ecd6fe545c2200c949928ce7bc124dbeb4c17d869502",
 };
 

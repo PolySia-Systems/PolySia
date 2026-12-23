@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import ops
 
 
-READY = dict(ready=True, database="19.0", schema=12)
+READY = dict(ready=True, database="19.0", schema=14)
 
 
 class Terminal(StringIO):
@@ -122,7 +122,12 @@ class OperatorContract(unittest.TestCase):
                                   capture_output=True, text=True, timeout=5)
         human = run("status")
         self.assertEqual(human.returncode, 0)
-        self.assertEqual(human.stdout.strip(), "OK  HTTP ready | Shadow | PostgreSQL 19.0 | schema 12")
+        self.assertEqual(" ".join(human.stdout.split()), "OK HTTP ready | Shadow | PostgreSQL 19.0 | schema 14")
+        state.update(ready=False, schema=12, error="schema_mismatch")
+        mismatch = run("status", "--json")
+        self.assertEqual(mismatch.returncode, 1)
+        self.assertEqual(json.loads(mismatch.stdout), state)
+        state.update(schema=14)
         state.update(ready=False, error="database_unavailable", components=["private-fixture"])
         machine = run("status", "--json")
         self.assertEqual(machine.returncode, 1)
@@ -134,7 +139,7 @@ class OperatorContract(unittest.TestCase):
         self.assertNotIn("\x1b", failed.stdout + machine.stdout)
         state.update(live_enabled=True)
         self.assertEqual(json.loads(run("status", "--json").stdout)["error"], "unexpected_service")
-        self.assertEqual(requests, ["/health"] * 4)
+        self.assertEqual(requests, ["/health"] * 5)
 
     def test_setup_fallback_and_renderer_failure_do_not_repeat_command(self):
         for defect in ("missing", "broken"):
@@ -153,7 +158,7 @@ class OperatorContract(unittest.TestCase):
                     patch("workspace.claim"), patch.object(ops, "setup") as operation, patch.object(sys, "argv", ["ops", "setup"]):
                 self.assertEqual(ops.main(), 0)
                 operation.assert_called_once_with("polysia-dev", None)
-                self.assertEqual(stream.getvalue().strip(), "OK  Storage initialized. Run python3 tools/ops.py start.")
+                self.assertRegex(stream.getvalue().strip(), r"^OK\s+.*\bpython3 tools/ops\.py start\b")
 
     def test_plain_terminal_is_literal_and_privileged_import_isolated(self):
         for setting in ({"TERM":"dumb"}, {"NO_COLOR":""}):
@@ -168,15 +173,20 @@ class OperatorContract(unittest.TestCase):
 
     def test_installer_display_manifest_matches_release_lock(self):
         # The host supports Python 3.10; keep the rendered wheel manifest in sync with uv.
-        import re
+        import tomllib
         root = Path(ops.__file__).resolve().parents[1]
-        lock = (root / "uv.lock").read_text(encoding="utf-8")
+        packages = tomllib.loads((root / "uv.lock").read_text(encoding="utf-8"))["package"]
         manifest = json.loads((root / "tools/operator-wheels.json").read_text(encoding="utf-8"))
-        self.assertEqual({name.split("-")[0] for name in manifest}, {"rich", "markdown_it_py", "mdurl", "pygments"})
+        self.assertCountEqual([name.split("-")[0] for name in manifest], ["rich", "markdown_it_py", "mdurl", "pygments"])
         for name, wheel in manifest.items():
-            self.assertTrue(wheel["url"].endswith("/" + name))
-            self.assertIn(f'url = "{wheel["url"]}", hash = "sha256:{wheel["sha256"]}", size = {wheel["bytes"]},', lock)
-            self.assertRegex(wheel["sha256"], re.compile(r"^[0-9a-f]{64}$"))
+            package, version, _ = name.split("-", 2)
+            with self.subTest(wheel=name):
+                self.assertTrue(wheel["url"].endswith("/" + name))
+                self.assertRegex(wheel["sha256"], r"^[0-9a-f]{64}$")
+                matches = [(w["url"], w["hash"], w["size"]) for p in packages
+                           if (p["name"], p["version"]) == (package.replace("_", "-"), version)
+                           for w in p.get("wheels", []) if w["url"] == wheel["url"]]
+                self.assertEqual(matches, [(wheel["url"], "sha256:" + wheel["sha256"], wheel["bytes"])])
 
     def test_broken_renderer_cannot_repeat_or_fail_a_healthy_read(self):
         import operator_view

@@ -175,15 +175,26 @@ class RecoveryTarget(unittest.TestCase):
         from datetime import UTC, datetime, timedelta
 
         clock = datetime.now(UTC)
-        self.services[DB]["State"]["Health"] = {"Log": [{"End": (clock - timedelta(seconds=1.8)).isoformat()}]}
-        with patch.object(drill, "sleep") as delay, patch.object(drill, "datetime", wraps=datetime) as now:
-            now.now.return_value = clock
-            self.docker.return_value = "1"
-            with self.assertRaisesRegex(drill.InstallError, "Another database client"):
-                drill.idle(DB)
-            self.assertAlmostEqual(delay.call_args.args[0], 0.4)
-            self.docker.assert_called_once()
-            self.assertIn("pid <> pg_backend_pid()", self.docker.call_args.args[-1])
+        for elapsed, wait in ((1.4, None), (1.8, 0.4), (2.1, 0.1), (2.2, None)):
+            end = (clock - timedelta(seconds=elapsed)).isoformat()
+            self.services[DB]["State"]["Health"] = {"Log": [{"End": end}]}
+            for clients in ("0", "1"):
+                with self.subTest(elapsed=elapsed, clients=clients), patch.object(drill, "sleep") as delay, \
+                        patch.object(drill, "datetime", wraps=datetime) as now:
+                    now.now.return_value = clock
+                    self.docker.reset_mock()
+                    self.docker.return_value = clients
+                    if clients == "0":
+                        drill.idle(DB)
+                    else:
+                        with self.assertRaisesRegex(drill.InstallError, "Another database client"):
+                            drill.idle(DB)
+                    if wait is None:
+                        delay.assert_not_called()
+                    else:
+                        delay.assert_called_once()
+                        self.assertAlmostEqual(delay.call_args.args[0], wait)
+                    self.docker.assert_called_once()
 
     def test_failed_private_command_does_not_export_a_snapshot(self):
         output = StringIO()

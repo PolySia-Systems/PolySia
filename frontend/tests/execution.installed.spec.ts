@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test"
+import { readFileSync } from "node:fs"
 import { execFileSync } from "node:child_process"
 
 test.use({ hasTouch: true })
@@ -70,6 +71,9 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   )
   const chosen = sameName.find((d: { address: string }) => d.address === leader)
   const other = sameName.find((d: { address: string }) => d.address !== leader)
+  const replay = JSON.parse(readFileSync(process.env.POLYSIA_REPLAY_FILE!, "utf8"))
+  expect(chosen).toMatchObject({ id: replay.draft, revision: replay.revision })
+  expect(other.id).not.toBe(replay.draft)
   const recipient = (await (await page.request.get("/api/connections")).json()).accounts[0].wallet
   await page.setViewportSize({ width: 1280, height: 720 })
   await page.goto("/")

@@ -1,3 +1,4 @@
+import { writeFileSync } from "node:fs"
 import { test, expect, type Locator, type Page, type Request } from "@playwright/test"
 import type { AccountBalance } from "../src/generated/api/types.gen.ts"
 import { status200 as periodSchema } from "../src/generated/checks/jointPeriod.validator.js"
@@ -3482,17 +3483,19 @@ test("copy size explains two buys and Live review leaves the linked Shadow uncha
       await expect(status).toHaveAttribute("aria-busy", "false")
       expect(writes.filter((path) => path === "/api/entry-example")).toHaveLength(attempts + 1)
     }
-    await expect(box).toContainText("6.61 shares")
-    await choice.click()
-    await page.getByRole("option", { name: "1:1 share target" }).click()
-    await expect(box.getByRole("region", { name: "Strategy example" })).toContainText(
-      "Over per-buy limit"
-    )
-    await expect(rows.last()).toContainText("0 USD")
-    await expect(rows.last()).not.toContainText("5.555000 USD")
-    await box.getByRole("button", { name: "Cost details" }).click()
-    await expect(box).toContainText("Hypothetical cost 5.555000 USD")
-    await box.getByRole("button", { name: "Cost details" }).click()
+    await test.step("Explain sizing and the per-buy limit", async () => {
+      await expect(box).toContainText("6.61 shares")
+      await choice.click()
+      await page.getByRole("option", { name: "1:1 share target" }).click()
+      await expect(box.getByRole("region", { name: "Strategy example" })).toContainText(
+        "Over per-buy limit"
+      )
+      await expect(rows.last()).toContainText("0 USD")
+      await expect(rows.last()).not.toContainText("5.555000 USD")
+      await box.getByRole("button", { name: "Cost details" }).click()
+      await expect(box).toContainText("Hypothetical cost 5.555000 USD")
+      await box.getByRole("button", { name: "Cost details" }).click()
+    })
     await choice.click()
     await page.getByRole("option", { name: "Percentage of trader shares" }).click()
     await expect(page.getByLabel("Share %")).toHaveValue("60.1")
@@ -3519,21 +3522,23 @@ test("copy size explains two buys and Live review leaves the linked Shadow uncha
     const live = page.getByRole("region", { name: "Live review" })
     await expect(live).toContainText("0 USD authorized")
     await expect(live).toContainText("Harbor")
-    await expect(live).toContainText("No trading authorization")
-    await expect(live).not.toContainText("No trading account")
-    await expect(live.getByText("0 USD authorized")).toBeInViewport({ ratio: 1 })
-    const back = live.getByRole("button", { name: "Back to saved drafts" })
-    await expect(back).toBeInViewport({ ratio: 1 })
-    const tryShadow = live.getByRole("button", { name: "Try in Shadow" })
-    await expect(tryShadow).toBeInViewport({ ratio: 1 })
-    await tryShadow.click()
-    const simulation = page.getByRole("region", { name: "Shadow review" })
-    await expect(simulation).toContainText(primary)
-    await expect(simulation).toContainText("Harbor")
-    await expect(simulation.getByRole("button", { name: "Find existing simulation" })).toBeVisible()
-    await simulation.getByRole("button", { name: "Cancel" }).click()
-    await expect(row.getByRole("button", { name: "Review for Live" })).toBeFocused()
-    await expect(choice).toContainText("1:1 share target")
+    await test.step("Return from Live review to the same simulation", async () => {
+      await expect(live).toContainText("No trading authorization")
+      await expect(live).not.toContainText("No trading account")
+      await expect(live.getByText("0 USD authorized")).toBeInViewport({ ratio: 1 })
+      const back = live.getByRole("button", { name: "Back to saved drafts" })
+      await expect(back).toBeInViewport({ ratio: 1 })
+      const tryShadow = live.getByRole("button", { name: "Try in Shadow" })
+      await expect(tryShadow).toBeInViewport({ ratio: 1 })
+      await tryShadow.click()
+      const simulation = page.getByRole("region", { name: "Shadow review" })
+      await expect(simulation).toContainText(primary)
+      await expect(simulation).toContainText("Harbor")
+      await expect(simulation.getByRole("button", { name: "Find existing simulation" })).toBeVisible()
+      await simulation.getByRole("button", { name: "Cancel" }).click()
+      await expect(row.getByRole("button", { name: "Review for Live" })).toBeFocused()
+      await expect(choice).toContainText("1:1 share target")
+    })
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
       width
     )
@@ -4199,6 +4204,16 @@ test("installed copy rules follow the reviewed revision through a timed Replay",
     expect(last).toMatchObject({ kind: "matched", member: key })
     expect(last.order.size).toBe(size)
     expect(last.fee_usd).toBe(cost)
+    if (mode === cases[0][0]) {
+      const match = {
+        account: id,
+        draft: key,
+        revision: report.config.members[key].revision,
+        snapshot: report.config.snapshot_sha256,
+        intent: report.state.journal[0].intent_id,
+      }
+      writeFileSync(process.env.POLYSIA_REPLAY_FILE!, JSON.stringify(match), { flag: "wx" })
+    }
     expect(BigInt(report.state.cash_usd.replace(".", "")) + BigInt(debit.replace(".", ""))).toBe(
       50000000n
     )

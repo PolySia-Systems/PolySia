@@ -177,10 +177,12 @@ class Forward(unittest.TestCase):
 
     def test_one_reader_two_claims_restart_partial_sale_and_settlement(self):
         run, gen = self.new()
-        self.assertEqual(self.round(run,gen,"BUY")["readers"], 1)
+        with self.subTest(stage="one public read"):
+            self.assertEqual(self.round(run,gen,"BUY")["readers"], 1)
         first = joint.report(run)
-        self.assertEqual([Decimal(m["lots"]["11"]["shares"]) for _,m in sorted(first["state"]["members"].items())],
-                         [4,1])
+        with self.subTest(stage="two claims"):
+            self.assertEqual([Decimal(m["lots"]["11"]["shares"]) for _,m in sorted(first["state"]["members"].items())],
+                             [4,1])
         self.assertIn("deferred", forward.poll(run,gen))
         self.assertEqual(len(self.reads), 1)
         self.clock += 10_001
@@ -189,7 +191,8 @@ class Forward(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "interrupted"):
                 forward.poll(run,gen)
         pending = joint.report(run)["state"]["pending"]
-        self.assertEqual(pending["order"]["side"], "SELL")
+        with self.subTest(stage="interrupted sale"):
+            self.assertEqual(pending["order"]["side"], "SELL")
         with self.assertRaisesRegex(ValueError, "active public polling"):
             joint.advance(run)
         self.round(run,gen)
@@ -205,7 +208,8 @@ class Forward(unittest.TestCase):
         self.clock += 61_000
         forward.poll(run,gen)
         state = joint.report(run)["state"]
-        self.assertEqual(Decimal(state["cash_usd"]), Decimal("4.19795"))
+        with self.subTest(stage="settlement"):
+            self.assertEqual(Decimal(state["cash_usd"]), Decimal("4.19795"))
         self.assertEqual(Decimal(state["fees_usd"]), Decimal(".04705"))
         self.assertIsNone(state["poll_token"])
         self.assertEqual(state["receipts"][-1]["new"], 0)

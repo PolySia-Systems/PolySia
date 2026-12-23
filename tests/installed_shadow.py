@@ -304,20 +304,37 @@ def terminal_history(members):
         "reserve", "match", "reserve", "match", "resolve", "return", "return", "dispute"]
 
 
+def matched_replay():
+    import json
+    from pathlib import Path
+    from uuid import UUID
+
+    match = json.loads(Path("/tmp/replay.json").read_text())
+    for field in ("account", "draft"):
+        UUID(match[field])
+    if not match["intent"] or not match["snapshot"] or match["revision"] != 1:
+        raise ValueError("Incomplete Replay handoff")
+    return match
+
+
 def controlled():
     """Exercise the saved, matched late-window revision. Fixture inputs never ship."""
     from polysia import execution, web
     from tests.test_execution import Receiver, prepare, observation
     if not database_enabled("POLYSIA_TEST_DATABASE") or not foundation.status()["ready"]:
         raise RuntimeError("Requires the verified disposable installation.")
+    match = matched_replay()
     with foundation.connect() as db:
         records = db.execute("""SELECT d.id::text, s.request->'events'->0,
             s.id::text, s.config->>'snapshot_sha256', s.state->'journal'->0->>'intent_id'
             FROM discovery_drafts d JOIN shadow_shared_accounts s ON s.config->'members' ? d.id::text
-            WHERE d.name='Interval · Percentage of trader shares'
+            WHERE d.id = %s AND s.id = %s
+              AND (s.config->'members'->(d.id::text)->>'revision')::int = %s
               AND s.state->'journal'->1->>'kind'='matched'
-              AND s.state->'journal'->1->>'member'=d.id::text""").fetchall()
+              AND s.state->'journal'->1->>'member'=d.id::text""",
+            (match["draft"], match["account"], match["revision"])).fetchall()
         [(key,signal,account,snapshot,intent)] = records
+        assert (snapshot, intent) == (match["snapshot"], match["intent"])
         draft,receipt = execution.draft_terms(db,key)
     assert draft["revision"]==1 and signal["market"]["revision"]=="7810021"
     peer = Receiver()
@@ -375,14 +392,15 @@ def verify_execution():
     from decimal import Decimal
     if not database_enabled("POLYSIA_TEST_DATABASE"):
         raise RuntimeError("Require isolated QA")
+    match = matched_replay()
     with foundation.connect() as db:
         [(wallet,identity,approved,reserve,revision,paused,stopped,original)] = db.execute("""
             SELECT i.wallet,i.id,i.approved,i.reserve,a.revision,a.paused,a.stopped,s.state->'journal'->1
             FROM execution_intents i JOIN execution_accounts a USING(wallet)
             JOIN shadow_shared_accounts s ON s.config->'members' ? i.draft::text
-            WHERE i.approved->'terms'->>'name'='Interval · Percentage of trader shares'
+            WHERE i.draft = %s AND s.id = %s
               AND s.state->'journal'->1->>'member'=i.draft::text AND i.source_action='buy' AND i.approved->'venue' ? 'shadow'
-            """).fetchall()
+            """, (match["draft"], match["account"])).fetchall()
         assert (reserve,revision,paused,stopped)==(0,3,True,True)
         assert approved["subject"]["revision"]==2
         assert db.execute("""SELECT draft::text,approved->'subject'->>'revision' FROM execution_intents

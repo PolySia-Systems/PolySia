@@ -30,7 +30,7 @@ const health = {
     release: revision,
   },
 }
-const readyHealth = { ...health, ready: true, database: "19", schema: 12 }
+const readyHealth = { ...health, ready: true, database: "19", schema: 14 }
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true })
 async function signals(page: Page) {
   await page.route("**/health", (route) => route.fulfill({ json: readyHealth, headers: header }))
@@ -108,6 +108,29 @@ test("unready is a verified status during a Workspace outage, unrelated errors s
   const chunks = []
   for await (const chunk of content) chunks.push(chunk)
   expect(Buffer.concat(chunks).toString()).toBe(await preview.getAttribute("data-at-export"))
+  await page.route(
+    "**/health",
+    (route) =>
+      route.fulfill({
+        status: 503,
+        headers: header,
+        json: {
+          ...health,
+          ready: false,
+          schema: 12,
+          error: "schema_mismatch",
+          diagnostic: {
+            ...health.diagnostic,
+            reason: "schema_mismatch",
+            next_action: "Check the installed database schema.",
+          },
+        },
+      }),
+    { times: 1 }
+  )
+  await button(page, "Refresh status").click()
+  await expect(page.getByRole("heading", { name: "Workspace unavailable" })).toBeVisible()
+  await expect(preview).toContainText("schema_mismatch")
   bad = true
   await button(page, "Refresh status").click()
   await expect(page.getByRole("heading", { name: "Readiness unknown" })).toBeVisible()

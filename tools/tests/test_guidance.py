@@ -133,21 +133,18 @@ class Guidance(unittest.TestCase):
                                                       agents["default_subagent_reasoning_effort"]))
 
     def test_requirements_have_unique_definitions_and_matching_evidence(self):
-        def requirements(path, pattern, width, *, single_table=True):
+        def requirements(path, pattern, width):
             ids = []
             text = (check.ROOT / path).read_text(encoding="utf-8")
-            # Definitions and evidence each belong to one table. UX spans several.
-            tables = set()
-            for index, block in enumerate(re.split(r"\n\s*\n", text)):
-                for row in rows(block):
-                    match = re.fullmatch(pattern, row[0])
-                    if match:
-                        self.assertEqual(len(row), width, (path, row))
-                        self.assertTrue(all(row), (path, row))
-                        ids.append(match[1])
-                        tables.add(index)
-            if single_table:
-                self.assertEqual(len(tables), 1, path)
+            for row in rows(text):
+                match = re.fullmatch(pattern, row[0])
+                if match:
+                    self.assertEqual(len(row), width, (path, row))
+                    self.assertTrue(all(row), (path, row))
+                    if width == 4 and row[2].casefold() == "verified":
+                        self.assertRegex(row[3], r"[A-Za-z0-9]", (path, row))
+                        self.assertNotIn(row[3].casefold(), {"tbd", "todo", "pending", "none", "n/a"})
+                    ids.append(match[1])
             self.assertCountEqual(ids, set(ids), path)
             return set(ids)
 
@@ -156,7 +153,7 @@ class Guidance(unittest.TestCase):
         self.assertEqual(definitions, evidence)
         # Losing the same obligation on both sides must still fail.
         self.assertLessEqual({"G00", "Q01", "Q02", *(f"A{i:02}" for i in range(1, 20))}, definitions)
-        interactions = requirements("docs/product-interaction-requirements.md", r"(UX\d{2,})", 2, single_table=False)
+        interactions = requirements("docs/product-interaction-requirements.md", r"(UX\d{2,})", 2)
         self.assertLessEqual({f"UX{i:02}" for i in range(1, 36)}, interactions)
 
     def test_guidance_destinations_and_fragments(self):

@@ -412,10 +412,9 @@ class UpdaterOwnership(unittest.TestCase):
 
     def test_preview_wording_is_independent_of_storage(self):
         path = "polysia/preview.py"
-        content = (ops.ROOT / path).read_bytes()
+        content = b"message = 'Use this draft.'\n"
         (self.old / path).write_bytes(content)
-        revised = content.replace(b"No account is attached to this draft.", b"This draft has no attached account.")
-        self.assertNotEqual(content,revised)
+        revised = b"message = 'Use the draft.'\n"
         (self.new / path).write_bytes(revised)
         self.stage()
 

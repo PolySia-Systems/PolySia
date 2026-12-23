@@ -135,7 +135,9 @@ class ResearchDecisions(unittest.TestCase):
         ):
             with self.subTest(state=state,entry=entry):
                 self.assertEqual(explore.evaluate_sample(state,entry,"hold_to_resolution",NOW)[0],result)
-        self.assertIn("9.90 shares",explore.evaluate_sample(sample(),"5","exit_on_later_sale",NOW)[1])
+        decision = explore.evaluate_sample(sample(), "5", "exit_on_later_sale", NOW)
+        self.assertEqual(decision.status, "observed_fit")
+        self.assertEqual(decision.quote["requested_shares"], "9.90")
 
     def test_quote_uses_rounded_size_and_fee_only_for_an_observed_fit(self):
         quote = sample(ask="0.3999", tick="0.0001", bid="0.39", depth="5.00", ask_size="5.00")
@@ -229,7 +231,8 @@ class ResearchPersistence(unittest.TestCase):
             start = monotonic()
             self.assertIsNone(store.initial_appearance())
             self.assertLess(monotonic() - start, 2)
-        self.assertEqual(store.initial_appearance(), "dark")
+        with self.subTest(stage="persist preferences"):
+            self.assertEqual(store.initial_appearance(), "dark")
 
     def test_projection_metadata_rejects_duplicate_missing_and_extra_names(self):
         from polysia.projections import projected
@@ -291,7 +294,8 @@ class ResearchPersistence(unittest.TestCase):
         evidence=dict(address=WALLET,family="predictions",name="Same display",period="week",rank=7,
                       source=data.SOURCE,pnl="10",volume="0",observed_at=(now-timedelta(seconds=4)).isoformat(),stale=False)
         old=store.capture(evidence,"standing")
-        self.assertEqual(old,store.capture(evidence,"standing"))
+        with self.subTest(stage="observation replay"):
+            self.assertEqual(old,store.capture(evidence,"standing"))
         arg=dict(address=WALLET,family="predictions",period="week",observation_id=old)
         for change in (dict(family="perps"),dict(address="0x"+"3"*40),dict(period="all"),dict(rank=2)):
             with self.assertRaises(WorkspaceError):
@@ -301,7 +305,8 @@ class ResearchPersistence(unittest.TestCase):
             store.save_observation(arg)
         arg["observation_id"]=newer
         receipt=store.save_observation(arg)
-        self.assertEqual(store.save_observation(arg),receipt)
+        with self.subTest(stage="save replay"):
+            self.assertEqual(store.save_observation(arg),receipt)
         budget=dict(family="predictions",address=WALLET,policy="hold_to_resolution",budget_usd="50.00",
                     entry_usd="2.50",status="insufficient_evidence",reason="No fresh book.",source="fixture",
                     observed_at=now.isoformat(),book=None)
@@ -326,11 +331,12 @@ class ResearchPersistence(unittest.TestCase):
             linked=shadow_store.create(db,leader=WALLET,budget=Decimal("25"),entry=Decimal("5"),policy="hold_to_resolution",
                                        source="public",start_ms=NOW,draft=dict(id=draft["id"],revision=1,name=draft["name"]))
         links=store.workspace()["linked_runs"]
-        self.assertEqual(links,[dict(run_id=str(linked),draft_id=draft["id"],draft_revision=1,address=WALLET,
-                                     name=draft["name"],source="public",start_ms=NOW)])
+        with self.subTest(stage="saved links"):
+            self.assertEqual(links,[dict(run_id=str(linked),draft_id=draft["id"],draft_revision=1,address=WALLET,
+                                         name=draft["name"],source="public",start_ms=NOW)])
         edit=dict(address=WALLET,family="predictions",revision=attachment["revision"],label="My label",note="Observe for one week.",visible=False)
         store.edit_selection(edit)
-        with self.assertRaises(WorkspaceError):
+        with self.subTest(stage="stale edit"), self.assertRaises(WorkspaceError):
             store.edit_selection(dict(edit,visible=True))
         same_address=store.capture(dict(evidence,family="combos"),"standing")
         store.save_observation(dict(arg,family="combos",observation_id=same_address))
@@ -362,7 +368,8 @@ class ResearchPersistence(unittest.TestCase):
         self.assertNotIn("budget_review",combo)
         hidden=store.edit_selection(dict(edit,revision=combo["revision"],family="combos"))
         store.edit_selection(dict(edit,revision=hidden["revision"],family="combos",visible=True))
-        self.assertFalse(next(x for x in store.workspace()["selections"] if x["family"]=="predictions")["visible"])
+        with self.subTest(stage="hidden selection"):
+            self.assertFalse(next(x for x in store.workspace()["selections"] if x["family"]=="predictions")["visible"])
         self.assertTrue(next(x for x in store.workspace()["selections"] if x["family"]=="combos")["visible"])
         self.assertEqual(len(state["selections"]),2)
         self.assertEqual(state["preferences"]|{},dict(store.DEFAULT_PREFERENCES,time_zone="Asia/Tehran",appearance="dark",budget_usd="100.00"))

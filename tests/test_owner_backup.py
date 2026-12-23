@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager, nullcontext
 from hashlib import sha256
+from pathlib import Path
 from http.client import HTTPConnection
 import asyncio
 import socket
@@ -21,6 +22,9 @@ from uuid import uuid4
 import psycopg
 
 from polysia import backup, backup_web, foundation, web
+
+
+DUMP_VERSION = b"-- Dumped by pg_dump version 19."
 
 
 class BackupHeadroom(unittest.TestCase):
@@ -189,15 +193,15 @@ class Archive(unittest.TestCase):
             self.assertEqual(code, 200)
             state = json.loads(raw)
             self.assertTrue(state["ready"])
+            self.assertEqual(state["schema"], 14)
             self.assertEqual(state["schema"], foundation.SCHEMA_VERSION)
             self.assertEqual(state["diagnostic"]["reason"], "ok")
             code, raw = request(port, "/api/release-status")
             self.assertEqual((code, json.loads(raw)), (200, {"phase": "unconfigured"}))
             self.assertEqual(request(port, "/api/release-request")[0], 405)
-            for path in ("/assets/missing-12345678.js", "/assets/../release.txt", "/trader",
-                         "/saved", "/runs", "/selection-review", "/accounts",
-                         "/joint-period", "/joint-shadow", "/joint-shadow?forward", "/operations",
-                         "/assets/appearance.js", "/ui/third-party-notices.txt", "/static/tokens.css"):
+            retired = Path(__file__).with_name("retired-paths.txt").read_text().splitlines()
+            self.assertEqual(len(set(retired)), 13)
+            for path in [*retired, "/assets/../release.txt"]:
                 with self.subTest(path=path):
                     self.assertEqual(request(port, path), (404, b"Page not found."))
 
@@ -227,7 +231,7 @@ class Archive(unittest.TestCase):
             self.assertEqual(int(headers["Content-Length"]), len(body))
             self.assertEqual(headers["X-Backup-SHA256"], sha256(body).hexdigest())
             self.assertTrue(body.startswith(backup.HEADER))
-            self.assertIn(b"-- Dumped by pg_dump version 19.", body)
+            self.assertIn(DUMP_VERSION, body)
 
     def test_wallet_creation_requires_a_usable_address_key(self):
         with readiness_server() as port:
@@ -321,7 +325,7 @@ class Archive(unittest.TestCase):
                 data = f.read()
                 self.assertEqual(len(data), n)
                 self.assertEqual(data.splitlines()[0], b"-- PolySia Shadow workspace backup v1 PostgreSQL 19")
-                self.assertIn(b"-- Dumped by pg_dump version 19.", data)
+                self.assertIn(DUMP_VERSION, data)
                 self.assertIn(str(before).encode(), data)
                 self.assertNotIn(str(after).encode(), data)
         finally:

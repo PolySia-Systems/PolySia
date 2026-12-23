@@ -1,7 +1,7 @@
 import { Button } from "@/components/ui/button"
 import { useQuery } from "@tanstack/react-query"
 import { workspaceQuery } from "@/platform/workspace/query"
-import { Table, TableBody, TableCell, TableRow } from "@/components/ui/table"
+import { Table, TableBody, TableCell, TableRow, TableSpacing } from "@/components/ui/table"
 import {
   Sheet,
   SheetContent,
@@ -27,15 +27,19 @@ export function Discovery(_props: Record<string, unknown>) {
       <p>Time zone {data?.zone}</p>
       <p>Revision {revision.data}</p>
       <Button onClick={() => revision.refetch()}>Reload workspace</Button>
-      <Table aria-label="Precision samples">
-        <TableBody>
-          <TableRow>
-            <TableCell>
-              <MetricValue kind="amount" value="12345678901234567890.0000" />
-            </TableCell>
-          </TableRow>
-        </TableBody>
-      </Table>
+      {(["standard", "compact"] as const).map((density) => (
+        <TableSpacing key={density} value={density}>
+          <Table aria-label={density} density="records">
+            <TableBody>
+              <TableRow>
+                <TableCell>
+                  <MetricValue kind="amount" value="12345678901234567890.0000" />
+                </TableCell>
+              </TableRow>
+            </TableBody>
+          </Table>
+        </TableSpacing>
+      ))}
       <Sheet>
         <SheetTrigger>Inspect sample</SheetTrigger>
         <SheetContent side="bottom" className="w-full">

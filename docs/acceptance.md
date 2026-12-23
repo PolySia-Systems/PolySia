@@ -126,6 +126,8 @@ A02–05, A10–16. [Properties](../tests/test_shadow_properties.py), [cycle](..
 
 ## Discovery foundation
 
+For a component update, verify the upstream base and candidate against their reviewed source and digest. Run `git merge-file -p local base candidate` on temporary copies. Stop on a missing base, mismatched digest or conflict. Review the diff against both inputs, retain local behavior and run the component keyboard checks including Close and Escape. If only a comparison source exists, review the upstream change manually.
+
 [Registry](../frontend/components.json), [theme](../frontend/src/components/theme.css), [lock](../frontend/package-lock.json), [brand](../brand/README.md), [license](../frontend/LICENSE.shadcn.md) own current composition and notices; builds don't require shadcn CLI. Official [Base Nova dashboard composition](https://ui.shadcn.com/r/styles/base-nova/dashboard-01.json). Qualified Sheet comparison source at `b37b8de86abf8da35698ac8a0249118959330ed6`, SHA-256 `5816119da5f3468b0b91d2c65bcf6befe1d769b7867e236b9f18db83908581cb`, not original-byte provenance. [Graph](../frontend/tests/architecture.mjs)/[substitution](../frontend/tests/substitution.ts) shared ownership/positive-negative consumers; CI detached core absent assets and exact installed assets; no visual acceptance from automation. [Clean-tree rule](../AGENTS.md).
 
 ## Integrated Foundation checkpoint

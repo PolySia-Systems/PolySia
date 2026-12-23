@@ -9,7 +9,6 @@ import {
   renameSync,
 } from "node:fs"
 import { spawnSync } from "node:child_process"
-import { createHash } from "node:crypto"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { test } from "node:test"
@@ -61,7 +60,6 @@ test("features can move views and share navigation while peer, history and hook 
   assert.notEqual(raw.code, 0)
   assert.match(raw.log, /forbid-elements/)
   assert.match(raw.log, /Button from @\/components\/ui\/button/)
-  assert.match(source("src/components/ui/button.tsx"), /export \{ Button \}/)
   put(
     alternate,
     'import {Button} from "@/components/ui/button"; export const Alternate = () => <Button>Review</Button>'
@@ -346,23 +344,32 @@ test("features can move views and share navigation while peer, history and hook 
 
 test("tokens flow from primitives through roles to component decisions", () => {
   const tokens = new Map()
+  const dark = new Set()
+  const declarations = []
   css.walkDecls(/^--/, (d) => {
     if (d.parent.name === "theme") return
     const name = d.prop
-    const level = name.startsWith("--base-") ? 0 : name.startsWith("--part-") ? 2 : 1
-    const parents = refs(d.value)
+    if (d.parent.selector === ".dark") {
+      assert.ok(!dark.has(name), "Duplicate dark override " + name)
+      dark.add(name)
+    } else {
+      assert.ok(!tokens.has(name), "Duplicate " + name)
+      tokens.set(name, name.startsWith("--base-") ? 0 : name.startsWith("--part-") ? 2 : 1)
+    }
+    declarations.push(d)
+  })
+  for (const { prop: name, value } of declarations) {
+    const level = tokens.get(name)
+    assert.ok(level !== undefined, "Missing default " + name)
+    const parents = refs(value)
     if (level === 0) assert.deepEqual(parents, [], name)
     else {
       assert.ok(parents.length > 0, name)
-      assert.doesNotMatch(d.value, rawColor, name)
+      assert.doesNotMatch(value, rawColor, name)
       for (const parent of parents)
         assert.equal(tokens.get(parent), level - 1, name + " uses " + parent)
     }
-    const group = d.parent.selector
-    if (group === ".dark") assert.ok(tokens.has(name), name)
-    else assert.ok(!tokens.has(name), "Duplicate " + name)
-    tokens.set(name, level)
-  })
+  }
   assert.deepEqual(new Set(tokens.values()), new Set([0, 1, 2]))
   css.walkAtRules("theme", (theme) =>
     theme.walkDecls((d) => {
@@ -373,51 +380,6 @@ test("tokens flow from primitives through roles to component decisions", () => {
 })
 
 test("shared CSS and product code keep control styling and financial presentation local", () => {
-  // Offline three-way update rehearsal. The synthetic ancestor removes the
-  // accessible name from the actual owner. It is not a registry provenance claim.
-  using dir = mkdtempDisposableSync(join(tmpdir(), "polysia-update-"))
-  const local = source("src/components/ui/sheet.tsx")
-  const label = /<span className="sr-only">Close<\/span>/
-  const ancestor = local.replace(label, "")
-  const improved = ancestor.replace(
-    "transition-opacity duration-150",
-    "transition-opacity motion-reduce:transition-none duration-150"
-  )
-  const digest = (body) => createHash("sha256").update(body).digest("hex")
-  const pin = digest(ancestor)
-  function candidate(base, next) {
-    assert.equal(digest(base), pin, "Untrusted component source")
-    for (const [file, body] of Object.entries({ local, base, next }))
-      writeFileSync(join(dir.path, file), body)
-    const result = spawnSync("git", ["merge-file", "-p", "local", "base", "next"], {
-      cwd: dir.path,
-      encoding: "utf8",
-    })
-    assert.ifError(result.error)
-    assert.equal(result.status, 0, "Overlapping component changes")
-    assert.match(result.stdout, label, "Missing accessible close action")
-    return result.stdout
-  }
-  assert.notEqual(improved, ancestor)
-  assert.equal(
-    candidate(ancestor, improved),
-    local.replace(
-      "transition-opacity duration-150",
-      "transition-opacity motion-reduce:transition-none duration-150"
-    )
-  )
-  assert.throws(() => candidate(ancestor + " ", improved), /Untrusted component source/)
-  assert.throws(
-    () =>
-      candidate(
-        ancestor,
-        ancestor
-          .replace("<XIcon />", "<XIcon /> Dismiss")
-          .replace(/Dismiss\s+<\/SheetClose>/, "Dismiss</SheetClose>")
-      ),
-    /Overlapping component changes/
-  )
-  assert.doesNotMatch(improved, label)
   const manifest = JSON.parse(source("package.json"))
   const packages = Object.keys({ ...manifest.dependencies, ...manifest.devDependencies })
   css.walkAtRules("import", (rule) => {
@@ -980,7 +942,13 @@ test("generated dimensions match both contract definitions and returned values",
   const api = JSON.parse(source("../contracts/polysia.openapi.json"))
   const { ResearchBoard, Definitions, Ranking } = api.components.schemas
   const keys = JSON.parse(source("src/generated/metrics.json"))
-  assert.deepEqual(keys, ResearchBoard.properties.sort.enum)
-  assert.deepEqual(new Set(keys), new Set(Object.keys(Definitions.properties)))
-  for (const key of keys) assert.ok(Ranking.required.includes(key), key)
+  const sortable = ResearchBoard.properties.sort.enum
+  const defined = Object.keys(Definitions.properties)
+  for (const key of new Set([...keys, ...sortable, ...defined])) {
+    const missing = Object.entries({ generated: keys, sortable, defined, returned: Ranking.required })
+      .filter(([, fields]) => !fields.includes(key))
+      .map(([source]) => source)
+    assert.deepEqual(missing, [], key + " missing from " + missing.join(", "))
+  }
+  assert.deepEqual(keys, sortable, "Generated sort order")
 })

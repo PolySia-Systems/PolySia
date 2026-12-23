@@ -2,7 +2,6 @@ import contextlib
 from io import StringIO
 import json
 from threading import Event
-from time import monotonic
 import unittest
 from unittest.mock import patch
 
@@ -53,15 +52,17 @@ class RollingPolling(unittest.TestCase):
 
     def test_slow_run_does_not_hold_a_healthy_siblings_next_poll(self):
         rows = [("joint",1,True), ("independent",1,False)]
-        release = Event()
+        slow_started, release = Event(), Event()
         fast_polls = []
         slow_finished = []
+
         def execute(row):
             if row[2]:
+                slow_started.set()
                 slow_finished.append(release.wait(2))
             else:
-                fast_polls.append(monotonic())
-                if len(fast_polls) == 2:
+                fast_polls.append(slow_started.is_set())
+                if len(fast_polls) == 2 and fast_polls[-1]:
                     release.set()
             return {"run":row[0]}
         with patch.object(shadow_worker, "subscriptions", return_value=rows), \
@@ -70,6 +71,7 @@ class RollingPolling(unittest.TestCase):
             shadow_worker.run(cycles=2)
         self.assertEqual(slow_finished, [True])
         self.assertEqual(len(fast_polls), 2)
+        self.assertTrue(fast_polls[1], "Second healthy poll must overlap the slow poll")
 
     def test_database_outage_does_not_exhaust_worker_restarts(self):
         row = ("run", 9, True)

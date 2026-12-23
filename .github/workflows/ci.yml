@@ -104,6 +104,7 @@ jobs:
           export PATH="$RUNNER_TEMP/npm/node_modules/.bin:$PATH"
           image=$(docker inspect -f '{{.Image}}' "$(docker compose -f ../compose.yaml ps -q app)")
           docker run --rm --network none "$image" python -m polysia.api.export --stdout | cmp - ../contracts/polysia.openapi.json
+          docker run --rm --network none "$image" python -c "from pathlib import Path; assert not any(Path('/app', p).exists() for p in ('tests', 'frontend', 'tools/tests'))"
           mkdir dist
           docker compose -f ../compose.yaml cp app:/app/polysia/ui/. "$PWD/dist/"
           docker run --rm --network none "$image" cat /app/assets.sha256 > "$RUNNER_TEMP/build-assets.txt"
@@ -213,6 +214,7 @@ jobs:
           export POLYSIA_TEST_EFFECTS=1 POLYSIA_TEST_SHADOW=1
           docker compose -f compose.yaml -f tests/ci.compose.yaml run --rm --no-deps -T app \
             python -c "from tests.installed_shadow import seed; seed()"
+          export POLYSIA_REPLAY_FILE="$RUNNER_TEMP/replay.json"
           (cd frontend && npm run required -- shadow)
           docker compose -f compose.yaml -f tests/ci.compose.yaml run --rm --no-deps -T app \
             python -c "from tests.installed_shadow import verify; verify()"
@@ -221,6 +223,7 @@ jobs:
           fixture=$(docker compose run --rm --detach --no-deps --pull never \
             --publish 127.0.0.1:18764:8000 --volume "$PWD/tests:/app/tests:ro" \
             -e POLYSIA_TEST_PROJECT -e POLYSIA_TEST_REVISION -e POLYSIA_TEST_DATABASE=1 \
+            --volume "$POLYSIA_REPLAY_FILE:/tmp/replay.json:ro" \
             app python -m tests.installed_shadow)
           trap 'docker stop "$fixture" || exit 1' EXIT
           test "$(docker inspect -f '{{.Image}}' "$fixture")" = "$image"
@@ -250,10 +253,10 @@ jobs:
             frontend/dist/index.html > "$RUNNER_TEMP/expected-dark.html"
           grep -q 'data-workspace-appearance="dark"' "$RUNNER_TEMP/expected-dark.html"
           curl --noproxy '*' -fsS --max-time 10 "$POLYSIA_TEST_URL/" | cmp - "$RUNNER_TEMP/expected-dark.html"
-          for path in /assets/missing-12345678.js /trader /saved /runs /selection-review /accounts /joint-period /joint-shadow '/joint-shadow?forward' /operations /assets/appearance.js /ui/third-party-notices.txt /static/tokens.css; do
+          while IFS= read -r path; do
             code=$(curl --noproxy '*' -sS --max-time 10 -o /dev/null -w '%{http_code}' "$POLYSIA_TEST_URL$path")
             test "$code" = 404
-          done
+          done < tests/retired-paths.txt
           dashboard="${XDG_STATE_HOME:-$HOME/.local/state}/polysia/$POLYSIA_PROJECT/dashboards/overview.json"
           python3 - "$dashboard" "$POLYSIA_TEST_URL" <<'PY'
           import json, sys

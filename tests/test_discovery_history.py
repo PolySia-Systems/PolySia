@@ -38,6 +38,19 @@ def page(index, now, wallet=3):
 START = 1796000000000
 
 
+class EventIdentity(TestCase):
+    def test_matched_event_rejects_noncanonical_links(self):
+        from polysia.discovery_capture import MatchedEvent
+
+        # Both ends of every link use the original event identity, without coercion.
+        match = dict(event="111", wallet="0x" + "1" * 40, control="9" * 31)
+        self.assertEqual(MatchedEvent(**match).model_dump(), match)
+        for invalid in ("0", "0111", "1.0", "1e2", " 5", "5\n", "9" * 32, 5, None):
+            for side in ("event", "control"):
+                with self.subTest(side=side, invalid=invalid), self.assertRaises(ValueError):
+                    MatchedEvent(**{**match, side: invalid})
+
+
 @skipUnless(database_enabled("POLYSIA_TEST_DATABASE"), "requires disposable PostgreSQL")
 class Scheduled(TestCase):
     @classmethod
@@ -509,7 +522,6 @@ class Scheduled(TestCase):
         from types import SimpleNamespace
 
         from polysia import discovery_copy, discovery_peers, shadow
-        from polysia.discovery_capture import MatchedEvent
         from polysia.shadow_evidence import validate_replay
         from polysia.shadow_period import DAY
         from tests.research_fixture import Page, PublicObservations
@@ -860,13 +872,6 @@ class Scheduled(TestCase):
         self.assertEqual(len(panels), 2)
         self.assertEqual(extended[leaders[0]], panel_id)
         self.assertEqual(panels[panel_id], group.model_dump())
-        # Both ends of every link use the original event identity, without coercion.
-        match = dict(event="111", wallet=leaders[0], control="9" * 31)
-        self.assertEqual(MatchedEvent(**match).model_dump(), match)
-        for invalid in ("0", "0111", "1.0", "1e2", " 5", "5\n", "9" * 32, 5, None):
-            for side in ("event", "control"):
-                with self.assertRaises(ValueError):
-                    MatchedEvent(**{**match, side: invalid})
         # A damaged optional panel cannot discard the buyer or other panels.
         sample = result.sample.model_dump(exclude_unset=True)
         panels = sample["basis"]["panels"]

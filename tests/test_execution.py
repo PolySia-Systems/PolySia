@@ -1372,7 +1372,9 @@ print(json.dumps([report.model_dump(),quote.model_dump()]))
                           ("status","post_only"),("status","unknown"),("fee_rate",None),("fee_rate","0.03"),
                           ("blocked",True),("route",ref()),("executor",ref()),("old",True),("future",True),("latest_ms",START+245000),("quantity_bound",False),
                           ("tick","0.02"),("minimum","6"),("coverage",False),("allowed",False),("generation",2)):
-            with self.subTest(key=key):
+            phase = "economics" if key in {"fee_rate", "minimum", "tick", "quantity_bound"} else (
+                "authority" if key in {"allowed", "coverage", "generation", "route", "executor"} else "receiver")
+            with self.subTest(stage=phase, key=key, value=value):
                 identity = self.reserve()
                 def change():
                     if key in ("allowed","coverage","generation"):
@@ -1570,14 +1572,16 @@ print(json.dumps([report.model_dump(),quote.model_dump()]))
         with self.assertRaises(TimeoutError):
             run.dispatch(p,s,identity)
         first = run.inspect(p,s)
-        self.assertEqual((first["orders"][0]["status"],first["committed"]),("uncertain","2.777500"))
+        with self.subTest(stage="lost reply"):
+            self.assertEqual((first["orders"][0]["status"],first["committed"]),("uncertain","2.777500"))
         with self.assertRaises(run.Withheld):
             run.dispatch(p,s,identity)
         with self.assertRaises(run.Withheld):
             self.reserve()
         command = ref()
         paused = run.control(p,s,command,1,"pause")
-        self.assertEqual(paused,run.control(p,s,command,1,"pause"))
+        with self.subTest(stage="idempotent pause"):
+            self.assertEqual(paused,run.control(p,s,command,1,"pause"))
         reply = p.orders_seen[identity]
         reply["complete"] = False
         with self.assertRaises(run.Withheld):
@@ -1585,7 +1589,8 @@ print(json.dumps([report.model_dump(),quote.model_dump()]))
         reply["complete"] = True
         partial = run.reconcile(p,s,identity)
         self.assertEqual(D(partial["reserved"]),D("1.767500"))
-        self.assertEqual(run.reconcile(p,s,identity),partial)
+        with self.subTest(stage="restarted reconciliation"):
+            self.assertEqual(run.reconcile(p,s,identity),partial)
         self.assertFalse(run.inspect(p,s)["confirmed"])
         reply["authoritative"] = False
         reply["fills"][0]["state"] = "failed"
@@ -1600,7 +1605,8 @@ print(json.dumps([report.model_dump(),quote.model_dump()]))
             run.reconcile(p,s,identity)
         final = run.inspect(p,s)
         self.assertTrue(final["paused"])
-        self.assertEqual(D(final["committed"]),0)
+        with self.subTest(stage="terminal void"):
+            self.assertEqual(D(final["committed"]),0)
         self.assertEqual(p.admissions,[identity])
         with connect() as db:
             kinds = [r[0] for r in db.execute("SELECT evidence->>'kind' FROM execution_events WHERE intent=%s",(identity,))]

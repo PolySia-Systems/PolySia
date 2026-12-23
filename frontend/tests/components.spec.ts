@@ -86,6 +86,13 @@ test("decimal precision and keyboard review survive a change of host", async ({ 
   await expect(sheet.getByRole("status")).toHaveText("1")
   await page.keyboard.press("Escape")
   await expect(trigger).toBeFocused()
+  await expect(sheet).toBeHidden()
+  await trigger.press("Enter")
+  const close = sheet.getByRole("button", { name: "Close", exact: true })
+  await expect(close).toBeEnabled()
+  await close.press("Enter")
+  await expect(sheet).toBeHidden()
+  await expect(trigger).toBeFocused()
 })
 
 test("keyboard paging moves to the result count before the next record", async ({ page }) => {
