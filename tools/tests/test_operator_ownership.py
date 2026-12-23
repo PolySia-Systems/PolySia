@@ -246,6 +246,25 @@ class MonitoringOwnership(unittest.TestCase):
                 render("18765")
             self.assertEqual(replace.call_count, 1)
 
+    def test_grafana_build_requires_matching_inputs_platform_and_installed_identity(self):
+        import monitor
+
+        name = PROJECT + "-monitor"
+        labels = {workspace.PREFIX + "project": name, workspace.PREFIX + "service": "grafana"}
+        image = dict(Id=IMAGE, Os="linux", Architecture="amd64",
+                     Config=dict(Labels={**labels, monitor.BUILD_LABEL: "current"}))
+        installed = dict(Name=f"/{name}-grafana-1", Image=IMAGE, Config=dict(Labels=labels))
+        def matches():
+            with patch("workspace.inspect", side_effect=[image, installed]):
+                return monitor.reusable_grafana(name, "current")
+        self.assertTrue(matches())
+        for data, changes in ((image, {"Architecture": "arm64"}), (installed, {"Image": DB_IMAGE}),
+                              (image["Config"]["Labels"], {monitor.BUILD_LABEL: "old"})):
+            with patch.dict(data, changes):
+                self.assertFalse(matches())
+        with patch.dict(labels, {workspace.PREFIX + "project": "other"}), self.assertRaises(ops.InstallError):
+            matches()
+
     def test_stop_with_missing_credentials_checks_every_owner_before_effect(self):
         import monitor
 

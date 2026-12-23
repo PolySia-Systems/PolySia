@@ -64,7 +64,11 @@ services:
   grafana:
     <<: *bounded
     image: ${COMPOSE_PROJECT_NAME}-grafana
-    build: {context: ".", dockerfile: Grafana.Dockerfile}
+    build:
+      context: "."
+      dockerfile: Grafana.Dockerfile
+      labels:
+        org.polysia.grafana.inputs: "${POLYSIA_GRAFANA_INPUTS:-unverified}"
     mem_limit: 448m
     pids_limit: 192
     environment:

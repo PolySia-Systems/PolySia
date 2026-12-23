@@ -2,9 +2,11 @@
 
 from http.client import HTTPConnection
 import base64
+import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import stat
 import subprocess
@@ -164,6 +166,41 @@ def render_configuration(root, project, port):
     return dashboards, alerting
 
 
+BUILD_LABEL = "org.polysia.grafana.inputs"
+
+
+def grafana_inputs():
+    # The Dockerfile uses only digest-pinned stages and a checksum-pinned plugin.
+    # No host files are copied from the build context.
+    digest = hashlib.sha256()
+    for name in ("Grafana.Dockerfile", "compose.yaml"):
+        digest.update(hashlib.sha256((DIRECTORY / name).read_bytes()).digest())
+    return digest.hexdigest()
+
+
+def reusable_grafana(monitor, inputs):
+    from workspace import IMAGE, PREFIX, inspect
+
+    def owned(kind, name):
+        try:
+            resource = inspect(kind, name)
+        except subprocess.CalledProcessError:
+            return None
+        labels = resource["Config"].get("Labels") or {}
+        if labels.get(PREFIX + "project") != monitor or labels.get(PREFIX + "service") != "grafana":
+            raise InstallError("Check the owner of the Grafana image and container before retrying.")
+        return resource
+
+    built = owned("image", monitor + "-grafana")
+    installed = owned("container", monitor + "-grafana-1")
+    if not built or not installed:
+        return False
+    return (built["Os"] == "linux" and built["Architecture"] == "amd64"
+            and re.fullmatch(IMAGE, built["Id"]) is not None
+            and built["Config"]["Labels"].get(BUILD_LABEL) == inputs
+            and installed["Name"] == f"/{monitor}-grafana-1" and installed["Image"] == built["Id"])
+
+
 def provision(project, port, image, *, stop=False, quiet=False):
     if stop:
         return stop_companion(project, image)
@@ -173,7 +210,9 @@ def provision(project, port, image, *, stop=False, quiet=False):
     password = credential(project)
     dashboards, alerting = render_configuration(password.parent, project, port)
     monitor = project + "-monitor"
+    inputs = grafana_inputs()
     env = dict(os.environ, POLYSIA_PROJECT=project, POLYSIA_MONITOR_PORT=monitor_port,
+               POLYSIA_GRAFANA_INPUTS=inputs,
                POLYSIA_MONITOR_SECRET=str(password), POLYSIA_DASHBOARDS=str(dashboards),
                POLYSIA_ALERTING=str(alerting))
     command = compose_args(monitor, DIRECTORY)
@@ -181,8 +220,13 @@ def provision(project, port, image, *, stop=False, quiet=False):
         present("Running", "Preparing the private monitoring services and Grafana overview.", stream=sys.stderr)
     output = subprocess.DEVNULL if quiet else None
     try:
-        subprocess.run(command + ["build", "grafana"], env=env, check=True, timeout=600, stdout=output, stderr=output)
-        subprocess.run(command + ["up", "-d", "--wait", "--wait-timeout", "130"], env=env, check=True, timeout=600, stdout=output, stderr=output)
+        if not reusable_grafana(monitor, inputs):
+            subprocess.run(command + ["build", "grafana"], env=env, check=True, timeout=600,
+                           stdout=output, stderr=output)
+        subprocess.run(command + ["up", "-d", "--no-build", "--wait", "--wait-timeout", "130"],
+                       env=env, check=True, timeout=600, stdout=output, stderr=output)
+        if not reusable_grafana(monitor, inputs):
+            raise InstallError("Grafana build inputs or installed image differ. Check the monitoring project.")
     except (OSError, subprocess.SubprocessError) as exc:
         raise InstallError("Monitoring setup is incomplete. Check the monitoring project's service logs.") from exc
     connection = HTTPConnection("127.0.0.1", int(monitor_port), timeout=6)
