@@ -776,6 +776,7 @@ test("retain verified cash and focus when evidence, dates or the connection fail
   const run = workspace.linked_runs.find(
     (link: { draft_id: string }) => link.draft_id === "550abb4a-116e-49b6-9f8b-b47e7987e921"
   ).run_id
+  await page.clock.install()
   await page.goto("/")
   await page.getByRole("link", { name: "Independent", exact: true }).click()
   const filter = page.getByLabel("Filter this page")
@@ -853,6 +854,15 @@ test("retain verified cash and focus when evidence, dates or the connection fail
   await expect(page.getByText(/Opening cash 6.00.*Closing cash 2.000400/)).toBeVisible()
   expect(await independentDownload(page, "period")).toEqual(served)
   expect(served.period.journal_through_seq).toBe(lifetime.journal.at(-1).seq)
+  const reads: string[] = []
+  page.on("request", (request) => {
+    const url = new URL(request.url())
+    if (url.pathname === "/api/run-export")
+      reads.push(url.searchParams.has("from") ? "period" : "lifetime")
+  })
+  await page.clock.fastForward(31000)
+  await expect(button("Lifetime")).toBeVisible()
+  expect(reads).toEqual([])
   expect(served.observations[0].event.source_ms).toBe(Date.parse("2026-12-13T23:59:59.995Z"))
   await page
     .getByRole("button", {
@@ -997,7 +1007,12 @@ test("retain verified cash and focus when evidence, dates or the connection fail
   await expect(from).toHaveValue("2026-12-12")
   await expect(page.getByText("Available at export", { exact: false })).toBeVisible()
   await expect(cash).toBeVisible()
+  reads.length = 0
+  const returning = page.waitForResponse((response) => response.url().includes("run-export?"))
   await button("Lifetime").click()
+  await (await returning).finished()
+  expect(reads).toEqual(["lifetime"])
+  await expect(button("Pause entries")).toBeEnabled()
   await button("Back to simulations").click()
   await expect(filter).toHaveValue(run)
   await expect(open).toBeFocused()

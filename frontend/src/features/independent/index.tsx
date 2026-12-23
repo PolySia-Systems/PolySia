@@ -243,9 +243,11 @@ function Positions({ snapshot }: { snapshot: Snapshot }) {
 
 function Detail({ id, activity }: { id: string; activity: ControlActivity }) {
   const [dates, setDates] = useState<Interval>()
-  const { query: all } = useReport(id)
   const { query: result, lastVerified } = useReport(id, dates, !!dates)
-  const report = dates && lastVerified && "period" in lastVerified ? lastVerified : all.data
+  const period = dates && lastVerified && "period" in lastVerified ? lastVerified : undefined
+  // A dated export fetches its own ledger if the verified journal no longer covers its cutoff.
+  const { query: all } = useReport(id, undefined, !period)
+  const report = period ?? all.data
   const active = dates ? result : all
   const offline = useReportOffline() || active.isPaused
   const historical = offline || active.isFetching || !!active.error
