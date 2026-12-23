@@ -1,84 +1,12 @@
 """An explicitly granted research recording uses the ordinary, independent Shadow engine."""
 
-from dataclasses import dataclass
-from decimal import Decimal
 from time import monotonic_ns
 
 from polysia import discovery_copy as copies, discovery_peers as peers, discovery_recording as raw
-from polysia import shadow, shadow_cycle, shadow_store
+from polysia import shadow_cycle, shadow_store
 from polysia.discovery_sample import digest
 from polysia.errors import Failure, WorkspaceError
 from polysia.foundation import connect, required_package_version
-from polysia.research import ResearchTrial
-from polysia.storage_schema import INVALID_SEARCH
-
-
-@dataclass(frozen=True)
-class Permit:
-    identity: dict
-    generation: int
-    trial: ResearchTrial
-
-    def check(self, db, *, final=False):
-        """Do not hold admission or control locks during matching. Fence the commit after any wait."""
-        from polysia.discovery_search import NOW, conflict
-
-        if final:
-            db.execute("SELECT singleton FROM read_policy WHERE singleton FOR SHARE")
-            db.execute("SELECT id FROM discovery_searches WHERE id=%s FOR SHARE", (self.identity["search"],))
-        row = db.execute(
-            f"""SELECT s.scope->'trial'
-            FROM discovery_searches s CROSS JOIN schema_metadata m CROSS JOIN read_policy p
-            WHERE s.id=%s AND s.lifetime=m.instance_id AND p.singleton AND NOT p.held
-              AND s.generation=%s AND s.phase='running' AND s.created_ms<={NOW}
-              AND {NOW}<least(s.expires_ms,s.lease_ms)
-              AND NOT ({INVALID_SEARCH})""",
-            (self.identity["search"], self.generation),
-        ).fetchone()
-        if not row or row[0] != self.trial.model_dump():
-            raise conflict()
-
-
-def reserve(search, generation, trial, address, start, tapes):
-    """The committed run itself is the debit. Allocate all arms or none, even on a lost reply."""
-    from polysia.discovery_search import conflict, has_capacity, locked, PAGE_BYTES
-
-    identity = dict(search=str(search), input=digest(tapes))
-    grant = Permit(identity, generation, trial)
-    with locked() as (cur, _):
-        db = cur.connection
-        grant.check(db)
-        runs = db.execute(
-            "SELECT id,config FROM shadow_runs WHERE config#>>'{research,search}'=%s", (str(search),)
-        ).fetchall()
-        group = [(k, c) for k, c in runs if c["research"]["input"] == identity["input"]]
-        old = {c["research"]["role"]: k for k, c in group}
-        if group and (len(group) != len(old) or set(old) != set(tapes)):
-            raise conflict()
-        if not group and (
-            len(runs) + len(tapes) > trial.max_runs or not has_capacity(cur, len(tapes) * PAGE_BYTES)
-        ):
-            return {}
-        batch = {}
-        for role in tapes:
-            permit = Permit(dict(identity, role=role), generation, trial)
-            key = old.get(role)
-            if not key:
-                key = shadow_store.create(
-                    db,
-                    leader=address,
-                    budget=Decimal(trial.budget_usd),
-                    entry=Decimal(trial.entry_usd),
-                    policy=trial.policy,
-                    source="replay",
-                    start_ms=start,
-                    sizing={"mode": "mirror"} if role == "mirror" else None,
-                    reference_run=batch["mirror"][0] if role == "follower" else None,
-                    permit=permit,
-                )
-            batch[role] = key, permit
-        grant.check(db, final=True)
-        return batch
 
 
 def leg(key, permit, tape):
@@ -100,7 +28,7 @@ def leg(key, permit, tape):
     if state["pending"]:
         shadow_cycle.recover(key, permit=permit)
     if len(prior) < len(tape):
-        shadow.replay(key, tape[len(prior) :], permit=permit)
+        shadow_cycle.replay(key, tape[len(prior) :], permit=permit)
     with connect() as db:
         result = copies.read_leg(db, key, *shadow_store.read(db, key))
     if {r["id"]: r for r in result["events"]} != {r["id"]: r for r in tape}:
@@ -108,11 +36,11 @@ def leg(key, permit, tape):
     return result
 
 
-def execute(search, generation, trial, address, batch, page):
+def execute(reserve, address, batch, page):
     facts, tapes = raw.recording(batch, address, page)
     if not tapes:
         return facts, None, "coverage"
-    runs = reserve(search, generation, trial, address, batch.start_ms, tapes)
+    runs = reserve(address, batch.start_ms, tapes)
     if not runs:
         return facts, None, "capacity"
     ordinary = leg(*runs["follower"], tapes["follower"])
@@ -168,7 +96,7 @@ def account(search, size, elapsed=None):
             WHERE reference=%s""", (size, elapsed or 0, 1 if elapsed is None else -1, search))
 
 
-def capture(search, generation, trial, targets, page, previous, cutoff, work=None):
+def capture(search, trial, targets, page, previous, cutoff, *, reserve, work=None):
     """Only a granted check consumes the file. Views read the dated publication."""
     started = monotonic_ns()
     batch, status, size = raw.read_batch(cutoff)
@@ -178,14 +106,14 @@ def capture(search, generation, trial, targets, page, previous, cutoff, work=Non
     account(search, size)
     try:
         if batch:
-            process(search, generation, trial, targets, page, previous, batch)
+            process(trial, targets, page, previous, batch, reserve=reserve)
             if work and page["recording"]["status"] == "complete":
                 work.timing = batch.timing
     finally:
         account(search, 0, (monotonic_ns() - started + 999999) // 1_000_000)
 
 
-def process(search, generation, trial, targets, page, previous, batch):
+def process(trial, targets, page, previous, batch, *, reserve):
     prior = (previous or {}).get("recording", {})
     meter = page["recording"]
     selected = [a for a in dict.fromkeys(targets) if a in batch.sources and a in page.get("automatic", {})]
@@ -212,7 +140,7 @@ def process(search, generation, trial, targets, page, previous, batch):
     candidates, replaced = {}, set()
     for address in selected:
         try:
-            facts, follower, state = execute(search, generation, trial, address, batch, page)
+            facts, follower, state = execute(reserve, address, batch, page)
             entry = page["automatic"][address]
             entry["wallet_inventory"] = facts.pop("wallet_inventory")
             if follower:

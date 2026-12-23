@@ -13,7 +13,6 @@ import os
 from pathlib import Path
 from typing import Annotated, Literal
 
-from polymarket.models.data.activity import TradeActivity
 from pydantic import Field
 
 from polysia import discovery_measures as amounts, discovery_sample as sample
@@ -264,19 +263,14 @@ def recording(batch, address, public):
         fills = []
         buys = {}
         for trade in instrument.trades:
-            row = TradeActivity.model_validate(trade.activity)
+            row = sample.recorded_trade(trade.activity)
             when = milliseconds(row.timestamp)
             asset, index = str(row.asset_id), row.outcome_index
             require(
                 row.wallet.lower() == address
                 and condition_key(row.condition_id) == condition
-                and index in (0, 1)
                 and assets[index] == asset
                 and batch.start_ms < when <= trade.received_ms <= batch.end_ms
-                and 0 < row.price <= 1
-                and 0 < row.shares <= 10**9
-                and 0 <= row.amount <= 10**12
-                and all(-18 <= v.as_tuple().exponent <= 12 for v in (row.price, row.shares, row.amount))
                 and (not resolved or when < resolved.source_ms)
             )
             tx, side = row.transaction_hash.lower(), str(row.side)

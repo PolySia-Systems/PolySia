@@ -24,6 +24,7 @@ from polysia.api.models import SearchHistory, StartSearch, ChangeSearch
 from polysia.errors import WorkspaceError
 from polysia.foundation import connect
 from polysia.initialize import initialize_schema
+from polysia.research import ResearchTrial
 from polysia.shadow_period import DAY
 from tests.qa_database import database_enabled
 from tests.research_fixture import Page, PublicObservations
@@ -412,12 +413,12 @@ class Inputs(TestCase):
         page = dict(automatic={a: dict(panel="manual") for a in (B, c)} | {A: {}},
                     panels={"manual": {"members": [B, c]}}, peer_inputs={B: {}, c: {}})
         invalid = raw.Batch.model_validate(dict(batch, wallets=[dict(address=A)]))
-        trial = trials.ResearchTrial(max_runs=6, policy="hold_to_resolution",
-                                     entry_usd="5.00", budget_usd="50.00")
+        trial = ResearchTrial(max_runs=6, policy="hold_to_resolution",
+                              entry_usd="5.00", budget_usd="50.00")
         previous = None
         for _ in range(2):
             current = dict(deepcopy(page), rows=[], recording=dict(wallets={}))
-            trials.process(None, None, trial, [A], current, previous, invalid)
+            trials.process(trial, [A], current, previous, invalid, reserve=self.fail)
             self.assertEqual(current["recording"]["wallets"][A]["status"], "invalid")
             self.assertEqual(current["panels"], page["panels"])
             self.assertEqual(current["automatic"][B]["panel"], "manual")
@@ -700,7 +701,7 @@ class AutomaticResearch(TestCase):
             generation, _ = jobs.claim(search)
 
             def allocate(epoch):
-                return trials.reserve(search, epoch, request.trial, A, START, source)
+                return jobs.reserve_trial(search, epoch, request.trial, A, START, source)
 
             original = allocate(generation)
             key, permit = original["follower"]
@@ -734,7 +735,7 @@ class AutomaticResearch(TestCase):
                         self.assertTrue(jobs.debit(search, epoch, db, self.lifetime, self.now, 1))
                     current = page(i, self.now)
                     if i == 2:
-                        trials.capture(search, epoch, request.trial, [], current, None, self.now)
+                        trials.capture(search, request.trial, [], current, None, self.now, reserve=self.fail)
                         self.assertEqual(current["recording"]["status"], "missing")
                     jobs.checkpoint(search, epoch, i, current)
                 status = jobs.inspect(self.search)
@@ -752,7 +753,7 @@ class AutomaticResearch(TestCase):
                 self.assertEqual(usage(first), 3)
                 jobs.NOW = f"{self.now}::bigint"
                 epoch, _ = jobs.claim(search)
-                second = trials.reserve(search, epoch, request.trial, B, START, tapes(1))
+                second = jobs.reserve_trial(search, epoch, request.trial, B, START, tapes(1))
                 self.assertEqual(usage(first), 6)
                 self.now += jobs.LEASE_MS + 1
                 jobs.NOW = f"{self.now}::bigint"
@@ -780,7 +781,7 @@ class AutomaticResearch(TestCase):
             request = StartSearch.model_validate(self.grant())
             search, _ = jobs.submit(request)
             generation, _ = jobs.claim(search)
-            arms = trials.reserve(search, generation, request.trial, A, START, tapes)
+            arms = jobs.reserve_trial(search, generation, request.trial, A, START, tapes)
             follower = trials.leg(*arms["follower"], tapes["follower"])
             mirror = trials.leg(*arms["mirror"], tapes["mirror"])
         good = copies.compare(follower, mirror)

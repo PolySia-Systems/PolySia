@@ -1,7 +1,9 @@
 """Durable, finite grants for the bounded overall Predictions search."""
 
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal
 from functools import partial
 from itertools import batched
 from uuid import UUID
@@ -287,6 +289,72 @@ def cadence(scope):
     if scope["cycles"] <= 2:
         return INTERVAL_MS
     return max(INTERVAL_MS, scope["minutes"] * 60_000 // scope["cycles"])
+
+
+@dataclass(frozen=True)
+class TrialPermit:
+    identity: dict
+    generation: int
+    trial: ResearchTrial
+
+    def check(self, db, *, final=False):
+        """Do not hold admission or control locks during matching. Fence the commit after any wait."""
+        if final:
+            db.execute("SELECT singleton FROM read_policy WHERE singleton FOR SHARE")
+            db.execute("SELECT id FROM discovery_searches WHERE id=%s FOR SHARE", (self.identity["search"],))
+        row = db.execute(
+            f"""SELECT s.scope->'trial'
+            FROM discovery_searches s CROSS JOIN schema_metadata m CROSS JOIN read_policy p
+            WHERE s.id=%s AND s.lifetime=m.instance_id AND p.singleton AND NOT p.held
+              AND s.generation=%s AND s.phase='running' AND s.created_ms<={NOW}
+              AND {NOW}<least(s.expires_ms,s.lease_ms)
+              AND NOT ({INVALID_SEARCH})""",
+            (self.identity["search"], self.generation),
+        ).fetchone()
+        if not row or row[0] != self.trial.model_dump():
+            raise conflict()
+
+
+def reserve_trial(search, generation, trial, address, start, tapes):
+    """The committed run itself is the debit. Allocate all arms or none, even on a lost reply."""
+    from polysia import shadow_store
+
+    identity = dict(search=str(search), input=sample.digest(tapes))
+    grant = TrialPermit(identity, generation, trial)
+    with locked() as (cur, _):
+        db = cur.connection
+        grant.check(db)
+        runs = db.execute(
+            "SELECT id,config FROM shadow_runs WHERE config#>>'{research,search}'=%s", (str(search),)
+        ).fetchall()
+        group = [(k, c) for k, c in runs if c["research"]["input"] == identity["input"]]
+        old = {c["research"]["role"]: k for k, c in group}
+        if group and (len(group) != len(old) or set(old) != set(tapes)):
+            raise conflict()
+        if not group and (
+            len(runs) + len(tapes) > trial.max_runs or not has_capacity(cur, len(tapes) * PAGE_BYTES)
+        ):
+            return {}
+        batch = {}
+        for role in tapes:
+            permit = TrialPermit(dict(identity, role=role), generation, trial)
+            key = old.get(role)
+            if not key:
+                key = shadow_store.create(
+                    db,
+                    leader=address,
+                    budget=Decimal(trial.budget_usd),
+                    entry=Decimal(trial.entry_usd),
+                    policy=trial.policy,
+                    source="replay",
+                    start_ms=start,
+                    sizing={"mode": "mirror"} if role == "mirror" else None,
+                    reference_run=batch["mirror"][0] if role == "follower" else None,
+                    permit=permit,
+                )
+            batch[role] = key, permit
+        grant.check(db, final=True)
+        return batch
 
 
 def run_count(cur, search):
@@ -601,8 +669,11 @@ def complete_sample(search,generation,page,work=None):
         if trial:
             if work:
                 work.processing()
-            discovery_trials.capture(search,generation,ResearchTrial.model_validate(trial),
-                                     [*tracked,*page.get("automatic",{})],page,prior,datetime_ms(page),work)
+            terms = ResearchTrial.model_validate(trial)
+            discovery_trials.capture(
+                search, terms, [*tracked, *page.get("automatic", {})], page, prior, datetime_ms(page),
+                reserve=partial(reserve_trial, search, generation, terms), work=work,
+            )
         return page
 
 

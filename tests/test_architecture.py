@@ -14,8 +14,7 @@ import grimp
 PACKAGE = Path(__file__).resolve().parents[1] / "polysia"
 FINANCIAL = {"execution_operator", "execution_recovery", "execution", "shadow_worker", "shadow_match", "joint_forward", "joint_shadow", "joint_exposure", "strategy_policy", "shadow_cycle"}
 PRESENTATION = {"server", "web", "api", "graphical", "backup_web", "monitoring"}
-RESEARCH = {"explore", "discovery_data", "discovery_detail", "selection_review", "watch_accounts", "discovery_schema",
-            "discovery_sample", "discovery_search", "discovery_timing", "discovery_measures", "discovery_copy", "discovery_peers", "discovery_capture", "discovery_history", "discovery_review"}
+RESEARCH = {"explore", "selection_review", "watch_accounts"}
 ADAPTERS = {"public_transport", "account_access", "public_http", "public_sdk", "public_books", "perps", "discovery_data", "discovery_detail", "explore", "wallet_positions",
             "watch_accounts", "shadow_public", "discovery_sample"}
 PROVIDER_CALLS = {"list_wallet_open_orders", "get_market", "get_order_book", "list_activity", "list_positions", "list_trader_leaderboard",
@@ -51,7 +50,7 @@ def violations(package):
         role = name.split(".")[0]
         if role in FINANCIAL:
             roots.add(module)
-        if role in PRESENTATION | RESEARCH:
+        if role.startswith("discovery_") or role in PRESENTATION | RESEARCH:
             targets.add(module)
         path = package.joinpath(*name.split("."))
         source = path / "__init__.py" if path.is_dir() else path.with_suffix(".py")
@@ -114,6 +113,10 @@ class Architecture(unittest.TestCase):
 
     def test_application_graph_and_single_submission_boundary(self):
         self.assertEqual(violations(PACKAGE), [])
+
+    def test_discovery_modules_stay_out_of_the_financial_graph(self):
+        issues = check_fixture(shadow_cycle="from fixture import discovery_trials", discovery_trials="")
+        self.assertIn("fixture.shadow_cycle -> fixture.discovery_trials", issues)
 
     def test_indirect_import_cycle_through_package_reexport(self):
         modules = {"shadow_worker": "def later(): from .helpers import acquire",

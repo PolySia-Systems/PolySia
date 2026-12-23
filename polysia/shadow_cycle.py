@@ -12,7 +12,7 @@ from polysia.strategy_policy import EXIT_ON_LATER_SALE
 from polysia.foundation import connect, validate_mode
 from polysia.public_identity import condition_key, outcome_key, token_id, public_trade_key, same_source_facts
 from polysia.shadow_capacity import omitted_sale, ordinary_room, quarantined_future_sale, remember_omitted_sale
-from polysia.shadow_evidence import require_sale_terms, validate_observation
+from polysia.shadow_evidence import MAX_EVENTS, require_sale_terms, validate_observation
 from polysia.shadow_store import SETTLEMENT_MS
 from polysia.shadow_store import PollOwner, append, cancel_unsent, check_control, check_generation, control_version, now_ms, read, save
 
@@ -307,6 +307,29 @@ def observe(run_id, event, *, source="replay", superseded=False, generation=None
         if not reason:
             return "recorded"
         return journal_skip(db, run_id, event, reason, intent_limit=not limited and state.get("intent_limit"))
+
+
+def replay(run_id, events, *, permit=None):
+    if not isinstance(events, list) or not 1 <= len(events) <= MAX_EVENTS:
+        raise ValueError(f"Supply a finite array of 1 to {MAX_EVENTS} observations")
+    with connect() as db:
+        cfg, _ = read(db, run_id)
+    if cfg["source"] != "replay":
+        raise ValueError("JSON replay is only available to replay runs")
+    for event in events:
+        validate_observation(event, sale_policy=cfg["policy"] == EXIT_ON_LATER_SALE)
+    # Later reliable sales already in the same delivered batch can supersede an unsent entry.
+    decisions = []
+    for event in events:
+        superseded = (cfg["policy"] == EXIT_ON_LATER_SALE and event.get("side") == "BUY" and any(
+                sale.get("side") == "SELL" and sale.get("leader") == cfg["leader"]
+                and sale.get("asset") == event.get("asset") and sale.get("received_ms") == event["received_ms"]
+                and event["source_ms"] <= sale["source_ms"] <= sale["received_ms"] for sale in events))
+        decision = observe(run_id, event, superseded=superseded, permit=permit)
+        if decision == "recorded":
+            recover(run_id, permit=permit)
+        decisions.append(decision)
+    return dict(decisions=decisions, run=str(run_id))
 
 
 def resolution_value(shares, payout):

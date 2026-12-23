@@ -12,6 +12,7 @@ from pydantic import BaseModel
 from polysia.projections import projected
 from polysia.strategy_policy import EXIT_ON_LATER_SALE, EXIT_POLICIES
 from polysia.shadow_coverage import observation_coverage
+from polysia.shadow_cycle import replay
 from polysia.shadow_capacity import entry_capacity
 from polysia.shadow_period import period_evidence
 
@@ -99,34 +100,6 @@ def report(run_id, *, export=False, dates=None):
                 with projected(db, model, query, args) as cursor:
                     out[name] = cursor.fetchall()
         return out
-
-
-def replay(run_id, events, *, permit=None):
-    from polysia.foundation import connect
-    from polysia.shadow_cycle import observe, recover
-    from polysia.shadow_evidence import MAX_EVENTS, validate_observation
-    from polysia.shadow_store import read
-
-    if not isinstance(events, list) or not 1 <= len(events) <= MAX_EVENTS:
-        raise ValueError(f"Supply a finite array of 1 to {MAX_EVENTS} observations")
-    with connect() as db:
-        cfg, _ = read(db, run_id)
-    if cfg["source"] != "replay":
-        raise ValueError("JSON replay is only available to replay runs")
-    for event in events:
-        validate_observation(event, sale_policy=cfg["policy"] == EXIT_ON_LATER_SALE)
-    # Later reliable sales already in the same delivered batch can supersede an unsent entry.
-    decisions = []
-    for event in events:
-        superseded = (cfg["policy"] == EXIT_ON_LATER_SALE and event.get("side") == "BUY" and any(
-                sale.get("side") == "SELL" and sale.get("leader") == cfg["leader"]
-                and sale.get("asset") == event.get("asset") and sale.get("received_ms") == event["received_ms"]
-                and event["source_ms"] <= sale["source_ms"] <= sale["received_ms"] for sale in events))
-        decision = observe(run_id, event, superseded=superseded, permit=permit)
-        if decision == "recorded":
-            recover(run_id, permit=permit)
-        decisions.append(decision)
-    return dict(decisions=decisions, run=str(run_id))
 
 
 def main(argv=None):
