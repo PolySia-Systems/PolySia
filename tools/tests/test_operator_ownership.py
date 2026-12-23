@@ -103,6 +103,8 @@ class OperatorOwnership(unittest.TestCase):
             return "unix:///var/run/docker.sock"
         if args[:2] == ("image", "ls"):
             return self.image
+        if args[0] == "run":
+            return "clear"
         if args[0] == "exec":
             return self.server
         raise AssertionError(args)
@@ -126,6 +128,30 @@ class OperatorOwnership(unittest.TestCase):
             self.rejected("install", "setup", "start")
         self.volumes.clear()
         self.assertEqual(workspace.preflight(PROJECT, "setup"), "")
+
+    @patch.dict(os.environ, {"POLYSIA_PORT": "18765"})
+    def test_repeat_install_rechecks_readiness_but_does_not_initialize_or_restart(self):
+        state = dict(ready=True, release={"source_revision": REVISION}, schema=14)
+        with patch("ops.status", return_value=state) as status, patch("ops.application") as initialize, \
+                patch("ops.start") as start, patch("ops.present"), patch("workspace.docker", side_effect=lambda *args:
+                    "clear" if args[:2] == ("exec", "app") else self.docker(*args)):
+            self.effects.return_value = "nobody"
+            ops.install(PROJECT, "18765", None)
+            self.monitor.assert_called_once()
+            self.assertEqual(status.call_count, 2)
+            initialize.assert_not_called()
+            start.assert_not_called()
+            self.effects.return_value = "unexpected"
+            with self.assertRaisesRegex(ops.InstallError, "owner"):
+                ops.install(PROJECT, "18765", None)
+            self.effects.return_value = "nobody"
+            self.services["shadow-worker"]["State"]["Running"] = False
+            self.assertEqual(ops.setup(PROJECT, install=True), (REVISION, IMAGE, False))
+            initialize.assert_not_called()
+        with patch("workspace.docker", side_effect=lambda *args:
+                   "held" if args[:2] == ("exec", "app") else self.docker(*args)), self.assertRaisesRegex(
+                       ops.InstallError, "hold"):
+            ops.install(PROJECT, "18765", None)
 
     def test_cross_major_and_stopped_service_marker(self):
         self.services["db"]["Config"]["Image"] = DB_REF.replace(f":{MAJOR}.", ":18.")

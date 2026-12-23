@@ -270,7 +270,27 @@ def resources(project, action, port, release, applications, config):
     return image, volumes, network, services
 
 
-def preflight(project, action, port=None):
+def check_update_hold(project, image, services, volumes):
+    state = project + "_update-state"
+    if state not in volumes:
+        return
+    root = "/run/polysia-update/state"
+    probe = ("python", "-B", "-c", "import os,sys; print('held' if 'workspace-hold.json' in "
+             "os.listdir(sys.argv[1]) else 'clear')", root)
+    for service in ("app", "shadow-worker"):
+        info = services.get(service)
+        if info and info["State"]["Running"]:
+            result = docker("exec", info["Id"], *probe)
+            break
+    else:
+        require(image, "Cannot verify the update hold without a matching image.")
+        result = docker("run", "--rm", "--pull", "never", "--network", "none", "--read-only",
+                        "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--mount",
+                        f"type=volume,source={state},target={root},readonly", image, *probe)
+    require(result == "clear", "Check the update hold with the installed release agent's status command.")
+
+
+def preflight(project, action, port=None, *, observed=None):
     """Return the immutable application image and a fingerprint for restore cleanup."""
     local_docker()
     revision = (ROOT / "polysia/release.txt").read_text(encoding="ascii").strip()
@@ -300,7 +320,12 @@ def preflight(project, action, port=None):
                     "The app, worker or local image differs. Inspect the staged update.")
     if image and not (services.keys() - {"db"}):
         verify_image(image, revision)
-    if action != "setup":
+    if action == "setup":
+        if image:  # Without a tag setup must build and repeat preflight first.
+            check_update_hold(project, image, services, volumes)
+        if observed is not None:
+            observed.update(services)
+    else:
         require(image, "The application image is unavailable. Use setup from the matching release.")
     return image
 

@@ -108,6 +108,8 @@ On first interactive use, Quick Install downloads up to 1.7 MB of locked PyPI wh
 
 Quick Install builds the locked runtime, initializes PostgreSQL, provisions Grafana, starts both application services and checks them for release identity and Shadow readiness. It reports monitoring failures separately and prints the readiness endpoint and Grafana port. The default monitoring port is the workspace port plus one. Override it with `POLYSIA_MONITOR_PORT`.
 
+Repeating install on a healthy matching release checks storage ownership, the update hold, service images and the current catalog. It skips initialization and leaves running product services in place. If only monitoring needs repair, use `python3 tools/ops.py monitoring start`. If a hold is present, inspect the installed update agent before retrying.
+
 [Connect from the laptop](#connect-and-verify). After interruption, repeat Quick Install with the same directory, project and port. For an existing release follow [staged update and recovery](docs/recovery.md).
 
 ## Run the development release

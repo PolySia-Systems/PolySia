@@ -115,11 +115,13 @@ def application(project, image, *, quiet=False, stderr=None):
                        stdout=subprocess.DEVNULL if quiet else sys.stderr, stderr=stderr)
 
 
-def setup(project, view=None):
+def setup(project, view=None, *, install=False):
     from workspace import preflight
+    port = os.getenv("POLYSIA_PORT", "18765")
+    services = {}
     with phase(view, "Check host and release ownership"):
-        revision = check_install(project, os.getenv("POLYSIA_PORT", "18765"))
-        image = preflight(project, "setup")
+        revision = check_install(project, port)
+        image = preflight(project, "setup", port, observed=services)
     expected = os.getenv("POLYSIA_TEST_PRELOADED_IMAGE")
     if expected and image != expected:
         raise InstallError("The preloaded qualification image is missing or changed.")
@@ -129,16 +131,30 @@ def setup(project, view=None):
             if not preflight(project, "setup"):
                 raise InstallError("The build did not produce the expected image. Check Docker image status.")
     with phase(view, "Initialize workspace storage"):
-        compose(project, "up", "-d", "--no-recreate", "--wait", "--wait-timeout", "90", "db",
-                quiet=bool(view))
-        image = preflight(project, "initialize")
+        running = {name for name, info in services.items() if info["State"]["Running"]}
+        if any(info["State"].get(key) for info in services.values()
+               for key in ("Paused", "Restarting", "Dead")):
+            raise InstallError("Inspect paused or unstable services before repeating setup.")
+        if not install or "db" not in running:
+            compose(project, "up", "-d", "--no-recreate", "--wait", "--wait-timeout", "90", "db",
+                    quiet=bool(view))
+            image = preflight(project, "initialize")
         psql = ("exec", "-T", "--user", "postgres", "db", "psql", "-X", "-v", "ON_ERROR_STOP=1",
                 "-d", "polysia")
         owner = compose(project, *psql, "-Atc",
                         "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname=current_database()",
                         capture=True).strip()
         if owner != "nobody":
+            if services or owner != "postgres":
+                raise InstallError("Unexpected database owner. Inspect the matching installation before retrying.")
             compose(project, *psql, "-f", "/docker-entrypoint-initdb.d/001-owner.sql", quiet=bool(view))
+        if install and {"db", "app"} <= running:
+            # /health reads the catalog in a fresh read-only transaction. Both containers
+            # and the immutable release were checked in this claim before trusting it.
+            state = status(project, port)
+            if not state.get("ready") or state.get("release", {}).get("source_revision") != revision:
+                raise InstallError("Check readiness with python3 tools/ops.py status before repeating install.")
+            return revision, image, "shadow-worker" in running
         if view:
             from operator_diagnostics import diagnostic_tail, initializer_failure
             try:
@@ -148,7 +164,7 @@ def setup(project, view=None):
                 raise InstallError(initializer_failure(project, tail)) from exc
         else:
             application(project, image)
-    return revision, image
+    return revision, image, False
 
 
 class InstallError(Exception):
@@ -186,7 +202,7 @@ def check_install(project, port):
 
 def install(project, port, view):
     started = monotonic()
-    revision, image = setup(project, view)
+    revision, image, running = setup(project, view, install=True)
     from monitor import provision
     monitoring_failure = None
     try:
@@ -195,8 +211,9 @@ def install(project, port, view):
     except (OSError, ValueError, subprocess.SubprocessError, InstallError) as exc:
         monitoring_failure = str(exc) if isinstance(exc, InstallError) else (
             f"Monitoring setup failed ({type(exc).__name__}). Read its status.")
-    with phase(view, "Start workspace and Shadow worker"):
-        start(project, port, view)
+    if not running:
+        with phase(view, "Start workspace and Shadow worker"):
+            start(project, port, view)
     with phase(view, "Verify both images and workspace readiness"):
         state = verify_install(project, port, revision)
     if view:

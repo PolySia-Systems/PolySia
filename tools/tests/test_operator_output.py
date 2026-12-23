@@ -33,7 +33,7 @@ class OperatorContract(unittest.TestCase):
             ops.check_install("example", 9100)
 
     def test_failed_companion_has_a_separate_repair_after_http_readiness(self):
-        with (patch("ops.terminal") as terminal, patch("ops.setup", return_value=("a"*40, "image")),
+        with (patch("ops.terminal") as terminal, patch("ops.setup", return_value=("a"*40, "image", False)),
               patch("monitor.provision", side_effect=ops.InstallError("Check monitoring logs.")),
               patch("ops.start") as start, patch("ops.verify_install", return_value=READY)):
             self.assertEqual(ops.install_entry("example", 9100), 1)
