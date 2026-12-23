@@ -242,6 +242,7 @@ def recording(batch, address, public):
     settlements = public.get("settlements", {})
     claims = defaultdict(Counter)
     supported = source.complete
+    replayable = source.complete
     orders, logs = batch.conflicts
     cash_known = True
     bought, purchased = 0, set()
@@ -253,12 +254,13 @@ def recording(batch, address, public):
         seen.update(dict.fromkeys(assets))
         resolved = instrument.resolution
         if resolved:
-            require(
+            # A disputed terminal value cannot price a copy. Closed transfers
+            # before resolution are independently reconciled by inventory().
+            replayable &= (
                 batch.start_ms < resolved.source_ms <= resolved.received_ms <= batch.end_ms
                 and binary_payouts(list(map(Decimal, resolved.payouts)))
+                and not sample.disputed(settlements, condition, 0, resolved.source_ms, resolved.payouts[0])
             )
-            # Complementary binary payouts are fixed by either leg.
-            require(not sample.disputed(settlements, condition, 0, resolved.source_ms, resolved.payouts[0]))
         fills = []
         buys = {}
         for trade in instrument.trades:
@@ -291,7 +293,8 @@ def recording(batch, address, public):
             key = (tx, asset, side)
             claims[key][when, condition, index, leg["shares"], leg["price"], row.event_slug] += 1
             if row.event_slug:
-                require(stamps.setdefault(row.event_slug, instrument.event_id) == instrument.event_id)
+                if stamps.setdefault(row.event_slug, instrument.event_id) != instrument.event_id:
+                    supported = replayable = False
             else:
                 supported = False
             fill, reconciled = settlement(row, trade, when)
@@ -326,7 +329,7 @@ def recording(batch, address, public):
                     complete=source.complete,
                 )
                 if instrument.market:
-                    require(condition_key(instrument.market.condition) == condition)
+                    replayable &= condition_key(instrument.market.condition) == condition
                     event["market"] = instrument.market.model_dump()
                 if (
                     trade.before
@@ -408,7 +411,7 @@ def recording(batch, address, public):
         leader_after_best=str(sum(leads.values()) - max([0, *leads.values()])) if supported else None,
         links=[["slug:" + slug, "event:" + event] for slug, event in sorted(stamps.items())],
     )
-    if not source.complete or not any(e["side"] == "BUY" for e in events):
+    if not replayable or not any(e["side"] == "BUY" for e in events):
         return facts, {}
     events.append(
         dict(

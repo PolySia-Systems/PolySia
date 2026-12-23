@@ -499,6 +499,29 @@ class Inputs(TestCase):
         self.assertEqual((inventory["total"], inventory["classified"], inventory["net"]), (4, 3, None))
         self.assertIn("follower", arms)
 
+    def test_disputed_replay_inputs_leave_closed_cash_intact(self):
+        packet = window(size=16)
+        market = packet["wallets"][0]["markets"][0]
+        resolution = market["resolution"]
+        when = stamp(resolution["source_ms"]).isoformat()
+        for changes in (dict(withheld=[hexa(1100)]),
+                        dict(outcomes={hexa(1100): dict(resolved=when, payouts=["0", "1"])})):
+            batch = raw.Batch.model_validate(packet)
+            for address, replay in ((A, False), (B, True)):
+                expected, _ = raw.recording(batch, address, dict(rows=[]))
+                facts, tapes = raw.recording(batch, address, dict(rows=[], settlements=changes))
+                self.assertEqual(facts["wallet_inventory"], expected["wallet_inventory"])
+                self.assertEqual(bool(tapes), replay)
+        for record, changes in ((resolution, dict(payouts=["1", "1"])),
+                                (resolution, dict(received_ms=packet["end_ms"] + 1)),
+                                (market["trades"][0]["activity"], dict(event_slug="e-1101")),
+                                (market["market"], dict(condition=hexa(9999)))):
+            with patch.dict(record, changes):
+                facts, tapes = self.normal(packet)
+                self.assertEqual(facts["wallet_inventory"]["result"]["net"], "20680000")
+                self.assertFalse(tapes)
+        self.assertIn("follower", self.normal(packet)[1])
+
     def test_tape_limit_preserves_verified_cash(self):
         self.assertEqual(len(self.normal(window(size=21))[1]["follower"]), 64)
         packet = window(size=22)
@@ -531,6 +554,7 @@ class AutomaticResearch(TestCase):
         self.calls = []
         self.listed = False
         self.absent = False
+        self.dispute = None
         with jobs.locked() as (_, state):
             self.lifetime = state["lifetime"]
         self.addCleanup(self.remove_grant, self.search)
@@ -584,7 +608,7 @@ class AutomaticResearch(TestCase):
                     SimpleNamespace(
                         condition_id=m["condition"],
                         status="resolved",
-                        was_disputed=False,
+                        was_disputed=m["condition"] == self.dispute,
                         payouts=tuple(map(Decimal, m["resolution"]["payouts"])),
                         resolved_at=stamp(m["resolution"]["source_ms"]),
                         last_updated_at=stamp(m["resolution"]["received_ms"]),
@@ -805,6 +829,30 @@ class AutomaticResearch(TestCase):
             read.assert_not_called()
             with jobs.locked() as (cur, _):
                 self.assertEqual(jobs.run_count(cur, search), 0)
+
+    def test_withheld_payout_preserves_verified_sales_and_the_other_wallet(self):
+        self.dispute = hexa(1100)
+        with (
+            TemporaryDirectory() as folder,
+            data.sdk_factory.set(self.provider()),
+            self.clock(),
+            patch.object(jobs, "NOW", f"{self.now}::bigint"),
+            patch.dict(os.environ, POLYSIA_DISCOVERY_RECORDING=str(Path(folder) / "input.json")),
+        ):
+            Path(folder, "input.json").write_text(json.dumps(self.batch), encoding="utf-8")
+            search, _ = jobs.submit(StartSearch.model_validate(self.grant()))
+            jobs.execute(search)
+            result = SearchHistory.model_validate(jobs.inspect(self.search))
+            buyers = {entry.address: entry.automatic for entry in result.sample.buyers}
+            wallet = buyers[A].wallet_inventory
+            self.assertEqual((wallet.result.net, wallet.gross_buys, wallet.result.classified),
+                             ("20680000", "32000000", 16))
+            self.assertIsNone(buyers[A].copy_result)
+            self.assertEqual(buyers[A].qualification.state, "unknown")
+            self.assertIsNotNone(buyers[B].copy_result)
+            self.assertEqual(result.record.recording.tested, 1)
+            with jobs.locked() as (cur, _):
+                self.assertEqual(jobs.run_count(cur, search), 3)
 
     def test_expired_worker_cannot_pause_the_replacement(self):
         self.batch = window(size=2)
