@@ -253,6 +253,7 @@ class LimitSearch(SearchReference):
 
 class AppliedSearch(SearchReference):
     trial: ResearchTrial = None
+    runs: int = 0
     settlements: bool = False
     enrich: bool = False
     search: Identifier
@@ -294,7 +295,16 @@ class SearchGrant(Strict):
     current: bool
 
 
+class RecordingStatus(Strict):
+    status: Literal["missing", "clock", "outside", "invalid", "complete"]
+    tested: int
+    invalid: int
+    limited: int
+    incomplete: int
+
+
 class SampleRecord(Strict):
+    recording: RecordingStatus | None = Field(default=None, exclude_if=is_none)
     cycle: int
     used: int
     late_ms: int

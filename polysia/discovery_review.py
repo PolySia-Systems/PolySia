@@ -127,7 +127,7 @@ class Check(Strict):
 
 
 class Control(Strict):
-    method: Literal["research", "board", "weekly", "pnl", "turnover", "seed"]
+    method: discovery_cost.Method
     eligible: int
     picks: list[Address]
     off_board: int
@@ -157,6 +157,7 @@ class ReviewYield(Strict):
 
 class Schedule(Strict):
     planned: int
+    unmeasured_runs: int
     run_count: int
     recording_bytes: int
     compute_ms: int
@@ -171,7 +172,7 @@ class Schedule(Strict):
 
 
 def schedule(records, *, as_of=None, spent=None):
-    """Count surviving gross signals per scheduled slot, never skill or transfer.
+    """Keep the original gross screen separate from the dated joint decision.
 
     A missed slot contributes no observed signal. The empty slot count stays
     separate from tested failures and from unknown outcomes of actual picks.
@@ -185,8 +186,6 @@ def schedule(records, *, as_of=None, spent=None):
     planned = first.get("planned",reviews)
     if as_of is not None:
         reviews = max(reviews,min(planned,(as_of-first["created_ms"])//interval))
-    for slot,item in indexed.items():
-        indexed[slot] = dict(item,as_of=as_of or records[-1]["sealed_ms"])
     total_cost = records[-1]["attempts"] if spent is None else spent
     summaries = []
     for name in first["slots"]:
@@ -226,12 +225,14 @@ def schedule(records, *, as_of=None, spent=None):
                 attempts_per_observation=(total_cost, observed) if observed else None,
             )
         )
+    usage = records[-1].get("usage", {})
     return Schedule(
         planned=planned,
+        unmeasured_runs=usage.get("pending", 0),
         run_count=max(item.get("runs",0) for item in records),
-        recording_bytes=sum(item.get("recording_bytes",0) for item in records),
+        recording_bytes=usage.get("bytes", 0),
         retained_bytes=sum(item.get("retained_bytes",0) for item in records),
-        compute_ms=sum(item.get("compute_ms",0) for item in records),
+        compute_ms=usage.get("compute_ms", 0),
         interval_ms=interval,
         reviews=reviews,
         completed=len(records),
@@ -550,10 +551,16 @@ def qualify(page, previous, sealed, now, cycle):
     inputs = page.get("peer_inputs") or {}
     # Only identities in the grant's bounded recordings need to persist across empty pages.
     seen = set(prior.get("spent", ()))
-    groups = discovery_peers.replay_links(inputs) if run["wallets"] else []
-    run["spent"] = sorted(seen.union(key for group in groups for key in group))
-    seen.update(k for row in (previous or {}).get("rows", ()) for k in discovery_peers.identifiers(row))
+    groups = discovery_peers.replay_links({
+        a: inputs[a] for a, w in run["wallets"].items() if w["status"] == "tested" and a in inputs
+    })
+    active = {key for group in groups for key in group}
+    run["spent"] = sorted(seen | active)
     current = [discovery_peers.identifiers(row) for row in page["rows"]]
+    # A cached window is not its own prior. New public aliases can still join
+    # either side of its matched comparison to an already spent event.
+    _, revised = discovery_peers.linkage(current + groups, seen - active)
+    seen.update(k for row in (previous or {}).get("rows", ()) for k in discovery_peers.identifiers(row))
     # A linked sibling, delayed delivery or correction is economic evidence only.
     for row, keys in zip(page["rows"], current, strict=True):
         if sealed and milliseconds(datetime.fromisoformat(row["at"])) <= sealed:
@@ -569,10 +576,24 @@ def qualify(page, previous, sealed, now, cycle):
             wallet["basis"] = sample.digest([item["wallet_inventory"]["source"],item.get("panel"),
                 item.get("copy_result"),wallet.get("delay"),page["rejected"]])
         before = prior.get("wallets",{}).get(address,{})
+        panel = page.get("panels",{}).get(item.get("panel"),{})
+        member = next((p for p in panel.get("members",()) if p["address"]==address),{})
+        participants = {address, *(pair["wallet"] for pair in member.get("pairs", ()))}
+
+        def linked(excluded):
+            return any(not inputs.get(w, {}).get("complete")
+                       or any(not excluded.isdisjoint(group) for group in inputs[w]["links"])
+                       for w in participants)
+
         if cached and wallet.get("basis") and wallet["basis"]==before.get("basis"):
             verdict = dict(cached)
             if verdict["expires_ms"] and now >= verdict["expires_ms"]:
                 verdict.update(state="expired",reason="age")
+            elif verdict["state"] in ("waiting", "confirmed") and linked(revised):
+                if verdict["state"] == "waiting":
+                    anchors.pop(address, None)
+                    verdict["selected_ms"] = None
+                verdict.update(state="unknown", reason="linked")
             item["qualification"] = verdict
             continue
         # A revised selection window cannot supply its own holdout, even after an empty check.
@@ -589,8 +610,6 @@ def qualify(page, previous, sealed, now, cycle):
         copy = item["copy_result"]
         account = item["wallet_inventory"]
         proof = copy["proof"]
-        panel = page.get("panels",{}).get(item.get("panel"),{})
-        member = next((p for p in panel.get("members",()) if p["address"]==address),{})
         rank = member.get("priority")
         context = sample.digest([wallet["context"],proof["settings"]])
         expires = account["end_ms"] + sample.LIGHT_DAYS * 86_400_000
@@ -611,9 +630,7 @@ def qualify(page, previous, sealed, now, cycle):
         if not rank or rank["events"]!=proof["event_count"] or page["rejected"]:
             verdict.update(reason="coverage")
             continue
-        participants = {address, *(pair["wallet"] for pair in member["pairs"])}
-        if any(not inputs[w]["complete"] or any(not blocked.isdisjoint(group) for group in inputs[w]["links"])
-               for w in participants):
+        if linked(blocked):
             verdict.update(reason="linked")
             continue
         if int(rank["without_best"])<=0:
@@ -661,7 +678,6 @@ def freeze(snapshot, search, cycle, created_ms, interval_ms):
     return dict(
         method=METHOD,
         qualifications=qualifications,
-        recording_bytes=meter.get("bytes",0), compute_ms=meter.get("compute_ms",0),
         signals=signals,
         search=str(search),
         cycle=cycle,

@@ -6,7 +6,7 @@ from decimal import ROUND_FLOOR, Decimal
 from polysia import discovery_measures as metrics
 from polysia.public_identity import condition_key, outcome_key, public_trade_key, same_condition, valid_event_id
 from polysia.discovery_sample import digest
-from polysia.pricing import MAX_DELAY_MS
+from polysia.pricing import MAX_DELAY_MS, book_prices
 from polysia.shadow_period import DAY
 
 
@@ -31,6 +31,13 @@ def decisions(events):
         book = first.get("prior_book") or first.get("book") or {}
         market = first.get("market") or {}
         at = first["source_ms"]
+        if first.get("prior_book"):
+            try:
+                prices, issue = book_prices(book, one_sided=True)
+                if issue or "ask" not in prices:
+                    continue
+            except (ValueError, ArithmeticError, KeyError, TypeError):
+                continue
         if (
             # An opaque ID gives no economic ordering within a timestamp or fragment interval.
             any(e is not first and e["source_ms"] <= first.get("source_until_ms", at) for e in buys)

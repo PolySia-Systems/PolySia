@@ -191,7 +191,21 @@ def settlement_clocks(events, end):
     ]
 
 
-def recording(batch, source, public):
+def conflicting_orders(sources):
+    """Partial fills can share an order. They cannot change its owner, instrument or side."""
+    bindings, conflicts = {}, set()
+    for source in sources:
+        for market in source.markets:
+            for trade in market.trades:
+                if (r := trade.receipt) and r.order == trade.order and r.wallet == source.address:
+                    key = (source.address, r.asset, r.side)
+                    original = bindings.setdefault(r.order, key)
+                    if original != key:
+                        conflicts.update((original[0], source.address))
+    return conflicts
+
+
+def recording(batch, source, public, *, conflicts=None):
     """Return all supported observations for one wallet. A missing receipt never creates zero costs."""
     address = source.address
     events, inventories = [], []
@@ -201,7 +215,8 @@ def recording(batch, source, public):
     verified = settlements.get("reused", {}) | settlements.get("outcomes", {})
     claims = defaultdict(Counter)
     supported = source.complete
-    cash_known = True
+    orders_valid = address not in (conflicting_orders([source]) if conflicts is None else conflicts)
+    cash_known = orders_valid
     bought, purchased = 0, set()
     for instrument in source.markets:
         condition, assets = instrument.condition, instrument.outcomes
@@ -281,8 +296,8 @@ def recording(batch, source, public):
                 clock="recorded",
             )
             if side == "BUY":
-                terms.add((tuple(sorted(instrument.tags)), index, trade.receipt.role if fill else None))
-                if fill:
+                terms.add((tuple(sorted(instrument.tags)), index, trade.receipt.role if fill and orders_valid else None))
+                if fill and orders_valid:
                     event["role"] = trade.receipt.role
                 buys[asset] = index
                 event.update(

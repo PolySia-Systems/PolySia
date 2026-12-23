@@ -2,15 +2,35 @@
 
 from dataclasses import dataclass, field
 from time import monotonic_ns
+from typing import get_args, Literal
 
 from polysia.research import Strict
+
+Method = Literal["research", "board", "weekly", "pnl", "turnover", "seed"]
+CORE = ("all", "week", "sample")
 
 
 @dataclass
 class Work:
     started: int = field(default_factory=monotonic_ns)
     reads: list = field(default_factory=list)
+    demand: dict = field(default_factory=dict)
     charged: int = 0
+
+    def elapsed(self):
+        return (monotonic_ns() - self.started + 999999) // 1000000
+
+    def request(self, method, *sources):
+        requests = self.demand.setdefault(method, {})
+        at = self.elapsed()
+        for source in sources:
+            requests.setdefault(source, at)
+
+    def begin(self):
+        # All six arms request the audit frame at admission. Follow-up demand
+        # is recorded separately once each arm can identify its own candidates.
+        for method in get_args(Method):
+            self.request(method, *CORE, "settle")
 
     def read(self, source, operation, *args):
         start = monotonic_ns()
@@ -22,7 +42,7 @@ class Work:
         self.reads.append(
             dict(
                 source=source,
-                at=(start - self.started) // 1000000,
+                available=(start - self.started + 999999) // 1000000,
                 duration=duration,
                 units=self.charged - before,
             )
@@ -30,7 +50,7 @@ class Work:
         return result
 
 
-def compare_requests(requests, deadline, limit):
+def compare_requests(requests, deadline, limit, *, processing=0):
     """Cold starts are independent. Shared physical charges come only from the grant counter."""
     answers = {}
     for method, facts in requests.items():
@@ -47,26 +67,27 @@ def compare_requests(requests, deadline, limit):
                 break
             spent += cost
             ready = max(ready, max(request["at"], request.get("available", 0)) + request["duration"])
+        if ready is not None:
+            ready += processing
         answers[method] = dict(units=spent, ready=ready, timely=ready is not None and ready <= deadline)
     return answers
 
 
-def costs(work, slots, audit, remaining, limit):
-    if not work or not {"all", "week", "sample"} <= {r["source"] for r in work.reads}:
+def costs(work, slots, audit, remaining, limit, *, delivered=None):
+    if not work or not set(CORE) <= {r["source"] for r in work.reads}:
         return {}
     # The audit needs both boards and the same public frame for every method.
     # A method only gets charged for optional follow-up it could use.
-    requests = {
-        method: [
-            r
-            for r in work.reads
-            if r["source"] in ("all", "week", "sample", "settle")
-            or r["source"] in picks
-            or r["source"] in audit
-        ]
-        for method, picks in slots.items()
-    }
-    return compare_requests(requests, remaining, limit)
+    requests = {}
+    for method, picks in slots.items():
+        demand = work.demand.get(method, {})
+        facts = [r for r in work.reads if r["source"] in (*CORE, "settle", *picks, *audit)]
+        if all(r["source"] in demand for r in facts):
+            requests[method] = [dict(r, at=demand[r["source"]]) for r in facts]
+    last = max(r["available"] + r["duration"] for r in work.reads)
+    # Include the observed tail through simulation, matching and delivery to the archive.
+    processing = max(0, max(work.elapsed(), delivered or 0) - last)
+    return compare_requests(requests, remaining, limit, processing=processing)
 
 
 class Qualified(Strict):
@@ -96,11 +117,11 @@ def current(indexed, name, reviews, first, total):
     counts = []
     first_ms = None
     unknown = expired = retained = recovered = lost = timely = priced = units = comparable = 0
-    selected_at = {}
+    selected_at, expiry = {}, {}
     audit, missed, unresolved = set(), set(), set()
     for slot in range(reviews):
         record = indexed.get(slot)
-        if record is None:
+        if record is None or record["sealed_ms"] > record.get("review_ms", record["sealed_ms"]):
             counts.append(0)
             unknown += len(enrolled)
             unresolved.update(audit - enrolled)
@@ -115,13 +136,17 @@ def current(indexed, name, reviews, first, total):
             selected_at.setdefault(address, record.get("cycle", slot + 1))
             enrolled.add(address)
         audit.update(record.get("audit", ()))
-        cutoff = first["created_ms"] + (slot + 1) * first["interval_ms"]
+        cutoff = record.get("review_ms", record["sealed_ms"])
         decisions = record.get("qualifications", {})
         seen = set()
         for address in enrolled | audit:
             item = decisions.get(address, {})
             state = item.get("state", "unknown")
-            if item.get("expires_ms") and min(cutoff, record.get("as_of", cutoff)) >= item["expires_ms"]:
+            if item.get("expires_ms"):
+                expiry[address] = item["expires_ms"]
+            # The fixed cutoff is independent of the reader's clock.
+            if (state in ("confirmed", "waiting", "unknown") and address in expiry
+                    and cutoff >= expiry[address]):
                 state = "expired"
             if address in audit:
                 # Retain the original audit even when the wallet leaves both boards.

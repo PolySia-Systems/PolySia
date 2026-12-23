@@ -66,12 +66,9 @@ def fresh_evidence(signal_ms, book, received_ms, checked_ms):
                 and checked_ms - min(signal_ms, book["source_ms"]) <= MAX_DELAY_MS)
 
 
-def executable_price(event, book, *, one_sided, rules=None, trigger_bid=None, copied=True, checked_ms=None):
-    side, when = event["side"], event["received_ms"]
-    if not fresh_evidence(event["source_ms"], book, when, when if checked_ms is None else checked_ms):
-        return None, PriceIssue.STALE
+def book_prices(book, *, one_sided):
+    """Validate depth, tick alignment and spread independently of a decision clock."""
     tick = number(book["tick"], maximum=D(1), places=BOOK_PLACES)
-    executable = "ask" if side == "BUY" else "bid"
     prices = {}
     for field in ("bid", "ask"):
         px, size = book.get(field), book.get(field + "_size")
@@ -89,6 +86,17 @@ def executable_price(event, book, *, one_sided, rules=None, trigger_bid=None, co
         prices[field] = value
     if "bid" in prices and "ask" in prices and prices["bid"] >= prices["ask"]:
         return None, PriceIssue.INVALID
+    return prices, None
+
+
+def executable_price(event, book, *, one_sided, rules=None, trigger_bid=None, copied=True, checked_ms=None):
+    side, when = event["side"], event["received_ms"]
+    if not fresh_evidence(event["source_ms"], book, when, when if checked_ms is None else checked_ms):
+        return None, PriceIssue.STALE
+    prices, issue = book_prices(book, one_sided=one_sided)
+    if issue:
+        return None, issue
+    executable = "ask" if side == "BUY" else "bid"
     if executable not in prices:
         return None, PriceIssue.ASK if executable == "ask" else PriceIssue.BID
     if rules or event.get("fragments") or "complete" in event:
@@ -97,6 +105,7 @@ def executable_price(event, book, *, one_sided, rules=None, trigger_bid=None, co
         if side == "BUY" and not D(rules.get("price_min","0")) <= reference <= D(rules.get("price_max","1")):
             return None, "follower ask outside inclusive entry band"
         try:
+            tick = D(book["tick"])
             bound = price_bound(rules, event, reference, tick, trigger_bid=trigger_bid, copied=copied)
         except ValueError as exc:
             return None, str(exc)

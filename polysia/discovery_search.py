@@ -99,11 +99,11 @@ def authorized(row, state):
             and row["cycles"] < row["scope"]["cycles"])
 
 
-def receipt(row, reference):
+def receipt(cur, row, reference):
     """Freeze the applied effect in the same transaction, before worker dispatch."""
     scope = row["scope"]
     return dict(reference=str(reference), lifetime=str(row["lifetime"]), search=str(row["id"]),
-                **({"trial":scope["trial"]} if "trial" in scope else {}),
+                **({"trial":scope["trial"], "runs":run_count(cur,row["id"])} if "trial" in scope else {}),
                 **({"settlements":True} if scope.get("settlements") else {}),
                 enrich=scope.get("enrich",False),
                 generation=row["generation"], phase=row["phase"], used=row["attempts"],
@@ -215,7 +215,7 @@ def submit(command):
                 cur.execute("DELETE FROM discovery_history WHERE search_id=%s",(search,))
                 cur.execute("DELETE FROM discovery_flows WHERE search_id=%s",(search,))
                 prune(cur)
-        applied = receipt(load(cur,search), command.reference)
+        applied = receipt(cur,load(cur,search), command.reference)
         cur.execute("INSERT INTO public.discovery_requests VALUES (%s,%s,%s)",
                     (command.reference, search, Jsonb(dict(command=request, applied=applied))))
         return search, dispatch
@@ -295,6 +295,12 @@ def run_count(cur, search):
                        (str(search),)).fetchone()["n"]
 
 
+def resources(cur, search):
+    usage = cur.execute("SELECT request->'usage' AS usage FROM discovery_requests WHERE reference=%s",
+                        (search,)).fetchone()["usage"]
+    return dict(runs=run_count(cur, search), usage=usage or {})
+
+
 def archive(cur, row, keys, receipts, frame, due, work):
     """Reuse unchanged content while preserving each original observation clock."""
     cycle = row["cycles"] + 1
@@ -348,15 +354,24 @@ def archive(cur, row, keys, receipts, frame, due, work):
         raise conflict()
     plan["planned"] = row["scope"]["cycles"]
     if "trial" in row["scope"]:
-        plan["runs"] = run_count(cur,row["id"])
+        plan.update(resources(cur,row["id"]))
+        meter = receipts[2]["recording"]
+        counts = [v["status"] for v in meter["wallets"].values()]
+        summary["recording"] = dict(status=meter["status"], tested=counts.count("tested"),
+                                    invalid=counts.count("invalid"), limited=counts.count("capacity"),
+                                    incomplete=counts.count("coverage"))
     plan["retained_bytes"] = cur.execute("""SELECT coalesce(sum(octet_length(facts::text)),0) AS n
         FROM discovery_pages WHERE id=ANY(%s) AND id NOT IN
         (SELECT unnest(parts) FROM discovery_history WHERE search_id=%s)""",(parts,row["id"])).fetchone()["n"]
     started = row["lease_ms"]-LEASE_MS
-    deadline = started + plan["interval_ms"] - (started-row["created_ms"]) % plan["interval_ms"]
+    # Allow one normal execution lease from each fixed due time. A late
+    # publication remains inspectable but never backdates a confirmation.
+    deadline = started - (started-row["created_ms"]) % plan["interval_ms"] + LEASE_MS
+    plan["review_ms"] = min(row["expires_ms"], deadline)
     plan["costs"] = discovery_cost.costs(work,plan["slots"],plan["audit"],
-        min(row["expires_ms"],deadline)-started,
-        ceiling(row["scope"])-row["attempts"]+(work.charged if work else 0))
+        plan["review_ms"]-started,
+        ceiling(row["scope"])-row["attempts"]+(work.charged if work else 0),
+        delivered=plan["sealed_ms"]-started)
     record = dict(summary=summary,first=first,signatures=signatures,
                   review=plan, decision=sample.digest(plan), times=[r["observed_at"] for r in receipts])
     cur.execute("""INSERT INTO discovery_history(search_id,cycle,revision,parts,record)
@@ -423,7 +438,7 @@ def comparison_history(cur, row, start, end, facts):
             facts.observe(page["rows"])
     latest = end==row["cycles"]
     if latest and "trial" in row["scope"]:
-        records[-1] = dict(records[-1],runs=run_count(cur,row["id"]))
+        records[-1] = dict(records[-1], **resources(cur,row["id"]))
     now = cur.execute(f"SELECT {NOW} AS ms").fetchone()["ms"] if latest else None
     return discovery_review.schedule(records,as_of=now,spent=row["attempts"] if latest else None), updates
 
@@ -581,6 +596,9 @@ def complete_sample(search,generation,page,work=None):
             from polysia import discovery_trials
             population = discovery_review.Frame(([*boards,page],sample.cohort(boards,page),0,None))
             _,slots,audit = population.decisions()
+            if work:
+                for method, picks in slots.items():
+                    work.request(method, *picks, *audit)
             tracked = list(dict.fromkeys([*tracked, *slots["research"], *audit,
                                           *(a for group in slots.values() for a in group)]))
         page = discovery_capture.capture(boards,page,prior,min(2,allowance) if enrich else 0,
@@ -598,9 +616,10 @@ def execute(search):
     generation, first = acquired
     try:
         work = discovery_cost.Work()
+        work.begin()
         with read_limits.research_debit.set(partial(debit, search, generation,work=work)):
             for index in range(first, 3):
-                page=work.read(("all","week","sample")[index],sample.read_page,index)
+                page=work.read(discovery_cost.CORE[index],sample.read_page,index)
                 if index==2:
                     page=complete_sample(search,generation,page,work)
                 if not checkpoint(search, generation, index, page,work):

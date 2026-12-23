@@ -109,8 +109,8 @@ def leg(key, permit, tape):
     return result
 
 
-def execute(search, generation, trial, address, batch, source, page):
-    facts, tapes = raw.recording(batch, source, page)
+def execute(search, generation, trial, address, batch, source, page, conflicts):
+    facts, tapes = raw.recording(batch, source, page, conflicts=conflicts)
     if not tapes:
         return facts, None, "coverage"
     runs = reserve(search, generation, trial, address, batch.start_ms, tapes)
@@ -141,15 +141,52 @@ def execute(search, generation, trial, address, batch, source, page):
     return facts, ordinary, "tested"
 
 
+def publish_panels(page, inputs, replaced, family):
+    """Keep independent journals separate. Re-form only panels that lost a member."""
+    manual = page.get("peer_inputs", {})
+    if replaced.intersection(manual):
+        manual = {a: item for a, item in manual.items() if a not in replaced}
+        mapping, panels = peers.matched(manual)
+        page["panels"] = panels
+        for address, entry in page["automatic"].items():
+            entry["panel"] = mapping.get(address)
+    mapping, panels = peers.matched(inputs, family=family)
+    page["peer_inputs"] = manual | inputs
+    page.setdefault("panels", {}).update(panels)
+    for address in replaced:
+        page["automatic"][address]["panel"] = mapping.get(address)
+
+
+def account(search, size, elapsed=None):
+    # Resource usage is independent of permission and of publication. A killed
+    # process leaves a counted input and an explicitly incomplete duration.
+    with connect() as db:
+        db.execute("""UPDATE discovery_requests SET request=jsonb_set(request,'{usage}',
+            jsonb_build_object(
+                'bytes', coalesce((request#>>'{usage,bytes}')::bigint,0)+%s,
+                'compute_ms', coalesce((request#>>'{usage,compute_ms}')::bigint,0)+%s,
+                'pending', coalesce((request#>>'{usage,pending}')::bigint,0)+%s))
+            WHERE reference=%s""", (size, elapsed or 0, 1 if elapsed is None else -1, search))
+
+
 def capture(search, generation, trial, targets, page, previous, cutoff):
-    """Only the existing scheduled worker may enter this path. A view can only read the publication."""
+    """Only a granted check consumes the file. Views read the dated publication."""
     started = monotonic_ns()
     batch, status, size = raw.read_batch(cutoff)
-    prior = (previous or {}).get("recording", {})
-    meter = dict(status=status, bytes=size, refreshed=0, wallets={})
-    page["recording"] = meter
-    if batch is None:
+    page["recording"] = dict(status=status, wallets={})
+    if not size:
         return
+    account(search, size)
+    try:
+        if batch:
+            process(search, generation, trial, targets, page, previous, batch)
+    finally:
+        account(search, 0, (monotonic_ns() - started + 999999) // 1_000_000)
+
+
+def process(search, generation, trial, targets, page, previous, batch):
+    prior = (previous or {}).get("recording", {})
+    meter = page["recording"]
     addresses = Counter(
         w.get("address", "").lower() for w in batch.wallets if isinstance(w.get("address"), str)
     )
@@ -159,31 +196,43 @@ def capture(search, generation, trial, targets, page, previous, cutoff):
         meter["status"] = "outside"
         return
     meter.update(start_ms=batch.start_ms, end_ms=batch.end_ms)
-    stamp = digest([batch.model_dump(), selected, trial.model_dump(), page["rows"], page.get("settlements")])
+    stamp = digest([batch.model_dump(), selected, trial.model_dump(), page["rows"],
+                    page.get("settlements"), page.get("replay_stamp")])
     if stamp == prior.get("stamp") and prior.get("status") == "complete":
         for key in ("peer_inputs", "panels"):
             page[key] = previous.get(key, {})
-        for a in selected:
+        for a in page["automatic"].keys() & previous["automatic"].keys():
             prior_entry = previous["automatic"][a]
-            for key in ("wallet_inventory", "copy_status", "copy_result", "panel"):
-                page["automatic"][a][key] = prior_entry.get(key)
-        page["recording"] = dict(prior, refreshed=0, bytes=size, compute_ms=0)
+            entry = page["automatic"][a]
+            entry["panel"] = prior_entry.get("panel")
+            state = prior["wallets"].get(a, {}).get("status")
+            if state == "tested":
+                entry.update(copy_status=prior_entry["copy_status"], copy_result=prior_entry["copy_result"])
+            if state in ("tested", "capacity", "coverage"):
+                entry["wallet_inventory"] = prior_entry["wallet_inventory"]
+        page["recording"] = dict(prior)
         return
-    candidates = {}
+    sources = {}
     for address in selected:
         try:
             if addresses[address] != 1:
                 raise ValueError("Duplicate recording")
-            source = raw.Recording.model_validate(records[address])
-            facts, follower, state = execute(search, generation, trial, address, batch, source, page)
+            sources[address] = raw.Recording.model_validate(records[address])
+        except ValueError:
+            meter["wallets"][address] = dict(status="invalid")
+    conflicts = raw.conflicting_orders(sources.values())
+    candidates, replaced = {}, set()
+    for address, source in sources.items():
+        try:
+            facts, follower, state = execute(search, generation, trial, address, batch, source, page, conflicts)
             entry = page["automatic"][address]
             entry["wallet_inventory"] = facts.pop("wallet_inventory")
             if follower:
+                replaced.add(address)
                 entry.update(copy_status="recorded_replay", copy_result=facts.pop("copy_result"))
                 if not follower["interrupted"]:
                     candidates[address] = follower
             meter["wallets"][address] = dict(facts, status=state)
-            meter["refreshed"] += 1
         except ValueError, TypeError, ArithmeticError, KeyError, IndexError, OverflowError:
             meter["wallets"][address] = dict(status="invalid")
         except RuntimeError as error:
@@ -191,8 +240,5 @@ def capture(search, generation, trial, targets, page, previous, cutoff):
     inputs = peers.inputs(candidates)
     for address, item in inputs.items():
         item["links"].extend(meter["wallets"][address]["links"])
-    mapping, panels = peers.matched(inputs, family=trial.max_runs)
-    page.update(peer_inputs=inputs, panels=panels)
-    for address, entry in page["automatic"].items():
-        entry["panel"] = mapping.get(address)
-    meter.update(status="complete", stamp=stamp, compute_ms=(monotonic_ns() - started) // 1_000_000)
+    publish_panels(page, inputs, replaced, trial.max_runs)
+    meter.update(status="complete", stamp=stamp)

@@ -40,14 +40,14 @@ def hexa(k):
     return f"0x{k:064x}"
 
 
-def window(base=START, offset=0, size=20):
-    end = base + 15 * DAY
+def window(base=START, offset=0, size=20, *, days=15, spacing=DAY // 2):
+    end = base + days * DAY
     wallets = []
     for j, address in enumerate([A, B]):
         markets = []
         for i in range(size):
             k = 1100 + offset + j * 100 + i
-            when = base + DAY + i * DAY // 2 + 10000
+            when = base + DAY + i * spacing + 10000
             win = int(j == 0 and i < size - 1)
             facts = dict(
                 proxy_wallet=address,
@@ -255,10 +255,69 @@ class Inputs(TestCase):
             ]["timely"]
         )
 
+    def test_delivery_charges_use_each_request_and_the_published_result(self):
+        for order in (("research", "board"), ("board", "research")):
+            work = discovery_cost.Work()
+            def read():
+                work.charged += 1
+            with patch.object(discovery_cost, "monotonic_ns", side_effect=lambda: work.started + now*1000000):
+                now = 0
+                work.begin()
+                now = 2
+                work.request("research", A)
+                def shared():
+                    nonlocal now
+                    now += 3
+                    read()
+                for key in ("all", "week", "sample"):
+                    work.read(key, read)
+                work.read(A, shared)
+                now = 9
+                work.request("board", A)
+                arms = dict.fromkeys(order, [A])
+                costs = discovery_cost.costs(work, arms, [], 10, 4)
+                self.assertEqual(costs["research"], dict(units=4, ready=9, timely=True))
+                self.assertEqual(costs["board"], dict(units=4, ready=16, timely=False))
+                self.assertEqual(work.charged, 4)
+                late = discovery_cost.costs(work, arms, [], 10, 4, delivered=11)
+                self.assertFalse(any(item["timely"] for item in late.values()))
+                work.demand["research"].pop("week")
+                self.assertNotIn("research", discovery_cost.costs(work, arms, [], 10, 4))
+
     def normal(self, batch):
         return raw.recording(
             raw.Batch.model_validate(batch), raw.Recording.model_validate(batch["wallets"][0]), dict(rows=[])
         )
+
+    def test_partial_fills_share_one_order_and_unrelated_panels_survive(self):
+        batch = window(size=2)
+        legs = batch["wallets"][0]["markets"][0]["trades"]
+        buy = legs[0]
+        buy["activity"].update(size="2.5", usdc_size="1.005")
+        buy["receipt"].update(quantity=2500000, principal=1000000, fee=5000, transfers=[-1000000, -5000])
+        follow = deepcopy(buy)
+        follow["activity"]["transaction_hash"] = follow["receipt"]["transaction"] = hexa(8080)
+        follow["receipt"]["ordinal"] = 2
+        legs.insert(1, follow)
+        self.assertEqual(self.normal(batch)[0]["wallet_inventory"]["result"]["net"], "-40000")
+        other = batch["wallets"][1]["markets"][0]["trades"][0]
+        other["receipt"]["order"] = other["order"] = buy["order"]
+        sources = list(map(raw.Recording.model_validate, batch["wallets"]))
+        self.assertEqual(raw.conflicting_orders(sources), {A, B})
+        c = "0x" + "9" * 40
+        page = dict(automatic={a: dict(panel="manual") for a in (B, c)} | {A: {}},
+                    panels={"manual": {"members": [B, c]}}, peer_inputs={B: {}, c: {}})
+        invalid = raw.Batch.model_validate(dict(batch, wallets=[dict(address=A)]))
+        trial = trials.ResearchTrial(max_runs=6, policy="hold_to_resolution",
+                                     entry_usd="5.00", budget_usd="50.00")
+        previous = None
+        for _ in range(2):
+            current = dict(deepcopy(page), rows=[], recording=dict(wallets={}))
+            trials.process(None, None, trial, [A], current, previous, invalid)
+            self.assertEqual(current["recording"]["wallets"][A]["status"], "invalid")
+            self.assertEqual(current["panels"], page["panels"])
+            self.assertEqual(current["automatic"][B]["panel"], "manual")
+            previous = current
 
     def test_receipt_identity_and_clocks(self):
         batch = window(size=4)
@@ -307,6 +366,16 @@ class Inputs(TestCase):
         when = one["activity"]["timestamp"] * 1000
         with patch.dict(one["before"], received_ms=when + 1):
             self.assertNotIn("prior_book", self.normal(batch)[1]["follower"][0])
+        sale = batch["wallets"][0]["markets"][0]["trades"][1]
+        with patch.dict(sale, order=one["order"]), patch.dict(sale["receipt"], order=one["order"]):
+            self.assertIsNone(self.normal(batch)[0]["wallet_inventory"]["result"]["net"])
+        for changes in (dict(bid="0.41"), dict(ask="0.401")):
+            with patch.dict(one["before"], **changes):
+                kept, tape = self.normal(batch)
+                self.assertEqual(kept["wallet_inventory"], facts["wallet_inventory"] | {
+                    "source": kept["wallet_inventory"]["source"]})
+                self.assertEqual(len(trials.peers.decisions(tape["follower"])), 3)
+        self.assertEqual(len(trials.peers.decisions(self.normal(batch)[1]["follower"])), 4)
         with patch.dict(one["delayed"], received_ms=when + 1109):
             self.assertNotIn("delayed", self.normal(batch)[1])
         with patch.dict(batch["wallets"][0], complete=False):
@@ -653,9 +722,62 @@ class AutomaticResearch(TestCase):
             status = SearchHistory.model_validate(jobs.inspect(self.search))
             grant = next(g for g in status.history if g.search == self.search)
             self.assertEqual((grant.completed, grant.runs, grant.used), (1, 3, len(self.calls)))
+            with jobs.locked() as (cur, _):
+                usage = jobs.resources(cur, search)["usage"]
+                self.assertEqual(usage["bytes"], 2 * len(json.dumps(self.batch)))
+                self.assertEqual(usage["pending"], 0)
+                self.assertGreater(usage["compute_ms"], 0)
             self.assertEqual(
                 {e.automatic.qualification.reason for e in status.sample.buyers}, {"trading", "capacity"}
             )
+
+    def test_empty_start_recovery_and_upkeep_from_raw_inputs(self):
+        # A preparation check, then three fixed fortnightly reviews. A's first
+        # validation ages out before the second review. D only enters at check 2.
+        d = "0x" + "7" * 40
+        control = "0x" + "4" * 40
+        request = dict(self.grant(), cycles=4, minutes=56 * 1440, units=16)
+        request["trial"]["max_runs"] = 24
+        with (
+            TemporaryDirectory() as folder,
+            self.clock(),
+            patch.dict(os.environ, POLYSIA_DISCOVERY_RECORDING=str(Path(folder) / "current.json")),
+        ):
+            for n in range(4):
+                # The validation arriving eight days late is still current at
+                # this check, and 22 days old at the next (21-day lifetime).
+                start = self.now - (13 if n == 1 else 6) * DAY
+                offset = n * 1000
+                self.batch = window(start, offset, 16, days=5, spacing=DAY // 5)
+                # The deterministic first control is the same losing wallet for
+                # both subjects. They remain two wallets with a shared control.
+                a, b = self.batch["wallets"]
+                b = self.batch["wallets"][1] = json.loads(json.dumps(b).replace(B, control))
+                if n:
+                    other = window(start, offset + 300, 16, days=5, spacing=DAY // 5)["wallets"][0]
+                    self.batch["wallets"].append(json.loads(json.dumps(other).replace(A, d)))
+                if n == 2:
+                    self.batch["wallets"].remove(a)
+                for w in self.batch["wallets"]:
+                    for market in w["markets"]:
+                        if w is b or n == 0 or (w["address"] == d and n == 1):
+                            market["trades"][0].pop("delayed")
+                Path(folder, "current.json").write_text(json.dumps(self.batch), encoding="utf-8")
+                with patch.object(jobs, "NOW", f"{self.now}::bigint"), data.sdk_factory.set(self.provider()):
+                    if n == 0:
+                        jobs.submit(StartSearch.model_validate(request))
+                    self.assertEqual(jobs.supervised_cycle(), "checked")
+                    entry = SearchHistory.model_validate(jobs.inspect(self.search))
+                    self.assertEqual(entry.record.cycle, n + 1)
+                    point = review.Publication(reference=self.search, cycle=n+1, revision=entry.sample.revision)
+                    report, _ = jobs.review(review.Review(source=point))
+                    metric = next(m.qualification for m in report.schedule.methods if m.method=="research")
+                    self.assertEqual(metric.counts, [0, 1, 1, 2][:n+1],
+                                     [(p.address, p.qualification) for p in report.profiles])
+                    self.now = entry.record.next_due_ms
+            self.assertEqual(report.schedule.run_count, 24)
+            self.assertEqual((metric.first, metric.lost, metric.recovered, metric.retained), (2, 1, 1, 1))
+            self.assertEqual((metric.startup_per_first, metric.upkeep_per_observation), ((4, 2), (12, 4)))
 
     def test_cold_start_native_simulations_and_forward_holdout(self):
         provider = self.provider()
@@ -686,6 +808,7 @@ class AutomaticResearch(TestCase):
                 initial, grant = inspect(client.post(path, json=self.grant()))
                 self.assertEqual((grant.runs, grant.completed, grant.phase), (6, 1, "ready"))
                 self.assertEqual(initial.applied.trial, grant.trial)
+                self.assertEqual((initial.applied.runs, initial.record.recording.tested), (0, 2))
                 self.assertEqual(
                     client.post(
                         path, json=dict(self.grant(), trial=dict(self.grant()["trial"], max_runs=13))
@@ -743,6 +866,10 @@ class AutomaticResearch(TestCase):
                     next(c for c in report.checks if c.address == A).qualification.state, "confirmed"
                 )
                 self.assertEqual(report.schedule.methods[0].qualification.counts, [0, 1, 1])
+                with patch.object(jobs, "NOW", f"{self.now + 7 * DAY}::bigint"):
+                    reopened, _ = jobs.publication(review.Publication(
+                        reference=self.search, cycle=3, revision=third.sample.revision))
+                    self.assertEqual(reopened[1]["schedule"].methods[0].qualification.counts, [0, 1, 1])
                 self.assertEqual(
                     inspect(client.get(path, params={"reference": self.search, "cycle": 1}))[0].sample,
                     initial.sample,
@@ -775,6 +902,11 @@ class AutomaticResearch(TestCase):
         changed["automatic"][A]["panel"] = None
         verify(changed, "coverage", prior=observed)
         verify(deepcopy(observed), "age", prior=observed, at=self.batch["end_ms"] + 21 * DAY)
+        for slug, reason in (("e-1100", "linked"), ("e-2100", "matched")):
+            revised = deepcopy(observed)
+            source = next(row for row in revised["rows"] if row["asset"] == "2100")
+            revised["rows"].append(dict(source, address="0x" + "9" * 40, event=slug))
+            verify(revised, reason, prior=observed)
 
     def assert_fields(self, entry, sample):
         def ratio(m):

@@ -820,6 +820,11 @@
             "title": "Reference",
             "type": "string"
           },
+          "runs": {
+            "default": 0,
+            "title": "Runs",
+            "type": "integer"
+          },
           "search": {
             "format": "uuid",
             "title": "Search",
@@ -9171,6 +9176,47 @@
         "title": "Recording",
         "type": "object"
       },
+      "RecordingStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "incomplete": {
+            "title": "Incomplete",
+            "type": "integer"
+          },
+          "invalid": {
+            "title": "Invalid",
+            "type": "integer"
+          },
+          "limited": {
+            "title": "Limited",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "missing",
+              "clock",
+              "outside",
+              "invalid",
+              "complete"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "tested": {
+            "title": "Tested",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "status",
+          "tested",
+          "invalid",
+          "limited",
+          "incomplete"
+        ],
+        "title": "RecordingStatus",
+        "type": "object"
+      },
       "Release": {
         "additionalProperties": false,
         "properties": {
@@ -11067,6 +11113,16 @@
             "title": "Overlap",
             "type": "string"
           },
+          "recording": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RecordingStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "total_buyers": {
             "title": "Total Buyers",
             "type": "integer"
@@ -11327,10 +11383,15 @@
           "run_count": {
             "title": "Run Count",
             "type": "integer"
+          },
+          "unmeasured_runs": {
+            "title": "Unmeasured Runs",
+            "type": "integer"
           }
         },
         "required": [
           "planned",
+          "unmeasured_runs",
           "run_count",
           "recording_bytes",
           "compute_ms",
