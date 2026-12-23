@@ -92,6 +92,10 @@ class ArchiveCapacity(unittest.TestCase):
             with self.subTest(error=type(error).__name__), self.assertRaises(type(error)):
                 op.backup(PROJECT, target)
             self.assertEqual(list(self.folder.iterdir()), [self.path])
+        self.command.side_effect = lambda *args, stdout, **kwargs: os.write(stdout.fileno(), b"!" + content)
+        with self.assertRaisesRegex(ValueError, "header"):
+            op.backup(PROJECT, target)
+        self.assertEqual(list(self.folder.iterdir()), [self.path])
         target.write_bytes(content[:-2] + b"2\n")
         target.chmod(0o600)
         with self.assertRaisesRegex(ValueError, "integrity"):

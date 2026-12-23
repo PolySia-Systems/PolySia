@@ -126,6 +126,9 @@ def backup(project, path, view=None):
         size = os.fstat(staging.fileno()).st_size
         if not len(HEADER) < size < OPERATOR_MAX_BYTES:
             raise ValueError(f"Archive size outside the supported {OPERATOR_MAX_BYTES // MIB} MiB limit.")
+        staging.seek(0)
+        if staging.read(len(HEADER)) != HEADER:
+            raise ValueError("Unexpected archive header. Check the producer and matching release.")
         checksum = digest(staging)
         os.fsync(staging.fileno())
         os.link(staging.name, path)
