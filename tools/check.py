@@ -17,8 +17,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 UI = ROOT / "frontend"
-GUIDANCE = {"AGENTS.md", "PRODUCT.md", "DESIGN.md", ".agents/skills/polysia-design/SKILL.md",
-            "docs/capabilities.md", "POLYSIA_EXECUTION_SETUP.md", ".codex/config.toml",
+GUIDANCE = {"AGENTS.md", "PRODUCT.md", "DESIGN.md", "docs/capabilities.md", "POLYSIA_EXECUTION_SETUP.md", ".codex/config.toml",
             *(path.relative_to(ROOT).as_posix() for path in (ROOT / ".codex/agents").glob("polysia-*.toml"))}
 ROUTING = {p for p in GUIDANCE if p.startswith(".codex/")} | {"POLYSIA_EXECUTION_SETUP.md"}
 ENTRY = {"docs/acceptance.md", "docs/project-state.md", "docs/architecture.md",

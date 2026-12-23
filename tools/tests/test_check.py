@@ -16,13 +16,27 @@ from tools import check
 
 class FocusedFeedback(unittest.TestCase):
     def test_ui_guidance_resolves_from_the_checkout_and_nested_tasks(self):
-        skill = ".agents/skills/polysia-design/SKILL.md"
-        entries = {"PRODUCT.md", "DESIGN.md", skill}
-        tracked = check.names("ls-files", "-z")
-        files = tracked | check.names("ls-files", "-o", "--exclude-standard", "-z")
-        self.assertLessEqual(entries, tracked)
+        entries = {"PRODUCT.md", "DESIGN.md"}
+        policy = "docs/capabilities.md"
         workflow = ".github/workflows/ci.yml"
         example = "frontend/src/features/builder/ui/copy-size.tsx"
+        tracked = check.names("ls-files", "-z")
+        files = tracked | check.names("ls-files", "-o", "--exclude-standard", "-z")
+        self.assertLessEqual(entries | {policy}, tracked)
+        required = {
+            "AGENTS.md": entries | {policy + "#ui-skill-policy"},
+            "PRODUCT.md": {"docs/architecture.md#decision-rights", "docs/project-state.md",
+                           "docs/product-interaction-requirements.md#visual-language",
+                           "docs/product-interaction-requirements.md#required-check"},
+            "DESIGN.md": {policy + "#ui-skill-policy", example, "frontend/src/components/theme.css",
+                          "docs/architecture.md#composable-ui-architecture",
+                          "docs/product-interaction-requirements.md#shadow-decision",
+                          "frontend/tests/shadow.installed.spec.ts"},
+            policy: {"../PRODUCT.md", "../DESIGN.md", "../" + example,
+                     "architecture.md#composable-ui-architecture",
+                     "product-interaction-requirements.md#required-check",
+                     "acceptance.md#interface-qualification"},
+        }
 
         def verify(paths, replacements):
             def read(path):
@@ -32,32 +46,16 @@ class FocusedFeedback(unittest.TestCase):
                 return (check.ROOT / path).read_text(encoding="utf-8")
 
             for path in paths:
-                leaf = path.rsplit("/", 1)[-1].lower()
-                if leaf in ("design.md", "product.md"):
+                if path.rsplit("/", 1)[-1].lower() in ("design.md", "product.md"):
                     self.assertIn(path, entries, "Shadowing design entry " + path)
-                if leaf == "skill.md" and path != skill:
-                    self.assertNotRegex(read(path), r"(?m)^name:\s*['\"]?polysia-design\b")
-            self.assertRegex(read(skill), r"^---\nname: polysia-design\ndescription: .+\n---\n")
-            for duty in ("Shape", "Compose", "Refine", "Harden", "Review"):
-                self.assertIn(f"**{duty}**", read(skill))
-            self.assertIn("[$polysia-design](" + skill + ")", read("AGENTS.md"))
-            for path in entries:
-                self.assertIn(f"]({path})", read("AGENTS.md"))
-            for path, required in {
-                "PRODUCT.md": {"docs/architecture.md#decision-rights", "docs/project-state.md",
-                               "docs/product-interaction-requirements.md#visual-language",
-                               "docs/product-interaction-requirements.md#required-check"},
-                "DESIGN.md": {skill, "docs/capabilities.md", example, "frontend/src/components/theme.css",
-                              "docs/architecture.md#composable-ui-architecture",
-                              "docs/product-interaction-requirements.md#shadow-decision",
-                              "frontend/tests/shadow.installed.spec.ts"},
-            }.items():
-                links = set(re.findall(r"\]\(([^)]+)\)", read(path)))
-                self.assertLessEqual(required, links, path)
+            for path, links in required.items():
+                actual = set(re.findall(r"\]\(([^)]+)\)", read(path)))
+                self.assertLessEqual(links, actual, path)
                 for link in links:
                     target, _, anchor = link.partition("#")
-                    body = read(target)
-                    self.assertTrue(body.strip(), target)
+                    destination = posixpath.normpath(posixpath.join(posixpath.dirname(path), target))
+                    body = read(destination)
+                    self.assertTrue(body.strip(), destination)
                     if anchor:
                         headings = re.findall(r"(?m)^#+ (.+)$", body)
                         self.assertIn(anchor, [re.sub(r"[^\w -]", "", h.lower()).replace(" ", "-")
@@ -68,14 +66,16 @@ class FocusedFeedback(unittest.TestCase):
                           json.loads(read("frontend/package.json"))["scripts"]["architecture"])
 
         verify(files, {})
-        for missing in entries | {example}:
+        for missing in entries | {policy, example}:
             with self.subTest(missing=missing), self.assertRaisesRegex(AssertionError, "Missing design target"):
                 verify(files - {missing}, {})
         for path, body in {
-            skill: "", "DESIGN.md": "", "PRODUCT.md": "",
+            "AGENTS.md": (check.ROOT / "AGENTS.md").read_text(encoding="utf-8").replace(
+                policy + "#ui-skill-policy", "docs/capabilities.md#available-capabilities"),
+            "DESIGN.md": "", "PRODUCT.md": "", policy: "",
             "frontend/src/features/builder/DESIGN.md": "Use a different theme",
-            "frontend/.agents/skills/other/SKILL.md": "name: polysia-design",
             "docs/architecture.md": "# No destinations",
+            "docs/product-interaction-requirements.md": "# No checks",
             workflow: (check.ROOT / workflow).read_text(encoding="utf-8").replace("npm run architecture", ""),
         }.items():
             with self.subTest(path=path), self.assertRaises(AssertionError):
@@ -135,6 +135,15 @@ class FocusedFeedback(unittest.TestCase):
                 commands, _, pending = check.select({path})
                 self.assertIn(("root", *check.PYTHON, "tools/tests", "test_check.py"), commands)
                 self.assertNotIn(check.INCOMPLETE, pending)
+            # Deletion still requires guidance checks and broadens qualification.
+            deleted = "frontend/.agents/skills/removed/SKILL.md"
+            self.assertFalse((check.ROOT / deleted).exists())
+            with patch.object(check, "python_graph", return_value=({}, set(), set())):
+                commands, _, pending = check.select({deleted})
+            self.assertIn(("root", "node", "tests/host/required-host.js"), commands)
+            self.assertIn(("root", *check.PYTHON, "tools/tests"), commands)
+            self.assertNotIn(("root", *check.PYTHON, "tools/tests", "test_check.py"), commands)
+            self.assertIn(check.INCOMPLETE, pending)
 
     def test_guidance_destinations_and_fragments(self):
         def verify(path, text):

@@ -2,7 +2,7 @@
 
 ## Overview
 
-Operate. Refine the approved hierarchy, density and palette in place. Compare the whole result in both themes. Lead with risk, identity, amount, unit, reason and safe action. Reveal evidence on demand. Open the [workflow](.agents/skills/polysia-design/SKILL.md), [policy](docs/capabilities.md) and linked owners before UI work.
+Operate. Refine the approved hierarchy, density and palette in place. Compare the whole result in both themes. Lead with risk, identity, amount, unit, reason and safe action. Reveal evidence on demand. Follow the [UI workflow](docs/capabilities.md#ui-skill-policy) and linked owners before UI work.
 
 ## Colors
 
