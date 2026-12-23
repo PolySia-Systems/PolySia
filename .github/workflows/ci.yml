@@ -238,9 +238,16 @@ jobs:
       - name: Export the revision for independent reconciliation
         run: bash tests/ci/export.sh
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: env.PARALLEL == 'true'
         with:
           pattern: checks-${{ env.POLYSIA_TEST_RUN }}-*
           path: ${{ runner.temp }}/incoming
+          digest-mismatch: error
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: env.PARALLEL == 'false'
+        with:
+          name: checks-${{ env.POLYSIA_TEST_RUN }}-prepare
+          path: ${{ runner.temp }}/incoming/checks-${{ env.POLYSIA_TEST_RUN }}-prepare
           digest-mismatch: error
       - name: Reconcile the five outcomes, shipped assets and browser partitions
         env:
