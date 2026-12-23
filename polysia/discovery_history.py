@@ -86,15 +86,17 @@ def retain(cur, search, page):
     cutoff = datetime.fromisoformat(page["observed_at"])
     floor = cutoff - timedelta(days=sample.LIGHT_DAYS)
     cur.execute("DELETE FROM discovery_flows WHERE search_id=%s AND at_time<%s", (search, floor))
-    cur.execute(
-        """INSERT INTO discovery_flows AS f
-        SELECT %s,x.identity,x.address,x.at,x.market,x.buy,x.quantity,x.price,x.fingerprint,x.ambiguous
-        FROM jsonb_to_recordset(%s) AS x(identity text,address text,at timestamptz,market text,
-          buy boolean,quantity numeric,price numeric,fingerprint text,ambiguous boolean)
-        ON CONFLICT (search_id,identity) DO UPDATE SET ambiguous=true
-        WHERE NOT f.ambiguous AND excluded.fingerprint<>f.fingerprint""",
-        (search, Jsonb(list(movements(page)))),
-    )
+    entries = list(movements(page))
+    if entries:
+        cur.execute(
+            """INSERT INTO discovery_flows AS f
+            SELECT %s,x.identity,x.address,x.at,x.market,x.buy,x.quantity,x.price,x.fingerprint,x.ambiguous
+            FROM jsonb_to_recordset(%s) AS x(identity text,address text,at timestamptz,market text,
+              buy boolean,quantity numeric,price numeric,fingerprint text,ambiguous boolean)
+            ON CONFLICT (search_id,identity) DO UPDATE SET ambiguous=true
+            WHERE NOT f.ambiguous AND excluded.fingerprint<>f.fingerprint""",
+            (search, Jsonb(entries)),
+        )
     # An ambiguous movement affects its wallet's monetary totals only.
     addresses = list(page.get("automatic", {}))
     if not addresses:

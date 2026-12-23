@@ -77,6 +77,8 @@ def load(cur, search):
 
 
 def pages(cur, keys):
+    if not keys:
+        return []
     rows = cur.execute("SELECT id,facts FROM public.discovery_pages WHERE id=ANY(%s)", (keys,)).fetchall()
     values = {row["id"]: row["facts"] for row in rows if sample.digest(row["facts"]) == row["id"]}
     if any(key not in values for key in keys):
@@ -118,6 +120,7 @@ def receipt(cur, row, reference):
 CONTROL = """SELECT reference FROM public.discovery_requests r
     WHERE r.search_id=s.id AND (r.reference=s.id OR request->'command'->>'action'<>'start')
     ORDER BY (request->'applied'->>'generation')::int DESC LIMIT 1"""
+VALIDATED = f"SELECT s.*, ({INVALID_SEARCH}) AS invalid FROM public.discovery_searches s"
 GRANTS = f"""SELECT s.*, ({RETIRE_AT}) AS retain_until_ms, ({CONTROL}) AS control, ({INVALID_SEARCH}) AS invalid,
     (SELECT count(*) FROM discovery_requests r WHERE r.search_id=s.id
      AND r.request->'command'->>'action'<>'start') AS edits
@@ -253,7 +256,7 @@ def pause(cur, search, reason):
 
 def claim(search):
     with locked() as (cur, state):
-        row = cur.execute(GRANTS + " WHERE s.id=%s FOR UPDATE OF s", (search,)).fetchone()
+        row = cur.execute(VALIDATED + " WHERE s.id=%s FOR UPDATE OF s", (search,)).fetchone()
         if not row or row["invalid"]:
             raise conflict()
         now = state["now"]
@@ -357,8 +360,21 @@ def reserve_trial(search, generation, trial, address, start, tapes):
         return batch
 
 
+def run_counts(cur, searches):
+    """Count every committed role, including interrupted batches, once per search."""
+    totals = dict.fromkeys(map(str, searches), 0)
+    if len(totals) == 1:
+        key, = totals
+        totals[key] = run_count(cur, key)
+    elif totals:
+        rows = cur.execute("""SELECT config#>>'{research,search}' AS search, count(*) AS n
+            FROM shadow_runs WHERE config#>>'{research,search}' = ANY(%s)
+            GROUP BY 1""", (list(totals),)).fetchall()
+        totals.update((row["search"], row["n"]) for row in rows)
+    return totals
+
+
 def run_count(cur, search):
-    """Every committed local run consumes one slot, including interrupted batches."""
     return cur.execute("SELECT count(*) AS n FROM shadow_runs WHERE config#>>'{research,search}'=%s",
                        (str(search),)).fetchone()["n"]
 
@@ -369,13 +385,19 @@ def resources(cur, search):
     return dict(runs=run_count(cur, search), usage=usage or {})
 
 
-def archive(cur, row, keys, receipts, frame, due, work):
+def prior_cycle(cur, row):
+    if not row["cycles"]:
+        return None
+    old = cur.execute("""SELECT parts,record,revision FROM discovery_history
+                         WHERE search_id=%s AND cycle=%s""", (row["id"], row["cycles"])).fetchone()
+    if not old:
+        raise conflict()
+    return old
+
+
+def archive(cur, row, keys, receipts, frame, due, work, old, previous_trade):
     """Reuse unchanged content while preserving each original observation clock."""
     cycle = row["cycles"] + 1
-    old = cur.execute("""SELECT parts,record FROM discovery_history
-                         WHERE search_id=%s AND cycle=%s""", (row["id"],cycle-1)).fetchone()
-    if cycle > 1 and not old:
-        raise conflict()
     signatures = [sample.digest({k:v for k,v in p.items() if k!="observed_at"}) for p in receipts]
     parts = list(keys)
     overlap = "initial"
@@ -384,7 +406,9 @@ def archive(cur, row, keys, receipts, frame, due, work):
         for i, key in enumerate(signatures):
             if key == old["record"]["signatures"][i]:
                 parts[i] = old["parts"][i]
-        before = pages(cur,row["published"])
+        # Only the trade page already verified for this locked publication can be reused.
+        before = (pages(cur, row["published"][:-1]) + [previous_trade]
+                  if previous_trade is not None else pages(cur, row["published"]))
         prior = sample.cohort(before[:2],before[2])["findings"]
         current = frame["findings"]
         def facts(entry):
@@ -519,7 +543,7 @@ def publication(point, follow_up=None, *, for_assessment=False):
     """Read only the chosen versions from one grant. Never substitute the newest check."""
     with connect() as db, db.cursor(row_factory=dict_row) as cur:
         cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-        row = cur.execute(GRANTS + f""" WHERE s.id=(
+        row = cur.execute(VALIDATED + f""" WHERE s.id=(
             SELECT search_id FROM discovery_requests WHERE reference=%s)
             AND {RETIRE_AT}>{NOW}
             AND ((s.phase!='stopped' AND s.lifetime=(SELECT instance_id FROM schema_metadata)
@@ -576,14 +600,16 @@ def checkpoint(search, generation, index, page, work=None):
         if not has_capacity(cur, PAGE_BYTES):
             pause(cur, search, "storage")
             return False
+        old = previous_page = None
         if index==2 and row["scope"]["cycles"]>2:
             discovery_history.retain(cur,search,page)
             if "recording" in page:
                 previous_page = pages(cur,row["published"][-1:])[0] if row["published"] else None
                 seal = None
                 if previous_page:
-                    old = cur.execute("SELECT record,revision FROM discovery_history WHERE search_id=%s AND cycle=%s",
-                                      (search,row["cycles"])).fetchone()
+                    old = prior_cycle(cur, row)
+                    if old is None:
+                        raise conflict()
                     seal = recorded_plan(row,row["cycles"],old["revision"],old["record"])["sealed_ms"]
                 discovery_review.qualify(page,previous_page,seal,now,row["cycles"]+1)
         # Independent re-matching is optional. Its compact inputs may not
@@ -617,7 +643,9 @@ def checkpoint(search, generation, index, page, work=None):
             interval = cadence(row["scope"])
             slot = (now - row["created_ms"]) // interval + 1
             due = min(row["expires_ms"], max(now + INTERVAL_MS, row["created_ms"] + slot * interval))
-            archive(cur,row,keys,(all_time,weekly,events),frame,due if repeat and due<row["expires_ms"] else None,work)
+            archive(cur, row, keys, (all_time, weekly, events), frame,
+                    due if repeat and due < row["expires_ms"] else None, work,
+                    old if old is not None else prior_cycle(cur, row), previous_page)
         cur.execute("""UPDATE public.discovery_searches SET phase=%s,reason='',lease_ms=0,due_ms=%s,
             checkpoint='[]',published=%s,cycles=cycles+1 WHERE id=%s""",
             ("ready" if repeat else "complete", due, Jsonb(keys), search))
@@ -628,7 +656,7 @@ def checkpoint(search, generation, index, page, work=None):
 def complete_sample(search,generation,page,work=None):
     """Do the expensive reads outside the grant lock. Check the lease again at commit."""
     with locked() as (cur,state):
-        row = cur.execute(GRANTS + " WHERE s.id=%s FOR UPDATE OF s", (search,)).fetchone()
+        row = cur.execute(VALIDATED + " WHERE s.id=%s FOR UPDATE OF s", (search,)).fetchone()
         if not row or row["invalid"]:
             raise conflict()
         if page["stale"]:
@@ -636,8 +664,10 @@ def complete_sample(search,generation,page,work=None):
         if (row["generation"]!=generation or row["phase"]!="running" or state["held"]
                 or str(row["lifetime"])!=state["lifetime"] or state["now"]>=min(row["expires_ms"],row["lease_ms"])):
             raise conflict()
-        boards=pages(cur,row["checkpoint"])
-        prior=pages(cur,row["published"][-1:])[0] if row["published"] else None
+        checkpoint = row["checkpoint"]
+        evidence = pages(cur, checkpoint + row["published"][-1:])
+        boards = evidence[:len(checkpoint)]
+        prior = evidence[-1] if row["published"] else None
         remaining=row["scope"]["cycles"]-row["cycles"]
         reserve=3*(remaining-1)
         spare=max(0,ceiling(row["scope"])-row["attempts"]-reserve)
@@ -712,17 +742,17 @@ def execute(search):
 
 def next_due():
     with connect() as db:
-        expired = db.execute(f"""SELECT EXISTS (SELECT FROM public.discovery_searches
+        expired, due = db.execute(f"""SELECT EXISTS (SELECT FROM public.discovery_searches
             WHERE (phase!='stopped' OR published!='[]' OR checkpoint!='[]')
-              AND {RETIRE_AT}<={NOW})""").fetchone()[0]
-        row = db.execute(f"""SELECT id FROM public.discovery_searches s
+              AND {RETIRE_AT}<={NOW}),
+            (SELECT id FROM public.discovery_searches s
             WHERE phase IN ('ready','running') AND due_ms<={NOW} AND lease_ms<={NOW}
               AND NOT ({INVALID_SEARCH})
-            ORDER BY due_ms,id LIMIT 1""").fetchone()
+            ORDER BY due_ms,id LIMIT 1)""").fetchone()
     if expired:
         with locked() as (cur,state):
             retire_expired(cur,state["now"])
-    return row[0] if row else None
+    return due
 
 
 def supervised_cycle():
@@ -786,6 +816,7 @@ def inspect(reference=None, *, cursor=None, cycle=None):
             OR (reason='restored' AND (scope->>'cycles')::int>2 AND published!='[]'
                 AND {RETIRE_AT}>%s)
             ORDER BY created_ms DESC,id""", (target["search_id"] if reference else None, state["now"])).fetchall()
+        counts = run_counts(cur, (r["id"] for r in rows if not r["invalid"] and "trial" in r["scope"]))
         result = record = None
         history = []
         for row in rows:
@@ -806,7 +837,7 @@ def inspect(reference=None, *, cursor=None, cycle=None):
                 result = sample_projection(all_time,frame,cursor)
             trial = {}
             if "trial" in scope and not row["invalid"]:
-                trial = dict(trial=scope["trial"], runs=run_count(cur,row["id"]))
+                trial = dict(trial=scope["trial"], runs=counts[str(row["id"])])
             history.append(dict(search=str(row["id"]), enrich=scope.get("enrich",False), **trial,
                                 **({"settlements":True} if scope.get("settlements") else {}),
                                 generation=row["generation"], phase=phase, reason=reason,

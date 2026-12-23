@@ -2,7 +2,7 @@
 
 from datetime import UTC, datetime
 from unittest import TestCase, skipUnless
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from polysia import backup_contract, discovery_data
@@ -63,6 +63,24 @@ class Scheduled(TestCase):
         with jobs.locked() as (_, state):
             self.lifetime = state["lifetime"]
         self.addCleanup(self.clean)
+
+    def test_bulk_trial_counts_preserve_interrupted_runs_and_empty_reads(self):
+        keys = [str(uuid4()) for _ in range(16)]
+        with jobs.locked() as (cur, _):
+            cur.execute("CREATE TEMP TABLE shadow_runs (config jsonb) ON COMMIT DROP")
+            cur.execute("""INSERT INTO shadow_runs
+                SELECT jsonb_build_object('research',jsonb_build_object('search',key))
+                FROM unnest(%s::text[]) AS ids(key)""", ([keys[0], keys[0], keys[2]],))
+            observed = Mock(wraps=cur)
+            self.assertEqual(jobs.pages(observed, []), [])
+            observed.execute.assert_not_called()
+            for size in (0, 1, 4, 16):
+                requested = keys[:size]
+                observed.reset_mock()
+                counts = jobs.run_counts(observed, requested + requested)
+                self.assertEqual(counts, {key: (2 if key == keys[0] else int(key == keys[2]))
+                                          for key in requested})
+                self.assertEqual(observed.execute.call_count, int(size > 0))
 
     def clock(self):
         return patch.object(jobs, "NOW", str(self.now) + "::bigint")
