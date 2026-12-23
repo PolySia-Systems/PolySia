@@ -2,17 +2,18 @@
 
 ## Current source and continuation
 
-[Protected main](https://github.com/PolySia-Systems/PolySia/commits/main) is the integration source. Resolve the current revision and integration status from Git and GitHub and check [CI](https://github.com/PolySia-Systems/PolySia/actions) separately from [acceptance](acceptance.md#requirement-map). [Fresh schema](../polysia/storage_schema.py) is 14. Keep older stores on their matching release and tools. Use the [qualified runtime](technical-baseline.md).
+[Protected main](https://github.com/PolySia-Systems/PolySia/commits/main) is integration source. Resolve actual Git revision, [required CI](https://github.com/PolySia-Systems/PolySia/actions), [acceptance scope](acceptance.md#requirement-map) and [runtime](technical-baseline.md) separately. Fresh schema 14 ([source](../polysia/storage_schema.py)); older stores stay on matching release/recovery tools.
 
-[Scheduled research](acceptance.md#scheduled-predictions-evidence) supports [opt-in local copy checks](acceptance.md#automatic-copy-checks) and [dated comparisons](acceptance.md#buyer-evidence-and-decisions). Automatic replay requires supplied raw recordings. [Natural validation](acceptance.md#evidence-by-decision) and [interface release gates](acceptance.md#interface-qualification) remain open. The bounded public exercise is consumed. Prior schema and recovery permissions do not extend to a new change. No external installation, private access, funding, trading or merge without current owner authorization.
+Current supported research includes [scheduled checks](acceptance.md#scheduled-predictions-evidence), [opt-in supplied-recording copies](acceptance.md#automatic-copy-checks) and [dated comparison](acceptance.md#buyer-evidence-and-decisions). Automatic replay requires raw recordings. Selection/copy efficacy and natural coverage unverified.
 
-No current Helsinki installation is verified. The owner reports a return to a pre-installation snapshot. Earlier release receipts describe their tested revisions only. Resume work solely from a current owner assignment. A checkout, test result or prior assignment grants no access, installation, trading or integration authority.
+**No current Helsinki installation verified:** owner reports return to a pre-installation snapshot. Earlier receipts are revision-specific. Public exercise consumed; prior schema/recovery permissions do not extend to a new change. Resume only a current owner-authorized mission. Checkout, CI or old approval grants no external installation, private access, funding, trading or integration authority.
 
 ## Verify an authorized installation
 
-Follow [Connect and verify](../README.md#connect-and-verify) to check the running revision and readiness. From the authorized installation directory with its actual Compose project and port, run `python3 tools/ops.py status --json`. Compare both service revisions and image IDs with the protected release receipt.
+Follow [Connect and verify](../README.md#connect-and-verify) using actual authorized Compose project, directory and port. Compare both service revisions and image IDs to protected release receipt; status and readiness are not financial progress.
 
 ```sh
+python3 tools/ops.py status --json
 for service in app shadow-worker
 do
   docker compose exec -T "$service" cat /app/polysia/release.txt
@@ -20,18 +21,14 @@ do
 done
 ```
 
-For interrupted updates or host loss follow [recovery](recovery.md).
-
-[Supported behavior](acceptance.md#requirement-map) · [API and runtime](architecture.md) · [Operating limits](acceptance.md#core-decisions-and-operating-limits)
+[Recovery](recovery.md) · [API and runtime](architecture.md) · [Operating limits](architecture.md#decision-rights)
 
 ## Open gates
 
-| Gate | Owner and trigger |
+| Gate | Due proof / authority |
 | --- | --- |
-| Graphical qualification | Qualify each successor against interaction and quality requirements in an authorized assignment with independent review and required owner approval. |
-| Human usability | Installation, recovery and research task comprehension remain unobserved by representative users. Record actual human outcomes separately from agent and browser checks. |
-| Natural activity and coverage | A separately assigned bounded public observation can verify a natural eligible entry and exit, longer cadence and an attributable provider correction. Twelve sampled independent Shadow polls observed no eligible entry. Use the [controlled workload evidence](acceptance.md#integrated-foundation-checkpoint) only within its tested envelope. |
-| Historical estimates | Public samples lacked causal price, depth and follower receipts for historical fill claims. [Coverage limits](api/selection-review.md#historical-feasibility-and-natural-forward) |
-| Private account and funded gate | Provider support, relevant qualification and explicit authority for the intended wallet and limits are due before private or funded execution. [Account authority](architecture.md#public-wallets-and-account-authority) |
-
-Actual consent and funded execution require separate authority and qualification.
+| Graphical qualification | Exact successor, required interaction/quality, independent review, real device/assistive checks, asset rights and owner appearance/release approval. |
+| Human usability | Actual representative unaided installation, recovery and research task comprehension; no substitution by browser or agent. |
+| Natural activity and coverage | Separately authorized bounded observation of eligible entry/exit, longer cadence and attributable correction. Earlier sampled polls saw no eligible entry; [controlled workload](acceptance.md#integrated-foundation-checkpoint) not general provider proof. |
+| Historical estimates / selection | Missing causal price, depth, inventory and follower receipts limit historical claims; comparable later windows and independent evaluation needed. [Feasibility](api/selection-review.md#historical-feasibility-and-natural-forward) |
+| Private account and funded gate | Actual intended provider grant/scope, relevant qualification, explicit account/limits/expiry and permitted executor. No current consent or funded authority. [Account boundary](architecture.md#public-wallets-and-account-authority) |
