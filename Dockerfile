@@ -21,7 +21,8 @@ RUN --mount=type=cache,target=/root/.npm npm ci --prefix generator --ignore-scri
 COPY contracts/ ../contracts/
 COPY brand/ ../brand/
 COPY frontend/ ./
-RUN --network=none npm run build && \
+RUN --network=none test ! -e .contracts && test ! -e dist && test ! -e src/generated && \
+    npm run build && \
     find dist -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > /build/assets.sha256
 
 FROM python:3.14.11-slim-trixie@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e AS core
