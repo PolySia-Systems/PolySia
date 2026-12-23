@@ -7,6 +7,7 @@ type Workspace = import("@/generated/api/types.gen").WorkspaceResponse
 export type DisplayAppearance = {
   shown: "light" | "dark"
   override?: Workspace["preferences"]["appearance"]
+  change: (choice: Workspace["preferences"]["appearance"] | "workspace") => void
 }
 export const modes = { system: "System", light: "Light", dark: "Dark" } satisfies Record<
   Workspace["preferences"]["appearance"],

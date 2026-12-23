@@ -1,3 +1,5 @@
+import { ToolSlot, TabTheme, PageAppearance } from "./page-tools"
+import type { useTabAppearance } from "@/platform/preferences/settings"
 import { utc } from "@/platform/format/time"
 import { TableSpacing, type Spacing } from "@/components/ui/table"
 import { SidebarProvider } from "@/components/ui/sidebar"
@@ -21,14 +23,19 @@ export function WorkspaceNotice({ children }: { children: ReactNode }) {
 export function Workspace({
   children,
   navigation,
+  appearance,
+  hasTools,
   tableSpacing,
   hideNotices,
 }: {
   hideNotices?: boolean
   tableSpacing?: Spacing
   children: ReactNode
+  appearance: ReturnType<typeof useTabAppearance>
+  hasTools: boolean
   navigation: ReactNode
 }) {
+  const [element, attach] = useState<HTMLDivElement | null>(null)
   const [notices, setNotices] = useState<HTMLDivElement | null>(null)
 
   const content = useRef<HTMLElement>(null)
@@ -68,20 +75,31 @@ export function Workspace({
       >
         Skip to content
       </a>
-      <SidebarProvider>
-        {navigation}
-        <main
-          className="@container min-w-0 flex-auto w-0 max-w-[1504px] mx-auto pt-6 px-4 pb-12 min-[76rem]:px-7 max-[760px]:pt-4 max-[420px]:px-3 max-[380px]:px-2"
-          ref={content}
-          id="workspace"
-          tabIndex={-1}
-        >
-          <div ref={setNotices} className="mb-4 empty:hidden grid gap-2" />
-          <NoticeSlot value={hideNotices ? null : notices}>
-            <TableSpacing value={tableSpacing ?? "auto"}>{children}</TableSpacing>
-          </NoticeSlot>
-        </main>
-      </SidebarProvider>
+      <TabTheme value={appearance}>
+        <ToolSlot value={{ element, attach }}>
+          <SidebarProvider>
+            {navigation}
+            <main
+              className={
+                "@container min-w-0 flex-auto w-0 max-w-[1504px] mx-auto px-4 pb-12 max-[420px]:px-3 max-[380px]:px-2 " +
+                "group-data-[table-focus]/workspace:max-w-none group-data-[table-focus]/workspace:py-0 group-data-[table-focus]/workspace:px-[clamp(1rem,1.5vw,2.25rem)] " +
+                (hasTools
+                  ? "pt-1 min-[76rem]:px-5 min-[84rem]:px-7"
+                  : "pt-6 max-[760px]:pt-4 min-[76rem]:px-7")
+              }
+              ref={content}
+              id="workspace"
+              tabIndex={-1}
+            >
+              <div ref={setNotices} className="mb-4 empty:hidden grid gap-2" />
+              {hasTools && <PageAppearance />}
+              <NoticeSlot value={hideNotices ? null : notices}>
+                <TableSpacing value={tableSpacing ?? "auto"}>{children}</TableSpacing>
+              </NoticeSlot>
+            </main>
+          </SidebarProvider>
+        </ToolSlot>
+      </TabTheme>
     </>
   )
 }

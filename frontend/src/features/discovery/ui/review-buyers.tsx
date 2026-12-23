@@ -1,4 +1,5 @@
 import { useState } from "react"
+import { FileChartColumn } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -13,7 +14,7 @@ import {
 } from "@/components/ui/sheet"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { MetricValue } from "@/financial/values"
-import { WalletAddress } from "@/financial/identity"
+import { Identity, WalletAddress } from "@/financial/identity"
 import { observationTime } from "@/platform/format/time"
 import { researchPick, type BuyerReturn, type Target } from "@/domain/target"
 import { amount } from "@/domain/study"
@@ -420,7 +421,7 @@ function Comparison({ report: r }: { report: BuyerReview }) {
   )
 }
 
-function Results({ report: r, zone }: { report: BuyerReview; zone: string }) {
+function Results({ report: r, zone, board }: { report: BuyerReview; zone: string; board: Board }) {
   const number = (a: string) => r.profiles.findIndex((p) => p.address === a) + 1
   return (
     <div className="text-sm wrap-anywhere tabular-nums">
@@ -431,12 +432,23 @@ function Results({ report: r, zone }: { report: BuyerReview; zone: string }) {
         </p>
       )}
       {!r.profiles.length && <p>No attributable purchases. Try a different sample.</p>}
-      {r.profiles.map((p, i) => (
-        <div key={p.address}>
-          {r.profiles.length > 1 && <p className="text-caption mt-2">Buyer {i + 1}</p>}
-          <Buyer profile={p} report={r} zone={zone} />
-        </div>
-      ))}
+      {r.profiles.map((p, i) => {
+        // A research pick may be outside the page. Only a matching wallet supplies a name.
+        const row = board.rows.find((row) => row.address === p.address)
+        return (
+          <div key={p.address}>
+            {(row || r.profiles.length > 1) && (
+              <div className="flex items-center justify-between gap-3 mt-3 pb-2">
+                {row && <Identity row={row} compact nameOnly />}
+                {r.profiles.length > 1 && (
+                  <span className="shrink-0 text-xs text-muted-foreground">Buyer {i + 1}</span>
+                )}
+              </div>
+            )}
+            <Buyer profile={p} report={r} zone={zone} />
+          </div>
+        )
+      })}
       {r.overlap.map((pair) => (
         <p key={pair.left + pair.right}>
           Buyers {number(pair.left)} and {number(pair.right)} · {pair.common} of {pair.union} events
@@ -583,7 +595,7 @@ function ReviewBody({
       )}
       {report && (
         <>
-          <Results report={report} zone={zone} />
+          <Results report={report} zone={zone} board={board} />
           {!build && completed && !disabled && (
             <p>This review is read-only. Start a new search to check a current budget.</p>
           )}
@@ -637,13 +649,18 @@ export function ReviewBuyers(props: Props) {
       <SheetTrigger
         render={
           <Button
-            className="justify-self-start"
-            variant="outline"
+            variant="ghost"
+            className="justify-self-start gap-1.5 px-1.5 text-xs text-primary hover:text-primary @max-[22rem]:px-0"
+            title="Review buyer evidence"
+            aria-label="Review buyer evidence"
             disabled={props.disabled || !props.completed}
           />
         }
       >
-        Review buyer evidence
+        <FileChartColumn aria-hidden />
+        <span className="@max-[22rem]:hidden">
+          Review<span className="@max-[46rem]:hidden"> buyer evidence</span>
+        </span>
       </SheetTrigger>
       <SheetContent
         className="w-full max-w-[38rem]"

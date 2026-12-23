@@ -16,7 +16,6 @@ import {
 import type { Board, ResearchTrial } from "../model/markets"
 
 export function useSample(visible: boolean) {
-  const [advanced, showResearch] = useState(false)
   const [first, setSample] = useState<Board>()
   const [visit, setVisit] = useState<{ cursor: string; prior: Board }>()
   const [anchors, setAnchors] = useState<Record<string, string | undefined>>({})
@@ -27,6 +26,8 @@ export function useSample(visible: boolean) {
   const [opened, setOpened] = useState<string>()
   const [status, setStatus] = useState<SearchState>()
   const [draft, setDraft] = useState<{ lifetime: string; trial: ResearchTrial }>()
+  // Leaving the buyer source withdraws the unsent simulation choice.
+  if (!visible && draft) setDraft(undefined)
   const trial = draft && draft.lifetime === status?.lifetime ? draft.trial : undefined
   const assessment = trial && assessAmounts(trial)
   function setTrial(value?: ResearchTrial) {
@@ -35,7 +36,7 @@ export function useSample(visible: boolean) {
   const window = useQuery({
     queryKey: ["discovery", "page", opened, record?.cycle, visit?.cursor],
     queryFn: ({ signal }) => browseBuyers(opened!, first!, visit!.cursor, signal, record?.cycle),
-    enabled: !!(visible && advanced && visit && first && opened),
+    enabled: !!(visible && visit && first && opened),
     retry: false,
     staleTime: Infinity,
     refetchOnWindowFocus: false,
@@ -49,7 +50,11 @@ export function useSample(visible: boolean) {
   function browse(order: BuyerOrder, page: number) {
     if (!sample?.discovery || !first || !opened || uncertain || acquisition.isPending) return
     if (order === "seed" && page === 1) setVisit(undefined)
-    else setVisit({ prior: sample, cursor: sample.discovery.revision + ":" + order + ":" + page })
+    else {
+      const cursor = sample.discovery.revision + ":" + order + ":" + page
+      if (visit?.cursor === cursor && window.isError) void window.refetch()
+      else setVisit({ prior: sample, cursor })
+    }
   }
   const [limits, setLimits] = useState({
     units: 6,
@@ -60,12 +65,29 @@ export function useSample(visible: boolean) {
   })
   const operation = useRef<ReturnType<typeof trackCommand> | undefined>(undefined)
   const directory = useQuery({
-    enabled: visible && advanced,
+    enabled: visible,
     queryKey: ["discovery", "searches"],
-    queryFn: ({ signal }) => {
+    queryFn: async ({ signal }) => {
       const read = savedSearch(undefined, signal)
       operation.current?.observe(read, signal)
-      return read
+      const listing = await read
+      // Only the first directory read can open a retained result. A refresh
+      // cannot replace a chosen check or acknowledge an unresolved command.
+      if (first || status || uncertain || operation.current) return listing
+      const saved = listing.data.history.find((g) => g.available && (!g.closed || g.cycles > 2))
+      if (!saved) return listing
+      try {
+        const latest = await savedSearch(saved.search, signal)
+        if (
+          latest.data.lifetime === listing.data.lifetime &&
+          latest.data.now_ms >= listing.data.now_ms
+        )
+          return latest
+      } catch (error) {
+        if (signal.aborted) throw error
+      }
+      // A broken retained result must not prevent opening a different one.
+      return listing
     },
     retry: false,
     refetchOnWindowFocus: false,
@@ -95,10 +117,22 @@ export function useSample(visible: boolean) {
     }
   )
   // Freshness chooses current controls only. It never selects command evidence.
-  if (!uncertain && !acquisition.isPending && directory.data && seen !== directory.data) {
+  if (
+    !uncertain &&
+    !acquisition.isPending &&
+    !directory.isFetching &&
+    !directory.isError &&
+    directory.data &&
+    seen !== directory.data
+  ) {
     setSeen(directory.data)
     const next = directory.data.data
     if (draft && draft.lifetime !== next.lifetime) setTrial()
+    if (!status && !first && directory.data.board) {
+      setSample(directory.data.board)
+      setOpened(next.selected!)
+      setRecord(next.record)
+    }
     if (!status || next.now_ms >= status.now_ms) setStatus(searchView(next, status))
   }
   useProtect(acquisition.isPending || !!uncertain)
@@ -146,11 +180,6 @@ export function useSample(visible: boolean) {
   return {
     subject,
     setSubject,
-    advanced,
-    setAdvanced(value: boolean) {
-      showResearch(value)
-      if (!value) setTrial()
-    },
     trial,
     setTrial,
     assessment,
@@ -160,9 +189,16 @@ export function useSample(visible: boolean) {
     browse,
     browsing: !!visit && window.isFetching,
     pageError: visit && window.error,
+    retryPage: () => void window.refetch(),
     status,
     confirmed: status?.recent ? status.verified.get(status.recent)?.receipt : undefined,
     directoryFailed: directory.isError,
+    unopened:
+      !first &&
+      !acquisition.isPending &&
+      !directory.isFetching &&
+      !uncertain &&
+      status?.history.some((g) => g.available && (!g.closed || g.cycles > 2)),
     limits,
     setLimits,
     pending: acquisition.isPending || directory.isFetching || (!!visit && window.isFetching),

@@ -1,3 +1,8 @@
+import { ReadingCursor } from "@/financial/reading-cursor"
+import { canScale, differenceText, signedScale } from "@/domain/amounts"
+import { ChoiceMenu } from "@/components/controls"
+import { ArrowDown, ArrowDownUp, ChevronRight, GitCompareArrows, Plus, Star } from "lucide-react"
+import { maximum, ReadingValue, ValueBar } from "@/financial/reading"
 import type { Activation } from "../state/use-rankings"
 import { Label } from "@/components/ui/label"
 import { Button } from "@/components/ui/button"
@@ -15,15 +20,15 @@ import {
 import {
   fields,
   ids,
-  observed,
-  readingOrder,
+  observeRows,
+  trendLabel,
+  orderHeld,
   size,
   visible,
   type FieldId,
   type TableLayout,
   type OutcomesByWallet,
 } from "../model/columns"
-import { ArrowDown, ArrowDownUp, ChevronRight } from "lucide-react"
 import {
   createColumnHelper,
   FlexRender,
@@ -57,6 +62,66 @@ import {
   type Metric,
 } from "@/features/discovery/model/markets"
 
+// Short labels are only for the grid. Inspection and assistive technology
+// use the same full definitions as the layout editor.
+const headings: Record<FieldId, [string, number]> = {
+  wallet: ["Trader", 196],
+  priority: ["Priority", 62],
+  daily_copy: ["14 full days", 76],
+  realized: ["Lifetime", 81],
+  leader_curve: ["Trend", 86],
+  copy_net: ["Copy PnL", 69],
+  copy_wins: ["Win rate", 62],
+  profit_gap: ["Gap", 60],
+  profit_factor: ["Factor", 55],
+  active_days: ["Days", 53],
+  recent_net: ["Rec. PnL", 68],
+  recent_wins: ["Rec. wins", 61],
+  recent_gap: ["Rec. gap", 61],
+  markets: ["Markets", 61],
+  turnover_return: ["PnL / vol.", 66],
+  average_buy: ["Avg. buy", 79],
+  opposite_inventory: ["2-sided", 61],
+}
+
+function mobileLabel(field: FieldId) {
+  switch (field) {
+    case "copy_net":
+      return "Copy · USD sim."
+    case "recent_net":
+      return "Recent · USD sim."
+    case "daily_copy":
+      return "14D · USD sim."
+    case "realized":
+      return "Lifetime · USDC"
+    case "average_buy":
+      return "Avg. buy · USDC"
+    default:
+      return headings[field][0]
+  }
+}
+
+// Compact wide research layouts before allowing horizontal scroll. Manual sizing wins.
+const laptopWidths: Record<FieldId, number> = {
+  wallet: 173,
+  priority: 56,
+  daily_copy: 70,
+  realized: 73,
+  leader_curve: 72,
+  copy_net: 64,
+  copy_wins: 57,
+  profit_gap: 53,
+  profit_factor: 51,
+  active_days: 48,
+  recent_net: 63,
+  recent_wins: 59,
+  recent_gap: 55,
+  markets: 54,
+  turnover_return: 57,
+  average_buy: 61,
+  opposite_inventory: 54,
+}
+
 const columnLayout: Record<string, string> = {
   pick: "w-[3.375rem] p-0 @max-[43rem]:w-target @max-[18rem]:row-span-2",
   rank: "text-center w-[3.25rem] p-0 wrap-anywhere text-muted-foreground @max-[43rem]:w-10 @max-[36rem]:w-8 @max-[36rem]:text-xs @max-[18rem]:w-auto @max-[18rem]:text-start",
@@ -77,6 +142,21 @@ const features = tableFeatures({
 const column = createColumnHelper<typeof features, Trader>()
 
 type Props = {
+  displayed?: Trader[]
+  focusMetric?: { view: string; field: FieldId }
+  setFocusMetric?: (choice: { view: string; field: FieldId }) => void
+  holdDifferences?: boolean
+  benchmark?: Trader
+  overview?: boolean
+  contained?: boolean
+  favorites?: {
+    stars: ReadonlySet<string>
+    star: (address: string) => void
+    onlyStarred: boolean
+    toggleStarred: () => void
+  }
+  clearSort?: () => void
+  sortPage?: (key: FieldId, descending?: boolean) => void
   layout?: TableLayout
   results?: OutcomesByWallet
   compatible?: boolean
@@ -92,7 +172,14 @@ type Props = {
 // Keep renderer identities stable when new evidence arrives or the host reflows.
 // Context supplies current callbacks and evidence without remounting the controls.
 const RankingContext = createContext<
-  (Props & { wallets: ReturnType<typeof traderIdentities>; priority?: FieldId }) | null
+  | (Props & {
+      wallets: ReturnType<typeof traderIdentities>
+      read: ReturnType<typeof observeRows>
+      priority?: FieldId
+      gridFields?: FieldId[]
+      dense: boolean
+    })
+  | null
 >(null)
 function useRanking() {
   const value = useContext(RankingContext)
@@ -130,6 +217,18 @@ function heading(metric: Metric) {
 
   return MetricHeading
 }
+function RelativeValue({ row, metric }: { row: Trader; metric: Metric }) {
+  const { benchmark, board, holdDifferences } = useRanking()
+  if (!benchmark || board.stale || holdDifferences) return <>—</>
+  if (row.address === benchmark.address)
+    return <span className="text-caption text-primary">Reference</span>
+  const value = row[metric],
+    base = benchmark[metric]
+  if (!value || !base || !canScale(value) || !canScale(base)) return <>—</>
+  const difference = signedScale(value) - signedScale(base)
+  return <MetricValue value={differenceText(difference)} kind="change" />
+}
+
 function Pick({
   row,
 }: {
@@ -137,6 +236,7 @@ function Pick({
 }) {
   const {
     selection: { toggle, toggleLabel },
+    board,
     wallets,
   } = useRanking()
   const disabled = !row.getCanSelect()
@@ -147,6 +247,13 @@ function Pick({
       title={label}
     >
       <Checkbox
+        uncheckedIcon={board.discovery && !disabled ? <Plus className="size-3.5" /> : undefined}
+        className={
+          (board.discovery
+            ? "size-6 rounded-md border-border text-muted-foreground group-hover:text-primary data-checked:text-primary-foreground group-hover:data-checked:text-primary-foreground "
+            : "size-[1.0625rem] rounded-sm border-muted-foreground/60 ") +
+          "bg-transparent dark:bg-transparent group-hover:border-primary data-checked:bg-primary dark:data-checked:bg-primary"
+        }
         checked={row.getIsSelected()}
         disabled={disabled}
         aria-label={"Compare " + wallets.name(row.original)}
@@ -157,57 +264,153 @@ function Pick({
   )
 }
 function Inspect({ row }: { row: { original: Trader } }) {
-  const { inspect, wallets, board, gesture, layout, priority } = useRanking()
+  const {
+    inspect,
+    wallets,
+    board,
+    gesture,
+    layout,
+    priority,
+    read,
+    favorites,
+    overview,
+    gridFields,
+  } = useRanking()
+  const lead = priority
+  // Use one score per identity. Preserve a personal layout's explicit order.
+  const promoteScore = gridFields?.[0] === "priority"
+  const showScore =
+    promoteScore ||
+    (overview && lead && lead !== "priority" && layout && !layout.hidden.includes("priority"))
+  const details = promoteScore ? gridFields?.slice(1) : gridFields
+  const chart =
+    lead === "copy_net" ? "daily_copy" : lead === "realized" ? "leader_curve" : undefined
+  const pairedWin =
+    lead === "copy_net" ? "copy_wins" : lead === "recent_net" ? "recent_wins" : undefined
+  const supporting =
+    layout && pairedWin && visible(layout).includes(pairedWin)
+      ? read(row.original, pairedWin)
+      : undefined
+  const spark = layout && chart && !layout.hidden.includes(chart) && read(row.original, chart)
   const buyer = board.discovery?.buyers.find((r) => r.address === row.original.address)
   const pressed = useRef<Board | null>(null)
   return (
     <>
-      <Button
-        id={"inspect-" + row.original.address}
-        variant="plain"
-        size="plain"
-        className="flex items-center gap-1 min-h-target w-full justify-start text-start after:absolute after:inset-0 @max-[24rem]:flex-wrap"
-        onPointerDown={() => {
-          pressed.current = board
-        }}
-        onPointerCancel={() => {
-          pressed.current = null
-        }}
-        onClick={(event) => {
-          if (!event.detail || pressed.current === board) {
-            gesture.clearFeedback()
-            inspect(row.original, event.currentTarget)
-          } else if (pressed.current) gesture.reject(row.original.address)
-          pressed.current = null
-        }}
-      >
-        <span className="sr-only">Inspect</span>
-        <span className="min-w-0 flex-1">
-          {layout?.hidden.includes("wallet") ? (
-            <bdi className="wrap-anywhere">{wallets.short(row.original.address)}</bdi>
-          ) : (
-            <Identity row={row.original} compact wallets={wallets} />
-          )}
-          {board.discovery && (
-            <small className="block text-xs text-muted-foreground">
-              {buyer
-                ? "Event buyer · " +
-                  buyer.events +
-                  " sampled " +
-                  (buyer.events === 1 ? "event" : "events") +
-                  (buyer.unattributed_buy_at ? " · Incomplete event data" : "") +
-                  " · Rank unchecked"
-                : "All-time board · #" + row.original.rank}
-            </small>
-          )}
-        </span>
-        {priority && (
-          <span className="text-end min-w-0 w-2/5 shrink-0 wrap-anywhere">
-            <span className="text-muted-foreground text-xs block">{fields[priority][0]}</span>
-            <MeasureValue id={priority} trader={row.original} />
+      <div className="flex items-center min-w-0">
+        <Button
+          id={"inspect-" + row.original.address}
+          aria-keyshortcuts={layout ? "ArrowLeft ArrowRight" : undefined}
+          variant="plain"
+          size="plain"
+          className={
+            "flex items-center gap-1 min-h-target min-w-0 flex-1 justify-start text-start after:absolute after:inset-0 @max-[24rem]:flex-wrap " +
+            (layout ? "py-1.5" : "")
+          }
+          onPointerDown={() => {
+            pressed.current = board
+          }}
+          onPointerCancel={() => {
+            pressed.current = null
+          }}
+          onClick={(event) => {
+            if (!event.detail || pressed.current === board) {
+              gesture.clearFeedback()
+              inspect(row.original, event.currentTarget)
+            } else if (pressed.current) gesture.reject(row.original.address)
+            pressed.current = null
+          }}
+        >
+          <span className="sr-only">Inspect</span>
+          <span className="min-w-0 flex-1">
+            {layout?.hidden.includes("wallet") ? (
+              <bdi className="wrap-anywhere">{wallets.short(row.original.address)}</bdi>
+            ) : (
+              <Identity row={row.original} compact wallets={wallets} showMark={!!gridFields} />
+            )}
+            {board.discovery && (
+              <small
+                className={
+                  !buyer || buyer.unattributed_buy_at || (priority && !overview && !supporting)
+                    ? "block text-xs font-normal text-muted-foreground"
+                    : "sr-only"
+                }
+              >
+                {buyer ? (
+                  <>
+                    {buyer.events} {buyer.events === 1 ? "event" : "events"}
+                    <span className="sr-only"> · Event buyer · Rank unchecked</span>
+                    {buyer.unattributed_buy_at && " · Incomplete event data"}
+                  </>
+                ) : (
+                  "Rank only · #" + row.original.rank
+                )}
+              </small>
+            )}
           </span>
+          {showScore && (
+            <span className="flex items-center justify-end gap-2 shrink-0">
+              <span className="sr-only">Priority</span>
+              <ReadingValue id="priority" dense result={read(row.original, "priority")} />
+            </span>
+          )}
+          {spark && spark.series && chart && (
+            <span className="w-[19%] shrink-0 @max-[22rem]:hidden self-center">
+              <span className="sr-only">{chart === "daily_copy" ? "14 days" : "Trend"}</span>
+              <ReadingValue id={chart} dense result={spark} />
+            </span>
+          )}
+          {lead && (
+            <span className="text-end min-w-0 shrink-0 wrap-anywhere w-[31%] @max-[22rem]:w-[38%]">
+              <span className="sr-only @max-[18rem]:not-sr-only @max-[18rem]:block text-muted-foreground text-xs font-normal">
+                {fields[lead][0]}
+              </span>
+              <ReadingValue id={lead} dense result={read(row.original, lead)} />
+              {supporting && pairedWin && (
+                <span className="flex items-center justify-end gap-1 text-muted-foreground text-xs leading-tight flex-wrap">
+                  <span>{pairedWin === "copy_wins" ? "Win" : "Recent win"}</span>
+                  <ReadingValue id={pairedWin} result={supporting} dense supporting />
+                </span>
+              )}
+            </span>
+          )}
+        </Button>
+        {favorites && (
+          <Button
+            size="icon"
+            variant="plain"
+            aria-pressed={favorites.stars.has(row.original.address)}
+            aria-label={"Star " + wallets.name(row.original)}
+            title="Star in this tab"
+            className="relative group/star z-10 order-first text-muted-foreground hover:text-warning aria-pressed:text-warning aria-pressed:[&>svg]:fill-current"
+            onClick={() => favorites.star(row.original.address)}
+          >
+            <Star className="size-4 motion-safe:transition-transform motion-safe:group-active/star:scale-75" />
+          </Button>
         )}
-      </Button>
+      </div>
+      {details && details.length > 0 && (
+        <span className="grid grid-cols-3 @min-[18.5rem]:grid-cols-4 @max-[18rem]:grid-cols-2 gap-y-2 gap-x-2.5 -me-target @max-[18rem]:me-0 px-1 pb-2 pt-1 @max-[25rem]:gap-x-1.5 @max-[25rem]:pt-0.5 @max-[25rem]:[&_[data-plot]>svg]:h-6 @max-[22rem]:gap-y-1.5 @max-[22rem]:[&_[data-reading]]:leading-tight @max-[22rem]:[&_[data-value-bar]]:hidden">
+          {details.map((id) => (
+            <span
+              key={id}
+              className={
+                "grid min-w-0 content-start gap-0.5 text-caption @max-[22rem]:gap-0 " +
+                (centered.has(id) ? "text-center" : "text-end") +
+                " first:text-start @min-[18.5rem]:[&:nth-child(4n+1)]:text-start @max-[22rem]:text-xs"
+              }
+            >
+              <span
+                title={fields[id][0]}
+                className="text-[0.6875rem] leading-tight font-medium text-muted-foreground"
+              >
+                <span aria-hidden>{id === "leader_curve" ? "PnL trend" : headings[id][0]}</span>
+                <span className="sr-only">{fields[id][0]}</span>
+              </span>
+              <ReadingValue id={id} result={read(row.original, id)} dense />
+            </span>
+          ))}
+        </span>
+      )}
       {gesture.feedback && gesture.address === row.original.address && (
         <span role="status" className="text-warning text-caption wrap-anywhere">
           {gesture.feedback}
@@ -216,33 +419,160 @@ function Inspect({ row }: { row: { original: Trader } }) {
     </>
   )
 }
-function MeasureValue({ id, trader }: { id: FieldId; trader: Trader }) {
-  const { board, results } = useRanking()
-  const result = observed(board, trader, id, results)
-  if (result.value === undefined)
-    return <span className="text-muted-foreground text-caption">Unavailable</span>
-  return (
-    <>
-      <span className="font-medium tabular-nums">{result.value}</span>
-      <small className="block text-xs text-muted-foreground">{result.unit}</small>
-    </>
-  )
-}
+// Secondary measures share a quieter text weight across presets and custom orders.
+const supportingFields = new Set<FieldId>([
+  "profit_gap",
+  "profit_factor",
+  "active_days",
+  "recent_net",
+  "recent_wins",
+  "recent_gap",
+  "markets",
+  "turnover_return",
+  "average_buy",
+  "opposite_inventory",
+])
 function measure(id: FieldId) {
   return function Reading({ row }: { row: { original: Trader } }) {
-    return <MeasureValue id={id} trader={row.original} />
+    const { read, dense } = useRanking()
+    return (
+      <ReadingValue
+        id={id}
+        result={read(row.original, id)}
+        dense={dense}
+        supporting={dense && supportingFields.has(id)}
+      />
+    )
+  }
+}
+// Both layouts must offer a way back to any eligible page order.
+function PageOrder({ headingVisible }: { headingVisible: boolean }) {
+  const { board, layout, results, compatible, sortPage, clearSort, read } = useRanking()
+  const key = layout?.sort
+  const choices: Record<string, string> = { none: "Original order" }
+  const actions = new Map<string, () => void>()
+  for (const id of ids) {
+    if (
+      id === "wallet" ||
+      orderHeld(board, id, results, compatible) ||
+      board.rows.filter((row) => read(row, id).value !== undefined).length < 2
+    )
+      continue
+    for (const descending of [true, false]) {
+      const option = id + (descending ? "-desc" : "-asc")
+      choices[option] = fields[id][0] + (descending ? " · High to low" : " · Low to high")
+      actions.set(option, () => sortPage?.(id, descending))
+    }
+  }
+  const picked = key ? key + (layout.descending ? "-desc" : "-asc") : "none"
+  const active = !!key && !!choices[picked]
+  const showKey = active && !headingVisible
+  return (
+    <ChoiceMenu<string>
+      label="Sort this page"
+      options={choices}
+      selectedLabel={showKey ? headings[key][0] + (layout.descending ? " ↓" : " ↑") : "Sort"}
+      className={
+        "max-w-full w-fit justify-self-end border-0 shadow-none px-0! py-1 bg-transparent gap-0.5 text-xs! font-medium " +
+        (showKey ? "text-primary [&>svg:last-child]:hidden" : "text-muted-foreground")
+      }
+      value={active ? picked : "none"}
+      onChange={(value) => {
+        if (value === "none") clearSort?.()
+        else actions.get(value)?.()
+      }}
+    />
+  )
+}
+
+// Counts, scores and plots share an axis with their heading. Keep money
+// and decimal measures end-aligned for vertical comparison.
+const centered = new Set<FieldId>([
+  "priority",
+  "leader_curve",
+  "daily_copy",
+  "active_days",
+  "markets",
+])
+
+function fieldTitle(id: FieldId) {
+  return function Title() {
+    const { dense, board, results, compatible, layout, sortPage, read, displayed, overview } =
+      useRanking()
+    const title =
+      dense && id === "leader_curve"
+        ? trendLabel(displayed ?? board.rows, read)
+        : overview && id === "profit_gap"
+          ? "Copy gap"
+          : dense
+            ? headings[id][0]
+            : fields[id][0]
+    const active = layout?.sort === id
+    const eligible =
+      !orderHeld(board, id, results, compatible) &&
+      board.rows.filter((r) => read(r, id).value !== undefined).length > 1
+    if (eligible && sortPage)
+      return (
+        <Button
+          variant="sort"
+          size="plain"
+          className={
+            "ms-auto w-full text-xs hover:underline underline-offset-4 gap-0 font-medium " +
+            (centered.has(id) ? "justify-center text-center " : "") +
+            (active ? "text-primary" : "text-muted-foreground")
+          }
+          title={fields[id][0] + " · " + fields[id][2] + " · Sort this page"}
+          aria-label={
+            "Sort this page by " +
+            fields[id][0] +
+            (dense && !fields[id][0].toLowerCase().includes(title.toLowerCase())
+              ? " · " + title
+              : "")
+          }
+          onClick={() => sortPage(id)}
+        >
+          {title}
+          {active && <span aria-hidden>{layout?.descending ? "↓" : "↑"}</span>}
+        </Button>
+      )
+    return (
+      <span className="text-muted-foreground" title={fields[id][0] + " · " + fields[id][2]}>
+        {title}
+      </span>
+    )
   }
 }
 const measures = ids
   .filter((id) => id !== "wallet")
-  .map((id) => column.display({ id, header: fields[id][0], cell: measure(id) }))
+  .map((id) => column.display({ id, header: fieldTitle(id), cell: measure(id) }))
 
-function presentationState(layout: TableLayout | undefined, room: number, rem: number) {
+function presentationState(
+  layout: TableLayout | undefined,
+  room: number,
+  rem: number,
+  overview = false
+) {
   const order = layout ? visible(layout).filter((k) => k !== "wallet") : []
-  const narrow = room < rem * 29
+  const narrow =
+    room < rem * (overview && order.length >= 6 ? 57 : overview ? 44 : 36) ||
+    (!!layout && !!layout.widths.wallet && room < layout.widths.wallet + rem * 14)
+  const dense = !!layout && order.length >= 9 && !narrow
+  // Give charts the spare space after the numeric columns fit. A laptop
+  // with navigation open can show the entire standard sample in one view.
+  const overviewWidth = (k: FieldId) =>
+    k === "wallet" ? 210 : k === "priority" ? 74 : Math.max(86, headings[k][1] + 22)
+  const laptop = dense && order.length >= 13 && room < rem * 81.5
+  const pixels = (k: FieldId) =>
+    layout?.widths[k] ??
+    (overview
+      ? Math.ceil((overviewWidth(k) * rem) / 16)
+      : dense
+        ? Math.ceil(((laptop ? laptopWidths[k] : headings[k][1]) * rem) / 16)
+        : size(layout!, k))
   const fixed: Record<string, number> = {
-    pick: Math.ceil(rem * 3.375),
-    name: layout && !layout.hidden.includes("wallet") ? size(layout, "wallet") : 148,
+    pick:
+      dense || narrow || overview ? Math.max(44, Math.ceil(rem * 2.75)) : Math.ceil(rem * 3.375),
+    name: layout && !layout.hidden.includes("wallet") ? pixels("wallet") : 148,
   }
   const pin = layout?.pinned
   const anchored =
@@ -250,19 +580,22 @@ function presentationState(layout: TableLayout | undefined, room: number, rem: n
     pin &&
     pin !== "wallet" &&
     order.includes(pin) &&
-    room > fixed.pick + fixed.name + size(layout, pin) + rem * 11
+    room > fixed.pick + fixed.name + pixels(pin) + rem * 11
       ? pin
       : null
-  const start = layout && !narrow ? ["pick", "name", ...(anchored ? [anchored] : [])] : []
   const columnVisibility: Record<string, boolean> = { rank: !layout, detail: !layout }
   if (layout)
     for (const id of layout.order) {
       if (id === "wallet") continue
       columnVisibility[id] = order.includes(id) && !narrow
-      if (columnVisibility[id]) fixed[id] = size(layout, id)
+      if (columnVisibility[id]) fixed[id] = pixels(id)
     }
   const width = Object.values(fixed).reduce((a, b) => a + b, 0)
   const shift = layout && !narrow && width > room
+  // Keep the comparison action at the reading edge. When the table
+  // scrolls sideways, pin it beside the identity so it stays reachable.
+  const start =
+    layout && !narrow ? [...(shift ? ["pick"] : []), "name", ...(anchored ? [anchored] : [])] : []
   const style = (id: string): CSSProperties | undefined => {
     if (!layout) return
     if (narrow) return id === "pick" ? { width: fixed.pick } : undefined
@@ -280,26 +613,27 @@ function presentationState(layout: TableLayout | undefined, room: number, rem: n
   }
   return {
     style,
+    dense,
+    laptop,
     shift,
+    inset: shift ? start.reduce((sum, key) => sum + fixed[key], 0) : 0,
     start,
     width,
     anchored,
-    priority: narrow
-      ? pin && pin !== "wallet" && order.includes(pin)
-        ? pin
-        : order[0]
-      : undefined,
+    measures: narrow ? order : [],
     narrow,
     columnVisibility,
-    columnOrder: layout ? ["pick", "name", ...order] : [],
+    columnOrder: layout ? ["name", ...order, "pick"] : [],
     columnPinning: { start, end: [] },
     columnSizing: layout ? fixed : {},
   }
 }
 export const Rankings = memo(function Rankings(props: Props) {
-  const { board, selection, active, layout } = props
+  const { board, selection, active, layout, benchmark } = props
   const [[room, rem], setRoom] = useState([0, 16])
+  const [surface, setSurface] = useState<HTMLTableElement | null>(null)
   const measureHost = useCallback((el: HTMLTableElement) => {
+    setSurface(el)
     const host = el.parentElement!
     const scan = () =>
       setRoom([host.clientWidth, parseFloat(getComputedStyle(document.documentElement).fontSize)])
@@ -307,14 +641,102 @@ export const Rankings = memo(function Rankings(props: Props) {
     observer.observe(host)
     observer.observe(el)
     scan()
-    return () => observer.disconnect()
+    return () => {
+      observer.disconnect()
+      setSurface(null)
+    }
   }, [])
-  const view = presentationState(layout, room, rem)
-  const cellClass = (key: string) => {
+  const view = presentationState(layout, room, rem, props.overview)
+  const read = observeRows(board, props.results)
+  // Standard prioritizes scanning. Advanced reveals the selected fields in
+  // the same order as the desktop table without a second display preference.
+  const { focusMetric, setFocusMetric } = props
+  const narrowFields = view.measures
+  const scope = narrowFields.join("|")
+  const gridFields =
+    view.narrow && !props.overview && narrowFields.length ? narrowFields : undefined
+  const priority = props.overview
+    ? focusMetric?.view === scope
+      ? focusMetric.field
+      : narrowFields.includes("copy_net")
+        ? "copy_net"
+        : narrowFields[0]
+    : undefined
+  const sort = layout?.sort
+  const paused = sort && orderHeld(board, sort, props.results, props.compatible)
+  // The pinned name only needs an order control while the sorted heading
+  // is outside the unpinned part of the scrollport.
+  const [clippedOrder, setClippedOrder] = useState(false)
+  const inset = -view.inset + "px"
+  const observeHeading = useCallback(
+    (head: HTMLTableCellElement) => {
+      const host = head.closest("table")!.parentElement!
+      const rtl = getComputedStyle(host).direction === "rtl"
+      const observer = new IntersectionObserver(
+        ([entry]) => setClippedOrder(entry.intersectionRatio < 0.98),
+        {
+          root: host,
+          rootMargin: rtl ? "0px " + inset + " 0px 0px" : "0px 0px 0px " + inset,
+          threshold: 0.98,
+        }
+      )
+      observer.observe(head)
+      return () => observer.disconnect()
+    },
+    [inset]
+  )
+  const trackOrder = !!sort && view.shift && !view.start.includes(sort)
+  const showOrder =
+    !!props.sortPage &&
+    (props.overview ||
+      view.narrow ||
+      (sort && (paused || (trackOrder && clippedOrder) || layout?.hidden.includes(sort))))
+  const showDaily = priority === "copy_net" && narrowFields.includes("daily_copy")
+  const cellClass = (key: string, header = false) => {
+    if (layout && key === "pick" && view.narrow)
+      return (
+        "p-0 @max-[18rem]:col-start-1 @max-[18rem]:row-start-1 " +
+        (gridFields && !header ? "align-top pt-1" : "")
+      )
+    if (layout && key === "name")
+      return (
+        "ps-0 pe-1 " + (view.shift ? "bg-card group-data-[picked=true]:bg-picked border-e" : "")
+      )
+    if (benchmark && key.startsWith("difference-")) return "w-[16%] text-end @max-[52rem]:hidden"
+    if (benchmark && (key === "pnl" || key === "volume"))
+      return (
+        "w-[17%] text-end @max-[52rem]:w-[24%] @max-[36rem]:w-[39%] " +
+        (key === board.sort ? "" : "@max-[36rem]:hidden")
+      )
     if (!layout)
       return columnLayout[key] ?? columnLayout[key === board.sort ? "primary" : "secondary"]
+    // Boundaries follow the measures when a user changes column order.
+    const divider = view.dense && ["copy_net", "recent_net"].includes(key)
+    const center = centered.has(key as FieldId)
     return (
-      (key === "name" || key === "pick" ? columnLayout[key] : "text-end wrap-anywhere") +
+      (divider ? "border-s border-border/60 " : "") +
+      (key === sort && !paused && !view.narrow
+        ? header
+          ? "bg-primary/10 shadow-[inset_0_-2px_var(--primary)] "
+          : "bg-primary/5 group-hover:bg-primary/10 "
+        : "") +
+      (key === "name" || key === "pick"
+        ? columnLayout[key]
+        : (view.laptop
+            ? "px-0.5 text-xs tracking-[-.02em] "
+            : view.dense
+              ? "px-1 text-caption tracking-[-.012em] "
+              : "") +
+          (center ? "text-center [&_[data-plot]]:mx-auto " : "text-end ") +
+          (view.dense &&
+          ["realized", "copy_net", "recent_net", "average_buy", "opposite_inventory"].includes(key)
+            ? view.laptop
+              ? key === "opposite_inventory"
+                ? "pe-1 "
+                : "pe-1.5 "
+              : "pe-2 "
+            : "") +
+          "wrap-anywhere") +
       " " +
       (view.shift && view.start.includes(key)
         ? "bg-card group-data-[current=true]:bg-picked group-data-[picked=true]:bg-picked border-e"
@@ -322,17 +744,28 @@ export const Rankings = memo(function Rankings(props: Props) {
     )
   }
   const { rowSelection, canToggle } = selection
+  const relative = !!benchmark
   const wallets = useMemo(() => traderIdentities(board.rows), [board.rows])
   const columns = useMemo(() => {
     const available = board.discovery ? [] : metricOptions(board.family)
     const [primary, ...secondaryMetrics] = rankedMetrics(board)
+    const peaks = new Map(
+      available.map((metric) => [metric, maximum(board.rows.map((r) => r[metric]))])
+    )
     const scales = new Map(
       available.map((metric) => [metric, columnScale(board.rows.map((row) => row[metric]))])
     )
     return column.columns([
       column.display({
         id: "pick",
-        header: () => <span className="sr-only">Select</span>,
+        header: () => (
+          <>
+            <span className="sr-only">Select</span>
+            {board.discovery && (
+              <GitCompareArrows aria-hidden className="size-3.5 mx-auto text-muted-foreground" />
+            )}
+          </>
+        ),
         cell: Pick,
       }),
       column.accessor("rank", {
@@ -340,7 +773,15 @@ export const Rankings = memo(function Rankings(props: Props) {
         cell: (info) => (
           <>
             <span className="hidden @max-[18rem]:inline">Rank </span>
-            {info.getValue() ?? "—"}
+            <span
+              className={
+                info.getValue() && info.getValue()! <= 3
+                  ? "inline-grid place-items-center size-7 rounded-full bg-muted font-semibold text-foreground"
+                  : undefined
+              }
+            >
+              {info.getValue() ?? "—"}
+            </span>
           </>
         ),
       }),
@@ -363,6 +804,18 @@ export const Rankings = memo(function Rankings(props: Props) {
                   decimals={scales.get(metric)}
                   value={row.original[metric]}
                 />
+                <span className="@max-[36rem]:hidden block">
+                  <ValueBar
+                    value={row.original[metric]}
+                    peak={peaks.get(metric)!}
+                    change={metric === "pnl"}
+                  />
+                </span>
+                {relative && (
+                  <span className="hidden @max-[52rem]:block text-xs text-muted-foreground">
+                    Δ <RelativeValue row={row.original} metric={metric} />
+                  </span>
+                )}
                 {metric === primary &&
                   secondaryMetrics.map((secondary) => (
                     <small
@@ -385,16 +838,34 @@ export const Rankings = memo(function Rankings(props: Props) {
           },
         })
       ),
+      ...(relative
+        ? available.map((metric) =>
+            column.display({
+              id: "difference-" + metric,
+              header: () => (
+                <span
+                  title={
+                    "Difference from the highlighted trader · " + board.definitions[metric].unit
+                  }
+                >
+                  Δ {metrics[metric]}{" "}
+                  <small className="text-xs font-normal">{board.definitions[metric].unit}</small>
+                </span>
+              ),
+              cell: ({ row }) => <RelativeValue row={row.original} metric={metric} />,
+            })
+          )
+        : []),
       column.display({
         id: "detail",
         header: () => <span className="sr-only">Details</span>,
         cell: () => <ChevronRight className="rtl:-scale-x-100" size={16} />,
       }),
     ])
-  }, [board])
+  }, [board, relative])
   const table = useTable({
     features,
-    data: layout ? readingOrder(layout, board, props.results, props.compatible) : board.rows,
+    data: props.displayed ?? board.rows,
     columns,
     getRowId: (row) => row.address,
     state: {
@@ -407,32 +878,78 @@ export const Rankings = memo(function Rankings(props: Props) {
     enableRowSelection: (row) => canToggle(row.id),
   })
   return (
-    <RankingContext.Provider value={{ ...props, wallets, priority: view.priority }}>
-      {layout && (view.narrow || (layout.pinned && !view.anchored)) && (
+    <RankingContext.Provider
+      value={{
+        ...props,
+        wallets,
+        read,
+        priority,
+        gridFields,
+        dense: view.dense || !!props.overview,
+      }}
+    >
+      {sort && paused && (
+        <p className="text-caption px-3 py-1 bg-muted/40">
+          {fields[sort][0]} inactive · Original order. Need two comparable results for the same
+          dates and terms.
+        </p>
+      )}
+      {layout && layout.pinned && !view.anchored && (
         <p className="px-3 py-1 text-caption text-muted-foreground">
-          {view.narrow && "Inspect a trader for all selected measures. "}
-          {layout.pinned &&
-            !view.anchored &&
-            fields[layout.pinned][0] + " pin paused until there is room."}
+          {fields[layout.pinned][0]} pin paused until there is room.
         </p>
       )}
       <Table
         ref={layout ? measureHost : undefined}
+        onFocusCapture={
+          view.inset
+            ? (event) => {
+                // A focused heading can be inside the scrollport but behind a pinned column.
+                const cell = event.target.closest("th")
+                if (!cell || cell.style.position === "sticky") return
+                const host = event.currentTarget.parentElement!
+                const rtl = getComputedStyle(host).direction === "rtl"
+                const bounds = host.getBoundingClientRect()
+                const rect = cell.getBoundingClientRect()
+                const start = rtl ? bounds.right - rect.right : rect.left - bounds.left
+                if (start < view.inset)
+                  host.scrollBy({
+                    left: (rtl ? -1 : 1) * (start - view.inset),
+                    behavior: "instant",
+                  })
+              }
+            : undefined
+        }
         style={layout && !view.narrow ? { minWidth: view.width } : undefined}
         density="rankings"
+        contained={props.contained}
         aria-label={board.discovery ? "Traders in the sample" : "Trader rankings"}
         className="table-fixed tabular-nums @max-[18rem]:block"
       >
         <TableHeader className="@max-[18rem]:hidden">
           {table.getHeaderGroups().map((group) => (
-            <TableRow key={group.id} className="bg-background/70">
+            <TableRow key={group.id} className={layout ? "bg-surface" : "bg-muted/45"}>
               {group.headers.map((header) => (
                 <TableHead
                   key={header.id}
+                  ref={trackOrder && header.column.id === sort ? observeHeading : undefined}
                   style={view.style(header.column.id)}
-                  className={"h-12 text-compact " + cellClass(header.column.id)}
+                  className={
+                    (layout && view.narrow
+                      ? "h-8 text-xs "
+                      : view.dense || props.overview
+                        ? "h-11 text-xs font-medium text-muted-foreground "
+                        : "h-12 text-compact ") + cellClass(header.column.id, true)
+                  }
+                  aria-label={
+                    layout && header.column.id in fields
+                      ? fields[header.column.id as FieldId][0]
+                      : undefined
+                  }
                   aria-sort={
-                    layout?.sort === header.column.id
+                    layout?.sort &&
+                    layout.sort === header.column.id &&
+                    !orderHeld(board, layout.sort, props.results, props.compatible)
                       ? layout.descending
                         ? "descending"
                         : "ascending"
@@ -442,7 +959,89 @@ export const Rankings = memo(function Rankings(props: Props) {
                   }
                   scope="col"
                 >
-                  <FlexRender header={header} />
+                  {layout && header.column.id === "name" ? (
+                    <span
+                      className={
+                        "relative min-h-target items-center justify-between gap-1 ps-target " +
+                        (showDaily
+                          ? "grid grid-cols-[minmax(0,1fr)_19%_31%] @max-[22rem]:flex"
+                          : "flex")
+                      }
+                    >
+                      {props.favorites && (
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          className="absolute start-0 inset-y-0 my-auto text-muted-foreground hover:text-primary aria-pressed:text-primary aria-pressed:[&>svg]:fill-current"
+                          aria-label="Show starred traders only"
+                          title={
+                            props.favorites.onlyStarred
+                              ? "Include unstarred traders"
+                              : "Show starred traders only"
+                          }
+                          aria-pressed={props.favorites.onlyStarred}
+                          onClick={props.favorites.toggleStarred}
+                        >
+                          <Star aria-hidden />
+                        </Button>
+                      )}
+                      <span className="flex items-center justify-between gap-1 min-w-0 flex-1">
+                        <span
+                          className={
+                            priority && showOrder
+                              ? showDaily
+                                ? "@max-[22rem]:sr-only"
+                                : "sr-only"
+                              : undefined
+                          }
+                        >
+                          {props.favorites?.onlyStarred ? (
+                            "Starred"
+                          ) : (
+                            <FlexRender header={header} />
+                          )}
+                        </span>
+                        {showOrder && (
+                          <PageOrder
+                            headingVisible={
+                              !view.narrow &&
+                              !!sort &&
+                              !paused &&
+                              !layout.hidden.includes(sort) &&
+                              !(trackOrder && clippedOrder)
+                            }
+                          />
+                        )}
+                      </span>
+                      {showDaily && (
+                        <span
+                          title="14 completed UTC days"
+                          className="text-center text-muted-foreground font-medium @max-[22rem]:hidden"
+                        >
+                          14D
+                        </span>
+                      )}
+                      {priority && setFocusMetric && (
+                        <ChoiceMenu<FieldId>
+                          label="Visible metric"
+                          selectedLabel={showDaily ? "Copy PnL" : undefined}
+                          className={
+                            "w-auto justify-self-end border-0 bg-transparent text-xs! py-0 px-0! gap-1 shadow-none " +
+                            (showDaily ? "max-w-full" : "max-w-[78%]")
+                          }
+                          options={
+                            Object.fromEntries(
+                              narrowFields.map((id) => [id, mobileLabel(id)])
+                            ) as Record<FieldId, string>
+                          }
+                          value={priority}
+                          onChange={(field) => setFocusMetric({ view: scope, field })}
+                        />
+                      )}
+                    </span>
+                  ) : (
+                    <FlexRender header={header} />
+                  )}
                 </TableHead>
               ))}
             </TableRow>
@@ -452,10 +1051,11 @@ export const Rankings = memo(function Rankings(props: Props) {
           {table.getRowModel().rows.map((row) => (
             <TableRow
               key={row.id}
+              data-wallet={row.id}
               data-current={row.id === active}
               data-picked={row.getIsSelected()}
               aria-current={row.id === active ? "true" : undefined}
-              className="group relative isolate data-[picked=true]:bg-picked @max-[18rem]:grid @max-[18rem]:grid-cols-[auto_minmax(0,1fr)] @max-[18rem]:items-center @max-[18rem]:gap-x-1 @max-[18rem]:gap-y-1 @max-[18rem]:p-2"
+              className="group relative isolate data-[picked=true]:bg-picked data-[picked=true]:hover:bg-picked @max-[18rem]:grid @max-[18rem]:grid-cols-[auto_minmax(0,1fr)] @max-[18rem]:items-center @max-[18rem]:gap-x-1 @max-[18rem]:gap-y-1 @max-[18rem]:p-2"
             >
               {row.getVisibleCells().map((cell) => (
                 <TableCell
@@ -473,6 +1073,14 @@ export const Rankings = memo(function Rankings(props: Props) {
           ))}
         </TableBody>
       </Table>
+      {layout && surface && (
+        <ReadingCursor
+          table={surface}
+          rows={props.displayed ?? board.rows}
+          read={read}
+          shortAddress={wallets.short}
+        />
+      )}
     </RankingContext.Provider>
   )
 })

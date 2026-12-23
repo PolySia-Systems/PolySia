@@ -1,11 +1,8 @@
+import { ToolSlot, ThemeSwitch } from "./page-tools"
 import { buttonVariants } from "@/components/ui/button"
-import { Monitor, Moon, Sun } from "lucide-react"
-import { ChoiceMenu } from "@/components/controls"
-import type { useTabAppearance } from "@/platform/preferences/settings"
-import { modes } from "@/domain/preferences"
 import signal from "../../../brand/signal.svg"
 import type { LucideIcon } from "lucide-react"
-import { useLayoutEffect, type MouseEvent } from "react"
+import { useContext, useLayoutEffect, type MouseEvent } from "react"
 import {
   Sidebar,
   SidebarHeader,
@@ -14,11 +11,9 @@ import {
   SidebarMenu,
   SidebarMenuItem,
   SidebarMenuLink,
-  SidebarFooter,
   SidebarTrigger,
   useSidebar,
 } from "@/components/ui/sidebar"
-const signs = { system: <Monitor />, light: <Sun />, dark: <Moon /> }
 function follow(event: MouseEvent<HTMLAnchorElement>, navigate: () => void) {
   if (
     event.defaultPrevented ||
@@ -42,20 +37,38 @@ export function destinationLink(href: string, id: string, navigate: () => void) 
 }
 export type VisitLink = ReturnType<typeof destinationLink>
 
-function Logo({ home, compact }: { home: () => void; compact: boolean }) {
+function Logo({ home, compact, mobile }: { home: () => void; compact: boolean; mobile: boolean }) {
   return (
     <a
-      className="inline-flex min-w-target min-h-target items-center justify-center gap-2 shrink-0 text-foreground"
+      className={
+        "inline-flex min-w-target min-h-target items-center text-foreground " +
+        (mobile
+          ? "@container/brand min-w-target flex-1 max-w-[7rem] justify-start ps-1 gap-1"
+          : compact
+            ? "flex-col justify-center gap-0.5"
+            : "gap-2 shrink-0")
+      }
       href="/"
       onClick={(event) => follow(event, home)}
+      translate="no"
       aria-label="PolySia home"
     >
-      <img alt="PolySia" className={compact ? "size-7" : "size-8"} src={signal} />
-      {!compact && (
-        <span aria-hidden className="text-[1.4375rem] font-bold tracking-tight">
-          PolySia
-        </span>
-      )}
+      <img
+        width={32}
+        height={32}
+        alt="PolySia"
+        className={compact ? "size-7" : "size-8"}
+        src={signal}
+      />
+      <span
+        aria-hidden
+        className={
+          "font-bold tracking-tight " +
+          (mobile ? "@max-[6rem]/brand:hidden text-lg" : compact ? "text-xs" : "text-[1.4375rem]")
+        }
+      >
+        PolySia
+      </span>
     </a>
   )
 }
@@ -70,19 +83,23 @@ export function Navigation<T extends string>({
   items,
   href,
   home,
-  theme,
+  hasTools,
+  tabSettings,
   route,
   navigate,
 }: {
   items: readonly Link<T>[]
   href: (id: T) => string
   home: T
-  theme: ReturnType<typeof useTabAppearance>
+  hasTools: boolean
+  tabSettings: boolean
   route: T
   navigate: (id: T) => void
 }) {
   const { mode, collapsed, setOpenMobile } = useSidebar()
+  const slot = useContext(ToolSlot)
   const mobile = mode === "mobile"
+  const themeInHeader = !tabSettings && (mobile || !hasTools)
 
   const location = items.find((item) => item.id === route)!.label
   useLayoutEffect(() => setOpenMobile(false), [route, setOpenMobile])
@@ -120,20 +137,6 @@ export function Navigation<T extends string>({
       </SidebarMenu>
     </SidebarGroup>
   )
-  const appearance = (
-    <ChoiceMenu
-      className={
-        collapsed || mobile
-          ? "justify-center px-0 w-target border-transparent shadow-none [&>span]:hidden [&>svg:last-child]:hidden"
-          : "border-transparent w-full shadow-none px-1.5 text-caption"
-      }
-      label="Appearance for this tab"
-      icon={signs[theme.value]}
-      options={{ workspace: "Default · " + modes[theme.workspace], ...modes }}
-      value={theme.override ?? "workspace"}
-      onChange={theme.change}
-    />
-  )
   return (
     <Sidebar
       location={location}
@@ -141,12 +144,29 @@ export function Navigation<T extends string>({
         <header>
           <SidebarHeader
             className={
-              mobile ? "px-3 py-1.5" : collapsed ? "justify-center" : "ps-2 pe-target mb-2"
+              mobile
+                ? "px-1 gap-0 py-0.5 [@media(max-height:27rem)]:py-0"
+                : collapsed
+                  ? "justify-center"
+                  : themeInHeader
+                    ? "pe-target mb-2 gap-0 [&>a]:gap-1 [&>a_img]:size-6 [&>a_span]:text-lg"
+                    : "ps-2 pe-target mb-2"
             }
           >
-            <Logo compact={mobile || collapsed || mode === "rail"} home={() => navigate(home)} />
-            {mode !== "wide" && <SidebarTrigger location={location} />}
-            {mobile && appearance}
+            {mobile && <SidebarTrigger location={location} />}
+            <Logo
+              mobile={mobile}
+              compact={mobile || collapsed || mode === "rail"}
+              home={() => navigate(home)}
+            />
+            {mode === "rail" && <SidebarTrigger location={location} />}
+            {mobile && (
+              <div
+                ref={slot?.attach}
+                className="flex flex-wrap max-w-full ms-auto items-center justify-end text-muted-foreground empty:hidden"
+              />
+            )}
+            {themeInHeader && <ThemeSwitch />}
           </SidebarHeader>
         </header>
       }
@@ -158,7 +178,6 @@ export function Navigation<T extends string>({
           {group("Simulations")}
           {group("Workspace")}
         </SidebarContent>
-        <SidebarFooter>{!mobile && appearance}</SidebarFooter>
       </nav>
     </Sidebar>
   )

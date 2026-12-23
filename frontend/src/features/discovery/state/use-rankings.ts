@@ -1,10 +1,9 @@
 import { useLayoutEffect, useState } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import type { Board, Period } from "@/features/discovery/model/markets"
-import { search } from "../model/scope"
+import { defaultScope, search } from "../model/scope"
 import { fetchBoard } from "../data/board"
 import { useSample } from "./use-sample"
-import { defaultScope } from "../model/scope"
 import { useRankingPage } from "../navigation/use-ranking-page"
 import { useComparison } from "./comparison"
 
@@ -20,18 +19,21 @@ export function useRankings(
     visible,
     restoreComparison
   )
-  const { page } = route
+  const { page, buyerSource } = route
   const client = useQueryClient()
   const query = useQuery({
-    enabled: visible,
+    enabled: visible && !buyerSource,
     staleTime: 30000,
     queryKey: ["rankings", search(page)],
     queryFn: ({ signal }) => fetchBoard(page, signal),
   })
-  const discovery = useSample(visible)
-  const { advanced, sample, subject, setSubject } = discovery
-  const result = advanced ? sample : undefined
-  const board: Board | undefined = result ?? query.data
+  const discovery = useSample(visible && buyerSource)
+  const { sample, subject, setSubject } = discovery
+  const result = buyerSource ? sample : undefined
+  // A buyer sheet belongs to the exact snapshot and wallet opened in this tab.
+  // Restoring browser history alone cannot authorize a different row's actions.
+  const [openedBuyer, setOpenedBuyer] = useState<{ board: Board; address: string }>()
+  const board: Board | undefined = buyerSource ? result : query.data
   // A displayed default is an inspection too. Pin it to this history entry
   // before a refresh can transfer open evidence or a command to a new leader.
   const inspected = result ? subject : focus
@@ -40,7 +42,11 @@ export function useRankings(
   useLayoutEffect(() => {
     if (visible && !result && !focus && active) highlight(active)
   }, [visible, result, focus, active, highlight])
-  const comparison = useComparison(board)
+  // An all-time leaderboard and a buyer sample can share the same source
+  // dimensions. Keep each source's own picks, even when wallet IDs coincide.
+  const rankings = useComparison(query.data)
+  const buyers = useComparison(result)
+  const comparison = buyerSource ? buyers : rankings
   const [rejected, setRejected] = useState<{ board: Board; surface: string; address?: string }>()
   function activation(surface: "table" | "chart" | "sheet") {
     return {
@@ -65,12 +71,23 @@ export function useRankings(
   const cycle = !!next && trail.includes(next)
   return {
     ...route,
-    page: result ? { ...defaultScope("all"), cursor: undefined } : page,
+    buyerInspected:
+      !!result && openedBuyer?.board === result && openedBuyer.address === active?.address,
+    page: buyerSource ? { ...defaultScope("all"), cursor: undefined } : page,
     inspect(row: Board["rows"][number], trigger: HTMLButtonElement) {
-      if (result) setSubject(row.address)
-      if (!result || singlePane()) route.inspect(row, trigger)
+      if (result) {
+        setSubject(row.address)
+        setOpenedBuyer({ board: result, address: row.address })
+      }
+      route.inspect(row, trigger, !!result)
     },
-    step: result ? (row: Board["rows"][number]) => setSubject(row.address) : route.step,
+    step(row: Board["rows"][number]) {
+      if (result) {
+        setSubject(row.address)
+        setOpenedBuyer({ board: result, address: row.address })
+      }
+      route.step(row, !!result)
+    },
     highlight: result ? (row: Board["rows"][number]) => setSubject(row.address) : highlight,
     discovery,
     board,

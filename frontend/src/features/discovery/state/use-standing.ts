@@ -6,11 +6,16 @@ import { workspaceQuery, readBack } from "@/platform/workspace/query"
 import { useAction, readbackConflict, useProtect } from "@/platform/workspace/action"
 import { inspect, saveObservation, matchesObservation, type Observation } from "../data/standing"
 import type { Scope } from "../model/scope"
-import type { Board } from "../model/markets"
+import { buyerRevision, type Board } from "../model/markets"
 import type { Target } from "@/domain/target"
 import type { Selection } from "./comparison"
-const identity = ({ family, period, category }: Scope | Observation, address: string) =>
-  JSON.stringify([family, category, period, address])
+const identity = (
+  { family, period, category }: Scope | Observation,
+  address: string,
+  revision?: string
+) => JSON.stringify([family, category, period, address, revision])
+const receiptKey = (data: Observation) =>
+  identity(data, data.address, data.projection?.discovery?.revision)
 type Pending = { data: Observation; conflict: boolean; retry?: boolean }
 export function useStanding(
   scope: Scope,
@@ -36,7 +41,7 @@ export function useStanding(
     return verified
   })
   const save = useAction(async ({ data, conflict, check }: Pending & { check: boolean }) => {
-    const key = identity(data, data.address)
+    const key = receiptKey(data)
     let response
     if (!check)
       try {
@@ -81,83 +86,87 @@ export function useStanding(
   })
   const busy = capture.isPending || save.isPending
   useProtect(save.isPending || !!pending.length)
-  const source = (address: string) =>
-    picks.find((p) => p.row.address === address)?.board.discovery ?? discovery
-  const frame = receipt && source(receipt.address)
-  const origin = frame?.buyers.some((r) => r.address === receipt?.address)
-    ? frame.revision
-    : undefined
-  const standing =
-    receipt &&
-    identity(receipt, receipt.address) === inspected &&
-    receipt.projection?.discovery?.revision === origin
-      ? receipt
-      : undefined
-  const current = (address: string) => identity(scope, address) === inspected
-  const unresolved = (address: string) =>
-    pending.find((p) => p.data.address === address && p.data.family === scope.family)
-  const existing = (address: string, family = scope.family) =>
-    records.data?.find((s) => s.family === family && s.address === address)
-  return {
-    search,
-    busy,
-    pending,
-    unresolved,
-    current,
-    standing,
-    compared,
-    existing,
-    scope,
-    status: status?.key === inspected ? status.text : "",
-    check: (item: Pending) => save.run({ ...item, check: true }),
-    retry: (item: Pending) =>
-      item.retry &&
-      !item.conflict &&
-      !records.data?.some(
-        (r) => r.family === item.data.family && r.address === item.data.address
-      ) &&
-      save.run({ ...item, check: false }),
-    saveError: save.error,
-    error: capture.error,
-    async review(address: string) {
-      if (busy) return
-      save.clear()
-      setInspected(identity(scope, address))
-      setStatus(undefined)
-      const data = await capture.run({ scope, address, discovery: source(address) })
-      if (data) {
-        setReceipt(data)
-        const selected = (value: Observation) =>
-          picks.some((p) => p.row.address === value.address && p.board.family === value.family)
-        if (selected(data))
-          setCompared((history) => [
-            ...history.filter((v) => selected(v) && v.address !== address),
-            data,
-          ])
-      }
-    },
-    assess:
-      build &&
-      standing &&
-      current(standing.address) &&
-      standing.family === "predictions" &&
-      !standing.stale &&
-      !capture.error
-        ? () =>
-            build({
-              origin: "Wallet standing",
-              publication: origin ? frame?.publication : undefined,
-              picks: [researchPick(standing.address, standing)],
-            })
-        : undefined,
-    save: () =>
-      standing &&
-      current(standing.address) &&
-      !busy &&
-      !capture.error &&
-      !existing(standing.address) &&
-      !unresolved(standing.address) &&
-      save.run({ data: standing, conflict: false, check: false }),
+  // Bind every action to the surface that showed the evidence. A selected
+  // wallet can simultaneously have a different observation in a later check.
+  function forSample(frame: Board["discovery"]) {
+    const keyFor = (address: string) => identity(scope, address, buyerRevision(frame, address))
+    const current = (address: string) => keyFor(address) === inspected
+    const standing =
+      receipt && current(receipt.address) && receiptKey(receipt) === inspected ? receipt : undefined
+    const unresolved = (address: string) =>
+      pending.find((p) => p.data.address === address && p.data.family === scope.family)
+    const existing = (address: string, family = scope.family) =>
+      records.data?.find((s) => s.family === family && s.address === address)
+    return {
+      search,
+      busy,
+      pending,
+      unresolved,
+      current,
+      standing,
+      compared,
+      existing,
+      scope,
+      status: status?.key === inspected ? status.text : "",
+      check: (item: Pending) => save.run({ ...item, check: true }),
+      retry: (item: Pending) =>
+        item.retry &&
+        !item.conflict &&
+        !records.data?.some(
+          (r) => r.family === item.data.family && r.address === item.data.address
+        ) &&
+        save.run({ ...item, check: false }),
+      saveError: save.error,
+      error: capture.error,
+      async review(address: string) {
+        if (busy) return
+        save.clear()
+        setInspected(keyFor(address))
+        setStatus(undefined)
+        const data = await capture.run({ scope, address, discovery: frame })
+        if (data) {
+          setReceipt(data)
+          const selected = (value: Observation) =>
+            picks.some(
+              (p) =>
+                p.row.address === value.address &&
+                p.board.family === value.family &&
+                buyerRevision(p.board.discovery, value.address) ===
+                  value.projection?.discovery?.revision
+            )
+          if (selected(data))
+            setCompared((history) => [
+              ...history.filter((v) => selected(v) && v.address !== address),
+              data,
+            ])
+        }
+      },
+      assess:
+        build &&
+        standing &&
+        current(standing.address) &&
+        standing.family === "predictions" &&
+        !standing.stale &&
+        !capture.error
+          ? () =>
+              build({
+                origin: "Wallet standing",
+                publication: buyerRevision(frame, standing.address)
+                  ? frame?.publication
+                  : undefined,
+                picks: [researchPick(standing.address, standing)],
+              })
+          : undefined,
+      save: () =>
+        standing &&
+        current(standing.address) &&
+        !busy &&
+        !capture.error &&
+        !existing(standing.address) &&
+        !unresolved(standing.address) &&
+        save.run({ data: standing, conflict: false, check: false }),
+    }
   }
+  return { ...forSample(discovery), forSample }
 }
 export type Standing = ReturnType<typeof useStanding>

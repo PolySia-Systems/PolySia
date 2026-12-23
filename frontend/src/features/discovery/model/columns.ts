@@ -3,11 +3,12 @@ import type { TableLayout } from "@/generated/api/types.gen"
 import type { Board, Trader } from "./markets"
 export type { TableLayout }
 import { scaled } from "@/domain/strategy"
-import { cumulativeChange, differenceText } from "@/domain/amounts"
+import { canScale, signedScale, cumulativeChange, differenceText } from "@/domain/amounts"
 import { instant } from "@/domain/instant"
 import type { ExploreDetailResponse } from "@/generated/api/types.gen"
 import {
   activityReading,
+  captureFor,
   activityFor,
   fields,
   studyReadings,
@@ -17,14 +18,24 @@ import {
 export { fields, groups, type Reading, type FieldId } from "@/domain/study"
 export const ids = Object.keys(fields) as FieldId[]
 export const questions = {
-  personal: "My layout",
+  all: "All " + ids.length,
   trader: "Trader evidence",
-  risk: "Risk",
   copy: "My copy",
+  risk: "Risk",
+  personal: "My layout",
 }
-export type Question = keyof typeof questions | "study" | "dated"
+export type Question = keyof typeof questions | "study"
+// Keep each result next to its time series. Stored personal orders are independent.
+const leadFields: FieldId[] = [
+  "wallet",
+  "priority",
+  "realized",
+  "leader_curve",
+  "copy_net",
+  "daily_copy",
+]
 const presets: Record<Question, FieldId[]> = {
-  dated: ids,
+  all: [...leadFields, ...ids.filter((k) => !leadFields.includes(k))],
   study: [
     "wallet",
     "priority",
@@ -45,6 +56,19 @@ const presets: Record<Question, FieldId[]> = {
   ],
   risk: ["wallet", "opposite_inventory", "markets", "average_buy", "active_days", "profit_gap"],
   copy: ["wallet", "copy_net", "daily_copy", "copy_wins", "profit_gap", "profit_factor"],
+}
+// A simpler projection never resets the sort, selected wallets or evidence.
+export function overview(layout: TableLayout, enriched: boolean): TableLayout {
+  const keys: FieldId[] = enriched
+    ? [...leadFields, "copy_wins", "profit_gap"]
+    : ["wallet", "realized", "markets", "active_days", "average_buy"]
+  return {
+    ...layout,
+    order: [...keys, ...ids.filter((k) => !keys.includes(k))],
+    hidden: ids.filter((k) => !keys.includes(k)),
+    pinned: null,
+    widths: {},
+  }
 }
 export function preset(question: Question, layout?: TableLayout): TableLayout {
   if (layout && question === "personal") return layout
@@ -93,6 +117,7 @@ export function historyReading(data: ExploreDetailResponse): Reading {
   return {
     value,
     unit: "USDC",
+    series: rows.map((r) => [r.at!, r.value ?? "Missing"]),
     detail:
       "Cumulative change · " +
       first.at +
@@ -142,6 +167,10 @@ export function copyReadings(facts: NonNullable<ReturnType<typeof closedResult>>
   values.daily_copy = {
     value: signed(day.net!),
     unit: "USD · " + day.date,
+    series: facts.days.map((d) => [
+      d.date,
+      d.net === undefined || d.net === null ? "Missing" : signed(d.net),
+    ]),
     detail: "Last complete UTC day. Inspect the 14-day series in Compare. " + window,
   }
   if (full && recent) {
@@ -170,11 +199,21 @@ export function copyReadings(facts: NonNullable<ReturnType<typeof closedResult>>
   }
   return values
 }
-export function observed(
+// Scope the cache to a single projection. A later render or an independent
+// read must revalidate the evidence even when the object identity is stable.
+export function observeRows(board: Board, results?: OutcomesByWallet) {
+  const cache = new Map<string, ReturnType<typeof studyReadings>>()
+  return (row: Trader, id: FieldId) => readField(board, row, id, results, cache)
+}
+export function observed(board: Board, row: Trader, id: FieldId, results?: OutcomesByWallet) {
+  return readField(board, row, id, results)
+}
+function readField(
   board: Board,
   row: Trader,
   id: FieldId,
-  results?: OutcomesByWallet
+  results?: OutcomesByWallet,
+  cache?: Map<string, ReturnType<typeof studyReadings>>
 ): Reading {
   const known = results?.get(row.address)?.[id]
   if (known && (!known.revision || known.revision === board.discovery?.revision)) return known
@@ -185,11 +224,13 @@ export function observed(
     const through = Number.isSafeInteger(issuedMs)
       ? BigInt(issuedMs) * 1000000n + 999999n
       : undefined
-    const reading = studyReadings(
-      row.address,
-      { buyer, revision, basis, through },
-      !results && !!buyer.study
-    )[id]
+    const source = !results && !!buyer.study
+    let readings = cache?.get(row.address)
+    if (!readings) {
+      readings = studyReadings(row.address, { buyer, revision, basis, through }, source)
+      cache?.set(row.address, readings)
+    }
+    const reading = readings[id]
     if (
       reading &&
       fields[id][1] === 3 &&
@@ -198,7 +239,7 @@ export function observed(
     )
       return {
         detail: buyer.automatic
-          ? "Choose Dated sample to inspect the recorded replay separately."
+          ? "Choose All 17 to inspect the recorded replay separately."
           : "Shadow has no paired reference. Choose Test simulation to inspect the separate study.",
       }
     if (reading) return reading
@@ -243,6 +284,171 @@ export function observed(
       return { detail: "Select two wallets to check compatible Shadow receipts." }
   }
 }
+// A shared time caption is truthful only for matching series endpoints.
+// Mixed observation windows retain their individual dates in each reading.
+export function trendLabel(rows: Trader[], read: ReturnType<typeof observeRows>) {
+  let first: bigint | undefined, last: bigint | undefined
+  for (const row of rows) {
+    const series = read(row, "leader_curve").series
+    if (!series?.length) continue
+    const start = instant(series[0][0])
+    const end = instant(series.at(-1)![0])
+    if (
+      start === undefined ||
+      end === undefined ||
+      end <= start ||
+      (first !== undefined && (start !== first || end !== last))
+    )
+      return "Trend"
+    first = start
+    last = end
+  }
+  if (first === undefined || last === undefined) return "Trend"
+  const day = 86_400_000_000_000n
+  const span = last - first
+  return span % day === 0n && span / day < 1000n ? "Trend · " + span / day + "D" : "Trend"
+}
+
+export const pageFilters = {
+  all: "Any copy result",
+  known: "Has copy results",
+  profitable: "Positive copy PnL",
+  losses: "Negative copy PnL",
+  complete: "14 complete days",
+  missing: "No copy result",
+}
+export const limits = {
+  priority: "Min. priority",
+  copy_wins: "Min. win rate (%)",
+  markets: "Min. markets",
+  profit_gap: "Max. profit gap (%)",
+}
+export type Limit = keyof typeof limits
+export type PageFilter = {
+  kind: keyof typeof pageFilters
+  starred: boolean
+  bounds: Partial<Record<Limit, string>>
+}
+export const unrestricted: PageFilter = { kind: "all", starred: false, bounds: {} }
+
+export function invalidLimit(key: Limit, text: string) {
+  if (!text) return false
+  if (key === "markets") return !/^\d{1,12}$/.test(text)
+  if (!canScale(text)) return true
+  return key !== "profit_gap" && (signedScale(text) < 0n || signedScale(text) > scaled("100"))
+}
+
+export function filterPage(
+  rows: Trader[],
+  board: Board,
+  filter: PageFilter,
+  stars: ReadonlySet<string>,
+  results?: OutcomesByWallet
+) {
+  const { kind, starred, bounds } = filter
+  const keys = (Object.keys(limits) as Limit[]).filter((key) => bounds[key])
+  if (kind === "all" && !starred && !keys.length) return rows
+  const read = observeRows(board, results)
+  return rows.filter((row) => {
+    if (starred && !stars.has(row.address)) return false
+    for (const key of keys) {
+      const reading = read(row, key)
+      if (reading.value === undefined) return false
+      const threshold = signedScale(bounds[key]!)
+      const [n, d] = reading.fraction ?? []
+      const delta =
+        n !== undefined && d !== undefined
+          ? n * scaled("1") - threshold * d
+          : signedScale(reading.value.replace(/^\+/, "")) - threshold
+      if (key === "profit_gap" ? delta > 0n : delta < 0n) return false
+    }
+    if (kind === "all") return true
+    if (kind === "complete") return !!dailyWindow(read(row, "daily_copy").series)
+    const v = read(row, "copy_net").value?.replace(/^\+/, "")
+    if (kind === "missing") return v === undefined
+    if (!v || !canScale(v)) return false
+    if (kind === "known") return true
+    return kind === "profitable" ? signedScale(v) > 0n : signedScale(v) < 0n
+  })
+}
+
+// Only total the 14 completed daily changes. A replay's overall result can
+// include other dates, so subtracting the best day from that total is unsafe.
+export function dailyWindow(series: Reading["series"]) {
+  if (series?.length !== 14) return
+  let total = 0n,
+    best = 0n,
+    index = 0,
+    previous: bigint | undefined
+  for (const [i, [date, raw]] of series.entries()) {
+    const at = instant(date + "T00:00:00Z")
+    const value = raw.replace(/^\+/, "")
+    if (
+      at === undefined ||
+      (previous !== undefined && at - previous !== 86400000000000n) ||
+      !canScale(value)
+    )
+      return
+    const n = signedScale(value)
+    total += n
+    if (i === 0 || n > best) {
+      best = n
+      index = i
+    }
+    previous = at
+  }
+  return {
+    series,
+    total: differenceText(total),
+    index,
+    best: differenceText(best),
+    without: differenceText(total - best),
+  }
+}
+
+// Only label a shared simulation window if every displayed total covers the same dates.
+export function copyDuration(board: Board, results?: OutcomesByWallet) {
+  const read = observeRows(board, results)
+  let span: Reading["windowMs"]
+  for (const row of board.rows) {
+    const { value, windowMs } = read(row, "copy_net")
+    if (value === undefined) continue
+    if (!windowMs || (span && (span[0] !== windowMs[0] || span[1] !== windowMs[1]))) return
+    span = windowMs
+  }
+  if (!span) return
+  const days = (span[1] - span[0]) / 86_400_000
+  return Number.isInteger(days) && days > 0 ? days + "D" : undefined
+}
+
+export function replayWindows(subjects: { board: Board; row: Trader }[]) {
+  if (subjects.length < 2) return
+  const windows = []
+  let basis: string | undefined
+  const runs = new Set<string>()
+  for (const { board, row } of subjects) {
+    const sample = board.discovery
+    const buyer = sample?.buyers.find((b) => b.address === row.address)
+    const copy = captureFor(buyer, sample?.revision)?.copy_result
+    if (!sample || !copy || copy.interrupted || runs.has(copy.run) || BigInt(copy.capital) <= 0n)
+      return
+    // The replay terms include the leader. Compare dates and starting capital
+    // for the display scale only. Never infer equivalent execution terms.
+    const day = 86_400_000
+    if (copy.start_ms > (Math.floor(copy.through_ms / day) - 14) * day) return
+    const key = [sample.revision, copy.capital, copy.start_ms, copy.through_ms].join("/")
+    if (basis !== undefined && basis !== key) return
+    basis = key
+    runs.add(copy.run)
+    const readings = observeRows(board, new Map())
+    if (readings(row, "copy_net").value === undefined) return
+    const days = dailyWindow(readings(row, "daily_copy").series)
+    if (!days) return
+    windows.push({ row, ...days })
+  }
+  return windows
+}
+
 export function orderHeld(
   board: Board,
   key: FieldId,

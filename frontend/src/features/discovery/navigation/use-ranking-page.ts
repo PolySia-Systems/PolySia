@@ -154,28 +154,38 @@ export function useRankingPage(
     [replace]
   )
   const inspect = useCallback(
-    (row: Trader, trigger: HTMLButtonElement) => {
-      if (singlePane()) {
+    (row: Trader, trigger: HTMLButtonElement, inSheet = false) => {
+      if (inSheet || singlePane()) {
         opener.current = trigger.id
-        pushView({ inspected: row.address, traderVisit: visit })
+        // Sample wallets belong to the research session. Retain the
+        // previous leaderboard focus in this history entry.
+        pushView({ inspected: inSheet ? focus : row.address, traderVisit: visit })
       } else highlight(row)
     },
-    [highlight, singlePane, pushView, visit]
+    [highlight, singlePane, pushView, visit, focus]
   )
   const trail: string[] = entry.state?.trail ?? []
 
   return {
     ...route,
+    buyerSource: new URLSearchParams(entry.search).get("source") === "buyers",
+    changeSource(buyers: boolean) {
+      const params = new URLSearchParams(entry.search)
+      if (buyers) params.set("source", "buyers")
+      else params.delete("source")
+      push("?" + params, { trail, inspected: focus })
+    },
     focus,
+    discardInspection: useCallback(() => replace({ traderVisit: undefined }), [replace]),
     panel: inspecting ? "trader" : comparing ? "compare" : null,
     chartOnly,
     fullComparison,
     expand,
     rankStart,
     highlight,
-    step: (row: Trader) => {
+    step: (row: Trader, inSheet = false) => {
       opener.current = "inspect-" + row.address
-      highlight(row)
+      if (!inSheet) highlight(row)
     },
     inspect,
     close,

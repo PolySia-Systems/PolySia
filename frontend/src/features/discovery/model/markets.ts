@@ -1,8 +1,7 @@
 import { nameOf, walletSet, type WalletIdentity } from "@/domain/wallet"
 import type { ExploreBoardResponse as ResearchBoard, Publication } from "@/generated/api/types.gen"
-import { hasVolume } from "@/domain/ranking"
+import { hasVolume, metricKeys } from "@/domain/ranking"
 export { hasVolume }
-import { metricKeys } from "@/domain/ranking"
 export { metricKeys }
 export type Sample = import("@/generated/api/types.gen").DiscoverySample
 export type ResearchTrial = import("@/generated/api/types.gen").ResearchTrial
@@ -14,6 +13,24 @@ export type Board = ResearchBoard & {
   }
 }
 export type Trader = Board["rows"][number]
+// Ranked leaders and event buyers share a table, but were observed separately.
+export function buyerRevision(frame: Board["discovery"], address: string) {
+  return frame?.buyers.some((r) => r.address === address) ? frame.revision : undefined
+}
+
+export function evidenceSource(board: Board, address: string) {
+  const sample = board.discovery
+  if (!sample) return board
+  if (!buyerRevision(sample, address))
+    return { ...board, source: board.source + " · All-time ranking" }
+  return {
+    ...board,
+    source: board.source + " · Buyer sample",
+    observed_at: sample.basis.observed_at,
+    provider_at: null,
+  }
+}
+
 export type Market = Board["family"]
 export type Period = Board["period"]
 export type Metric = Board["sort"]

@@ -729,6 +729,7 @@ async function discoveryReturn(page: Page, prior: Workspace) {
   await page.setViewportSize({ width: 1280, height: 720 })
   await page.goto("/")
   await button("Buyer research").click()
+  await button("Advanced").click()
   const acquisition = page.waitForResponse(
     (r) => r.request().method() === "POST" && r.url().endsWith("/api/explore-sample")
   )
@@ -750,8 +751,13 @@ async function discoveryReturn(page: Page, prior: Workspace) {
   for (const name of ["Cedar", "Aspen"])
     await grid.getByRole("checkbox", { name: "Compare " + name, exact: true }).check()
   const count = external.length
-  await page.getByRole("combobox", { name: "Research view" }).click()
-  await page.getByRole("option", { name: "Risk", exact: true }).click()
+  const views = page.getByRole("group", { name: "Research view" })
+  if (await views.isVisible())
+    await views.getByRole("button", { name: "Risk", exact: true }).click()
+  else {
+    await page.getByRole("combobox", { name: "Research view" }).click()
+    await page.getByRole("option", { name: "Risk", exact: true }).click()
+  }
   await expect(grid.getByRole("row").filter({ hasText: "Cedar" })).toContainText("9.00")
   await button("Customize").click()
   await button("Pin Markets traded").click()
@@ -798,7 +804,9 @@ async function discoveryReturn(page: Page, prior: Workspace) {
   await page.locator('[data-slot="collapsible-trigger"]').filter({ hasText: "Cedar" }).click()
   await expect(page.getByText(/Found through a buy in winter-/)).toBeVisible()
   await page.goto("/")
-  await button("Buyer research").click()
+  await page.getByRole("combobox", { name: "Data source" }).click()
+  await page.getByRole("option", { name: "Buyer research", exact: true }).click()
+  await button("Advanced").click()
   await page.getByRole("button", { name: /Scope and limits/ }).click()
   await button("Open dated result").press("Enter")
   await expect(grid).toContainText("Cedar")
@@ -1122,7 +1130,7 @@ test("scoped account sections reject swapped balances and recover without a new 
       expect(left!.x + left!.width).toBeLessThanOrEqual(main!.x)
       for (const control of [
         ...(await links.all()),
-        page.getByRole("combobox", { name: "Appearance for this tab" }),
+        page.getByRole("button", { name: /^Switch to (light|dark) mode$/ }),
       ])
         await expect(control).toBeInViewport({ ratio: 1 })
       for (const row of await orders.getByRole("row").all())

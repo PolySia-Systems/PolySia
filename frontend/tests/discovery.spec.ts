@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs"
 import { frozenPair, sample, standingFacts } from "./observations.ts"
-import { test, expect, type Page, type TestInfo } from "@playwright/test"
+import { test, expect, type Locator, type Page, type TestInfo } from "@playwright/test"
 import { AxeBuilder } from "@axe-core/playwright"
 import { substitute } from "./substitution.ts"
 
@@ -36,6 +36,14 @@ async function openEvidence(page: Page, open: () => Promise<void>, amount: strin
   expect(text).toContain(amount)
 }
 const option = async (p: Page, label: string, name: string) => {
+  if (label === "Data source") await p.locator("#rankings-heading").waitFor({ state: "attached" })
+  const choices = p.getByRole("group", { name: label, exact: true })
+  if ((label === "Research view" || label === "Data source") && (await choices.isVisible())) {
+    const target = choices.getByRole("button", { name, exact: true })
+    await target.click()
+    await expect(target).toHaveAttribute("aria-pressed", "true")
+    return
+  }
   await p.getByRole("combobox", { name: label }).click()
   await p.getByRole("option", { name, exact: true }).click()
   // Base UI can keep a closed list mounted but hidden.
@@ -130,7 +138,7 @@ test("replace the entire feature without a ranking read or an appearance depende
   await substitute(page, info, "isolated")
   await expect(page.getByRole("navigation", { name: "Workspace" })).toBeVisible()
   await expect(page.getByText("Time zone UTC")).toBeVisible()
-  await option(page, "Appearance for this tab", "Dark")
+  await button(page, "Switch to dark mode").click()
   await expect(page.locator("html")).toHaveCSS("color-scheme", "dark")
   await expect(page.getByRole("heading", { name: "Workspace preferences" })).toBeVisible()
   const cell = page.getByRole("cell")
@@ -208,7 +216,7 @@ test("recompose inspection first, swap the avatar and brand, retain the same rea
   await expect(inspector).toContainText("Quasar")
   await button(page, "Add to comparison").click()
   await expect(page.getByRole("checkbox", { name: "Compare Quasar" })).toBeChecked()
-  await option(page, "Appearance for this tab", "Dark")
+  await button(page, "Switch to dark mode").click()
   await expect(page.locator("html")).toHaveCSS("color-scheme", "dark")
   await expect(inspector.locator("[data-metric=change]")).toHaveText("+172,951.03")
   let writes = 0
@@ -233,6 +241,15 @@ test("recompose inspection first, swap the avatar and brand, retain the same rea
   expect(writes).toBe(0)
 })
 
+const appearance = "Appearance for this tab"
+async function openAppearance(page: Page) {
+  await page.getByRole("link", { name: "Settings", exact: true }).click()
+  await expect(page.getByRole("combobox", { name: appearance })).toBeVisible()
+}
+async function backToRankings(page: Page) {
+  await page.goBack()
+  await expect(table(page)).toBeVisible()
+}
 test("workspace settings recover before ranking reads and a tab override survives the page", async ({
   page,
 }) => {
@@ -261,21 +278,34 @@ test("workspace settings recover before ranking reads and a tab override survive
   await expect(page.getByRole("combobox", { name: "Period" })).toContainText("Month")
   await expect(page.locator("html")).toHaveCSS("color-scheme", "dark")
   expect(settings).toBe(2)
-  await option(page, "Appearance for this tab", "Light")
+  await button(page, "Switch to light mode").click()
   await page.reload()
   await expect(table(page)).toBeVisible()
   await expect(page.locator("html")).toHaveCSS("color-scheme", "light")
   expect(settings).toBe(3)
   await page.emulateMedia({ colorScheme: "light" })
-  const appearance = "Appearance for this tab"
+  await openAppearance(page)
+  const style = await page.addStyleTag({ content: ":root { --part-control-curve: 19px; }" })
+  const tab = page.getByRole("combobox", { name: "Appearance for this tab" })
+  await expect(tab).toHaveCSS("border-radius", "19px")
+  await tab.click()
+  const popup = page.locator('[data-slot="select-content"]')
+  await expect(popup).toHaveCSS("border-radius", "19px")
+  await expect(popup.getByRole("option").first()).not.toHaveCSS("border-radius", "19px")
+  await page.keyboard.press("Escape")
+  await expect(tab).toBeFocused()
+  await style.evaluate((el) => el.parentNode?.removeChild(el))
   await option(page, appearance, "System")
+  await backToRankings(page)
   await page.reload()
   await expect(table(page)).toBeVisible()
   await expect(page.locator("html")).toHaveCSS("color-scheme", "light")
+  await openAppearance(page)
   await expect(page.getByRole("combobox", { name: appearance })).toContainText("System")
   await option(page, appearance, "Default · Dark")
   await expect(page.getByRole("combobox", { name: appearance })).toContainText("Default · Dark")
   await expect(page.locator("html")).toHaveCSS("color-scheme", "dark")
+  await backToRankings(page)
   await page.reload()
   await expect(table(page)).toBeVisible()
   await expect(page.locator("html")).toHaveCSS("color-scheme", "dark")
@@ -283,7 +313,9 @@ test("workspace settings recover before ranking reads and a tab override survive
   mode = "light"
   await page.reload()
   await expect(table(page)).toBeVisible()
+  await openAppearance(page)
   await expect(page.getByRole("combobox", { name: appearance })).toContainText("Default · Light")
+  await backToRankings(page)
   const search = button(page, "Find a wallet")
   const text = page.getByLabel(/Name, @handle/)
   const unsent = "Orchid drafts"
@@ -509,6 +541,8 @@ test("ordinary entry serves the installed product, assets and licenses", async (
     expect(notices).toContain(product)
   expect((await request.get("/assets/missing-12345678.js")).status()).toBe(404)
 })
+// Both early-paint paths must match the final workspace palette, even with JS and reads blocked.
+const canvasColor = { light: "rgb(255, 255, 255)", dark: "rgb(14, 17, 23)" } as const
 for (const [mode, system, expected] of [
   ["Light", "dark", "light"],
   ["Dark", "light", "dark"],
@@ -521,8 +555,15 @@ for (const [mode, system, expected] of [
       await page.emulateMedia({ colorScheme: system })
       await page.goto("/")
       await expect(table(page)).toBeVisible()
-      if (mode === "System") await option(page, "Appearance", system === "light" ? "Dark" : "Light")
-      await option(page, "Appearance", mode)
+      await button(
+        page,
+        system === "light" ? "Switch to dark mode" : "Switch to light mode"
+      ).click()
+      if (mode === "System") {
+        await openAppearance(page)
+        await option(page, appearance, "System")
+        await backToRankings(page)
+      }
       const hold = Promise.withResolvers<void>()
       const api = Promise.withResolvers<void>()
       await page.route("**/*.js", async (route) => {
@@ -544,7 +585,7 @@ for (const [mode, system, expected] of [
       })
       await page.reload({ waitUntil: "commit" })
       const root = page.locator("html")
-      const ink = expected === "dark" ? "rgb(8, 11, 18)" : "rgb(245, 247, 250)"
+      const ink = canvasColor[expected]
       const firstFrames = () => page.evaluate(() => Reflect.get(window, "framesSeen") as string[])
       try {
         await expect.poll(async () => (await firstFrames()).length).toBeGreaterThan(1)
@@ -574,7 +615,7 @@ for (const [saved, system] of [
     "fresh tab paints saved " + saved + " on " + system + " before scripts and workspace",
     async ({ page }) => {
       const expected = saved === "system" ? system : saved
-      const ink = expected === "dark" ? "rgb(8, 11, 18)" : "rgb(245, 247, 250)"
+      const ink = canvasColor[expected]
       const bundle = Promise.withResolvers<void>()
       const settings = Promise.withResolvers<void>()
       const headers = { "X-Sample-Appearance": saved }
@@ -653,7 +694,12 @@ for (const appearance of ["Light", "Dark"]) {
       await page.emulateMedia({ colorScheme: appearance === "Dark" ? "light" : "dark" })
       await page.goto("/")
       await expect(table(page)).toBeVisible()
-      await option(page, "Appearance", appearance)
+      await expect(page.getByRole("combobox", { name: /appearance/i })).toHaveCount(0)
+      await expect(page.getByRole("button", { name: /^Switch to (light|dark) mode$/ })).toHaveCount(
+        1
+      )
+      await button(page, "Switch to " + appearance.toLowerCase() + " mode").click()
+      await expect(page.getByRole("listbox")).toHaveCount(0)
       const id = size + "-" + appearance.toLowerCase()
       await expect(page.locator("html")).toHaveCSS("color-scheme", appearance.toLowerCase())
       await expect(page.locator("header img:visible")).toHaveJSProperty("complete", true)
@@ -731,11 +777,35 @@ test("system changes, shared tokens and restoration", async ({ page }) => {
       )
   await page.setViewportSize({ width: 1280, height: 720 })
   await page.evaluate(() => document.fonts.ready)
+  const quickReads: string[] = []
+  const track = (request: { url(): string }) => {
+    if (board.test(request.url())) quickReads.push(request.url())
+  }
+  page.on("request", track)
+  await expect(page.getByRole("combobox", { name: "Appearance for this tab" })).toHaveCount(0)
+  await expect(button(page, "Switch to light mode")).toBeVisible()
+  await page.mouse.click(page.viewportSize()!.width - 44, 29)
+  await expect(page.getByRole("listbox")).toHaveCount(0)
+  await expect(root).toHaveCSS("color-scheme", "light")
+  await page.mouse.click(page.viewportSize()!.width - 44, 29)
+  await expect(root).toHaveCSS("color-scheme", "dark")
+  page.off("request", track)
+  expect(quickReads).toEqual([])
+  await openAppearance(page)
+  await option(page, appearance, "System")
+  await backToRankings(page)
   const anchor = button(page, "Inspect Quasar")
   const requests: string[] = []
   page.on("request", (r) => {
     if (board.test(r.url())) requests.push(r.url())
   })
+  await page.keyboard.press("/")
+  const filter = page.getByRole("textbox", { name: "Filter traders on this page" })
+  await expect(filter).toBeFocused()
+  await filter.fill("not-on-this-page-437")
+  await button(page, "Show all traders").click()
+  await expect(filter).toBeFocused()
+  await expect(anchor).toBeVisible()
   await anchor.focus()
   const constrained = await page.addStyleTag({ content: "main { max-width: 390px }" })
   await expect(button(page, "Chart")).toBeVisible()
@@ -1334,7 +1404,9 @@ for (const width of [375, 720, 1440]) {
       await expect(table(page)).toBeVisible()
       await page.addStyleTag({ content: "html {font-size:200%}" })
       await expect(page.getByRole("group", { name: "View", exact: true })).toBeVisible()
-      await expect(page.getByRole("combobox", { name: "Appearance for this tab" })).toBeInViewport()
+      await expect(
+        page.getByRole("button", { name: /Switch to (light|dark) mode/ })
+      ).toBeInViewport()
       await capture(page, info, "type-200-" + width)
       await reflow(page)
       const overlaps = await page
@@ -1681,6 +1753,15 @@ test.describe("touch and narrow layouts", () => {
     const source = await (await firstPage).json()
     expect(source.rows[1].name).toBe(source.rows[2].name)
     expect(source.rows[1].address).not.toBe(source.rows[2].address)
+    // The target must stay under the finger through the pressed state.
+    await button(page, "Filter traders on this page").tap()
+    await page
+      .getByRole("textbox", { name: "Filter traders on this page" })
+      .fill(source.rows[0].address)
+    await expect(table(page).locator("tbody tr")).toHaveCount(1)
+    await button(page, "Clear search").tap()
+    await expect(table(page).locator("tbody tr")).toHaveCount(source.rows.length)
+    await expect(button(page, "Filter traders on this page")).toBeFocused()
     const twins = page.getByRole("checkbox", { name: /Compare meridian.eth/ })
     for (const [index, row] of source.rows.slice(1, 3).entries()) {
       await expect(twins.nth(index)).toHaveAccessibleName(
@@ -2030,7 +2111,8 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
     r.fulfill({ json: { ...workspace, drafts, linked_runs, selections } })
   )
   await substitute(page, info, "follower")
-  await button(page, "Buyer research").click()
+  await option(page, "Data source", "Buyer research")
+  await button(page, "Advanced").click()
   expect(reads).toBe(0)
   const limits = page.getByRole("button", { name: /Scope and limits/ })
   await limits.click()
@@ -2100,8 +2182,8 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
   await expect(button(page, "Resume within grant")).toBeInViewport({ ratio: 1 })
   // The directory arrives after a verified receipt. It cannot acknowledge
   // a command, replace the tab's evidence or change its identity.
-  const back = button(page, "Back to Standard")
-  const enter = button(page, "Buyer research")
+  const back = () => option(page, "Data source", "Leaderboard")
+  const enter = () => option(page, "Data source", "Buyer research")
   type Grant = import("../src/generated/api/types.gen.ts").SearchGrant
   const retry = button(page, "Check search history")
   // A repeated warning can still describe the preceding read. Keep each
@@ -2123,8 +2205,8 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
   // A settled pause cannot be rewritten under the same server control, even
   // if a contradictory directory also offers an action. No mutation follows.
   grantFlow.refresh = (rows) => [{ ...(rows[0] as Grant), generation: 8, used: 5 }]
-  await back.click()
-  await enter.click()
+  await back()
+  await enter()
   await expect(conflict).toContainText("Confirmed cap 2 · 3 spent at change.")
   await limits.click()
   await expect(button(page, "Resume within grant")).toHaveCount(0)
@@ -2143,8 +2225,8 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
   await expect(page.getByRole("combobox", { name: /Pause and change/ })).toHaveCount(0)
   await expect(button(page, "Open dated result")).toBeEnabled()
   grantFlow.refresh = (rows) => rows
-  await back.click()
-  await enter.click()
+  await back()
+  await enter()
   await expect(button(page, "Start two checks")).toBeEnabled()
   await expect(
     page.getByText(/Confirmed cap 2 · 3 spent at change.*Current cap 5 · 4 spent/)
@@ -2155,11 +2237,11 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
   await expect(page.getByText(/Resume requested/)).toBeInViewport({ ratio: 1 })
   await button(page, "Check search receipt").click()
   await grantFlow.requested.promise
-  await back.click()
-  await expect(enter).toBeVisible()
+  await back()
+  await expect(table(page)).toBeVisible()
   grantFlow.release.resolve()
   await grantFlow.delivered.promise
-  await enter.click()
+  await enter()
   await expect(button(page, "Start two checks")).toBeEnabled()
   await limits.click()
   expect(grantFlow.writes).toEqual(["start", "limit", "resume"])
@@ -2204,8 +2286,8 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
     }
   }
   changeDirectory(10, false)
-  await back.click()
-  await enter.click()
+  await back()
+  await enter()
   await expect(conflict).toContainText("Search 1 · Confirmed resume · cap 5 · 4 spent at change.")
   await expect(conflict).toBeInViewport()
   await limits.click()
@@ -2347,9 +2429,9 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
   await page.evaluate(() => window.dispatchEvent(new Event("original")))
   await expect(result).toContainText("B led by 0.30 USD")
   await page.keyboard.press("Escape")
-  await button(page, "Back to Standard").click()
+  await back()
   await expect(table(page)).toBeVisible()
-  await button(page, "Buyer research").click()
+  await enter()
   await expect(button(page, "Compare 2 selected traders")).toBeEnabled()
   await test.step("Persist and reopen the same column choices", () =>
     exerciseColumns(page, info, { ...workspace, drafts, linked_runs, selections }))
@@ -2535,7 +2617,7 @@ async function exerciseColumns(
   await page.setViewportSize({ width: 1440, height: 900 })
   await expect(markets).toHaveCSS("position", "sticky")
   await button(page, "Customize").click()
-  await option(page, "Markets traded width", "Auto · 162 px")
+  await option(page, "Markets traded width", "Auto")
   await button(page, "Hide Markets traded").click()
   await button(page, "Hide Trader").click()
   await button(page, "Apply layout").click()
@@ -2724,7 +2806,7 @@ async function searchReplies(
       flow.requested.resolve()
       await flow.release.promise
     }
-    if (resuming || (verifying && checks === 14)) listed = json.history
+    if (!loseFirst || resuming || (verifying && checks === 14)) listed = json.history
     await route.fulfill({ json })
     if (resuming) flow.delivered.resolve()
   })
@@ -2847,17 +2929,16 @@ async function checkRunningLimit(page: Page) {
       })
     }
     await page.route(route, handler)
-    if (mode === "same") await page.goto("/")
-    else await page.reload()
-    await button(page, "Buyer research").click()
+    await page.goto("/")
+    await option(page, "Data source", "Buyer research")
     await page.getByRole("button", { name: /Scope and limits/ }).click()
     await option(page, "Pause and change limit for search 1", "2 attempts")
     const check = button(page, "Check search receipt")
     if (overlap) {
       await check.click()
       await reading.promise
-      await button(page, "Back to Standard").click()
-      await button(page, "Buyer research").click()
+      await option(page, "Data source", "Leaderboard")
+      await option(page, "Data source", "Buyer research")
       await listing.promise
       // The settled edit is older than the current directory and newer than
       // submission. Neither delivery order can erase it or acknowledge a write.
@@ -2888,6 +2969,43 @@ async function checkRunningLimit(page: Page) {
     expect(writes).toHaveLength(1)
     expect(replies).toEqual([])
     await page.unroute(route, handler)
+  }
+}
+
+async function checkPinnedReadings(page: Page, grid: Locator) {
+  // Center the same amount under each pinned control after reading it in the open.
+  await page.setViewportSize({ width: 840, height: 820 })
+  const firstRow = grid.locator("tbody tr").first()
+  await expect(firstRow.getByRole("cell").first()).toHaveCSS("position", "sticky")
+  const amount = firstRow.locator("[data-reading=realized]")
+  const readout = page.getByRole("status").filter({ hasText: "Lifetime realized PnL" })
+  await amount.scrollIntoViewIfNeeded()
+  for (const control of [
+    firstRow.getByRole("button", { name: /^Inspect/ }),
+    firstRow.getByRole("checkbox"),
+  ]) {
+    const target = (await control.boundingBox())!
+    const x = target.x + target.width / 2
+    const box = (await amount.boundingBox())!
+    const y = box.y + box.height / 2
+    await page.mouse.move(box.x + box.width / 2, y)
+    await expect(readout).toContainText("USDC")
+    await grid.evaluate(
+      (table, shift) => {
+        table.parentElement!.scrollLeft = shift
+      },
+      box.x + box.width / 2 - x
+    )
+    await expect
+      .poll(async () => Math.abs((await amount.boundingBox())!.x + box.width / 2 - x))
+      .toBeLessThan(1)
+    await expect(readout).toHaveCount(0)
+    await page.mouse.move(x, y)
+    await page.evaluate(() => new Promise(requestAnimationFrame))
+    await expect(readout).toHaveCount(0)
+    await grid.evaluate((table) => {
+      table.parentElement!.scrollLeft = 0
+    })
   }
 }
 
@@ -2929,7 +3047,7 @@ async function checkFrozenPair(
   }
   let current = frame
   const walks: string[] = []
-  await searchReplies(page, (cursor) => {
+  const searches = await searchReplies(page, (cursor) => {
     if (!cursor) return current
     walks.push(cursor)
     const n = walks.length + 1
@@ -3002,10 +3120,192 @@ async function checkFrozenPair(
     writes++
     return r.abort()
   })
-  await page.reload()
-  await button(page, "Buyer research").click()
+  await page.goto("/")
+  await option(page, "Data source", "Buyer research")
   await button(page, "Search once").click()
   const grid = page.getByRole("table", { name: "Traders in the sample" })
+  await expect(grid).toBeVisible()
+  const buyerDetails = page.getByRole("dialog", { name: "Trader details" })
+  const openBuyer = grid
+    .locator("tbody tr")
+    .getByRole("button", { name: /^Inspect/ })
+    .nth(1)
+  const mark = grid.getByRole("button", { name: /^Star / }).nth(1)
+  await mark.click()
+  await openBuyer.click()
+  await expect(buyerDetails).toBeVisible()
+  await page.reload()
+  await expect(grid).toBeVisible()
+  await expect(mark).toHaveAttribute("aria-pressed", "true")
+  const starredOnly = button(page, "Show starred traders only")
+  const before = await grid.locator("tbody tr").count()
+  await starredOnly.click()
+  await expect(starredOnly).toHaveAttribute("aria-pressed", "true")
+  await expect(grid.locator("tbody tr")).toHaveCount(1)
+  await expect(grid.getByRole("button", { name: /^Star / })).toHaveAttribute("aria-pressed", "true")
+  await starredOnly.press("Enter")
+  await expect(starredOnly).toHaveAttribute("aria-pressed", "false")
+  await expect(grid.locator("tbody tr")).toHaveCount(before)
+  await button(page, "Filters").click()
+  const filterDraft = page.getByRole("dialog", { name: "Filter traders" })
+  await filterDraft.getByLabel("Min. markets").fill("1")
+  await filterDraft.getByRole("button", { name: /^Show \d+ traders?$/ }).click()
+  await button(page, "Remove filter · Min. markets 1").press("Enter")
+  await expect(button(page, "Filters")).toBeFocused()
+  await mark.click()
+  await expect(mark).toHaveAttribute("aria-pressed", "false")
+  await expect(buyerDetails).toHaveCount(0)
+  await openBuyer.click()
+  await expect(buyerDetails).toBeVisible()
+  await buyerDetails.getByRole("button", { name: "Back to rankings" }).click()
+  await expect(buyerDetails).toHaveCount(0)
+  const originalSize = page.viewportSize()!
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(button(page, "Standard")).toHaveAttribute("aria-pressed", "true")
+  await expect(button(page, "Differences")).toHaveCount(0)
+  const infoBar = page.getByRole("region", { name: "Sample information" })
+  await expect(infoBar).toBeInViewport({ ratio: 1 })
+  await expect(infoBar.getByRole("button", { name: "Review buyer evidence" })).toBeInViewport({
+    ratio: 1,
+  })
+  await expect(infoBar).toContainText("USDC")
+  await expect(infoBar).toContainText("USD sim.")
+  await infoBar.getByRole("button", { name: "How to read this sample" }).click()
+  const guide = page.getByRole("dialog", { name: "How to read this sample" })
+  await expect(guide).toContainText("observed participants")
+  await expect(guide).toContainText("14 completed UTC days")
+  await expect(guide).toContainText("up to 20 markets")
+  await page.keyboard.press("Escape")
+  await expect(guide).toHaveCount(0)
+  // The guide now returns to the bottom bar. The page may still be scrolled
+  // after inspecting a trader. Test the actual corner at the top of the page.
+  await page.evaluate(() => scrollTo({ top: 0, behavior: "instant" }))
+  const scheme = await page.locator("html").evaluate((el) => getComputedStyle(el).colorScheme)
+  await expect(page.getByRole("button", { name: /Switch to (light|dark) mode/ })).toBeInViewport({
+    ratio: 1,
+  })
+  await page.mouse.click(365, 27)
+  await expect(page.locator("html")).toHaveCSS("color-scheme", scheme === "dark" ? "light" : "dark")
+  await expect(page.getByRole("listbox")).toHaveCount(0)
+  await button(page, "Filters").click()
+  const filters = page.getByRole("dialog", { name: "Filter traders" })
+  await filters.getByLabel("Min. priority").fill("101")
+  await expect(filters.getByRole("button", { name: "Check limits" })).toBeDisabled()
+  await page.keyboard.press("Escape")
+  await expect(filters).toHaveCount(0)
+  const metric = page.getByRole("combobox", { name: "Visible metric" })
+  await button(page, "Advanced").click()
+  await expect(metric).toHaveCount(0)
+  await expect(grid.locator("tbody tr").first().locator("[data-reading=realized]")).toBeVisible()
+  await button(page, "Standard").click()
+  await metric.click()
+  await expect(page.getByRole("listbox")).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(page.locator('[role="option"]:visible')).toHaveCount(0)
+  await expect(metric).toHaveAttribute("aria-expanded", "false")
+  await expect(metric).toBeFocused()
+  await page.keyboard.press("/")
+  const localFilter = page.getByRole("textbox", { name: "Filter traders on this page" })
+  await expect(localFilter).toBeFocused()
+  await localFilter.press("Escape")
+  await metric.click()
+  await page.getByRole("option", { name: "Lifetime · USDC", exact: true }).click()
+  await expect(metric.locator('[data-slot="select-value"]')).toHaveText("Lifetime · USDC")
+  await page.getByRole("button", { name: /Workspace menu/ }).click()
+  await page.getByRole("link", { name: "Research library", exact: true }).click()
+  await expect(page.getByRole("heading", { name: "Research library", level: 1 })).toBeVisible()
+  await page.goBack()
+  await expect(metric.locator('[data-slot="select-value"]')).toHaveText("Lifetime · USDC")
+  await page.setViewportSize(originalSize)
+  await page.goto("/")
+  await expect(button(page, "Differences")).toHaveAttribute("aria-pressed", "false")
+  await expect(button(page, "Advanced")).toHaveCount(0)
+  await expect(table(page)).toBeVisible()
+  await button(page, "Inspect Quasar").first().click()
+  await table(page).getByRole("checkbox").nth(2).check()
+  await button(page, "Differences").click()
+  await expect(button(page, "Differences")).toHaveAttribute("aria-pressed", "true")
+  await expect(table(page).getByRole("checkbox", { checked: true })).toHaveCount(1)
+  await expect(table(page).locator("tr[aria-current=true]")).toContainText("Quasar")
+  await expect(table(page).getByText("Reference").first()).toBeVisible()
+  const wallet = (await table(page)
+    .locator("tr[aria-current=true] [id^=inspect-]")
+    .first()
+    .getAttribute("id"))!.slice("inspect-".length)
+  await button(page, "Find in buyer research").click()
+  const term = page.getByRole("textbox", { name: "Filter traders on this page" })
+  await expect(term).toHaveValue(wallet)
+  await expect(grid.locator('[id="inspect-' + wallet + '"]')).toBeVisible()
+  await expect(grid.locator("tbody tr")).toHaveCount(1)
+  await term.press("Escape")
+  await expect(grid.locator("tbody tr")).toHaveCount(frame.buyers.length + ranked.rows.length)
+  await expect(grid.getByRole("columnheader")).toHaveCount(18) // selection plus 17 research columns
+  const views = page.getByRole("group", { name: "Research view" })
+  if (await views.isVisible())
+    await expect(views.getByRole("button", { name: "All 17" })).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    )
+  else await expect(page.getByRole("combobox", { name: "Research view" })).toContainText("All 17")
+  await expect(button(page, "Advanced")).toHaveAttribute("aria-pressed", "true")
+  await checkPinnedReadings(page, grid)
+  await page.setViewportSize({ width: 1920, height: 720 })
+  await button(page, "Focus table").click()
+  await expect(button(page, "Exit table focus")).toBeVisible()
+  await expect.poll(() => grid.evaluate((el) => el.clientWidth / innerWidth)).toBeGreaterThan(0.95)
+  await expect(infoBar).toBeInViewport({ ratio: 1 })
+  await expect(grid.locator("thead")).toHaveCSS("position", "sticky")
+  await page.keyboard.press("Escape")
+  await expect(button(page, "Focus table")).toBeFocused()
+  await page.setViewportSize(originalSize)
+  const lifetime = grid.getByRole("columnheader", { name: "Lifetime realized PnL" })
+  const sort = lifetime.getByRole("button")
+  await grid.evaluate((table) => {
+    table.parentElement!.scrollLeft = table.scrollWidth
+  })
+  await sort.focus()
+  await expect
+    .poll(() =>
+      sort.evaluate((button) => {
+        const rect = button.getBoundingClientRect()
+        return button.contains(
+          document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
+        )
+      })
+    )
+    .toBe(true)
+  await sort.press("Enter")
+  await expect(lifetime).toHaveAttribute("aria-sort", "descending")
+  const inspectIds = () =>
+    grid.locator("tbody [id^=inspect-]").evaluateAll((nodes) => nodes.map((node) => node.id))
+  const ids = await inspectIds()
+  const pick = grid.getByRole("checkbox").first()
+  await pick.check()
+  await button(page, "Standard").click()
+  await expect(pick).toBeChecked()
+  expect(await inspectIds()).toEqual(ids)
+  await button(page, "Advanced").click()
+  await expect(pick).toBeChecked()
+  expect(await inspectIds()).toEqual(ids)
+  await pick.uncheck()
+  await expect(lifetime).toHaveAttribute("aria-sort", "descending")
+  await sort.click()
+  await expect(lifetime).toHaveAttribute("aria-sort", "ascending")
+  const ordered = grid.locator("tbody tr").getByRole("button", { name: /^Inspect/ })
+  const nextId = await ordered.nth(1).getAttribute("id")
+  await ordered.first().click()
+  const inspector = page.getByRole("dialog", { name: "Trader details" })
+  await inspector.getByRole("button", { name: "Next trader" }).click()
+  await expect(inspector.locator("code").first()).toHaveText(nextId!.slice("inspect-".length))
+  await inspector.getByRole("button", { name: "Back to rankings" }).click()
+  await sort.click()
+  await expect(lifetime).not.toHaveAttribute("aria-sort", /.+/)
+  await option(page, "Data source", "Leaderboard")
+  await expect(table(page).getByRole("checkbox", { checked: true })).toHaveCount(1)
+  await expect(table(page).locator("tr[aria-current=true]")).toContainText("Quasar")
+  await option(page, "Data source", "Buyer research")
+  await expect(grid.getByRole("checkbox", { checked: true })).toHaveCount(0)
+  expect(searches.writes).toEqual(["start"])
   const boxes = grid.getByRole("checkbox")
   await boxes.nth(1).check()
   const compare = button(page, "Compare 2 selected traders")
@@ -3042,13 +3342,32 @@ async function checkFrozenPair(
   current = {
     ...frame,
     revision: "c".repeat(64),
-    buyers: [{ ...buyer, at: "2027-01-03T00:00:00Z" }, ...frame.buyers.slice(1)],
+    buyers: [buyer, { ...frame.buyers[1], at: "2027-01-03T00:00:00Z" }, ...frame.buyers.slice(2)],
     ranked: { ...ranked, rows: ranked.rows.slice(1) },
   }
   await button(page, "Check again").click()
   await expect(page.getByText(/buyer records withheld/)).toBeVisible()
   await expect(boxes).toHaveCount(frame.buyers.length + ranked.rows.length - 2)
   await expect(button(page, "Try in Builder")).toHaveCount(0)
+  // Same wallet, new sample. An earlier selection must never replace the inspected evidence.
+  await page.route(
+    "**/api/explore-wallet?*",
+    (r) => {
+      const query = new URL(r.request().url()).searchParams
+      expect(query.get("address")).toBe(b.user_id)
+      expect(query.get("discovery")).toBe(current.revision)
+      return r.fulfill({ json: standing(b) })
+    },
+    { times: 1 }
+  )
+  await grid.locator('[id="inspect-' + b.user_id + '"]').click()
+  await inspector.getByRole("button", { name: "Standing & public profile" }).click()
+  await inspector.getByRole("button", { name: "Review wallet standing" }).click()
+  await expect(inspector.getByRole("button", { name: "Retry standing" })).toBeVisible()
+  await expect(
+    inspector.getByRole("button", { name: /Save research|Assess this wallet/ })
+  ).toHaveCount(0)
+  await inspector.getByRole("button", { name: "Back to rankings" }).click()
   await compare.click()
   const sheet = page.getByRole("dialog")
   await expect(sheet).toContainText("Earlier sample")

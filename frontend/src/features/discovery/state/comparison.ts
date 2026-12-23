@@ -2,7 +2,7 @@ import { useState, useMemo } from "react"
 import { instant } from "@/domain/instant"
 import { matchingDefinitions } from "@/domain/ranking"
 import { canScale, differenceText, signedScale } from "@/domain/amounts"
-import type { Board, Trader } from "../model/markets"
+import { evidenceSource, type Board, type Trader } from "../model/markets"
 export const comparisonLimit = 3
 type Picked = { row: Trader; board: Board }
 function compatible(a: Board, b: Board) {
@@ -57,6 +57,7 @@ export function useComparison(board: Board | undefined) {
         !!board &&
         available.some(
           (p) =>
+            !p.board.discovery &&
             p.board.sort === board.sort &&
             board.rows.some((row) => row.address === p.row.address) &&
             instant(p.board.observed_at)! < instant(board.observed_at)!
@@ -75,14 +76,20 @@ export type Selection = ReturnType<typeof useComparison>
 export function assessComparison(selection: Selection, board: Board, blocked: boolean) {
   const { picks, earlier, earlierSample } = selection
   const first = picks[0]?.board ?? board
+  const sources = picks.map(({ row, board }) => evidenceSource(board, row.address))
   const clocks = new Set(
-    picks.map((p) => [instant(p.board.observed_at), instant(p.board.provider_at)].join("/"))
+    sources.map((s) => [instant(s.observed_at), instant(s.provider_at)].join("/"))
   )
   const sorts = new Set(picks.map((p) => p.board.sort))
   const shared =
     clocks.size <= 1 &&
     sorts.size <= 1 &&
-    picks.every((p) => p.board.stale === first.stale && p.board.source === first.source)
+    sources.every(
+      (s) =>
+        s.stale === first.stale &&
+        s.source === sources[0].source &&
+        s.discovery?.revision === first.discovery?.revision
+    )
   const metric = first.sort
   const reason =
     first.stale || board.stale || picks.some((p) => p.board.stale)

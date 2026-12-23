@@ -2,9 +2,12 @@ import type { VisitLink } from "@/workspace/navigation"
 import { useRef } from "react"
 import { WorkspaceNotice } from "@/workspace/shell"
 import { Alert } from "@/components/ui/alert"
+import { Card } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { useDefaults } from "./state/use-settings"
-import type { DisplayAppearance } from "@/domain/preferences"
+import { modes, type DisplayAppearance } from "@/domain/preferences"
+import { ChoiceMenu } from "@/components/controls"
+import { Sun, Moon } from "lucide-react"
 import { Preferences } from "./ui/preferences"
 
 export default function Settings({
@@ -19,6 +22,7 @@ export default function Settings({
   inspect: (tool: "operations" | "builder" | "shared") => VisitLink
 }) {
   const defaults = useDefaults()
+  const Icon = theme.shown === "dark" ? Moon : Sun
   const form = useRef<HTMLDivElement>(null)
   if (!active)
     return defaults.pending || defaults.busy ? (
@@ -51,6 +55,26 @@ export default function Settings({
           {defaults.current.revision}
         </h2>
       </div>
+      <Card
+        as="section"
+        aria-label="Tab appearance"
+        className="flex-row items-center justify-between flex-wrap gap-2 bg-surface shadow-none px-5 py-3 @max-[28rem]:p-4"
+      >
+        <div>
+          <h2 className="text-sm font-semibold">Appearance for this tab</h2>
+          <p className="text-caption text-muted-foreground">
+            Changes immediately. Other tabs keep their settings.
+          </p>
+        </div>
+        <ChoiceMenu
+          label="Appearance for this tab"
+          className="min-w-[13rem] @max-[35rem]:w-full"
+          icon={<Icon aria-hidden />}
+          value={theme.override ?? "workspace"}
+          options={{ workspace: "Default · " + modes[defaults.current.appearance], ...modes }}
+          onChange={theme.change}
+        />
+      </Card>
       {defaults.readError && (
         <Alert>
           Current settings could not be verified. Your changes are still here.
@@ -59,7 +83,7 @@ export default function Settings({
           </Button>
         </Alert>
       )}
-      <Preferences theme={theme} state={defaults} />
+      <Preferences state={defaults} />
       <section className="grid gap-3">
         <h2>Reviewed choices</h2>
         <p>Changes apply to new runs after review. Active strategies keep their original terms.</p>

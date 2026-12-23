@@ -490,9 +490,33 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
   try {
     const { entryHistory, completedDays, ratio } =
       await server.ssrLoadModule("/src/domain/follower.ts")
-    const { observed, readingOrder } = await server.ssrLoadModule(
-      "/src/features/discovery/model/columns.ts"
-    )
+    const {
+      copyDuration,
+      dailyWindow,
+      replayWindows,
+      observed,
+      readingOrder,
+      overview,
+      preset,
+      visible,
+    } = await server.ssrLoadModule("/src/features/discovery/model/columns.ts")
+    // An enriched summary must explain priority without opening Advanced.
+    const allFields = { ...preset("all"), sort: "priority", descending: true }
+    const summary = overview(allFields, true)
+    assert.deepEqual(visible(summary).slice(0, 2), ["wallet", "priority"])
+    assert.equal(summary.sort, allFields.sort)
+    assert.equal(visible(overview(allFields, false)).includes("priority"), false)
+    assert.equal(visible(allFields).length, 17)
+    const daily = Array.from({ length: 14 }, (_, i) => [
+      "2026-03-" + (i + 10),
+      i === 2 ? "1.05001" : i === 12 ? "-0.09" : "0.00",
+    ])
+    assert.equal(dailyWindow(daily).total, "0.96001")
+    assert.equal(dailyWindow(daily).without, "-0.09")
+    assert.equal(dailyWindow(daily).index, 2)
+    assert.equal(dailyWindow(daily.slice(1)), undefined)
+    assert.equal(dailyWindow(daily.with(1, daily[0])), undefined)
+    assert.equal(dailyWindow(daily.with(7, [daily[7][0], "Missing"])), undefined)
     const { displayDeadline } = await server.ssrLoadModule("/src/domain/instant.ts")
     const { independentStatus, memberSummary } = await server.ssrLoadModule("/src/domain/run.ts")
     const day = 86400000,
@@ -766,6 +790,45 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
       reference_status: "paired",
       interrupted: false,
     }
+    const closed = {
+      ...replay,
+      start_ms: replay.through_ms - 15 * day,
+      daily: Array(14).fill("250000"),
+    }
+    const showWindows = (patch = {}, duration = false) => {
+      const copies = [
+        closed,
+        { ...closed, leader: bob, run: "second", terms: "b".repeat(64), ...patch },
+      ]
+      const group = copies.map((copy) => ({
+        address: copy.leader,
+        automatic: {
+          ...dated,
+          address: copy.leader,
+          copy_status: "recorded_replay",
+          copy_result: copy,
+        },
+      }))
+      const report = {
+        ...simulated,
+        discovery: { revision, basis, issuedMs: supplied.known_ms + 2, buyers: group },
+      }
+      if (duration) return copyDuration({ ...report, rows: group }, new Map())
+      return replayWindows(group.map((row) => ({ row, board: report })))
+    }
+    assert.equal(showWindows({}, true), "15D")
+    assert.equal(showWindows({ start_ms: closed.start_ms + 1 }, true), undefined)
+    assert.equal(showWindows({ interrupted: true }, true), undefined)
+    assert.equal(showWindows()?.[0].total, "3.50")
+    assert.equal(showWindows()?.[1].without, "3.25")
+    for (const patch of [
+      { capital: "1" },
+      { run: closed.run },
+      { interrupted: true },
+      { daily: closed.daily.with(7, null) },
+      { start_ms: closed.start_ms + 1 },
+    ])
+      assert.equal(showWindows(patch), undefined)
     const first = { event: "1", wallet: bob, control: "3" }
     const second = { event: "2", wallet: controlWallet, control: "4" }
     const priority = {

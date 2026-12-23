@@ -40,8 +40,6 @@ export function useTabAppearance(data: ReturnType<typeof usePreferences>["data"]
     }
   }, [value])
   return {
-    value,
-    workspace,
     override,
     shown,
     change: (mode: Appearance | "workspace") => {

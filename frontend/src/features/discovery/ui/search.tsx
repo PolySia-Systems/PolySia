@@ -1,5 +1,5 @@
 import { Alert } from "@/components/ui/alert"
-import { Search, ArrowLeft } from "lucide-react"
+import { Globe, ArrowLeft } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Field, FieldLabel } from "@/components/ui/field"
@@ -27,16 +27,15 @@ export function SearchWallet({ research, zone }: { research: Standing; zone: str
       <SheetTrigger
         render={
           <Button
-            variant="outline"
-            size="responsive"
-            className="@min-[58rem]:w-[clamp(13rem,18vw,22rem)] @min-[58rem]:justify-start text-muted-foreground"
+            variant="ghost"
+            size="icon"
+            className="text-muted-foreground"
             aria-label="Find a wallet"
-            title="Look up a name, profile or wallet address"
+            title="Find a wallet · Search public profiles or paste an address"
           />
         }
       >
-        <Search />
-        <span>Find a wallet</span>
+        <Globe aria-hidden />
       </SheetTrigger>
       <SheetContent className="w-full max-w-[32rem]">
         <SheetHeader>
