@@ -600,8 +600,11 @@ class Limits(TestCase):
                     await task
             self.assertEqual(limits.admit("hold","data",False),0)
             limits.finish("hold",429,1600)
-            with patch.object(limits,"SEND_MS",150), self.assertRaisesRegex(httpx.TransportError,"queue"):
-                await meter.handle_async_request(request)
+            with patch.object(limits, "SEND_MS", 750), patch.object(limits, "admit", wraps=limits.admit) as admit:
+                with self.assertRaisesRegex(httpx.TransportError, "queue"):
+                    await meter.handle_async_request(request)
+                # The route cooldown outlasts this deadline. Only cancellation cleanup is due.
+                self.assertEqual(admit.call_count, 1)
         asyncio.run(run())
         with limits.locked() as (_, _, _, _, traffic, _, _):
             self.assertFalse(traffic["active"] or traffic["waiting"])
