@@ -317,6 +317,7 @@ WantedBy=multi-user.target
             check(all(p.name in allowed for p in self.inbox.iterdir()), "Inspect unrelated update requests.")
             if last:
                 self.verify_job(last)
+                self.reconcile_notice(last, verified=True)
                 self.finish(last)
             check(not (self.state / "workspace-hold.json").exists(), "Recover the existing workspace hold first.")
             self.offer(previous, revision, before, image, storage)
@@ -392,23 +393,36 @@ WantedBy=multi-user.target
         self.publish(dict(job,phase="rolled_back" if rollback else "verified",
                           detail=("Restored "+revision) if rollback else ""))
 
+    def reconcile_notice(self, job, *, verified=False):
+        """Under admission, restore the public record without reusing ambiguous consent."""
+        try:
+            published = json.loads((self.state / "notice.json").read_text())
+        except FileNotFoundError:
+            published = None
+        except (ValueError, RecursionError):
+            published = {}
+        if published == self.notice(job):
+            return job
+        if not verified:
+            self.verify_job(job)
+        if job["phase"] == "staged":
+            check(not any(self.inbox.iterdir()), "Accepted request and release notice disagree. Inspect the installation.")
+            # A lost notice cannot prove which target a delayed request saw.
+            job = dict(job, id=uuid4().hex)
+        elif published is not None and (self.inbox / job["id"]).exists():
+            check(isinstance(published, dict) and published.get("id") == job["id"]
+                  and published.get("target") == job["target"],
+                  "Inspect the conflicting notice before recovering the accepted request.")
+        self.publish(job)
+        return job
+
     def process(self, action):
         if not self.manifest.exists():
             return
         job = json.loads(self.manifest.read_text())
-        marker = self.inbox / job["id"]
         with self.admission():
-            try:
-                published = json.loads((self.state / "notice.json").read_text())
-            except (FileNotFoundError, ValueError, RecursionError):
-                published = None
-            if published != self.notice(job):
-                self.verify_job(job)
-                if job["phase"] == "staged":
-                    check(not any(self.inbox.iterdir()), "Accepted request and release notice disagree. Inspect the installation.")
-                    # A lost notice cannot prove which target a delayed request saw.
-                    job = dict(job, id=uuid4().hex)
-                self.publish(job)
+            job = self.reconcile_notice(job)
+            marker = self.inbox / job["id"]
             if job["phase"] in ("verified", "rolled_back", "withdrawn"):
                 if (self.state / "workspace-hold.json").exists() or marker.exists():
                     self.verify_job(job)

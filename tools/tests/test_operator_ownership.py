@@ -734,7 +734,16 @@ class UpdaterOwnership(unittest.TestCase):
             self.install.stage(self.target, self.candidate)
         self.assertTrue(marker.exists())
         self.assertEqual(json.loads(self.install.manifest.read_text()), job)
+        notice = self.install.state / "notice.json"
+        notice.write_text(json.dumps(dict(self.install.notice(job), phase="staged", target=REVISION)))
+        for action in (lambda: self.install.stage(self.target, self.candidate), lambda: self.install.process("process")):
+            with self.assertRaisesRegex(self.agent.UpdateError, "conflicting notice"):
+                action()
+            self.assertTrue(marker.exists())
+            self.publish.assert_not_called()
+        notice.unlink()
         self.install.stage(self.target, self.candidate)
+        self.assertEqual(self.publish.call_args_list[0].args[0], job)
         self.assertFalse(marker.exists())
         self.assertNotEqual(self.publish.call_args.args[0]["id"], job["id"])
 

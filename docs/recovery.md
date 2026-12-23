@@ -89,7 +89,7 @@ Read the exact staged target with `GET /api/release-status` and request that rel
 
 The operator must resolve any disagreement between an accepted request and the displayed offer. Repairing a missing or inconsistent unaccepted offer assigns a fresh ID. Refresh and verify the target before requesting it. An update hold blocks ordinary installation and startup. Use the installed agent to inspect and recover the operation. The host reconciles the previous completed request under the admission lock before staging another offer. Unrelated requests and holds block staging. An existing host agent requires separate qualification and installation.
 
-Before applying, pause monitoring and reconcile pending work. The host controller supports compatible application updates. Accepted requests keep their identity on retry, and the update hold fences writes until the result is verified. For a failed or interrupted update, inspect the recorded phase and readiness, resolve the reported blocker and retry the same release through the operator path.
+Before applying, pause monitoring and reconcile pending work. The host controller supports compatible application updates. Accepted requests keep their identity on retry, and the update hold fences writes until the result is verified. If a previous request remains and its public ID or target conflicts with the host record, retain the request and reconcile both records before staging or retrying. For a failed or interrupted update, inspect the recorded phase and readiness, resolve the reported blocker and retry the same release through the operator path.
 
 ```sh
 python3 "$agent" --project polysia-dev --port 18765 status
