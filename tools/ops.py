@@ -67,10 +67,10 @@ def interactive():
             and sys.stderr.encoding and sys.stderr.encoding.lower().replace("-", "") == "utf8")
 
 
-def terminal(project, *, install=False):
+def terminal(project):
     if interactive():
         from operator_view import Terminal
-        return Terminal(project, install=install)
+        return Terminal(project)
     return None
 
 
@@ -331,7 +331,7 @@ def returning_command(args, project, port):
 
 
 def install_entry(project, port):
-    view = terminal(project, install=True)
+    view = terminal(project)
     try:
         install(project, port, view)
     except (KeyboardInterrupt, InstallError, OSError, subprocess.SubprocessError, ValueError) as error:
