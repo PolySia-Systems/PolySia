@@ -32,8 +32,10 @@ class BackupHeadroom(unittest.TestCase):
         def finish_dump(command, *, stdout, **options):
             self.assertIn(f"--fsize={limit}", command)
             self.assertEqual(stdout.tell(), len(backup.HEADER))
-            # Simulate the resulting file offset without allocating a large buffer.
-            stdout.seek(size)
+            stdout.write(b"\n\\restrict sample\n")
+            end = b"\n-- PostgreSQL database dump complete\n--\n\n\\unrestrict sample\n\n"
+            stdout.seek(size - len(end))
+            stdout.write(end)
 
         for operator, limit in ((False, 256 * 1024**2), (True, 320 * 1024**2)):
             for size in (limit - 1, limit, limit + 1):
@@ -52,6 +54,19 @@ class BackupHeadroom(unittest.TestCase):
                     else:
                         with self.assertRaisesRegex(ValueError, f"{limit // 1024**2} MiB"), backup.archive(operator=operator):
                             self.fail("An oversized dump became available for download.")
+
+    def test_successful_process_with_incomplete_dump_cannot_publish(self):
+        complete = b"\n-- PostgreSQL database dump complete\n--\n\n\\unrestrict first\n\n"
+        for tail in (b"", complete[:-4], complete.replace(b"first", b"other")):
+            def partial(command, *, stdout, **kwargs):
+                stdout.write(b"\n\\restrict first\n" + tail)
+
+            with self.subTest(tail=tail), patch.object(backup, "connect") as connect, \
+                    patch.object(backup.subprocess, "run", side_effect=partial):
+                db = connect.return_value.__enter__.return_value
+                db.execute.return_value.fetchone.side_effect = [(True,), ("snapshot",)]
+                with self.assertRaisesRegex(ValueError, "Incomplete"), backup.archive(operator=True):
+                    self.fail("An incomplete dump was released.")
 
     def test_operator_warning_uses_completed_archive_bytes(self):
         from polysia.backup_capacity import capacity_warning

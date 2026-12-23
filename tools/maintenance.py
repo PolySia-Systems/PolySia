@@ -121,8 +121,12 @@ def backup(project, path, view=None):
         raise ValueError("The destination exists. Choose a new backup filename.")
     image = preflight(project, "backup")
     with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".backup-", mode="w+b") as staging:
-        with phase(view, "Take a consistent PostgreSQL snapshot"), one_off(project, image, "backup") as command:
-            subprocess.run(command, cwd=ROOT, timeout=300, check=True, stdout=staging, preexec_fn=limit_dump_size)
+        with phase(view, "Take a consistent PostgreSQL snapshot"), one_off(
+                project, image, "backup", "--receipt") as command, tempfile.TemporaryFile(dir=path.parent) as errors:
+            subprocess.run(command, cwd=ROOT, timeout=300, check=True,
+                           stdout=staging, stderr=errors, preexec_fn=limit_dump_size)
+            errors.seek(0)
+            diagnostics = errors.read(16385)
         size = os.fstat(staging.fileno()).st_size
         if not len(HEADER) < size < OPERATOR_MAX_BYTES:
             raise ValueError(f"Archive size outside the supported {OPERATOR_MAX_BYTES // MIB} MiB limit.")
@@ -130,6 +134,10 @@ def backup(project, path, view=None):
         if staging.read(len(HEADER)) != HEADER:
             raise ValueError("Unexpected archive header. Check the producer and matching release.")
         checksum = digest(staging)
+        # Compose may add progress lines on stderr. Require one exact producer receipt.
+        receipts = [line for line in diagnostics.splitlines() if line.startswith(b"PolySia-Backup ")]
+        if len(diagnostics) > 16384 or receipts != [f"PolySia-Backup {size} {checksum}".encode()]:
+            raise ValueError("Backup producer receipt missing or mismatched. Verify the release and retry.")
         os.fsync(staging.fileno())
         os.link(staging.name, path)
         directory = os.open(path.parent, os.O_DIRECTORY)

@@ -24,6 +24,8 @@ mkdir -p -m 700 "$HOME/polysia-backups"
 python3 tools/maintenance.py backup "$HOME/polysia-backups/workspace-001.dump" --project polysia-dev
 ```
 
+The producer checks the PostgreSQL dump terminator and reports the byte count and SHA-256 separately from the SQL stream. The operator command verifies the staged file against that report before publishing. A missing or mismatched report leaves the destination unpublished. Confirm that the tool and installed image match, check storage and retry with a new filename.
+
 The owner-only file contains a versioned header and plain SQL. Keep the matching application revision and JSON receipt (SHA-256, bytes and source project) in protected owner records. Transfer product backups by protected SSH to independent owner-controlled encrypted storage. Verify the copy against the original receipt.
 
 Browser export refuses a workspace containing account evidence. Use the protected operator channel for authorized records. The archive protects read usage, permission revisions, financial mandates, immutable approved intents, remaining reservations and execution events. A restored instance starts with all new public requests and private access held. Earlier receipt references cannot authorize it. Keep controls held without independently retained, complete evidence of later restrictions and spent units. Never reconstruct permission from a login, wallet summary or old backup.

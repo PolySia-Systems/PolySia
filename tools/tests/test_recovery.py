@@ -3,6 +3,7 @@
 from contextlib import nullcontext, redirect_stderr, redirect_stdout
 from copy import deepcopy
 import errno
+import hashlib
 from io import BytesIO, StringIO
 import os
 import subprocess
@@ -45,11 +46,12 @@ class ArchiveCapacity(unittest.TestCase):
                 apply.assert_called_once_with(resource.RLIMIT_FSIZE, (limit if hard == -1 else min(limit, hard), hard))
 
         for size in (limit - 1, limit, limit + 1):
-            def write(command, *, stdout, preexec_fn, **kwargs):
+            def write(command, *, stdout, stderr, preexec_fn, **kwargs):
                 self.assertIs(preexec_fn, op.limit_dump_size)
                 stdout.write(op.HEADER)
                 stdout.flush()
                 stdout.truncate(size)
+                stderr.write(f"PolySia-Backup {size} {'a'*64}\n".encode())
 
             self.command.side_effect = write
             warnings = StringIO()
@@ -78,7 +80,19 @@ class ArchiveCapacity(unittest.TestCase):
     def test_short_write_interruption_timeout_and_corruption_preserve_last_good_copy(self):
         op = self.maintenance
         content = op.HEADER + b"SELECT 1;\n"
-        self.command.side_effect = lambda *args, stdout, **kwargs: os.write(stdout.fileno(), content)
+        stamp = f"PolySia-Backup {len(content)} {hashlib.sha256(content).hexdigest()}\n".encode()
+
+        def produce(*args, stdout, stderr, **kwargs):
+            os.write(stdout.fileno(), payload)
+            stderr.write(diagnostics)
+
+        self.command.side_effect = produce
+        for payload, diagnostics in ((content[:-1], stamp), (content[:-2] + b"2\n", stamp),
+                                     (content, b""), (content, stamp * 2), (content, stamp + b"x"*16385)):
+            with self.subTest(size=len(payload), log=len(diagnostics)), self.assertRaisesRegex(ValueError, "receipt"):
+                op.backup(PROJECT, self.path)
+            self.assertEqual(list(self.folder.iterdir()), [])
+        payload, diagnostics = content, b"Container created\n" + stamp
         receipt = op.backup(PROJECT, self.path)
         with self.assertRaisesRegex(ValueError, "exists"):
             op.backup(PROJECT, self.path)
