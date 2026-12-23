@@ -21,7 +21,9 @@ GUIDANCE = {"AGENTS.md", "PRODUCT.md", "DESIGN.md", "docs/capabilities.md", "POL
             *(path.relative_to(ROOT).as_posix() for path in (ROOT / ".codex/agents").glob("polysia-*.toml"))}
 ROUTING = {p for p in GUIDANCE if p.startswith(".codex/")} | {"POLYSIA_EXECUTION_SETUP.md"}
 ENTRY = {"docs/acceptance.md", "docs/project-state.md", "docs/architecture.md",
+         "docs/recovery.md", "docs/technical-baseline.md",
          "docs/product-interaction-requirements.md", "POLYSIA_MASTER_PLAN.md", "README.md"}
+NOTICE = "frontend/LICENSE.shadcn.md"
 INCOMPLETE = "unknown, shared or removed input"
 NEEDS_TARGET = "installed browser evidence required"
 PYTHON = (sys.executable, "-B", "-m", "tests.required_unittest")
@@ -129,22 +131,21 @@ def plan(edits, python_graph, browser_graph):
     consumers = set()
     py = {p for p in edits if p.startswith(("tests/", "polysia/", "tools/")) and p.endswith(".py")}
     ui = {p for p in edits if p.startswith(("frontend/src/", "frontend/tests/")) and p.endswith((".ts", ".tsx"))}
-    docs = {p for p in edits if p.endswith(".md")}
-    other = edits - py - ui - docs - GUIDANCE
+    docs = {p for p in edits if p.lower().endswith(".md") and p != NOTICE}
+    other = edits - py - ui - docs - GUIDANCE - {NOTICE}
     theme = "frontend/src/components/theme.css" in edits
     other.discard("frontend/src/components/theme.css")
-    if docs:
+    if docs or NOTICE in edits:
         commands.append(("root", "git", "diff", "--check", "HEAD"))
         commands.append(("root", "git", "diff", "--cached", "--check"))
+    if docs or edits & GUIDANCE:
         pending.add("review instructions, links and obligations")
-    if edits & (GUIDANCE | ENTRY) or any(Path(path).name.casefold() in {"design.md", "product.md", "skill.md"}
-                               for path in docs):
         if edits & ROUTING:
             pending.add("confirm effective assignment and review routes in the client")
         if py:
-            py.add("tools/tests/test_check.py")
+            py.add("tools/tests/test_guidance.py")
         else:
-            commands.append(("root", *PYTHON, "tools/tests", "test_check.py"))
+            commands.append(("root", *PYTHON, "tools/tests", "test_guidance.py"))
     if py:
         edges, installed, platform = python_graph()
         impact = affected(edges, py)
@@ -199,17 +200,21 @@ def plan(edits, python_graph, browser_graph):
             # One generation for both hosts. Fail on the minimal host before bundling.
             commands.append(("frontend", NPM, "run", "contracts"))
             commands.append((*required, "selected", component))
-            if browser:
+            if browser or NOTICE in edits:
                 commands.append(("frontend", NPM, "run", "compile"))
             else:
                 commands.append(("frontend", "node", "node_modules/typescript/bin/tsc", "-b"))
-        elif browser:
+        elif browser or NOTICE in edits:
             commands.append(("frontend", NPM, "run", "build"))
         else:
             commands.append(("frontend", NPM, "run", "typecheck"))
         prepared = True
         if browser and not uncovered:
             commands.append((*required, "selected", *browser))
+    elif NOTICE in edits:
+        # scripts/notices.mjs includes this Markdown in the shipped bundle.
+        commands.append(("frontend", NPM, "run", "build"))
+        prepared = True
     # Resolve the package's native checks and prepare their shared inputs once.
     if theme:
         suites.append("architecture")
@@ -258,7 +263,11 @@ def plan(edits, python_graph, browser_graph):
         if not (wire and (ui or theme)) and index < len(commands) and commands[index][-1] in ("build", "contracts", "typecheck"):
             index += 1
         commands[index:index] = [("frontend", NPM, "run", name) for name in suites]
-    if other or any(not (ROOT / p).is_file() for p in edits):
+    # Guidance checks catch missing entries and dangling links even after removal.
+    # Unknown removals, including nested overrides, still need broad coverage.
+    guides = {p for p in docs if p in ENTRY | GUIDANCE or p.startswith("docs/")
+              or re.fullmatch(r"\.agents/skills/[^/]+/SKILL\.md", p)}
+    if other or any(not (ROOT / p).is_file() for p in edits - guides):
         pending.add(INCOMPLETE)
         if not py:
             _, installed, platform = python_graph()

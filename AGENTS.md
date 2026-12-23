@@ -1,15 +1,15 @@
 # Working on PolySia
 
-Start at [current state](docs/project-state.md). Read the relevant [requirements](POLYSIA_MASTER_PLAN.md), [implementation owners](docs/architecture.md) and [acceptance evidence](docs/acceptance.md#requirement-map), not the entire repository. Follow applicable subdirectory instructions.
+Use [current state](docs/project-state.md) to locate the relevant [requirements](POLYSIA_MASTER_PLAN.md), [implementation owners](docs/architecture.md) and [acceptance evidence](docs/acceptance.md#requirement-map). Read only what affects the task. Follow applicable subdirectory instructions.
 
 For new interface design, use only the authorized clean tree, current requirements and owner-provided references. Earlier interface source, identity assets and design evidence are not design inputs. Separately authorized recovery may use matching release evidence.
 
 ## Execution
 
-- For UI work (including copy, shared controls and review), start at [PRODUCT.md](PRODUCT.md), [DESIGN.md](DESIGN.md) and the [UI workflow](docs/capabilities.md#ui-skill-policy). Backend-only work with no visible effect skips it.
-- Default to direct, bounded work in the qualified session. Use [assignment, isolation and review](POLYSIA_EXECUTION_SETUP.md#assign-work) when consequences or independent assurance warrant them. Use [capability discovery](docs/capabilities.md) before adding tools.
-- For read-only questions inspect relevant evidence. For edits, after [setup](README.md#preview-discovery) run `python tools/check.py` from the root, read the selected checks and outstanding work. [Local diagnostics](POLYSIA_EXECUTION_SETUP.md#edit-and-test-the-workspace) do not replace required release qualification.
-- Follow [execution](POLYSIA_EXECUTION_SETUP.md#execute), [independent review](POLYSIA_EXECUTION_SETUP.md#review) and [fresh-context qualification](POLYSIA_EXECUTION_SETUP.md#qualify-the-harness) for affected work. Resume only an owner-authorized mission. For host commands follow [Operator CLI requirements](POLYSIA_MASTER_PLAN.md#operator-cli-quality).
+- For visible changes use the affected parts of [PRODUCT.md](PRODUCT.md), [DESIGN.md](DESIGN.md) and the [UI workflow](docs/capabilities.md#ui-skill-policy). Match the [rendered checks](docs/product-interaction-requirements.md#required-check) to the effect.
+- Choose the method and tools within the authorized outcome, constraints and acceptance criteria. Work directly on routine tasks. Use [capability discovery](docs/capabilities.md) for a gap and [assignment and isolation](POLYSIA_EXECUTION_SETUP.md#assign-work) when delegating.
+- Answer questions from relevant evidence. For edits run `python tools/check.py` from the root. Use `--preview` to identify [setup](README.md#preview-discovery) needs. Read remaining obligations. [Local diagnostics](POLYSIA_EXECUTION_SETUP.md#edit-and-test-the-workspace) cannot qualify a release.
+- Use the [execution brief](POLYSIA_EXECUTION_SETUP.md#execute) for handoffs. Consequential work requires [independent review](POLYSIA_EXECUTION_SETUP.md#review) and affected harness changes require [fresh-context qualification](POLYSIA_EXECUTION_SETUP.md#qualify-the-harness). Resume only an owner-authorized mission. For host commands follow [Operator CLI requirements](POLYSIA_MASTER_PLAN.md#operator-cli-quality).
 
 ## Product and authority boundaries
 

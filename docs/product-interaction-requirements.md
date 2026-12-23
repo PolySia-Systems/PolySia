@@ -29,7 +29,15 @@ Wallets public watch != access. Show simulation mode, trading wallet, available 
 
 ### Required check
 
-For every graphical change, exercise affected normal entry tasks in Repository check, desktop and phone, actual visible labels/accessibility, current location, requests, effects/refusals, integrity and recovery. Check first usable frame after intent **before test scroll/focus**, ordinary & scrolled position, subject/effect or unknown/unit/reason/continuing risk/safe action together. Measure obstruction; explicit view changes may focus target once. Passive updates retain input/caret/reading position. Second actual consumer, keyboard/touch, valid and deficient pair. Reject hidden phone labels, false success, heading-only content. Bind each [destination](../frontend/src/app/destinations.ts) to [populated installed task](../frontend/tests/destinations.ts), including empty/access checks, both shared modes, secondary decisions, returns, focus and changed open views. Replacement retires exclusive handlers/styles/assets/dependencies/examples/consumers; verify owner, valid recomposition and installed files/hashes against same clean build before substitutions.
+Choose the check by what the user could see, misunderstand or do. Apply Q01/A10 to the affected scope. Reuse evidence only where inputs, behavior and conditions still match.
+
+**Local presentation only.** For an isolated typo or spacing fix, inspect the rendered result at phone and desktop widths. Verify visible and accessible text, fit, contrast and the affected task. Run the relevant checks. Stop there if meaning, identity, amounts, units, risk, authority, behavior, accessibility and shared components are unchanged. No scorecard, second consumer, specialist or extra sign-off is due solely for that edit.
+
+**Full check.** Use this for any other UI change, uncertain impact and release qualification. Even one word can change a trading action or unit. Exercise the affected tasks from normal entry on desktop and phone in Repository check. Verify visible and accessible labels, current location, requests, effects, refusals, integrity and recovery.
+
+Check first usable frame after intent **before test scroll/focus**, ordinary & scrolled position, subject/effect or unknown/unit/reason/continuing risk/safe action together. Measure obstruction. Explicit view changes may focus the target once. Passive updates retain input/caret/reading position. Exercise keyboard and touch, a valid and a deficient case, and a second actual consumer for shared changes. Reject hidden phone labels, false success, heading-only content.
+
+Bind each [destination](../frontend/src/app/destinations.ts) to [populated installed task](../frontend/tests/destinations.ts), including empty/access checks, both shared modes, secondary decisions, returns, focus and changed open views. When replacing a component, retire exclusive handlers, styles, assets, dependencies, examples and consumers. Verify the owner, valid recomposition and installed files and hashes against the same clean build before substitutions.
 
 For each affected decision at 1280 × 720 and 390 × 844 assess both members of each pair:
 
@@ -46,7 +54,7 @@ For each affected decision at 1280 × 720 and 390 × 844 assess both members of 
 | Consistency | Shared style · redundant cues |
 | Fit | Initial viewport · retained association at large text |
 
-At least 19/20 on each layout, all mandatory checks, no unverified score, reproducible reason for deductions. Record each result. [Q01/A10 evidence](acceptance.md#interface-qualification), independent review, newcomer understanding and owner visual approval separate.
+For the full check require at least 19/20 on each layout, all mandatory checks, no unverified score, reproducible reason for deductions. Record each result. [Q01/A10 evidence](acceptance.md#interface-qualification), independent review, newcomer understanding and owner visual approval remain separate. Local checks cannot close these gates.
 
 ## Identity, discovery and continuity
 
@@ -112,6 +120,6 @@ Use [wire and receipt owner](architecture.md#workspace-api-contracts) for exact 
 
 ## Qualification
 
-Run the same real task on desktop and phone for each offered flow. Cover public discovery, saved research, inactive drafts, wallet evidence, independent Shadow, shared Forward, Replay and authorized operations. Check keyboard, touch, visible focus, contrast, recovery and retained input. Require at least 44 CSS pixels for ordinary targets and WCAG 2.2 AA for critical flows. Test charts, focus and financial states in each offered light, dark and system mode.
+For release qualification run the same real task on desktop and phone for each offered flow. Cover public discovery, saved research, inactive drafts, wallet evidence, independent Shadow, shared Forward, Replay and authorized operations. Check keyboard, touch, visible focus, contrast, recovery and retained input. Require at least 44 CSS pixels for ordinary targets and WCAG 2.2 AA for critical flows. Test charts, focus and financial states in each offered light, dark and system mode.
 
 Independently review rendered financial scenarios against Q01 and A10. Record required human observations separately. Obtain owner approval before installation or propagation. Reuse headless evidence only for verified unchanged server guarantees.

@@ -7,7 +7,7 @@ Use the [requirement criteria](../POLYSIA_MASTER_PLAN.md#11-acceptance-and-evide
 | ID | Due scope | Status | Demonstrated scope / remaining boundary |
 | --- | --- | --- | --- |
 | G00 | M0 | verified | Scoped [foundation](#integrated-foundation-checkpoint), fresh reviewer, workflow and diagnostic correlation; changed harness requires fresh proof. |
-| Q01 | M1 onward / each UI | pending | [Discovery direction](#interface-qualification) approved on bounded scope, current independent/physical/human/owner verdicts separate. |
+| Q01 | M1 onward / [affected UI](product-interaction-requirements.md#required-check) | pending | [Discovery direction](#interface-qualification) approved on bounded scope, current independent/physical/human/owner verdicts separate. |
 | Q02 | Operator commands / M5 | partial | [Operator](#simulation-and-operator-journeys) installed command, noninteractive and recovery fixtures; full maintenance due. |
 | A01 | M1 / M5 coverage | partial | [Discovery](#evidence-by-decision) public ranked/unranked, 3-family standing, Predictions assessment and draft; sample-limited, beginner/human breadth due. |
 | A02 | M1–M3 | partial | [Draft / run](#strategy-and-execution) saved revision, preview, supported independent/shared Shadow, isolated Live-review lifecycle; intended account/actual funded cycle open. |
@@ -18,7 +18,7 @@ Use the [requirement criteria](../POLYSIA_MASTER_PLAN.md#11-acceptance-and-evide
 | A07 | M1/M2/M4 | partial | Retained choice/terms/reason; supported settled simulated result; historical follower fills and natural eligible entry/exit open. |
 | A08 | Optional provider only | unverified | Conditional; none offered. |
 | A09 | M1/M3/M5 | partial | First/latest budget evidence and linked original draft+UTC ledger; synthetic expiry/revocation/collision. Actual permission and cross-device human return unverified. |
-| A10 | M1 / each UI | partial | Populated routes/interruption/scoped recovery; [rendered and human evidence](#interface-qualification) separate. |
+| A10 | M1 / [affected UI](product-interaction-requirements.md#required-check) | partial | Populated routes/interruption/scoped recovery; [rendered and human evidence](#interface-qualification) separate. |
 | A11 | Everyday / M2/M4 | partial | Revisioned period/settings, authority/read ceilings, tab overrides and exact financial terms in isolation; funded due. |
 | A12 | M0/M1/M5 | partial | Prior tested owner access, startup, fixture backup/independent recovery, inspection/pause; full owner maintenance/custody open. |
 | A13 | M2/M4 | partial | Removal, restart, durable recovery, stale executor rejection and independent progress; funded handover due. |
@@ -87,7 +87,7 @@ Visual decision 17 Dec 2026: Discovery Light/Dark at 1920 × 1080, 90% browser z
 
 ### Qualified design inputs
 
-Follow [capability policy](capabilities.md#ui-skill-policy) for relevant refresh and use. Inputs checked in Windows on 20 December 2026; bundle digest uses sorted relative UTF-8 paths, NUL and binary SHA-256; publisher blobs verified in disposable storage. This is qualification evidence, not an instruction to install globally or accept an unchanged prior version beyond freshness policy.
+Follow [trust and reuse](capabilities.md#trust-and-reuse) before use. Inputs checked in Windows on 20 December 2026; bundle digest uses sorted relative UTF-8 paths, NUL and binary SHA-256. Publisher blobs verified in disposable storage. This record covers only the exact inputs and scope below.
 
 | Source | Revision | Bundle SHA-256 | Executable / scope |
 | --- | --- | --- | --- |
@@ -97,7 +97,7 @@ Follow [capability policy](capabilities.md#ui-skill-policy) for relevant refresh
 | Leonxlnx/taste-skill 2.6 | `bada7b70eb0c0f0d59ebfeac5c3022d54646b0eb` | `0f23792f681886940986ccefa74195bc87ccbfa6cb471c0f7c66d79be5851f9b` | Density, exact figures and 44 px actions. |
 | Vercel web-design-guidelines 1.1.0 | `18e8440f8e9eebe072fe1617bf19af957e942a97` | `31367f892daf8ff0601d34f5aa31c01b01a16a364591775e33d4c3342d30b999` | Offline command: `d246b026f4f29b5823a9cc857f9edf3d2507002e055e32040cadeaf3b38e0234`. Modified copy rejected; labels, scope, focused disclosure, retries. |
 
-Later staged Impeccable 4.13.16 publisher target directory digest recorded 21 December: `4d33de56c7b9004fc5c3d9f15172099826c547a99984e7afda9f48cfcf6f224e` with same launcher digest. This is the staged target digest, not a substitute for verified full bundle identity; compare resolved scope before reuse. No fresh qualification claimed for this edit. For affected work retain source identity, applied duty, decision/effect and rejecting proof including valid neighbor and second consumer. Fresh review starts at AGENTS, exercises nested UI, scoped read-only/copy and backend-only route as applicable.
+Later staged Impeccable 4.13.16 publisher target directory digest recorded 21 December: `4d33de56c7b9004fc5c3d9f15172099826c547a99984e7afda9f48cfcf6f224e` with same launcher digest. This is the staged target digest, not a substitute for verified full bundle identity; compare resolved scope before reuse. No fresh qualification claimed for this edit. For tool-assisted work retain the source, duty, observed effect and [applicable checks](product-interaction-requirements.md#required-check). Shared changes require a valid neighbor, rejecting case and second consumer. Fresh review starts at AGENTS, exercises nested UI, scoped read-only/copy and backend-only route as applicable.
 
 ## Strategy and execution
 
