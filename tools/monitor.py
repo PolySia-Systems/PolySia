@@ -15,20 +15,34 @@ from ops import ROOT, InstallError, present
 
 
 DIRECTORY = ROOT / "deploy" / "monitoring"
-MARKER_WRITER = """import json, os, sys
+MARKER_WRITER = """import json, os, sys, tempfile
 from pathlib import Path
-p = Path('/state/monitoring.json')
-b = json.dumps({'project':sys.argv[1], 'port':int(sys.argv[2])}).encode()
-if int(sys.argv[2]) == 0:
-    p.unlink(missing_ok=True)
-elif not p.exists() or p.read_bytes() != b:
-    with open('/state/.monitoring-' + str(os.getpid()), 'xb') as f:
-        f.write(b)
-        os.fchmod(f.fileno(), 0o444)
-        f.flush()
-        os.fsync(f.fileno())
-        tmp = f.name
-    os.replace(tmp, p)
+def publish():
+    p = Path('/state/monitoring.json')
+    b = json.dumps({'project':sys.argv[1], 'port':int(sys.argv[2])}).encode()
+    if int(sys.argv[2]) == 0:
+        if not p.exists():
+            return
+        p.unlink()
+    elif p.exists() and p.read_bytes() == b:
+        return
+    else:
+        fd, tmp = tempfile.mkstemp(dir=p.parent, prefix='.monitoring-')
+        try:
+            with os.fdopen(fd, 'wb') as f:
+                f.write(b)
+                os.fchmod(f.fileno(), 0o444)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, p)
+        finally:
+            Path(tmp).unlink(missing_ok=True)
+    fd = os.open(p.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+publish()
 """
 
 
@@ -111,6 +125,46 @@ def stop_companion(project, image):
     set_marker(project, image, 0)
 
 
+def render_configuration(root, project, port):
+    dashboards, alerting = root / "dashboards", root / "alerting"
+    for folder in (dashboards, alerting):
+        folder.mkdir(mode=0o755, exist_ok=True)
+        info = folder.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
+            raise InstallError("Check monitoring configuration directory ownership and permissions.")
+        if stat.S_IMODE(info.st_mode) != 0o755:
+            folder.chmod(0o755)
+    for folder, template in (
+        (dashboards, DIRECTORY / "dashboards" / "overview.json"),
+        (dashboards, DIRECTORY / "dashboards" / "trace.json"),
+        (alerting, DIRECTORY / "provisioning" / "alerting" / "workspace.yaml"),
+    ):
+        text = template.read_text(encoding="utf-8").replace("${POLYSIA_PORT}", str(int(port)))
+        content = text.replace("${POLYSIA_PROJECT}", project).encode()
+        target = folder / template.name
+        try:
+            info = target.lstat()
+        except FileNotFoundError:
+            pass
+        else:
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                    or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o444):
+                raise InstallError("Check protected monitoring configuration files.")
+            if target.read_bytes() == content:
+                continue
+        fd, tmp = tempfile.mkstemp(dir=folder)
+        try:
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(content)
+                os.fchmod(stream.fileno(), 0o444)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(tmp, target)
+        finally:
+            Path(tmp).unlink(missing_ok=True)
+    return dashboards, alerting
+
+
 def provision(project, port, image, *, stop=False, quiet=False):
     if stop:
         return stop_companion(project, image)
@@ -118,20 +172,7 @@ def provision(project, port, image, *, stop=False, quiet=False):
     if not monitor_port.isascii() or not monitor_port.isdecimal() or not 1 <= int(monitor_port) <= 65535 or int(monitor_port) == int(port):
         raise InstallError("Choose a distinct available loopback POLYSIA_MONITOR_PORT between 1 and 65535.")
     password = credential(project)
-    dashboards = password.parent / "dashboards"
-    alerting = password.parent / "alerting"
-    for folder, template in (
-        (dashboards, DIRECTORY / "dashboards" / "overview.json"),
-        (dashboards, DIRECTORY / "dashboards" / "trace.json"),
-        (alerting, DIRECTORY / "provisioning" / "alerting" / "workspace.yaml"),
-    ):
-        folder.mkdir(mode=0o755, exist_ok=True)
-        content = template.read_text(encoding="utf-8").replace("${POLYSIA_PORT}", str(int(port)))
-        with tempfile.NamedTemporaryFile(dir=folder, mode="w", encoding="utf-8", delete=False) as tmp:
-            tmp.write(content.replace("${POLYSIA_PROJECT}", project))
-            os.fchmod(tmp.fileno(), 0o444)
-        os.replace(tmp.name, folder / template.name)
-        folder.chmod(0o755)
+    dashboards, alerting = render_configuration(password.parent, project, port)
     monitor = project + "-monitor"
     env = dict(os.environ, POLYSIA_PROJECT=project, POLYSIA_MONITOR_PORT=monitor_port,
                POLYSIA_MONITOR_SECRET=str(password), POLYSIA_DASHBOARDS=str(dashboards),

@@ -154,6 +154,55 @@ class OperatorOwnership(unittest.TestCase):
 
 
 class MonitoringOwnership(unittest.TestCase):
+    def test_interrupted_marker_can_be_republished_by_the_same_process(self):
+        import monitor
+
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        marker = folder / "monitoring.json"
+        writer = monitor.MARKER_WRITER.replace("/state/", folder.as_posix() + "/")
+
+        def publish(port):
+            with patch.object(sys, "argv", ["marker", PROJECT, str(port)]):
+                exec(writer, {})
+
+        publish(18001)
+        first = marker.stat()
+        publish(18001)
+        self.assertEqual(first.st_ino, marker.stat().st_ino)
+        other = folder / ".monitoring-other"
+        other.touch()
+        with patch.object(os, "replace", side_effect=OSError("interrupted")), self.assertRaises(OSError):
+            publish(18002)
+        self.assertEqual(json.loads(marker.read_text())["port"], 18001)
+        publish(18002)
+        self.assertEqual(json.loads(marker.read_text()), {"project": PROJECT, "port": 18002})
+        publish(0)
+        publish(0)
+        self.assertEqual(list(folder.iterdir()), [other])
+
+    def test_monitoring_templates_publish_only_the_changed_file(self):
+        import monitor
+
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        def render(port):
+            return monitor.render_configuration(folder, PROJECT, port)
+        with patch.object(os, "replace", wraps=os.replace) as replace:
+            render("18765")
+            self.assertEqual(replace.call_count, 3)
+            replace.reset_mock()
+            render("18765")
+            replace.assert_not_called()
+            overview = folder / "dashboards" / "overview.json"
+            overview.unlink()
+            render("18765")
+            self.assertEqual(replace.call_count, 1)
+            self.assertEqual(replace.call_args.args[1], overview)
+            self.assertNotIn("${POLYSIA_PORT}", overview.read_text())
+            overview.chmod(0o666)
+            with self.assertRaises(ops.InstallError):
+                render("18765")
+            self.assertEqual(replace.call_count, 1)
+
     def test_stop_with_missing_credentials_checks_every_owner_before_effect(self):
         import monitor
 
