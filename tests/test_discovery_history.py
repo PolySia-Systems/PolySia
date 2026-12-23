@@ -2,7 +2,7 @@
 
 from datetime import UTC, datetime
 from unittest import TestCase, skipUnless
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from polysia import backup_contract, discovery_data
@@ -38,6 +38,19 @@ def page(index, now, wallet=3):
 START = 1796000000000
 
 
+class EventIdentity(TestCase):
+    def test_matched_event_rejects_noncanonical_links(self):
+        from polysia.discovery_capture import MatchedEvent
+
+        # Both ends of every link use the original event identity, without coercion.
+        match = dict(event="111", wallet="0x" + "1" * 40, control="9" * 31)
+        self.assertEqual(MatchedEvent(**match).model_dump(), match)
+        for invalid in ("0", "0111", "1.0", "1e2", " 5", "5\n", "9" * 32, 5, None):
+            for side in ("event", "control"):
+                with self.subTest(side=side, invalid=invalid), self.assertRaises(ValueError):
+                    MatchedEvent(**{**match, side: invalid})
+
+
 @skipUnless(database_enabled("POLYSIA_TEST_DATABASE"), "requires disposable PostgreSQL")
 class Scheduled(TestCase):
     @classmethod
@@ -50,6 +63,24 @@ class Scheduled(TestCase):
         with jobs.locked() as (_, state):
             self.lifetime = state["lifetime"]
         self.addCleanup(self.clean)
+
+    def test_bulk_trial_counts_preserve_interrupted_runs_and_empty_reads(self):
+        keys = [str(uuid4()) for _ in range(16)]
+        with jobs.locked() as (cur, _):
+            cur.execute("CREATE TEMP TABLE shadow_runs (config jsonb) ON COMMIT DROP")
+            cur.execute("""INSERT INTO shadow_runs
+                SELECT jsonb_build_object('research',jsonb_build_object('search',key))
+                FROM unnest(%s::text[]) AS ids(key)""", ([keys[0], keys[0], keys[2]],))
+            observed = Mock(wraps=cur)
+            self.assertEqual(jobs.pages(observed, []), [])
+            observed.execute.assert_not_called()
+            for size in (0, 1, 4, 16):
+                requested = keys[:size]
+                observed.reset_mock()
+                counts = jobs.run_counts(observed, requested + requested)
+                self.assertEqual(counts, {key: (2 if key == keys[0] else int(key == keys[2]))
+                                          for key in requested})
+                self.assertEqual(observed.execute.call_count, int(size > 0))
 
     def clock(self):
         return patch.object(jobs, "NOW", str(self.now) + "::bigint")
@@ -159,6 +190,27 @@ class Scheduled(TestCase):
             with self.assertRaises(WorkspaceError):
                 jobs.publication(start,finish)
             self.assertEqual(jobs.publication(start)[0][1]["revision"],start.revision)
+
+    def test_displaced_page_cleanup_keeps_every_live_reference_and_unknown_history(self):
+        self.start()
+        self.collect(3)
+        with jobs.locked() as (cur, _), cur.connection.transaction(force_rollback=True):
+            keys = [uuid4().hex * 2 for _ in range(5)]
+            cur.execute("INSERT INTO discovery_pages SELECT key,'{}'::jsonb FROM unnest(%s::text[]) k(key)", (keys,))
+            cur.execute("UPDATE discovery_searches SET checkpoint=%s, published=%s WHERE id=%s",
+                        (jobs.Jsonb(keys[:1]), jobs.Jsonb([keys[1]] * 3), self.search))
+            cur.execute("UPDATE discovery_history SET parts=%s WHERE search_id=%s",
+                        ([keys[2], keys[2], None], self.search))
+            self.assertEqual(jobs.retained_bytes(cur, self.search, keys), 0)
+            jobs.prune(cur, keys[:-1])
+            self.assertEqual(cur.rowcount, 0)
+            cur.execute("UPDATE discovery_history SET parts=%s WHERE search_id=%s", ([keys[2]] * 3, self.search))
+            self.assertEqual(jobs.retained_bytes(cur, self.search, keys + keys), 8)
+            jobs.prune(cur, keys[:-1])
+            survivors = cur.execute("SELECT id FROM discovery_pages WHERE id=ANY(%s)", (keys,)).fetchall()
+            self.assertEqual({row["id"] for row in survivors}, set(keys) - {keys[3]})
+            jobs.prune(cur)
+            self.assertIsNone(cur.execute("SELECT FROM discovery_pages WHERE id=%s", (keys[4],)).fetchone())
 
     def test_scheduled_reentry_reuses_unchanged_sources_and_preserves_history(self):
         self.start()
@@ -509,7 +561,6 @@ class Scheduled(TestCase):
         from types import SimpleNamespace
 
         from polysia import discovery_copy, discovery_peers, shadow
-        from polysia.discovery_capture import MatchedEvent
         from polysia.shadow_evidence import validate_replay
         from polysia.shadow_period import DAY
         from tests.research_fixture import Page, PublicObservations
@@ -629,7 +680,6 @@ class Scheduled(TestCase):
                     wallet=user,
                     user_name="Namesake",
                     pnl_rank=500,
-                    volume_rank=30,
                     pnl=Decimal("-1.12"),
                     volume=Decimal("70"),
                 )
@@ -855,18 +905,11 @@ class Scheduled(TestCase):
                 events=[dict(e, price="0.70") if e["side"] == "BUY" else e for e in events],
                 account=dict(basis=basis),
             )
-        extended, panels = discovery_peers.priorities(panel)
+        extended, panels = discovery_peers.matched(discovery_peers.inputs(panel))
         self.assertEqual(len(extended), 4)
         self.assertEqual(len(panels), 2)
         self.assertEqual(extended[leaders[0]], panel_id)
         self.assertEqual(panels[panel_id], group.model_dump())
-        # Both ends of every link use the original event identity, without coercion.
-        match = dict(event="111", wallet=leaders[0], control="9" * 31)
-        self.assertEqual(MatchedEvent(**match).model_dump(), match)
-        for invalid in ("0", "0111", "1.0", "1e2", " 5", "5\n", "9" * 32, 5, None):
-            for side in ("event", "control"):
-                with self.assertRaises(ValueError):
-                    MatchedEvent(**{**match, side: invalid})
         # A damaged optional panel cannot discard the buyer or other panels.
         sample = result.sample.model_dump(exclude_unset=True)
         panels = sample["basis"]["panels"]

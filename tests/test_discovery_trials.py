@@ -625,7 +625,6 @@ class AutomaticResearch(TestCase):
                     wallet=user,
                     user_name="Buyer",
                     pnl_rank=500,
-                    volume_rank=25,
                     pnl=Decimal("20.68"),
                     volume=Decimal("160"),
                 )

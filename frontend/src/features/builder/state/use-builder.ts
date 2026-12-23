@@ -95,7 +95,8 @@ export function useBuilder(
   zone: string,
   request: Target | undefined,
   reviewing: boolean,
-  discover: (wallet?: string) => void
+  discover: (wallet?: string) => void,
+  active: boolean
 ) {
   const records = useQuery({ ...workspaceQuery, select: selectRecords })
   const { preferences, wallets, drafts, links, byAddress, identities, repeated } = records.data!
@@ -180,6 +181,7 @@ export function useBuilder(
   const exampleWallet = input.address || (addresses.length === 1 ? addresses[0] : undefined)
   const rules = input.rules && validRules ? normalizedRules(input.rules) : undefined
   const example = useExample(
+    active,
     exampleVisible && !different && !records.error && plan && validSize && validRules
       ? {
           ...plan,

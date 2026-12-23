@@ -22,5 +22,12 @@
 !frontend/scripts/*.mjs
 !frontend/src/
 !frontend/src/**
+# Host installs and contract generation can run while BuildKit reads this tree.
+frontend/**/node_modules/
+frontend/.contracts/
+frontend/dist/
+frontend/test-results/
+frontend/playwright-report/
+frontend/**/*.tsbuildinfo
 frontend/src/generated/
 **/__pycache__/

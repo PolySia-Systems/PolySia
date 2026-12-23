@@ -11,6 +11,7 @@ import { resolve, join } from "node:path"
 import { tmpdir } from "node:os"
 import { spawnSync } from "node:child_process"
 import Required from "./required.ts"
+import { verifyReplay } from "./target.mjs"
 import {
   identities,
   verifyInventory,
@@ -75,6 +76,35 @@ test("only first-attempt passes can create execution evidence", async () => {
   assert.throws(() => checkMode("shadow", fixture), /Unexpected test fixture/)
   assert.throws(() => checkMode("research", fixture), /Wrong Shadow mode/)
   assert.throws(() => checkMode("selected", { GITHUB_ACTIONS: "true" }), /Local selection/)
+})
+
+test("Replay rejects missing, stale or mismatched files before installed work", () => {
+  using dir = mkdtempDisposableSync(join(tmpdir(), "replay-"))
+  const file = join(dir.path, "match.json")
+  const shadow = {
+    POLYSIA_REPLAY_FILE: file,
+    POLYSIA_TEST_PROJECT: "polysia-ci",
+    POLYSIA_TEST_REVISION: "a".repeat(40),
+  }
+  const execution = { ...shadow, POLYSIA_TEST_FIXTURE: "b".repeat(64) }
+  assert.throws(() => verifyReplay({}), /POLYSIA_REPLAY_FILE/)
+  assert.throws(() => verifyReplay({ ...shadow, POLYSIA_REPLAY_FILE: "relative" }), /absolute/)
+  assert.throws(() => verifyReplay({ ...shadow, POLYSIA_REPLAY_FILE: join(dir.path, "absent", "x") }))
+  verifyReplay(shadow)
+  assert.throws(() => verifyReplay(execution), /Shadow first/)
+  writeFileSync(file, "{}")
+  assert.throws(() => verifyReplay(shadow), /already exists/)
+  assert.throws(() => verifyReplay(execution), /Replay must match/)
+  const match = {
+    account: crypto.randomUUID(), draft: crypto.randomUUID(), intent: crypto.randomUUID(),
+    snapshot: "c".repeat(64), revision: 1, project: shadow.POLYSIA_TEST_PROJECT,
+    release: shadow.POLYSIA_TEST_REVISION,
+  }
+  writeFileSync(file, JSON.stringify(match))
+  verifyReplay(execution)
+  for (const key of ["POLYSIA_TEST_PROJECT", "POLYSIA_TEST_REVISION"])
+    assert.throws(() => verifyReplay({ ...execution, [key]: "different" }), /Replay must match/)
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), match)
 })
 
 test("a missing partition cannot be replaced by another or by a different revision", () => {

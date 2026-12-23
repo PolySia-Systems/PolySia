@@ -55,6 +55,23 @@ def service(name, directory=ops.ROOT):
                 HostConfig=host, Mounts=mounts)
 
 
+class BatchInspection(unittest.TestCase):
+    def test_exact_identity_and_no_empty_inspection(self):
+        for kind, field in (("volume", "Name"), ("container", "Id")):
+            names = ["a" * 64, "b" * 64]
+            records = [{field: name} for name in reversed(names)]
+            run = Mock(return_value=json.dumps(records))
+            self.assertEqual(workspace.inspect_many(kind, [], run=run), {})
+            self.assertEqual(workspace.inspect_many(kind, names, run=run),
+                             {item[field]: item for item in records})
+            run.assert_called_once_with(kind, "inspect", *names)
+            for invalid in ([], records[1:], records * 2, records + [{field: "c" * 64}],
+                            [{}], [{field: None}], {}, [False]):
+                run.return_value = json.dumps(invalid)
+                with self.assertRaises(ops.InstallError):
+                    workspace.inspect_many(kind, names, run=run)
+
+
 class OperatorOwnership(unittest.TestCase):
     def setUp(self):
         def replace(target, **kwargs):
@@ -68,8 +85,8 @@ class OperatorOwnership(unittest.TestCase):
         self.version = str(MAJOR)
         self.server = f"{MAJOR}|{PGDATA}"
         replace("workspace.inventory", side_effect=lambda project: (self.volumes, set(self.services), self.network))
-        replace("workspace.inspect", side_effect=lambda kind, key: (
-            {"Id": DB_IMAGE} if kind == "image" else self.services[key]))
+        replace("workspace.inspect_many", side_effect=lambda kind, names: {n: self.services[n] for n in names})
+        replace("workspace.inspect", return_value={"Id": DB_IMAGE})
         replace("workspace.small_file", side_effect=lambda cid, path: self.version if path.endswith("PG_VERSION") else REVISION)
         self.read = replace("workspace.docker", side_effect=self.docker)
         replace("workspace.compose", return_value=json.dumps({"services": {
@@ -86,6 +103,10 @@ class OperatorOwnership(unittest.TestCase):
             return "unix:///var/run/docker.sock"
         if args[:2] == ("image", "ls"):
             return self.image
+        if args[0] == "run":
+            return "clear"
+        if args[:2] == ("exec", "app"):
+            return "clear"
         if args[0] == "exec":
             return self.server
         raise AssertionError(args)
@@ -109,6 +130,37 @@ class OperatorOwnership(unittest.TestCase):
             self.rejected("install", "setup", "start")
         self.volumes.clear()
         self.assertEqual(workspace.preflight(PROJECT, "setup"), "")
+
+    @patch.dict(os.environ, {"POLYSIA_PORT": "18765"})
+    def test_repeat_install_rechecks_readiness_but_does_not_initialize_or_restart(self):
+        state = dict(ready=True, release={"source_revision": REVISION}, schema=14)
+        with patch("ops.status", return_value=state) as status, patch("ops.application") as initialize, \
+                patch("ops.start") as start, patch("ops.present"):
+            self.effects.return_value = "nobody"
+            ops.install(PROJECT, "18765", None)
+            self.monitor.assert_called_once()
+            self.assertEqual(status.call_count, 2)
+            initialize.assert_not_called()
+            start.assert_not_called()
+            self.effects.return_value = "unexpected"
+            with self.assertRaisesRegex(ops.InstallError, "owner"):
+                ops.install(PROJECT, "18765", None)
+            self.effects.return_value = "nobody"
+            self.services["shadow-worker"]["State"]["Running"] = False
+            self.assertEqual(ops.setup(PROJECT, install=True), (REVISION, IMAGE, False))
+            initialize.assert_not_called()
+
+    def test_update_hold_stops_install_and_start_before_restarting_services(self):
+        for running in (True, False):
+            for name in ("app", "shadow-worker"):
+                self.services[name]["State"]["Running"] = running
+            with self.subTest(running=running), patch("workspace.docker", side_effect=lambda *args:
+                    "held" if args[0] == "run" or args[:2] == ("exec", "app") else self.docker(*args)):
+                for operation in (ops.install, ops.start):
+                    with self.assertRaisesRegex(ops.InstallError, "hold"):
+                        operation(PROJECT, "18765", None)
+                self.effects.assert_not_called()
+                self.monitor.assert_not_called()
 
     def test_cross_major_and_stopped_service_marker(self):
         self.services["db"]["Config"]["Image"] = DB_REF.replace(f":{MAJOR}.", ":18.")
@@ -154,6 +206,74 @@ class OperatorOwnership(unittest.TestCase):
 
 
 class MonitoringOwnership(unittest.TestCase):
+    def test_interrupted_marker_can_be_republished_by_the_same_process(self):
+        import monitor
+
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        marker = folder / "monitoring.json"
+        writer = monitor.MARKER_WRITER.replace("/state/", folder.as_posix() + "/")
+
+        def publish(port):
+            with patch.object(sys, "argv", ["marker", PROJECT, str(port)]):
+                exec(writer, {})
+
+        publish(18001)
+        first = marker.stat()
+        publish(18001)
+        self.assertEqual(first.st_ino, marker.stat().st_ino)
+        other = folder / ".monitoring-other"
+        other.touch()
+        with patch.object(os, "replace", side_effect=OSError("interrupted")), self.assertRaises(OSError):
+            publish(18002)
+        self.assertEqual(json.loads(marker.read_text())["port"], 18001)
+        publish(18002)
+        self.assertEqual(json.loads(marker.read_text()), {"project": PROJECT, "port": 18002})
+        publish(0)
+        publish(0)
+        self.assertEqual(list(folder.iterdir()), [other])
+
+    def test_monitoring_templates_publish_only_the_changed_file(self):
+        import monitor
+
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        def render(port):
+            return monitor.render_configuration(folder, PROJECT, port)
+        with patch.object(os, "replace", wraps=os.replace) as replace:
+            render("18765")
+            self.assertEqual(replace.call_count, 3)
+            replace.reset_mock()
+            render("18765")
+            replace.assert_not_called()
+            overview = folder / "dashboards" / "overview.json"
+            overview.unlink()
+            render("18765")
+            self.assertEqual(replace.call_count, 1)
+            self.assertEqual(replace.call_args.args[1], overview)
+            self.assertNotIn("${POLYSIA_PORT}", overview.read_text())
+            overview.chmod(0o666)
+            with self.assertRaises(ops.InstallError):
+                render("18765")
+            self.assertEqual(replace.call_count, 1)
+
+    def test_grafana_build_requires_matching_inputs_platform_and_installed_identity(self):
+        import monitor
+
+        name = PROJECT + "-monitor"
+        labels = {workspace.PREFIX + "project": name, workspace.PREFIX + "service": "grafana"}
+        image = dict(Id=IMAGE, Os="linux", Architecture="amd64",
+                     Config=dict(Labels={**labels, monitor.BUILD_LABEL: "current"}))
+        installed = dict(Name=f"/{name}-grafana-1", Image=IMAGE, Config=dict(Labels=labels))
+        def matches():
+            with patch("workspace.inspect", side_effect=[image, installed]):
+                return monitor.reusable_grafana(name, "current")
+        self.assertTrue(matches())
+        for data, changes in ((image, {"Architecture": "arm64"}), (installed, {"Image": DB_IMAGE}),
+                              (image["Config"]["Labels"], {monitor.BUILD_LABEL: "old"})):
+            with patch.dict(data, changes):
+                self.assertFalse(matches())
+        with patch.dict(labels, {workspace.PREFIX + "project": "other"}), self.assertRaises(ops.InstallError):
+            matches()
+
     def test_stop_with_missing_credentials_checks_every_owner_before_effect(self):
         import monitor
 
@@ -164,15 +284,17 @@ class MonitoringOwnership(unittest.TestCase):
         }.items()}
         info = dict(Id="owned", Name=f"/{name}-grafana-1", Config=dict(Labels=labels), State=dict(Running=True))
         self.enterContext(patch("workspace.docker", return_value="owned"))
-        self.enterContext(patch("workspace.inspect", return_value=info))
+        self.enterContext(patch("workspace.inspect_many", return_value={"owned": info}))
         launch = self.enterContext(patch("monitor.subprocess.run"))
         marker = self.enterContext(patch("monitor.set_marker"))
         credentials = self.enterContext(patch("monitor.credential", side_effect=AssertionError))
         def stop():
             monitor.provision(PROJECT, "18765", IMAGE, stop=True)
         for key, value in (("project", "neighbor"), ("project.working_dir", str(ops.ROOT.parent))):
-            with patch.dict(labels, {workspace.PREFIX + key: value}), self.assertRaises(ops.InstallError):
-                stop()
+            with patch.dict(labels, {workspace.PREFIX + key: value}):
+                for stopping in (True, False):
+                    with self.subTest(key=key, stopping=stopping), self.assertRaises(ops.InstallError):
+                        monitor.provision(PROJECT, "18765", IMAGE, stop=stopping)
         launch.assert_not_called()
         launch.side_effect = subprocess.CalledProcessError(1, ["docker"])
         with self.assertRaises(subprocess.CalledProcessError):
@@ -316,6 +438,7 @@ class UpdaterOwnership(unittest.TestCase):
         with patch.dict(sys.modules, {"fcntl": object()}):
             import release_update as agent
         self.agent = agent
+        self.enterContext(patch.object(agent, "fcntl", Mock()))
         root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.enterContext(patch.object(workspace, "INSTALLATIONS", root))
         self.enterContext(patch.object(sys.modules[__name__], "PROJECT", "polysia-r-" + "7" * 30))
@@ -327,6 +450,16 @@ class UpdaterOwnership(unittest.TestCase):
         install.state.mkdir()
         install.inbox.mkdir()
         install.manifest = install.root / "approved.json"
+        # The installed agent runs as root. The test runner owns its temporary
+        # directory, so model just the privileged owner and retain real link metadata.
+        self.lock_owner = 0
+        lstat = Path.lstat
+        def file_info(path):
+            info = lstat(path)
+            if path == install.state / "offer.lock":
+                return Mock(st_uid=self.lock_owner, st_mode=info.st_mode, st_nlink=info.st_nlink)
+            return info
+        self.enterContext(patch.object(Path, "lstat", file_info))
         self.old = install.root / "releases" / REVISION
         self.new = install.root / "releases" / self.target
         for directory in (self.old, self.new):
@@ -347,8 +480,9 @@ class UpdaterOwnership(unittest.TestCase):
         self.enterContext(patch.dict(os.environ, {"DOCKER_HOST": "unix:///var/run/docker.sock"}))
         self.enterContext(patch("workspace.inventory", side_effect=lambda project: (
             self.volumes, set(self.services), dict(Id="net", Containers={}))))
-        self.enterContext(patch("workspace.inspect", side_effect=lambda kind, key: (
-            {"Id": DB_IMAGE} if kind == "image" else self.services[key])))
+        self.enterContext(patch("workspace.inspect_many", side_effect=lambda kind, names: {
+            n: self.services[n] for n in names}))
+        self.enterContext(patch("workspace.inspect", return_value={"Id": DB_IMAGE}))
         self.enterContext(patch("workspace.small_file", side_effect=lambda cid, path: (
             str(MAJOR) if path.endswith("PG_VERSION") else
             Path(self.services[cid]["Config"]["Labels"][workspace.PREFIX + "project.working_dir"]).name)))
@@ -412,10 +546,9 @@ class UpdaterOwnership(unittest.TestCase):
 
     def test_preview_wording_is_independent_of_storage(self):
         path = "polysia/preview.py"
-        content = (ops.ROOT / path).read_bytes()
+        content = b"message = 'Use this draft.'\n"
         (self.old / path).write_bytes(content)
-        revised = content.replace(b"No account is attached to this draft.", b"This draft has no attached account.")
-        self.assertNotEqual(content,revised)
+        revised = b"message = 'Use the draft.'\n"
         (self.new / path).write_bytes(revised)
         self.stage()
 
@@ -432,6 +565,23 @@ class UpdaterOwnership(unittest.TestCase):
                 self.stage()
         self.assertFalse((self.install.state / "offer.lock").exists())
         self.no_effect()
+
+    def test_malformed_or_changed_admission_cannot_promote_an_image(self):
+        for replies in ([""], ["true"], ["t", "f"], ["t", "unexpected"]):
+            job = self.stage()
+            sequence = iter(replies)
+            def answer(directory, action, *args):
+                if action == "exec":
+                    self.assertEqual(args[-1], self.agent.QUIET)
+                    return next(sequence)
+                return self.run_compose(directory, action, *args)
+            with patch.object(self.install, "compose", side_effect=answer) as commands, \
+                    self.assertRaises(self.agent.UpdateError):
+                self.install.replace_services(job)
+            self.assertEqual(self.tag, IMAGE)
+            self.assertFalse(any(c.args[:3] == ("docker", "image", "tag") for c in self.host.call_args_list))
+            self.assertEqual([c.args[1] for c in commands.call_args_list if c.args[1] != "config"],
+                             ["exec"] if len(replies) == 1 else ["exec", "stop", "exec", "start"])
 
     def test_recheck_on_apply_and_partial_recovery_preserves_hold(self):
         job = self.stage()
@@ -482,7 +632,7 @@ class UpdaterOwnership(unittest.TestCase):
             with patch.object(workspace, "ROOT", self.old.parent.parent.parent / "neighbor" / "releases" / REVISION):
                 with self.assertRaises(ops.InstallError):
                     workspace.restore_installation()
-        with patch.object(self.agent.Installation, "volume", return_value=root), patch.object(
+        with patch.object(
                 Path, "lstat", return_value=Mock(st_uid=0, st_mode=0o40755)):
             self.assertEqual(self.agent.Installation(PROJECT, 18765).root, root)
             with self.assertRaises(self.agent.UpdateError):
@@ -510,6 +660,23 @@ class UpdaterOwnership(unittest.TestCase):
             self.install.replace_services(dict(job, phase="applying"))
             self.assertEqual(self.publish.call_args.args[0]["phase"], "verified")
 
+    def test_stage_refuses_foreign_offer_lock_before_image_or_publication_changes(self):
+        self.lock_owner = 1001
+        (self.install.state / "offer.lock").touch()
+        with self.assertRaisesRegex(self.agent.UpdateError, "offer lock"):
+            self.stage()
+        self.no_effect()
+
+    def test_idle_process_skips_only_a_missing_record(self):
+        with patch.object(workspace, "inspect_many") as inspect:
+            self.assertFalse(self.install.prepare("process"))
+            with patch.object(Path, "lstat", side_effect=PermissionError), self.assertRaises(PermissionError):
+                self.install.prepare("process")
+            inspect.assert_not_called()
+            with patch.object(Path, "lstat", return_value=Mock(st_uid=0, st_nlink=1, st_mode=0o100600)):
+                self.assertTrue(self.install.prepare("process"))
+                inspect.assert_called_once()
+
     def test_enable_and_withdraw_refuse_an_unverified_workspace(self):
         self.install.control = self.install.root / "maintenance"
         with patch.object(self.install, "offer_lock") as lock, patch.dict(
@@ -533,7 +700,9 @@ class UpdaterOwnership(unittest.TestCase):
             self.assertFalse(notice.exists())
         self.publish.side_effect = None
         self.install.process("process")
-        self.publish.assert_called_with(job)
+        repaired = self.publish.call_args.args[0]
+        self.assertNotEqual(repaired["id"], job["id"])
+        self.assertEqual(repaired, dict(job, id=repaired["id"]))
 
     def test_lost_storage_during_replacement_records_failure_only_on_host(self):
         job = self.stage()
@@ -548,6 +717,57 @@ class UpdaterOwnership(unittest.TestCase):
             self.install.replace_services(job)
         self.publish.assert_not_called()
         self.hold.assert_called_once_with(self.install.manifest, dict(job, phase="failed", detail="interrupted"), 0o600)
+
+    def test_next_offer_reconciles_the_prior_request_before_replacing_authority(self):
+        job = dict(self.stage(), phase="rolled_back")
+        self.install.manifest.write_text(json.dumps(job))
+        marker = self.install.inbox / job["id"]
+        marker.mkdir()
+        foreign = self.install.inbox / "unknown"
+        foreign.mkdir()
+        with self.assertRaises(self.agent.UpdateError):
+            self.install.stage(self.target, self.candidate)
+        self.assertTrue(foreign.is_dir())
+        self.publish.assert_not_called()
+        foreign.rmdir()
+        with patch.dict(self.services["db"], {"Id": "changed"}), self.assertRaises(self.agent.UpdateError):
+            self.install.stage(self.target, self.candidate)
+        self.assertTrue(marker.exists())
+        self.assertEqual(json.loads(self.install.manifest.read_text()), job)
+        notice = self.install.state / "notice.json"
+        notice.write_text(json.dumps(dict(self.install.notice(job), phase="staged", target=REVISION)))
+        for action in (lambda: self.install.stage(self.target, self.candidate), lambda: self.install.process("process")):
+            with self.assertRaisesRegex(self.agent.UpdateError, "conflicting notice"):
+                action()
+            self.assertTrue(marker.exists())
+            self.publish.assert_not_called()
+        notice.unlink()
+        self.install.stage(self.target, self.candidate)
+        self.assertEqual(self.publish.call_args_list[0].args[0], job)
+        self.assertFalse(marker.exists())
+        self.assertNotEqual(self.publish.call_args.args[0]["id"], job["id"])
+
+    def test_notice_disagreement_cannot_transfer_consent_to_a_different_target(self):
+        job = self.stage()
+        self.install.manifest.write_text(json.dumps(job))
+        notice = self.install.state / "notice.json"
+        visible = {key: job[key] for key in ("id", "target", "phase", "detail")}
+        marker = self.install.inbox / job["id"]
+        for wrong in (dict(visible, target=REVISION), dict(visible, detail="stale"), [], None):
+            with self.subTest(wrong=wrong), patch.object(self.install, "apply") as apply:
+                notice.write_text(json.dumps(wrong))
+                marker.mkdir()
+                with self.assertRaises(self.agent.UpdateError):
+                    self.install.process("process")
+                apply.assert_not_called()
+                self.publish.assert_not_called()
+                marker.rmdir()
+                self.install.process("process")
+                repaired = self.publish.call_args.args[0]
+                self.assertEqual(repaired["target"], self.target)
+                self.assertEqual(repaired["detail"], job["detail"])
+                self.assertNotEqual(repaired["id"], job["id"])
+                self.publish.reset_mock()
 
     def test_terminal_restart_only_retires_its_verified_request(self):
         job = dict(self.stage(), phase="rolled_back")

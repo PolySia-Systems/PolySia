@@ -1,5 +1,3 @@
-"use client"
-
 import { ChevronRight } from "lucide-react"
 import { cn } from "cn"
 import { Collapsible as CollapsiblePrimitive } from "@base-ui/react/collapsible"

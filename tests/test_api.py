@@ -33,15 +33,22 @@ class Api(unittest.TestCase):
         cls.app = web.application(provider=PublicObservations)
         cls.client = cls.enterClassContext(TestClient(cls.app, base_url=ORIGIN, headers={"origin": ORIGIN}))
 
+    def test_readiness_requires_the_installed_schema(self):
+        from unittest.mock import Mock
+        from polysia.foundation import storage_status
+
+        db = Mock()
+        db.execute.return_value.fetchall.return_value = []
+        for version in (14, 12):
+            db.execute.return_value.fetchone.return_value = ([version], True, True, True, True)
+            expected = dict(ready=True, schema=14) if version == 14 else dict(ready=False, schema=12, error="schema_mismatch")
+            self.assertEqual(storage_status(db), expected)
+
     def test_baseline_surface_distinct_registration_and_finite_scopes(self):
         paths = document()["paths"]
         methods = sorted(method.upper() + " " + path for path, group in paths.items() for method in group)
-        # Reviewed method/path pairs including health and binary backup.
-        self.assertEqual(len(methods), 63)
-        self.assertEqual(
-            sha256("\n".join(methods).encode()).hexdigest(),
-            "fb82897151543402eb62590ac5821af51088824e4fa0cc413aa0ae04a2d5e9a1",
-        )
+        reviewed = Path(__file__).with_name("http-surface.txt").read_text().splitlines()
+        self.assertCountEqual(methods, reviewed)
         route = research.router.routes[0]
         with (
             patch.object(research.router, "routes", [*research.router.routes, route]),

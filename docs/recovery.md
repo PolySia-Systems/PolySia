@@ -4,11 +4,17 @@ Use the trusted release on the supported Linux Docker Compose host. Restore prod
 
 ## Match the release before recovery
 
-Schema 14 adds scheduled search history and the rolling activity index to the grants and shared pages introduced in schema 13. Use a fresh database. Keep populated older workspaces on the matching release and recovery tools. For a schema 14 restore, confirm interrupted searches are stopped, earlier public reads remain charged and each retained check resolves to its dated source pages. In **Discovery → Buyer research → Scope and limits** open a restored schedule and inspect an earlier numbered check. Open **Review buyer evidence**. Verify the original picks, attempts and dates without fresh reads. Confirm there are no resume or cap actions. Retired and expired archives stay out of the list. A fresh request in the restored workspace requires its own authority.
+For every populated workspace, keep its matching release and recovery tools. Qualify any server major transition separately. After a restore, confirm interrupted searches are stopped, earlier public reads remain charged and each retained check resolves to its dated source pages. In **Discovery → Buyer research → Scope and limits** open a restored schedule and inspect an earlier numbered check. Open **Review buyer evidence**. Verify the original picks, attempts and dates without fresh reads. Confirm there are no resume or cap actions. Retired and expired archives stay out of the list. A fresh request in the restored workspace requires its own authority.
 
-Check schema revision 14, archive format v1 and server major independently. Every draft revision must retain its original save receipt. A restore rotates the workspace identity, so old references remain historical and pre-restore reviews cannot authorize new writes. Use the matching prior release for older schemas. Never infer archive compatibility from a schema number alone. Fresh installations pin PostgreSQL 19 and its dump client to the same image. The first header line identifies 19. Older v1 headers omit the major. Restore known PostgreSQL 18 backups only with the original trusted 18 release, tools, receipt and a separate destination. Stop on unknown provenance.
+Check the trusted source release, receipt and archive digest before restoring into a separate destination. Verify the archive header, PostgreSQL server major and schema independently. The [archive contract](../polysia/backup_contract.py) requires a v1 header naming PostgreSQL 19. The fresh installation uses the same pinned image for the server and dump client and requires schema 14. Stop on unknown provenance or any mismatch. Each draft revision must retain its original save receipt. A restore rotates the workspace identity. Historical references and pre-restore reviews cannot authorize new writes.
 
 Never attach an old database or socket volume to another major, edit an archive header, or stage a database switch as an application update. A Git revert cannot restore the database. Keep the original release and storage available for recovery. Use a distinct project and free ports for new installations. If setup encounters resources of uncertain ownership, verify the original project, release, mounts and writers before proceeding.
+
+## Database logs on a fresh installation
+
+On a new project Docker keeps two rotating JSON log files per service (2 MB each) for PostgreSQL, the app and the worker. Inspect recent startup errors with `docker compose logs --tail 100 db` from the matching release and project. Save needed diagnostics privately before rotation.
+
+The Compose file is part of the update compatibility check. Keep an existing installation on its matching release if the file differs. Qualify this change on a separate fresh project with a verified restore and paused entries. Preserve the original storage and rollback release. Never recreate the active database to change its log settings.
 
 ## Create and keep a recoverable copy
 
@@ -18,9 +24,11 @@ mkdir -p -m 700 "$HOME/polysia-backups"
 python3 tools/maintenance.py backup "$HOME/polysia-backups/workspace-001.dump" --project polysia-dev
 ```
 
+The producer checks the PostgreSQL dump terminator and reports the byte count and SHA-256 separately from the SQL stream. The operator command verifies the staged file against that report before publishing. A missing or mismatched report leaves the destination unpublished. Confirm that the tool and installed image match, check storage and retry with a new filename.
+
 The owner-only file contains a versioned header and plain SQL. Keep the matching application revision and JSON receipt (SHA-256, bytes and source project) in protected owner records. Transfer product backups by protected SSH to independent owner-controlled encrypted storage. Verify the copy against the original receipt.
 
-Browser export refuses a workspace containing account evidence. Use the protected operator channel for authorized records. Schema 12 also protects read usage, permission revisions, financial mandates, immutable approved intents, remaining reservations and execution events. A restored instance starts with all new public requests and private access held. Earlier receipt references cannot authorize it. Keep controls held without independently retained, complete evidence of later restrictions and spent units. Never reconstruct permission from a login, wallet summary or old backup.
+Browser export refuses a workspace containing account evidence. Use the protected operator channel for authorized records. The archive protects read usage, permission revisions, financial mandates, immutable approved intents, remaining reservations and execution events. A restored instance starts with all new public requests and private access held. Earlier receipt references cannot authorize it. Keep controls held without independently retained, complete evidence of later restrictions and spent units. Never reconstruct permission from a login, wallet summary or old backup.
 
 For queue capacity or wait expiry, allow traffic to drain. Check the host clock on a clock regression. Inspect the existing request on a duplicate. Never repeat a GET to repair a missing local acknowledgement. The transport can close its own proven unsent attempt or settle its known result, with one bounded local retry. An unsent charge counts as a start without a provider outcome.
 
@@ -71,7 +79,7 @@ For compatible updates with product data, use the staged update on a supported i
 
 Substitute the installation’s project and loopback port below. Run `enable` once from the reviewed operator checkout on a healthy workspace. It checks the selected release and copies `ops.py`, `workspace.py` and `release_update.py` into the root-controlled agent directory. Verify their hashes against the reviewed files and check the service’s executable path before staging. The web application receives read-only release status and a separate request volume. It has no access to the Docker socket.
 
-Use the installed agent for every subsequent command, even when the product has moved to a different release. An application update leaves the host agent in place. If the agent predates storage identity checks, finish any outstanding request with its matching operator tools. A change to the installed agent requires a separately authorized operator installation. Never transfer an in-flight approval to a different agent.
+Verify the installed agent and use that copy for each subsequent command, even after an application update. Finish outstanding requests with their matching agent and operator tools. Replacing the installed agent requires separate operator authorization. Never transfer an in-flight approval.
 
 ```sh
 python3 tools/release_update.py --project polysia-dev --port 18765 enable
@@ -81,7 +89,9 @@ python3 "$agent" --project polysia-dev --port 18765 stage "$TARGET_REVISION" "$T
 
 Read the exact staged target with `GET /api/release-status` and request that release through the authorized same-origin `POST /api/release-request` described in the [Operations contract](../contracts/polysia.openapi.json). The host persists the request. Systemd watches for new requests and also rechecks persisted work every 30 seconds if a filesystem notification is missed. Read release status again for progress and before retrying a request with an uncertain result. The application briefly disconnects during replacement. A completed update checks that both services use the staged image, that HTTP/SQL readiness succeeds, and that the running application reports the expected commit.
 
-Before applying, pause monitoring and reconcile pending work. The host controller supports compatible application updates. Accepted requests keep their identity on retry, and the update hold fences writes until the result is verified. For a failed or interrupted update, inspect the recorded phase and readiness, resolve the reported blocker and retry the same release through the operator path.
+The operator must resolve any disagreement between an accepted request and the displayed offer. Repairing a missing or inconsistent unaccepted offer assigns a fresh ID. Refresh and verify the target before requesting it. An update hold blocks ordinary installation and startup. Use the installed agent to inspect and recover the operation. The host reconciles the previous completed request under the admission lock before staging another offer. Unrelated requests and holds block staging. An existing host agent requires separate qualification and installation.
+
+Before applying, pause monitoring and reconcile pending work. The host controller supports compatible application updates. Accepted requests keep their identity on retry, and the update hold fences writes until the result is verified. If a previous request remains and its public ID or target conflicts with the host record, retain the request and reconcile both records before staging or retrying. For a failed or interrupted update, inspect the recorded phase and readiness, resolve the reported blocker and retry the same release through the operator path.
 
 ```sh
 python3 "$agent" --project polysia-dev --port 18765 status
@@ -90,11 +100,23 @@ python3 "$agent" --project polysia-dev --port 18765 retry
 
 If the compatible target cannot start, the operator can use `python3 "$agent" --project polysia-dev --port 18765 rollback` to return to the previously verified application when the current product data remains compatible. Keep both archives, the original database release directory, qualified images, network and volumes intact. Changed storage can block publication of a failure notice. Inspect host status and preserve the hold until the original identities and accepted request are reconciled. Recovery must preserve work committed after an update. Reconcile any external financial obligations against their source before resuming activity. Release requests are host-specific and are excluded from workspace backups.
 
+## Retire verified resources
+
+Run this procedure on one explicitly authorized installation at a time. Keep the current owner backup, its independently stored receipt, the installed agent and every release or image needed for recovery. Stop if the scope, recovery proof or identity of an object is uncertain.
+
+1. Record the approved project, absolute paths and immutable IDs outside the checkout. Read the installed agent's status and the public release status. Include the current link, both sides of the last job (even a terminal job), request directories, notices, holds and pending writes. Resolve outstanding work first.
+2. Use the same lock order as the installed agent. Hold the installation lock, the matching workspace claim and the offer lock while checking and retiring update resources. A separate disposable restore needs its own project claim. Use the installed operator modules in one process. A prior status command releases its locks and cannot authorize later removal.
+3. Under those locks inspect all running and stopped containers, their Compose labels, image IDs, volume identities, network peers and bind sources. Use `docker ps -aq --no-trunc`, `docker inspect` and `docker image inspect`. Check every alias. The DB may still mount `deploy/001-owner.sql` from the original release. The companion may use another checkout. Preserve both, any legitimate stopped clone and anything referenced by other projects.
+4. For each authorized candidate verify the original acquisition record, owner and resolved location again immediately before removal. Refuse links, changed IDs, unrecognized files and active writers. For an unused project-qualified tag, verify the expected image ID still has a separate recovery reference and remove only the named alias with `docker image rm "$ALIAS"`. Remove only individually verified temporary files or retired display wheels inside their private directory. Remove an empty directory with `rmdir`. Keep a checkout, clone or companion with any remaining consumer. Use the [isolated recovery drill](../tools/tests/recovery.py) for its own acquired resources only.
+5. Inventory again after interruption and after completion. The second pass must remove nothing. Compare surviving IDs, bindings, disk usage and shared layers. Verify the next update and a restore to a separate paused destination. Record what remains protected and why. Never use global pruning, forced image deletion or age as evidence of ownership.
+
 ## Reconstruct disposable deployments
 
 Verify the target host, administrative and reprovisioning access, and which environment and active writers are in scope. Protect unrelated services and any external obligations. Install the accepted archive from the [development release instructions](../README.md#run-the-development-release) with a fresh project database. Verify the image and revision for the app and worker, healthy schema and Shadow with Live disabled. Exercise the installed readiness and operator paths and verify backup/restore or update behavior separately using representative fixtures when those product paths change.
 
 ## System Monitoring
+
+Before repairing or stopping monitoring, check that its containers still belong to the same project and compatible installation. A mismatch stops the operation before credentials or dashboards change. Inspect the original checkout and project selection before retrying.
 
 Quick Install provisions Grafana and read-only sources. Sign in as `operator` on the reported loopback port using the indicated private file. The default SSH launcher forwards both ports. For custom installations use separate `-L` arguments. Launch, status, backup, restore and the privileged updater work independently of Grafana.
 

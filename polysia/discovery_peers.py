@@ -154,10 +154,6 @@ def inputs(peers, *, recorded=False):
     return result
 
 
-def priorities(peers):
-    return matched(inputs(peers))
-
-
 def follow_up(earlier, later, sealed, blocked=None):
     if not earlier or not later or not all(item["complete"] for item in earlier.values()):
         return {}

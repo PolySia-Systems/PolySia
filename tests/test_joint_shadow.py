@@ -325,7 +325,7 @@ class JointReplay(unittest.TestCase):
         self.assertIn("sale precedes copied entry or source ordering is ambiguous", reasons)
         self.assertIn("missing or invalid trade outcome identity", reasons)
 
-    def test_mixed_versions_preserve_hold_and_gate_superseded_increase(self):
+    def test_mixed_exit_policies_preserve_hold_and_gate_superseded_increase(self):
         drafts = self.drafts(policies=("hold_to_resolution", "exit_on_later_sale"))
         condition = {"condition": "0x" + "3" * 64, "outcome_index": 0}
         buy = observation(**condition)
@@ -343,6 +343,11 @@ class JointReplay(unittest.TestCase):
         entry = observation("no-book", book=None)
         shadow_cycle.observe(source, entry, source="replay")
         origin, = joint_source.preview(source)["windows"]
+        with foundation.connect() as db:
+            _, preview_blocks = joint_source.windows(db, source, include_events=False)
+            self.assertEqual(preview_blocks, [(origin, None)])
+            with self.assertRaisesRegex(shadow_store.RunMissing, "Shadow run not found"):
+                joint_source.windows(db, uuid4(), include_events=False)
         self.assertEqual(origin["source"], "replay")
         self.assertEqual(origin["coverage"]["observations"], 1)
         drafts = self.drafts()
@@ -367,10 +372,10 @@ class JointReplay(unittest.TestCase):
         revisions = self.drafts()
         earlier = uuid4()
         event = observation()
-        with patch("polysia.foundation.installed_release", return_value={"packages": {"nautilus-trader": "2.0.0rc9"}}):
+        with patch("polysia.foundation.installed_release", return_value={"packages": {"nautilus-trader": "fixture-engine"}}):
             reviewed(joint.create, earlier, revisions, "4.04", START, [event])
         snapshot = joint.report(earlier)
-        self.assertEqual(snapshot["config"]["engine"], "NautilusTrader 2.0.0rc9")
+        self.assertEqual(snapshot["config"]["engine"], "NautilusTrader fixture-engine")
 
         current = reviewed(joint.create, uuid4(), revisions, "4.04", START, [event])
         current_engine = version("nautilus-trader")
@@ -706,7 +711,8 @@ class JointReplay(unittest.TestCase):
         with patch("sys.stdin", TextIOWrapper(BytesIO(json.dumps([event, event]).encode()))):
             receipt = joint_cli.execute(start)
         self.assertEqual(receipt["shared_account_id"], str(run))
-        self.assertEqual(receipt["starting_cash_usd"], "4.04")
+        with self.subTest(stage="duplicate command"):
+            self.assertEqual(receipt["starting_cash_usd"], "4.04")
         self.assertEqual(joint_cli.execute(parser.parse_args(["joint", "step", str(run), "--version",
                                                         joint.report(run)["version"]])),
                          dict(shared_account_id=str(run), decision="approved"))
@@ -716,7 +722,8 @@ class JointReplay(unittest.TestCase):
             with self.assertRaises(psycopg.errors.DivisionByZero):
                 joint.advance(run)
         before = joint.report(run)
-        self.assertEqual(D(before["reserved_usd"]), D("2.02"))
+        with self.subTest(stage="rollback"):
+            self.assertEqual(D(before["reserved_usd"]), D("2.02"))
         self.assertEqual(D(before["shared_spendable_usd"]), D("2.02"))
         self.assertEqual(before["state"]["cursor"], 0)
         reviewed(joint.create, run, revs[::-1], "4.04", START, [event])
@@ -724,7 +731,8 @@ class JointReplay(unittest.TestCase):
             list(pool.map(lambda _: self.complete(run), range(4)))
         end = joint.report(run)
         fills = [j for j in end["state"]["journal"] if j["kind"] == "matched"]
-        self.assertEqual([x["member"] for x in fills], [key for key, _ in revs])
+        with self.subTest(stage="concurrent restart"):
+            self.assertEqual([x["member"] for x in fills], [key for key, _ in revs])
         self.assertEqual([(D(x["ask_before"]), D(x["ask_after"])) for x in fills], [(5, 1), (1, 0)])
         self.assertEqual([D(j["result"]["fills"][0]["size"]) for j in fills], [4, 1])
         self.assertEqual(D(end["shared_spendable_usd"]), D("1.515"))

@@ -208,68 +208,74 @@ test("ordered research survives a denied save and a committed create with a lost
 
   // Real input denial at the installed HTTP boundary. No fabricated response.
   const answer = page.locator("#draft-answer")
-  const denied = Promise.withResolvers<void>()
-  await page.route(
-    "**/api/draft",
-    async (route) => {
-      await denied.promise
-      await route.continue({
-        headers: { ...route.request().headers(), "content-type": "text/plain" },
-      })
-    },
-    { times: 1 }
-  )
-  const denial = page.waitForResponse((r) => r.url().endsWith(operations.draft.path))
-  await save.press("Enter")
-  try {
-    await expect(save).toBeDisabled()
+  await test.step("Refuse an invalid save and preserve the editor", async () => {
+    const denied = Promise.withResolvers<void>()
+    await page.route(
+      "**/api/draft",
+      async (route) => {
+        await denied.promise
+        await route.continue({
+          headers: { ...route.request().headers(), "content-type": "text/plain" },
+        })
+      },
+      { times: 1 }
+    )
+    const denial = page.waitForResponse((r) => r.url().endsWith(operations.draft.path))
+    await save.press("Enter")
+    try {
+      await expect(save).toBeDisabled()
+      await expect(answer).toBeFocused()
+    } finally {
+      denied.resolve()
+    }
+    expect((await denial).status()).toBe(415)
+    await expect(page.getByText(/Request rejected/)).toBeVisible()
     await expect(answer).toBeFocused()
-  } finally {
-    denied.resolve()
-  }
-  expect((await denial).status()).toBe(415)
-  await expect(page.getByText(/Request rejected/)).toBeVisible()
-  await expect(answer).toBeFocused()
-  await page.keyboard.press("Tab")
-  await expect(save).toBeFocused()
-  await expect(name).toHaveValue("Weekly check")
-  expect((await snapshot(page)).drafts).toEqual([])
+    await page.keyboard.press("Tab")
+    await expect(save).toBeFocused()
+    await expect(name).toHaveValue("Weekly check")
+    expect((await snapshot(page)).drafts).toEqual([])
+  })
   const reads = () => calls.filter((path) => path === operations.workspace.path).length
   const before = reads()
 
   // Forward once, withhold only the acknowledgement and cross-check in an independent read.
   let committed: PersistedDraft | undefined
-  const gate = Promise.withResolvers<void>()
-  await page.route(
-    "**/api/draft",
-    async (route) => {
-      const response = await route.fetch({
-        headers: { ...route.request().headers(), connection: "close" },
-        maxRedirects: 0,
-        maxRetries: 0,
-      })
-      const body: unknown = await response.json()
-      if (response.status() !== 200 || !verified<PersistedDraft>(draft.status200, body))
-        throw Error("The write did not commit")
-      committed = body
-      await gate.promise
-      await route.abort("connectionreset")
-    },
-    { times: 1 }
-  )
-  await save.click()
-  try {
-    await expect.poll(() => !!committed).toBe(true)
-    await expect(save).toBeDisabled()
-    await page.setViewportSize({ width: 375, height: 812 })
-    await expect(save).toBeDisabled()
-    expect((await snapshot(page)).drafts).toEqual([committed])
-    for (const address of [undefined, "0x" + "A".repeat(40), "0xabc"])
-      expect(draft.status200({ ...committed, address })).toBe(false)
-  } finally {
-    gate.resolve()
-  }
-  await expect(page.getByText(/Readback found the exact inactive draft/)).toBeVisible()
+  await test.step("Commit once and lose the reply", async () => {
+    const gate = Promise.withResolvers<void>()
+    await page.route(
+      "**/api/draft",
+      async (route) => {
+        const response = await route.fetch({
+          headers: { ...route.request().headers(), connection: "close" },
+          maxRedirects: 0,
+          maxRetries: 0,
+        })
+        const body: unknown = await response.json()
+        if (response.status() !== 200 || !verified<PersistedDraft>(draft.status200, body))
+          throw Error("The write did not commit")
+        committed = body
+        await gate.promise
+        await route.abort("connectionreset")
+      },
+      { times: 1 }
+    )
+    await save.click()
+    try {
+      await expect.poll(() => !!committed).toBe(true)
+      await expect(save).toBeDisabled()
+      await page.setViewportSize({ width: 375, height: 812 })
+      await expect(save).toBeDisabled()
+      expect((await snapshot(page)).drafts).toEqual([committed])
+      for (const address of [undefined, "0x" + "A".repeat(40), "0xabc"])
+        expect(draft.status200({ ...committed, address })).toBe(false)
+    } finally {
+      gate.resolve()
+    }
+  })
+  await test.step("Confirm by durable readback", async () => {
+    await expect(page.getByText(/Readback found the exact inactive draft/)).toBeVisible()
+  })
   const confirmed = page
     .getByRole("heading", { name: /Draft confirmed.*Weekly check/ })
     .locator("..")
@@ -436,12 +442,14 @@ test("ordered research survives a denied save and a committed create with a lost
   await expect(page.getByLabel("Time zone · IANA")).toHaveValue("Europe/Helsinki")
   await expect(page.getByRole("combobox", { name: "Default appearance" })).toContainText("Dark")
   const spacing = page.getByRole("group", { name: "Table spacing" })
-  await spacing.getByRole("button", { name: "Compact", exact: true }).click()
-  const readsBeforeDefaults = reads()
-  await button("Save defaults").click()
-  await expect(page.getByText(/Saved. Confirmed revision 1\./)).toBeVisible()
-  expect(reads()).toBe(readsBeforeDefaults)
-  await page.reload()
+  await test.step("Save appearance and spacing then reload", async () => {
+    await spacing.getByRole("button", { name: "Compact", exact: true }).click()
+    const readsBeforeDefaults = reads()
+    await button("Save defaults").click()
+    await expect(page.getByText(/Saved. Confirmed revision 1\./)).toBeVisible()
+    expect(reads()).toBe(readsBeforeDefaults)
+    await page.reload()
+  })
   await expect(spacing.getByRole("button", { name: "Compact", exact: true })).toHaveAttribute(
     "aria-pressed",
     "true"
@@ -1055,10 +1063,12 @@ test("scoped account sections reject swapped balances and recover without a new 
   })
   directory = "reorder"
   await action("Allow simulated reading · Harbor 1").click()
-  await expect(cash).toHaveText("4.60 pUSD")
-  expect(reversed).toBe(true)
-  await expect(action("Harbor 1")).toHaveAttribute("aria-pressed", "true")
-  await expect(section).toContainText(aspen)
+  await test.step("Verify the original grant after reordering", async () => {
+    await expect(cash).toHaveText("4.60 pUSD")
+    expect(reversed).toBe(true)
+    await expect(action("Harbor 1")).toHaveAttribute("aria-pressed", "true")
+    await expect(section).toContainText(aspen)
+  })
   const warning = section.getByText(/History missing/)
   await expect(warning).toBeVisible()
   await expect(section.getByText("Equity unknown", { exact: true })).toBeVisible()
@@ -1193,26 +1203,28 @@ test("scoped account sections reject swapped balances and recover without a new 
   await expect(action("Harbor 2")).toBeVisible({ timeout: 9000 })
   await action("Harbor 2").click()
   await expect(cash).toHaveText("1.60 pUSD")
-  const seen = new Set<string>()
-  await page.route("**/api/account-section", async (route) => {
-    if (route.request().postDataJSON().section !== "funds") return route.continue()
-    const response = await route.fetch()
-    const data = await response.json()
-    if (data.section === "funds") {
-      seen.add(data.wallet)
-      data.balance = data.wallet === aspen ? "2.00" : "5.00"
-      data.available = data.wallet === aspen ? "1.60" : "4.60"
+  await test.step("Reject swapped private sections", async () => {
+    const seen = new Set<string>()
+    await page.route("**/api/account-section", async (route) => {
+      if (route.request().postDataJSON().section !== "funds") return route.continue()
+      const response = await route.fetch()
+      const data = await response.json()
+      if (data.section === "funds") {
+        seen.add(data.wallet)
+        data.balance = data.wallet === aspen ? "2.00" : "5.00"
+        data.available = data.wallet === aspen ? "1.60" : "4.60"
+      }
+      await route.fulfill({ response, json: data })
+    })
+    for (const id of [1, 2]) {
+      await action("Harbor " + id).click()
+      await expect(page.getByText(/Private readings unavailable/)).toBeVisible()
+      await expect(cash).toHaveCount(0)
+      await expect(holdings).toHaveCount(0)
     }
-    await route.fulfill({ response, json: data })
+    expect(seen.size).toBe(2)
+    await page.unroute("**/api/account-section")
   })
-  for (const id of [1, 2]) {
-    await action("Harbor " + id).click()
-    await expect(page.getByText(/Private readings unavailable/)).toBeVisible()
-    await expect(cash).toHaveCount(0)
-    await expect(holdings).toHaveCount(0)
-  }
-  expect(seen.size).toBe(2)
-  await page.unroute("**/api/account-section")
   for (const [status, name, age] of [
     [401, "Harbor 1"],
     [403, "Harbor 2"],
@@ -1258,13 +1270,15 @@ test("scoped account sections reject swapped balances and recover without a new 
   await action("Harbor 1").click()
   await expect(cash).toHaveText("4.60 pUSD")
   await expect(holdings.getByRole("cell", { name: "2.00", exact: true })).toBeVisible()
-  await page.context().setOffline(true)
-  await expect(page.getByText(/Private values hidden/)).toBeVisible()
-  await expect(cash).toHaveCount(0)
-  await expect(holdings).toHaveCount(0)
-  await page.context().setOffline(false)
-  await expect(cash).toHaveText("4.60 pUSD")
-  await expect(holdings.getByRole("cell", { name: "2.00", exact: true })).toBeVisible()
+  await test.step("Recover private values after reconnecting", async () => {
+    await page.context().setOffline(true)
+    await expect(page.getByText(/Private values hidden/)).toBeVisible()
+    await expect(cash).toHaveCount(0)
+    await expect(holdings).toHaveCount(0)
+    await page.context().setOffline(false)
+    await expect(cash).toHaveText("4.60 pUSD")
+    await expect(holdings.getByRole("cell", { name: "2.00", exact: true })).toBeVisible()
+  })
   await disclosure.click()
   await disclosure.focus()
   await page.setViewportSize({ width: 390, height: 844 })

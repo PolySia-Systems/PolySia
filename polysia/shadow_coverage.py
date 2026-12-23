@@ -23,16 +23,18 @@ class ObservationCoverage(TypedDict):
     public_polls: PublicPolls | None
 
 
-def observation_coverage(db, run_id, source, window=None) -> ObservationCoverage:
-    condition = ""
-    args = [run_id]
-    if window:
-        condition = " AND occurred_ms >= %s AND occurred_ms < %s"
-        args.extend(window)
+def observation_coverage(db, run_id, source, window=None) -> tuple[ObservationCoverage, ObservationCoverage | None]:
+    """Read lifetime and optional half-open interval totals from the same receipts."""
+    period = "occurred_ms >= %s AND occurred_ms < %s" if window else "FALSE"
+    # GROUPING distinguishes the lifetime row from the requested interval.
+    groups = ("GROUP BY GROUPING SETS ((), (selected)) HAVING GROUPING(selected)=1 OR selected"
+              if window else "")
+    key = "GROUPING(selected)" if window else "1"
+    args = [*(window or ()), run_id]
     # A missing receipt field stays unknown. Count its supporting receipts separately.
-    rows = db.execute("""
+    rows = db.execute(f"""
         WITH receipts AS (
-            SELECT kind, occurred_ms, evidence->'clipped' AS clipped,
+            SELECT {period} AS selected, kind, occurred_ms, evidence->'clipped' AS clipped,
                    CASE WHEN kind='public_poll'
                           AND jsonb_typeof(evidence->'duplicates')='number'
                           AND jsonb_typeof(evidence->'count')='number'
@@ -41,17 +43,25 @@ def observation_coverage(db, run_id, source, window=None) -> ObservationCoverage
                           AND evidence->'duplicates' <= evidence->'count'
                         THEN (evidence->>'duplicates')::numeric END AS duplicates
             FROM shadow_journal WHERE run_id=%s AND kind IN ('public_poll','observed','gap')
-        """ + condition + """
         )
-        SELECT count(*) FILTER (WHERE kind='observed'), count(*) FILTER (WHERE kind='gap'),
+        SELECT {key}, count(*) FILTER (WHERE kind='observed'), count(*) FILTER (WHERE kind='gap'),
                count(*) FILTER (WHERE kind='public_poll'),
                min(occurred_ms) FILTER (WHERE kind='public_poll'),
                max(occurred_ms) FILTER (WHERE kind='public_poll'),
                count(*) FILTER (WHERE kind='public_poll' AND jsonb_typeof(clipped)='boolean'),
                count(*) FILTER (WHERE kind='public_poll' AND clipped='true'::jsonb),
                count(duplicates), sum(duplicates)
-        FROM receipts
-        """, args).fetchone()
+        FROM receipts {groups}
+        """, args).fetchall()
+    totals = {scope: counts for scope, *counts in rows}
+    lifetime = coverage(source, totals[1])
+    if not window:
+        return lifetime, None
+    empty = (0, 0, 0, None, None, 0, 0, 0, None)
+    return lifetime, coverage(source, totals.get(0, empty))
+
+
+def coverage(source, rows) -> ObservationCoverage:
     observations, gaps, completed, first, last, pages, clipped, tallied, duplicates = rows
     polls = None
     if source == "public":

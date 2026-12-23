@@ -1,3 +1,4 @@
+import { writeFileSync } from "node:fs"
 import { test, expect, type Locator, type Page, type Request } from "@playwright/test"
 import type { AccountBalance } from "../src/generated/api/types.gen.ts"
 import { status200 as periodSchema } from "../src/generated/checks/jointPeriod.validator.js"
@@ -775,6 +776,7 @@ test("retain verified cash and focus when evidence, dates or the connection fail
   const run = workspace.linked_runs.find(
     (link: { draft_id: string }) => link.draft_id === "550abb4a-116e-49b6-9f8b-b47e7987e921"
   ).run_id
+  await page.clock.install()
   await page.goto("/")
   await page.getByRole("link", { name: "Independent", exact: true }).click()
   const filter = page.getByLabel("Filter this page")
@@ -852,6 +854,15 @@ test("retain verified cash and focus when evidence, dates or the connection fail
   await expect(page.getByText(/Opening cash 6.00.*Closing cash 2.000400/)).toBeVisible()
   expect(await independentDownload(page, "period")).toEqual(served)
   expect(served.period.journal_through_seq).toBe(lifetime.journal.at(-1).seq)
+  const reads: string[] = []
+  page.on("request", (request) => {
+    const url = new URL(request.url())
+    if (url.pathname === "/api/run-export")
+      reads.push(url.searchParams.has("from") ? "period" : "lifetime")
+  })
+  await page.clock.fastForward(31000)
+  await expect(button("Lifetime")).toBeVisible()
+  expect(reads).toEqual([])
   expect(served.observations[0].event.source_ms).toBe(Date.parse("2026-12-13T23:59:59.995Z"))
   await page
     .getByRole("button", {
@@ -996,7 +1007,12 @@ test("retain verified cash and focus when evidence, dates or the connection fail
   await expect(from).toHaveValue("2026-12-12")
   await expect(page.getByText("Available at export", { exact: false })).toBeVisible()
   await expect(cash).toBeVisible()
+  reads.length = 0
+  const returning = page.waitForResponse((response) => response.url().includes("run-export?"))
   await button("Lifetime").click()
+  await (await returning).finished()
+  expect(reads).toEqual(["lifetime"])
+  await expect(button("Pause entries")).toBeEnabled()
   await button("Back to simulations").click()
   await expect(filter).toHaveValue(run)
   await expect(open).toBeFocused()
@@ -3482,17 +3498,19 @@ test("copy size explains two buys and Live review leaves the linked Shadow uncha
       await expect(status).toHaveAttribute("aria-busy", "false")
       expect(writes.filter((path) => path === "/api/entry-example")).toHaveLength(attempts + 1)
     }
-    await expect(box).toContainText("6.61 shares")
-    await choice.click()
-    await page.getByRole("option", { name: "1:1 share target" }).click()
-    await expect(box.getByRole("region", { name: "Strategy example" })).toContainText(
-      "Over per-buy limit"
-    )
-    await expect(rows.last()).toContainText("0 USD")
-    await expect(rows.last()).not.toContainText("5.555000 USD")
-    await box.getByRole("button", { name: "Cost details" }).click()
-    await expect(box).toContainText("Hypothetical cost 5.555000 USD")
-    await box.getByRole("button", { name: "Cost details" }).click()
+    await test.step("Explain sizing and the per-buy limit", async () => {
+      await expect(box).toContainText("6.61 shares")
+      await choice.click()
+      await page.getByRole("option", { name: "1:1 share target" }).click()
+      await expect(box.getByRole("region", { name: "Strategy example" })).toContainText(
+        "Over per-buy limit"
+      )
+      await expect(rows.last()).toContainText("0 USD")
+      await expect(rows.last()).not.toContainText("5.555000 USD")
+      await box.getByRole("button", { name: "Cost details" }).click()
+      await expect(box).toContainText("Hypothetical cost 5.555000 USD")
+      await box.getByRole("button", { name: "Cost details" }).click()
+    })
     await choice.click()
     await page.getByRole("option", { name: "Percentage of trader shares" }).click()
     await expect(page.getByLabel("Share %")).toHaveValue("60.1")
@@ -3519,21 +3537,23 @@ test("copy size explains two buys and Live review leaves the linked Shadow uncha
     const live = page.getByRole("region", { name: "Live review" })
     await expect(live).toContainText("0 USD authorized")
     await expect(live).toContainText("Harbor")
-    await expect(live).toContainText("No trading authorization")
-    await expect(live).not.toContainText("No trading account")
-    await expect(live.getByText("0 USD authorized")).toBeInViewport({ ratio: 1 })
-    const back = live.getByRole("button", { name: "Back to saved drafts" })
-    await expect(back).toBeInViewport({ ratio: 1 })
-    const tryShadow = live.getByRole("button", { name: "Try in Shadow" })
-    await expect(tryShadow).toBeInViewport({ ratio: 1 })
-    await tryShadow.click()
-    const simulation = page.getByRole("region", { name: "Shadow review" })
-    await expect(simulation).toContainText(primary)
-    await expect(simulation).toContainText("Harbor")
-    await expect(simulation.getByRole("button", { name: "Find existing simulation" })).toBeVisible()
-    await simulation.getByRole("button", { name: "Cancel" }).click()
-    await expect(row.getByRole("button", { name: "Review for Live" })).toBeFocused()
-    await expect(choice).toContainText("1:1 share target")
+    await test.step("Return from Live review to the same simulation", async () => {
+      await expect(live).toContainText("No trading authorization")
+      await expect(live).not.toContainText("No trading account")
+      await expect(live.getByText("0 USD authorized")).toBeInViewport({ ratio: 1 })
+      const back = live.getByRole("button", { name: "Back to saved drafts" })
+      await expect(back).toBeInViewport({ ratio: 1 })
+      const tryShadow = live.getByRole("button", { name: "Try in Shadow" })
+      await expect(tryShadow).toBeInViewport({ ratio: 1 })
+      await tryShadow.click()
+      const simulation = page.getByRole("region", { name: "Shadow review" })
+      await expect(simulation).toContainText(primary)
+      await expect(simulation).toContainText("Harbor")
+      await expect(simulation.getByRole("button", { name: "Find existing simulation" })).toBeVisible()
+      await simulation.getByRole("button", { name: "Cancel" }).click()
+      await expect(row.getByRole("button", { name: "Review for Live" })).toBeFocused()
+      await expect(choice).toContainText("1:1 share target")
+    })
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
       width
     )
@@ -4199,6 +4219,18 @@ test("installed copy rules follow the reviewed revision through a timed Replay",
     expect(last).toMatchObject({ kind: "matched", member: key })
     expect(last.order.size).toBe(size)
     expect(last.fee_usd).toBe(cost)
+    if (mode === cases[0][0]) {
+      const match = {
+        project: process.env.POLYSIA_TEST_PROJECT,
+        release: process.env.POLYSIA_TEST_REVISION,
+        account: id,
+        draft: key,
+        revision: report.config.members[key].revision,
+        snapshot: report.config.snapshot_sha256,
+        intent: report.state.journal[0].intent_id,
+      }
+      writeFileSync(process.env.POLYSIA_REPLAY_FILE!, JSON.stringify(match), { flag: "wx" })
+    }
     expect(BigInt(report.state.cash_usd.replace(".", "")) + BigInt(debit.replace(".", ""))).toBe(
       50000000n
     )

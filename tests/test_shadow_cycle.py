@@ -336,7 +336,7 @@ class ShadowCycle(unittest.TestCase):
         self.assertEqual(readback["settlement_scenarios"]["YES01"], {"status": "previous_sale"})
 
     def test_creation_records_installed_packages_and_preserves_earlier_receipt(self):
-        earlier_versions = {"nautilus-trader": "2.0.0rc9", "polymarket-client": "0.20.0"}
+        earlier_versions = {"nautilus-trader": "fixture-engine", "polymarket-client": "fixture-sdk"}
         with patch("polysia.foundation.installed_release", return_value={"packages": earlier_versions}):
             earlier = self.run_id()
         receipt = report(earlier, export=True)
@@ -518,8 +518,9 @@ class ShadowCycle(unittest.TestCase):
                 else:
                     return poll(run)
         from polysia.shadow_directory import run_page
+        from tests.research_fixture import listed_run
         def listed():
-            return next(row for row in run_page({})["runs"] if row["id"] == str(run))
+            return listed_run(run_page, "runs", run)
         attempt(1)
         prior = report(run)["control_version"]
         self.assertNotIn("interrupted_ms", listed())
@@ -828,7 +829,7 @@ class ShadowCycle(unittest.TestCase):
         self.assertEqual(period["activity"]["returned_usd"],"0.00000001")
         self.assertEqual(period["closing"]["assets"]["YES01"]["returned_usd"],"0.00000001")
 
-    def test_period_legacy_fields_unknown_financial_entries_and_unusable_fills(self):
+    def test_period_missing_evidence_unknown_posting_and_unusable_fill(self):
         from psycopg.types.json import Jsonb
         from polysia.shadow_store import append
         run = self.run_id()
@@ -839,19 +840,22 @@ class ShadowCycle(unittest.TestCase):
             append(db, run, "restored_paused", START + 1001, {})
             append(db, run, "future_cash_correction", START + 86_400_000, {"amount":"3"})
         day = ("2027-01-15",) * 2
-        legacy = report(run, export=True, dates=day)["period"]
-        self.assertEqual(Decimal(legacy["closing"]["assets"]["YES01"]["open_units"]), 10)
+        incomplete = report(run, export=True, dates=day)["period"]
+        self.assertEqual(Decimal(incomplete["closing"]["assets"]["YES01"]["open_units"]), 10)
         failed = report(run, export=True, dates=("2027-01-16",) * 2)["period"]
-        self.assertEqual(failed["opening"], legacy["closing"])
+        self.assertEqual(failed["opening"], incomplete["closing"])
         self.assertEqual(failed["evidence_issue"]["kind"], "future_cash_correction")
-        self.assertIsNone(failed["closing_cash_usd"])
+        with self.subTest(stage="unknown posting"):
+            self.assertIsNone(failed["closing_cash_usd"])
         self.assertIsNone(failed["activity"])
         with foundation.connect() as db:
             db.execute("UPDATE shadow_journal SET evidence=jsonb_set(evidence,'{result}',%s) "
                        "WHERE run_id=%s AND kind='matched'", (Jsonb({}), run))
         missing = report(run, export=True, dates=day)["period"]
         self.assertEqual(missing["evidence_issue"]["kind"], "matched")
-        self.assertIsNone(missing["closing"])
+        with self.subTest(stage="damaged fill"):
+            self.assertIsNone(missing["closing"])
+        self.assertIsNone(missing["closing_cash_usd"])
 
     def test_period_zero_fills_and_missing_activation(self):
         run = self.run_id()

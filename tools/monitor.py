@@ -2,33 +2,49 @@
 
 from http.client import HTTPConnection
 import base64
+import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import stat
 import subprocess
 import sys
 import tempfile
 
-from ops import ROOT, InstallError, present
+from ops import ROOT, InstallError, compose_args, present
 
 
 DIRECTORY = ROOT / "deploy" / "monitoring"
-MARKER_WRITER = """import json, os, sys
+MARKER_WRITER = """import json, os, sys, tempfile
 from pathlib import Path
-p = Path('/state/monitoring.json')
-b = json.dumps({'project':sys.argv[1], 'port':int(sys.argv[2])}).encode()
-if int(sys.argv[2]) == 0:
-    p.unlink(missing_ok=True)
-elif not p.exists() or p.read_bytes() != b:
-    with open('/state/.monitoring-' + str(os.getpid()), 'xb') as f:
-        f.write(b)
-        os.fchmod(f.fileno(), 0o444)
-        f.flush()
-        os.fsync(f.fileno())
-        tmp = f.name
-    os.replace(tmp, p)
+def publish():
+    p = Path('/state/monitoring.json')
+    b = json.dumps({'project':sys.argv[1], 'port':int(sys.argv[2])}).encode()
+    if int(sys.argv[2]) == 0:
+        if not p.exists():
+            return
+        p.unlink()
+    elif p.exists() and p.read_bytes() == b:
+        return
+    else:
+        fd, tmp = tempfile.mkstemp(dir=p.parent, prefix='.monitoring-')
+        try:
+            with os.fdopen(fd, 'wb') as f:
+                f.write(b)
+                os.fchmod(f.fileno(), 0o444)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, p)
+        finally:
+            Path(tmp).unlink(missing_ok=True)
+    fd = os.open(p.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+publish()
 """
 
 
@@ -77,38 +93,115 @@ def set_marker(project, image, port):
 
 
 
-def stop_companion(project, image):
-    from workspace import PREFIX, compatible_checkout, docker, inspect, require
+def running_companions(project):
+    from workspace import PREFIX, compatible_checkout, docker, inspect_many, require
 
     monitor = project + "-monitor"
-    def running():
-        active = []
-        ids = docker("container", "ls", "-aq", "--no-trunc", "--filter", "label=" + PREFIX + "project=" + monitor)
-        for cid in ids.splitlines():
-            info = inspect("container", cid)
-            labels = info["Config"].get("Labels") or {}
-            service = labels.get(PREFIX + "service")
-            directory = Path(labels.get(PREFIX + "project.working_dir", ""))
-            require(info["Id"] == cid and labels.get(PREFIX + "project") == monitor
-                    and labels.get(PREFIX + "oneoff", "").lower() == "false"
-                    and service in {"collector", "metrics", "logs", "traces", "query", "grafana"}
-                    and info["Name"] == f"/{monitor}-{service}-1"
-                    and directory.is_absolute() and directory.resolve() == directory
-                    and directory.parts[-2:] == ("deploy", "monitoring"),
-                    "Unexpected monitoring service or checkout.")
-            compatible_checkout(project, directory.parents[1], ROOT)
-            if info["State"]["Running"]:
-                active.append(cid)
-        return active
+    active = []
+    ids = docker("container", "ls", "-aq", "--no-trunc", "--filter", "label=" + PREFIX + "project=" + monitor)
+    for cid, info in inspect_many("container", ids.splitlines()).items():
+        labels = info["Config"].get("Labels") or {}
+        service = labels.get(PREFIX + "service")
+        directory = Path(labels.get(PREFIX + "project.working_dir", ""))
+        require(info["Id"] == cid and labels.get(PREFIX + "project") == monitor
+                and labels.get(PREFIX + "oneoff", "").lower() == "false"
+                and service in {"collector", "metrics", "logs", "traces", "query", "grafana"}
+                and info["Name"] == f"/{monitor}-{service}-1"
+                and directory.is_absolute() and directory.resolve() == directory
+                and directory.parts[-2:] == ("deploy", "monitoring"),
+                "Unexpected monitoring service or checkout.")
+        compatible_checkout(project, directory.parents[1], ROOT)
+        if info["State"]["Running"]:
+            active.append(cid)
+    return active
+
+
+def stop_companion(project, image):
+    from workspace import require
 
     # Stop only inspected IDs. Compose interpolation needs the start-only
     # credentials and bind paths, which can be unavailable during recovery.
-    active = running()
+    active = running_companions(project)
     if active:
         subprocess.run(["docker", "container", "stop", *active], check=True, timeout=120,
                        stdout=subprocess.DEVNULL)
-        require(not running(), "Monitoring shutdown was incomplete.")
+        require(not running_companions(project), "Monitoring shutdown was incomplete.")
     set_marker(project, image, 0)
+
+
+def render_configuration(root, project, port):
+    dashboards, alerting = root / "dashboards", root / "alerting"
+    for folder in (dashboards, alerting):
+        folder.mkdir(mode=0o755, exist_ok=True)
+        info = folder.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
+            raise InstallError("Check monitoring configuration directory ownership and permissions.")
+        if stat.S_IMODE(info.st_mode) != 0o755:
+            folder.chmod(0o755)
+    for folder, template in (
+        (dashboards, DIRECTORY / "dashboards" / "overview.json"),
+        (dashboards, DIRECTORY / "dashboards" / "trace.json"),
+        (alerting, DIRECTORY / "provisioning" / "alerting" / "workspace.yaml"),
+    ):
+        text = template.read_text(encoding="utf-8").replace("${POLYSIA_PORT}", str(int(port)))
+        content = text.replace("${POLYSIA_PROJECT}", project).encode()
+        target = folder / template.name
+        try:
+            info = target.lstat()
+        except FileNotFoundError:
+            pass
+        else:
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                    or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o444):
+                raise InstallError("Check protected monitoring configuration files.")
+            if target.read_bytes() == content:
+                continue
+        fd, tmp = tempfile.mkstemp(dir=folder)
+        try:
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(content)
+                os.fchmod(stream.fileno(), 0o444)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(tmp, target)
+        finally:
+            Path(tmp).unlink(missing_ok=True)
+    return dashboards, alerting
+
+
+BUILD_LABEL = "org.polysia.grafana.inputs"
+
+
+def grafana_inputs():
+    # The Dockerfile uses only digest-pinned stages and a checksum-pinned plugin.
+    # No host files are copied from the build context.
+    digest = hashlib.sha256()
+    for name in ("Grafana.Dockerfile", "compose.yaml"):
+        digest.update(hashlib.sha256((DIRECTORY / name).read_bytes()).digest())
+    return digest.hexdigest()
+
+
+def reusable_grafana(monitor, inputs):
+    from workspace import IMAGE, PREFIX, inspect
+
+    def owned(kind, name):
+        try:
+            resource = inspect(kind, name)
+        except subprocess.CalledProcessError:
+            return None
+        labels = resource["Config"].get("Labels") or {}
+        if labels.get(PREFIX + "project") != monitor or labels.get(PREFIX + "service") != "grafana":
+            raise InstallError("Check the owner of the Grafana image and container before retrying.")
+        return resource
+
+    built = owned("image", monitor + "-grafana")
+    installed = owned("container", monitor + "-grafana-1")
+    if not built or not installed:
+        return False
+    return (built["Os"] == "linux" and built["Architecture"] == "amd64"
+            and re.fullmatch(IMAGE, built["Id"]) is not None
+            and built["Config"]["Labels"].get(BUILD_LABEL) == inputs
+            and installed["Name"] == f"/{monitor}-grafana-1" and installed["Image"] == built["Id"])
 
 
 def provision(project, port, image, *, stop=False, quiet=False):
@@ -117,33 +210,27 @@ def provision(project, port, image, *, stop=False, quiet=False):
     monitor_port = os.getenv("POLYSIA_MONITOR_PORT") or str(int(port) + 1)
     if not monitor_port.isascii() or not monitor_port.isdecimal() or not 1 <= int(monitor_port) <= 65535 or int(monitor_port) == int(port):
         raise InstallError("Choose a distinct available loopback POLYSIA_MONITOR_PORT between 1 and 65535.")
+    running_companions(project)
     password = credential(project)
-    dashboards = password.parent / "dashboards"
-    alerting = password.parent / "alerting"
-    for folder, template in (
-        (dashboards, DIRECTORY / "dashboards" / "overview.json"),
-        (dashboards, DIRECTORY / "dashboards" / "trace.json"),
-        (alerting, DIRECTORY / "provisioning" / "alerting" / "workspace.yaml"),
-    ):
-        folder.mkdir(mode=0o755, exist_ok=True)
-        content = template.read_text(encoding="utf-8").replace("${POLYSIA_PORT}", str(int(port)))
-        with tempfile.NamedTemporaryFile(dir=folder, mode="w", encoding="utf-8", delete=False) as tmp:
-            tmp.write(content.replace("${POLYSIA_PROJECT}", project))
-            os.fchmod(tmp.fileno(), 0o444)
-        os.replace(tmp.name, folder / template.name)
-        folder.chmod(0o755)
+    dashboards, alerting = render_configuration(password.parent, project, port)
     monitor = project + "-monitor"
+    inputs = grafana_inputs()
     env = dict(os.environ, POLYSIA_PROJECT=project, POLYSIA_MONITOR_PORT=monitor_port,
+               POLYSIA_GRAFANA_INPUTS=inputs,
                POLYSIA_MONITOR_SECRET=str(password), POLYSIA_DASHBOARDS=str(dashboards),
                POLYSIA_ALERTING=str(alerting))
-    command = ["docker", "compose", "--ansi", "never", "--env-file", os.devnull, "-f",
-               str(DIRECTORY / "compose.yaml"), "--project-name", monitor]
+    command = compose_args(monitor, DIRECTORY)
     if not quiet:
         present("Running", "Preparing the private monitoring services and Grafana overview.", stream=sys.stderr)
     output = subprocess.DEVNULL if quiet else None
     try:
-        subprocess.run(command + ["build", "grafana"], env=env, check=True, timeout=600, stdout=output, stderr=output)
-        subprocess.run(command + ["up", "-d", "--wait", "--wait-timeout", "130"], env=env, check=True, timeout=600, stdout=output, stderr=output)
+        if not reusable_grafana(monitor, inputs):
+            subprocess.run(command + ["build", "grafana"], env=env, check=True, timeout=600,
+                           stdout=output, stderr=output)
+        subprocess.run(command + ["up", "-d", "--no-build", "--wait", "--wait-timeout", "130"],
+                       env=env, check=True, timeout=600, stdout=output, stderr=output)
+        if not reusable_grafana(monitor, inputs):
+            raise InstallError("Grafana build inputs or installed image differ. Check the monitoring project.")
     except (OSError, subprocess.SubprocessError) as exc:
         raise InstallError("Monitoring setup is incomplete. Check the monitoring project's service logs.") from exc
     connection = HTTPConnection("127.0.0.1", int(monitor_port), timeout=6)

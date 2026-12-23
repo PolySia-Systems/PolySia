@@ -829,6 +829,39 @@ async function compareExamples(page: Page, wallet: string) {
   await page.reload()
 }
 
+test("Builder pauses example work while away and resumes the current edit once", async ({
+  page,
+}) => {
+  const { writes } = await setup(page)
+  const requests: string[] = []
+  page.on("request", (request) => {
+    if (request.url().endsWith("/api/entry-example"))
+      requests.push(request.postDataJSON().entry_usd)
+  })
+  await page.clock.install()
+  await page.goto("/?tool=builder")
+  await button(page, "Reopen").click()
+  await button(page, "Compare two example buys").click()
+  await expect(page.locator("#example-result")).toHaveAttribute("aria-busy", "false")
+  const entry = page.getByLabel("Per entry · USD", { exact: true })
+  await page.clock.pauseAt(new Date((await page.evaluate(() => Date.now())) + 1000))
+  const before = requests.length
+  await entry.fill("7.5")
+  await page.getByRole("link", { name: "Settings", exact: true }).press("Enter")
+  await expect(entry).toBeHidden()
+  await page.clock.runFor(1000)
+  await page.evaluate(() => window.dispatchEvent(new Event("online")))
+  await page.clock.runFor(1000)
+  expect(requests).toHaveLength(before)
+  await page.getByRole("link", { name: "Builder", exact: true }).press("Enter")
+  await expect(entry).toHaveValue("7.5")
+  await page.clock.runFor(1000)
+  await expect.poll(() => requests.length).toBe(before + 1)
+  await page.clock.runFor(500)
+  expect(requests.slice(before)).toEqual(["7.50"])
+  expect(writes).toEqual([])
+})
+
 test("a verified changed preview preserves typed inputs and requires review again", async ({
   page,
 }) => {
@@ -2731,6 +2764,16 @@ for (const [count, per] of [
       expected.map((r) => "View Shadow · revision " + r.draft_revision + " · " + r.source)
     )
     await expect(links).toHaveCount(per + count - 1)
+    await row.getByText("Show latest only").click()
+    await expect(links).toHaveCount(count)
+    await expect(within).toHaveAttribute("id", "linked-" + expected[0].run_id)
+    await expect(page.getByLabel("Draft name")).toHaveValue("Unsaved benchmark")
+    await row.getByText("All linked runs (" + per + ")").click()
+    await expect(links).toHaveCount(per + count - 1)
+    expect(await within.evaluateAll((nodes) => nodes.map((el) => el.id))).toEqual(
+      expected.map((r) => "linked-" + r.run_id)
+    )
+    await expect(page.getByLabel("Draft name")).toHaveValue("Unsaved benchmark")
     await page.getByRole("link", { name: "Settings", exact: true }).click()
     await page.getByRole("link", { name: "Builder", exact: true }).click()
     await expect(links).toHaveCount(per + count - 1)

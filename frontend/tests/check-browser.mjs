@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url"
 // Review additions, removals and replacements against the previous inventory
 // before updating these digests. Each covers sorted, complete Playwright title paths.
 export const reviewed = {
-  controlled: "1aef36e63a5e67d4da1e1ce0c7bc3aa3eb248ce57b248a8683e0acafbc574e8e",
+  controlled: "7ea8d89d8985152771a8476b2be281bebf2972565ca4e1f0034e6a2723357de3",
   research: "7ff19b4e8d34db634562f32ecce419705b394431cccc436b41a53d73eb98a561",
   shadow: "9ce396ea72603d9850f94c7ded8629c7b10f2a96bb69d651b951931d2382112b",
   execution: "0bd8910fa918ba077a9528973c3e3c9f6cb1ee809e77ff381f469de118168562",
@@ -65,7 +65,12 @@ export function checkMode(mode, env) {
 function playwright(report, ...args) {
   execFileSync(
     process.execPath,
-    [fileURLToPath(import.meta.resolve("@playwright/test/cli")), "test", ...args],
+    [
+      fileURLToPath(import.meta.resolve("@playwright/test/cli")),
+      "test",
+      ...args,
+      ...(process.env.GITHUB_ACTIONS && !args.includes("--list") ? ["--max-failures=1"] : []),
+    ],
     {
       stdio: "inherit",
       env: { ...process.env, POLYSIA_CASES: report },

@@ -27,7 +27,7 @@ class DiagnosticContract(unittest.TestCase):
         self.addCleanup(metric.shutdown)
         self.addCleanup(traces.shutdown)
         with patch.object(d, "_signals", d.instruments(traces, metric)), patch.object(d, "_enqueue") as output:
-            with d.operation("request", "leaderboard") as parent:
+            with d.operation("request", "research") as parent:
                 with d.operation("provider", "public_read") as child:
                     self.assertEqual(parent.reference, child.reference)
                     child.result("rate_limited")

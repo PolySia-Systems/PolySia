@@ -10,6 +10,20 @@ export default defineConfig({
   server: { fs: { allow: [".", "../brand"] } },
   plugins: [
     react(),
+    {
+      name: "production-module-boundary",
+      apply: "build",
+      generateBundle(options, bundle, isWrite) {
+        if (!isWrite || options.dir !== resolve(import.meta.dirname, "dist")) return
+        for (const output of Object.values(bundle)) {
+          if (output.type !== "chunk") continue
+          for (const id of output.moduleIds) {
+            if (/(?:^|\/)tests\//.test(id.replaceAll("\\", "/")))
+              this.error(`Test module in ${output.fileName}: ${id}`)
+          }
+        }
+      },
+    },
     tailwindcss(),
     {
       name: "initial-appearance",

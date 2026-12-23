@@ -1,4 +1,4 @@
-import { checkDestinations, shadowTasks } from "./destinations.ts"
+import { checkDestinations, sampleBoard, shadowTasks } from "./destinations.ts"
 import { test, expect, type Page } from "@playwright/test"
 import { coverage, inScope } from "../src/features/wallets/data/coverage.js"
 import type { WalletOverview, WalletOverviewRow } from "../src/generated/api/types.gen.ts"
@@ -30,7 +30,7 @@ const health = {
     release: revision,
   },
 }
-const readyHealth = { ...health, ready: true, database: "19", schema: 12 }
+const readyHealth = { ...health, ready: true, database: "19", schema: 14 }
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true })
 async function signals(page: Page) {
   await page.route("**/health", (route) => route.fulfill({ json: readyHealth, headers: header }))
@@ -108,11 +108,66 @@ test("unready is a verified status during a Workspace outage, unrelated errors s
   const chunks = []
   for await (const chunk of content) chunks.push(chunk)
   expect(Buffer.concat(chunks).toString()).toBe(await preview.getAttribute("data-at-export"))
+  await page.route(
+    "**/health",
+    (route) =>
+      route.fulfill({
+        status: 503,
+        headers: header,
+        json: {
+          ...health,
+          ready: false,
+          schema: 12,
+          error: "schema_mismatch",
+          diagnostic: {
+            ...health.diagnostic,
+            reason: "schema_mismatch",
+            next_action: "Check the installed database schema.",
+          },
+        },
+      }),
+    { times: 1 }
+  )
+  await button(page, "Refresh status").click()
+  await expect(page.getByRole("heading", { name: "Workspace unavailable" })).toBeVisible()
+  await expect(preview).toContainText("schema_mismatch")
   bad = true
   await button(page, "Refresh status").click()
   await expect(page.getByRole("heading", { name: "Readiness unknown" })).toBeVisible()
   await expect(page.locator("body")).not.toContainText("PRIVATE-MARKER")
   await expect(preview).not.toContainText(reference)
+})
+
+test("Discovery mounts on its first visit and survives leaving it", async ({ page }) => {
+  await signals(page)
+  await sampleBoard(page)
+  let reads = 0
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/api/workspace") reads++
+  })
+  await page.addInitScript(() => {
+    const get = Storage.prototype.getItem
+    Storage.prototype.getItem = function (key) {
+      if (key === "polysia.discovery.stars") performance.mark("read-discovery-stars")
+      return get.call(this, key)
+    }
+  })
+  const starReads = () =>
+    page.evaluate(() => performance.getEntriesByName("read-discovery-stars").length)
+  const navigation = page.getByRole("navigation", { name: "Workspace" })
+  const discovery = navigation.locator('a[href="/"]')
+  await page.goto("/?tool=operations")
+  await expect(page.getByText("Private backup", { exact: true })).toBeVisible()
+  expect(await starReads()).toBe(0)
+  await discovery.click()
+  const pick = page.getByRole("checkbox", { name: "Compare Northstar" })
+  await pick.click()
+  await navigation.locator('a[href="/?tool=operations"]').click()
+  await expect(pick).toBeHidden()
+  await discovery.click()
+  await expect(pick).toBeChecked()
+  expect(await starReads()).toBe(1)
+  expect(reads).toBe(1)
 })
 
 test("empty backup request verifies actual bytes before offering a file", async ({ page }) => {

@@ -90,8 +90,11 @@ class DiscoveryTests(unittest.TestCase):
     def test_reject_ambiguous_size_and_fields(self):
         self.assertEqual(self.request("POST", "/api/settings", b'{"revision":0,"revision":0,"period":"day"}')[0], 400)
         self.assertEqual(self.request("POST", "/api/settings", b"x" * 4097)[0], 413)
-        self.assertEqual(self.request("GET", "/api/trader?address=x")[0], 400)
-        self.assertEqual(self.request("GET", "/api/leaderboard?period=week&period=all")[0], 400)
+        for url in ("/api/explore-board?family=predictions&period=week&period=all&sort=pnl",
+                    "/api/explore-wallet?family=predictions&period=week&address=x",
+                    "/api/explore-detail?family=predictions&panel=statistics&address=x"):
+            with self.subTest(url=url):
+                self.assertEqual(self.request("GET", url)[0], 400)
 
     def test_cache_on_outage_retains_provenance_and_expires(self):
         async def fetch(client):
@@ -109,7 +112,7 @@ class DiscoveryTests(unittest.TestCase):
         with patch.object(data, "monotonic", return_value=4000), self.assertRaises(WorkspaceError):
             data.public_read(key, unavailable)
 
-    def test_compatible_board_and_discovery_share_the_same_public_page(self):
+    def test_scoped_board_reuses_the_default_category_and_refuses_foreign_cursors(self):
         entry = TraderLeaderboardEntry.model_validate(dict(
             wallet=ADDRESS, rank=7, pnl="0", volume="5.10", verified=False))
         page = SimpleNamespace(items=[entry], next_cursor="next page", limit_reached=False)
@@ -117,27 +120,44 @@ class DiscoveryTests(unittest.TestCase):
             client = session.return_value.__aenter__.return_value
             client.list_trader_leaderboard = Mock()
             client.list_trader_leaderboard.return_value.first_page = AsyncMock(return_value=page)
-            status, old = self.request("GET", "/api/leaderboard?period=week")
-            self.assertEqual(status, 200)
-            status, new = self.request("GET", "/api/explore-board?family=predictions&period=week&sort=pnl")
-            self.assertEqual(status, 200)
-            self.assertEqual({key: new[key] for key in old}, old)
-            self.assertEqual((new["rows"][0]["address"], new["category"], new["stale"]), (ADDRESS, "overall", False))
-            self.assertEqual(self.request("GET", "/api/leaderboard?cursor=next%0Apage")[0], 400)
-            self.assertEqual(self.request("GET", "/api/leaderboard?period=day&cursor=next+page")[0], 409)
+            board = "/api/explore-board?family=predictions&sort=pnl"
+            for query in ("&period=week", "&period=week&category=overall"):
+                with self.subTest(query=query):
+                    status, page = self.request("GET", board + query)
+                    self.assertEqual(status, 200)
+                    self.assertEqual((page["category"], page["stale"], page["next_cursor"]),
+                                     ("overall", False, "next page"))
+                    self.assertEqual((page["rows"][0]["address"], page["rows"][0]["rank"]), (ADDRESS, 7))
+            self.assertEqual(self.request("GET", board + "&period=week&cursor=next%0Apage")[0], 400)
+            self.assertEqual(self.request("GET", board + "&period=day&cursor=next+page")[0], 409)
             client.list_trader_leaderboard.assert_called_once_with(
                 category="overall", window="week", sort_by="PNL", page_size=data.PAGE_SIZE)
 
-    def test_partial_profile_preserves_unknown_and_zero(self):
-        stats = {"available": True, "markets_traded": 0, "trade_count": 0, "observed_at": "2026-01-01T12:00:00Z"}
-        with patch.object(data, "public_read", side_effect=[WorkspaceError(Failure.UNAVAILABLE, "outage"), stats]):
-            status, detail = self.request("GET", "/api/trader?address=" + ADDRESS)
-        self.assertEqual(status, 200)
-        self.assertIsNone(detail["standing_available"])
-        self.assertTrue(detail["partial"])
-        self.assertEqual(detail["stats"]["trade_count"], 0)
-        self.assertIsNone(detail["pnl"])
-        self.assertIsNone(detail["rank"])
+    def test_current_views_distinguish_missing_from_failed_and_zero(self):
+        wallet = "/api/explore-wallet?family=predictions&period=week&address=" + ADDRESS
+        panel = "/api/explore-detail?family=predictions&panel=statistics&address=" + ADDRESS
+        page = dict(source=data.SOURCE, observed_at="2026-01-01T12:00:00Z", stale=False)
+        outage = WorkspaceError(Failure.UNAVAILABLE, "outage")
+        stats = dict(page, available=True, markets_traded=0, trade_count=0, biggest_win=None)
+        with patch("polysia.explore.standing", side_effect=outage), patch.object(data, "profile_stats", return_value=stats):
+            code, failed = self.request("GET", wallet)
+            self.assertEqual(code, 503)
+            self.assertNotIn("rows", failed)
+            code, values = self.request("GET", panel)
+            self.assertEqual(code, 200)
+            self.assertEqual([row["value"] for row in values["rows"]], ["0", "0", None])
+        with patch.object(data, "profile_stats", side_effect=outage), \
+                patch("polysia.explore.standing", return_value=dict(page, rows=[])), \
+                patch("polysia.explore.capture_if_available", return_value=None):
+            code, failed = self.request("GET", panel)
+            self.assertEqual(code, 503)
+            self.assertNotIn("rows", failed)
+            code, empty = self.request("GET", wallet)
+            self.assertEqual((code, empty["rows"], empty["projection"]), (200, [], None))
+        with patch.object(data, "profile_stats", return_value=dict(page, available=False)):
+            code, absent = self.request("GET", panel)
+            self.assertEqual((code, absent["rows"]), (200, []))
+            self.assertTrue(absent["reason"])
 
 
 @unittest.skipUnless(database_enabled("POLYSIA_TEST_DATABASE"), "Requires PostgreSQL test workspace")

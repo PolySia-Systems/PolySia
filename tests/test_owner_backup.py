@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager, nullcontext
 from hashlib import sha256
+from pathlib import Path
 from http.client import HTTPConnection
 import asyncio
 import socket
@@ -23,13 +24,18 @@ import psycopg
 from polysia import backup, backup_web, foundation, web
 
 
+DUMP_VERSION = b"-- Dumped by pg_dump version 19."
+
+
 class BackupHeadroom(unittest.TestCase):
     def test_limit_includes_header_and_rejects_an_exactly_full_dump(self):
         def finish_dump(command, *, stdout, **options):
             self.assertIn(f"--fsize={limit}", command)
             self.assertEqual(stdout.tell(), len(backup.HEADER))
-            # Simulate the resulting file offset without allocating a large buffer.
-            stdout.seek(size)
+            stdout.write(b"\n\\restrict sample\n")
+            end = b"\n-- PostgreSQL database dump complete\n--\n\n\\unrestrict sample\n\n"
+            stdout.seek(size - len(end))
+            stdout.write(end)
 
         for operator, limit in ((False, 256 * 1024**2), (True, 320 * 1024**2)):
             for size in (limit - 1, limit, limit + 1):
@@ -48,6 +54,19 @@ class BackupHeadroom(unittest.TestCase):
                     else:
                         with self.assertRaisesRegex(ValueError, f"{limit // 1024**2} MiB"), backup.archive(operator=operator):
                             self.fail("An oversized dump became available for download.")
+
+    def test_successful_process_with_incomplete_dump_cannot_publish(self):
+        complete = b"\n-- PostgreSQL database dump complete\n--\n\n\\unrestrict first\n\n"
+        for tail in (b"", complete[:-4], complete.replace(b"first", b"other")):
+            def partial(command, *, stdout, **kwargs):
+                stdout.write(b"\n\\restrict first\n" + tail)
+
+            with self.subTest(tail=tail), patch.object(backup, "connect") as connect, \
+                    patch.object(backup.subprocess, "run", side_effect=partial):
+                db = connect.return_value.__enter__.return_value
+                db.execute.return_value.fetchone.side_effect = [(True,), ("snapshot",)]
+                with self.assertRaisesRegex(ValueError, "Incomplete"), backup.archive(operator=True):
+                    self.fail("An incomplete dump was released.")
 
     def test_operator_warning_uses_completed_archive_bytes(self):
         from polysia.backup_capacity import capacity_warning
@@ -189,15 +208,15 @@ class Archive(unittest.TestCase):
             self.assertEqual(code, 200)
             state = json.loads(raw)
             self.assertTrue(state["ready"])
+            self.assertEqual(state["schema"], 14)
             self.assertEqual(state["schema"], foundation.SCHEMA_VERSION)
             self.assertEqual(state["diagnostic"]["reason"], "ok")
             code, raw = request(port, "/api/release-status")
             self.assertEqual((code, json.loads(raw)), (200, {"phase": "unconfigured"}))
             self.assertEqual(request(port, "/api/release-request")[0], 405)
-            for path in ("/assets/missing-12345678.js", "/assets/../release.txt", "/trader",
-                         "/saved", "/runs", "/selection-review", "/accounts",
-                         "/joint-period", "/joint-shadow", "/joint-shadow?forward", "/operations",
-                         "/assets/appearance.js", "/ui/third-party-notices.txt", "/static/tokens.css"):
+            retired = Path(__file__).with_name("retired-paths.txt").read_text().splitlines()
+            self.assertEqual(len(set(retired)), 13)
+            for path in [*retired, "/assets/../release.txt"]:
                 with self.subTest(path=path):
                     self.assertEqual(request(port, path), (404, b"Page not found."))
 
@@ -227,7 +246,7 @@ class Archive(unittest.TestCase):
             self.assertEqual(int(headers["Content-Length"]), len(body))
             self.assertEqual(headers["X-Backup-SHA256"], sha256(body).hexdigest())
             self.assertTrue(body.startswith(backup.HEADER))
-            self.assertIn(b"-- Dumped by pg_dump version 19.", body)
+            self.assertIn(DUMP_VERSION, body)
 
     def test_wallet_creation_requires_a_usable_address_key(self):
         with readiness_server() as port:
@@ -321,7 +340,7 @@ class Archive(unittest.TestCase):
                 data = f.read()
                 self.assertEqual(len(data), n)
                 self.assertEqual(data.splitlines()[0], b"-- PolySia Shadow workspace backup v1 PostgreSQL 19")
-                self.assertIn(b"-- Dumped by pg_dump version 19.", data)
+                self.assertIn(DUMP_VERSION, data)
                 self.assertIn(str(before).encode(), data)
                 self.assertNotIn(str(after).encode(), data)
         finally:

@@ -104,9 +104,11 @@ Open the trusted `git archive` export of the qualified commit on Linux x86_64. T
 python3 tools/ops.py install
 ```
 
-On first interactive use, Quick Install downloads up to 1.7 MB of locked PyPI wheels into the operator’s private cache. Host Python runs the verified Rich display directly after a hash check. Installation continues in plain text if the display is unavailable.
+Quick Install uses the host Python standard library for progress and elapsed time. The display works offline. Privileged and redirected commands keep plain output. Image preparation still needs the required images and build inputs.
 
 Quick Install builds the locked runtime, initializes PostgreSQL, provisions Grafana, starts both application services and checks them for release identity and Shadow readiness. It reports monitoring failures separately and prints the readiness endpoint and Grafana port. The default monitoring port is the workspace port plus one. Override it with `POLYSIA_MONITOR_PORT`.
+
+Repeating install on a healthy matching release checks storage ownership, the update hold, service images and the current catalog. It skips initialization and leaves running product services in place. If only monitoring needs repair, use `python3 tools/ops.py monitoring start`. If a hold is present, inspect the installed update agent before retrying.
 
 [Connect from the laptop](#connect-and-verify). After interruption, repeat Quick Install with the same directory, project and port. For an existing release follow [staged update and recovery](docs/recovery.md).
 

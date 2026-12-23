@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import ops
 
 
-READY = dict(ready=True, database="19.0", schema=12)
+READY = dict(ready=True, database="19.0", schema=14)
 
 
 class Terminal(StringIO):
@@ -33,7 +33,7 @@ class OperatorContract(unittest.TestCase):
             ops.check_install("example", 9100)
 
     def test_failed_companion_has_a_separate_repair_after_http_readiness(self):
-        with (patch("ops.terminal") as terminal, patch("ops.setup", return_value=("a"*40, "image")),
+        with (patch("ops.terminal") as terminal, patch("ops.setup", return_value=("a"*40, "image", False)),
               patch("monitor.provision", side_effect=ops.InstallError("Check monitoring logs.")),
               patch("ops.start") as start, patch("ops.verify_install", return_value=READY)):
             self.assertEqual(ops.install_entry("example", 9100), 1)
@@ -122,7 +122,12 @@ class OperatorContract(unittest.TestCase):
                                   capture_output=True, text=True, timeout=5)
         human = run("status")
         self.assertEqual(human.returncode, 0)
-        self.assertEqual(human.stdout.strip(), "OK  HTTP ready | Shadow | PostgreSQL 19.0 | schema 12")
+        self.assertEqual(" ".join(human.stdout.split()), "OK HTTP ready | Shadow | PostgreSQL 19.0 | schema 14")
+        state.update(ready=False, schema=12, error="schema_mismatch")
+        mismatch = run("status", "--json")
+        self.assertEqual(mismatch.returncode, 1)
+        self.assertEqual(json.loads(mismatch.stdout), state)
+        state.update(schema=14)
         state.update(ready=False, error="database_unavailable", components=["private-fixture"])
         machine = run("status", "--json")
         self.assertEqual(machine.returncode, 1)
@@ -134,26 +139,26 @@ class OperatorContract(unittest.TestCase):
         self.assertNotIn("\x1b", failed.stdout + machine.stdout)
         state.update(live_enabled=True)
         self.assertEqual(json.loads(run("status", "--json").stdout)["error"], "unexpected_service")
-        self.assertEqual(requests, ["/health"] * 4)
+        self.assertEqual(requests, ["/health"] * 5)
 
-    def test_setup_fallback_and_renderer_failure_do_not_repeat_command(self):
-        for defect in ("missing", "broken"):
-            stream = Terminal()
-            original = __import__
-            def imports(name, *args, **kwargs):
-                if name.startswith("rich"):
-                    if defect == "missing":
-                        raise ImportError("optional renderer absent")
-                    raise RuntimeError("renderer configuration rejected")
-                return original(name, *args, **kwargs)
-            with self.subTest(defect=defect), redirect_stdout(stream), redirect_stderr(Terminal()), \
-                    patch("builtins.__import__", side_effect=imports), \
-                    patch.object(os, "geteuid", create=True, return_value=1000), \
-                    patch.dict(os.environ, {"TERM": "xterm"}, clear=True), \
-                    patch("workspace.claim"), patch.object(ops, "setup") as operation, patch.object(sys, "argv", ["ops", "setup"]):
-                self.assertEqual(ops.main(), 0)
-                operation.assert_called_once_with("polysia-dev", None)
-                self.assertEqual(stream.getvalue().strip(), "OK  Storage initialized. Run python3 tools/ops.py start.")
+    def test_missing_or_different_preloaded_image_cannot_trigger_a_build(self):
+        for image in (None, "sha256:" + "b" * 64):
+            with self.subTest(image=image), patch.object(ops, "check_install"), \
+                    patch("workspace.preflight", return_value=image), patch.object(ops, "compose") as compose, \
+                    patch.dict(os.environ, POLYSIA_TEST_PRELOADED_IMAGE="sha256:" + "a" * 64):
+                with self.assertRaisesRegex(ops.InstallError, "preloaded"):
+                    ops.setup("polysia-qa")
+                compose.assert_not_called()
+
+    def test_ascii_setup_runs_once_with_plain_output(self):
+        stream = Terminal()
+        with redirect_stdout(stream), redirect_stderr(Terminal()), \
+                patch.object(os, "geteuid", create=True, return_value=1000), \
+                patch.dict(os.environ, {"TERM": "xterm"}, clear=True), \
+                patch("workspace.claim"), patch.object(ops, "setup") as operation, patch.object(sys, "argv", ["ops", "setup"]):
+            self.assertEqual(ops.main(), 0)
+            operation.assert_called_once_with("polysia-dev", None)
+            self.assertRegex(stream.getvalue().strip(), r"^OK\s+.*\bpython3 tools/ops\.py start\b")
 
     def test_plain_terminal_is_literal_and_privileged_import_isolated(self):
         for setting in ({"TERM":"dumb"}, {"NO_COLOR":""}):
@@ -166,37 +171,33 @@ class OperatorContract(unittest.TestCase):
                 patch("builtins.__import__", side_effect=AssertionError("privileged optional import")):
             ops.present("OK", "Readback", stream=Terminal())
 
-    def test_installer_display_manifest_matches_release_lock(self):
-        # The host supports Python 3.10; keep the rendered wheel manifest in sync with uv.
-        import re
-        root = Path(ops.__file__).resolve().parents[1]
-        lock = (root / "uv.lock").read_text(encoding="utf-8")
-        manifest = json.loads((root / "tools/operator-wheels.json").read_text(encoding="utf-8"))
-        self.assertEqual({name.split("-")[0] for name in manifest}, {"rich", "markdown_it_py", "mdurl", "pygments"})
-        for name, wheel in manifest.items():
-            self.assertTrue(wheel["url"].endswith("/" + name))
-            self.assertIn(f'url = "{wheel["url"]}", hash = "sha256:{wheel["sha256"]}", size = {wheel["bytes"]},', lock)
-            self.assertRegex(wheel["sha256"], re.compile(r"^[0-9a-f]{64}$"))
-
-    def test_broken_renderer_cannot_repeat_or_fail_a_healthy_read(self):
+    def test_interactive_view_wraps_literal_output_and_keeps_interrupted_phase(self):
         import operator_view
-        state = dict(READY, release={"source_revision": "a" * 40})
-        for renderer in (None, lambda **kwargs: (_ for _ in ()).throw(RuntimeError("renderer failure"))):
-            with self.subTest(renderer=renderer), patch.object(operator_view, "load_renderer", return_value=renderer), \
-                    patch.object(ops, "interactive", return_value=True), patch.object(ops, "status", return_value=state) as read, \
-                    patch.object(sys, "argv", ["ops", "status"]), redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()):
-                self.assertEqual(ops.main(), 0)
-                self.assertIn("Workspace HTTP ready", out.getvalue())
-                self.assertIn("a" * 40, out.getvalue())
-                read.assert_called_once()
+        for width in (38, 96):
+            stream = StringIO()
+            with patch("operator_view.shutil.get_terminal_size", return_value=os.terminal_size((width, 25))), \
+                    redirect_stderr(stream):
+                view = operator_view.Terminal("polysia-qa")
+                with view.phase("Verify images"):
+                    pass
+                with self.assertRaises(KeyboardInterrupt), view.phase("Wait for readiness"):
+                    raise KeyboardInterrupt
+                self.assertEqual(view.completed, ["Verify images"])
+                self.assertEqual(view.current, "Wait for readiness")
+                view.report("Interrupted", "Inspect the matching installation before retrying.", [
+                    ("Revision", "a" * 40), ("Status", "\x1b[2Jreadback\u202e")], stream=stream)
+            text = stream.getvalue()
+            self.assertTrue(all(len(line) <= width for line in text.splitlines()))
+            self.assertIn("Elapsed", text)
+            self.assertIn("a" * 40, "".join(text.split()))
+            self.assertNotIn("\x1b", text)
+            self.assertNotIn("\u202e", text)
 
     def test_returning_start_reports_observed_identity_and_failure_without_retry(self):
-        import operator_view
         ready = dict(READY, release={"source_revision": "a" * 40})
         refused = dict(ready=False, error="unexpected_service")
         for state, expected in ((ready, 0), (refused, 1)):
             with self.subTest(state=state), patch.dict(os.environ, {"POLYSIA_PROJECT": "polysia-operator-qa"}), \
-                    patch.object(operator_view, "load_renderer", return_value=None), \
                     patch("workspace.claim"), patch("workspace.preflight"), patch("ops.check_install", return_value="a" * 40), \
                     patch.object(ops, "interactive", return_value=True), patch.object(ops, "compose") as command, \
                     patch.object(ops, "status", return_value=state) as read, patch.object(sys, "argv", ["ops", "start"]), \

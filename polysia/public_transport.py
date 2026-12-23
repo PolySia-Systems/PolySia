@@ -86,7 +86,7 @@ class Metered(httpx.AsyncBaseTransport):
                 if delay == 0:
                     return
                 active.close()
-                await asyncio.sleep(min(delay/1000, .5) + uniform(.002, .015))
+                await asyncio.sleep(delay / 1000 + uniform(.002, .015))
         except (asyncio.CancelledError, httpx.TransportError, *STORAGE):
             if pending is not None:
                 await reconcile(read_limits.unsent, token, owner, pending=pending)

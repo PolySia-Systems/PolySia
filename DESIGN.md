@@ -2,7 +2,7 @@
 
 ## Overview
 
-Operate. Refine the approved hierarchy, density and palette in place. Compare the whole result in both themes. Lead with risk, identity, amount, unit, reason and safe action. Reveal evidence on demand. Open the [workflow](.agents/skills/polysia-design/SKILL.md), [policy](docs/capabilities.md) and linked owners before UI work.
+Operate. Refine the approved hierarchy, density and palette in place. Check the affected view in both themes. Lead with risk, identity, amount, unit, reason and safe action. Reveal evidence on demand. Follow the [UI workflow](docs/capabilities.md#ui-skill-policy) for the affected scope.
 
 ## Colors
 
@@ -14,7 +14,7 @@ Use shared type, tabular digits and aligned comparable decimals. Keep subject, s
 
 ## Layout
 
-Use the sidebar and rail or labelled mobile sheet. Group by space and alignment. Keep one primary decision, its reason and effect visible before commitment. Reveal tools on request. Keep active limits visible and recovery beside the affected work. Link blockers to fields or evidence. Fit [spacing](docs/product-interaction-requirements.md#visual-language) to the host. Distinguish the saved preference from effective fit and view. Expand and return in place. Keep authorized edits, inspection, picks and focus. Block stale actions. Test the [Shadow task](docs/product-interaction-requirements.md#shadow-decision) wide and narrow.
+Use the sidebar and rail or labelled mobile sheet. Group by space and alignment. Keep one primary decision, its reason and effect visible before commitment. Reveal tools on request. Keep active limits visible and recovery beside the affected work. Link blockers to fields or evidence. Fit [spacing](docs/product-interaction-requirements.md#visual-language) to the host. Distinguish the saved preference from effective fit and view. Expand and return in place. Keep authorized edits, inspection, picks and focus. Block stale actions. When affected, test the [Shadow task](docs/product-interaction-requirements.md#shadow-decision) wide and narrow.
 
 ## Components
 

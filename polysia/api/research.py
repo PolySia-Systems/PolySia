@@ -6,7 +6,6 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, Header, Query
 
 from polysia import (
-    discovery_data,
     discovery_detail,
     discovery_search,
     discovery_review,
@@ -23,9 +22,6 @@ from polysia.preview import illustrate, review_stamp, rules as review_rules, sav
 from polysia.research import DraftCreate, DraftEdit, PersistedDraft, SelectionReceipt
 
 router = APIRouter(prefix="/api", route_class=Operation, responses=ERRORS, tags=["Research", "Browser"])
-
-
-public = APIRouter(prefix="/api", route_class=Operation, responses=ERRORS, tags=["Research"])
 
 
 def rankings():
@@ -74,16 +70,6 @@ def search(query: Annotated[m.SearchQuery, Query()]):
     if not query.term.isprintable():
         raise WorkspaceError(Failure.INVALID, "Enter a printable profile name.")
     return explore.profile_search(query.term, query.cursor)
-
-
-@public.get("/leaderboard", **operation("leaderboard", response_model=m.Leaderboard))
-def leaderboard(query: Annotated[m.LeaderboardQuery, Query()]):
-    return discovery_data.leaderboard(query.period, query.cursor)
-
-
-@public.get("/trader", **operation("trader", response_model=m.Trader))
-def trader(query: Annotated[m.TraderQuery, Query()]):
-    return discovery_data.trader(query.address, query.period)
 
 
 @router.post("/research-review", **operation("researchReview", "preview", response_model=discovery_review.Report))

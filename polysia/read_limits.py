@@ -308,7 +308,8 @@ def admit(token, route, protected, *, cost=1, retry=False, wait_ms=0, owner=None
             retry_at_ms=0, window_start_ms=now, attempts=0, retries=0, successes=0,
             limited=0, errors=0, elapsed_ms=0, wait_ms=0, total_starts=0, total_outcomes=0))
         advance_window(data, now)
-        delay = max(0, data["retry_at_ms"]-now)
+        cooldown = max(0, data["retry_at_ms"]-now)
+        delay = cooldown
         same = sum(item[2] == route for item in active.values())
         if data["retry_at_ms"] and same:
             delay = max(delay, 50)
@@ -337,7 +338,9 @@ def admit(token, route, protected, *, cost=1, retry=False, wait_ms=0, owner=None
             if changed or waiting.get(token) != row and (token not in waiting or delay > 50):
                 waiting[token] = row
                 update(db, traffic)
-            return delay
+            # A route cooldown cannot end early. Capacity and budget can change,
+            # so continue to recheck those waits without waking during cooldown.
+            return max(cooldown, min(delay, 500))
         debit = research_debit.get()
         if debit and (protected or not debit(db, lifetime, now, cost)):
             return Refusal.EXPIRED

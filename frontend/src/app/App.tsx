@@ -285,20 +285,22 @@ export function App() {
               />
             </Surface>
           )}
-          <Surface active={discovering && !shield}>
-            <Discovery
-              startBudget={() => navigate("builder")}
-              startWallet={() => navigate("wallets")}
-              resume={() => navigate(home)}
-              restoreComparison={current.anchor?.startsWith("comparison-")}
-              restoreInspection={current.anchor}
-              restoreReview={restoreReview}
-              visible={discovering && !shield}
-              savedPeriod={settings.data.period}
-              zone={settings.data.zone}
-              build={open}
-            />
-          </Surface>
+          {(visited.discovery || discovering) && (
+            <Surface active={discovering && !shield}>
+              <Discovery
+                startBudget={() => navigate("builder")}
+                startWallet={() => navigate("wallets")}
+                resume={() => navigate(home)}
+                restoreComparison={current.anchor?.startsWith("comparison-")}
+                restoreInspection={current.anchor}
+                restoreReview={restoreReview}
+                visible={discovering && !shield}
+                savedPeriod={settings.data.period}
+                zone={settings.data.zone}
+                build={open}
+              />
+            </Surface>
+          )}
           {(visited.library || library) && (
             <Surface active={library && !shield}>
               <Library
