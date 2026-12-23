@@ -105,6 +105,8 @@ class OperatorOwnership(unittest.TestCase):
             return self.image
         if args[0] == "run":
             return "clear"
+        if args[:2] == ("exec", "app"):
+            return "clear"
         if args[0] == "exec":
             return self.server
         raise AssertionError(args)
@@ -133,8 +135,7 @@ class OperatorOwnership(unittest.TestCase):
     def test_repeat_install_rechecks_readiness_but_does_not_initialize_or_restart(self):
         state = dict(ready=True, release={"source_revision": REVISION}, schema=14)
         with patch("ops.status", return_value=state) as status, patch("ops.application") as initialize, \
-                patch("ops.start") as start, patch("ops.present"), patch("workspace.docker", side_effect=lambda *args:
-                    "clear" if args[:2] == ("exec", "app") else self.docker(*args)):
+                patch("ops.start") as start, patch("ops.present"):
             self.effects.return_value = "nobody"
             ops.install(PROJECT, "18765", None)
             self.monitor.assert_called_once()
@@ -148,10 +149,18 @@ class OperatorOwnership(unittest.TestCase):
             self.services["shadow-worker"]["State"]["Running"] = False
             self.assertEqual(ops.setup(PROJECT, install=True), (REVISION, IMAGE, False))
             initialize.assert_not_called()
-        with patch("workspace.docker", side_effect=lambda *args:
-                   "held" if args[:2] == ("exec", "app") else self.docker(*args)), self.assertRaisesRegex(
-                       ops.InstallError, "hold"):
-            ops.install(PROJECT, "18765", None)
+
+    def test_update_hold_stops_install_and_start_before_restarting_services(self):
+        for running in (True, False):
+            for name in ("app", "shadow-worker"):
+                self.services[name]["State"]["Running"] = running
+            with self.subTest(running=running), patch("workspace.docker", side_effect=lambda *args:
+                    "held" if args[0] == "run" or args[:2] == ("exec", "app") else self.docker(*args)):
+                for operation in (ops.install, ops.start):
+                    with self.assertRaisesRegex(ops.InstallError, "hold"):
+                        operation(PROJECT, "18765", None)
+                self.effects.assert_not_called()
+                self.monitor.assert_not_called()
 
     def test_cross_major_and_stopped_service_marker(self):
         self.services["db"]["Config"]["Image"] = DB_REF.replace(f":{MAJOR}.", ":18.")
@@ -689,7 +698,9 @@ class UpdaterOwnership(unittest.TestCase):
             self.assertFalse(notice.exists())
         self.publish.side_effect = None
         self.install.process("process")
-        self.publish.assert_called_with(job)
+        repaired = self.publish.call_args.args[0]
+        self.assertNotEqual(repaired["id"], job["id"])
+        self.assertEqual(repaired, dict(job, id=repaired["id"]))
 
     def test_lost_storage_during_replacement_records_failure_only_on_host(self):
         job = self.stage()

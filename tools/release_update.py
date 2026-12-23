@@ -398,20 +398,16 @@ WantedBy=multi-user.target
         job = json.loads(self.manifest.read_text())
         marker = self.inbox / job["id"]
         with self.admission():
-            missing = False
             try:
                 published = json.loads((self.state / "notice.json").read_text())
-            except FileNotFoundError:
-                published, missing = None, True
-            except (ValueError, RecursionError):
+            except (FileNotFoundError, ValueError, RecursionError):
                 published = None
             if published != self.notice(job):
                 self.verify_job(job)
                 if job["phase"] == "staged":
                     check(not any(self.inbox.iterdir()), "Accepted request and release notice disagree. Inspect the installation.")
-                    if not missing:
-                        # A stale view must not authorize the corrected offer by ID.
-                        job = dict(job, id=uuid4().hex)
+                    # A lost notice cannot prove which target a delayed request saw.
+                    job = dict(job, id=uuid4().hex)
                 self.publish(job)
             if job["phase"] in ("verified", "rolled_back", "withdrawn"):
                 if (self.state / "workspace-hold.json").exists() or marker.exists():

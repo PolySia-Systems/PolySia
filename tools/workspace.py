@@ -320,13 +320,12 @@ def preflight(project, action, port=None, *, observed=None):
                     "The app, worker or local image differs. Inspect the staged update.")
     if image and not (services.keys() - {"db"}):
         verify_image(image, revision)
-    if action == "setup":
-        if image:  # Without a tag setup must build and repeat preflight first.
-            check_update_hold(project, image, services, volumes)
-        if observed is not None:
-            observed.update(services)
-    else:
+    if action != "setup":
         require(image, "The application image is unavailable. Use setup from the matching release.")
+    if action in ("setup", "start") and image:
+        check_update_hold(project, image, services, volumes)
+    if action == "setup" and observed is not None:
+        observed.update(services)
     return image
 
 
