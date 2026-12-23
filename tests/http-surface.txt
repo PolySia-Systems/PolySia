@@ -9,7 +9,6 @@ GET /api/joint-list
 GET /api/joint-period
 GET /api/joint-report
 GET /api/joint-source
-GET /api/leaderboard
 GET /api/market-rules
 GET /api/read-limits
 GET /api/release-status
@@ -20,7 +19,6 @@ GET /api/run-export
 GET /api/runs
 GET /api/selection-review
 GET /api/supervision
-GET /api/trader
 GET /api/watch-positions
 GET /api/watch-view
 GET /api/watched

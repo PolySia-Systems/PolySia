@@ -293,37 +293,3 @@ def profile_stats(address):
                 "trade_count": row.all_time_pnl.trade_count if row and row.all_time_pnl else None}
 
     return public_read(("profile", address), profile)
-
-
-def trader(address, period):
-    failures = 0
-    try:
-        board = pnl_standing(address, period)
-    except WorkspaceError as error:
-        if error.kind is not Failure.UNAVAILABLE:
-            raise
-        board = {}
-        failures += 1
-    try:
-        stats = profile_stats(address)
-    except WorkspaceError as error:
-        if error.kind is not Failure.UNAVAILABLE:
-            raise
-        stats = {}
-        failures += 1
-
-    if not board.get("available") and not stats.get("available"):
-        if failures:
-            raise WorkspaceError(Failure.UNAVAILABLE, "Wallet evidence is temporarily unavailable. Try again shortly.")
-        raise WorkspaceError(Failure.ABSENT, "Polymarket returned no standing or profile statistics for this address.")
-    times = [value["observed_at"] for value in (board, stats) if value.get("available")]
-    return {"address": address, "period": period, "name": board.get("name") or address,
-            "rank": board.get("rank"), "volume_rank": board.get("volume_rank"),
-            "pnl": board.get("pnl"), "volume": board.get("volume"),
-            "stats": {field: stats.get(field) for field in
-                      ("markets_traded", "trade_count", "trade_count_as_of", "profile_wallet")},
-            "source": SOURCE, "observed_at": min(times), "standing_observed_at": board.get("observed_at"),
-            "standing_scope": dict(PNL_RANK_SCOPE),
-            "standing_stale": board.get("stale"), "standing_available": board.get("available"),
-            "stats_observed_at": stats.get("observed_at"), "stale": bool(board.get("stale") or stats.get("stale")),
-            "partial": not (board.get("available") and stats.get("available") and stats.get("trade_count") is not None)}

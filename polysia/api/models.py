@@ -146,15 +146,6 @@ class Market(Strict):
     asset_id: Asset
 
 
-class LeaderboardQuery(Strict):
-    period: Period = "week"
-    cursor: Cursor = None
-
-
-class TraderQuery(AddressQuery):
-    period: Period = "week"
-
-
 class Observed(Strict):
     source: str
     observed_at: Instant
@@ -169,12 +160,6 @@ class Ranking(Profile):
     rank: int | None
     pnl: Exact | None
     volume: Exact | None
-
-
-class Leaderboard(Observed):
-    period: Period
-    rows: list[Ranking]
-    next_cursor: Cursor | None
 
 
 class Metric(Strict):
@@ -370,25 +355,6 @@ class Standing(Page):
     address: Address
     observation_id: ObservationId | None
     projection: StandingEvidence | None
-
-
-class Statistics(Strict):
-    markets_traded: int | None
-    trade_count: int | None
-    trade_count_as_of: Instant | None
-    profile_wallet: Address | None
-
-
-class Trader(Observed, Ranking):
-    period: Period
-    volume_rank: int | None
-    stats: Statistics
-    standing_observed_at: Instant | None
-    standing_scope: Scope
-    standing_stale: bool | None
-    standing_available: bool | None
-    stats_observed_at: Instant | None
-    partial: bool
 
 
 class Search(Observed):

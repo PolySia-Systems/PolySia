@@ -28,7 +28,7 @@ def _release():
 
 RELEASE = _release()
 RESOURCE = Resource({"service.name": "polysia", "service.version": RELEASE or "working-copy"})
-SCOPES = frozenset(("leaderboard", "trader", "research", "selection", "settings", "draft", "preview",
+SCOPES = frozenset(("research", "selection", "settings", "draft", "preview",
                     "release-request", "release-status", "operations", "backup", "health", "workspace",
                     "public_read", "public_acquisition", "subscription_scan", "shadow_poll", "shadow_match", "other"))
 ACTIONS = {

@@ -270,7 +270,6 @@ def application(*, installed=False, provider=None, assets_root=graphical.ROOT, s
 
     include(research.router, dependencies=[Depends(isolated if sample else providers)])
     if not sample:
-        include(research.public, dependencies=[Depends(providers)])
         include(wallets.router, dependencies=[Depends(providers)])
         include(accounts.router)
         include(runs.router)

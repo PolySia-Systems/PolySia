@@ -13,11 +13,11 @@ The first save for a Predictions address preserves its original selection. Later
 
 Use RFC 3339 with an explicit zone, seconds 00–59 and up to six fractional digits. Require baseline time ≤ selection time < later read time for comparison. Waiting may reuse the receipt. Only changed rows carry movement, which must match both ranks exactly. Reject any inconsistent receipt before replacing the last confirmed result.
 
-## Compatible Predictions reads
+## Predictions reads
 
-The loopback API still supports `GET /api/leaderboard?period=week` and `GET /api/trader?address=0x…&period=week`. Both default to the weekly overall Predictions window. The board accepts its issued `cursor`. New clients can read the same page through `GET /api/explore-board?family=predictions&period=week&sort=pnl`, which also reports the scope and units.
+Use `GET /api/explore-board?family=predictions&period=week&sort=pnl` for the overall weekly board. Keep the same scope when following its `cursor`.
 
-The trader response combines a PnL standing and lifetime profile statistics. An unavailable source can leave a partial result. A missing rank or count stays null and a measured zero stays zero. When neither source supplies evidence, the response is 404 for confirmed absence or 503 if a read failed. New clients can request `explore-wallet` and the `statistics` panel of `explore-detail` independently. Only the scoped standing supplies a reference for saving a new selection.
+Read a wallet's standing from `explore-wallet` and lifetime statistics from the `statistics` panel of `explore-detail` independently. Keep the successful source visible when the other fails. Empty rows indicate absence, while a failed read returns 503. Keep unknown fields null and measured zeros numeric. Only the scoped standing supplies a reference for saving a new selection.
 
 Clients that need market rules request `X-PolySia-Position-Identity: 1` on the Predictions positions panel. An older response can omit identity fields. A null market identity means the lookup is unavailable. Use the returned identity as a unit. The V2 lookup checks the outcome position ID, while earlier markets use the token ID.
 
