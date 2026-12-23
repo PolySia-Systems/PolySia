@@ -439,6 +439,16 @@ class UpdaterOwnership(unittest.TestCase):
         install.state.mkdir()
         install.inbox.mkdir()
         install.manifest = install.root / "approved.json"
+        # The installed agent runs as root. The test runner owns its temporary
+        # directory, so model just the privileged owner and retain real link metadata.
+        self.lock_owner = 0
+        lstat = Path.lstat
+        def file_info(path):
+            info = lstat(path)
+            if path == install.state / "offer.lock":
+                return Mock(st_uid=self.lock_owner, st_mode=info.st_mode, st_nlink=info.st_nlink)
+            return info
+        self.enterContext(patch.object(Path, "lstat", file_info))
         self.old = install.root / "releases" / REVISION
         self.new = install.root / "releases" / self.target
         for directory in (self.old, self.new):
@@ -638,6 +648,13 @@ class UpdaterOwnership(unittest.TestCase):
                 del self.services[name]
             self.install.replace_services(dict(job, phase="applying"))
             self.assertEqual(self.publish.call_args.args[0]["phase"], "verified")
+
+    def test_stage_refuses_foreign_offer_lock_before_image_or_publication_changes(self):
+        self.lock_owner = 1001
+        (self.install.state / "offer.lock").touch()
+        with self.assertRaisesRegex(self.agent.UpdateError, "offer lock"):
+            self.stage()
+        self.no_effect()
 
     def test_idle_process_skips_only_a_missing_record(self):
         with patch.object(workspace, "inspect_many") as inspect:
