@@ -3,9 +3,10 @@ set -euo pipefail
 test "$POLYSIA_TEST_PROJECT" = "polysia-recovery-qa-${POLYSIA_TEST_REVISION:0:12}"
 test -z "$(docker compose ps -q --status running shadow-worker)"
 export POLYSIA_TEST_EFFECTS=1 POLYSIA_TEST_SHADOW=1
+export POLYSIA_REPLAY_FILE="$RUNNER_TEMP/replay.json"
+node --input-type=module -e 'import {verifyReplay} from "./frontend/tests/target.mjs"; verifyReplay(process.env)'
 docker compose -f compose.yaml -f tests/ci.compose.yaml run --rm --no-deps -T app \
   python -c "from tests.installed_shadow import seed; seed()"
-export POLYSIA_REPLAY_FILE="$RUNNER_TEMP/replay.json"
 (cd frontend && npm run required -- shadow)
 docker compose -f compose.yaml -f tests/ci.compose.yaml run --rm --no-deps -T app \
   python -c "from tests.installed_shadow import verify; verify()"

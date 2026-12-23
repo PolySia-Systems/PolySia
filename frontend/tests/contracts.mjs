@@ -440,6 +440,56 @@ test("directory and nullable wallet identity", () => {
   assert.equal(lookup(identity), false)
 })
 
+async function controlledServer() {
+  const { createServer } = await import("vite")
+  return createServer({
+    configFile: false,
+    plugins: [
+      {
+        name: "controlled-test-transport",
+        load(id) {
+          if (id.endsWith("/platform/transport/client.ts"))
+            return "export class ReadError extends Error {} export const replies=[]; export const policy=()=>({client:{get:()=>replies.shift(),post:()=>replies.shift()}})"
+        },
+      },
+    ],
+    resolve: { alias: { "@": resolve("src") } },
+    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
+    optimizeDeps: { noDiscovery: true },
+  })
+}
+
+test("generated shortlist responses preserve exact quotes, timing, budgets and capacity", async () => {
+  const { singleWalletCases } = await import("./shortlist.ts")
+  const { status200 } = await import("../src/generated/checks/researchShortlist.validator.js")
+  const server = await controlledServer()
+  try {
+    const { assess } = await server.ssrLoadModule("/src/features/builder/data/requests.ts")
+    const { ReadError, replies } = await server.ssrLoadModule("/src/platform/transport/client.ts")
+    const address = "0x" + "b".repeat(40)
+    const plan = { budget_usd: "50.00", entry_usd: "5.00", policy: "hold_to_resolution" }
+    const cases = singleWalletCases(address, plan)
+    assert.equal(cases.length, 74)
+    for (const [index, { response, expected }] of cases.entries()) {
+      // Match the exact representation received over JSON, including omitted fields.
+      const wire = JSON.parse(JSON.stringify(response))
+      let accepted = status200(wire)
+      if (accepted) {
+        try {
+          replies.push({ data: wire })
+          await assess({ addresses: [address], plan: { ...plan, policy: wire.policy } })
+        } catch (error) {
+          if (!(error instanceof ReadError)) throw error
+          accepted = false
+        }
+      }
+      assert.equal(accepted, expected, "Shortlist example " + index)
+    }
+  } finally {
+    await server.close()
+  }
+})
+
 test("exact initial capacity", () => {
   const initial = ajv.getSchema(uri + "#/components/schemas/InitialCapacity")
   const capacity = {
@@ -491,22 +541,7 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
       throw new Error(stage, { cause })
     }
   }
-  const { createServer } = await import("vite")
-  const server = await createServer({
-    configFile: false,
-    plugins: [
-      {
-        name: "controlled-export-transport",
-        load(id) {
-          if (id.endsWith("/platform/transport/client.ts"))
-            return "export class ReadError extends Error {} export const replies=[]; export const policy=()=>({client:{get:()=>replies.shift()}})"
-        },
-      },
-    ],
-    resolve: { alias: { "@": resolve("src") } },
-    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
-    optimizeDeps: { noDiscovery: true },
-  })
+  const server = await controlledServer()
   try {
     const { entryHistory, completedDays, ratio } =
       await server.ssrLoadModule("/src/domain/follower.ts")

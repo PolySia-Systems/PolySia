@@ -69,6 +69,8 @@ Required Python: unconditional module-level classes, distinct explicit methods, 
 
 For unknown impact/release use unfiltered [required CI](.github/workflows/ci.yml) on exact PR revision. Keep first failure/repro; group repeats by assertion/revision/environment/cause. Follow [CI qualification](#ci-qualification) for the installed image, detached core and physical recovery. Preserve ordered effects within each installation. Keep privileged steps out of personal checkouts.
 
+For local Shadow and Execution, set `POLYSIA_REPLAY_FILE` to a new absolute file in a writable, private temporary directory. Run Shadow first. Mount its result read-only at `/tmp/replay.json` in the test receiver. Use the same host file, QA project and release for Execution. A new Shadow run needs an unused path. [Preflight](frontend/tests/target.mjs) checks the path and handoff before browser work. The receiver checks the database match.
+
 Before database fixtures verify physical isolation of Compose/database/socket/app/worker/writers/credentials. Exact disposable project (`polysia-ci` or `polysia-` name with distinct `qa` segment), loopback origin, expected 40-hex revision. Verify ready Shadow, Live disabled, embedded revision; explicitly pass project, revision and opt-in flags. CI owns releases and commands.
 
 Within seven-day receipt retention retrieve `release-receipt-<run>-<attempt>`; match exact revision, image and locked source hashes. Separately verify provenance, required step conclusions, inventories and teardown.

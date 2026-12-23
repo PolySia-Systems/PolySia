@@ -4206,6 +4206,8 @@ test("installed copy rules follow the reviewed revision through a timed Replay",
     expect(last.fee_usd).toBe(cost)
     if (mode === cases[0][0]) {
       const match = {
+        project: process.env.POLYSIA_TEST_PROJECT,
+        release: process.env.POLYSIA_TEST_REVISION,
         account: id,
         draft: key,
         revision: report.config.members[key].revision,
