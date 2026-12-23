@@ -41,7 +41,7 @@ export default function Builder({
   openRun: (id: string) => void
 }) {
   const action = useActivation()
-  const state = useBuilder(zone, picks, !!action.stage, discover)
+  const state = useBuilder(zone, picks, !!action.stage, discover, active)
   const [expanded, expand] = useState("")
   const review = useRef<HTMLDivElement>(null)
   const title = useRef<HTMLHeadingElement>(null)
