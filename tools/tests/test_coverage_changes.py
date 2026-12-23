@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from tests.coverage_changes import browser_inputs, changes, host_cases, python_declarations
+from tests.coverage_changes import browser_inputs, changed_fields, changes, host_cases, python_declarations
 
 
 class CoverageChanges(unittest.TestCase):
@@ -32,6 +32,12 @@ class CoverageChanges(unittest.TestCase):
             helper.unlink()
             self.assertEqual({key[0] for key, *_ in changes(before, browser_inputs(root))},
                              {"frontend/tests/client.spec.ts", "frontend/tests/fixture.ts"})
+
+    def test_contract_review_reports_only_changed_fields(self):
+        before = {"paths": {"/api/a": [{"minimum": 1}]}, "retained": 3, "a~b": None}
+        after = {"retained": 3, "paths": {"/api/a": [{"minimum": True}]}}
+        self.assertEqual(list(changed_fields(before, after)), ["/a~0b", "/paths/~1api~1a/0/minimum"])
+        self.assertEqual(list(changed_fields(after, dict(reversed(after.items())))), [])
 
     def test_host_inventory_reports_moves_and_omissions(self):
         with TemporaryDirectory() as directory:

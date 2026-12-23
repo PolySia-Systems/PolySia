@@ -5,7 +5,7 @@ project="polysia-recovery-qa-${POLYSIA_TEST_REVISION:0:12}"
 printf 'POLYSIA_PROJECT=%s\nPOLYSIA_TEST_PROJECT=%s\n' "$project" "$project" >> "$GITHUB_ENV"
 release="$RUNNER_TEMP/polysia-release"
 mkdir "$release"
-git archive HEAD -o "$RUNNER_TEMP/source.tar"
+git -c core.autocrlf=false archive HEAD -o "$RUNNER_TEMP/source.tar"
 tar -xf "$RUNNER_TEMP/source.tar" -C "$release"
 test "$(cat "$release/polysia/release.txt")" = "$POLYSIA_TEST_REVISION"
 if [[ -n ${EVENT_BASE_SHA:-} ]]; then

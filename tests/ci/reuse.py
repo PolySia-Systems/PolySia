@@ -95,6 +95,9 @@ def integration(repo, pr, tree, get, download):
     require(set(receipt["cases"]) == {"host", "detached", "backend"} and
             all(re.fullmatch("verified [1-9][0-9]* [0-9a-f]{64}", v) for v in receipt["cases"].values()),
             "incomplete test evidence")
+    require(set(receipt["browsers"]) == {"controlled", "research", "shadow", "execution"}
+            and all(re.fullmatch("[0-9a-f]{64}", digest) for digest in receipt["browsers"].values()),
+            "incomplete browser results")
     require(receipt["inputs"]["polysia/release.txt"] == sha256((revision + "\n").encode()).hexdigest(),
             "release stamp mismatch")
     # Confirm the byte-level dependency and contract inputs in addition to the tree.

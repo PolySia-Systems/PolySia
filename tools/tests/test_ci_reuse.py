@@ -34,6 +34,7 @@ class Integration(TestCase):
         self.receipt = dict(revision=self.tested, candidate=self.candidate, run="102-2", inputs=inputs,
                             tests="sha256:" + "9" * 64, image="sha256:" + "8" * 64, assets="7" * 64,
                             cases={k: "verified 1 " + "6" * 64 for k in ("backend", "host", "detached")})
+        self.receipt["browsers"] = {mode: "4" * 64 for values in evidence.BROWSERS.values() for mode in values}
         self.api = {
             f"commits/{self.sha}/pulls": [self.pr],
             f"actions/workflows/ci.yml/runs?event=pull_request&head_sha={self.head}&per_page=1":
@@ -78,6 +79,7 @@ class Integration(TestCase):
             (self.candidate, {"pr": 42}), (self.archive, {"expired": True}),
             (self.archive, {"id": 99}), (self.archive, {"digest": "sha256:" + "3" * 64}),
             (self.report, {"expired": True}), (self.receipt, {"run": "102-1"}),
+            (self.receipt, {"browsers": {}}),
             (self.receipt, {"image": "sha256:" + "1" * 64}),
             (self.receipt, {"cases": {}}), (self.receipt["inputs"], {"uv.lock": "changed"}),
             *((job, {"conclusion": "skipped"}) for job in self.jobs),

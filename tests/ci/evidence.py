@@ -33,9 +33,13 @@ def identity(env):
                 inputs={p: sha256(Path(p).read_bytes()).hexdigest() for p in INPUTS})
 
 
+def browser_file(identity, mode):
+    return f"browser-{identity['run']}-{identity['revision']}-{mode}.txt"
+
+
 def files(lane, identity):
     for mode in BROWSERS.get(lane, ()):
-        yield f"browser-{identity['run']}-{identity['revision']}-{mode}.txt"
+        yield browser_file(identity, mode)
     yield from FILES.get(lane, ())
 
 
@@ -80,7 +84,14 @@ def reconcile(root, expected):
             copyfile(source, root / name)
     manifest = (root / "manifest.txt").read_bytes()
     require(manifest == (root / "assets.txt").read_bytes(), "Installed assets differ")
-    return dict(expected, cases=cases, assets=sha256(manifest).hexdigest())
+    # The native verifier checks these four digests against its reviewed inventory
+    # before the workflow can publish the receipt.
+    browsers = {}
+    for modes in BROWSERS.values():
+        for mode in modes:
+            browsers[mode] = (root / browser_file(expected, mode)).read_text()
+            require(re.fullmatch("[a-f0-9]{64}", browsers[mode]), "Invalid browser result")
+    return dict(expected, cases=cases, browsers=browsers, assets=sha256(manifest).hexdigest())
 
 
 def candidate(env):

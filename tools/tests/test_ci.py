@@ -20,12 +20,14 @@ class Qualification(unittest.TestCase):
             (self.root / (suite + ".log")).write_text("verified 1 " + "f" * 64)
         for lane in evidence.LANES:
             for name in evidence.files(lane, self.identity):
-                (self.root / name).write_bytes(b"fixture")
+                (self.root / name).write_bytes(b"a" * 64 if name.startswith("browser-") else b"fixture")
 
     def test_incomplete_or_replaced_results_do_not_qualify(self):
         for lane in evidence.LANES:
             evidence.record(self.root, lane, self.identity)
-        self.assertEqual(evidence.reconcile(self.root, self.identity)["image"], self.identity["image"])
+        proof = evidence.reconcile(self.root, self.identity)
+        self.assertEqual(proof["image"], self.identity["image"])
+        self.assertEqual(set(proof["browsers"]), {"controlled", "research", "shadow", "execution"})
         for key in ("run", "revision", "image", "tests", "inputs"):
             with self.subTest(key=key), self.assertRaisesRegex(ValueError, "identity"):
                 evidence.reconcile(self.root, {**self.identity, key: "changed"})

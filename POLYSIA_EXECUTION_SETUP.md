@@ -73,7 +73,7 @@ For local Shadow and Execution, set `POLYSIA_REPLAY_FILE` to a new absolute file
 
 Before database fixtures verify physical isolation of Compose/database/socket/app/worker/writers/credentials. Exact disposable project (`polysia-ci` or `polysia-` name with distinct `qa` segment), loopback origin, expected 40-hex revision. Verify ready Shadow, Live disabled, embedded revision; explicitly pass project, revision and opt-in flags. CI owns releases and commands.
 
-Within seven-day receipt retention retrieve `release-receipt-<run>-<attempt>`; match exact revision, image and locked source hashes. Separately verify provenance, required step conclusions, inventories and teardown.
+Within seven-day receipt retention retrieve `release-receipt-<run>-<attempt>`; match exact revision, image, locked source hashes and all four browser digests. Separately verify provenance, required step conclusions, inventories and teardown.
 
 ## Qualify the harness
 
@@ -87,7 +87,7 @@ Check [current state](docs/project-state.md), relevant [acceptance rows](docs/ac
 
 ## CI qualification
 
-Use `python tools/check.py --preview` to see local scope. Product Python needs the release interpreter and locked Grimp. In frontend, use the pinned Node version and `npm run contracts` before graph selection. Local diagnostics cannot replace Repository check.
+Use `python tools/check.py --preview` to see local scope. Product Python needs the release interpreter and locked Grimp. In frontend, use the pinned Node version and `npm run contracts` before graph selection. Local diagnostics cannot replace Repository check. When comparing an export across systems, use `git -c core.autocrlf=false archive` to preserve the committed bytes.
 
 Quick Install, host and frontend checks start together. The installed test image runs the offline architecture diagnostic. The full backend still executes every required case. The serial reference and the parallel trial share [the same checks](tests/ci/lane.sh). Run the CI workflow manually with the parallel input to compare them on the same revision. Keep `POLYSIA_PARALLEL_TRIAL` unset for serial PR and main runs until the [trial criteria](docs/acceptance.md#ci-qualification-trial) pass. Set it to `true` for parallel runs. Unset it and rerun the full workflow to roll back. Rerun all jobs together because evidence cannot cross attempts.
 
