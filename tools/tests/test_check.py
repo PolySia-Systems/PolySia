@@ -178,6 +178,18 @@ class FocusedFeedback(unittest.TestCase):
         for path in ("polysia/discovery_search.py", "polysia/__init__.py", "pyproject.toml", "uv.lock"):
             with self.subTest(path=path):
                 self.assertEqual(check.select({path})[0][0], check.ARCHITECTURE)
+        fixture = "frontend/tests/shortlist.ts"
+        spec = "frontend/tests/boundary.spec.ts"
+        with patch.object(check.subprocess, "run"), patch.object(
+            check.subprocess, "check_output", side_effect=["v26.15.1", '{"modules": []}']
+        ):
+            edges = check.browser_graph()
+        self.assertIn("frontend/tests/contracts.mjs", edges[fixture])
+        edges[fixture].add(spec)
+        with patch.object(check, "browser_graph", return_value=edges):
+            steps, _, _ = check.select({fixture})
+            order = [c[-1] for c in steps]
+            self.assertLess(order.index("verify-contracts"), order.index(Path(spec).name))
         with patch.object(check, "browser_graph", side_effect=ValueError("stale SDK")):
             steps, _, pending = check.select({"frontend/src/app/App.tsx"})
             self.assertIn(check.INCOMPLETE, pending)

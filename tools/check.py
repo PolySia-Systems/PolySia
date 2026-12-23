@@ -102,7 +102,7 @@ def browser_graph():
     if version != "v26.15.1":
         raise ValueError("Use Node 26.15.1 for the frontend dependency graph")
     subprocess.run(["node", "generator/generate.mjs", "--verify"], cwd=UI, timeout=30, check=True)
-    # Keep Node harnesses out of the TypeScript graph. They have their own native checks.
+    # Native suites also import test fixtures and load production modules through Vite.
     files = sorted(p.relative_to(UI).as_posix() for p in (UI / "tests").glob("*.ts*"))
     command = ["node", "node_modules/dependency-cruiser/bin/dependency-cruiser.mjs",
                "--config", ".dependency-cruiser.mjs", "--output-type", "json", "src", *files]
@@ -112,6 +112,12 @@ def browser_graph():
         # Vite substitutions are resolved at build time, outside the ESM graph.
         for entry in re.findall(r'resolve\(\s*"((?:tests|src)/[\w./-]+)"', (UI / path).read_text(encoding="utf-8")):
             edges["frontend/" + entry].add("frontend/" + path)
+    native_import = re.compile(r"""(?:\bfrom\s+|\b(?:import|ssrLoadModule)\(\s*)["']"""
+                               r"""((?:/src/|\.\.?/)[\w./-]+\.tsx?)["']""")
+    for harness in (UI / "tests").glob("*.mjs"):
+        for entry in native_import.findall(harness.read_text(encoding="utf-8")):
+            target = UI / entry[1:] if entry.startswith("/") else harness.parent / entry
+            edges[target.resolve().relative_to(ROOT).as_posix()].add(harness.relative_to(ROOT).as_posix())
     for module in graph["modules"]:
         for dep in module["dependencies"]:
             if dep.get("couldNotResolve"):
@@ -275,13 +281,14 @@ def plan(edits, python_graph, browser_graph):
         commands.append(("frontend", NPM, "run", "build"))
         prepared = True
     # Resolve the package's native checks and prepare their shared inputs once.
-    if any(p.startswith("frontend/tests/") and p.endswith(".mjs") for p in other):
+    native = {p for p in consumers if p.startswith("frontend/tests/") and p.endswith(".mjs")}
+    if native or any(p.startswith("frontend/tests/") and p.endswith(".mjs") for p in other):
         scripts = json.loads((UI / "package.json").read_text())["scripts"]
         for name, script in scripts.items():
             for suite in re.findall(r"node \.\./tests/host/required-host\.js (tests/[\w.-]+\.mjs)\b", script):
                 path = "frontend/" + suite
-                if path in other:
-                    other.remove(path)
+                if path in other or path in native:
+                    other.discard(path)
                     suites.append(name)
         # Installed sample consumers read the verified pipeline's stdin. Running
         # a browser reporter or a host test cannot supply that input.
