@@ -855,7 +855,7 @@ class Scheduled(TestCase):
                 events=[dict(e, price="0.70") if e["side"] == "BUY" else e for e in events],
                 account=dict(basis=basis),
             )
-        extended, panels = discovery_peers.priorities(panel)
+        extended, panels = discovery_peers.matched(discovery_peers.inputs(panel))
         self.assertEqual(len(extended), 4)
         self.assertEqual(len(panels), 2)
         self.assertEqual(extended[leaders[0]], panel_id)

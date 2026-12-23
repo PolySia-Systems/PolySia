@@ -64,7 +64,6 @@
   --base-curve: 0.5rem;
   --base-soft: 0 2px 4px #0f244406;
   --base-flat: none;
-  --base-raised: 0 1px 5px #0717301a;
 }
 
 /* Roles shared by the shell, domain blocks and portals. */
@@ -110,7 +109,6 @@
   --tint: var(--base-pastel);
   --tint-ink: var(--base-saturated);
   --elevation: var(--base-soft);
-  --lift: var(--base-raised);
 }
 .dark {
   color-scheme: dark;

@@ -60,8 +60,6 @@ function useClosed(address: string, dates?: Dates) {
       }
 }
 
-export type Result = ReturnType<typeof useClosed>
-
 export function useFollowerPair(addresses: string[]) {
   const [requested, request] = useState<{ addresses: string[]; dates: Dates }>()
   const dates =

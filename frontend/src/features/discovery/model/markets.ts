@@ -2,7 +2,6 @@ import { nameOf, walletSet, type WalletIdentity } from "@/domain/wallet"
 import type { ExploreBoardResponse as ResearchBoard, Publication } from "@/generated/api/types.gen"
 import { hasVolume, metricKeys } from "@/domain/ranking"
 export { hasVolume }
-export { metricKeys }
 export type Sample = import("@/generated/api/types.gen").DiscoverySample
 export type ResearchTrial = import("@/generated/api/types.gen").ResearchTrial
 export type Board = ResearchBoard & {

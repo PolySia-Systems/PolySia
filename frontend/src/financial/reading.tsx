@@ -165,7 +165,7 @@ function Trend({ series }: { series: Series }) {
 }
 
 // Only shorten scan labels. Inspection, assistive text and sort keep the exact value.
-export function scanLabel(raw: string, signed: boolean, average = false) {
+function scanLabel(raw: string, signed: boolean, average = false) {
   const scale = signedScale("1")
   const n = signedScale(raw)
   const abs = magnitude(n)
