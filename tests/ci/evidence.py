@@ -83,11 +83,20 @@ def reconcile(root, expected):
     return dict(expected, cases=cases, assets=sha256(manifest).hexdigest())
 
 
+def candidate(env):
+    digest = env["CANDIDATE_DIGEST"].removeprefix("sha256:")
+    require(re.fullmatch("[0-9a-f]{64}", digest), "Missing product digest")
+    return dict(pr=int(env["PR_NUMBER"] or 0), head=env["PR_HEAD"], base=env["PR_BASE"],
+                tree=env["SOURCE_TREE"], id=int(env["CANDIDATE_ID"]), digest="sha256:" + digest)
+
+
 if __name__ == "__main__":
     directory = Path(os.environ["RUNNER_TEMP"])
     build = identity(os.environ)
     if sys.argv[1:] == ["verify"]:
         receipt = reconcile(directory, build)
+        if os.environ.get("CANDIDATE_ID"):
+            receipt["candidate"] = candidate(os.environ)
         (directory / "release-receipt.json").write_text(json.dumps(receipt, sort_keys=True, indent=2))
     elif len(sys.argv) == 3 and sys.argv[1] == "record":
         record(directory, sys.argv[2], build)

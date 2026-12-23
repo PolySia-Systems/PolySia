@@ -90,3 +90,11 @@ Check [current state](docs/project-state.md), relevant [acceptance rows](docs/ac
 Use `python tools/check.py --preview` to see local scope. Product Python needs the release interpreter and locked Grimp. In frontend, use the pinned Node version and `npm run contracts` before graph selection. Local diagnostics cannot replace Repository check.
 
 Quick Install, host and frontend checks start together. The installed test image runs the offline architecture diagnostic. The full backend still executes every required case. The serial reference and the parallel trial share [the same checks](tests/ci/lane.sh). Run the CI workflow manually with the parallel input to compare them on the same revision. Keep `POLYSIA_PARALLEL_TRIAL` unset for serial PR and main runs until the [trial criteria](docs/acceptance.md#ci-qualification-trial) pass. Set it to `true` for parallel runs. Unset it and rerun the full workflow to roll back. Rerun all jobs together because evidence cannot cross attempts.
+
+### After a merge
+
+Only the [protected base verifier](tests/ci/reuse.py) can confirm integration. It checks a same-repository PR against its exact base, head, merged tree and complete successful workflow. Only application source changes can reuse that run. Missing proof, a direct push or a change to tests, contracts, workflows or build inputs requires full qualification.
+
+For an eligible merge, read `integration.json` and retrieve the original candidate by its artifact ID within seven days. Verify the ZIP digest before opening it. Use its `source.tar` and `app.tar.zst` together. Check the original revision in `polysia/release.txt` and the loaded Docker image ID against the receipt. Keep the original identity. If the artifact has expired or a new build is needed, run the full workflow manually on the intended revision. Set `POLYSIA_FORCE_FULL=true` to disable shortcuts.
+
+Only separately approved, non-operational notes under `docs/notes/` can use the documentation check. Set `POLYSIA_DOCS_APPROVED=true` only after reviewing their scope. Deletions, renames, mixed changes, guidance and shipped files require full checks. Documentation results cannot qualify a product.

@@ -3,7 +3,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main, chore/project-acceleration]
+    branches: [main]
   workflow_dispatch:
     inputs:
       parallel:
@@ -26,22 +26,72 @@ env:
   POLYSIA_TEST_RUN: ${{ github.run_id }}-${{ github.run_attempt }}
 
 jobs:
-  prepare:
-    name: Quick Install and early checks
+  route:
+    name: Verify integration or documentation scope
+    if: >-
+      vars.POLYSIA_FORCE_FULL != 'true' &&
+      (github.event_name == 'push' && github.ref_protected ||
+       github.event_name == 'pull_request' && vars.POLYSIA_DOCS_APPROVED == 'true')
     runs-on: ubuntu-latest
-    env:
-      PARALLEL: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/chore/project-acceleration' || github.event_name == 'workflow_dispatch' && inputs.parallel || github.event_name != 'workflow_dispatch' && vars.POLYSIA_PARALLEL_TRIAL == 'true') && 'true' || 'false' }}
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
     outputs:
-      parallel: ${{ steps.identity.outputs.parallel }}
-      app: ${{ steps.identity.outputs.app }}
-      tests: ${{ steps.identity.outputs.tests }}
-      transfer: ${{ steps.pack.outputs.digest }}
+      mode: ${{ steps.select.outputs.mode }}
     steps:
       - &checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Read the verifier from the previous protected base
+        id: select
+        env:
+          GH_TOKEN: ${{ github.event_name == 'push' && github.token || '' }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          NOTES_APPROVED: ${{ vars.POLYSIA_DOCS_APPROVED }}
+        run: |
+          set -euo pipefail
+          if git show "$BASE:tests/ci/reuse.py" > "$RUNNER_TEMP/verify.py"; then
+            python3 -I "$RUNNER_TEMP/verify.py"
+          else
+            echo "mode=full" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Check approved notes and every referenced destination
+        if: steps.select.outputs.mode == 'docs'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          git diff --check "$BASE" HEAD
+          python3 -m unittest tools.tests.test_guidance
+      - name: Record integration without rebuilding the qualified product
+        if: steps.select.outputs.mode == 'integration'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: integration-${{ env.POLYSIA_TEST_RUN }}
+          path: ${{ runner.temp }}/integration.json
+          if-no-files-found: error
+          retention-days: 7
+
+  prepare:
+    needs: route
+    if: >-
+      !cancelled() && (needs.route.result == 'skipped' ||
+      needs.route.result == 'success' && needs.route.outputs.mode == 'full')
+    name: Quick Install and early checks
+    runs-on: ubuntu-latest
+    env:
+      PARALLEL: ${{ (github.event_name == 'workflow_dispatch' && inputs.parallel || github.event_name != 'workflow_dispatch' && vars.POLYSIA_PARALLEL_TRIAL == 'true') && 'true' || 'false' }}
+    outputs:
+      parallel: ${{ steps.identity.outputs.parallel }}
+      app: ${{ steps.identity.outputs.app }}
+      tests: ${{ steps.identity.outputs.tests }}
+      candidate: ${{ steps.candidate.outputs.artifact-id }}
+      digest: ${{ steps.candidate.outputs.artifact-digest }}
+      transfer: ${{ steps.pack.outputs.digest }}
+    steps:
+      - *checkout
       - name: Compare and export the exact source
         env:
           EVENT_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || 'manual' }}
@@ -85,6 +135,34 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
+      - name: Save the exact product for eligible merges or manual qualification
+        id: bundle
+        if: >-
+          github.event_name == 'workflow_dispatch' ||
+          github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if [[ -n $BASE ]]; then
+            kind=$(python3 -c 'from tests.ci.reuse import scope; import os; print(scope(os.environ["BASE"], "HEAD"))')
+            if [[ $kind != product ]]; then exit 0; fi
+          fi
+          test "$(docker image inspect -f '{{.Id}}' polysia-ci-tested-app)" = "$APP_IMAGE"
+          mkdir "$RUNNER_TEMP/candidate"
+          cp "$RUNNER_TEMP/source.tar" "$RUNNER_TEMP/candidate/"
+          docker save polysia-ci-tested-app | zstd -T0 -1 > "$RUNNER_TEMP/candidate/app.tar.zst"
+          echo "image=${APP_IMAGE#sha256:}" >> "$GITHUB_OUTPUT"
+      - name: Keep the original archive and image together
+        if: steps.bundle.outputs.image != ''
+        id: candidate
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: candidate-${{ env.POLYSIA_TEST_RUN }}-${{ steps.bundle.outputs.image }}
+          path: ${{ runner.temp }}/candidate/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
       - &cleanup
         name: Release the isolated project
         if: always() && env.POLYSIA_PROJECT != ''
@@ -99,7 +177,7 @@ jobs:
 
   qualify:
     needs: prepare
-    if: needs.prepare.outputs.parallel == 'true'
+    if: "!cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.parallel == 'true'"
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -135,9 +213,9 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  repository-check:
-    name: Repository check
-    if: always()
+  full:
+    name: Full qualification
+    if: always() && needs.prepare.result == 'success'
     needs: [prepare, qualify]
     runs-on: ubuntu-latest
     env:
@@ -165,6 +243,12 @@ jobs:
           path: ${{ runner.temp }}/incoming
           digest-mismatch: error
       - name: Reconcile the five outcomes, shipped assets and browser partitions
+        env:
+          CANDIDATE_ID: ${{ needs.prepare.outputs.candidate }}
+          CANDIDATE_DIGEST: ${{ needs.prepare.outputs.digest }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
         working-directory: ${{ runner.temp }}/polysia-release
         run: |
           set -euo pipefail
@@ -177,6 +261,8 @@ jobs:
             test ! -e "$RUNNER_TEMP/records/$lane"
             mv "$evidence" "$RUNNER_TEMP/records/$lane"
           done
+          SOURCE_TREE=$(git -C "$GITHUB_WORKSPACE" rev-parse 'HEAD^{tree}')
+          export SOURCE_TREE
           python3 tests/ci/evidence.py verify
           cd frontend
           node tests/check-browser.mjs verify
@@ -192,3 +278,33 @@ jobs:
             ${{ runner.temp }}/discovery.txt
           if-no-files-found: error
           retention-days: 7
+
+  repository-check:
+    name: Repository check
+    if: always()
+    needs: [route, prepare, qualify, full]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require exactly the checks due for this revision
+        env:
+          MODE: ${{ needs.route.outputs.mode }}
+          ROUTE: ${{ needs.route.result }}
+          PREPARE: ${{ needs.prepare.result }}
+          QUALIFY: ${{ needs.qualify.result }}
+          PARALLEL: ${{ needs.prepare.outputs.parallel }}
+          FULL: ${{ needs.full.result }}
+          EVENT: ${{ github.event_name }}
+          PROTECTED: ${{ github.ref_protected }}
+          NOTES_APPROVED: ${{ vars.POLYSIA_DOCS_APPROVED }}
+        run: |
+          set -euo pipefail
+          case "$ROUTE:$MODE:$PREPARE:$QUALIFY:$FULL" in
+            skipped::success:success:success|success:full:success:success:success) ;;
+            skipped::success:skipped:success|success:full:success:skipped:success)
+              test "$PARALLEL" = false ;;
+            success:integration:skipped:skipped:skipped)
+              test "$EVENT:$PROTECTED" = push:true ;;
+            success:docs:skipped:skipped:skipped)
+              test "$NOTES_APPROVED" = true ;;
+            *) echo "::error::Missing checks, incomplete cleanup or invalid qualification"; exit 1 ;;
+          esac
