@@ -10,6 +10,12 @@ Check the trusted source release, receipt and archive digest before restoring in
 
 Never attach an old database or socket volume to another major, edit an archive header, or stage a database switch as an application update. A Git revert cannot restore the database. Keep the original release and storage available for recovery. Use a distinct project and free ports for new installations. If setup encounters resources of uncertain ownership, verify the original project, release, mounts and writers before proceeding.
 
+## Database logs on a fresh installation
+
+On a new project Docker keeps two rotating JSON log files per service (2 MB each) for PostgreSQL, the app and the worker. Inspect recent startup errors with `docker compose logs --tail 100 db` from the matching release and project. Save needed diagnostics privately before rotation.
+
+The Compose file is part of the update compatibility check. Keep an existing installation on its matching release if the file differs. Qualify this change on a separate fresh project with a verified restore and paused entries. Preserve the original storage and rollback release. Never recreate the active database to change its log settings.
+
 ## Create and keep a recoverable copy
 
 ```sh
