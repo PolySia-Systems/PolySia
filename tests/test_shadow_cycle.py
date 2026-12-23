@@ -518,8 +518,9 @@ class ShadowCycle(unittest.TestCase):
                 else:
                     return poll(run)
         from polysia.shadow_directory import run_page
+        from tests.research_fixture import listed_run
         def listed():
-            return next(row for row in run_page({})["runs"] if row["id"] == str(run))
+            return listed_run(run_page, "runs", run)
         attempt(1)
         prior = report(run)["control_version"]
         self.assertNotIn("interrupted_ms", listed())

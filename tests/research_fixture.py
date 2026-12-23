@@ -168,3 +168,18 @@ def post_reviewed(client, path, *, json):
     preview = client.post("/api/joint-review", json=json)
     preview.raise_for_status()
     return client.post(path, json=dict(json, review=preview.json()["review"]))
+
+
+def listed_run(fetch, key, run, **fields):
+    """The disposable database can contain more than one page of newer runs."""
+    seen = set()
+    while True:
+        page = fetch(fields)
+        for row in page[key]:
+            if row["id"] == str(run):
+                return row
+        cursor = page["next_cursor"]
+        if not cursor or cursor in seen:
+            raise AssertionError(f"Run {run} missing from {key}")
+        seen.add(cursor)
+        fields["cursor"] = cursor

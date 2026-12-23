@@ -16,7 +16,7 @@ from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 from polysia import foundation, joint_forward as forward, joint_shadow as joint, shadow_worker
-from tests.research_fixture import A, B, reviewed, save_draft, save_selection, trade
+from tests.research_fixture import A, B, listed_run, reviewed, save_draft, save_selection, trade
 from polysia.shadow_public import fetch as sdk_fetch
 from polysia.shadow_store import ObsoletePoll, create, now_ms, subscribe
 
@@ -152,15 +152,7 @@ class Forward(unittest.TestCase):
         from polysia.joint_workspace import listing
         run,gen = self.new()
         def listed():
-            fields = {"mode": "joint_shadow_forward"}
-            while True:
-                page = listing(fields)
-                for row in page["accounts"]:
-                    if row["id"] == str(run):
-                        return row
-                self.assertIsNotNone(page["next_cursor"], "Missing forward account")
-                self.assertNotEqual(page["next_cursor"], fields.get("cursor"))
-                fields["cursor"] = page["next_cursor"]
+            return listed_run(listing, "accounts", run, mode="joint_shadow_forward")
         prior = joint.report(run)["version"]
         self.feed[A] = TimeoutError()
         self.round(run,gen)
