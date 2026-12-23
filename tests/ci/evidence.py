@@ -82,6 +82,9 @@ def reconcile(root, expected):
             source = folder / name
             require(source.is_file() and not source.is_symlink() and source.stat().st_size, "Invalid " + name)
             copyfile(source, root / name)
+    recovery = json.loads((root / "recovery-receipt.txt").read_bytes())
+    require(all(recovery.get(key) == expected[key] for key in ("revision", "image")),
+            "Recovery tested a different build")
     manifest = (root / "manifest.txt").read_bytes()
     require(manifest == (root / "assets.txt").read_bytes(), "Installed assets differ")
     # The native verifier checks these four digests against its reviewed inventory

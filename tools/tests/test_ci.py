@@ -1,5 +1,6 @@
 """Only complete and consistent receipts can qualify the archived product."""
 
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -22,6 +23,9 @@ class Qualification(unittest.TestCase):
             for name in evidence.files(lane, self.identity):
                 (self.root / name).write_bytes(b"a" * 64 if name.startswith("browser-") else b"fixture")
 
+        self.recovery = {key: self.identity[key] for key in ("image", "revision")}
+        (self.root / "recovery-receipt.txt").write_text(json.dumps(self.recovery))
+
     def test_incomplete_or_replaced_results_do_not_qualify(self):
         for lane in evidence.LANES:
             evidence.record(self.root, lane, self.identity)
@@ -31,6 +35,12 @@ class Qualification(unittest.TestCase):
         for key in ("run", "revision", "image", "tests", "inputs"):
             with self.subTest(key=key), self.assertRaisesRegex(ValueError, "identity"):
                 evidence.reconcile(self.root, {**self.identity, key: "changed"})
+        recovery = self.root / "records/recovery/recovery-receipt.txt"
+        for key in ("revision", "image"):
+            recovery.write_text(json.dumps({**self.recovery, key: "changed"}))
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "Recovery"):
+                evidence.reconcile(self.root, self.identity)
+        recovery.write_text(json.dumps(self.recovery))
         assets = self.root / "records/browser/assets.txt"
         assets.write_bytes(b"changed")
         with self.assertRaisesRegex(ValueError, "assets"):
