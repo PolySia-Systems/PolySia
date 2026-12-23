@@ -1,6 +1,8 @@
 import type { VisitLink } from "@/workspace/navigation"
 import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible"
 import { useLayoutEffect, useRef, useState } from "react"
+import { PageHeading, PageTools, matchesList } from "@/workspace/page-tools"
+import { Bookmark as BookmarkIcon } from "lucide-react"
 import { WorkspaceNotice } from "@/workspace/shell"
 import type { Target } from "@/domain/target"
 import { Alert } from "@/components/ui/alert"
@@ -31,7 +33,8 @@ function Bookmark({
   active,
   showHidden,
   identities,
-}: Props & { record: Saved; showHidden: boolean; identities: WalletSet }) {
+  match,
+}: Props & { match: boolean; record: Saved; showHidden: boolean; identities: WalletSet }) {
   const state = useBookmark(record)
   const [opened, setOpened] = useState(false)
   const detail = useRef<HTMLDivElement>(null)
@@ -47,7 +50,14 @@ function Bookmark({
         }}
       />
     ) : null
-  if (!record.visible && !showHidden && !state.dirty && !opened) return null
+  if (
+    (!match || (!record.visible && !showHidden)) &&
+    !state.dirty &&
+    !state.busy &&
+    !state.pending &&
+    !opened
+  )
+    return null
   return (
     <Collapsible
       open={opened}
@@ -76,7 +86,11 @@ export default function Library({
   discovery,
 }: Props & { discovery: VisitLink }) {
   const [showHidden, setShowHidden] = useState(false)
+  const focusSearch = useRef<() => void>(null)
+  const [query, change] = useState("")
   const saved = useSaved()
+  const matches = (row: Saved) => matchesList(query, row.address, row.name, row.label, row.note)
+  const shown = saved.data?.filter((row) => (row.visible || showHidden) && matches(row)).length ?? 0
   const identities = walletSet(saved.data?.map((row) => row.address) ?? [])
   const hidden = saved.data?.filter((s) => !s.visible).length ?? 0
   const title = useRef<HTMLHeadingElement>(null)
@@ -85,9 +99,19 @@ export default function Library({
   }, [active])
   return (
     <div hidden={!active}>
-      <h1 tabIndex={-1} ref={title}>
-        Research library
-      </h1>
+      {active && (
+        <PageTools
+          focusSearch={focusSearch}
+          heading={
+            <PageHeading headingRef={title} title="Research library" count={saved.data && shown} />
+          }
+          label="Filter saved research"
+          placeholder="Filter by name, address or note…"
+          query={query}
+          change={change}
+          matches={shown}
+        />
+      )}
       <p className="text-muted-foreground my-3">
         Compare saved evidence with a fresh observation. Notes stay private to this workspace.
       </p>
@@ -107,12 +131,30 @@ export default function Library({
             )}
           </div>
           {saved.data?.length === 0 && !saved.error && (
-            <p>
-              <a {...discovery}>Open Discovery</a> Choose a trader and review the wallet standing to
-              save your first bookmark.
-            </p>
+            <div className="flex flex-col items-center text-center gap-3 py-12 px-4">
+              <BookmarkIcon aria-hidden className="size-7 text-primary" />
+              <p className="max-w-sm text-pretty text-sm text-muted-foreground">
+                Choose a trader in Discovery and review the wallet standing to save your first
+                bookmark.
+              </p>
+              <a {...discovery}>Open Discovery</a>
+            </div>
           )}
-          {saved.data?.some((row) => row.visible || showHidden) && (
+          {!!saved.data?.length && query.trim() && shown === 0 && (
+            <div className="flex flex-wrap gap-3 items-center py-4">
+              <span>No matches in saved research. Open records stay available.</span>
+              <Button
+                variant="outline"
+                onClick={() => {
+                  change("")
+                  focusSearch.current?.()
+                }}
+              >
+                Show all records
+              </Button>
+            </div>
+          )}
+          {shown > 0 && (
             <div
               aria-hidden
               className="hidden @min-[51rem]:grid grid-cols-[minmax(0,1fr)_21rem_8rem_8rem] gap-3 pe-6 bg-muted py-2 mt-4 text-caption text-muted-foreground"
@@ -126,6 +168,7 @@ export default function Library({
           {saved.data?.map((record) => (
             <Bookmark
               key={record.family + record.address}
+              match={matches(record)}
               {...{ active, record, zone, build, showHidden, resume, identities }}
             />
           ))}

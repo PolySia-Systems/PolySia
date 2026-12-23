@@ -1,10 +1,12 @@
 import { useFollowerPair } from "./use-closed"
-import { useState } from "react"
+import { useMemo, useState } from "react"
+import type { Board } from "../model/markets"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useRecord } from "@/platform/workspace/use-record"
 import { workspaceQuery, publishPreferences, disputedPreferences } from "@/platform/workspace/query"
 import { saveOptions, type Options } from "@/platform/workspace/options"
 import {
+  orderHeld,
   preset,
   layoutKey,
   historyReading,
@@ -23,7 +25,9 @@ function decode(key: string): TableLayout {
 export function useColumns(
   addresses: string[],
   active: string | undefined,
-  standings: Observation[]
+  standings: Observation[],
+  recorded: boolean,
+  board?: Board
 ) {
   const pair = useFollowerPair(addresses)
   const retained = [
@@ -77,10 +81,31 @@ export function useColumns(
     },
     selection
   )
-  const [question, choose] = useState<Question>("personal")
+  const [chosen, setQuestion] = useState<Question>()
+  const [ordering, setOrdering] = useState<Pick<TableLayout, "sort" | "descending">>()
+  const question =
+    chosen ?? (now?.preferences.discovery_layout?.predictions_advanced ? "personal" : "all")
+  function choose(q: Question) {
+    setQuestion(q)
+    setOrdering(undefined)
+  }
   const [open, setOpen] = useState(false)
   const personal = decode(editor.current.key)
-  const applied = preset(question, personal)
+  // An unconfigured first visit can lead with comparable buyer evidence.
+  // Never infer priority from the all-time ranking or override a saved sort.
+  const comparable = useMemo(
+    () =>
+      recorded &&
+      board?.discovery?.window.order === "seed" &&
+      !orderHeld(board, "priority", new Map()),
+    [board, recorded]
+  )
+  const base = preset(question, personal)
+  const initial =
+    question === "all" && comparable && !base.sort
+      ? { sort: "priority" as const, descending: true }
+      : undefined
+  const applied = { ...base, ...(ordering ?? initial) }
   const staged = decode(editor.input.key)
   const blocked = !now || disputedPreferences(client)
   const change = (input: TableLayout) => editor.change({ ...editor.input, key: layoutKey(input) })
@@ -96,12 +121,21 @@ export function useColumns(
     results:
       question === "study"
         ? undefined
-        : question === "dated"
+        : question === "all" && recorded
           ? new Map<string, never>()
           : pair.results,
     question,
     choose,
     applied,
+    clearSort: () => setOrdering({ sort: null, descending: true }),
+    sortPage(key: NonNullable<TableLayout["sort"]>, descending?: boolean) {
+      if (descending !== undefined) {
+        setOrdering({ sort: key, descending })
+        return
+      }
+      const current = applied.sort === key
+      setOrdering({ sort: current && !applied.descending ? null : key, descending: !current })
+    },
     staged,
     personal,
     open,
@@ -126,4 +160,4 @@ export function useColumns(
     },
   }
 }
-export type Columns = ReturnType<typeof useColumns>
+export type Columns = ReturnType<typeof useColumns> & { overview?: boolean }

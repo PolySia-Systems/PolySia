@@ -76,6 +76,24 @@ export function useReviewFocus<Args extends unknown[]>(
   }
 }
 
+// Keep the full hit target. The painted surface sits inside it, so a
+// short label never needs a tall box or a stretched drop-down.
+const insetFace =
+  "relative isolate min-h-target border-0 shadow-none bg-transparent before:pointer-events-none before:absolute before:-z-10 before:inset-x-0 before:inset-y-1 before:rounded-control motion-safe:before:transition-colors "
+
+export const toolbar = {
+  group: insetFace + "p-0 px-0.5 before:bg-muted before:ring-1 before:ring-border",
+  option:
+    insetFace +
+    "px-2.5 gap-1.5 text-caption data-pressed:bg-transparent data-pressed:text-foreground data-pressed:font-semibold data-pressed:shadow-none before:inset-y-1.5 data-pressed:before:bg-background data-pressed:before:shadow-pressed @max-[36rem]:text-xs @max-[36rem]:px-2!",
+  field:
+    insetFace +
+    "w-fit shrink gap-1.5 px-2 py-1 text-caption hover:bg-transparent hover:before:bg-muted @max-[36rem]:text-xs @max-[36rem]:before:border @max-[36rem]:before:border-border @max-[36rem]:before:bg-surface",
+  action:
+    insetFace +
+    "px-3 text-caption text-action-ink hover:bg-transparent before:bg-action hover:before:bg-action/90 disabled:before:bg-muted disabled:text-muted-foreground @max-[36rem]:px-2.5 @max-[36rem]:text-xs",
+}
+
 type Choice<K extends string> = {
   className?: string
   disabled?: boolean
@@ -93,16 +111,24 @@ export function ChoiceMenu<K extends string>({
   onChange,
   icon,
   prefix,
+  selectedLabel,
+  valueClassName,
   unavailable,
+  hideOption,
   placeholder,
   disabled,
 }: Choice<K> & {
   icon?: ReactNode
   prefix?: string
+  selectedLabel?: string
+  valueClassName?: string
   unavailable?: (key: K) => boolean
+  hideOption?: (key: K) => boolean
   placeholder?: string
 }) {
-  const items = (Object.keys(options) as K[]).map((key) => ({ label: options[key], value: key }))
+  const items = (Object.keys(options) as K[])
+    .filter((key) => !hideOption?.(key))
+    .map((key) => ({ label: options[key], value: key }))
   return (
     <Select
       disabled={disabled}
@@ -120,8 +146,8 @@ export function ChoiceMenu<K extends string>({
         aria-label={label}
       >
         {icon}
-        <SelectValue placeholder={placeholder}>
-          {prefix ? prefix + options[value] : undefined}
+        <SelectValue className={valueClassName} placeholder={placeholder}>
+          {selectedLabel ?? (prefix ? prefix + options[value] : undefined)}
         </SelectValue>
       </SelectTrigger>
       <SelectContent align="end" alignItemWithTrigger={false}>

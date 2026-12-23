@@ -1,8 +1,21 @@
-import { ArrowUp, ArrowDown, Pin, PinOff, SlidersHorizontal, X } from "lucide-react"
+import {
+  TableProperties,
+  Layers,
+  ChartNoAxesCombined,
+  ShieldCheck,
+  Columns3,
+  FlaskConical,
+  ArrowUp,
+  ArrowDown,
+  Pin,
+  PinOff,
+  SlidersHorizontal,
+  X,
+} from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { FieldSet } from "@/components/ui/field"
 import { Alert } from "@/components/ui/alert"
-import { ChoiceMenu } from "@/components/controls"
+import { ChoiceMenu, Segments, toolbar as toolbarStyle } from "@/components/controls"
 import {
   Sheet,
   SheetTitle,
@@ -17,13 +30,12 @@ import {
   fields,
   groups,
   ids,
-  observed,
+  observeRows,
   orderHeld,
   preset,
   questions,
   type Question,
   visible,
-  size,
   type FieldId,
   type TableLayout,
 } from "../model/columns"
@@ -32,25 +44,67 @@ import type { Board, Trader } from "../model/markets"
 import { WalletReference } from "@/financial/identity"
 import { walletSet } from "@/domain/wallet"
 
-function QuestionMenu({ columns, boards }: { columns: Columns; boards: Board[] }) {
-  const visible = (field: "study" | "automatic") =>
-    boards.some((b) => b.discovery?.buyers.some((buyer) => buyer[field]))
+function QuestionMenu({
+  columns,
+  boards,
+  toolbar,
+}: {
+  columns: Columns
+  boards: Board[]
+  toolbar?: boolean
+}) {
+  const hasStudy = boards.some((b) => b.discovery?.buyers.some((buyer) => buyer.study))
   const options = {
     ...questions,
-    ...((visible("automatic") || columns.question === "dated") && { dated: "Dated sample" }),
-    ...((visible("study") || columns.question === "study") && { study: "Test simulation" }),
+    ...((hasStudy || columns.question === "study") && { study: "Test simulation" }),
   }
+  const extended = "study" in options
   return (
-    <ChoiceMenu<Question>
-      label="Research view"
-      onChange={columns.choose}
-      value={columns.question}
-      options={options as Record<Question, string>}
-    />
+    <>
+      {toolbar && (
+        <Segments<Question>
+          label="Research view"
+          className={
+            "bg-transparent p-0 gap-0.5 " +
+            (extended ? "@max-[78rem]:hidden" : "@max-[69rem]:hidden")
+          }
+          icons={{
+            all: <TableProperties aria-hidden />,
+            trader: <ChartNoAxesCombined aria-hidden />,
+            copy: <Layers aria-hidden />,
+            risk: <ShieldCheck aria-hidden />,
+            personal: <Columns3 aria-hidden />,
+            study: <FlaskConical aria-hidden />,
+          }}
+          itemClassName="text-caption! gap-1.5 px-2 text-muted-foreground rounded-none border-b-2 border-transparent data-pressed:border-primary data-pressed:text-primary data-pressed:bg-transparent data-pressed:font-semibold data-pressed:shadow-none! hover:bg-muted"
+          options={options}
+          value={columns.question}
+          onChange={columns.choose}
+        />
+      )}
+      <ChoiceMenu<Question>
+        className={
+          toolbar
+            ? (extended ? "@min-[78rem]:hidden " : "@min-[69rem]:hidden ") +
+              toolbarStyle.field +
+              " @max-[36rem]:[&>svg:first-child]:hidden"
+            : undefined
+        }
+        icon={
+          toolbar ? (
+            <>
+              <TableProperties />
+              <span className="@max-[57rem]:hidden text-muted-foreground">View</span>
+            </>
+          ) : undefined
+        }
+        label="Research view"
+        onChange={columns.choose}
+        value={columns.question}
+        options={options as Record<Question, string>}
+      />
+    </>
   )
-}
-function coverage(board: Board, key: FieldId, c: Columns) {
-  return board.rows.filter((r) => observed(board, r, key, c.results).value !== undefined).length
 }
 function EditField({ id, index, columns }: { id: FieldId; index: number; columns: Columns }) {
   const { staged: t, change } = columns
@@ -66,9 +120,10 @@ function EditField({ id, index, columns }: { id: FieldId; index: number; columns
   }
   const width = String(t.widths[id] ?? "auto")
   const options: Record<string, string> = {
-    auto: "Auto · " + size({ ...t, widths: {} }, id) + " px",
+    auto: "Auto",
   }
-  for (const n of [128, 160, 192, 224, 256, 320, 400, 480, size(t, id)]) options[n] = n + " px"
+  for (const n of [128, 160, 192, 224, 256, 320, 400, 480, t.widths[id]])
+    if (n) options[n] = n + " px"
   return (
     <div className="flex flex-wrap items-center justify-between gap-x-2 py-2">
       <div className="min-w-0">
@@ -141,30 +196,53 @@ function description(layout: TableLayout) {
       .join(", ") || "Identity only"
   )
 }
-export function ColumnTools({ columns: c, board }: { columns: Columns; board: Board }) {
+export function ColumnTools({
+  columns: c,
+  board,
+  count,
+}: {
+  columns: Columns
+  board: Board
+  count: number
+}) {
   const { staged: t, editor: e } = c
   const selected = visible(t)
   const held = !!e.pending || e.busy
   const inactive = (key: FieldId) => orderHeld(board, key, c.results, c.pair.compatible)
+  const read = observeRows(board, c.results)
+  const coverage = (key: FieldId) =>
+    board.rows.filter((r) => read(r, key).value !== undefined).length
   const sortOptions: Record<string, string> = { none: "Original order" }
-  for (const key of ids)
-    if (t.sort === key || (coverage(board, key, c) && !inactive(key)))
-      sortOptions[key] = fields[key][0] + (inactive(key) ? " · Inactive" : "")
+  if (c.open)
+    for (const key of ids)
+      if (t.sort === key || (coverage(key) && !inactive(key)))
+        sortOptions[key] = fields[key][0] + (inactive(key) ? " · Inactive" : "")
   return (
-    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-      <QuestionMenu columns={c} boards={[board]} />
+    <div className="flex flex-wrap min-w-0 items-center gap-1 @min-[57rem]:flex-auto">
+      <QuestionMenu toolbar columns={c} boards={[board]} />
       <Sheet open={c.open} onOpenChange={(open) => (open ? c.customize() : c.close())}>
-        <SheetTrigger render={<Button variant="outline" />}>
-          <SlidersHorizontal />
-          Customize
+        <SheetTrigger
+          render={
+            <Button
+              variant="ghost"
+              title="Customize"
+              className={
+                toolbarStyle.field +
+                " before:border before:border-border before:bg-surface @min-[57rem]:ms-auto @max-[57rem]:px-0 @max-[57rem]:size-target"
+              }
+            />
+          }
+        >
+          <SlidersHorizontal aria-hidden />
+          <span className="@max-[57rem]:sr-only">Customize</span>
         </SheetTrigger>
         <SheetContent className="w-full max-w-[38rem]" showCloseButton={!held}>
           <SheetHeader>
             <SheetTitle>Research columns</SheetTitle>
             <SheetDescription>
-              {selected.length} of {ids.length} selected · Counts cover the {board.rows.length}{" "}
-              traders shown. The address stays anchored. Narrow tables move extra measures into
-              trader details.
+              {selected.length} of {ids.length} selected · Counts cover all {board.rows.length}{" "}
+              traders on this page. {count} visible. The address stays anchored. On phones the
+              selected measures appear under each trader.
             </SheetDescription>
           </SheetHeader>
           <FieldSet disabled={held} className="grid gap-3 min-w-0">
@@ -196,42 +274,43 @@ export function ColumnTools({ columns: c, board }: { columns: Columns; board: Bo
                 <EditField key={id} id={id} index={i} columns={c} />
               ))}
             </div>
-            {groups.map((label, i) => {
-              const available = ids.filter((k) => fields[k][1] === i && t.hidden.includes(k))
-              return (
-                available.length > 0 && (
-                  <div key={label}>
-                    <h3>{label}</h3>
-                    {available.map((k) => (
-                      <div
-                        key={k}
-                        className="flex flex-wrap items-center justify-between gap-x-3 py-1"
-                      >
-                        <div className="min-w-0 flex-1">
-                          <span>{fields[k][0]}</span>
-                          <p className="text-muted-foreground text-caption">
-                            {fields[k][2]} · {coverage(board, k, c)}/{board.rows.length} available
-                          </p>
-                        </div>
-                        <Button
-                          variant="outline"
-                          aria-label={"Show " + fields[k][0]}
-                          onClick={() =>
-                            c.change({
-                              ...t,
-                              order: [...selected, k, ...t.hidden.filter((x) => x !== k)],
-                              hidden: t.hidden.filter((x) => x !== k),
-                            })
-                          }
+            {c.open &&
+              groups.map((label, i) => {
+                const available = ids.filter((k) => fields[k][1] === i && t.hidden.includes(k))
+                return (
+                  available.length > 0 && (
+                    <div key={label}>
+                      <h3>{label}</h3>
+                      {available.map((k) => (
+                        <div
+                          key={k}
+                          className="flex flex-wrap items-center justify-between gap-x-3 py-1"
                         >
-                          Show
-                        </Button>
-                      </div>
-                    ))}
-                  </div>
+                          <div className="min-w-0 flex-1">
+                            <span>{fields[k][0]}</span>
+                            <p className="text-muted-foreground text-caption">
+                              {fields[k][2]} · {coverage(k)}/{board.rows.length} available
+                            </p>
+                          </div>
+                          <Button
+                            variant="outline"
+                            aria-label={"Show " + fields[k][0]}
+                            onClick={() =>
+                              c.change({
+                                ...t,
+                                order: [...selected, k, ...t.hidden.filter((x) => x !== k)],
+                                hidden: t.hidden.filter((x) => x !== k),
+                              })
+                            }
+                          >
+                            Show
+                          </Button>
+                        </div>
+                      ))}
+                    </div>
+                  )
                 )
-              )
-            })}
+              })}
           </FieldSet>
           <div className="sticky bottom-0 border-t bg-popover py-2 grid gap-2">
             {c.blocked && (
@@ -275,21 +354,6 @@ export function ColumnTools({ columns: c, board }: { columns: Columns; board: Bo
           </div>
         </SheetContent>
       </Sheet>
-      {c.applied.sort && (
-        <p className="text-caption">
-          {inactive(c.applied.sort) ? (
-            <>
-              {fields[c.applied.sort][0]} inactive · Original order. Need two comparable results for
-              the same dates and terms.
-            </>
-          ) : (
-            <>
-              Displayed sample · {fields[c.applied.sort][0]} {c.applied.descending ? "↓" : "↑"} ·
-              Missing last
-            </>
-          )}
-        </p>
-      )}
     </div>
   )
 }
@@ -304,6 +368,7 @@ export function ColumnEvidence({
 }) {
   if (!subjects.length) return null
   const ids = walletSet(subjects.map((p) => p.row.address))
+  const readings = subjects.map(({ board }) => observeRows(board, c.results))
   const order = visible(c.applied).filter((k) => k !== "wallet")
   return (
     <Collapsible>
@@ -312,13 +377,13 @@ export function ColumnEvidence({
         selected
       </CollapsibleTrigger>
       <CollapsibleContent>
-        <QuestionMenu columns={c} boards={subjects.map((s) => s.board)} />
+        {!c.overview && <QuestionMenu columns={c} boards={subjects.map((s) => s.board)} />}
         <div className="grid divide-y text-caption">
           {order.length === 0 && <p>Identity only. Choose a view or add measures in Customize.</p>}
           {order.map((k) => {
-            const values = subjects.map(({ board, row }) => ({
+            const values = subjects.map(({ row }, index) => ({
               row,
-              reading: observed(board, row, k, c.results),
+              reading: readings[index](row, k),
             }))
             const evidence = values.filter(({ reading }) => reading.value !== undefined)
             return (
@@ -328,6 +393,7 @@ export function ColumnEvidence({
                 <div className="mt-2 grid grid-flow-col auto-cols-fr gap-3">
                   {values.map(({ row, reading }) => (
                     <div className="min-w-0" key={row.address}>
+                      {row.name && <span className="block font-medium">{row.name}</span>}
                       <WalletReference address={row.address} wallets={ids} abbreviate />
                       {reading.value === undefined ? (
                         <>

@@ -2,10 +2,8 @@ import { useRef } from "react"
 import { Button } from "@/components/ui/button"
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible"
 import { formatDecimal } from "@/financial/decimal"
-import { Field, FieldSet, FieldLegend, InputField } from "@/components/ui/field"
-
-import type { DisplayAppearance } from "@/domain/preferences"
-import { ArrowRight, Monitor, NotebookPen, Sun, Moon } from "lucide-react"
+import { Field, FieldSet, FieldLegend, focusIssue, InputField } from "@/components/ui/field"
+import { ArrowRight, Monitor, NotebookPen } from "lucide-react"
 import { Card } from "@/components/ui/card"
 import { ChoiceMenu, Segments } from "@/components/controls"
 import { policies } from "@/domain/strategy"
@@ -17,14 +15,7 @@ import {
   spacingOptions,
   initialPreferences as baseline,
 } from "@/domain/preferences"
-import { focusIssue } from "@/components/ui/field"
-export function Preferences({
-  state: s,
-  theme,
-}: {
-  theme: DisplayAppearance
-  state: ReturnType<typeof useDefaults>
-}) {
+export function Preferences({ state: s }: { state: ReturnType<typeof useDefaults> }) {
   const p = s.input,
     period = p.period
   const saved = s.current
@@ -162,7 +153,7 @@ export function Preferences({
                 />
               </Field>
               <Field>
-                Appearance
+                Default appearance
                 <ChoiceMenu
                   label="Default appearance"
                   value={p.appearance}
@@ -311,26 +302,12 @@ export function Preferences({
           </Button>
         )}
         <section className="border-t pt-4 grid gap-2">
-          <h3 className="flex items-center gap-2">
-            <Monitor aria-hidden className="size-4" />
-            Appearance in this tab
-          </h3>
+          <h3 className="font-medium">Saved display defaults</h3>
           <dl className="grid grid-cols-[auto_1fr] gap-2 text-sm [&>dt]:text-muted-foreground [&>dd]:text-end">
-            <dt>Saved default</dt>
+            <dt>Appearance</dt>
             <dd>{modes[saved.appearance]}</dd>
-            <dt>Saved table spacing</dt>
+            <dt>Table spacing</dt>
             <dd>{spacingOptions[saved.table_spacing]}</dd>
-            <dt>Tab override</dt>
-            <dd>{theme.override ? modes[theme.override] : "None"}</dd>
-            <dt>Showing now</dt>
-            <dd className="flex items-center justify-end gap-2 font-semibold">
-              {theme.shown === "dark" ? (
-                <Moon aria-hidden className="size-4" />
-              ) : (
-                <Sun aria-hidden className="size-4" />
-              )}
-              {modes[theme.shown]}
-            </dd>
           </dl>
         </section>
       </Card>

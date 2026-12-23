@@ -1,9 +1,13 @@
+import { useState } from "react"
+import { Segments } from "@/components/controls"
+import { DailyBars, maximum } from "@/financial/reading"
+import { replayWindows } from "../model/columns"
 import { observationTime } from "@/platform/format/time"
 import { Button } from "@/components/ui/button"
 import { Alert } from "@/components/ui/alert"
 import { chartAmount, formatDecimal } from "@/financial/decimal"
 import { MetricValue } from "@/financial/values"
-import { X, ArrowRight } from "lucide-react"
+import { X, ArrowLeft, ArrowRight } from "lucide-react"
 import {
   traderIdentities,
   rankedMetrics,
@@ -29,9 +33,132 @@ export function comparisonView(selection: Selection, board: Board, blocked: bool
     }
   }
   const wallets = traderIdentities(picks.map((p) => p.row))
-  return { ...basis, scale, wallets, label: wallets.name, picks }
+  const days =
+    board.discovery &&
+    !blocked &&
+    !board.stale &&
+    basis.shared &&
+    !selection.earlier &&
+    !selection.earlierSample &&
+    picks.every((p) => !p.board.stale)
+      ? replayWindows(picks)
+      : undefined
+  return { ...basis, scale, wallets, label: wallets.name, picks, days }
 }
 type Summary = ReturnType<typeof comparisonView>
+
+export function ReplayWindow({ summary }: { summary: Summary }) {
+  const [day, setDay] = useState<number>()
+  const [view, setView] = useState<"full" | "omit">("full")
+  const { days, label } = summary
+  if (!days) return null
+  const peak = maximum(days.flatMap((d) => d.series.map(([, v]) => v)))
+  const dates = days[0].series
+  const omit = view === "omit"
+  return (
+    <section
+      aria-label="Recorded copy results"
+      className="rounded-lg border p-3 grid gap-3 @min-[40rem]:p-4"
+    >
+      <div className="flex items-center justify-between flex-wrap gap-2">
+        <div>
+          <h3 className="text-base font-semibold">Simulated copy PnL · USD</h3>
+          <p className="text-caption text-muted-foreground">
+            {dates[0][0]} to {dates[13][0]} UTC
+          </p>
+        </div>
+        <Segments
+          label="Daily results"
+          value={view}
+          onChange={setView}
+          options={{ full: "All 14 days", omit: "Without best day" }}
+        />
+      </div>
+      <div
+        className="grid gap-3 @min-[40rem]:grid-flow-col @min-[40rem]:auto-cols-fr"
+        aria-live="polite"
+      >
+        {days.map(({ row, total, without, index, best, series }) => (
+          <div key={row.address} className="min-w-0 wrap-anywhere">
+            <div className="flex items-baseline flex-wrap justify-between gap-x-2">
+              <bdi className="font-semibold">{label(row)}</bdi>
+              <strong className="text-xl tabular-nums">
+                <MetricValue kind="change" value={omit ? without : total} />
+              </strong>
+            </div>
+            <div
+              onPointerMove={(event) => {
+                if (event.pointerType === "mouse") {
+                  const bounds = event.currentTarget.getBoundingClientRect()
+                  setDay(
+                    Math.max(
+                      0,
+                      Math.min(13, Math.floor(((event.clientX - bounds.left) / bounds.width) * 14))
+                    )
+                  )
+                }
+              }}
+            >
+              <DailyBars
+                series={series}
+                ceiling={peak}
+                omit={omit ? index : undefined}
+                marker={day}
+              />
+            </div>
+            <p className="text-caption text-muted-foreground">
+              {day === undefined ? (
+                <>
+                  {omit ? "Excluded" : "Best day"} · {series[index][0]} ·{" "}
+                  {formatDecimal(best, true)} USD
+                </>
+              ) : (
+                <>
+                  {series[day][0]} ·{" "}
+                  <MetricValue kind="change" value={series[day][1].replace(/^\+/, "")} /> USD
+                  {day === index && (omit ? " · Excluded" : " · Best day")}
+                </>
+              )}
+            </p>
+          </div>
+        ))}
+      </div>
+      <div className="flex items-center justify-center gap-1">
+        <Button
+          size="icon"
+          variant="outline"
+          aria-label="Previous replay day"
+          disabled={day === 0}
+          onClick={() => setDay((day ?? 14) - 1)}
+        >
+          <ArrowLeft />
+        </Button>
+        <Button
+          variant="ghost"
+          className="min-w-0 px-1 text-center text-caption whitespace-normal"
+          onClick={() => setDay(day === undefined ? 13 : undefined)}
+        >
+          {day === undefined ? "Inspect matching days" : "Show best days"}
+        </Button>
+        <Button
+          size="icon"
+          variant="outline"
+          aria-label="Next replay day"
+          disabled={day === 13}
+          onClick={() => setDay((day ?? -1) + 1)}
+        >
+          <ArrowRight />
+        </Button>
+      </div>
+      <p className="text-caption text-muted-foreground">
+        {omit
+          ? "13 days each. The omitted dates can differ. "
+          : "Same dates, starting capital and scale. "}
+        Each replay uses its own rules. These results cannot establish a winner.
+      </p>
+    </section>
+  )
+}
 
 export function Difference({ summary }: { summary: Summary }) {
   const { first, metric, reason, gap, label, picks } = summary

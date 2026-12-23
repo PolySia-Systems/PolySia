@@ -28,9 +28,13 @@ export const fields = {
   profit_gap: ["Copy profit gap", 3, "Shortfall against positive matched reference · %"],
   profit_factor: ["Copy profit factor", 3, "Positive / absolute negative market outcomes"],
   active_days: ["Active days", 2, "Distinct observed UTC dates"],
-  recent_net: ["Recent copy PnL", 3, "Frozen recent markets · USD"],
-  recent_wins: ["Recent copy win rate", 3, "Wins / eligible recent markets · %"],
-  recent_gap: ["Recent copy profit gap", 3, "Matched recent total shortfall · %"],
+  recent_net: ["Recent copy PnL", 3, "Up to 20 latest first buys · USD"],
+  recent_wins: [
+    "Recent copy win rate",
+    3,
+    "Wins / eligible markets from up to 20 latest first buys · %",
+  ],
+  recent_gap: ["Recent copy profit gap", 3, "Matched shortfall for up to 20 latest first buys · %"],
   markets: ["Markets traded", 2, "Distinct observed conditions"],
   turnover_return: ["PnL / cash turnover", 1, "Net trading PnL / cash traded · %"],
   average_buy: ["Average bought per market", 2, "Gross purchases / markets bought · USDC"],
@@ -46,6 +50,7 @@ export type Reading = {
   detail: string
   series?: [string, string][]
   fraction?: [bigint, bigint]
+  windowMs?: readonly [number, number]
   revision?: string
   source?: string
 }
@@ -678,6 +683,7 @@ function capturedReadings(
       ? conflict
       : {
           value: o.net === null ? undefined : amount(o.net),
+          windowMs: recent || r.interrupted ? undefined : [r.start_ms, r.through_ms],
           unit: "USD",
           detail:
             summary +
@@ -702,6 +708,9 @@ function capturedReadings(
       ? conflict
       : {
           value: o.win_rate ? display(o.win_rate) : undefined,
+          fraction: o.win_rate
+            ? [BigInt(o.win_rate.numerator), BigInt(o.win_rate.denominator)]
+            : undefined,
           unit: "%",
           detail: summary + (o.win_rate ? "" : " Need a non-flat closed market.") + context,
         }

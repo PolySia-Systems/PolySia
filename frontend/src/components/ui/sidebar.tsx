@@ -19,6 +19,8 @@ type SidebarContextProps = {
   openMobile: boolean
   setOpenMobile: (open: boolean) => void
   toggleSidebar: () => void
+  requestRoom: (needed: boolean | "focus") => void
+  focused: boolean
 }
 
 const SidebarContext = React.createContext<SidebarContextProps | null>(null)
@@ -32,9 +34,22 @@ function useSidebar() {
   return context
 }
 
+// Let a wide table borrow space only until a user chooses the rail state.
+export function useTableRoom(needed: boolean | "focus") {
+  const { requestRoom } = useSidebar()
+  React.useLayoutEffect(() => {
+    if (!needed) return
+    requestRoom(needed)
+    return () => requestRoom(false)
+  }, [needed, requestRoom])
+}
+
 function SidebarProvider({ children }: { children: React.ReactNode }) {
   const [mode, setMode] = React.useState<Mode>("mobile")
-  const [collapsed, setCollapsed] = React.useState(false)
+  const [preference, setCollapsed] = React.useState<boolean>()
+  const [room, requestRoom] = React.useState<boolean | "focus">(false)
+  const [limited, setLimited] = React.useState(false)
+  const collapsed = preference ?? (room && limited)
   const [openMobile, setOpenMobile] = React.useState(false)
   const ref = React.useRef<HTMLDivElement>(null)
   React.useLayoutEffect(() => {
@@ -44,6 +59,7 @@ function SidebarProvider({ children }: { children: React.ReactNode }) {
         root.clientWidth / parseFloat(getComputedStyle(document.documentElement).fontSize)
       const next = width >= 76 ? "wide" : width >= 64 ? "rail" : "mobile"
       setMode(next)
+      setLimited(width < 99)
       if (next === "wide") setOpenMobile(false)
     }
     const observer = new ResizeObserver(update)
@@ -57,6 +73,8 @@ function SidebarProvider({ children }: { children: React.ReactNode }) {
     openMobile,
     setOpenMobile,
     toggleSidebar: () => setCollapsed(!collapsed),
+    requestRoom,
+    focused: room === "focus" && mode !== "mobile",
   }
   return (
     <SidebarContext value={value}>
@@ -64,7 +82,8 @@ function SidebarProvider({ children }: { children: React.ReactNode }) {
         <div
           ref={ref}
           data-slot="sidebar-wrapper"
-          className="flex min-h-svh w-full flex-wrap content-start items-start"
+          data-table-focus={value.focused || undefined}
+          className="group/workspace flex min-h-svh w-full flex-wrap content-start items-start"
         >
           {children}
         </div>
@@ -82,7 +101,8 @@ function Sidebar({
   header: React.ReactNode
   location: string
 }) {
-  const { mode, collapsed, openMobile, setOpenMobile } = useSidebar()
+  const { mode, collapsed, openMobile, setOpenMobile, focused } = useSidebar()
+  if (focused) return null
   const mobile = mode === "mobile"
   const overlay = mode !== "wide"
   return (
@@ -91,7 +111,7 @@ function Sidebar({
         data-slot="sidebar"
         data-state={collapsed ? "collapsed" : "expanded"}
         className={cn(
-          "group/sidebar bg-sidebar border-e shrink-0 sticky top-0 h-svh overflow-y-auto flex flex-col gap-3 p-3",
+          "group/sidebar bg-sidebar motion-safe:transition-colors border-e shrink-0 sticky top-0 h-svh overflow-y-auto flex flex-col gap-3 p-3",
           mobile
             ? "static border-e-0 border-b w-full h-auto p-0"
             : mode === "rail" || collapsed
@@ -120,22 +140,9 @@ function SidebarTrigger({ location }: { location: string }) {
   if (mode !== "wide")
     return (
       <SheetTrigger
-        render={
-          <Button
-            variant="ghost"
-            size={mode === "mobile" ? "default" : "icon"}
-            aria-label={"Workspace menu · " + location}
-          />
-        }
+        render={<Button variant="ghost" size="icon" aria-label={"Workspace menu · " + location} />}
       >
-        {mode === "mobile" ? (
-          <>
-            <Menu aria-hidden />
-            {location}
-          </>
-        ) : (
-          <PanelLeftOpen aria-hidden />
-        )}
+        {mode === "mobile" ? <Menu aria-hidden /> : <PanelLeftOpen aria-hidden />}
       </SheetTrigger>
     )
   return (
@@ -158,17 +165,6 @@ function SidebarHeader({ className, ...props }: React.ComponentProps<"div">) {
       data-slot="sidebar-header"
       data-sidebar="header"
       className={cn("flex items-center justify-between gap-1 flex-wrap", className)}
-      {...props}
-    />
-  )
-}
-
-function SidebarFooter({ className, ...props }: React.ComponentProps<"div">) {
-  return (
-    <div
-      data-slot="sidebar-footer"
-      data-sidebar="footer"
-      className={cn("flex flex-col mt-auto gap-2 border-t pt-2", className)}
       {...props}
     />
   )
@@ -257,7 +253,6 @@ export {
   SidebarMenu,
   SidebarMenuItem,
   SidebarMenuLink,
-  SidebarFooter,
   SidebarTrigger,
   useSidebar,
 }

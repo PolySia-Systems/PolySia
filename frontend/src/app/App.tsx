@@ -176,13 +176,17 @@ export function App() {
         <Opening />
       </main>
     )
+  const hasTools = (discovering || library) && !shield
   return (
     <Workspace
+      appearance={appearance}
+      hasTools={hasTools}
       hideNotices={shield}
       tableSpacing={settings.data?.tableSpacing}
       navigation={
         <Navigation
-          theme={appearance}
+          hasTools={hasTools}
+          tabSettings={preferences && !shield}
           route={route}
           items={destinations}
           href={destinationUrl}

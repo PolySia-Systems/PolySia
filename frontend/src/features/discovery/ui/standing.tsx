@@ -23,7 +23,7 @@ export function Profile({
   inspector?: boolean
   returnAnchor?: boolean
   reviewTarget?: boolean
-  research: Standing
+  research: Omit<Standing, "forSample">
   address: string
   zone: string
 }) {

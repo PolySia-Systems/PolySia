@@ -10,7 +10,7 @@ function Card({
     <Element
       data-slot="card"
       className={cn(
-        "flex min-w-0 flex-col overflow-hidden rounded-panel border bg-card text-sm text-foreground shadow-panel",
+        "flex min-w-0 flex-col overflow-hidden rounded-panel border bg-card text-sm text-foreground shadow-panel motion-safe:transition-colors",
         className
       )}
       {...props}

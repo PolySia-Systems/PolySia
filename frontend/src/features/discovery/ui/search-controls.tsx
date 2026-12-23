@@ -1,5 +1,5 @@
 import { buyerPageSize } from "@/domain/ranking"
-import { type Ref, useLayoutEffect, useRef, useState } from "react"
+import { useLayoutEffect, useRef, useState } from "react"
 import { Alert } from "@/components/ui/alert"
 import type { useSample } from "../state/use-sample"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -8,13 +8,13 @@ import { Input } from "@/components/ui/input"
 import { FieldSet, FieldLegend, InputField } from "@/components/ui/field"
 import type { ResearchTrial } from "../model/markets"
 import { Button } from "@/components/ui/button"
-import { ChoiceMenu } from "@/components/controls"
+import { ChoiceMenu, toolbar } from "@/components/controls"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { observationTime } from "@/platform/format/time"
-import { ArrowLeft, ArrowRight } from "lucide-react"
+import { ArrowLeft, ArrowRight, History, List } from "lucide-react"
 
 const orders = {
-  seed: "Sample order",
+  seed: "Main list",
   sparse: "One event only",
   light: "Last buy over 7 days ago",
   small: "Lowest average bought per market",
@@ -28,49 +28,67 @@ export function BuyerPages({ discovery: d }: { discovery: ReturnType<typeof useS
   const last = Math.max(1, Math.ceil(total / buyerPageSize))
   const pending = d.pending || !!d.uncertain
   return (
-    <div className="space-y-2">
+    <div className="grid gap-1 min-w-0 max-w-full @max-[57rem]:order-2">
       <div className="flex flex-wrap gap-2 items-center">
         <ChoiceMenu
           label="Outside buyers"
+          icon={
+            order === "seed" ? (
+              <List aria-hidden className="hidden @max-[22.75rem]:block" />
+            ) : undefined
+          }
+          className={
+            toolbar.field +
+            " before:border before:border-border before:bg-surface " +
+            (order === "seed"
+              ? "@max-[25rem]:px-1.5! @max-[22.75rem]:w-target @max-[22.75rem]:px-1! @max-[22.75rem]:gap-0!"
+              : "")
+          }
+          valueClassName={order === "seed" ? "@max-[22.75rem]:sr-only" : undefined}
           options={orders}
           disabled={pending}
           value={order}
           onChange={(v) => d.browse(v, 1)}
         />
-        <div className="flex gap-2 items-center">
-          <Button
-            size="icon"
-            variant="outline"
-            aria-label="Previous buyers"
-            disabled={pending || page <= 1}
-            onClick={() => d.browse(order, page - 1)}
-          >
-            <ArrowLeft />
-          </Button>
-          <span aria-live="polite" className="text-caption tabular-nums">
-            {d.browsing ? "Loading…" : "Page " + page + " of " + last}
-          </span>
-          <Button
-            size="icon"
-            variant="outline"
-            aria-label="Next buyers"
-            disabled={pending || page >= last}
-            onClick={() => d.browse(order, page + 1)}
-          >
-            <ArrowRight />
-          </Button>
-        </div>
+        {last > 1 && (
+          <div className="flex gap-2 items-center">
+            <Button
+              size="icon"
+              variant="outline"
+              aria-label="Previous buyers"
+              disabled={pending || page <= 1}
+              onClick={() => d.browse(order, page - 1)}
+            >
+              <ArrowLeft />
+            </Button>
+            <span aria-live="polite" className="text-caption tabular-nums">
+              {d.browsing ? "Loading…" : "Page " + page + " of " + last}
+            </span>
+            <Button
+              size="icon"
+              variant="outline"
+              aria-label="Next buyers"
+              disabled={pending || page >= last}
+              onClick={() => d.browse(order, page + 1)}
+            >
+              <ArrowRight />
+            </Button>
+          </div>
+        )}
       </div>
-      <p className="text-caption text-muted-foreground">
-        {total} of {frame.basis.additional} outside buyers in this view ·{" "}
-        {frame.basis.additional - total} excluded.
-        {order === "seed"
-          ? " Fixed order, independent of profit."
-          : " Based on public trades only. Recorded amounts may differ."}
-      </p>
+      {order !== "seed" && (
+        <p className="text-caption text-muted-foreground">
+          {total} of {frame.basis.additional} outside buyers in this view ·{" "}
+          {frame.basis.additional - total} excluded. Based on public trades only. Recorded amounts
+          may differ.
+        </p>
+      )}
       {d.pageError && (
         <Alert>
           Could not verify the next page. Previous results retained.
+          <Button variant="outline" disabled={d.browsing} onClick={d.retryPage}>
+            Retry page
+          </Button>
           <Button variant="outline" onClick={() => d.browse("seed", 1)}>
             Back to first sample page
           </Button>
@@ -196,14 +214,57 @@ function capOptions(units: number, used: number, ceiling: number) {
   return Object.fromEntries(steps.map((n) => [String(n), n + " attempts"]))
 }
 
-function DatedResult({
+function Schedule({
   discovery: d,
   format,
-  ref,
 }: {
   discovery: ReturnType<typeof useSample>
   format: (ms: number) => string
-  ref: Ref<HTMLParagraphElement>
+}) {
+  const grant = d.status?.history.find((g) => g.search === d.opened)
+  const record = d.record
+  if (!grant || !record) return null
+  return (
+    <div
+      role="status"
+      className="order-last basis-full text-xs text-muted-foreground tabular-nums py-0.5 @min-[57rem]:order-none @min-[57rem]:basis-auto @min-[57rem]:ps-3 @min-[57rem]:border-s"
+    >
+      <span className="font-medium">
+        Check {record.cycle} · {grant.phase}
+      </span>
+      {grant.phase !== "complete" && (
+        <>
+          · {grant.completed}/{grant.cycles} recorded · {grant.used}/{grant.ceiling} attempts
+        </>
+      )}
+      {grant.trial && record.recording && (
+        <span className="font-medium">
+          {" "}
+          · Simulation {record.recording.status} · {grant.runs}/{grant.trial.max_runs} runs
+        </span>
+      )}
+      {grant.phase === "ready" && " · Next " + format(grant.due_ms)}
+      {grant.phase === "running" &&
+        grant.reason &&
+        " Automatic retry due " + format(grant.due_ms) + "."}
+      {!grant.closed && grant.phase === "paused" && " Review Scope and limits before resuming."}
+      {grant.closed && " History only."}
+      {record.overlap === "disjoint" && (
+        <span className="text-warning"> · Possible sampling gap</span>
+      )}
+      {record.overlap === "empty" && " An empty sample prevents checking continuity."}
+      {record.late_ms >= 60000 &&
+        " Sampled " + Math.floor(record.late_ms / 60000) + " min after the due time."}
+    </div>
+  )
+}
+
+function DatedResult({
+  discovery: d,
+  format,
+}: {
+  discovery: ReturnType<typeof useSample>
+  format: (ms: number) => string
 }) {
   const { record, opened, status } = d
   // A failed read keeps the draft. Every successful read replaces its receipt,
@@ -215,7 +276,7 @@ function DatedResult({
   const input = record.recording
   return (
     <div className="grid gap-2 text-caption tabular-nums">
-      <p ref={ref} role="status" tabIndex={-1}>
+      <p role="status">
         Search {status?.positions.get(opened)} · Check {record.cycle} of {grant.completed} recorded
         · {record.new_buyers} new buyers · {record.total_buyers} distinct so far · {record.changed}{" "}
         changed · {record.used} attempts used so far.
@@ -382,9 +443,11 @@ function Unconfirmed({
 
 export function SearchControls({
   discovery: d,
+  busy,
   zone,
 }: {
   discovery: ReturnType<typeof useSample>
+  busy: boolean
   zone: string
 }) {
   const { limits, status, setLimits } = d
@@ -403,7 +466,8 @@ export function SearchControls({
   const [open, setOpen] = useState(false)
   const rechecking = useRef(false)
   const disclosure = useRef<HTMLButtonElement>(null)
-  const result = useRef<HTMLParagraphElement>(null)
+  const compact =
+    !!d.record && !open && !d.trial && !limits.settlements && !limits.enrich && limits.cycles === 1
   const revealResult = useRef(false)
   const failure = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
@@ -412,7 +476,7 @@ export function SearchControls({
   useLayoutEffect(() => {
     if (open || !revealResult.current) return
     revealResult.current = false
-    const target = result.current ?? disclosure.current
+    const target = disclosure.current
     target?.focus({ preventScroll: true })
     target?.scrollIntoView({ block: "center" })
   }, [open])
@@ -446,7 +510,29 @@ export function SearchControls({
   const format = (ms: number) => observationTime(ms, zone, true)
   return (
     <>
-      {" "}
+      <Schedule discovery={d} format={format} />
+      {(!d.record || open || d.uncertain) && (
+        <Button
+          className="order-1"
+          disabled={blocked || busy || !status?.can_start || (!!d.trial && !d.assessment?.plan)}
+          onClick={d.scan}
+        >
+          {d.pending
+            ? "Checking…"
+            : limits.cycles > 2
+              ? (d.record ? "Start or join " : "Start ") +
+                limits.cycles +
+                " checks" +
+                (d.trial ? " with simulation" : "")
+              : limits.cycles === 2
+                ? "Start two checks"
+                : d.record
+                  ? "Start new search"
+                  : d.sample
+                    ? "Check again"
+                    : "Search once"}
+        </Button>
+      )}
       {d.uncertain && <Unconfirmed discovery={d} reveal={() => setOpen(true)} />}
       {!d.uncertain && !!status?.conflicts.length && (
         <Alert className="mb-1">
@@ -503,7 +589,6 @@ export function SearchControls({
             )}
           </div>
         )}
-      <DatedResult ref={result} discovery={d} format={format} />
       {d.error && !d.uncertain && (
         <Alert ref={failure} className="mb-0">
           {d.error.message}{" "}
@@ -515,22 +600,48 @@ export function SearchControls({
           )}
         </Alert>
       )}
-      <Collapsible open={open} onOpenChange={setOpen}>
-        <CollapsibleTrigger ref={disclosure} disabled={!!d.uncertain && d.pending}>
-          Scope and limits · {d.record && "New search · "}
-          {limits.units} attempts ·{" "}
-          {cycleChoices[String(limits.cycles) as keyof typeof cycleChoices]}
-          {!scheduled && " · " + limits.minutes + " min limit"}
-          {limits.cycles > 1 && " · Continues after you leave"}
-          {limits.settlements && " · Market outcomes"}
-          {limits.enrich && " · History"}
-          {d.trial && (d.assessment?.plan ? " · " + terms(d.trial) : " · Check simulation amounts")}
-          {!!status?.history.length && " · Search history (" + status.history.length + ")"}
+      <Collapsible
+        className={
+          open
+            ? "basis-full order-last text-caption"
+            : "text-caption order-2 @min-[57rem]:order-none"
+        }
+        open={open}
+        onOpenChange={setOpen}
+      >
+        <CollapsibleTrigger
+          title="Scope and limits · History"
+          className="min-w-target justify-center @max-[90rem]:gap-0 text-muted-foreground aria-expanded:text-foreground @max-[90rem]:has-[svg+svg]:[&>svg:first-child]:hidden"
+          ref={disclosure}
+          disabled={!!d.uncertain && d.pending}
+        >
+          {compact && <History aria-hidden className="size-4 @min-[90rem]:hidden" />}
+          <span className={compact ? "@max-[90rem]:sr-only" : undefined}>Scope and limits</span>
+          {compact ? (
+            <span className="@max-[90rem]:sr-only">· History</span>
+          ) : (
+            <>
+              {" "}
+              · {d.record && "New search · "}
+              {limits.units} attempts ·{" "}
+              {cycleChoices[String(limits.cycles) as keyof typeof cycleChoices]}
+              {!scheduled && " · " + limits.minutes + " min limit"}
+              {limits.cycles > 1 && " · Continues after you leave"}
+              {limits.settlements && " · Market outcomes"}
+              {limits.enrich && " · History"}
+              {d.trial &&
+                (d.assessment?.plan ? " · " + terms(d.trial) : " · Check simulation amounts")}
+              {!!status?.history.length && " · Search history (" + status.history.length + ")"}
+            </>
+          )}
         </CollapsibleTrigger>
         <CollapsibleContent>
           <div className="grid gap-3 pt-2">
+            <DatedResult discovery={d} format={format} />
             {d.sample?.discovery && (
               <p className="text-caption">
+                {d.sample.source} · Sample order does not indicate skill.{" "}
+                {d.sample.discovery.basis.additional} buyers outside both rankings.{" "}
                 {d.sample.discovery.basis.boards
                   .map(
                     (b) =>
