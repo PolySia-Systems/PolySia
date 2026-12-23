@@ -6,6 +6,7 @@ from decimal import ROUND_FLOOR, Decimal
 from polysia import discovery_measures as metrics
 from polysia.public_identity import condition_key, outcome_key, public_trade_key, same_condition, valid_event_id
 from polysia.discovery_sample import digest
+from polysia.pricing import MAX_DELAY_MS, book_prices
 from polysia.shadow_period import DAY
 
 
@@ -27,9 +28,19 @@ def decisions(events):
     for group, buys in groups.items():
         first = min(buys, key=lambda e: e["source_ms"])
         # A directional comparison needs known entry, side, horizon and depth.
-        book = first.get("book") or {}
+        # A follower's execution snapshot cannot witness prior liquidity,
+        # even when the two clocks happen to report the same millisecond.
+        book = first.get("prior_book")
+        if not book:
+            continue
         market = first.get("market") or {}
         at = first["source_ms"]
+        try:
+            prices, issue = book_prices(book, one_sided=True)
+            if issue or "ask" not in prices:
+                continue
+        except (ValueError, ArithmeticError, KeyError, TypeError):
+            continue
         if (
             # An opaque ID gives no economic ordering within a timestamp or fragment interval.
             any(e is not first and e["source_ms"] <= first.get("source_until_ms", at) for e in buys)
@@ -44,15 +55,16 @@ def decisions(events):
             or not same_condition(market["condition"], first["condition"])
             or market["known_ms"] > at
             or not market["start_ms"] <= at < market["end_ms"]
-            or not book.get("ask_size")
-            or book["source_ms"] > at
-            or Decimal(book["ask_size"]) <= 0
+            or not book.get("received_ms")
+            or not book["source_ms"] <= book["received_ms"] <= at
+            or at - book["source_ms"] > MAX_DELAY_MS
         ):
             continue
         price = Decimal(first["price"])
         depth = Decimal(book["ask_size"])
         context = (
             tuple(sorted(first["tags"])),
+            first.get("role"),
             first["outcome_index"],
             int(price * 20),
             depth.adjusted(),
@@ -67,7 +79,7 @@ def decisions(events):
             and resolved["source_ms"] >= market["end_ms"]
         ):
             value = Decimal(resolved["payout"]) - price
-        out[group] = (context, value)
+        out[group] = (context, value, resolved if value is not None else None)
     return out
 
 
@@ -117,7 +129,7 @@ def replay_links(records):
     return [keys for record in (records or {}).values() for keys in record["links"]]
 
 
-def inputs(peers):
+def inputs(peers, *, recorded=False):
     """Keep enough facts to remove linked events before grouping a later cohort."""
     result = {}
     for address, leg in peers.items():
@@ -131,9 +143,14 @@ def inputs(peers):
             complete=all(valid_event_id(e.get("event_id")) and outcome_key(e) for e in buys),
             rows={
                 key: [digest(context), str(value) if value is not None else None]
-                for key, (context, value) in evidence.items()
+                for key, (context, value, _) in evidence.items()
             },
         )
+        if recorded:
+            result[address]["settled"] = {
+                event: [*outcome_key(row), row["source_ms"], row["payout"]]
+                for event, (_, _, row) in evidence.items() if row
+            }
     return result
 
 
@@ -152,11 +169,11 @@ def follow_up(earlier, later, sealed, blocked=None):
     return {m["address"]: m["priority"] for group in panels.values() for m in group["members"] if m["priority"]}
 
 
-def matched(observations, blocked=None):
+def matched(observations, blocked=None, *, family=0):
     """Freeze matching first. Use one partner per independent group without replacement.
 
-    The synthetic independent-event contrast is bounded by [-2, 2] dollars.
-    Simultaneous one-sided Hoeffding bounds use a 5% family error budget.
+    A fixed five-cent entry band bounds two payout-minus-price contrasts
+    to [-1.05, 1.05]. Use a simultaneous one-sided 5% Hoeffding bound.
     No predictive claim, no reuse of a linked event as an independent control.
     """
     if blocked is None:
@@ -217,7 +234,9 @@ def matched(observations, blocked=None):
                 continue
             matches[address] = links
             mean = Decimal(sum(c["excess"] for c in contrasts)) / n
-            margin = Decimal(1_000_000) * (8 * Decimal(20 * len(panel)).ln() / n).sqrt()
+            margin = Decimal(1_000_000) * (
+                Decimal("2.205") * Decimal(20 * max(family, len(panel))).ln() / n
+            ).sqrt()
             lower = int((mean - margin).to_integral_value(rounding=ROUND_FLOOR))
             subjects.append(metrics.Subject(address=address, peer=dict(events=contrasts, lower=lower)))
         ranks = metrics.rankings(subjects)

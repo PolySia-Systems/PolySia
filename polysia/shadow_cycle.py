@@ -1,5 +1,6 @@
 """One bounded Shadow run. PostgreSQL owns approvals and cash, Nautilus owns matching."""
 
+from contextlib import contextmanager
 from decimal import Decimal
 from typing import NamedTuple
 from uuid import UUID, uuid4
@@ -11,7 +12,8 @@ from polysia.strategy_policy import EXIT_ON_LATER_SALE
 from polysia.foundation import connect, validate_mode
 from polysia.public_identity import condition_key, outcome_key, token_id, public_trade_key, same_source_facts
 from polysia.shadow_capacity import omitted_sale, ordinary_room, quarantined_future_sale, remember_omitted_sale
-from polysia.shadow_evidence import require_sale_terms, validate_observation
+from polysia.shadow_evidence import MAX_EVENTS, require_sale_terms, validate_observation
+from polysia.shadow_store import SETTLEMENT_MS
 from polysia.shadow_store import PollOwner, append, cancel_unsent, check_control, check_generation, control_version, now_ms, read, save
 
 from polysia.pricing import TARGET_SHORTFALL, SIZE_PLACES, MAX_DELAY_MS, MAX_INTENTS, fresh_evidence, executable_price, fee, entry_target, number, timestamp
@@ -179,7 +181,15 @@ def settle_due(db, run_id, state, when):
     state["receivables"] = remaining
 
 
-def observe(run_id, event, *, source="replay", superseded=False, generation=None):
+@contextmanager
+def observation_transaction(permit):
+    with connect() as db:
+        yield db
+        if permit is not None:
+            permit.check(db, final=True)
+
+
+def observe(run_id, event, *, source="replay", superseded=False, generation=None, permit=None):
     """Persist each source identity once. Commit approval before the separate match step."""
     validate_mode()
     validate_observation(event)
@@ -187,8 +197,8 @@ def observe(run_id, event, *, source="replay", superseded=False, generation=None
     observed = event["source_ms"]
     asset = event["asset"]
     side = event["side"]
-    with connect() as db:
-        cfg, state = read(db, run_id, locked=True)
+    with observation_transaction(permit) as db:
+        cfg, state = read(db, run_id, locked=True, permit=permit)
         check_generation(state, generation)
         if cfg["source"] != source or cfg["leader"] != event["leader"]:
             raise ValueError("Input source or leader differs from run snapshot")
@@ -299,6 +309,29 @@ def observe(run_id, event, *, source="replay", superseded=False, generation=None
         return journal_skip(db, run_id, event, reason, intent_limit=not limited and state.get("intent_limit"))
 
 
+def replay(run_id, events, *, permit=None):
+    if not isinstance(events, list) or not 1 <= len(events) <= MAX_EVENTS:
+        raise ValueError(f"Supply a finite array of 1 to {MAX_EVENTS} observations")
+    with connect() as db:
+        cfg, _ = read(db, run_id)
+    if cfg["source"] != "replay":
+        raise ValueError("JSON replay is only available to replay runs")
+    for event in events:
+        validate_observation(event, sale_policy=cfg["policy"] == EXIT_ON_LATER_SALE)
+    # Later reliable sales already in the same delivered batch can supersede an unsent entry.
+    decisions = []
+    for event in events:
+        superseded = (cfg["policy"] == EXIT_ON_LATER_SALE and event.get("side") == "BUY" and any(
+                sale.get("side") == "SELL" and sale.get("leader") == cfg["leader"]
+                and sale.get("asset") == event.get("asset") and sale.get("received_ms") == event["received_ms"]
+                and event["source_ms"] <= sale["source_ms"] <= sale["received_ms"] for sale in events))
+        decision = observe(run_id, event, superseded=superseded, permit=permit)
+        if decision == "recorded":
+            recover(run_id, permit=permit)
+        decisions.append(decision)
+    return dict(decisions=decisions, run=str(run_id))
+
+
 def resolution_value(shares, payout):
     """Simulated USD receivable for this holding at a stated payout per share."""
     return D(shares) * payout
@@ -377,7 +410,7 @@ def decide(db, run_id, cfg, state, event, superseded):
             return observation_gap(db, run_id, state, event,
                                    "position opened after terminal evidence; review simulated ledger")
         value = resolution_value(lot["size"], payout)
-        state["receivables"].append(dict(asset=asset, amount=format(value, "f"), due_ms=when + 60_000))
+        state["receivables"].append(dict(asset=asset, amount=format(value, "f"), due_ms=when + SETTLEMENT_MS))
         lot.update(size="0", resolved=True)
         append(db, run_id, "modeled_resolution", when, dict(asset=asset, payout=str(payout), value=format(value, "f")))
         return None
@@ -483,11 +516,11 @@ def decide(db, run_id, cfg, state, event, superseded):
     return None
 
 
-def recover(run_id, *, generation=None):
+def recover(run_id, *, generation=None, permit=None):
     """A local backtest has no outside effect. Reconstruct exclusively from committed inputs."""
     validate_mode()
-    with connect() as db:
-        cfg, state = read(db, run_id, locked=True)
+    with observation_transaction(permit) as db:
+        cfg, state = read(db, run_id, locked=True, permit=permit)
         check_generation(state, generation)
         if cfg["source"] == "public" and cfg["policy"] == EXIT_ON_LATER_SALE and state["pending"] and not isinstance(generation, PollOwner):
             side = db.execute("SELECT intent->>'side' FROM shadow_intents WHERE id=%s",
@@ -514,7 +547,7 @@ def recover_locked(db, run_id, cfg, state):
         cancel_unsent(db, run_id, state, "expired signal or follower book before matching", checked, include_sale=True)
         save(db, run_id, state)
         return "expired"
-    result = match([*history, intent], cfg["budget"])
+    result = match([*history, intent], cfg["budget"], **({"research": True} if "research" in cfg else {}))
     fills = result["fills"]
     size = sum((D(f["size"]) for f in fills), D(0))
     gross = sum((D(f["size"]) * D(f["price"]) for f in fills), D(0))

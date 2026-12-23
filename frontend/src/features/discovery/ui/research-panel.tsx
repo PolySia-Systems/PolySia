@@ -48,6 +48,7 @@ export function ResearchPanel({
             discovery.pending ||
             busy ||
             !discovery.status?.can_start ||
+            (!!discovery.trial && !discovery.assessment?.plan) ||
             discovery.directoryFailed ||
             !!discovery.uncertain
           }
@@ -58,7 +59,8 @@ export function ResearchPanel({
             : discovery.limits.cycles > 2
               ? (discovery.record ? "Start or join " : "Start ") +
                 discovery.limits.cycles +
-                " checks"
+                " checks" +
+                (discovery.trial ? " with simulation" : "")
               : discovery.limits.cycles === 2
                 ? "Start two checks"
                 : discovery.record

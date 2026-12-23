@@ -1,7 +1,9 @@
 """Durable, finite grants for the bounded overall Predictions search."""
 
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal
 from functools import partial
 from itertools import batched
 from uuid import UUID
@@ -9,12 +11,13 @@ from uuid import UUID
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from polysia import (discovery_data as data, discovery_sample as sample, discovery_capture,
+from polysia import (discovery_data as data, discovery_sample as sample, discovery_capture, discovery_cost,
                      discovery_history, discovery_review, read_limits)
 from polysia.backup_capacity import capacity_warning, MIB
 from polysia.errors import Failure, WorkspaceError
 from polysia.foundation import connect, MaintenanceActive
 from polysia.pricing import milliseconds
+from polysia.research import ResearchTrial
 from polysia.storage_schema import INVALID_SEARCH, HISTORY_REFS
 import psycopg
 
@@ -98,10 +101,11 @@ def authorized(row, state):
             and row["cycles"] < row["scope"]["cycles"])
 
 
-def receipt(row, reference):
+def receipt(cur, row, reference):
     """Freeze the applied effect in the same transaction, before worker dispatch."""
     scope = row["scope"]
     return dict(reference=str(reference), lifetime=str(row["lifetime"]), search=str(row["id"]),
+                **({"trial":scope["trial"], "runs":run_count(cur,row["id"])} if "trial" in scope else {}),
                 **({"settlements":True} if scope.get("settlements") else {}),
                 enrich=scope.get("enrich",False),
                 generation=row["generation"], phase=row["phase"], used=row["attempts"],
@@ -136,6 +140,8 @@ def actions(row, state):
 
 def submit(command):
     """Resolve the action first. Replays and concurrent viewers cannot extend a grant."""
+    if command.action=="start" and command.trial and not (command.enrich and command.settlements):
+        raise WorkspaceError(Failure.INVALID,"Local trials require scheduled enrichment and settlement checks.")
     if command.action=="start" and (command.units < 3*command.cycles or command.minutes < 2*command.cycles-1):
         raise WorkspaceError(Failure.INVALID, "Allow three attempts per check and enough time between checks.")
     if command.action=="start" and command.enrich and (command.cycles<3 or command.units<=3*command.cycles):
@@ -160,6 +166,8 @@ def submit(command):
                          minutes=command.minutes, seed=sample.SEED, enrich=command.enrich)
             if command.settlements:
                 scope["settlements"]=True
+            if command.trial:
+                scope["trial"]=request["trial"]
             if state["held"]:
                 raise conflict()
             retire_expired(cur, now)
@@ -209,20 +217,23 @@ def submit(command):
                 cur.execute("DELETE FROM discovery_history WHERE search_id=%s",(search,))
                 cur.execute("DELETE FROM discovery_flows WHERE search_id=%s",(search,))
                 prune(cur)
-        applied = receipt(load(cur,search), command.reference)
+        applied = receipt(cur,load(cur,search), command.reference)
         cur.execute("INSERT INTO public.discovery_requests VALUES (%s,%s,%s)",
                     (command.reference, search, Jsonb(dict(command=request, applied=applied))))
         return search, dispatch
 
 
-def debit(search, generation, db, lifetime, now, cost, *, reserve=0):
+def debit(search, generation, db, lifetime, now, cost, *, reserve=0, work=None):
     # Called only by the installation's shared physical admission transaction.
-    return db.execute("""UPDATE public.discovery_searches SET attempts=attempts+%s
+    charged = db.execute("""UPDATE public.discovery_searches SET attempts=attempts+%s
         WHERE id=%s AND lifetime=%s AND generation=%s AND phase='running' AND created_ms<=%s
           AND expires_ms>%s AND lease_ms>%s
           AND attempts+%s<=least((scope->>'units')::int,(scope->>'ceiling')::int)
           AND cycles<(scope->>'cycles')::int RETURNING attempts""",
         (cost, search, lifetime, generation, now, now, now, cost+reserve)).fetchone() is not None
+    if charged and work is not None:
+        work.charged += cost
+    return charged
 
 
 def pause(cur, search, reason):
@@ -280,7 +291,85 @@ def cadence(scope):
     return max(INTERVAL_MS, scope["minutes"] * 60_000 // scope["cycles"])
 
 
-def archive(cur, row, keys, receipts, frame, due):
+@dataclass(frozen=True)
+class TrialPermit:
+    identity: dict
+    generation: int
+    trial: ResearchTrial
+
+    def check(self, db, *, final=False):
+        """Do not hold admission or control locks during matching. Fence the commit after any wait."""
+        if final:
+            db.execute("SELECT singleton FROM read_policy WHERE singleton FOR SHARE")
+            db.execute("SELECT id FROM discovery_searches WHERE id=%s FOR SHARE", (self.identity["search"],))
+        row = db.execute(
+            f"""SELECT s.scope->'trial'
+            FROM discovery_searches s CROSS JOIN schema_metadata m CROSS JOIN read_policy p
+            WHERE s.id=%s AND s.lifetime=m.instance_id AND p.singleton AND NOT p.held
+              AND s.generation=%s AND s.phase='running' AND s.created_ms<={NOW}
+              AND {NOW}<least(s.expires_ms,s.lease_ms)
+              AND NOT ({INVALID_SEARCH})""",
+            (self.identity["search"], self.generation),
+        ).fetchone()
+        if not row or row[0] != self.trial.model_dump():
+            raise conflict()
+
+
+def reserve_trial(search, generation, trial, address, start, tapes):
+    """The committed run itself is the debit. Allocate all arms or none, even on a lost reply."""
+    from polysia import shadow_store
+
+    identity = dict(search=str(search), input=sample.digest(tapes))
+    grant = TrialPermit(identity, generation, trial)
+    with locked() as (cur, _):
+        db = cur.connection
+        grant.check(db)
+        runs = db.execute(
+            "SELECT id,config FROM shadow_runs WHERE config#>>'{research,search}'=%s", (str(search),)
+        ).fetchall()
+        group = [(k, c) for k, c in runs if c["research"]["input"] == identity["input"]]
+        old = {c["research"]["role"]: k for k, c in group}
+        if group and (len(group) != len(old) or set(old) != set(tapes)):
+            raise conflict()
+        if not group and (
+            len(runs) + len(tapes) > trial.max_runs or not has_capacity(cur, len(tapes) * PAGE_BYTES)
+        ):
+            return {}
+        batch = {}
+        for role in tapes:
+            permit = TrialPermit(dict(identity, role=role), generation, trial)
+            key = old.get(role)
+            if not key:
+                key = shadow_store.create(
+                    db,
+                    leader=address,
+                    budget=Decimal(trial.budget_usd),
+                    entry=Decimal(trial.entry_usd),
+                    policy=trial.policy,
+                    source="replay",
+                    start_ms=start,
+                    sizing={"mode": "mirror"} if role == "mirror" else None,
+                    reference_run=batch["mirror"][0] if role == "follower" else None,
+                    permit=permit,
+                )
+            batch[role] = key, permit
+        grant.check(db, final=True)
+        return batch
+
+
+def run_count(cur, search):
+    """Every committed local run consumes one slot, including interrupted batches."""
+    return cur.execute("SELECT count(*) AS n FROM shadow_runs WHERE config#>>'{research,search}'=%s",
+                       (str(search),)).fetchone()["n"]
+
+
+def resources(cur, search):
+    usage = cur.execute("SELECT request->'usage' AS usage FROM discovery_requests WHERE reference=%s",
+                        (search,)).fetchone()["usage"]
+    return dict(runs=run_count(cur, search), usage=usage or {})
+
+
+def archive(cur, row, keys, receipts, frame, due, work):
     """Reuse unchanged content while preserving each original observation clock."""
     cycle = row["cycles"] + 1
     old = cur.execute("""SELECT parts,record FROM discovery_history
@@ -320,12 +409,35 @@ def archive(cur, row, keys, receipts, frame, due):
                    late_ms=max(0,datetime_ms(receipts[2])-row["due_ms"]))
     plan = discovery_review.freeze((receipts, frame, row["attempts"], None), row["id"], cycle,
                                     row["created_ms"], cadence(row["scope"]))
+    tracked = old["record"]["review"].get("tracked",[]) if old and old["record"].get("review") else []
+    plan["tracked"] = list(dict.fromkeys([*tracked, *plan["slots"]["research"], *plan["audit"],
+                                         *(a for group in plan["slots"].values() for a in group)]))[:24]
     # Bind the trade page and each batch of up to twenty corrected payouts.
     plan["trades"] = parts[2]
     settlements = receipts[2].get("settlements", {})
     plan["resolutions"] = dict.fromkeys(settlements.get("withheld", [])) | settlements.get("outcomes", {})
     # The source timestamps and the replay cursor are not knowledge timestamps.
     plan["sealed_ms"] = cur.execute(f"SELECT {NOW} AS ms").fetchone()["ms"]
+    if plan["sealed_ms"]>=min(row["expires_ms"],row["lease_ms"]):
+        raise conflict()
+    plan["planned"] = row["scope"]["cycles"]
+    if "trial" in row["scope"]:
+        plan.update(resources(cur,row["id"]))
+        meter = receipts[2]["recording"]
+        counts = [v["status"] for v in meter["wallets"].values()]
+        summary["recording"] = dict(status=meter["status"], tested=counts.count("tested"),
+                                    invalid=counts.count("invalid"), limited=counts.count("capacity"),
+                                    incomplete=counts.count("coverage"))
+    plan["retained_bytes"] = cur.execute("""SELECT coalesce(sum(octet_length(facts::text)),0) AS n
+        FROM discovery_pages WHERE id=ANY(%s) AND id NOT IN
+        (SELECT unnest(parts) FROM discovery_history WHERE search_id=%s)""",(parts,row["id"])).fetchone()["n"]
+    started = row["lease_ms"]-LEASE_MS
+    # Allow one normal execution lease from each fixed due time. A late
+    # publication remains inspectable but never backdates a confirmation.
+    deadline = started - (started-row["created_ms"]) % plan["interval_ms"] + LEASE_MS
+    plan["review_ms"] = min(row["expires_ms"], deadline)
+    plan["costs"] = discovery_cost.costs(work,plan["slots"],plan["audit"],LEASE_MS,
+        ceiling(row["scope"])-row["attempts"]+(work.charged if work else 0), cycle=cycle)
     record = dict(summary=summary,first=first,signatures=signatures,
                   review=plan, decision=sample.digest(plan), times=[r["observed_at"] for r in receipts])
     cur.execute("""INSERT INTO discovery_history(search_id,cycle,revision,parts,record)
@@ -390,7 +502,11 @@ def comparison_history(cur, row, start, end, facts):
     for batch in batched(middle, 8):
         for page in pages(cur, list(batch)):
             facts.observe(page["rows"])
-    return discovery_review.schedule(records), updates
+    latest = end==row["cycles"]
+    if latest and "trial" in row["scope"]:
+        records[-1] = dict(records[-1], **resources(cur,row["id"]))
+    now = cur.execute(f"SELECT {NOW} AS ms").fetchone()["ms"] if latest else None
+    return discovery_review.schedule(records,as_of=now,spent=row["attempts"] if latest else None), updates
 
 
 def review(request, *, for_assessment=False):
@@ -432,6 +548,8 @@ def publication(point, follow_up=None, *, for_assessment=False):
             return receipts,frame,used,sealed
         initial = snapshot(point.cycle,point.revision)
         if follow_up is None:
+            if initial[3] and "trial" in row["scope"] and not for_assessment:
+                initial[1]["schedule"], _ = comparison_history(cur,row,point.cycle,point.cycle,None)
             return initial, None
         if not point.cycle or follow_up.cycle<=point.cycle:
             raise conflict()
@@ -445,7 +563,7 @@ def publication(point, follow_up=None, *, for_assessment=False):
         return initial, later
 
 
-def checkpoint(search, generation, index, page):
+def checkpoint(search, generation, index, page, work=None):
     with locked() as (cur, state):
         row = load(cur, search)
         now = state["now"]
@@ -460,6 +578,14 @@ def checkpoint(search, generation, index, page):
             return False
         if index==2 and row["scope"]["cycles"]>2:
             discovery_history.retain(cur,search,page)
+            if "recording" in page:
+                previous_page = pages(cur,row["published"][-1:])[0] if row["published"] else None
+                seal = None
+                if previous_page:
+                    old = cur.execute("SELECT record,revision FROM discovery_history WHERE search_id=%s AND cycle=%s",
+                                      (search,row["cycles"])).fetchone()
+                    seal = recorded_plan(row,row["cycles"],old["revision"],old["record"])["sealed_ms"]
+                discovery_review.qualify(page,previous_page,seal,now,row["cycles"]+1)
         # Independent re-matching is optional. Its compact inputs may not
         # displace the main observation or increase the per-page ceiling.
         def retain(facts):
@@ -471,7 +597,7 @@ def checkpoint(search, generation, index, page):
                 (Jsonb(facts), key, PAGE_BYTES, key)).fetchone()
             return key if stored["ok"] else None
         key = retain(page)
-        if not key and "peer_inputs" in page:
+        if not key and "peer_inputs" in page and "recording" not in page:
             key = retain({k: v for k,v in page.items() if k != "peer_inputs"})
         if not key:
             raise WorkspaceError(Failure.UNAVAILABLE, "The evidence exceeds the storage limit.", "storage")
@@ -491,7 +617,7 @@ def checkpoint(search, generation, index, page):
             interval = cadence(row["scope"])
             slot = (now - row["created_ms"]) // interval + 1
             due = min(row["expires_ms"], max(now + INTERVAL_MS, row["created_ms"] + slot * interval))
-            archive(cur,row,keys,(all_time,weekly,events),frame,due if repeat and due<row["expires_ms"] else None)
+            archive(cur,row,keys,(all_time,weekly,events),frame,due if repeat and due<row["expires_ms"] else None,work)
         cur.execute("""UPDATE public.discovery_searches SET phase=%s,reason='',lease_ms=0,due_ms=%s,
             checkpoint='[]',published=%s,cycles=cycles+1 WHERE id=%s""",
             ("ready" if repeat else "complete", due, Jsonb(keys), search))
@@ -499,7 +625,7 @@ def checkpoint(search, generation, index, page):
         return False
 
 
-def complete_sample(search,generation,page):
+def complete_sample(search,generation,page,work=None):
     """Do the expensive reads outside the grant lock. Check the lease again at commit."""
     with locked() as (cur,state):
         row = cur.execute(GRANTS + " WHERE s.id=%s FOR UPDATE OF s", (search,)).fetchone()
@@ -518,13 +644,37 @@ def complete_sample(search,generation,page):
         allowance=(spare+remaining-1)//remaining
         settlements=row["scope"].get("settlements",False)
         enrich=row["scope"].get("enrich",False)
-    with read_limits.research_debit.set(partial(debit,search,generation,reserve=reserve)):
+        trial = row["scope"].get("trial")
+        tracked = []
+        if enrich and row["cycles"] and row["scope"]["cycles"]>2:
+            item = cur.execute("SELECT record,revision FROM discovery_history WHERE search_id=%s AND cycle=%s",
+                               (search,row["cycles"])).fetchone()
+            plan = recorded_plan(row,row["cycles"],item["revision"],item["record"])
+            if plan:
+                tracked = [a for a in plan.get("tracked",[]) if a in prior.get("automatic",{})]
+    with read_limits.research_debit.set(partial(debit,search,generation,reserve=reserve,work=work)):
         if settlements:
             check = allowance and (not enrich or allowance>1 or row["cycles"]%2==0)
-            result = sample.settle(page,prior,check)
+            result = work.read("settle",sample.settle,page,prior,check) if work and check else sample.settle(page,prior,check)
             page = dict(page,settlements=result)
             allowance -= int(bool(result["asked"]))
-        return discovery_capture.capture(boards,page,prior,min(2,allowance) if enrich else 0,row["cycles"])
+        if trial:
+            from polysia import discovery_trials
+            population = discovery_review.Frame(([*boards,page],sample.cohort(boards,page),0,None))
+            _,slots,audit = population.decisions()
+            tracked = list(dict.fromkeys([*tracked, *slots["research"], *audit,
+                                          *(a for group in slots.values() for a in group)]))
+        page = discovery_capture.capture(boards,page,prior,min(2,allowance) if enrich else 0,
+                                         row["cycles"],tracked=tracked,work=work)
+        if trial:
+            if work:
+                work.processing()
+            terms = ResearchTrial.model_validate(trial)
+            discovery_trials.capture(
+                search, terms, [*tracked, *page.get("automatic", {})], page, prior, datetime_ms(page),
+                reserve=partial(reserve_trial, search, generation, terms), work=work,
+            )
+        return page
 
 
 def execute(search):
@@ -533,17 +683,23 @@ def execute(search):
         return
     generation, first = acquired
     try:
-        with read_limits.research_debit.set(partial(debit, search, generation)):
+        work = discovery_cost.Work()
+        with read_limits.research_debit.set(partial(debit, search, generation,work=work)):
             for index in range(first, 3):
-                page=sample.read_page(index)
+                page=work.read(discovery_cost.CORE[index],sample.read_page,index)
                 if index==2:
-                    page=complete_sample(search,generation,page)
-                if not checkpoint(search, generation, index, page):
+                    page=complete_sample(search,generation,page,work)
+                if not checkpoint(search, generation, index, page,work):
                     break
     except WorkspaceError as error:
         with locked() as (cur, state):
             row = load(cur, search)
             if row["generation"] == generation and row["phase"] == "running":
+                # The next supervisor scan can reclaim an expired lease. A stale
+                # matcher has no authority to pause a still-valid schedule.
+                if (error.kind == Failure.CONFLICT and "trial" in row["scope"]
+                        and row["lease_ms"] <= state["now"] and authorized(row,state)):
+                    return
                 transient=error.reason in {"capacity","rate_limited","timeout","provider_unavailable","read_wait_expired","stale"}
                 if transient and row["scope"]["cycles"]>2 and authorized(row,state):
                     # Keep the existing grant and spent attempts. The supervisor
@@ -648,7 +804,10 @@ def inspect(reference=None, *, cursor=None, cycle=None):
                     all_time, weekly, events = pages(cur,row["published"])
                     frame = sample.cohort([all_time,weekly],events)
                 result = sample_projection(all_time,frame,cursor)
-            history.append(dict(search=str(row["id"]), enrich=scope.get("enrich",False),
+            trial = {}
+            if "trial" in scope and not row["invalid"]:
+                trial = dict(trial=scope["trial"], runs=run_count(cur,row["id"]))
+            history.append(dict(search=str(row["id"]), enrich=scope.get("enrich",False), **trial,
                                 **({"settlements":True} if scope.get("settlements") else {}),
                                 generation=row["generation"], phase=phase, reason=reason,
                                 control=str(row["control"]) if row["control"] else None,

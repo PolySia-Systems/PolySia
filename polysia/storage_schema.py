@@ -29,6 +29,21 @@ OR (s.scope ? 'ceiling' AND
                    (jsonb_typeof(s.scope->'ceiling')='number' AND (s.scope->>'ceiling')::int
                        BETWEEN 0 AND (s.scope->>'units')::int) IS DISTINCT FROM true)
 OR s.scope->>'seed' IS DISTINCT FROM '576455e'
+OR (s.scope ? 'trial' AND (
+    s.scope->'enrich'='true'::jsonb AND s.scope->'settlements'='true'::jsonb
+    AND s.scope->'trial'=jsonb_build_object('policy','hold_to_resolution',
+        'max_runs',s.scope#>'{{trial,max_runs}}','budget_usd',s.scope#>'{{trial,budget_usd}}',
+        'entry_usd',s.scope#>'{{trial,entry_usd}}')
+    AND jsonb_typeof(s.scope#>'{{trial,max_runs}}')='number'
+    AND (s.scope#>>'{{trial,max_runs}}') ~ '^([3-9]|1[0-9]|2[0-4])$'
+    AND CASE WHEN jsonb_typeof(s.scope#>'{{trial,budget_usd}}')='string'
+        AND jsonb_typeof(s.scope#>'{{trial,entry_usd}}')='string'
+        AND (s.scope#>>'{{trial,budget_usd}}') ~ '^(0|[1-9][0-9]{{0,6}})[.][0-9]{{2}}$'
+        AND (s.scope#>>'{{trial,entry_usd}}') ~ '^(0|[1-9][0-9]{{0,6}})[.][0-9]{{2}}$'
+        THEN (s.scope#>>'{{trial,entry_usd}}')::numeric BETWEEN 0.01 AND (s.scope#>>'{{trial,budget_usd}}')::numeric
+          AND (s.scope#>>'{{trial,budget_usd}}')::numeric <= 1000000
+        ELSE false END
+    ) IS DISTINCT FROM true)
 OR (s.scope ? 'settlements' AND (s.scope->'settlements'<>'true'::jsonb
     OR (s.scope->>'units')::int<=3*(s.scope->>'cycles')::int))
 OR (s.scope ? 'enrich' AND (jsonb_typeof(s.scope->'enrich')<>'boolean'
@@ -48,6 +63,7 @@ OR EXISTS (SELECT FROM public.discovery_requests r
         OR effect->'cycles' IS DISTINCT FROM s.scope->'cycles'
         OR coalesce(effect->'enrich','false'::jsonb) IS DISTINCT FROM coalesce(s.scope->'enrich','false'::jsonb)
         OR effect->'settlements' IS DISTINCT FROM s.scope->'settlements'
+        OR effect->'trial' IS DISTINCT FROM s.scope->'trial'
         OR effect->'minutes' IS DISTINCT FROM s.scope->'minutes'
         OR ((effect->>'generation')::int BETWEEN 1 AND s.generation
             AND (effect->>'used')::int BETWEEN 0 AND s.attempts
@@ -58,6 +74,7 @@ OR EXISTS (SELECT FROM public.discovery_requests r
                     AND cmd->'cycles'=effect->'cycles' AND effect->>'phase' IN ('ready','running')
                     AND coalesce(cmd->'enrich','false'::jsonb)=coalesce(effect->'enrich','false'::jsonb)
                     AND (cmd->'settlements' IS NOT DISTINCT FROM effect->'settlements')
+                    AND (cmd->'trial' IS NOT DISTINCT FROM effect->'trial')
                     AND effect->'ceiling'=effect->'units'
                     AND (r.reference<>s.id OR effect->>'phase'='ready')
                 WHEN 'limit' THEN effect->>'phase'='paused' AND cmd->'ceiling'=effect->'ceiling'

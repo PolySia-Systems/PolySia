@@ -13,6 +13,9 @@ from time import monotonic
 _slots = LifoQueue(maxsize=2)
 for _ in range(_slots.maxsize):
     _slots.put(None)
+# A local research replay must not take either of the supervised reader slots.
+_research = LifoQueue(maxsize=1)
+_research.put(None)
 
 
 def _calculate(history, budget):
@@ -30,14 +33,15 @@ def _timed_calculation(history, budget):
     return value, started, monotonic()
 
 
-def match(history, budget):
+def match(history, budget, *, research=False):
+    slots = _research if research else _slots
     if observe_match is None:
-        return _match(history, budget, None)
+        return _match(history, budget, None, slots)
     with observe_match("worker", "shadow_match") as sample:
-        return _match(history, budget, sample)
+        return _match(history, budget, sample, slots)
 
 
-def _match(history, budget, sample):
+def _match(history, budget, sample, slots):
     if current_thread() is main_thread():
         if sample is None:
             return _calculate(history, budget)
@@ -45,11 +49,11 @@ def _match(history, budget, sample):
         sample.matcher_time(0, ended - started, 0)
         return value
     try:
-        pool = _slots.get_nowait()
+        pool = slots.get_nowait()
     except Empty as error:
         if sample is not None:
             sample.result("capacity")
-        raise RuntimeError("Both Shadow matchers are busy. The reservation remains pending.") from error
+        raise RuntimeError("No matching slot available. The reservation remains pending.") from error
     try:
         dispatch = monotonic()
         if pool is None:
@@ -65,4 +69,4 @@ def _match(history, budget, sample):
             pool = None
         raise RuntimeError("Shadow matching interrupted. Reconcile the saved reservation.") from error
     finally:
-        _slots.put_nowait(pool)
+        slots.put_nowait(pool)

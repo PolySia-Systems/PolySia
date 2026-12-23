@@ -1,5 +1,6 @@
 import { useRef, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
+import { assessAmounts } from "@/domain/strategy"
 import { useAction, useProtect, refused } from "@/platform/workspace/action"
 import {
   savedSearch,
@@ -12,10 +13,10 @@ import {
   type Command,
   type SearchState,
 } from "../data/board"
-import type { Board } from "../model/markets"
+import type { Board, ResearchTrial } from "../model/markets"
 
 export function useSample(visible: boolean) {
-  const [advanced, setAdvanced] = useState(false)
+  const [advanced, showResearch] = useState(false)
   const [first, setSample] = useState<Board>()
   const [visit, setVisit] = useState<{ cursor: string; prior: Board }>()
   const [anchors, setAnchors] = useState<Record<string, string | undefined>>({})
@@ -25,6 +26,12 @@ export function useSample(visible: boolean) {
   const [record, setRecord] = useState<SearchState["record"]>()
   const [opened, setOpened] = useState<string>()
   const [status, setStatus] = useState<SearchState>()
+  const [draft, setDraft] = useState<{ lifetime: string; trial: ResearchTrial }>()
+  const trial = draft && draft.lifetime === status?.lifetime ? draft.trial : undefined
+  const assessment = trial && assessAmounts(trial)
+  function setTrial(value?: ResearchTrial) {
+    setDraft(value && status ? { lifetime: status.lifetime, trial: value } : undefined)
+  }
   const window = useQuery({
     queryKey: ["discovery", "page", opened, record?.cycle, visit?.cursor],
     queryFn: ({ signal }) => browseBuyers(opened!, first!, visit!.cursor, signal, record?.cycle),
@@ -91,6 +98,7 @@ export function useSample(visible: boolean) {
   if (!uncertain && !acquisition.isPending && directory.data && seen !== directory.data) {
     setSeen(directory.data)
     const next = directory.data.data
+    if (draft && draft.lifetime !== next.lifetime) setTrial()
     if (!status || next.now_ms >= status.now_ms) setStatus(searchView(next, status))
   }
   useProtect(acquisition.isPending || !!uncertain)
@@ -114,6 +122,7 @@ export function useSample(visible: boolean) {
     const reply = await acquisition.run({ input, cycle })
     if (!reply) return
     setStatus(reply.state)
+    if (reply.data.request?.action === "start") setTrial()
     setUnresolved(undefined)
     setHistorical(reply.historical)
     if (reply.historical && reply.data.selected === opened) {
@@ -131,13 +140,20 @@ export function useSample(visible: boolean) {
       // replacement sample cannot hand its actions to another participant.
       setAnchors({ "seed:1": subject ?? reply.board.rows[0]?.address })
       setSample(reply.board)
+      return true
     }
   }
   return {
     subject,
     setSubject,
     advanced,
-    setAdvanced,
+    setAdvanced(value: boolean) {
+      showResearch(value)
+      if (!value) setTrial()
+    },
+    trial,
+    setTrial,
+    assessment,
     sample,
     opened,
     record,
@@ -158,6 +174,7 @@ export function useSample(visible: boolean) {
     refresh: directory.refetch,
     scan: () =>
       status &&
+      (!trial || assessment?.plan) &&
       submit({
         lifetime: status.lifetime,
         reference: crypto.randomUUID(),
@@ -167,6 +184,15 @@ export function useSample(visible: boolean) {
         minutes: limits.minutes,
         ...(limits.enrich ? { enrich: true } : {}),
         ...(limits.settlements ? { settlements: true } : {}),
+        ...(trial && assessment?.plan
+          ? {
+              trial: {
+                ...trial,
+                budget_usd: assessment.plan.budget_usd,
+                entry_usd: assessment.plan.entry_usd,
+              },
+            }
+          : {}),
       }),
     limit: (search: string, generation: number, ceiling: number) =>
       status &&

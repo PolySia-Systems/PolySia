@@ -6,6 +6,7 @@ import json
 import re
 
 from polymarket.errors import UnexpectedResponseError
+from polymarket.models.data.activity import TradeActivity
 
 from polysia import discovery_data as data, discovery_measures
 from polysia.pricing import milliseconds
@@ -75,6 +76,18 @@ def refresh_due(stamp, observed):
     return not 0 <= age < 3_600_000
 
 
+def disputed(settlements, condition, index, at, payout):
+    """A later explicit contradiction matters. Silence is not a correction."""
+    if condition in settlements.get("withheld", ()):
+        return True
+    result = settlements.get("outcomes", {}).get(condition) or settlements.get("reused", {}).get(condition)
+    if not result:
+        return False
+    pair = list(map(Decimal, result["payouts"]))
+    return (not binary_payouts(pair) or pair[index] != Decimal(payout)
+            or milliseconds(datetime.fromisoformat(result["resolved"])) != at)
+
+
 def settle(page, previous, allowance):
     """One optional SDK batch. Rotate pending contracts even after a wallet leaves the page."""
     prior = (previous or {}).get("settlements", {})
@@ -124,6 +137,20 @@ def settle(page, previous, allowance):
     return dict(result, observed_at=known, status="checked",
                 queue=queue[len(asked):] + [k for k in asked if k not in outcomes],
                 withheld=sorted(set(receipt["claims"]) - outcomes.keys()), outcomes=outcomes)
+
+
+def recorded_trade(activity):
+    """Validate a recorded SDK row and its numerical bounds without a provider read."""
+    row = TradeActivity.model_validate(activity)
+    if not (
+        row.outcome_index in (0, 1)
+        and 0 < row.price <= 1
+        and 0 < row.shares <= 10**9
+        and 0 <= row.amount <= 10**12
+        and all(-18 <= v.as_tuple().exponent <= 12 for v in (row.price, row.shares, row.amount))
+    ):
+        raise ValueError("Invalid recorded trade")
+    return row
 
 
 def activity(records):

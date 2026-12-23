@@ -80,9 +80,10 @@ def retained(db, draft, terms_id, *, selection=None):
                EXISTS (SELECT FROM shadow_journal WHERE run_id=r.id
                        AND kind IN ('gap','pause','restored_paused','observation_capacity','conflicting_identity'))
         FROM shadow_runs r WHERE config->>'mode'='shadow' AND config->>'source'='replay'
+            AND (NOT config ? 'research' OR config#>>'{research,role}'='follower' AND %s::text IS NOT NULL)
             AND config->>'leader'=%s AND (%s::text IS NULL OR id::text=%s)
         LIMIT 3
-    """, (address, pin and pin["run"], pin and pin["run"])).fetchall()
+    """, (pin and pin["run"], address, pin and pin["run"], pin and pin["run"])).fetchall()
     followers = [row for row in records if row[1].get("sizing",{}).get("mode") != "mirror"]
     if len(followers) != 1 or len(records)>2:
         return

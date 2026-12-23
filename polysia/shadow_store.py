@@ -17,6 +17,7 @@ from polysia.pricing import MAX_DELAY_MS, MAX_INTENTS
 POLL_INTERVAL_MS = 10_000
 FEE_MODEL = "assumed 1% of gross notional in simulated USD, rounded up to 0.000001"
 SETTLEMENT_MODEL = "modeled cash return after 60 seconds"
+SETTLEMENT_MS = 60_000
 
 
 def now_ms():
@@ -71,15 +72,20 @@ class RunMissing(ValueError):
     pass
 
 
-def read(db, run_id, *, locked=False):
+def read(db, run_id, *, locked=False, permit=None):
     row = db.execute("SELECT config,state FROM shadow_runs WHERE id=%s" + (" FOR UPDATE" if locked else ""),
                      (run_id,)).fetchone()
     if not row:
         raise RunMissing("Shadow run not found")
+    if locked and ("research" in row[0] or permit is not None):
+        if permit is None or row[0].get("research") != permit.identity:
+            raise ValueError("This recording belongs to a bounded research grant.")
+        permit.check(db)
     return row
 
 
-def create(db, *, leader, budget, entry, policy, source, start_ms, draft=None, sizing=None, rules=None, reference_run=None):
+def create(db, *, leader, budget, entry, policy, source, start_ms, draft=None, sizing=None, rules=None,
+           reference_run=None, permit=None):
     validate_mode()
     if not re.fullmatch(r"0x[0-9a-f]{40}", leader) or policy not in EXIT_POLICIES:
         raise ValueError("A single wallet and a supported policy are required")
@@ -98,8 +104,14 @@ def create(db, *, leader, budget, entry, policy, source, start_ms, draft=None, s
                   risk="entire allocated stake at risk", book_model="L1_MBP",
                   engine_version=required_package_version("nautilus-trader"),
                   sdk_version=required_package_version("polymarket-client"))
+    if permit is not None:
+        if source != "replay" or policy != "hold_to_resolution" or draft is not None:
+            raise ValueError("Research requires an independent local recording.")
+        config["research"] = permit.identity
     if reference_run is not None:
         reference, _ = read(db, reference_run)
+        if reference.get("research", {}).get("search") != config.get("research", {}).get("search"):
+            raise ValueError("Use a reference from the same scope.")
         if (source != "replay" or sizing or reference.get("sizing",{}).get("mode") != "mirror"
                 or any(reference.get(k)!=config[k] for k in ("leader","start_ms","policy","source","mode"))
                 or any(Decimal(reference[k])!=Decimal(config[k]) for k in ("budget","entry"))):

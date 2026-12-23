@@ -13,11 +13,11 @@ from typing import Annotated, Literal
 
 from pydantic import Field
 
-from polysia import discovery_peers
+from polysia import discovery_cost, discovery_peers
 from polysia import discovery_sample as sample
 from polysia.discovery_copy import Participation, ReplayContext
 from polysia.discovery_history import PurchaseFacts
-from polysia.discovery_measures import Percentage, percent
+from polysia.discovery_measures import Percentage, Qualification, percent
 from polysia.errors import Failure, WorkspaceError
 from polysia.pricing import milliseconds
 from polysia.public_identity import binary_payouts, outcome_key
@@ -67,6 +67,7 @@ class CopyCoverage(Strict):
 
 
 class TradingProfile(Strict):
+    qualification: Qualification | None = None
     address: Address
     board_rank: int | None
     weekly_rank: int | None
@@ -109,6 +110,7 @@ class Overlap(Strict):
 
 
 class Check(Strict):
+    qualification: Qualification | None = None
     address: Address
     updated_prior: Track
     revisions: int
@@ -125,7 +127,7 @@ class Check(Strict):
 
 
 class Control(Strict):
-    method: Literal["research", "board", "weekly", "pnl", "turnover", "seed"]
+    method: discovery_cost.Method
     eligible: int
     picks: list[Address]
     off_board: int
@@ -140,6 +142,7 @@ class Control(Strict):
 
 class ReviewYield(Strict):
     method: str
+    qualification: discovery_cost.Qualified
     observed: int
     possible: int
     first: int
@@ -153,6 +156,12 @@ class ReviewYield(Strict):
 
 
 class Schedule(Strict):
+    planned: int
+    unmeasured_runs: int
+    run_count: int
+    recording_bytes: int
+    compute_ms: int
+    retained_bytes: int
     interval_ms: int
     reviews: int
     completed: int
@@ -162,8 +171,8 @@ class Schedule(Strict):
     methods: list[ReviewYield]
 
 
-def schedule(records):
-    """Count surviving gross signals per scheduled slot, never skill or transfer.
+def schedule(records, *, as_of=None, spent=None):
+    """Keep the original gross screen separate from the dated joint decision.
 
     A missed slot contributes no observed signal. The empty slot count stays
     separate from tested failures and from unknown outcomes of actual picks.
@@ -172,9 +181,17 @@ def schedule(records):
         return None
     first = records[0]
     interval = first["interval_ms"]
-    indexed = {(r["sealed_ms"] - r["created_ms"]) // interval: r for r in records}
+    indexed = {(r.get("review_ms", r["sealed_ms"]) - r["created_ms"]) // interval: r for r in records}
     reviews = max(indexed) + 1
-    total_cost = records[-1]["attempts"]
+    planned = first.get("planned",reviews)
+    if as_of is not None:
+        # A check has its full lease through the deadline, even when the first publication was late.
+        elapsed = as_of - first["created_ms"]
+        if "review_ms" in first:
+            cutoff = (first["review_ms"] - first["created_ms"]) % interval
+            elapsed += interval - cutoff - 1
+        reviews = max(reviews, min(planned, elapsed // interval))
+    total_cost = records[-1]["attempts"] if spent is None else spent
     summaries = []
     for name in first["slots"]:
         ever, prior = set(), set()
@@ -182,7 +199,10 @@ def schedule(records):
         first_ms = None
         for slot in range(reviews):
             item = indexed.get(slot)
-            cohort = item["slots"][name] if item else []
+            if not item:
+                unknown += len(prior)
+                continue
+            cohort = item["slots"][name]
             current = {a for a in cohort if item["signals"][a] == "recurring"}
             unknown += sum(item["signals"][a] == "insufficient" for a in cohort)
             empty += SLOTS - len(cohort)
@@ -197,6 +217,7 @@ def schedule(records):
         summaries.append(
             ReviewYield(
                 method=name,
+                qualification=discovery_cost.current(indexed,name,reviews,first,total_cost),
                 observed=observed,
                 possible=observed + unknown,
                 first=len(ever),
@@ -209,7 +230,14 @@ def schedule(records):
                 attempts_per_observation=(total_cost, observed) if observed else None,
             )
         )
+    usage = records[-1].get("usage", {})
     return Schedule(
+        planned=planned,
+        unmeasured_runs=usage.get("pending", 0),
+        run_count=max(item.get("runs",0) for item in records),
+        recording_bytes=usage.get("bytes", 0),
+        retained_bytes=sum(item.get("retained_bytes",0) for item in records),
+        compute_ms=usage.get("compute_ms", 0),
         interval_ms=interval,
         reviews=reviews,
         completed=len(records),
@@ -336,6 +364,7 @@ class Frame:
     def __init__(self, snapshot, previous=None):
         (all_time, weekly, page), frame, self.attempts, self.sealed = snapshot
         self.record = frame.get("review")
+        self.schedule = frame.get("schedule")
         self.revision = frame["revision"]
         self.basis = frame["basis"]
         self.boards = [{r["address"]: r for r in b["rows"]} for b in (all_time, weekly)]
@@ -354,6 +383,7 @@ class Frame:
         self.seen, blocked = discovery_peers.linkage(
             links + discovery_peers.replay_links(self.inputs), excluded
         )
+        self.blocked = blocked
         self.fresh = (
             discovery_peers.follow_up(previous.inputs, self.inputs, previous.sealed, blocked)
             if previous
@@ -430,6 +460,7 @@ class Frame:
             else "observed"
         )
         profile = TradingProfile(
+            qualification=automatic.get("qualification"),
             address=address,
             leader_before_rebates_micro=ex_rebate,
             copy_concentration=percent(proof.get("strongest"), proof.get("positive")),
@@ -516,6 +547,145 @@ class Frame:
         return arms, slots, audit
 
 
+def qualify(page, previous, sealed, now, cycle):
+    """Project one point-in-time decision. Earlier editions remain part of the dated page."""
+    run = page["recording"]
+    prior = (previous or {}).get("recording", {})
+    anchors = {a:dict(data) for a,data in prior.get("anchors", {}).items()}
+    settlements = page.get("settlements", {})
+    # A correction can arrive even when the wallet is absent. Retire only
+    # selections that relied on the disputed subject or matched control.
+    disputed = {a for a, anchor in anchors.items() if not anchor.get("settled")
+                or any(sample.disputed(settlements, *fact) for fact in anchor["settled"])}
+    for address in disputed:
+        del anchors[address]
+    old = (previous or {}).get("automatic", {})
+    inputs = page.get("peer_inputs") or {}
+    # Only identities in the grant's bounded recordings need to persist across empty pages.
+    seen = set(prior.get("spent", ()))
+    groups = discovery_peers.replay_links({
+        a: inputs[a] for a, w in run["wallets"].items() if w["status"] == "tested" and a in inputs
+    })
+    active = {key for group in groups for key in group}
+    run["spent"] = sorted(seen | active)
+    current = [discovery_peers.identifiers(row) for row in page["rows"]]
+    # A cached window is not its own prior. New public aliases can still join
+    # either side of its matched comparison to an already spent event.
+    _, revised = discovery_peers.linkage(current + groups, seen - active)
+    seen.update(k for row in (previous or {}).get("rows", ()) for k in discovery_peers.identifiers(row))
+    # A linked sibling, delayed delivery or correction is economic evidence only.
+    for row, keys in zip(page["rows"], current, strict=True):
+        if sealed and milliseconds(datetime.fromisoformat(row["at"])) <= sealed:
+            seen.update(keys)
+    _, blocked = discovery_peers.linkage(current + groups, seen)
+    for address, item in page.get("automatic", {}).items():
+        wallet = run["wallets"].get(address, {})
+        anchor = anchors.get(address)
+        if anchor and anchor["cycle"]==cycle-1:
+            anchor["at"] = sealed
+        cached = old.get(address,{}).get("qualification")
+        if wallet.get("status")=="tested":
+            wallet["basis"] = sample.digest([item["wallet_inventory"]["source"],wallet["leader_after_best"],item.get("panel"),
+                item.get("copy_result"),wallet.get("delay"),page["rejected"]])
+        before = prior.get("wallets",{}).get(address,{})
+        panel = page.get("panels",{}).get(item.get("panel"),{})
+        member = next((p for p in panel.get("members",()) if p["address"]==address),{})
+        participants = {address, *(pair["wallet"] for pair in member.get("pairs", ()))}
+        settled = [
+            inputs.get(w, {}).get("settled", {}).get(event)
+            for pair in member.get("pairs", ())
+            for w, event in ((address, pair["event"]), (pair["wallet"], pair["control"]))
+        ]
+        if address in disputed or (wallet.get("status") == "tested" and
+                any(not fact or sample.disputed(settlements, *fact) for fact in settled)):
+            item["qualification"] = dict(state="unknown", reason="invalid", expires_ms=None, delayed_net=None,
+                                         events=0, selected_ms=anchor["at"] if anchor else None)
+            continue
+
+        def linked(excluded):
+            return any(not inputs.get(w, {}).get("complete")
+                       or any(not excluded.isdisjoint(group) for group in inputs[w]["links"])
+                       for w in participants)
+
+        if cached and wallet.get("basis") and wallet["basis"]==before.get("basis"):
+            verdict = dict(cached)
+            if verdict["expires_ms"] and now >= verdict["expires_ms"]:
+                verdict.update(state="expired",reason="age")
+            elif verdict["state"] in ("waiting", "confirmed") and linked(revised):
+                if verdict["state"] == "waiting":
+                    anchors.pop(address, None)
+                    verdict["selected_ms"] = None
+                verdict.update(state="unknown", reason="linked")
+            item["qualification"] = verdict
+            continue
+        # A revised selection window cannot supply its own holdout, even after an empty check.
+        if (anchor and wallet and run.get("start_ms")==anchor["start"]
+                and wallet.get("basis")!=anchor["basis"]):
+            del anchors[address]
+            anchor = None
+        unavailable = run["status"] if run.get("status") in ("clock","invalid","outside") else "missing"
+        verdict = dict(state="unknown",reason=wallet.get("status", unavailable),expires_ms=None,
+                       delayed_net=None,events=0,selected_ms=anchor["at"] if anchor else None)
+        item["qualification"] = verdict
+        if wallet.get("status") != "tested":
+            continue
+        copy = item["copy_result"]
+        account = item["wallet_inventory"]
+        proof = copy["proof"]
+        rank = member.get("priority")
+        context = sample.digest([wallet["context"],proof["settings"]])
+        expires = account["end_ms"] + sample.LIGHT_DAYS * 86_400_000
+        verdict.update(expires_ms=expires, events=rank["events"] if rank else 0)
+        if now>=expires:
+            verdict.update(state="expired", reason="age")
+            continue
+        if anchor and (account["start_ms"]<=anchor["at"] or context!=anchor["context"]):
+            verdict.update(reason="scope")
+            continue
+        leader = account["result"]["net"]
+        if leader is None or wallet["leader_after_best"] is None:
+            verdict.update(reason="settlement")
+            continue
+        if int(leader)-int(account["rebates"])<=0 or int(wallet["leader_after_best"])<=0:
+            verdict.update(state="failed",reason="trading")
+            continue
+        if not rank or rank["events"]!=proof["event_count"] or len(settled)!=2*rank["events"] or page["rejected"]:
+            verdict.update(reason="coverage")
+            continue
+        if linked(blocked):
+            verdict.update(reason="linked")
+            continue
+        if int(rank["without_best"])<=0:
+            verdict.update(state="failed",reason="concentration")
+            continue
+        if int(rank["lower"])<=0:
+            verdict.update(reason="uncertainty")
+            continue
+        if not anchor:
+            anchors[address] = dict(at=now, context=context, cycle=cycle, start=account["start_ms"],
+                                    basis=wallet["basis"], settled=settled)
+            verdict.update(state="waiting",reason="holdout",selected_ms=now)
+            continue
+        delay = wallet.get("delay")
+        full = copy["full"]["outcomes"]
+        if (not delay or not delay["valid"] or delay["net"] is None or delay["after_best"] is None
+                or copy["interrupted"] or full["net"] is None or proof["without_best"] is None
+                or proof["participation"]["unknown"] or copy["leader"]!=address
+                or copy["start_ms"]!=account["start_ms"] or copy["through_ms"]!=account["end_ms"]
+                or not proof["fixed"] or copy["reference_status"]!="paired"):
+            verdict.update(reason="execution")
+            continue
+        verdict.update(delayed_net=delay["net"])
+        if (min(int(full["net"]),int(delay["net"]))<10_000
+                or min(int(proof["without_best"]),int(delay["after_best"]))<=0
+                or min(int(proof["adverse"]),int(delay["worst"])) < -int(copy["capital"])
+                or proof["participation"]["complete"]+proof["participation"]["partial"]<2 or delay["filled"]<2):
+            verdict.update(state="failed",reason="transfer")
+            continue
+        verdict.update(state="confirmed",reason="matched")
+    run["anchors"] = anchors
+
+
 def freeze(snapshot, search, cycle, created_ms, interval_ms):
     """Bind the schedule, full page revision, matches and all candidate slots at publication."""
     frame = Frame(snapshot)
@@ -524,8 +694,13 @@ def freeze(snapshot, search, cycle, created_ms, interval_ms):
     for address in set(audit).union(*slots.values()):
         profile = frame.profile(address)
         signals[address] = profile.direction.conclusion
+    meter = snapshot[0][2].get("recording",{})
+    anchors = meter.get("anchors",{})
+    qualifications = {a:dict(item["qualification"],selected_cycle=anchors.get(a,{}).get("cycle",0))
+                      for a,item in frame.auto.items() if item.get("qualification")}
     return dict(
         method=METHOD,
+        qualifications=qualifications,
         signals=signals,
         search=str(search),
         cycle=cycle,
@@ -556,6 +731,11 @@ def compare_copy(earlier, later, wallet):
         return "linked"
     if not old["fixed"] or old["settings"] != new["settings"]:
         return "incompatible"
+    evidence = (later.inputs or {}).get(wallet)
+    if not evidence or not evidence["complete"]:
+        return "incomplete"
+    if any(not later.blocked.isdisjoint(group) for group in evidence["links"]):
+        return "linked"
     # Removing a linked comparison must not remove a posting from the real journal.
     full = after["full"]["outcomes"]["net"]
     if full is None or new["without_best"] is None or new["participation"]["unknown"]:
@@ -589,6 +769,7 @@ def check(earlier, later, wallet, updates):
         result = "repeated" if subsequent.conclusion == "recurring" else "contradicted"
     rank = later.fresh.get(wallet, {})
     return Check(
+        qualification=current.qualification,
         address=wallet,
         prior=prior,
         updated_prior=updated,
@@ -646,7 +827,7 @@ def report(review, frame, following=None):
             )
         )
     receipt = frame.settlements
-    history = following[1].get("schedule") if following else None
+    history = following[1].get("schedule") if following else frame.schedule
     return Report(
         schedule=history,
         method=METHOD,

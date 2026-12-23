@@ -33,7 +33,7 @@ def read_page(cursor=None):
             SELECT page.id, to_jsonb(cfg), to_jsonb(status)
             FROM (
                 SELECT id, config, state, (config->>'start_ms')::bigint AS started
-                FROM shadow_runs """ + after + """
+                FROM (SELECT * FROM shadow_runs WHERE NOT config ? 'research') AS interactive """ + after + """
                 ORDER BY started DESC, id LIMIT %s
             ) AS page
             CROSS JOIN LATERAL jsonb_to_record(page.config)

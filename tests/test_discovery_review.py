@@ -87,7 +87,8 @@ class FixedDecisions(TestCase):
                 end_ms=BASE + 9000,
                 known_ms=BASE - 100,
             ),
-            book=dict(ask_size="20", source_ms=BASE - 1),
+            prior_book=dict(ask="0.40", ask_size="20", tick="0.01", minimum="1",
+                            source_ms=BASE - 1, received_ms=BASE),
         )
         for ids in [("a", "z"), ("z", "a")]:
             first = dict(basis, id=ids[0])
@@ -286,7 +287,8 @@ class FixedDecisions(TestCase):
                                     start_ms=at - 1000,
                                     end_ms=at + 300000,
                                 ),
-                                book=dict(ask_size="20", source_ms=at - 1),
+                                prior_book=dict(ask="0.40", ask_size="20", tick="0.01", minimum="1",
+                                                source_ms=at - 1, received_ms=at),
                             ),
                             dict(
                                 source,
@@ -363,7 +365,7 @@ class FixedDecisions(TestCase):
 
         early = episode(BASE, [(1, 100), (2, 200)], 100)
         fresh = episode(BASE + DAY, [(2, 500), (5, -1), (6, -1)], 30, previous=early)
-        self.assertEqual(review.compare_copy(early, fresh, A), "positive")
+        self.assertEqual(review.compare_copy(early, fresh, A), "linked")
         self.assertEqual(len(peers.matched(fresh.inputs)[0]), 2)
         decision = review.check(early, fresh, A, {})
         self.assertEqual((decision.later_net_micro, decision.later_matched_after_best_micro), ("30", "-1"))
@@ -386,7 +388,8 @@ class FixedDecisions(TestCase):
         history = review.schedule(
             [dict(plan, sealed_ms=BASE, attempts=4), dict(plan, sealed_ms=BASE + 2000, attempts=9)]
         )
-        self.assertEqual((history.missing, history.reviews, history.methods[0].recovered), (1, 3, 1))
+        self.assertEqual((history.missing, history.reviews, history.methods[0].recovered, history.methods[0].lost),
+                         (1, 3, 0, 0))
 
     def test_reconciled_incentives_cannot_turn_a_loss_into_a_positive_suggestion(self):
         rows = [buy(A, 1), buy(A, 2)]

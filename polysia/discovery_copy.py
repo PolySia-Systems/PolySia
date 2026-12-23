@@ -149,7 +149,7 @@ def proof(cfg, entries, observations, outcomes, activity):
             by_topic[tags[event]].append(value)
     # Exact settings across periods. The journal identity and the time of
     # each simulation are reported separately and never used as strategy terms.
-    settings = {k:v for k,v in cfg.items() if k not in ("start_ms", "reference_run", "draft", "leader")}
+    settings = {k:v for k,v in cfg.items() if k not in ("start_ms", "reference_run", "draft", "leader", "research")}
     for k in ("budget", "entry"):
         settings[k] = micro(settings[k])
     return ReplayProof(
@@ -454,7 +454,7 @@ def project(run, cfg, state, rows, observations):
         {
             k: (str(micro(v)) if k in ("budget", "entry") else v)
             for k, v in cfg.items()
-            if k not in ("sizing", "draft", "reference_run")
+            if k not in ("sizing", "draft", "reference_run", "research")
         }
     )
     basis = dict(
@@ -468,15 +468,16 @@ def project(run, cfg, state, rows, observations):
         recent_opening=True,
         entries=[{k: v for k, v in x.items() if k != "filled"} for x in entries.values()],
     )
-    mirror = all(
-        key in last_buy and last_buy[key] == Decimal(observations[key]["shares"]) and item["execution"] == 0
-        for key, item in entries.items()
-    )
+    unmatched = {
+        item["decision"] for key, item in entries.items()
+        if last_buy.get(key) != Decimal(observations[key]["shares"]) or item["execution"] != 0
+    }
     return dict(
         account=account,
         orders=orders,
         manifest=manifest,
-        mirror=mirror,
+        mirror=cfg.get("sizing", {}).get("mode") == "mirror",
+        unmatched=unmatched,
         interrupted=interrupted,
         events=list(observations.values()),
         full=full,
@@ -497,6 +498,15 @@ def project(run, cfg, state, rows, observations):
     )
 
 
+def compatible_orders(copy, reference):
+    """The common journal manifest owns the universe. A missing attribution stays missing."""
+    expected = {o["decision"]: o for o in copy["orders"]}
+    supplied = reference["orders"]
+    return (len(expected) == len(copy["orders"]) == sum(e["side"] == "BUY" for e in copy["manifest"])
+            and len({o["decision"] for o in supplied}) == len(supplied)
+            and all(expected.get(o["decision"]) == o for o in supplied))
+
+
 def compare(copy, reference):
     result = copy["result"]
     first = recent = None
@@ -509,14 +519,16 @@ def compare(copy, reference):
             status = "unmatched_reference"
         elif (
             copy["manifest"] != reference["manifest"]
-            or copy["orders"] != reference["orders"]
+            or not compatible_orders(copy, reference)
             or copy["account"]["basis"] != reference["account"]["basis"]
         ):
             status = "different_basis"
         else:
+            matched = {o["decision"] for o in reference["orders"]} - reference["unmatched"]
+            account = reference["account"]
             pair = metrics.Comparison(
                 opportunities=copy["orders"],
-                reference=reference["account"],
+                reference=dict(account, entries=[e for e in account["entries"] if e["decision"] in matched]),
                 follower=copy["account"],
                 error_bound=1,
             )
@@ -560,7 +572,7 @@ def available(db, addresses, cutoff, previous=None, cycle=0):
             SELECT id, config->>'leader' AS wallet, (config->>'start_ms')::bigint AS start_ms,
                    coalesce(config#>>'{sizing,mode}','fixed')='mirror' AS mirror,
                    config->>'reference_run' AS paired
-            FROM shadow_runs r WHERE config->>'source'='replay'
+            FROM shadow_runs r WHERE config->>'source'='replay' AND NOT config ? 'research'
                 AND config->>'policy'='hold_to_resolution' AND config->>'mode'='shadow'
                 AND config->>'leader'=ANY(%s) AND (state->>'cursor_ms')::bigint<=%s
                 AND EXISTS (SELECT FROM shadow_observations WHERE run_id=r.id AND event->>'side'='BUY')

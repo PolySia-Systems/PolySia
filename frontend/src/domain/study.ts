@@ -318,6 +318,12 @@ export function activityFor(buyer: Buyer, revision: string) {
   return captureFor(buyer, revision)?.window ?? buyer.activity
 }
 
+function meanBuy(cash: bigint, n: number) {
+  const divisor = BigInt(n) * 10n ** 250n
+  const rounded = (cash + divisor / 2n) / divisor
+  return rounded === 0n && cash > 0n ? "<0.000001" : amount(String(rounded))
+}
+
 export function activityReading(
   id: "active_days" | "markets" | "average_buy",
   facts: Buyer["activity"]
@@ -360,21 +366,8 @@ export function activityReading(
       )
         return { detail: "Conflicting purchase counts or amounts. Check the original activity." }
       const cash = scaled(facts.bought_usdc)
-      const mean = (n: number) => {
-        const divisor = BigInt(n) * 10n ** 250n
-        const rounded = (cash + divisor / 2n) / divisor
-        if (rounded === 0n && cash > 0n) return "<0.000001"
-        return (
-          String(rounded / 1000000n) +
-          "." +
-          (rounded % 1000000n)
-            .toString()
-            .padStart(6, "0")
-            .replace(/0{1,4}$/, "")
-        )
-      }
       return {
-        value: mean(facts.purchased_markets),
+        value: meanBuy(cash, facts.purchased_markets),
         fraction: [cash, BigInt(facts.purchased_markets)],
         unit: "USDC",
         detail:
@@ -382,8 +375,8 @@ export function activityReading(
           " USDC across " +
           facts.purchased_markets +
           " markets. Mean " +
-          mean(facts.purchases) +
-          " USDC per observed buy leg before fees. Whole-order grouping unverified.",
+          meanBuy(cash, facts.purchases) +
+          " USDC per observed buy leg before fees. Based on public prices and sizes.",
       }
     }
   }
@@ -576,6 +569,32 @@ function capturedReadings(
     wallet.end_ms <= wallet.known_ms &&
     BigInt(wallet.known_ms) * 1000000n <= observed
   ) {
+    const { gross_buys: gross, purchased_markets: markets, result } = wallet
+    if (
+      gross != null &&
+      markets != null &&
+      markets > 0 &&
+      markets <= result.total &&
+      result.turnover != null &&
+      BigInt(gross) > 0n &&
+      BigInt(gross) <= BigInt(result.turnover)
+    ) {
+      const cash = BigInt(gross) * 10n ** 250n
+      values.average_buy = {
+        value: meanBuy(cash, markets),
+        fraction: [cash, BigInt(markets)],
+        unit: "USDC",
+        detail:
+          amount(gross) +
+          " USDC in reconciled purchases before fees across " +
+          markets +
+          " markets · " +
+          utc(wallet.start_ms) +
+          " to " +
+          utc(wallet.end_ms) +
+          ".",
+      }
+    }
     Object.assign(
       values,
       evidenceReadings(
@@ -765,13 +784,13 @@ export function studyReadings(address: string, evidence: Evidence, offline = fal
   const observed = instant(evidence.basis.observed_at)
   if (c && !offline && address === c.address && observed !== undefined)
     return {
-      ...capturedReadings(c, observed, evidence.through, evidence.basis.panels),
       ...Object.fromEntries(
         (["active_days", "markets", "average_buy"] as const).map((id) => [
           id,
           activityReading(id, activityFor(evidence.buyer, evidence.revision)),
         ])
       ),
+      ...capturedReadings(c, observed, evidence.through, evidence.basis.panels),
     }
   return offlineReadings(address, evidence)
 }

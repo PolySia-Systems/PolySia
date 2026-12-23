@@ -1,0 +1,14 @@
+# Optional input for local Shadow workspaces. Directory replacement stays visible to both readers.
+x-recording: &recording
+  environment:
+    POLYSIA_DISCOVERY_RECORDING: /run/polysia-discovery/current.json
+  volumes:
+    - type: bind
+      source: ${POLYSIA_RECORDING_DIR:?Choose the dedicated recording directory}
+      target: /run/polysia-discovery
+      read_only: true
+      bind:
+        create_host_path: false
+services:
+  app: *recording
+  shadow-worker: *recording

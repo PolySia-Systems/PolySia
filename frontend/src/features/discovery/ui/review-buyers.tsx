@@ -17,6 +17,7 @@ import { WalletAddress } from "@/financial/identity"
 import { observationTime } from "@/platform/format/time"
 import { researchPick, type BuyerReturn, type Target } from "@/domain/target"
 import { amount } from "@/domain/study"
+import { ratio } from "@/domain/follower"
 import { type BuyerReview, useReview } from "../state/use-review"
 import type { Board } from "../model/markets"
 
@@ -38,10 +39,19 @@ const conclusion = {
   recurring: "Gross gain survives removing the best event",
 }
 
-function Outcome({ track }: { track: BuyerReview["profiles"][number]["direction"] }) {
+function Outcome({
+  track,
+  separate,
+}: {
+  track: BuyerReview["profiles"][number]["direction"]
+  separate: boolean
+}) {
   return (
     <div className="grid gap-1">
-      <strong>{conclusion[track.conclusion]}</strong>
+      <strong>
+        {separate && "Public sample before costs · "}
+        {conclusion[track.conclusion]}
+      </strong>
       <p>
         {track.settled} of {track.observed} events settled · {track.positive} positive ·{" "}
         {track.ambiguous} ambiguous
@@ -57,15 +67,70 @@ function Outcome({ track }: { track: BuyerReview["profiles"][number]["direction"
   )
 }
 
+const explanation = new Map([
+  ["matched", "The trader and both simulated copies stayed positive after costs."],
+  ["holdout", "Check a later, independent period with the same terms."],
+  ["linked", "Events overlap or their identities conflict."],
+  ["scope", "Supply a later period with matching conditions."],
+  ["settlement", "Check balances, transfers and trading costs."],
+  ["coverage", "Need complete activity and enough comparable events."],
+  ["trading", "Trading gains did not survive costs or removal of the best event."],
+  ["transfer", "The simulated copy failed a return, risk or participation check."],
+  ["execution", "Verify fills and quotes, including the 1-second delay."],
+  ["uncertainty", "The evidence is too weak to distinguish an advantage."],
+  ["concentration", "One event accounts for the advantage."],
+  ["age", "A new period is needed."],
+  ["capacity", "Check the local run limit and available storage."],
+  ["invalid", "Check the recording for conflicting or invalid inputs."],
+  ["clock", "Check the recording dates and receipt times."],
+])
+
+function Verdict({
+  result,
+  cycle,
+  zone,
+}: {
+  result: BuyerReview["profiles"][number]["qualification"]
+  cycle?: number | null
+  zone: string
+}) {
+  if (!result) return null
+  const { state, reason, selected_ms, expires_ms, events, delayed_net } = result
+  return (
+    <div className="my-2 grid gap-1">
+      <strong>
+        Copy test{cycle && " · Check " + cycle} ·{" "}
+        {
+          {
+            confirmed: "Passed",
+            failed: "Failed",
+            unknown: "Inconclusive",
+            waiting: "Awaiting a later period",
+            expired: "Expired",
+          }[state]
+        }
+      </strong>
+      <p>{explanation.get(reason) ?? "Supply a matching local recording."}</p>
+      <p className="text-caption">
+        {events} matched events
+        {delayed_net !== null && " · Net with 1 s delay " + amount(delayed_net) + " USD"}
+        {selected_ms !== null && " · Selected " + observationTime(selected_ms, zone, true)}
+        {expires_ms !== null && " · Evidence expires " + observationTime(expires_ms, zone, true)}
+      </p>
+    </div>
+  )
+}
+
 function Buyer({
   profile: p,
-  later: c,
+  report,
   zone,
 }: {
   profile: BuyerReview["profiles"][number]
-  later?: BuyerReview["checks"][number]
+  report: BuyerReview
   zone: string
 }) {
+  const c = report.checks.find((item) => item.address === p.address)
   const copy = p.copy_coverage
   const fills = copy?.participation
   return (
@@ -79,7 +144,8 @@ function Buyer({
             (p.weekly_rank ?? "unranked")}
       </h3>
       <WalletAddress address={p.address} />
-      <Outcome track={p.direction} />
+      <Verdict result={p.qualification} cycle={report.source.cycle} zone={zone} />
+      <Outcome track={p.direction} separate={!!p.qualification} />
       {p.coverage !== "observed" && (
         <p>
           Coverage limited · {p.coverage} · {p.unlinked} unlinked purchases.
@@ -87,7 +153,8 @@ function Buyer({
       )}
       {c && (
         <div className="border-s-2 ps-3 mt-3 grid gap-1">
-          <h4>
+          <h4 className="text-pretty">
+            {c.qualification && "Public sample · "}
             {
               {
                 repeated: "Gain repeated",
@@ -97,7 +164,8 @@ function Buyer({
             }{" "}
             · Later check
           </h4>
-          <Outcome track={c.later} />
+          <Verdict result={c.qualification} cycle={report.later?.cycle} zone={zone} />
+          <Outcome track={c.later} separate={!!c.qualification} />
           <p>
             {c.excluded} linked or earlier purchases excluded.{" "}
             {c.revisions > 0 &&
@@ -200,7 +268,54 @@ const methods = {
   turnover: "Net per dollar traded",
   seed: "Fixed random sample",
 }
+type Schedule = NonNullable<BuyerReview["schedule"]>
+
+function unitCost(pair: [number, number] | null) {
+  return pair
+    ? ratio(BigInt(pair[0]), BigInt(pair[1]), 2) + " attempts (" + pair.join("/") + ")"
+    : "unavailable"
+}
+
+function Yield({ result: q }: { result: Schedule["methods"][number]["qualification"] }) {
+  const span = q.first_ms
+  return (
+    <div className="grid gap-1">
+      <p>
+        {q.first} distinct · {q.retained} retained · {q.lost} lost · {q.recovered} recovered
+        {span !== null &&
+          " · First pass after " +
+            (span < 3600000
+              ? span.toLocaleString() + " ms"
+              : ratio(BigInt(span), 86400000n, 2) + " days")}
+      </p>
+      <p>
+        Expired · {q.expired}. Upper bound within this group · {q.possible}
+      </p>
+      <p>Initial cost per distinct pass · {unitCost(q.startup_per_first)}</p>
+      <p>
+        Independent estimate ·{" "}
+        {q.comparable_units === null
+          ? "Insufficient cost or timing evidence"
+          : q.comparable_units +
+            " attempts · Timely passes " +
+            q.comparable_observations +
+            " · " +
+            q.timely_inputs +
+            " of " +
+            q.priced_checks +
+            " checks on time"}
+      </p>
+      <p>
+        Audit · {q.audit_misses} missed · {q.audit_unknown} unknown
+      </p>
+    </div>
+  )
+}
+
 function Comparison({ report: r }: { report: BuyerReview }) {
+  const s = r.schedule
+  const trial =
+    s && (s.run_count > 0 || s.recording_bytes > 0 || r.profiles.some((p) => p.qualification))
   return (
     <Collapsible>
       <CollapsibleTrigger>Compare selection methods</CollapsibleTrigger>
@@ -209,19 +324,49 @@ function Comparison({ report: r }: { report: BuyerReview }) {
           Three places per method · {r.common} eligible across {r.common_methods.length} methods. A
           blank place means no eligible wallet.
         </p>
-        {r.schedule && (
+        {s && (
           <p>
-            {r.schedule.completed} checks · {r.schedule.missing} missed intervals ·{" "}
-            {r.schedule.attempts} total attempts. Counts track gross signals, before costs.
+            {s.completed} of {s.planned} checks · {s.missing} missed intervals · {s.attempts} total
+            attempts. Signals are before costs.
+          </p>
+        )}
+        {s && trial && (
+          <p className="my-2">
+            The first check selects buyers. Later checks test the trader and the simulated copy
+            after costs. Each wallet counts once per check. Methods share one search.{" "}
+            {s.initial_attempts} initial attempts · {s.run_count} local runs ·{" "}
+            {s.compute_ms.toLocaleString()} ms processing · {s.recording_bytes.toLocaleString()}{" "}
+            bytes read · {s.retained_bytes.toLocaleString()} bytes in new pages.
+            {s.unmeasured_runs > 0 &&
+              " Incomplete processing time for " + s.unmeasured_runs + " checks."}
           </p>
         )}
         {r.controls.map((c) => {
           const y = r.schedule?.methods.find((m) => m.method === c.method)
+          const passes = trial && y ? y.qualification : undefined
           return (
             <div key={c.method} className="border-t py-2 grid gap-1">
               <strong>
                 {methods[c.method]} · {c.eligible} eligible
               </strong>
+              {s && passes && (
+                <p className="font-medium">
+                  {s.reviews === 1 ? (
+                    "Awaiting a later check"
+                  ) : (
+                    <>
+                      {passes.counts.at(-1)} passed at last review ·{" "}
+                      {ratio(BigInt(passes.confirmed), BigInt(s.reviews - 1), 2)} per check after
+                      selection
+                    </>
+                  )}
+                  <span className="block font-normal">
+                    All checks · {passes.confirmed} confirmed · {passes.unknown} unknown
+                    <br />
+                    Upkeep per passing observation · {unitCost(passes.upkeep_per_observation)}
+                  </span>
+                </p>
+              )}
               <p>
                 {c.off_board} outside · {c.sparse} one-event · {c.unused} empty
               </p>
@@ -231,23 +376,22 @@ function Comparison({ report: r }: { report: BuyerReview }) {
                   {c.later_positive_copies} positive copy comparisons
                 </p>
               )}
-              {y && (
-                <p>
-                  {y.observed} signals · {y.first} distinct wallets · {y.retained} retained ·{" "}
-                  {y.lost} lost · {y.recovered} recovered · {y.unknown} unknown · {y.empty_slots}{" "}
-                  empty
-                  {y.first_ms !== null && " · First after " + y.first_ms + " ms"}
-                  {y.attempts_per_observation &&
-                    " · " +
-                      y.attempts_per_observation[0] +
-                      " shared attempts for " +
-                      y.attempts_per_observation[1] +
-                      " signals"}
-                </p>
-              )}
               <Collapsible>
-                <CollapsibleTrigger>Wallets · {methods[c.method]}</CollapsibleTrigger>
+                <CollapsibleTrigger>
+                  {passes ? "Costs and wallets" : "Wallets"} · {methods[c.method]}
+                </CollapsibleTrigger>
                 <CollapsibleContent>
+                  {passes && <Yield result={passes} />}
+                  {y && (
+                    <p>
+                      Gross signals · {y.observed} total · {y.first} distinct · {y.retained}{" "}
+                      retained · {y.lost} lost · {y.recovered} recovered · {y.unknown} unknown ·{" "}
+                      {y.empty_slots} empty
+                      {y.first_ms !== null && " · First after " + y.first_ms + " ms"}
+                      {y.attempts_per_observation &&
+                        " · " + y.attempts_per_observation[0] + " shared attempts"}
+                    </p>
+                  )}
                   {c.picks.length
                     ? c.picks.map((a) => <WalletAddress key={a} address={a} />)
                     : "No qualifying wallets."}
@@ -290,7 +434,7 @@ function Results({ report: r, zone }: { report: BuyerReview; zone: string }) {
       {r.profiles.map((p, i) => (
         <div key={p.address}>
           {r.profiles.length > 1 && <p className="text-caption mt-2">Buyer {i + 1}</p>}
-          <Buyer profile={p} later={r.checks.find((c) => c.address === p.address)} zone={zone} />
+          <Buyer profile={p} report={r} zone={zone} />
         </div>
       ))}
       {r.overlap.map((pair) => (
