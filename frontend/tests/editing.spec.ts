@@ -842,7 +842,7 @@ test("Builder pauses example work while away and resumes the current edit once",
   await page.goto("/?tool=builder")
   await button(page, "Reopen").click()
   await button(page, "Compare two example buys").click()
-  await expect(page.locator("#example-result")).toBeVisible()
+  await expect(page.locator("#example-result")).toHaveAttribute("aria-busy", "false")
   const entry = page.getByLabel("Per entry · USD", { exact: true })
   await page.clock.pauseAt(new Date((await page.evaluate(() => Date.now())) + 1000))
   const before = requests.length
