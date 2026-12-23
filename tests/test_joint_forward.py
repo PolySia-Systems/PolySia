@@ -152,7 +152,15 @@ class Forward(unittest.TestCase):
         from polysia.joint_workspace import listing
         run,gen = self.new()
         def listed():
-            return next(row for row in listing({})["accounts"] if row["id"] == str(run))
+            fields = {"mode": "joint_shadow_forward"}
+            while True:
+                page = listing(fields)
+                for row in page["accounts"]:
+                    if row["id"] == str(run):
+                        return row
+                self.assertIsNotNone(page["next_cursor"], "Missing forward account")
+                self.assertNotEqual(page["next_cursor"], fields.get("cursor"))
+                fields["cursor"] = page["next_cursor"]
         prior = joint.report(run)["version"]
         self.feed[A] = TimeoutError()
         self.round(run,gen)
