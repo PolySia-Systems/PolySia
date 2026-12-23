@@ -39,7 +39,7 @@ Preserve identity, selections, draft and navigation through rejection, interrupt
 
 ## 4. Architecture: clear ownership with a small operational footprint
 
-Default one modular self-hosted application, supervised worker and relational workspace. No speculative services, broker, duplicate database or mandatory runtime LLM. [Architecture](docs/architecture.md) owns implementation; [runtime](docs/technical-baseline.md) owns locks and compatibility. Existing PostgreSQL 18 stores use matching release/tools; major transition separately qualified.
+Default one modular self-hosted application, supervised worker and relational workspace. No speculative services, broker, duplicate database or mandatory runtime LLM. [Architecture](docs/architecture.md) owns implementation. Follow the [runtime pins](docs/technical-baseline.md) and [storage compatibility rule](docs/recovery.md#match-the-release-before-recovery) for existing stores and major transitions.
 
 ### Authority for important facts
 

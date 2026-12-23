@@ -32,7 +32,7 @@ Use the [requirement criteria](../POLYSIA_MASTER_PLAN.md#11-acceptance-and-evide
 ## Evidence
 
 - [Integrated Repository check](https://github.com/PolySia-Systems/PolySia/actions/runs/51310702251) passed on protected `5703fc3aaf98fc7a6045b61c2af1093c6905c183`, tree `ebe9c0280eed3f8c8a969c9a88cab1b950899232`: Linux disposable nontrading install, all required host/controlled-browser/installed-research/detached/backend/Shadow/execution/physical-recovery stages. Artifact `17655020924` ZIP SHA-256 `483e7f39a58d73173950295865dba73ac2cea27f8166a2230db3d1bbf96feb01`; release and recovery receipts bind source/image/lock/contract/assets and independent/chained restore, restriction retention and incompatible-restore rejection. Artifact retention is finite; keep required durable evidence rather than relying on green status alone. No claim for later revisions or owner installation.
-- [Independent isolated execution review](https://github.com/PolySia-Systems/PolySia/pull/64), reviewed `da156a5`, tree `23f5de971f92bf2d289f84b328ff0ae7b64d2d87`, [required run](https://github.com/PolySia-Systems/PolySia/actions/runs/50044461242), schema 12, synthetic peers/transaction faults/installed browser/journal. Earlier unavailable correction/operator receipts are not independently reproducible; do not promote them to fresh acceptance.
+- Independent execution qualification remains open for the current candidate. Verify synthetic peers, transaction interruptions, installed browser behavior and the resulting journal together.
 - Use [exact candidate qualification](../POLYSIA_EXECUTION_SETUP.md#full-repository-check), actual entry and affected failure/effects/recovery. [Open gates](project-state.md#open-gates) remain separate.
 
 ## Research and discovery
@@ -140,7 +140,7 @@ Earlier protected Foundation `c3a8376020a8601250fadfd25d77c3490ae90e31`: recorde
 
 ## Database qualification
 
-A12–13, A17. Isolated PostgreSQL 18.7 and 19.0 paired fixtures preserved exact ledger results and held accounts; 19 used more WAL and had slower cached startup in the small trial. Cross-major sessions, archive headers and updates refused. Compatible 19 update and interrupted replacement retained hold, verified image and table fingerprints. This establishes bounded compatibility/recovery, not production throughput or general cross-major migration. Fresh 19, existing older release tools and [runtime and recovery](technical-baseline.md) remain authoritative. Do not carry old fixture timing as current capacity.
+A12–13, A17. Candidate qualification remains open until the exact release demonstrates rejection of incompatible server versions and archive headers, a verified same-major update, interrupted replacement with the hold intact, rollback and independent recovery of the original data. Match image identities, table fingerprints and access restrictions. Record evidence with the candidate. Follow the [runtime pins](technical-baseline.md) and [storage compatibility rule](recovery.md#match-the-release-before-recovery).
 
 ## Upgrade and qualification
 
