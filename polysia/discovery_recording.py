@@ -17,6 +17,7 @@ from pydantic import Field
 
 from polysia import discovery_measures as amounts, discovery_sample as sample
 from polysia.discovery_copy import micro
+from polysia.discovery_cost import Timing
 from polysia.errors import WorkspaceError, decode
 from polysia.pricing import MAX_DELAY_MS, milliseconds
 from polysia.public_identity import (
@@ -94,6 +95,7 @@ class Batch(Strict):
     start_ms: amounts.Millis
     end_ms: amounts.Millis
     known_ms: amounts.Millis
+    timing: amounts.Evidence[Timing] = None
     wallets: Annotated[list[dict], Field(min_length=1, max_length=24)]
 
 

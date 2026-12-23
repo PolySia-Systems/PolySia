@@ -87,7 +87,8 @@ class FixedDecisions(TestCase):
                 end_ms=BASE + 9000,
                 known_ms=BASE - 100,
             ),
-            book=dict(ask_size="20", source_ms=BASE - 1, received_ms=BASE),
+            prior_book=dict(ask="0.40", ask_size="20", tick="0.01", minimum="1",
+                            source_ms=BASE - 1, received_ms=BASE),
         )
         for ids in [("a", "z"), ("z", "a")]:
             first = dict(basis, id=ids[0])
@@ -286,7 +287,8 @@ class FixedDecisions(TestCase):
                                     start_ms=at - 1000,
                                     end_ms=at + 300000,
                                 ),
-                                book=dict(ask_size="20", source_ms=at - 1, received_ms=at),
+                                prior_book=dict(ask="0.40", ask_size="20", tick="0.01", minimum="1",
+                                                source_ms=at - 1, received_ms=at),
                             ),
                             dict(
                                 source,

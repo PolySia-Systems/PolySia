@@ -169,7 +169,7 @@ def account(search, size, elapsed=None):
             WHERE reference=%s""", (size, elapsed or 0, 1 if elapsed is None else -1, search))
 
 
-def capture(search, generation, trial, targets, page, previous, cutoff):
+def capture(search, generation, trial, targets, page, previous, cutoff, work=None):
     """Only a granted check consumes the file. Views read the dated publication."""
     started = monotonic_ns()
     batch, status, size = raw.read_batch(cutoff)
@@ -180,6 +180,8 @@ def capture(search, generation, trial, targets, page, previous, cutoff):
     try:
         if batch:
             process(search, generation, trial, targets, page, previous, batch)
+            if work and page["recording"]["status"] == "complete":
+                work.timing = batch.timing
     finally:
         account(search, 0, (monotonic_ns() - started + 999999) // 1_000_000)
 
@@ -196,7 +198,7 @@ def process(search, generation, trial, targets, page, previous, batch):
         meter["status"] = "outside"
         return
     meter.update(start_ms=batch.start_ms, end_ms=batch.end_ms)
-    stamp = digest([batch.model_dump(), selected, trial.model_dump(), page["rows"],
+    stamp = digest([batch.model_dump(exclude={"timing"}), selected, trial.model_dump(), page["rows"],
                     page.get("settlements"), page.get("replay_stamp")])
     if stamp == prior.get("stamp") and prior.get("status") == "complete":
         for key in ("peer_inputs", "panels"):

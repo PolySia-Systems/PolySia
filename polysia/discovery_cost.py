@@ -2,35 +2,37 @@
 
 from dataclasses import dataclass, field
 from time import monotonic_ns
-from typing import get_args, Literal
+from typing import Annotated, Literal
+
+from pydantic import Field
 
 from polysia.research import Strict
 
 Method = Literal["research", "board", "weekly", "pnl", "turnover", "seed"]
 CORE = ("all", "week", "sample")
+type Offset = Annotated[int, Field(ge=0, le=90 * 86_400_000)]
+
+
+class RequestClock(Strict):
+    """Offsets from one recorded start, independent of the order of local I/O."""
+    available_ms: Offset
+    requested_ms: dict[Method, Offset]
+
+
+class Timing(Strict):
+    cycle: Annotated[int, Field(gt=0, le=2160)]
+    sources: Annotated[dict[str, RequestClock], Field(min_length=3, max_length=5)]
 
 
 @dataclass
 class Work:
-    started: int = field(default_factory=monotonic_ns)
     reads: list = field(default_factory=list)
-    demand: dict = field(default_factory=dict)
+    timing: Timing | None = None
+    processing_start: int | None = None
     charged: int = 0
 
-    def elapsed(self):
-        return (monotonic_ns() - self.started + 999999) // 1000000
-
-    def request(self, method, *sources):
-        requests = self.demand.setdefault(method, {})
-        at = self.elapsed()
-        for source in sources:
-            requests.setdefault(source, at)
-
-    def begin(self):
-        # All six arms request the audit frame at admission. Follow-up demand
-        # is recorded separately once each arm can identify its own candidates.
-        for method in get_args(Method):
-            self.request(method, *CORE, "settle")
+    def processing(self):
+        self.processing_start = monotonic_ns()
 
     def read(self, source, operation, *args):
         start = monotonic_ns()
@@ -39,14 +41,7 @@ class Work:
         if source == "settle" and not result["asked"]:
             return result
         duration = (monotonic_ns() - start + 999999) // 1000000
-        self.reads.append(
-            dict(
-                source=source,
-                available=(start - self.started + 999999) // 1000000,
-                duration=duration,
-                units=self.charged - before,
-            )
-        )
+        self.reads.append(dict(source=source, duration=duration, units=self.charged - before))
         return result
 
 
@@ -73,20 +68,26 @@ def compare_requests(requests, deadline, limit, *, processing=0):
     return answers
 
 
-def costs(work, slots, audit, remaining, limit, *, delivered=None):
-    if not work or not set(CORE) <= {r["source"] for r in work.reads}:
+def costs(work, slots, audit, remaining, limit, *, cycle):
+    # Dispatch and cache-hit time are not evidence of availability or demand.
+    # Physical usage is still measured when independent clocks are unavailable.
+    if (not work or not work.timing or work.timing.cycle != cycle or work.processing_start is None
+            or not set(CORE) <= {r["source"] for r in work.reads}):
         return {}
     # The audit needs both boards and the same public frame for every method.
     # A method only gets charged for optional follow-up it could use.
     requests = {}
     for method, picks in slots.items():
-        demand = work.demand.get(method, {})
         facts = [r for r in work.reads if r["source"] in (*CORE, "settle", *picks, *audit)]
-        if all(r["source"] in demand for r in facts):
-            requests[method] = [dict(r, at=demand[r["source"]]) for r in facts]
-    last = max(r["available"] + r["duration"] for r in work.reads)
-    # Include the observed tail through simulation, matching and delivery to the archive.
-    processing = max(0, max(work.elapsed(), delivered or 0) - last)
+        arm = []
+        for r in facts:
+            clock = work.timing.sources.get(r["source"])
+            if not clock or method not in clock.requested_ms:
+                break
+            arm.append(dict(r, at=clock.requested_ms[method], available=clock.available_ms))
+        else:
+            requests[method] = arm
+    processing = (monotonic_ns() - work.processing_start + 999999) // 1000000
     return compare_requests(requests, remaining, limit, processing=processing)
 
 

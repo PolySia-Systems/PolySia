@@ -368,10 +368,8 @@ def archive(cur, row, keys, receipts, frame, due, work):
     # publication remains inspectable but never backdates a confirmation.
     deadline = started - (started-row["created_ms"]) % plan["interval_ms"] + LEASE_MS
     plan["review_ms"] = min(row["expires_ms"], deadline)
-    plan["costs"] = discovery_cost.costs(work,plan["slots"],plan["audit"],
-        plan["review_ms"]-started,
-        ceiling(row["scope"])-row["attempts"]+(work.charged if work else 0),
-        delivered=plan["sealed_ms"]-started)
+    plan["costs"] = discovery_cost.costs(work,plan["slots"],plan["audit"],LEASE_MS,
+        ceiling(row["scope"])-row["attempts"]+(work.charged if work else 0), cycle=cycle)
     record = dict(summary=summary,first=first,signatures=signatures,
                   review=plan, decision=sample.digest(plan), times=[r["observed_at"] for r in receipts])
     cur.execute("""INSERT INTO discovery_history(search_id,cycle,revision,parts,record)
@@ -596,16 +594,15 @@ def complete_sample(search,generation,page,work=None):
             from polysia import discovery_trials
             population = discovery_review.Frame(([*boards,page],sample.cohort(boards,page),0,None))
             _,slots,audit = population.decisions()
-            if work:
-                for method, picks in slots.items():
-                    work.request(method, *picks, *audit)
             tracked = list(dict.fromkeys([*tracked, *slots["research"], *audit,
                                           *(a for group in slots.values() for a in group)]))
         page = discovery_capture.capture(boards,page,prior,min(2,allowance) if enrich else 0,
                                          row["cycles"],tracked=tracked,work=work)
         if trial:
+            if work:
+                work.processing()
             discovery_trials.capture(search,generation,ResearchTrial.model_validate(trial),
-                                     [*tracked,*page.get("automatic",{})],page,prior,datetime_ms(page))
+                                     [*tracked,*page.get("automatic",{})],page,prior,datetime_ms(page),work)
         return page
 
 
@@ -616,7 +613,6 @@ def execute(search):
     generation, first = acquired
     try:
         work = discovery_cost.Work()
-        work.begin()
         with read_limits.research_debit.set(partial(debit, search, generation,work=work)):
             for index in range(first, 3):
                 page=work.read(discovery_cost.CORE[index],sample.read_page,index)

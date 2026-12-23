@@ -256,33 +256,46 @@ class Inputs(TestCase):
         )
 
     def test_delivery_charges_use_each_request_and_the_published_result(self):
-        for order in (("research", "board"), ("board", "research")):
+        for dispatch, order in ((2, ("research", "board")), (9, ("board", "research"))):
+            sources = {k: dict(available_ms=0, requested_ms=dict.fromkeys(order, 0))
+                       for k in discovery_cost.CORE}
+            sources[A] = dict(available_ms=1, requested_ms=dict(research=2, board=9))
+            timing = discovery_cost.Timing(cycle=1, sources=sources)
             work = discovery_cost.Work()
-            def read():
-                work.charged += 1
-            with patch.object(discovery_cost, "monotonic_ns", side_effect=lambda: work.started + now*1000000):
-                now = 0
-                work.begin()
-                now = 2
-                work.request("research", A)
-                def shared():
-                    nonlocal now
+            arms = dict.fromkeys(order, [A])
+
+            def read(units):
+                nonlocal now
+                work.charged += units
+                if units == 3:
                     now += 3
-                    read()
-                for key in ("all", "week", "sample"):
-                    work.read(key, read)
-                work.read(A, shared)
-                now = 9
-                work.request("board", A)
-                arms = dict.fromkeys(order, [A])
-                costs = discovery_cost.costs(work, arms, [], 10, 4)
-                self.assertEqual(costs["research"], dict(units=4, ready=9, timely=True))
-                self.assertEqual(costs["board"], dict(units=4, ready=16, timely=False))
-                self.assertEqual(work.charged, 4)
-                late = discovery_cost.costs(work, arms, [], 10, 4, delivered=11)
-                self.assertFalse(any(item["timely"] for item in late.values()))
-                work.demand["research"].pop("week")
-                self.assertNotIn("research", discovery_cost.costs(work, arms, [], 10, 4))
+
+            def compare(cycle=1):
+                return discovery_cost.costs(work, arms, [], 10, 6, cycle=cycle)
+
+            now = 0
+            with patch.object(discovery_cost, "monotonic_ns", side_effect=lambda: now * 1000000):
+                for key in discovery_cost.CORE:
+                    work.read(key, read, 1)
+                now = dispatch
+                work.read(A, read, 3)
+                work.processing()
+                self.assertEqual(compare(), {})
+                work.timing = timing
+                self.assertEqual(compare(2), {})
+                self.assertEqual(compare(), {
+                    "research": dict(units=6, ready=5, timely=True),
+                    "board": dict(units=6, ready=12, timely=False),
+                })
+                self.assertEqual(work.charged, 6)
+                timing.sources[A].available_ms = 8
+                self.assertFalse(compare()["research"]["timely"])
+                timing.sources[A].available_ms = 1
+                now += 6
+                self.assertFalse(any(item["timely"] for item in compare().values()))
+                timing.sources["week"].requested_ms.pop("research")
+                self.assertNotIn("research", compare())
+
 
     def normal(self, batch):
         return raw.recording(
@@ -366,6 +379,14 @@ class Inputs(TestCase):
         when = one["activity"]["timestamp"] * 1000
         with patch.dict(one["before"], received_ms=when + 1):
             self.assertNotIn("prior_book", self.normal(batch)[1]["follower"][0])
+        for bid in ("0.39", "0.41"):
+            with patch.dict(one, before=None, received_ms=when), patch.dict(
+                one["execution"], received_ms=when, source_ms=when - 5, bid=bid
+            ):
+                cash, tape = self.normal(batch)
+                self.assertEqual(len(trials.peers.decisions(tape["follower"])), 3)
+                self.assertEqual(tape["follower"][0]["book"]["bid"], bid)
+                self.assertEqual(cash["wallet_inventory"]["result"]["net"], "2920000")
         sale = batch["wallets"][0]["markets"][0]["trades"][1]
         with patch.dict(sale, order=one["order"]), patch.dict(sale["receipt"], order=one["order"]):
             self.assertIsNone(self.normal(batch)[0]["wallet_inventory"]["result"]["net"])
@@ -749,6 +770,11 @@ class AutomaticResearch(TestCase):
                 start = self.now - (13 if n == 1 else 6) * DAY
                 offset = n * 1000
                 self.batch = window(start, offset, 16, days=5, spacing=DAY // 5)
+                if n == 0:
+                    self.batch["timing"] = dict(cycle=1, sources={
+                        key: dict(available_ms=0, requested_ms={"research": 2})
+                        for key in (*discovery_cost.CORE, "settle")
+                    })
                 # The deterministic first control is the same losing wallet for
                 # both subjects. They remain two wallets with a shared control.
                 a, b = self.batch["wallets"]
@@ -772,6 +798,10 @@ class AutomaticResearch(TestCase):
                     point = review.Publication(reference=self.search, cycle=n+1, revision=entry.sample.revision)
                     report, _ = jobs.review(review.Review(source=point))
                     metric = next(m.qualification for m in report.schedule.methods if m.method=="research")
+                    if n == 0:
+                        self.assertEqual((metric.comparable_units, metric.timely_inputs), (4, 1))
+                    else:
+                        self.assertIsNone(metric.comparable_units)
                     self.assertEqual(metric.counts, [0, 1, 1, 2][:n+1],
                                      [(p.address, p.qualification) for p in report.profiles])
                     self.now = entry.record.next_due_ms

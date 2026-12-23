@@ -28,16 +28,19 @@ def decisions(events):
     for group, buys in groups.items():
         first = min(buys, key=lambda e: e["source_ms"])
         # A directional comparison needs known entry, side, horizon and depth.
-        book = first.get("prior_book") or first.get("book") or {}
+        # A follower's execution snapshot cannot witness prior liquidity,
+        # even when the two clocks happen to report the same millisecond.
+        book = first.get("prior_book")
+        if not book:
+            continue
         market = first.get("market") or {}
         at = first["source_ms"]
-        if first.get("prior_book"):
-            try:
-                prices, issue = book_prices(book, one_sided=True)
-                if issue or "ask" not in prices:
-                    continue
-            except (ValueError, ArithmeticError, KeyError, TypeError):
+        try:
+            prices, issue = book_prices(book, one_sided=True)
+            if issue or "ask" not in prices:
                 continue
+        except (ValueError, ArithmeticError, KeyError, TypeError):
+            continue
         if (
             # An opaque ID gives no economic ordering within a timestamp or fragment interval.
             any(e is not first and e["source_ms"] <= first.get("source_until_ms", at) for e in buys)
@@ -52,11 +55,9 @@ def decisions(events):
             or not same_condition(market["condition"], first["condition"])
             or market["known_ms"] > at
             or not market["start_ms"] <= at < market["end_ms"]
-            or not book.get("ask_size")
             or not book.get("received_ms")
             or not book["source_ms"] <= book["received_ms"] <= at
             or at - book["source_ms"] > MAX_DELAY_MS
-            or Decimal(book["ask_size"]) <= 0
         ):
             continue
         price = Decimal(first["price"])
