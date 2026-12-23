@@ -93,6 +93,8 @@ export async function reviewBuyers(
           p.copy_coverage?.fees_micro ?? null,
           p.matched_lower_micro,
           p.matched_without_best_micro,
+          p.qualification?.delayed_net ?? null,
+          c?.qualification?.delayed_net ?? null,
           ...p.copy_contexts.map((x) => x.net),
         ]) ||
         (c &&

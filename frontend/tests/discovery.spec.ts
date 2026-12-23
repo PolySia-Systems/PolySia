@@ -2034,6 +2034,27 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
   expect(reads).toBe(0)
   const limits = page.getByRole("button", { name: /Scope and limits/ })
   await limits.click()
+  await option(page, "Cycles", "Every 2 weeks · 8 weeks")
+  const consent = page.getByRole("checkbox", { name: "Simulate copying with local recordings" })
+  await expect(consent).not.toBeChecked()
+  await consent.press("Space")
+  const startTrial = button(page, "Start 4 checks with simulation")
+  const budget = page.locator("input[name=trial-budget]")
+  await budget.fill("1")
+  await expect(budget).toHaveAttribute("aria-invalid", "true")
+  await expect(startTrial).toBeDisabled()
+  await budget.fill("100")
+  await page.locator("input[name=trial-entry]").fill("۴٫۰۴")
+  await expect(startTrial).toBeEnabled()
+  await limits.click()
+  await expect(limits).toContainText(
+    "12 local runs maximum · 100 USD per run · 4.04 USD per copy entry"
+  )
+  await limits.click()
+  await option(page, "Cycles", "Every 5 min · 15 min")
+  await expect(consent).not.toBeChecked()
+  await page.getByRole("checkbox", { name: "Include market outcomes" }).click()
+  expect(grantFlow.writes).toEqual([])
   await option(page, "Cycles", "Twice · 90 s apart")
   await button(page, "Start two checks").click()
   for (let i = 0; i < 3; i++) {
@@ -2100,6 +2121,10 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
   await expect(button(page, "Resume within grant")).toHaveCount(0)
   await expect(page.getByText(/Current cap 5 · 5 spent/)).toHaveCount(0)
   expect(grantFlow.writes).toEqual(["start", "limit"])
+  grantFlow.refresh = (rows) => [{ ...(rows[0] as Grant), runs: 1 }]
+  await recheck()
+  await expect(conflict).toBeVisible()
+  await expect(button(page, "Resume within grant")).toHaveCount(0)
   // The same paused state can be read-only. Only the server grants actions.
   grantFlow.refresh = (rows) => [{ ...(rows[0] as Grant), actions: [] }]
   await recheck()

@@ -5,6 +5,7 @@ export { hasVolume }
 import { metricKeys } from "@/domain/ranking"
 export { metricKeys }
 export type Sample = import("@/generated/api/types.gen").DiscoverySample
+export type ResearchTrial = import("@/generated/api/types.gen").ResearchTrial
 export type Board = ResearchBoard & {
   discovery?: Omit<Sample, "ranked"> & {
     withheld: number

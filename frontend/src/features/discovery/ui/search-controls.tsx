@@ -5,6 +5,8 @@ import type { useSample } from "../state/use-sample"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Label } from "@/components/ui/label"
 import { Input } from "@/components/ui/input"
+import { FieldSet, FieldLegend, InputField } from "@/components/ui/field"
+import type { ResearchTrial } from "../model/markets"
 import { Button } from "@/components/ui/button"
 import { ChoiceMenu } from "@/components/controls"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
@@ -64,7 +66,7 @@ export function BuyerPages({ discovery: d }: { discovery: ReturnType<typeof useS
         {frame.basis.additional - total} excluded.
         {order === "seed"
           ? " Fixed order, independent of profit."
-          : " Based on observed trades only."}
+          : " Based on public trades only. Recorded amounts may differ."}
       </p>
       {d.pageError && (
         <Alert>
@@ -90,8 +92,90 @@ const cycleChoices = {
   "2": "Twice · 90 s apart",
   "3": "Every 5 min · 15 min",
   "24": "Hourly · 1 day",
+  "4": "Every 2 weeks · 8 weeks",
   "90": "Daily · 90 days",
   "2160": "Hourly · 90 days",
+}
+
+function terms(trial: ResearchTrial) {
+  return (
+    trial.max_runs +
+    " local runs maximum · " +
+    trial.budget_usd +
+    " USD per run · " +
+    trial.entry_usd +
+    " USD per copy entry · Hold to resolution"
+  )
+}
+
+function Simulation({ discovery: d }: { discovery: ReturnType<typeof useSample> }) {
+  const { limits, setLimits, trial, setTrial, assessment } = d
+  const spare = limits.units > limits.cycles * 3
+  return (
+    <FieldSet className="gap-2 border-t pt-2">
+      <FieldLegend className="sr-only">Local copy test</FieldLegend>
+      <Label className="flex items-center gap-2">
+        <Checkbox
+          checked={!!trial}
+          disabled={!spare || d.pending || !!d.uncertain || !d.status?.can_start}
+          onCheckedChange={(enabled) => {
+            if (enabled) {
+              setLimits({ ...limits, enrich: true, settlements: true })
+              setTrial({
+                policy: "hold_to_resolution",
+                max_runs: 12,
+                budget_usd: "50.00",
+                entry_usd: "5.00",
+              })
+            } else setTrial()
+          }}
+        />
+        Simulate copying with local recordings
+      </Label>
+      <p className="text-caption">
+        {spare
+          ? "Includes market outcomes and history. "
+          : "Increase the attempt limit to enable this test. "}
+        Requires recorded fills, balances and quotes. No real funds.
+      </p>
+      {trial && (
+        <>
+          <div className="flex flex-wrap items-start gap-3 text-sm">
+            <InputField
+              name="trial-budget"
+              label="Simulated budget per run · USD"
+              containerClass="flex-1 basis-44"
+              value={trial.budget_usd}
+              issue={assessment?.budget}
+              onDecimalChange={(budget_usd) => setTrial({ ...trial, budget_usd })}
+            />
+            <InputField
+              name="trial-entry"
+              label="Per copy entry · USD"
+              containerClass="flex-1 basis-44"
+              value={trial.entry_usd}
+              issue={assessment?.entry}
+              onDecimalChange={(entry_usd) => setTrial({ ...trial, entry_usd })}
+            />
+            <div className="grid gap-2">
+              <span>Local run limit</span>
+              <ChoiceMenu<string>
+                label="Local run limit"
+                options={{ "6": "6 runs", "12": "12 runs", "18": "18 runs", "24": "24 runs" }}
+                value={String(trial.max_runs)}
+                onChange={(v) => setTrial({ ...trial, max_runs: Number(v) })}
+              />
+            </div>
+          </div>
+          <p className="text-caption">
+            Each wallet uses up to 3 runs per period. The copy, a share-for-share reference and a
+            copy delayed by 1 second hold to resolution. A pass needs a comparable buyer and a later
+            period.
+          </p>
+        </>
+      )}
+    </FieldSet>
+  )
 }
 
 function capOptions(units: number, used: number, ceiling: number) {
@@ -126,6 +210,7 @@ function DatedResult({
   const grant = status?.history.find((g) => g.search === opened)
   if (!record || !opened || !grant) return null
   const blocked = d.pending || !!d.uncertain || !grant.available
+  const input = record.recording
   return (
     <div className="grid gap-2 text-caption tabular-nums">
       <p role="status">
@@ -147,6 +232,27 @@ function DatedResult({
         {record.overlap === "empty" && " An empty sample prevents checking continuity."}
         {record.late_ms >= 60000 &&
           " Sampled " + Math.floor(record.late_ms / 60000) + " min after the due time."}
+        {grant.trial && input && (
+          <span className="block mt-1">
+            Local simulation · {grant.runs} of {grant.trial.max_runs} runs used overall. At check{" "}
+            {record.cycle} ·{" "}
+            {input.status === "complete"
+              ? input.tested +
+                " tested · " +
+                input.incomplete +
+                " incomplete · " +
+                input.invalid +
+                " invalid · " +
+                input.limited +
+                " over capacity."
+              : {
+                  missing: "No recording. Connect a local source before the next check.",
+                  clock: "Check the recording period and receipt times.",
+                  outside: "No recorded wallets matched this search.",
+                  invalid: "Check the recording format, size and access.",
+                }[input.status]}
+          </span>
+        )}
       </p>
       <form
         className="flex flex-wrap gap-2 items-center"
@@ -243,6 +349,7 @@ function Unconfirmed({
               " attempts spent. Current state unknown."}
         </p>
         {d.error && <p>{d.error.message}</p>}
+        {request.action === "start" && request.trial && <p>{terms(request.trial)}</p>}
         <p>Checking this receipt uses no public reads.</p>
       </div>
       <Button
@@ -365,12 +472,26 @@ export function SearchControls({
           </Button>
         </Alert>
       )}
-      {!open && summary && status && latest && (
-        <div className="text-caption">
-          Search {status.positions.get(latest.search)} · {latest.phase}
-          {summary}
-        </div>
-      )}
+      {!open &&
+        !d.uncertain &&
+        status &&
+        latest &&
+        (summary || (action === "start" && !latest.completed)) && (
+          <div className="text-caption">
+            Search {status.positions.get(latest.search)} · {latest.phase}
+            {summary || (
+              <p role="status">
+                {latest.used} of {latest.ceiling} attempts spent.
+                {latest.trial &&
+                  " " + latest.runs + " of " + latest.trial.max_runs + " local runs used."}
+                {latest.phase === "running" &&
+                  latest.reason &&
+                  " Automatic retry due " + format(latest.due_ms) + "."}{" "}
+                Check progress under Scope and limits.
+              </p>
+            )}
+          </div>
+        )}
       <DatedResult discovery={d} format={format} />
       {d.error && !d.uncertain && (
         <Alert ref={failure} className="mb-0">
@@ -394,6 +515,7 @@ export function SearchControls({
               : limits.cycles + " checks"}
           {limits.settlements && " · Market outcomes"}
           {limits.enrich && " · History"}
+          {d.trial && (d.assessment?.plan ? " · " + terms(d.trial) : " · Check simulation amounts")}
           {!!status?.history.length && " · Search history (" + status.history.length + ")"}
         </CollapsibleTrigger>
         <CollapsibleContent>
@@ -423,11 +545,19 @@ export function SearchControls({
                 value={String(limits.cycles) as keyof typeof cycleChoices}
                 onChange={(v) => {
                   const cycles = Number(v)
+                  d.setTrial()
                   setLimits(
                     cycles > 2
                       ? {
                           cycles,
-                          minutes: cycles === 3 ? 15 : cycles === 24 ? 1440 : 129600,
+                          minutes:
+                            cycles === 3
+                              ? 15
+                              : cycles === 4
+                                ? 56 * 1440
+                                : cycles === 24
+                                  ? 1440
+                                  : 129600,
                           units: cycles * 5,
                           enrich: limits.enrich,
                           settlements: limits.settlements,
@@ -458,7 +588,10 @@ export function SearchControls({
                 <Checkbox
                   checked={limits.settlements}
                   disabled={limits.units <= limits.cycles * 3}
-                  onCheckedChange={(settlements) => setLimits({ ...limits, settlements })}
+                  onCheckedChange={(settlements) => {
+                    if (!settlements) d.setTrial()
+                    setLimits({ ...limits, settlements })
+                  }}
                 />
                 Include market outcomes
               </Label>
@@ -467,7 +600,10 @@ export function SearchControls({
                   <Checkbox
                     checked={limits.enrich}
                     disabled={limits.units <= limits.cycles * 3}
-                    onCheckedChange={(enrich) => setLimits({ ...limits, enrich })}
+                    onCheckedChange={(enrich) => {
+                      if (!enrich) d.setTrial()
+                      setLimits({ ...limits, enrich })
+                    }}
                   />
                   Include standing and PnL history
                 </Label>
@@ -488,11 +624,18 @@ export function SearchControls({
                 : limits.settlements &&
                   "Spare attempts can check up to 20 markets per check. Unresolved outcomes stay unknown. "}
               {scheduled
-                ? "Matching active schedules share one allowance. The worker continues after you leave. Results expire 90 days after the grant. Extra lookups rotate one buyer at a time and need spare attempts above " +
+                ? "Matching schedules share one limit and continue after you leave. History lasts 90 days after expiry. Extra lookups rotate by buyer and need attempts above " +
                   limits.cycles * 3 +
                   "."
                 : "A second check can continue after leaving. Standing lookups are separate."}
             </p>
+            {scheduled ? (
+              <Simulation discovery={d} />
+            ) : (
+              <p className="text-caption">
+                Choose a schedule with 3 or more checks to test local copy simulations.
+              </p>
+            )}
             {!!status?.history.length && (
               <div className="divide-y border-y">
                 {status.history.map((g) => (
@@ -512,6 +655,11 @@ export function SearchControls({
                       {g.settlements && " · Market outcomes"}
                       {g.enrich && " · History"}
                     </strong>
+                    {g.trial && (
+                      <p>
+                        {g.runs} runs used · {terms(g.trial)}
+                      </p>
+                    )}
                     <p>
                       {g.pages} pages in progress · {Math.max(0, g.ceiling - g.used)} attempts left
                       · Expires {format(g.expires_ms)}
@@ -578,6 +726,7 @@ export function SearchControls({
                             <p>
                               Stop future checks and delete this search’s history? Library bookmarks
                               stay saved.
+                              {g.trial && " Recorded simulation journals remain."}
                             </p>
                             <div className="flex flex-wrap gap-2">
                               <Button variant="outline" onClick={() => setRetiring(undefined)}>

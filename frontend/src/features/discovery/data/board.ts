@@ -40,8 +40,23 @@ function mismatch(): never {
 // A receipt is an observation between the submitted view and the latest
 // snapshot. Usage may increase in flight but cannot be refunded or reassigned.
 type Observation = Grant | Confirmation["effect"]
+function metered(view: Observation) {
+  const { trial, runs } = view
+  return trial
+    ? !!view.enrich &&
+        !!view.settlements &&
+        view.cycles > 2 &&
+        Number.isSafeInteger(runs) &&
+        runs! >= 0 &&
+        runs! <= trial.max_runs
+    : !runs
+}
 function inOrder(earlier: Observation, later: Observation) {
   return (
+    metered(earlier) &&
+    metered(later) &&
+    identical(earlier.trial ?? null, later.trial ?? null) &&
+    (earlier.runs ?? 0) <= (later.runs ?? 0) &&
     earlier.search === later.search &&
     earlier.units === later.units &&
     earlier.cycles === later.cycles &&
@@ -56,7 +71,7 @@ function inOrder(earlier: Observation, later: Observation) {
 }
 
 function sameUsage(a: Observation, b: Observation) {
-  return a.used === b.used && a.completed === b.completed
+  return a.used === b.used && a.completed === b.completed && (a.runs ?? 0) === (b.runs ?? 0)
 }
 
 // Bind the effect to both observations. Charges already in flight belong to
@@ -142,7 +157,12 @@ export function searchView(data: Ledger, before?: SearchState, submitted?: Comma
   for (const grant of data.history) {
     const { search, control, actions } = grant
     const old = prior?.verified.get(search)
-    if (!control || !actions || (old && grant.current && !matchesSnapshot(old.grant, grant))) {
+    if (
+      !control ||
+      !actions ||
+      !metered(grant) ||
+      (old && grant.current && !matchesSnapshot(old.grant, grant))
+    ) {
       if (search === data.selected) mismatch()
       if (old && grant.current) verified.set(search, old)
       conflicts.push({ search, receipt: grant.current ? old?.receipt : undefined })
@@ -205,7 +225,11 @@ function history(
       (request.action === "start"
         ? (applied.phase !== "ready" && applied.phase !== "running") ||
           (applied.reference === applied.search &&
-            (applied.generation !== 1 || applied.used !== 0 || applied.completed !== 0)) ||
+            (applied.generation !== 1 ||
+              applied.used !== 0 ||
+              applied.completed !== 0 ||
+              !!applied.runs)) ||
+          !identical(request.trial ?? null, applied.trial ?? null) ||
           request.units !== applied.units ||
           request.cycles !== applied.cycles ||
           !!request.enrich !== !!applied.enrich ||
@@ -234,6 +258,7 @@ function history(
         record.cycle < 1 ||
         record.cycle > selected.completed ||
         record.cycle !== (cycle ?? selected.completed) ||
+        !!record.recording !== !!selected.trial ||
         record.used > selected.used ||
         record.observed_at !== data.sample?.basis.observed_at))
   )
