@@ -5,15 +5,18 @@ import json
 
 from polysia.foundation import connect
 from polysia.shadow_evidence import MAX_EVENTS
-from polysia.shadow_store import read
+from polysia.shadow_store import RunMissing
 
 
 def material(value):
     return json.dumps(value, separators=(",", ":"), sort_keys=True, allow_nan=False).encode()
 
 
-def windows(db, run):
-    cfg, _ = read(db, run)
+def windows(db, run, *, include_events=True):
+    row = db.execute("SELECT config FROM shadow_runs WHERE id=%s", (run,)).fetchone()
+    if not row:
+        raise RunMissing("Shadow run not found")
+    cfg = row[0]
     # A conflict can invalidate the original event, even when discovered later.
     conflicts = {row[0] for row in db.execute(
         "SELECT DISTINCT evidence->>'source_id' FROM shadow_journal "
@@ -24,7 +27,8 @@ def windows(db, run):
         "WHERE j.run_id=%s AND j.kind IN ('observed','gap','resume','conflicting_identity',"
         "'observation_capacity','copy_result_truncated','subscription_stopped','subscription_started') "
         "ORDER BY j.seq", (run,))
-    groups, batch = [], []
+    blocks, batch = [], []
+    recorded_count = 0
     floor = cfg["start_ms"]
     byte_count, excluded, gaps = 2, 0, 0
     suspended = exhausted = False
@@ -32,7 +36,13 @@ def windows(db, run):
     def close():
         nonlocal batch, byte_count
         if batch:
-            groups.append((floor, batch))
+            events = [event for _, event in batch]
+            times = [event["received_ms"] for event in events]
+            origin = dict(run=str(run), source=cfg["source"], leader=cfg["leader"],
+                          first_seq=batch[0][0], last_seq=batch[-1][0], first_ms=min(times), entry_floor_ms=floor,
+                          last_ms=max(times), count=len(events))
+            origin["digest"] = hashlib.sha256(material([origin, events])).hexdigest()
+            blocks.append((origin, events if include_events else None))
             batch = []
             byte_count = 2
 
@@ -50,6 +60,7 @@ def windows(db, run):
             elif kind in ("subscription_started", "subscription_stopped"):
                 floor = max(floor, when)
             continue
+        recorded_count += 1
         if (exhausted or suspended or not event or event.get("id") in conflicts or
                 event.get("side") not in ("BUY", "SELL", "RESOLVE", "TICK") or event.get("leader") != cfg["leader"]):
             excluded += 1
@@ -65,25 +76,16 @@ def windows(db, run):
         batch.append((seq, event))
         byte_count += size
     close()
-    recorded_count = excluded + sum(len(group) for _, group in groups)
     ceiling = db.execute("SELECT max(seq) FROM shadow_journal WHERE run_id=%s", (run,)).fetchone()[0]
     coverage = dict(observations=recorded_count, exclusions=excluded, gaps_or_conflicts=gaps,
-                    eligible_windows=len(groups), through_journal_seq=ceiling,
+                    eligible_windows=len(blocks), through_journal_seq=ceiling,
                     clock="Recorded observations only. Poll-only settlement clocks are excluded.",
                     scope="Recorded sample. Missing activity between windows is unknown.")
-    blocks = []
-    for entry_floor, group in groups:
-        events = [event for _, event in group]
-        times = [event["received_ms"] for event in events]
-        origin = dict(run=str(run), source=cfg["source"], leader=cfg["leader"],
-                      first_seq=group[0][0], last_seq=group[-1][0], first_ms=min(times), entry_floor_ms=entry_floor,
-                      last_ms=max(times), count=len(events))
-        origin["digest"] = hashlib.sha256(material([origin, events])).hexdigest()
+    for origin, _ in blocks:
         # Coverage belongs to the reviewed choice as well as the events. Later bookkeeping
         # can advance the journal ceiling without changing the usable evidence.
         origin["coverage"] = coverage
-        origin["digest"] = hashlib.sha256(material([origin["digest"], recorded_count, excluded, gaps, len(groups)])).hexdigest()
-        blocks.append((origin, events))
+        origin["digest"] = hashlib.sha256(material([origin["digest"], recorded_count, excluded, gaps, len(blocks)])).hexdigest()
     return dict(run=str(run), source=cfg["source"], leader=cfg["leader"],
                 excluded=excluded, gaps=gaps), blocks
 
@@ -91,5 +93,5 @@ def windows(db, run):
 def preview(run):
     with connect() as db:
         db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-        summary, blocks = windows(db, run)
+        summary, blocks = windows(db, run, include_events=False)
     return dict(summary, windows=[origin for origin, _ in blocks])

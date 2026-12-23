@@ -343,6 +343,11 @@ class JointReplay(unittest.TestCase):
         entry = observation("no-book", book=None)
         shadow_cycle.observe(source, entry, source="replay")
         origin, = joint_source.preview(source)["windows"]
+        with foundation.connect() as db:
+            _, preview_blocks = joint_source.windows(db, source, include_events=False)
+            self.assertEqual(preview_blocks, [(origin, None)])
+            with self.assertRaisesRegex(shadow_store.RunMissing, "Shadow run not found"):
+                joint_source.windows(db, uuid4(), include_events=False)
         self.assertEqual(origin["source"], "replay")
         self.assertEqual(origin["coverage"]["observations"], 1)
         drafts = self.drafts()
