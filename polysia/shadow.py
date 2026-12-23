@@ -67,7 +67,12 @@ def report(run_id, *, export=False, dates=None):
                    valuation="Open shares are unmarked; cash changes alone are not portfolio returns.")
         out["entry_approvals"], out["entry_capacity"] = run_entry_capacity(db, run_id, cfg, state, out["spendable_usd"])
         out["settlement_scenarios"] = settlement_scenarios(state)
-        out["observation_coverage"] = observation_coverage(db, run_id, cfg["source"])
+        window = None
+        bounds = None
+        if export and dates is not None:
+            window = period_evidence(db, run_id, *dates, activated_ms=cfg["start_ms"])
+            bounds = (window["start_ms"], window["end_exclusive_ms"])
+        out["observation_coverage"], interval = observation_coverage(db, run_id, cfg["source"], bounds)
         for key, predicate in (("last_observation", "kind='observed'"),
                                ("latest_decision", "kind NOT IN ('observed', 'public_poll', 'public_continuity')"),
                                ("last_gap", "kind='gap'")):
@@ -77,11 +82,8 @@ def report(run_id, *, export=False, dates=None):
             ).fetchone()
             out[key] = row
         if export:
-            window = None
-            if dates is not None:
-                window = period_evidence(db, run_id, *dates, activated_ms=cfg["start_ms"])
-                window["observation_coverage"] = observation_coverage(
-                    db, run_id, cfg["source"], (window["start_ms"], window["end_exclusive_ms"]))
+            if window is not None:
+                window["observation_coverage"] = interval
                 # Raw intent rows are selected by receipt and carry the result visible in this snapshot.
                 out = {"run":str(run_id), "config":cfg, "period":window,
                        "snapshot_at_export":out,

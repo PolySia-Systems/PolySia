@@ -191,6 +191,13 @@ class ColdBurst(unittest.TestCase):
                          last_receipt_ms=1_577_836_800_000, page_receipts=1, incomplete_pages=0,
                          duplicate_receipts=0, duplicate_deliveries=None, deferred_attempts=None))
         self.assertEqual((period["gap_declarations"], period["recorded_observations"]), (0, 0))
+        later = report(run, export=True, dates=("2020-01-02", "2020-01-02"))
+        self.assertEqual(later["snapshot_at_export"]["observation_coverage"], lifetime)
+        empty = later["period"]["observation_coverage"]["public_polls"]
+        self.assertEqual(empty["completed"], 0)
+        self.assertIsNone(empty["duplicate_deliveries"])
+        self.assertIsNone(empty["incomplete_pages"])
+        self.assertIsNone(empty["last_receipt_ms"])
 
     def test_one_market_outage_preserves_activity_and_independent_native_fill(self):
         run = new_run()
