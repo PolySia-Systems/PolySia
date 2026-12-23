@@ -67,7 +67,7 @@ Required Python: unconditional module-level classes, distinct explicit methods, 
 
 ### Full Repository check
 
-For unknown impact/release use unfiltered [required CI](.github/workflows/ci.yml) on exact PR revision. Keep first failure/repro; group repeats by assertion/revision/environment/cause. CI owns ordering: host/browser prep overlaps Quick Install; installed image, detached core, physical recovery and ordered research/backend/Shadow/execution/recovery effects. Never reorder writes or copy privileged steps into personal checkout.
+For unknown impact/release use unfiltered [required CI](.github/workflows/ci.yml) on exact PR revision. Keep first failure/repro; group repeats by assertion/revision/environment/cause. Follow [CI qualification](#ci-qualification) for the installed image, detached core and physical recovery. Preserve ordered effects within each installation. Keep privileged steps out of personal checkouts.
 
 Before database fixtures verify physical isolation of Compose/database/socket/app/worker/writers/credentials. Exact disposable project (`polysia-ci` or `polysia-` name with distinct `qa` segment), loopback origin, expected 40-hex revision. Verify ready Shadow, Live disabled, embedded revision; explicitly pass project, revision and opt-in flags. CI owns releases and commands.
 
@@ -82,3 +82,9 @@ High impact: compare valid and hidden deficient variant in disposable checkout/r
 ## Resume
 
 Check [current state](docs/project-state.md), relevant [acceptance rows](docs/acceptance.md), active task, Git state/revision, running environment and pending obligations. Resume only authorized active mission; at stop report boundary/next action and await owner when required. For changed host/capabilities consult [catalog](docs/capabilities.md) and [runtime](docs/technical-baseline.md). Verify designated disposable Helsinki host, ownership and reprovision authority before rebuilding. No secrets in transcripts; public research needs no private credentials, paid/funded effects require explicit scope.
+
+## CI qualification
+
+Use `python tools/check.py --preview` to see local scope. Product Python needs the release interpreter and locked Grimp. In frontend, use the pinned Node version and `npm run contracts` before graph selection. Local diagnostics cannot replace Repository check.
+
+Quick Install, host and frontend checks start together. The installed test image runs the offline architecture diagnostic. The full backend still executes every required case. The serial reference and the parallel trial share [the same checks](tests/ci/lane.sh). Run the CI workflow manually with the parallel input to compare them on the same revision. Keep `POLYSIA_PARALLEL_TRIAL` unset for serial PR and main runs until the [trial criteria](docs/acceptance.md#ci-qualification-trial) pass. Set it to `true` for parallel runs. Unset it and rerun the full workflow to roll back. Rerun all jobs together because evidence cannot cross attempts.

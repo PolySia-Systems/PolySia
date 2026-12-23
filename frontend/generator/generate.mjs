@@ -57,40 +57,50 @@ function inputs() {
   )
 }
 
-// A process exit releases the writer lock and rolls back an unfinished receipt.
-// Take it before reading the registry or checking the previous output.
-mkdirSync(".contracts", { recursive: true })
-if (!lstatSync(".contracts").isDirectory()) throw Error("Expected a local generation directory")
-using state = new Database(".contracts/generation.sqlite", { timeout: 60000 })
-state.exec("BEGIN IMMEDIATE")
-state.exec("CREATE TABLE IF NOT EXISTS generation (inputs TEXT, outputs TEXT)")
-const receipt = state.prepare("SELECT inputs, outputs FROM generation").get()
-const key = inputs()
-const discard = (path) => rmSync(path, { recursive: true, force: true })
-discard(stage)
-discard(previous)
-if (
-  !process.argv.includes("--clean") &&
-  receipt?.inputs === key &&
-  existsSync(output) &&
-  identity(output) === receipt.outputs
-) {
-  if (key !== inputs()) throw Error("Contract inputs changed during verification")
-  console.log("Contracts verified. Reusing generated files.")
-} else {
-  try {
-    await import("./emit.mjs")
-    const result = identity(stage)
-    if (key !== inputs()) throw Error("Contract inputs changed during generation")
-    mkdirSync("src", { recursive: true })
-    if (existsSync(output)) renameSync(output, previous)
-    renameSync(stage, output)
-    state.exec("DELETE FROM generation")
-    state.prepare("INSERT INTO generation VALUES (?, ?)").run(key, result)
-    discard(previous)
-    console.log("Contracts generated.")
-  } finally {
-    discard(stage)
+// Previewing a selection can read an existing receipt but must not publish files.
+if (process.argv.includes("--verify")) {
+  using current = new Database(".contracts/generation.sqlite", { readOnly: true })
+  const receipt = current.prepare("SELECT inputs, outputs FROM generation").get()
+  if (!receipt || receipt.inputs !== inputs() || receipt.outputs !== identity(output))
+    throw new Error("Run npm run contracts before selecting affected browser tests")
+} else await generate()
+
+async function generate() {
+  // A process exit releases the writer lock and rolls back an unfinished receipt.
+  // Take it before reading the registry or checking the previous output.
+  mkdirSync(".contracts", { recursive: true })
+  if (!lstatSync(".contracts").isDirectory()) throw Error("Expected a local generation directory")
+  using state = new Database(".contracts/generation.sqlite", { timeout: 60000 })
+  state.exec("BEGIN IMMEDIATE")
+  state.exec("CREATE TABLE IF NOT EXISTS generation (inputs TEXT, outputs TEXT)")
+  const receipt = state.prepare("SELECT inputs, outputs FROM generation").get()
+  const key = inputs()
+  const discard = (path) => rmSync(path, { recursive: true, force: true })
+  discard(stage)
+  discard(previous)
+  if (
+    !process.argv.includes("--clean") &&
+    receipt?.inputs === key &&
+    existsSync(output) &&
+    identity(output) === receipt.outputs
+  ) {
+    if (key !== inputs()) throw Error("Contract inputs changed during verification")
+    console.log("Contracts verified. Reusing generated files.")
+  } else {
+    try {
+      await import("./emit.mjs")
+      const result = identity(stage)
+      if (key !== inputs()) throw Error("Contract inputs changed during generation")
+      mkdirSync("src", { recursive: true })
+      if (existsSync(output)) renameSync(output, previous)
+      renameSync(stage, output)
+      state.exec("DELETE FROM generation")
+      state.prepare("INSERT INTO generation VALUES (?, ?)").run(key, result)
+      discard(previous)
+      console.log("Contracts generated.")
+    } finally {
+      discard(stage)
+    }
   }
+  state.exec("COMMIT")
 }
-state.exec("COMMIT")

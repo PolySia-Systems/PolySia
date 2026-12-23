@@ -97,6 +97,11 @@ def python_graph():
 
 
 def browser_graph():
+    # A stale generated SDK must never narrow the browser selection.
+    version = subprocess.check_output(["node", "--version"], text=True, timeout=10).strip()
+    if version != "v26.15.1":
+        raise ValueError("Use Node 26.15.1 for the frontend dependency graph")
+    subprocess.run(["node", "generator/generate.mjs", "--verify"], cwd=UI, timeout=30, check=True)
     # Keep Node harnesses out of the TypeScript graph. They have their own native checks.
     files = sorted(p.relative_to(UI).as_posix() for p in (UI / "tests").glob("*.ts*"))
     command = ["node", "node_modules/dependency-cruiser/bin/dependency-cruiser.mjs",
@@ -115,6 +120,49 @@ def browser_graph():
     return edges
 
 
+ARCHITECTURE = ("root", *PYTHON, "tests", "test_architecture.py")
+UI_RULES = {"frontend/index.html", "frontend/.dependency-cruiser.mjs", "frontend/tsconfig.json",
+            "frontend/tsconfig.app.json", "frontend/tsconfig.substitution.json", "frontend/vite.config.ts",
+            "frontend/package.json", "frontend/package-lock.json", "frontend/tests/architecture.mjs"}
+
+
+def architecture_due(edits):
+    return bool(edits & {"tests/test_architecture.py", "pyproject.toml", "uv.lock"}
+                or any(p.startswith("polysia/") and p.endswith(".py") for p in edits))
+
+
+def verify_python():
+    import tomllib
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    required = project["project"]["requires-python"]
+    if required != "==" + ".".join(map(str, sys.version_info[:3])):
+        raise ValueError("Use the locked Python " + required)
+    from importlib.metadata import PackageNotFoundError, version
+    try:
+        if "grimp==" + version("grimp") in project["dependency-groups"]["test"]:
+            return
+    except PackageNotFoundError:
+        pass
+    raise ValueError("Install the locked test group including Grimp before checking architecture")
+
+
+def removed_consumers(edits, base, head):
+    missing = {p for p in edits if p.endswith(".md") and not (ROOT / p).is_file()}
+    if not missing:
+        return set()
+    # Check historic readers as well as today's checked-out files. Unknown reads widen scope.
+    consumers = set()
+    for path in missing:
+        for revision in dict.fromkeys((base, head, None)):
+            args = ["git", "grep", "-IlzF", "-e", Path(path).name, *([revision] if revision else []), "--"]
+            found = subprocess.run(args, cwd=ROOT, capture_output=True, timeout=30)
+            if found.returncode not in (0, 1):
+                raise ValueError("Cannot verify removed guide consumers")
+            consumers.update(name.removeprefix((revision or "") + ":")
+                             for name in found.stdout.decode().split("\0") if name)
+    return consumers - missing
+
+
 def select(edits, *, branch=frozenset()):
     # Git owns outstanding impact. A local hint can prioritize a failed command,
     # but losing that hint or touching another file cannot retire target work.
@@ -126,7 +174,7 @@ def select(edits, *, branch=frozenset()):
 
 
 def plan(edits, python_graph, browser_graph):
-    commands = []
+    commands = [ARCHITECTURE] if architecture_due(edits) else []
     pending = set()
     consumers = set()
     py = {p for p in edits if p.startswith(("tests/", "polysia/", "tools/")) and p.endswith(".py")}
@@ -165,7 +213,9 @@ def plan(edits, python_graph, browser_graph):
                 pending.add(INCOMPLETE)
             if path.endswith("/__init__.py") or path.startswith("tests/required_"):
                 other.add(path)
-        direct = py.union(*(edges[p] for p in py))
+        if ARCHITECTURE in commands:
+            local.discard("tests/test_architecture.py")
+        direct = py.union(*(edges.get(p, set()) for p in py))
         for folder in ("tests", "tools/tests"):
             for group in (local & direct, local - direct):
                 modules = sorted(Path(p).name for p in group if Path(p).parent.as_posix() == folder)
@@ -173,12 +223,21 @@ def plan(edits, python_graph, browser_graph):
                     commands.append(("root", *PYTHON, folder, *modules))
     prepared = False
     suites = []
-    if ui or theme:
-        edges = browser_graph()
+    product = any(p.startswith("frontend/src/") for p in ui)
+    rules = edits & UI_RULES
+    if product or theme or rules:
+        suites.extend(("lint", "architecture"))
+    if ui or theme or rules - {"frontend/tests/architecture.mjs"}:
+        try:
+            edges = browser_graph()
+        except (ValueError, OSError, subprocess.SubprocessError) as error:
+            edges = {}
+            pending.update((INCOMPLETE, f"unverified frontend graph ({error})"))
+            theme = True
         impact = affected(edges, ui)
         consumers |= impact - ui
         spec_paths = {p for p in impact if re.fullmatch(r"frontend/tests/[\w.-]+\.spec\.ts", p)}
-        uncovered = theme or any(not affected(edges, {path}) & spec_paths for path in ui)
+        uncovered = theme or bool(rules - {"frontend/tests/architecture.mjs"}) or any(not affected(edges, {path}) & spec_paths for path in ui)
         specs = {Path(p).name for p in spec_paths}
         partitions = json.loads((UI / "tests/partitions.json").read_text())
         local = specs.difference(partitions.values())
@@ -216,8 +275,6 @@ def plan(edits, python_graph, browser_graph):
         commands.append(("frontend", NPM, "run", "build"))
         prepared = True
     # Resolve the package's native checks and prepare their shared inputs once.
-    if theme:
-        suites.append("architecture")
     if any(p.startswith("frontend/tests/") and p.endswith(".mjs") for p in other):
         scripts = json.loads((UI / "package.json").read_text())["scripts"]
         for name, script in scripts.items():
@@ -230,7 +287,7 @@ def plan(edits, python_graph, browser_graph):
         # a browser reporter or a host test cannot supply that input.
         for path in sorted(other):
             if re.fullmatch(r"frontend/tests/installed-[\w.-]+\.mjs", path):
-                workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+                workflow = (ROOT / "tests/ci/backend.sh").read_text(encoding="utf-8")
                 if f"node {path.removeprefix('frontend/')}" in workflow:
                     pending.update((NEEDS_TARGET, f"installed samples on verified target ({path})"))
                     other.remove(path)
@@ -238,7 +295,7 @@ def plan(edits, python_graph, browser_graph):
     if wire:
         if "contracts/polysia.openapi.json" in other:
             commands.insert(0, ("root", sys.executable, "-B", "-m", "polysia.api.export", "--check"))
-        suites.extend(("verify-contracts", "architecture"))
+        suites.extend(("lint", "architecture", "verify-contracts"))
         if not prepared:
             commands.append(("frontend", NPM, "run", "typecheck"))
         # The generator fingerprints all its sibling modules. Shared schema,
@@ -253,14 +310,19 @@ def plan(edits, python_graph, browser_graph):
            if p.endswith((".mjs", ".config.ts", "/required.ts", "/partitions.json"))):
         suites.append("verify-browser")
         other |= ui
-    if wire and (ui or theme):
+    early = product or theme or bool(rules) or (wire and bool(ui))
+    if early:
         commands = [("frontend", NPM, "run", "compile") if c[-1] == "build" else
                     ("frontend", "node", "node_modules/typescript/bin/tsc", "-b") if c[-1] == "typecheck"
                     else c for c in commands]
-        suites = ["contracts", "lint", "verify-contracts", *suites]
+        if not any(c[-1] == "contracts" for c in commands):
+            suites = ["contracts", *suites]
+        if any("/generated/" in p or "/platform/transport/" in p for p in consumers | ui) or any(
+                any("/generated/" in dep and p in readers for dep, readers in edges.items()) for p in ui):
+            suites.append("verify-contracts")
     if suites:
         index = next((i for i, c in enumerate(commands) if c[0] == "frontend"), len(commands))
-        if not (wire and (ui or theme)) and index < len(commands) and commands[index][-1] in ("build", "contracts", "typecheck"):
+        if index < len(commands) and commands[index][-1] in ("build", "contracts", "typecheck"):
             index += 1
         commands[index:index] = [("frontend", NPM, "run", name) for name in suites]
     # Guidance checks catch missing entries and dangling links even after removal.
@@ -380,7 +442,30 @@ def check(preview, since=None):
         return 0
     if not all(map(safe_path, edits)):
         raise ValueError("Unrecognized path")
+    removed = removed_consumers(edits | branch, base, head)
+    if removed:
+        edits |= branch | removed
+    # Run the cheapest prerequisite before parsing consumers. Never execute stored commands.
+    ran = []
+    if architecture_due(edits | (branch if since else set())) and not preview:
+        verify_python()
+        write_hint(record, dict(head=head, edits=sorted(edits), command=list(ARCHITECTURE)))
+        result = run_stage(list(ARCHITECTURE[1:]), ROOT)
+        if result.returncode:
+            print("Incomplete. Reproduce in root with", subprocess.list2cmdline(ARCHITECTURE[1:]))
+            return result.returncode
+        ran.append(ARCHITECTURE)
+    if not preview and any(p.startswith(("frontend/src/", "frontend/tests/", "frontend/generator/"))
+                           and p.endswith((".ts", ".tsx", ".css", ".mjs")) for p in edits):
+        generate = ("frontend", NPM, "run", "contracts")
+        write_hint(record, dict(head=head, edits=sorted(edits), command=list(generate)))
+        result = run_stage(list(generate[1:]), UI)
+        if result.returncode:
+            return result.returncode
+        ran.append(generate)
     commands, consumers, pending = select(edits, branch=branch)
+    if removed:
+        pending.add(INCOMPLETE)
     if since and INCOMPLETE in pending and branch - edits:
         edits |= branch
         commands, consumers, pending = select(edits)
@@ -408,14 +493,22 @@ def check(preview, since=None):
                     commands.remove(earlier)
                     commands.append(earlier)
                 break
-            if command[:1 + len(PYTHON)] == ("root", *PYTHON) and list(command) == previous["command"]:
-                commands.insert(0, commands.pop(commands.index(command)))
+            if command != ARCHITECTURE and command[:1 + len(PYTHON)] == ("root", *PYTHON) and list(command) == previous["command"]:
+                index = next(i for i, c in enumerate(commands)
+                             if c[:1 + len(PYTHON)] == ("root", *PYTHON) and c != ARCHITECTURE)
+                commands.insert(index, commands.pop(commands.index(command)))
                 break
+    if ("frontend", NPM, "run", "contracts") in ran:
+        commands = [("frontend", NPM, "run", "compile") if c[-1] == "build" else
+                    ("frontend", "node", "node_modules/typescript/bin/tsc", "-b") if c[-1] == "typecheck"
+                    else c for c in commands]
     for directory, *command in commands:
         print(directory, ">", subprocess.list2cmdline(command))
     if preview:
         return 0
     for directory, *command in commands:
+        if (directory, *command) in ran:
+            continue
         write_hint(record, dict(head=head, edits=sorted(edits), command=[directory, *command]))
         print("Running", subprocess.list2cmdline(command), flush=True)
         result = run_stage(command, ROOT if directory == "root" else UI)

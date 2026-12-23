@@ -156,7 +156,7 @@ class FocusedFeedback(unittest.TestCase):
         with patch.object(check, "browser_graph", return_value={}):
             theme = "frontend/src/components/theme.css"
             steps, _, _ = check.select({theme})
-            self.assertEqual([s[-1] for s in steps], ["build", "architecture", "controlled"])
+            self.assertEqual([s[-1] for s in steps], ["contracts", "lint", "architecture", "compile", "controlled"])
             steps, _, _ = check.select({theme, "contracts/polysia.openapi.json", "frontend/tests/editing.spec.ts"})
             order = [s[-1] for s in steps]
             self.assertEqual(order.count("contracts"), 1)
@@ -164,8 +164,30 @@ class FocusedFeedback(unittest.TestCase):
             self.assertLess(order.index("verify-contracts"), order.index("compile"))
             self.assertLess(order.index("compile"), order.index("controlled"))
 
+    def test_removed_guide_follows_previous_and_current_readers(self):
+        found = CompletedProcess([], 0, stdout=b"base:tools/check.py\0")
+        empty = CompletedProcess([], 1, stdout=b"")
+        with patch.object(check.subprocess, "run", side_effect=[found, empty, empty]) as search:
+            self.assertEqual(check.removed_consumers({"docs/retired.md"}, "base", "head"), {"tools/check.py"})
+            self.assertEqual(search.call_count, 3)
+        with patch.object(check.subprocess, "run", return_value=CompletedProcess([], 128)):
+            with self.assertRaisesRegex(ValueError, "removed guide"):
+                check.removed_consumers({"docs/retired.md"}, "missing", "head")
+
+    def test_python_and_browser_prerequisites(self):
+        for path in ("polysia/discovery_search.py", "polysia/__init__.py", "pyproject.toml", "uv.lock"):
+            with self.subTest(path=path):
+                self.assertEqual(check.select({path})[0][0], check.ARCHITECTURE)
+        with patch.object(check, "browser_graph", side_effect=ValueError("stale SDK")):
+            steps, _, pending = check.select({"frontend/src/app/App.tsx"})
+            self.assertIn(check.INCOMPLETE, pending)
+            self.assertEqual([c[-1] for c in steps][:3], ["contracts", "lint", "architecture"])
+            self.assertIn("controlled", [c[-1] for c in steps])
+
     def test_consumers_follow_real_imports_and_configuration_broadens(self):
         commands, consumers, pending = check.select({"polysia/pricing.py"})
+        self.assertEqual(commands[0], check.ARCHITECTURE)
+        self.assertEqual(commands.count(check.ARCHITECTURE), 1)
         self.assertIn("polysia/shadow_cycle.py", consumers)
         self.assertIn("tests/test_strategy_policy.py", consumers)
         self.assertEqual(pending, {"installed Python fixtures"})
@@ -192,17 +214,18 @@ class FocusedFeedback(unittest.TestCase):
                 self.assertFalse(due)
             api = "polysia/api/export.py"
             commands, _, due = check.select({api})
-            self.assertEqual(commands, [("root", *check.PYTHON, "tests", "test_api.py")])
+            self.assertEqual(commands, [check.ARCHITECTURE, ("root", *check.PYTHON, "tests", "test_api.py")])
             self.assertNotIn(check.INCOMPLETE, due)
             for path in ("tests/installed_shadow.py", "tests/installed_research.py",
                          "tests/recovery_fixture.py", "polysia/server.py"):
                 alone, _, due = check.select({path})
-                self.assertEqual(alone, [])
+                early = [check.ARCHITECTURE] if path.startswith("polysia/") else []
+                self.assertEqual(alone, early)
                 self.assertIn(check.INCOMPLETE, due)
                 self.assertTrue(any(path in note for note in due))
                 for order in ((local, path), (path, local)):
                     mixed, _, still_due = check.select(dict.fromkeys(order).keys())
-                    self.assertEqual(mixed, [("root", *check.PYTHON, "tests", Path(local).name)])
+                    self.assertEqual(mixed, early + [("root", *check.PYTHON, "tests", Path(local).name)])
                     self.assertEqual(due, still_due)
         architecture = "frontend/tests/architecture.mjs"
         contracts = "frontend/tests/contracts.mjs"
@@ -211,19 +234,20 @@ class FocusedFeedback(unittest.TestCase):
             commands, _, due = check.select(edits)
             self.assertFalse(due)
             self.assertEqual(commands[0][-1], "contracts")
-            self.assertCountEqual([c[-1] for c in commands[1:]], suites)
+            self.assertCountEqual([c[-1] for c in commands[1:]], suites | ({"lint"} if architecture in edits else set()))
 
         for name in (architecture, contracts):
             commands, _, due = check.select({name, "contracts/polysia.openapi.json"})
-            self.assertEqual([c[-1] for c in commands if c[0] == "frontend"].count("typecheck"), 1)
-            self.assertFalse(any(c[-1] == "contracts" for c in commands))
+            steps = [c[-1] for c in commands if c[0] == "frontend"]
+            self.assertEqual(steps.count("typecheck") + steps.count("-b"), 1)
+            self.assertEqual(steps.count("contracts"), int(name == architecture))
             self.assertNotIn(check.INCOMPLETE, due)
             self.assertIn("--check", commands[0])
             self.assertIn("verify-contracts", [c[-1] for c in commands])
         emitter = "frontend/generator/emit.mjs"
         samples = "frontend/tests/installed-contracts.mjs"
         commands, _, due = check.select({emitter})
-        self.assertEqual([c[-1] for c in commands], ["typecheck", "verify-contracts", "architecture"])
+        self.assertEqual([c[-1] for c in commands], ["typecheck", "lint", "architecture", "verify-contracts"])
         self.assertTrue(any("installed samples" in item for item in due))
         commands, _, due = check.select({samples})
         self.assertFalse(commands)
@@ -264,12 +288,12 @@ class FocusedFeedback(unittest.TestCase):
                     self.assertEqual([list(c[6:]) for c in commands if "selected" in c], expected)
                     self.assertEqual(sum(c[-1] in ("build", "contracts") for c in commands), 1)
                     if len(expected) == 2:
-                        setup = ["contracts", "lint"] if target in edits else ["contracts"]
+                        setup = ["contracts", "lint", "architecture"] if target in edits else ["contracts"]
                         prefix = setup + ["components.spec.ts", "compile"]
                         self.assertEqual([c[-1] for c in commands[:len(prefix)]], prefix)
                     self.assertEqual(any("research on verified" in d for d in due), target in edits)
             commands, _, due = check.select({component, "frontend/src/app/App.tsx"})
-            self.assertEqual([c[-1] for c in commands], ["build", "controlled"])
+            self.assertEqual([c[-1] for c in commands], ["contracts", "lint", "architecture", "compile", "controlled"])
             self.assertTrue(any("unmapped" in note for note in due))
             for spec, mode in ((research, "research"), (shadow, "shadow"), (execution, "execution")):
                 commands, _, due = check.select({spec})
@@ -285,6 +309,21 @@ class FocusedFeedback(unittest.TestCase):
                         journey, = (c for c in commands if "required" in c)
                         self.assertEqual(journey[-1], "controlled" if other.endswith(".css") else Path(other).name)
                         self.assertLess(steps.index("lint"), commands.index(journey))
+
+    def test_retry_cannot_jump_a_new_architecture_prerequisite(self):
+        old = ("root", *check.PYTHON, "tests", "test_b.py")
+        other = ("root", *check.PYTHON, "tests", "test_a.py")
+        tree = ("a"*40, "b"*40, {"polysia/pricing.py"}, set(), b"tree")
+        with tempfile.TemporaryDirectory() as folder, patch.object(os, "environ", {}), \
+                patch.object(check, "git", return_value=os.fsencode(folder)), patch.object(check, "verify_python"), \
+                patch.object(check, "snapshot", return_value=tree), patch("builtins.print"), \
+                patch.object(check, "select", return_value=([check.ARCHITECTURE, other, old], set(), set())), \
+                patch.object(check, "run_stage", return_value=CompletedProcess([], 0)) as run:
+            check.write_hint(Path(folder) / "polysia-check.json",
+                             dict(head=tree[0], edits=["tests/test_b.py"], command=list(old)))
+            self.assertEqual(check.check(False), 0)
+            self.assertEqual([call.args[0][-1] for call in run.call_args_list],
+                             ["test_architecture.py", "test_b.py", "test_a.py"])
 
     def test_unfinished_group_precedes_others_and_input_drift_is_incomplete(self):
         first = ("root", *check.PYTHON, "tests", "test_a.py")

@@ -3,7 +3,13 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main]
+    branches: [main, chore/project-acceleration]
+  workflow_dispatch:
+    inputs:
+      parallel:
+        description: Run independent jobs on the same image
+        type: boolean
+        default: true
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
@@ -12,305 +18,177 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  POLYSIA_TEST_REVISION: ${{ github.sha }}
+  POLYSIA_PORT: '18765'
+  POLYSIA_TEST_URL: http://127.0.0.1:18765
+  POLYSIA_TEST_IMAGE: polysia-ci-tests
+  POLYSIA_TEST_RUN: ${{ github.run_id }}-${{ github.run_attempt }}
+
 jobs:
-  repository-check:
-    name: Repository check
+  prepare:
+    name: Quick Install and early checks
     runs-on: ubuntu-latest
     env:
-      POLYSIA_PROJECT: polysia-ci
-      POLYSIA_TEST_PROJECT: polysia-ci
-      POLYSIA_TEST_REVISION: ${{ github.sha }}
-      POLYSIA_PORT: '18765'
-      POLYSIA_TEST_URL: http://127.0.0.1:18765
-      POLYSIA_TEST_IMAGE: polysia-ci-tests
-      POLYSIA_TEST_RUN: ${{ github.run_id }}-${{ github.run_attempt }}
+      PARALLEL: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/chore/project-acceleration' || github.event_name == 'workflow_dispatch' && inputs.parallel || github.event_name != 'workflow_dispatch' && vars.POLYSIA_PARALLEL_TRIAL == 'true') && 'true' || 'false' }}
+    outputs:
+      parallel: ${{ steps.identity.outputs.parallel }}
+      app: ${{ steps.identity.outputs.app }}
+      tests: ${{ steps.identity.outputs.tests }}
+      transfer: ${{ steps.pack.outputs.digest }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Select the disposable project and comparison base
+      - name: Compare and export the exact source
         env:
-          EVENT_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: |
-          base="$EVENT_BASE_SHA"
-          if [[ ! "$base" =~ ^[0-9a-f]{40}$ || "$base" =~ ^0+$ ]]; then
-            base=$(git rev-parse HEAD^)
-          fi
-          printf 'POLYSIA_BASE_SHA=%s\n' "$base" >> "$GITHUB_ENV"
-          project="polysia-recovery-qa-${POLYSIA_TEST_REVISION:0:12}"
-          printf 'POLYSIA_PROJECT=%s\nPOLYSIA_TEST_PROJECT=%s\n' "$project" "$project" >> "$GITHUB_ENV"
-      - name: Check changed lines and export exact installation source
-        run: |
-          git diff --check "$POLYSIA_BASE_SHA" HEAD
-          test "$(git rev-parse HEAD)" = "$POLYSIA_TEST_REVISION"
-          mkdir "$RUNNER_TEMP/polysia-release"
-          set -o pipefail
-          time git archive HEAD | tar -x -C "$RUNNER_TEMP/polysia-release"
-          test "$(cat "$RUNNER_TEMP/polysia-release/polysia/release.txt")" = "$POLYSIA_TEST_REVISION"
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+          EVENT_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || 'manual' }}
+        run: bash tests/ci/export.sh
+      - &node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26.15.1
           package-manager-cache: false
-      - name: Check the host and prepare browser dependencies during Quick Install
+      - name: Host, UI, Quick Install and offline architecture
         timeout-minutes: 25
+        run: bash tests/ci/prepare.sh
+      - name: Identify the installed build
+        id: identity
+        working-directory: ${{ runner.temp }}/polysia-release
         run: |
           set -euo pipefail
-          test "$(node --version)" = v26.15.1
-          release="$RUNNER_TEMP/polysia-release"
-          # Host checks use the checkout. Frontend writes only Docker-ignored
-          # dependencies and generated output. Only Quick Install touches Compose.
-          (
-            node tests/host/required-host.js
-            python3 -m tests.required_unittest tools/tests
-            python3 -m tests.coverage_changes "$POLYSIA_BASE_SHA" HEAD
-            echo "Host checks complete at $SECONDS s"
-          ) &
-          host=$!
-          (
-            cd "$release/frontend"
-            npm install --prefix "$RUNNER_TEMP/npm" --no-fund --no-audit --ignore-scripts npm@12.2.3
-            export PATH="$RUNNER_TEMP/npm/node_modules/.bin:$PATH"
-            test "$(npm --version)" = 12.2.3
-            npm ci --no-fund --no-audit --ignore-scripts
-            npm ci --prefix generator --ignore-scripts --no-fund --no-audit
-            npm run lint
-            npm run typecheck
-            npm run architecture
-            npm run verify-contracts
-            npm run verify-browser
-            node node_modules/@playwright/test/cli.js install --with-deps chromium --only-shell
-            echo "Frontend preparation complete at $SECONDS s"
-          ) &
-          frontend=$!
-          (
-            cd "$release"
-            time python3 tools/ops.py install
-            python3 tools/ops.py status --json
-            node --input-type=module -e 'import {verifyOrigin} from "./tests/host/verify-target.js"; await verifyOrigin(process.env.POLYSIA_TEST_URL)'
-            echo "Installation complete at $SECONDS s"
-          ) &
-          install=$!
-          # Join every child before testing or tearing down the shared target.
-          failed=0
-          for lane in host frontend install; do
-            wait "${!lane}" || { echo "::error::$lane failed"; failed=1; }
+          export APP_IMAGE TEST_IMAGE
+          APP_IMAGE=$(docker image inspect -f '{{.Id}}' polysia-ci-tested-app)
+          TEST_IMAGE=$(docker image inspect -f '{{.Id}}' "$POLYSIA_TEST_IMAGE")
+          bash tests/ci/lane.sh prepare
+          printf 'app=%s\ntests=%s\nparallel=%s\n' "$APP_IMAGE" "$TEST_IMAGE" "$PARALLEL" >> "$GITHUB_OUTPUT"
+          printf 'APP_IMAGE=%s\nTEST_IMAGE=%s\n' "$APP_IMAGE" "$TEST_IMAGE" >> "$GITHUB_ENV"
+      - name: Serial reference
+        if: env.PARALLEL == 'false'
+        working-directory: ${{ runner.temp }}/polysia-release
+        run: |
+          for lane in browser backend decisions recovery; do
+            bash tests/ci/lane.sh "$lane"
           done
-          exit "$failed"
-      - name: Exercise installed Discovery with isolated API observations
-        working-directory: ${{ runner.temp }}/polysia-release/frontend
-        run: |
-          set -o pipefail
-          export PATH="$RUNNER_TEMP/npm/node_modules/.bin:$PATH"
-          image=$(docker inspect -f '{{.Image}}' "$(docker compose -f ../compose.yaml ps -q app)")
-          docker run --rm --network none "$image" python -m polysia.api.export --stdout | cmp - ../contracts/polysia.openapi.json
-          docker run --rm --network none "$image" python -c "from pathlib import Path; assert not any(Path('/app', p).exists() for p in ('tests', 'frontend', 'tools/tests'))"
-          mkdir dist
-          docker compose -f ../compose.yaml cp app:/app/polysia/ui/. "$PWD/dist/"
-          docker run --rm --network none "$image" cat /app/assets.sha256 > "$RUNNER_TEMP/build-assets.txt"
-          check_assets() {
-            find dist -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > "$RUNNER_TEMP/assets.txt"
-            cmp "$RUNNER_TEMP/build-assets.txt" "$RUNNER_TEMP/assets.txt"
-          }
-          # A renamed leftover in the installed copy must invalidate the build receipt.
-          test ! -e dist/unreferenced.svg
-          printf '<svg/>' > dist/unreferenced.svg
-          if check_assets 2>/dev/null; then exit 1; fi
-          rm dist/unreferenced.svg
-          check_assets
-          curl --noproxy '*' -fsS --max-time 10 "$POLYSIA_TEST_URL/" | cmp - dist/index.html
-          preview=$(docker run --rm --detach --publish 127.0.0.1:18791:18791 \
-            -v "$PWD/../tests:/app/tests:ro" -v "$PWD/dist:/app/frontend/dist:ro" \
-            "$image" python -m tests.discovery_preview --container --port 18791)
-          trap 'docker stop "$preview" || exit 1' EXIT
-          curl --noproxy '*' -fsS --retry 12 --retry-all-errors --retry-delay 1 --max-time 5 http://127.0.0.1:18791/ >/dev/null
-          POLYSIA_SAMPLE_CONTAINER=1 npm run required -- controlled
-          # Retain hashes of the controlled Discovery views. No raw browser outputs in public artifacts.
-          printf 'PRIVATE-TEST-MARKER' > test-results/private-note.png
-          for view in desktop-{light,dark} phone-{light,dark}{,-chart} type-200-{375,720,1440,chart} \
-                      two-traders last-verified phone-{details,comparison,volume} extreme-320 double-text loading \
-                      saved-picks comparison-preview columns-{wide,narrow} study-{wide,summary,phone} costs-{1440,320}; do
-            files=(test-results/discovery-*/"$view.png")
-            test "${#files[@]}" = 1 && test -s "${files[0]}" || exit 1
-            digest=$(sha256sum "${files[0]}" | cut -d' ' -f1)
-            printf '%s  %s.png\n' "$digest" "$view" >> "$RUNNER_TEMP/discovery.txt"
-          done
-          if grep -Eq 'PRIVATE-TEST-MARKER|private-note' "$RUNNER_TEMP/discovery.txt"; then exit 1; fi
-      - name: Verify installed research effects with a controlled public provider
-        working-directory: ${{ runner.temp }}/polysia-release
-        run: |
-          export PATH="$RUNNER_TEMP/npm/node_modules/.bin:$PATH"
-          test "$POLYSIA_TEST_PROJECT" = "polysia-recovery-qa-${POLYSIA_TEST_REVISION:0:12}"
-          test "$POLYSIA_PROJECT" = "$POLYSIA_TEST_PROJECT"
-          # Check both services, their physical database and all socket users before the only test writer.
-          PYTHONPATH=tools python3 - <<'PY'
-          import os, ops
-          ops.verify_install(os.environ["POLYSIA_PROJECT"], os.environ["POLYSIA_PORT"], os.environ["POLYSIA_TEST_REVISION"])
-          PY
-          image=$(docker inspect -f '{{.Image}}' "$(docker compose ps -q app)")
-          export POLYSIA_TEST_URL=http://127.0.0.1:18764 POLYSIA_TEST_EFFECTS=1
-          fixture=$(docker compose run --rm --detach --no-deps --pull never \
-            --publish 127.0.0.1:18764:8000 --volume "$PWD/tests:/app/tests:ro" \
-            -e POLYSIA_TEST_PROJECT -e POLYSIA_TEST_REVISION -e POLYSIA_TEST_DATABASE=1 \
-            app python -m tests.installed_research serve)
-          trap 'docker stop "$fixture" || exit 1' EXIT
-          test "$(docker inspect -f '{{.Image}}' "$fixture")" = "$image"
-          # The published port can reset connections while the installed Python process imports.
-          # Retry only this readiness read. Playwright verifies the exact target before any action.
-          curl --noproxy '*' -fsS --retry 12 --retry-all-errors --retry-delay 1 --retry-max-time 25 \
-            --max-time 5 "$POLYSIA_TEST_URL/health" >/dev/null
-          export POLYSIA_TEST_FIXTURE="$fixture"
-          cd frontend
-          npm run required -- research
-          docker exec "$fixture" python -m tests.installed_research verify
-      - name: Prepare offline qualification from the installed application image
-        working-directory: ${{ runner.temp }}/polysia-release
-        run: |
-          app=$(docker compose ps -q app)
-          worker=$(docker compose ps -q shadow-worker)
-          image=$(docker inspect -f '{{.Image}}' "$app")
-          test "$image" = "$(docker inspect -f '{{.Image}}' "$worker")"
-          docker image tag "$image" polysia-ci-tested-app
-          docker compose exec -T app python -c "from importlib.util import find_spec; assert find_spec('hypothesis') is None"
-          time docker build --target uv -t polysia-ci-build-uv .
-          time docker build -f tests/Dockerfile --build-context qa-uv=docker-image://polysia-ci-build-uv \
-            --build-arg APP_IMAGE=polysia-ci-tested-app -t "$POLYSIA_TEST_IMAGE" .
-          docker compose stop shadow-worker
-      - name: Verify the detached core with no graphical build or assets
-        working-directory: ${{ runner.temp }}/polysia-release
-        run: |
-          tar -cf - Dockerfile pyproject.toml uv.lock polysia | docker build --target core -t polysia-ci-core -
-          export POLYSIA_TEST_IMAGE=polysia-ci-core
-          docker compose -f compose.yaml -f tests/ci.compose.yaml run --rm --no-deps -T app python - <<'PY'
-          import json
-          from pathlib import Path
-          from tests.required_unittest import detached
-          from tests.test_research_decisions import ResearchDecisions
-          from tests.test_owner_backup import Archive, readiness_server, request
-          from tests.qa_database import database_enabled
-          assert database_enabled("POLYSIA_TEST_DATABASE")
-          assert not any(Path(p).exists() for p in ("polysia/ui", "frontend", "brand", "node_modules"))
-          with readiness_server() as port:
-              assert request(port, "/") == (404, b"Page not found.")
-              code, data = request(port, "/api/workspace")
-              assert code == 200 and "preferences" in json.loads(data)
-          if not detached(ResearchDecisions, Archive("test_headless_health_and_retired_routes")):
-              raise SystemExit(1)
-          PY
-      - name: Run every deterministic backend case
-        working-directory: ${{ runner.temp }}/polysia-release
-        run: |
-          docker compose -f compose.yaml -f tests/ci.compose.yaml run --rm --no-deps -T -e GITHUB_ACTIONS app \
-            python -m tests.required_unittest tests
-          set -o pipefail
-          docker compose -f compose.yaml -f tests/ci.compose.yaml run --rm --no-deps -T app \
-            python -m tests.api_samples | (cd frontend && node tests/installed-contracts.mjs)
-      - name: Verify installed decision and interrupted activation against PostgreSQL
-        working-directory: ${{ runner.temp }}/polysia-release
-        run: |
-          test "$POLYSIA_TEST_PROJECT" = "polysia-recovery-qa-${POLYSIA_TEST_REVISION:0:12}"
-          test -z "$(docker compose ps -q --status running shadow-worker)"
-          export PATH="$RUNNER_TEMP/npm/node_modules/.bin:$PATH"
-          export POLYSIA_TEST_EFFECTS=1 POLYSIA_TEST_SHADOW=1
-          docker compose -f compose.yaml -f tests/ci.compose.yaml run --rm --no-deps -T app \
-            python -c "from tests.installed_shadow import seed; seed()"
-          export POLYSIA_REPLAY_FILE="$RUNNER_TEMP/replay.json"
-          (cd frontend && npm run required -- shadow)
-          docker compose -f compose.yaml -f tests/ci.compose.yaml run --rm --no-deps -T app \
-            python -c "from tests.installed_shadow import verify; verify()"
-          # Attach the test-only receiver to the very revision the installed Replay matched.
-          image=$(docker inspect -f '{{.Image}}' "$(docker compose ps -q app)")
-          fixture=$(docker compose run --rm --detach --no-deps --pull never \
-            --publish 127.0.0.1:18764:8000 --volume "$PWD/tests:/app/tests:ro" \
-            -e POLYSIA_TEST_PROJECT -e POLYSIA_TEST_REVISION -e POLYSIA_TEST_DATABASE=1 \
-            --volume "$POLYSIA_REPLAY_FILE:/tmp/replay.json:ro" \
-            app python -m tests.installed_shadow)
-          trap 'docker stop "$fixture" || exit 1' EXIT
-          test "$(docker inspect -f '{{.Image}}' "$fixture")" = "$image"
-          export POLYSIA_TEST_FIXTURE="$fixture" POLYSIA_TEST_URL=http://127.0.0.1:18764
-          curl --noproxy '*' -fsS --retry 12 --retry-all-errors --retry-delay 1 --retry-max-time 25 \
-            --max-time 5 "$POLYSIA_TEST_URL/health" >/dev/null
-          (cd frontend && npm run required -- execution)
-          docker exec "$fixture" python -c "from tests.installed_shadow import verify_execution; verify_execution()"
-      - name: Record the tested release and shipped files
-        run: |
-          cd "$RUNNER_TEMP/polysia-release"
-          (cd frontend && node tests/check-browser.mjs verify)
-          image=$(docker inspect -f '{{.Image}}' "$(docker compose ps -q app)")
-          test "$image" = "$(docker image inspect -f '{{.Id}}' polysia-ci-tested-app)"
-          {
-            printf 'run %s\nrevision %s\nimage %s\n' "$POLYSIA_TEST_RUN" "$POLYSIA_TEST_REVISION" "$image"
-            sha256sum polysia/release.txt pyproject.toml uv.lock frontend/package-lock.json frontend/generator/package-lock.json contracts/polysia.openapi.json
-            cat "$RUNNER_TEMP/assets.txt"
-          } > "$RUNNER_TEMP/release-receipt.txt"
-      - name: Verify the installed graphical boundary and retired paths
-        working-directory: ${{ runner.temp }}/polysia-release
-        run: |
-          docker compose exec -T app python -c "from pathlib import Path; assert Path('/app/polysia/ui/index.html').is_file() and not Path('/app/polysia/static').exists()"
-          # The installed settings exercise persisted Dark. Require the exact bootstrap
-          # attribute as well as every other byte of the shipped entry.
-          sed 's/data-workspace-appearance="system"/data-workspace-appearance="dark"/' \
-            frontend/dist/index.html > "$RUNNER_TEMP/expected-dark.html"
-          grep -q 'data-workspace-appearance="dark"' "$RUNNER_TEMP/expected-dark.html"
-          curl --noproxy '*' -fsS --max-time 10 "$POLYSIA_TEST_URL/" | cmp - "$RUNNER_TEMP/expected-dark.html"
-          while IFS= read -r path; do
-            code=$(curl --noproxy '*' -sS --max-time 10 -o /dev/null -w '%{http_code}' "$POLYSIA_TEST_URL$path")
-            test "$code" = 404
-          done < tests/retired-paths.txt
-          dashboard="${XDG_STATE_HOME:-$HOME/.local/state}/polysia/$POLYSIA_PROJECT/dashboards/overview.json"
-          python3 - "$dashboard" "$POLYSIA_TEST_URL" <<'PY'
-          import json, sys
-          from pathlib import Path
-          links = json.loads(Path(sys.argv[1]).read_text())["links"]
-          assert any(link["url"] == sys.argv[2] + "/health" for link in links)
-          PY
-      - name: Recover a physical backup in the disposable project
-        working-directory: ${{ runner.temp }}/polysia-release
-        run: |
-          set -o pipefail
-          app=$(docker compose ps -q app)
-          worker=$(docker compose ps -aq shadow-worker)
-          image=$(docker inspect -f '{{.Image}}' "$app")
-          python3 tools/ops.py monitoring stop
-          docker compose stop app
-          test "$(docker inspect -f '{{.State.ExitCode}}' "$app")" = 0
-          test "$(docker inspect -f '{{.State.ExitCode}}' "$worker")" = 0
-          # Backend fixtures persist simulated records. The recovery drill requires fresh storage.
-          test "$POLYSIA_PROJECT" = "polysia-recovery-qa-${POLYSIA_TEST_REVISION:0:12}"
-          test "$POLYSIA_PROJECT" = "$POLYSIA_TEST_PROJECT"
-          docker compose --env-file /dev/null --project-name "$POLYSIA_PROJECT" down --volumes
-          python3 tools/ops.py setup
-          docker compose up --no-start --no-deps --no-build --pull never app shadow-worker
-          db=$(docker compose ps -q db)
-          db_id=$(docker inspect -f '{{.Id}}' "$db")
-          POLYSIA_TEST_IMAGE="$image" POLYSIA_TEST_DB_ID="$db_id" POLYSIA_RECOVERY_TEST_DB=1 \
-            python3 -B tools/tests/recovery.py | tee "$RUNNER_TEMP/recovery-receipt.txt"
-          for file in release-receipt.txt recovery-receipt.txt discovery.txt account-1440.png account-390.png; do
-            test -s "$RUNNER_TEMP/$file"
-          done
-      - name: Retain the release receipt
+      - name: Package immutable images and generated dependencies
+        id: pack
+        if: env.PARALLEL == 'true'
+        run: bash tests/ci/transfer.sh pack
+      - name: Transfer the trial inputs
+        if: env.PARALLEL == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: release-receipt-${{ github.run_id }}-${{ github.run_attempt }}
+          name: inputs-${{ env.POLYSIA_TEST_RUN }}
+          path: ${{ runner.temp }}/transfer/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+      - &cleanup
+        name: Release the isolated project
+        if: always() && env.POLYSIA_PROJECT != ''
+        run: bash tests/ci/cleanup.sh
+      - name: Retain successful checks
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: checks-${{ env.POLYSIA_TEST_RUN }}-prepare
+          path: ${{ runner.temp }}/records/
+          if-no-files-found: error
+          retention-days: 1
+
+  qualify:
+    needs: prepare
+    if: needs.prepare.outputs.parallel == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [decisions, browser, backend, recovery]
+    name: Qualify ${{ matrix.lane }}
+    env:
+      PARALLEL: 'true'
+      APP_IMAGE: ${{ needs.prepare.outputs.app }}
+      TEST_IMAGE: ${{ needs.prepare.outputs.tests }}
+      TRANSFER_SHA: ${{ needs.prepare.outputs.transfer }}
+    steps:
+      - *checkout
+      - name: Export a clean copy of the tested revision
+        run: bash tests/ci/export.sh
+      - *node
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: inputs-${{ env.POLYSIA_TEST_RUN }}
+          path: ${{ runner.temp }}/transfer
+          digest-mismatch: error
+      - name: Verify the transfer and load without rebuilding
+        run: bash tests/ci/transfer.sh load "${{ matrix.lane }}"
+      - name: Exercise the installed product
+        working-directory: ${{ runner.temp }}/polysia-release
+        run: bash tests/ci/lane.sh "${{ matrix.lane }}"
+      - *cleanup
+      - name: Retain verified outcomes
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: checks-${{ env.POLYSIA_TEST_RUN }}-${{ matrix.lane }}
+          path: ${{ runner.temp }}/records/
+          if-no-files-found: error
+          retention-days: 1
+
+  repository-check:
+    name: Repository check
+    if: always()
+    needs: [prepare, qualify]
+    runs-on: ubuntu-latest
+    env:
+      APP_IMAGE: ${{ needs.prepare.outputs.app }}
+      TEST_IMAGE: ${{ needs.prepare.outputs.tests }}
+      PARALLEL: ${{ needs.prepare.outputs.parallel }}
+    steps:
+      - name: Require every scheduled job and its cleanup
+        env:
+          PREPARE: ${{ needs.prepare.result }}
+          QUALIFY: ${{ needs.qualify.result }}
+        run: |
+          test "$PREPARE" = success
+          case "$PARALLEL:$QUALIFY" in
+            true:success|false:skipped) ;;
+            *) echo "::error::Incomplete qualification"; exit 1 ;;
+          esac
+      - *checkout
+      - *node
+      - name: Export the revision for independent reconciliation
+        run: bash tests/ci/export.sh
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: checks-${{ env.POLYSIA_TEST_RUN }}-*
+          path: ${{ runner.temp }}/incoming
+          digest-mismatch: error
+      - name: Reconcile the five outcomes, shipped assets and browser partitions
+        working-directory: ${{ runner.temp }}/polysia-release
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/records"
+          for evidence in "$RUNNER_TEMP"/incoming/*/*; do
+            lane=$(basename "$evidence")
+            owner=prepare
+            if [[ $PARALLEL == true ]]; then owner=$lane; fi
+            test "$(basename "$(dirname "$evidence")")" = "checks-$POLYSIA_TEST_RUN-$owner"
+            test ! -e "$RUNNER_TEMP/records/$lane"
+            mv "$evidence" "$RUNNER_TEMP/records/$lane"
+          done
+          python3 tests/ci/evidence.py verify
+          cd frontend
+          node tests/check-browser.mjs verify
+      - name: Retain the release receipt
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: release-receipt-${{ env.POLYSIA_TEST_RUN }}
           path: |
-            ${{ runner.temp }}/release-receipt.txt
+            ${{ runner.temp }}/release-receipt.json
             ${{ runner.temp }}/recovery-receipt.txt
             ${{ runner.temp }}/account-1440.png
             ${{ runner.temp }}/account-390.png
             ${{ runner.temp }}/discovery.txt
           if-no-files-found: error
           retention-days: 7
-      - name: Release CI resources
-        if: always()
-        run: |
-          release="$RUNNER_TEMP/polysia-release"
-          failed=0
-          if [ -f "$release/deploy/monitoring/compose.yaml" ]; then
-            POLYSIA_MONITOR_PORT=18766 \
-            POLYSIA_MONITOR_SECRET="${XDG_STATE_HOME:-$HOME/.local/state}/polysia/$POLYSIA_PROJECT/grafana-password" \
-              docker compose --env-file /dev/null -p "$POLYSIA_PROJECT-monitor" -f "$release/deploy/monitoring/compose.yaml" down --volumes || failed=1
-          fi
-          if [ -f "$release/compose.yaml" ]; then
-            docker compose --project-directory "$release" down --volumes || failed=1
-          fi
-          exit "$failed"

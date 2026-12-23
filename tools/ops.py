@@ -114,6 +114,9 @@ def setup(project, view=None):
     with phase(view, "Check host and release ownership"):
         revision = check_install(project, os.getenv("POLYSIA_PORT", "18765"))
         image = preflight(project, "setup")
+    expected = os.getenv("POLYSIA_TEST_PRELOADED_IMAGE")
+    if expected and image != expected:
+        raise InstallError("The preloaded qualification image is missing or changed.")
     if not image:
         with phase(view, "Build the locked application"):
             compose(project, "build", "app", timeout=900, quiet=bool(view))

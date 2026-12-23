@@ -145,3 +145,9 @@ A12–13, A17. Isolated PostgreSQL 18.7 and 19.0 paired fixtures preserved exact
 ## Upgrade and qualification
 
 [Runtime](technical-baseline.md), [recovery](recovery.md) and [qualification](../POLYSIA_EXECUTION_SETUP.md#full-repository-check): recheck exact wheels/image/lock/protocol/public scope and native calculation, compatible schema and independent held restore. Preserve original choices/revisions/funds/obligations and restrictions through interrupted update. Separate installed, independent, owner and required check. No new migration, private/public campaign or funded grant.
+
+## CI qualification trial
+
+The [workflow](../.github/workflows/ci.yml) must finish every scheduled job and cleanup. The browser job checks installed assets, controlled samples, Research and persisted appearance. Backend owns the headless image, all Python tests and installed API samples. Decisions keeps Replay and Execution in order on one database. Recovery uses fresh storage. No job authorizes Live. The receipt binds the run, attempt, revision, application and test images, inputs, installed files and native results. Missing, stale, duplicated or incomplete evidence blocks Repository check.
+
+Before switching the default, compare ten matched pairs on identical inputs. Require at least 25% lower median elapsed time, no higher p90, no new intermittent failures, no lost guarantees and independent review. Include queue time, runner minutes, transfer volume and recovery cost. Replay known faults and compare successful revisions by identity. Revert to serial and rerun on any missing protection or isolation failure.

@@ -65,7 +65,12 @@ export function checkMode(mode, env) {
 function playwright(report, ...args) {
   execFileSync(
     process.execPath,
-    [fileURLToPath(import.meta.resolve("@playwright/test/cli")), "test", ...args],
+    [
+      fileURLToPath(import.meta.resolve("@playwright/test/cli")),
+      "test",
+      ...args,
+      ...(process.env.GITHUB_ACTIONS && !args.includes("--list") ? ["--max-failures=1"] : []),
+    ],
     {
       stdio: "inherit",
       env: { ...process.env, POLYSIA_CASES: report },

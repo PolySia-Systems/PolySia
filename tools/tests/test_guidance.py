@@ -1,6 +1,5 @@
 """Verify the checkout's guidance by destinations, role bindings and requirement IDs."""
 
-import json
 import posixpath
 import re
 import tomllib
@@ -30,7 +29,6 @@ class Guidance(unittest.TestCase):
     def test_ui_guidance_resolves_from_the_checkout_and_nested_tasks(self):
         entries = {"PRODUCT.md", "DESIGN.md"}
         policy = "docs/capabilities.md"
-        workflow = ".github/workflows/ci.yml"
         example = "frontend/src/features/builder/ui/copy-size.tsx"
         self.assertLessEqual(entries | {policy}, self.tracked)
         required = {
@@ -71,11 +69,6 @@ class Guidance(unittest.TestCase):
                     self.assertTrue(body.strip(), destination)
                     if anchor:
                         self.assertIn(anchor, anchors(body), link)
-            for command in ("npm run lint", "npm run architecture", "python3 -m tests.required_unittest tools/tests"):
-                self.assertIn(command, [line.strip() for line in read(workflow).splitlines()], workflow)
-            self.assertIn("required-host.js tests/architecture.mjs",
-                          json.loads(read("frontend/package.json"))["scripts"]["architecture"])
-
         verify(self.paths, {})
         for missing in entries | {policy, example}:
             with self.subTest(missing=missing), self.assertRaisesRegex(AssertionError, "Missing design target"):
@@ -87,7 +80,6 @@ class Guidance(unittest.TestCase):
             "frontend/src/features/builder/DESIGN.md": "Use a different theme",
             "docs/architecture.md": "# No destinations",
             "docs/product-interaction-requirements.md": "# No checks",
-            workflow: (check.ROOT / workflow).read_text(encoding="utf-8").replace("npm run architecture", ""),
         }.items():
             with self.subTest(path=path), self.assertRaises(AssertionError):
                 verify(self.paths | {path}, {path: body})

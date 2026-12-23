@@ -1,6 +1,7 @@
 """Verify registration, discovery and outcomes while unittest owns execution."""
 
 import ast
+from hashlib import sha256
 import os
 from pathlib import Path
 import sys
@@ -178,14 +179,20 @@ def verify(suite, required, missing_classes=()):
     with warnings.catch_warnings():
         # Native unittest sees the actual return, including through wrappers.
         warnings.filterwarnings("error", ".*deprecated to return a value that is not None", DeprecationWarning)
-        result = unittest.TextTestRunner(verbosity=2, resultclass=Execution).run(suite)
+        timings = {"durations": 12} if sys.version_info >= (3, 12) else {}
+        result = unittest.TextTestRunner(verbosity=2, resultclass=Execution,
+                                         failfast=bool(os.getenv("GITHUB_ACTIONS")), **timings).run(suite)
     missing = (required ^ set(cases)) | (required ^ result.passed)
     labels = sorted(list(missing_classes) + [f"{cls.__module__}.{cls.__qualname__}.{name}" for cls, name in missing])
     if labels:
         print("Required examples without a passing result:", *labels, sep="\n", file=sys.stderr)
-    return bool(required and result.wasSuccessful() and not labels and not result.skipped
+    passed = bool(required and result.wasSuccessful() and not labels and not result.skipped
                 and not result.expectedFailures
                 and len(cases) == result.testsRun == len(result.identities) == len(required))
+    if passed and os.getenv("POLYSIA_CASE_RECEIPT") == "1":
+        digest = sha256("\n".join(sorted(result.identities)).encode()).hexdigest()
+        print(f"verified {len(required)} {digest}", flush=True)
+    return passed
 
 
 if __name__ == "__main__":

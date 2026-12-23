@@ -50,8 +50,17 @@ def host_cases(root):
     return cases
 
 
+def browser_inputs(root):
+    # Include complete bodies, shared fixtures and selection rules even for identical titles.
+    ui = root / "frontend"
+    files = [*(ui / "tests").rglob("*"), *ui.glob("*.config.*"), *ui.glob("package*.json"),
+             *(ui / "generator").glob("*.mjs"), *(root / "tests/ci").glob("*")]
+    return {(p.relative_to(root).as_posix(), "browser or CI input"): sha256(p.read_bytes()).hexdigest()
+            for p in files if p.is_file()}
+
+
 def inventory(root):
-    cases = host_cases(root)
+    cases = host_cases(root) | browser_inputs(root)
     for folder in ("tests", "tools/tests"):
         for path, _ in sources(root / folder):
             for name, bodies in python_declarations(path.read_bytes()).items():
@@ -68,12 +77,12 @@ def changes(before, after):
 def revision(ref):
     sha = subprocess.check_output(["git", "rev-parse", "--verify", "--end-of-options", ref + "^{commit}"],
                                   text=True).strip()
-    archive = subprocess.check_output(["git", "archive", "--format=zip", sha, "tests", "tools/tests"])
+    archive = subprocess.check_output(["git", "archive", "--format=zip", sha, "tests", "tools/tests", "frontend"])
     with TemporaryDirectory() as directory:
         with ZipFile(BytesIO(archive)) as source:
             source.extractall(directory)
         cases = inventory(Path(directory))
-    print(sha, len(cases), "required identities (Python declarations and native Node plans)")
+    print(sha, len(cases), "reviewed inputs and test declarations")
     return sha, cases
 
 
@@ -83,6 +92,10 @@ if __name__ == "__main__":
     new, after = revision(head)
     for key, previous, current in changes(before, after):
         print("REVIEW", key, previous, "->", current)
+    # Git renders the source diff in the review. Do not copy fixture bodies into public logs.
+    subprocess.run(["git", "diff", "--no-ext-diff", "--no-color", "--stat", old, new,
+                    "--", "contracts/", "frontend/tests", "frontend/playwright.config.ts",
+                    "frontend/vite.config.ts", "tests/ci"], check=True)
     print("Independently map removals, renames, exclusions and changed guarantees.")
     print("Reconcile explicit and inherited cases with native results. Reject dynamic registration or selection.")
     print("Inspect assertions, fixtures, conditions, selection, validators and workflow:")

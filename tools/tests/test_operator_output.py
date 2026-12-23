@@ -141,6 +141,15 @@ class OperatorContract(unittest.TestCase):
         self.assertEqual(json.loads(run("status", "--json").stdout)["error"], "unexpected_service")
         self.assertEqual(requests, ["/health"] * 5)
 
+    def test_missing_or_different_preloaded_image_cannot_trigger_a_build(self):
+        for image in (None, "sha256:" + "b" * 64):
+            with self.subTest(image=image), patch.object(ops, "check_install"), \
+                    patch("workspace.preflight", return_value=image), patch.object(ops, "compose") as compose, \
+                    patch.dict(os.environ, POLYSIA_TEST_PRELOADED_IMAGE="sha256:" + "a" * 64):
+                with self.assertRaisesRegex(ops.InstallError, "preloaded"):
+                    ops.setup("polysia-qa")
+                compose.assert_not_called()
+
     def test_setup_fallback_and_renderer_failure_do_not_repeat_command(self):
         for defect in ("missing", "broken"):
             stream = Terminal()
