@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tempfile
 
-from ops import ROOT, InstallError, present
+from ops import ROOT, InstallError, compose_args, present
 
 
 DIRECTORY = ROOT / "deploy" / "monitoring"
@@ -92,14 +92,13 @@ def set_marker(project, image, port):
 
 
 def stop_companion(project, image):
-    from workspace import PREFIX, compatible_checkout, docker, inspect, require
+    from workspace import PREFIX, compatible_checkout, docker, inspect_many, require
 
     monitor = project + "-monitor"
     def running():
         active = []
         ids = docker("container", "ls", "-aq", "--no-trunc", "--filter", "label=" + PREFIX + "project=" + monitor)
-        for cid in ids.splitlines():
-            info = inspect("container", cid)
+        for cid, info in inspect_many("container", ids.splitlines()).items():
             labels = info["Config"].get("Labels") or {}
             service = labels.get(PREFIX + "service")
             directory = Path(labels.get(PREFIX + "project.working_dir", ""))
@@ -177,8 +176,7 @@ def provision(project, port, image, *, stop=False, quiet=False):
     env = dict(os.environ, POLYSIA_PROJECT=project, POLYSIA_MONITOR_PORT=monitor_port,
                POLYSIA_MONITOR_SECRET=str(password), POLYSIA_DASHBOARDS=str(dashboards),
                POLYSIA_ALERTING=str(alerting))
-    command = ["docker", "compose", "--ansi", "never", "--env-file", os.devnull, "-f",
-               str(DIRECTORY / "compose.yaml"), "--project-name", monitor]
+    command = compose_args(monitor, DIRECTORY)
     if not quiet:
         present("Running", "Preparing the private monitoring services and Grafana overview.", stream=sys.stderr)
     output = subprocess.DEVNULL if quiet else None

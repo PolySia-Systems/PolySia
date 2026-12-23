@@ -7,14 +7,13 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import stat
 import subprocess
 import sys
 import tempfile
 from uuid import uuid4
 
-from ops import InstallError, status
+from ops import InstallError, compose_args, status
 import workspace
 
 
@@ -72,6 +71,29 @@ def write_json(path, data, mode):
         name.unlink(missing_ok=True)
 
 
+def install_file(path, content, *, unit=False):
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        pass
+    else:
+        check(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_nlink == 1
+              and not info.st_mode & 0o022, "Unexpected update file ownership or permissions.")
+        if path.read_bytes() == content:
+            return
+        check(not unit, "The installation has a different update unit. Inspect it before changing the service.")
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as output:
+        try:
+            output.write(content)
+            output.flush()
+            os.fchmod(output.fileno(), 0o644 if unit else 0o600)
+            os.fsync(output.fileno())
+            os.replace(output.name, path)
+            sync_directory(path.parent)
+        finally:
+            Path(output.name).unlink(missing_ok=True)
+
+
 class Installation:
     def __init__(self, project, port):
         check(re.fullmatch(r"polysia-[a-z0-9-]{1,30}|" + workspace.RESTORED, project) and 1 <= port <= 65535,
@@ -86,16 +108,26 @@ class Installation:
             check(stat.S_ISDIR(st.st_mode) and st.st_uid == 0 and not st.st_mode & 0o022,
                   "The installation and maintenance directories must be root-controlled.")
         self.manifest = self.control / "approved.json"
-        self.state = self.volume("update-state")
-        self.inbox = self.volume("update-inbox")
 
-    def volume(self, name):
-        data = inspect("volume", self.project+"_"+name)
-        labels = data.get("Labels") or {}
-        check(data["Driver"] == "local" and not data.get("Options")
-              and labels.get("com.docker.compose.project") == self.project
-              and labels.get("com.docker.compose.volume") == name, "Unexpected maintenance volume.")
-        return Path(data["Mountpoint"])
+    def prepare(self, action):
+        try:
+            record = self.manifest.lstat()
+        except FileNotFoundError:
+            if action == "process":
+                return False
+        else:
+            check(stat.S_ISREG(record.st_mode) and record.st_uid == 0 and record.st_nlink == 1
+                  and not record.st_mode & 0o077, "Unsafe maintenance record.")
+        names = [self.project + "_" + suffix for suffix in ("update-state", "update-inbox")]
+        volumes = workspace.inspect_many("volume", names, run=lambda *args: command("docker", *args))
+        for name, data in volumes.items():
+            labels = data.get("Labels") or {}
+            check(data["Driver"] == "local" and not data.get("Options")
+                  and labels.get("com.docker.compose.project") == self.project
+                  and labels.get("com.docker.compose.volume") == name[len(self.project)+1:],
+                  "Unexpected maintenance volume.")
+        self.state, self.inbox = (Path(volumes[name]["Mountpoint"]) for name in names)
+        return True
 
     @contextmanager
     def lock(self):
@@ -114,8 +146,7 @@ class Installation:
         env = dict(PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
                    POLYSIA_PROJECT=self.project, POLYSIA_PORT=str(self.port),
                    POLYSIA_EXECUTION_MODE="shadow", POLYSIA_LIVE_ENABLED="false")
-        return command("docker", "compose", "--env-file", "/dev/null", "--project-name", self.project,
-                       "--file", str(release/"compose.yaml"), *args, env=env, timeout=150)
+        return command(*compose_args(self.project, release), *args, env=env, timeout=150)
 
     def image_revision(self, image):
         check(re.fullmatch(IMAGE, image), "Expected an exact local image ID.")
@@ -201,8 +232,11 @@ class Installation:
         self.offer_lock()
         agent = self.control/"agent"
         agent.mkdir(mode=0o700, exist_ok=True)
+        info = agent.lstat()
+        check(stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o077,
+              "Expected a private update agent directory.")
         for name in AGENT_FILES:
-            shutil.copyfile(Path(__file__).with_name(name), agent/name)
+            install_file(agent/name, Path(__file__).with_name(name).read_bytes())
         unit = self.project+"-update"
         definitions = {
             "service": f"""[Unit]
@@ -241,17 +275,20 @@ WantedBy=multi-user.target
         }
         for kind, body in definitions.items():
             dest = Path("/etc/systemd/system")/(unit+"."+kind)
-            check(not dest.is_symlink() and (not dest.exists() or dest.read_text() == body),
-                  "The installation has a different update unit. Inspect it before changing the service.")
-            dest.write_text(body, encoding="utf-8")
+            install_file(dest, body.encode("utf-8"), unit=True)
         command("systemctl", "daemon-reload")
         command("systemctl", "enable", unit+".service", unit+".path", unit+".timer")
         command("systemctl", "start", unit+".path", unit+".timer")
 
     def offer_lock(self):
         lock = self.state/"offer.lock"
-        lock.touch(exist_ok=True)
-        lock.chmod(0o644)
+        if not lock.exists():
+            lock.touch(exist_ok=False)
+        info = lock.lstat()
+        check(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_nlink == 1,
+              "Unexpected offer lock.")
+        if stat.S_IMODE(info.st_mode) != 0o644:
+            lock.chmod(0o644)
 
     def stage(self, revision, image):
         for suffix in ("path","timer"):
@@ -428,6 +465,8 @@ def main():
     install = Installation(args.project,args.port)
     human = sys.stdout.isatty() and sys.stderr.isatty() and args.action != "process"
     with install.lock(), workspace.claim(install.project):
+        if not install.prepare(args.action):
+            return
         if args.action == "enable":
             install.enable()
             if human:

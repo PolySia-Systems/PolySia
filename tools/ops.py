@@ -91,10 +91,16 @@ def present(label, message, *, stream=None):
     print(line.encode(encoding, errors="backslashreplace").decode(encoding), file=stream, flush=True)
 
 
+def compose_args(project, directory, *overrides):
+    args = ["docker", "compose", "--ansi", "never", "--env-file", os.devnull]
+    for path in (directory / "compose.yaml", *overrides):
+        args.extend(("--file", str(path)))
+    return [*args, "--project-name", project]
+
+
 def compose(project, *args, capture=False, timeout=180, quiet=False, stderr=None):
     result = subprocess.run(
-        ["docker", "compose", "--ansi", "never", "--env-file", os.devnull,
-         "--file", str(ROOT / "compose.yaml"), "--project-name", project, *args],
+        [*compose_args(project, ROOT), *args],
         cwd=ROOT, timeout=timeout, check=True, stdout=subprocess.PIPE if capture else (subprocess.DEVNULL if quiet else sys.stderr),
         stderr=stderr if stderr is not None else (subprocess.DEVNULL if quiet else None),
         text=True,

@@ -13,7 +13,7 @@ import tempfile
 from threading import Timer
 from uuid import uuid4
 
-from ops import ROOT, InstallError, phase, progress, terminal
+from ops import ROOT, InstallError, compose_args, phase, progress, terminal
 from workspace import claim, one_off, preflight, restore_installation
 
 
@@ -57,8 +57,7 @@ UPDATE public.shadow_shared_accounts SET state = state || jsonb_build_object(
 
 
 def compose(project, *args, **kwargs):
-    command = ["docker", "compose", "--ansi", "never", "--env-file", "/dev/null",
-               "-f", str(ROOT / "compose.yaml"), "--project-name", project, *args]
+    command = [*compose_args(project, ROOT), *args]
     return subprocess.run(command, cwd=ROOT, timeout=300, check=True, **kwargs)
 
 

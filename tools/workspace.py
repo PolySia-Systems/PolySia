@@ -12,7 +12,7 @@ import sys
 import tarfile
 import tempfile
 
-from ops import ROOT, InstallError, compose
+from ops import ROOT, InstallError, compose, compose_args
 
 
 INSTALLATIONS = Path("/opt")
@@ -54,6 +54,26 @@ def docker(*args):
 
 def inspect(kind, name):
     return json.loads(docker(kind, "inspect", name))[0]
+
+
+def inspect_many(kind, names, *, run=None):
+    """Match one bounded Docker reply by identity, never by position."""
+    if not names:
+        return {}
+    key = {"container": "Id", "volume": "Name"}[kind]
+    expected = set(names)
+    require(len(names) == len(expected) <= 6, "Unexpected project resource count.")
+    if kind == "container":
+        require(all(re.fullmatch(r"[a-f0-9]{64}", name) for name in expected), "Expected full container IDs.")
+    records = json.loads((run or docker)(kind, "inspect", *sorted(expected)))
+    reason = f"Unexpected {kind} inspection result."
+    require(isinstance(records, list) and len(records) == len(expected), reason)
+    found = {}
+    for record in records:
+        name = record.get(key) if isinstance(record, dict) else None
+        require(isinstance(name, str) and name in expected and name not in found, reason)
+        found[name] = record
+    return found
 
 
 def small_file(container, path):
@@ -183,8 +203,7 @@ def inventory(project):
     found = set(docker("volume", "ls", "-q", "--filter", label).splitlines())
     found.update(docker("volume", "ls", "-q", "--filter", f"name=^{project}_").splitlines())
     require(found <= names, "Unexpected project volumes.")
-    for name in sorted(found):
-        data = inspect("volume", name)
+    for name, data in inspect_many("volume", found).items():
         labels = data.get("Labels") or {}
         require(data["Driver"] == "local" and not data.get("Options")
                 and labels.get(PREFIX + "project") == project
@@ -231,8 +250,7 @@ def resources(project, action, port, release, applications, config):
         require(not (volumes or ids or network or image), "The generated restore project is in use.")
         return image, volumes, network, {}
     services = {}
-    for cid in ids:
-        info = inspect("container", cid)
+    for info in inspect_many("container", ids).values():
         name = check_service(project, info, volumes, port, release, applications)
         require(name not in services, "Duplicate workspace service.")
         services[name] = info
@@ -294,7 +312,5 @@ def one_off(project, image, module, *args):
     with tempfile.TemporaryDirectory() as directory:
         override = Path(directory) / "image.yaml"
         override.write_text(f"services:\n  app:\n    image: {image}\n    build: !reset null\n")
-        yield ["docker", "compose", "--ansi", "never", "--env-file", os.devnull,
-               "--file", str(ROOT / "compose.yaml"), "--file", str(override),
-               "--project-name", project, "run", "--rm", "--no-deps", "--pull", "never",
+        yield [*compose_args(project, ROOT, override), "run", "--rm", "--no-deps", "--pull", "never",
                "-T", "app", "python", "-m", "polysia." + module, *args]

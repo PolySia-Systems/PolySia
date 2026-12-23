@@ -55,6 +55,23 @@ def service(name, directory=ops.ROOT):
                 HostConfig=host, Mounts=mounts)
 
 
+class BatchInspection(unittest.TestCase):
+    def test_exact_identity_and_no_empty_inspection(self):
+        for kind, field in (("volume", "Name"), ("container", "Id")):
+            names = ["a" * 64, "b" * 64]
+            records = [{field: name} for name in reversed(names)]
+            run = Mock(return_value=json.dumps(records))
+            self.assertEqual(workspace.inspect_many(kind, [], run=run), {})
+            self.assertEqual(workspace.inspect_many(kind, names, run=run),
+                             {item[field]: item for item in records})
+            run.assert_called_once_with(kind, "inspect", *names)
+            for invalid in ([], records[1:], records * 2, records + [{field: "c" * 64}],
+                            [{}], [{field: None}], {}, [False]):
+                run.return_value = json.dumps(invalid)
+                with self.assertRaises(ops.InstallError):
+                    workspace.inspect_many(kind, names, run=run)
+
+
 class OperatorOwnership(unittest.TestCase):
     def setUp(self):
         def replace(target, **kwargs):
@@ -68,8 +85,8 @@ class OperatorOwnership(unittest.TestCase):
         self.version = str(MAJOR)
         self.server = f"{MAJOR}|{PGDATA}"
         replace("workspace.inventory", side_effect=lambda project: (self.volumes, set(self.services), self.network))
-        replace("workspace.inspect", side_effect=lambda kind, key: (
-            {"Id": DB_IMAGE} if kind == "image" else self.services[key]))
+        replace("workspace.inspect_many", side_effect=lambda kind, names: {n: self.services[n] for n in names})
+        replace("workspace.inspect", return_value={"Id": DB_IMAGE})
         replace("workspace.small_file", side_effect=lambda cid, path: self.version if path.endswith("PG_VERSION") else REVISION)
         self.read = replace("workspace.docker", side_effect=self.docker)
         replace("workspace.compose", return_value=json.dumps({"services": {
@@ -213,7 +230,7 @@ class MonitoringOwnership(unittest.TestCase):
         }.items()}
         info = dict(Id="owned", Name=f"/{name}-grafana-1", Config=dict(Labels=labels), State=dict(Running=True))
         self.enterContext(patch("workspace.docker", return_value="owned"))
-        self.enterContext(patch("workspace.inspect", return_value=info))
+        self.enterContext(patch("workspace.inspect_many", return_value={"owned": info}))
         launch = self.enterContext(patch("monitor.subprocess.run"))
         marker = self.enterContext(patch("monitor.set_marker"))
         credentials = self.enterContext(patch("monitor.credential", side_effect=AssertionError))
@@ -397,8 +414,9 @@ class UpdaterOwnership(unittest.TestCase):
         self.enterContext(patch.dict(os.environ, {"DOCKER_HOST": "unix:///var/run/docker.sock"}))
         self.enterContext(patch("workspace.inventory", side_effect=lambda project: (
             self.volumes, set(self.services), dict(Id="net", Containers={}))))
-        self.enterContext(patch("workspace.inspect", side_effect=lambda kind, key: (
-            {"Id": DB_IMAGE} if kind == "image" else self.services[key])))
+        self.enterContext(patch("workspace.inspect_many", side_effect=lambda kind, names: {
+            n: self.services[n] for n in names}))
+        self.enterContext(patch("workspace.inspect", return_value={"Id": DB_IMAGE}))
         self.enterContext(patch("workspace.small_file", side_effect=lambda cid, path: (
             str(MAJOR) if path.endswith("PG_VERSION") else
             Path(self.services[cid]["Config"]["Labels"][workspace.PREFIX + "project.working_dir"]).name)))
@@ -531,7 +549,7 @@ class UpdaterOwnership(unittest.TestCase):
             with patch.object(workspace, "ROOT", self.old.parent.parent.parent / "neighbor" / "releases" / REVISION):
                 with self.assertRaises(ops.InstallError):
                     workspace.restore_installation()
-        with patch.object(self.agent.Installation, "volume", return_value=root), patch.object(
+        with patch.object(
                 Path, "lstat", return_value=Mock(st_uid=0, st_mode=0o40755)):
             self.assertEqual(self.agent.Installation(PROJECT, 18765).root, root)
             with self.assertRaises(self.agent.UpdateError):
@@ -558,6 +576,16 @@ class UpdaterOwnership(unittest.TestCase):
                 del self.services[name]
             self.install.replace_services(dict(job, phase="applying"))
             self.assertEqual(self.publish.call_args.args[0]["phase"], "verified")
+
+    def test_idle_process_skips_only_a_missing_record(self):
+        with patch.object(workspace, "inspect_many") as inspect:
+            self.assertFalse(self.install.prepare("process"))
+            with patch.object(Path, "lstat", side_effect=PermissionError), self.assertRaises(PermissionError):
+                self.install.prepare("process")
+            inspect.assert_not_called()
+            with patch.object(Path, "lstat", return_value=Mock(st_uid=0, st_nlink=1, st_mode=0o100600)):
+                self.assertTrue(self.install.prepare("process"))
+                inspect.assert_called_once()
 
     def test_enable_and_withdraw_refuse_an_unverified_workspace(self):
         self.install.control = self.install.root / "maintenance"
