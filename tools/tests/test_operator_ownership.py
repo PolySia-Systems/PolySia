@@ -316,6 +316,7 @@ class UpdaterOwnership(unittest.TestCase):
         with patch.dict(sys.modules, {"fcntl": object()}):
             import release_update as agent
         self.agent = agent
+        self.enterContext(patch.object(agent, "fcntl", Mock()))
         root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.enterContext(patch.object(workspace, "INSTALLATIONS", root))
         self.enterContext(patch.object(sys.modules[__name__], "PROJECT", "polysia-r-" + "7" * 30))
@@ -547,6 +548,48 @@ class UpdaterOwnership(unittest.TestCase):
             self.install.replace_services(job)
         self.publish.assert_not_called()
         self.hold.assert_called_once_with(self.install.manifest, dict(job, phase="failed", detail="interrupted"), 0o600)
+
+    def test_next_offer_reconciles_the_prior_request_before_replacing_authority(self):
+        job = dict(self.stage(), phase="rolled_back")
+        self.install.manifest.write_text(json.dumps(job))
+        marker = self.install.inbox / job["id"]
+        marker.mkdir()
+        foreign = self.install.inbox / "unknown"
+        foreign.mkdir()
+        with self.assertRaises(self.agent.UpdateError):
+            self.install.stage(self.target, self.candidate)
+        self.assertTrue(foreign.is_dir())
+        self.publish.assert_not_called()
+        foreign.rmdir()
+        with patch.dict(self.services["db"], {"Id": "changed"}), self.assertRaises(self.agent.UpdateError):
+            self.install.stage(self.target, self.candidate)
+        self.assertTrue(marker.exists())
+        self.assertEqual(json.loads(self.install.manifest.read_text()), job)
+        self.install.stage(self.target, self.candidate)
+        self.assertFalse(marker.exists())
+        self.assertNotEqual(self.publish.call_args.args[0]["id"], job["id"])
+
+    def test_notice_disagreement_cannot_transfer_consent_to_a_different_target(self):
+        job = self.stage()
+        self.install.manifest.write_text(json.dumps(job))
+        notice = self.install.state / "notice.json"
+        visible = {key: job[key] for key in ("id", "target", "phase", "detail")}
+        marker = self.install.inbox / job["id"]
+        for wrong in (dict(visible, target=REVISION), dict(visible, detail="stale"), [], None):
+            with self.subTest(wrong=wrong), patch.object(self.install, "apply") as apply:
+                notice.write_text(json.dumps(wrong))
+                marker.mkdir()
+                with self.assertRaises(self.agent.UpdateError):
+                    self.install.process("process")
+                apply.assert_not_called()
+                self.publish.assert_not_called()
+                marker.rmdir()
+                self.install.process("process")
+                repaired = self.publish.call_args.args[0]
+                self.assertEqual(repaired["target"], self.target)
+                self.assertEqual(repaired["detail"], job["detail"])
+                self.assertNotEqual(repaired["id"], job["id"])
+                self.publish.reset_mock()
 
     def test_terminal_restart_only_retires_its_verified_request(self):
         job = dict(self.stage(), phase="rolled_back")

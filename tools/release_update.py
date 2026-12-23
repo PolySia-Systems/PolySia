@@ -168,14 +168,23 @@ class Installation:
         check(job.get("storage") == identity, "The staged workspace storage identity differs.")
         return old, target
 
+    @staticmethod
+    def notice(job):
+        return {key: job[key] for key in ("id", "target", "phase", "detail")}
+
     def publish(self, job):
         write_json(self.manifest, job, 0o600)
-        write_json(self.state/"notice.json", {key:job[key] for key in ("id","target","phase","detail")}, 0o644)
+        write_json(self.state/"notice.json", self.notice(job), 0o644)
+
+    @contextmanager
+    def admission(self):
+        with (self.state / "offer.lock").open("rb") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            yield
 
     def withdraw(self):
         check(self.manifest.is_file(), "No release is staged.")
-        with (self.state/"offer.lock").open("rb") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+        with self.admission():
             job = json.loads(self.manifest.read_text())
             self.verify_job(job)
             check(job["phase"] == "staged" and not (self.inbox/job["id"]).exists(),
@@ -247,6 +256,7 @@ WantedBy=multi-user.target
     def stage(self, revision, image):
         for suffix in ("path","timer"):
             command("systemctl", "is-active", self.project+"-update."+suffix)
+        last = None
         if self.manifest.exists():
             last = json.loads(self.manifest.read_text())
             check(last["phase"] in ("verified", "rolled_back", "withdrawn"),
@@ -263,8 +273,18 @@ WantedBy=multi-user.target
         before, storage = self.snapshot({old: None})
         check(self.image_revision(before) == previous and self.image_revision(image) == revision,
               "Installed or qualified image identity differs.")
-        check(not (self.state / "workspace-hold.json").exists(), "Recover the existing workspace hold first.")
         self.offer_lock()
+        with self.admission():
+            # The timer may not have run after the previous terminal publication.
+            allowed = {last["id"]} if last else set()
+            check(all(p.name in allowed for p in self.inbox.iterdir()), "Inspect unrelated update requests.")
+            if last:
+                self.verify_job(last)
+                self.finish(last)
+            check(not (self.state / "workspace-hold.json").exists(), "Recover the existing workspace hold first.")
+            self.offer(previous, revision, before, image, storage)
+
+    def offer(self, previous, revision, before, image, storage):
         # Keep both exact images reachable during a partially completed rollout.
         command("docker","image","tag",before,self.project+"-qualified:"+previous)
         command("docker","image","tag",image,self.project+"-qualified:"+revision)
@@ -339,28 +359,31 @@ WantedBy=multi-user.target
         if not self.manifest.exists():
             return
         job = json.loads(self.manifest.read_text())
-        # Recover an interrupted publication from the trusted host record.
-        notice = self.state/"notice.json"
-        try:
-            published = json.loads(notice.read_text())
-        except (FileNotFoundError, ValueError):
-            published = {}
-        if (published.get("id"), published.get("phase")) != (job["id"], job["phase"]):
-            self.verify_job(job)
-            self.publish(job)
         marker = self.inbox / job["id"]
-        if job["phase"] in ("verified","rolled_back","withdrawn"):
-            if (self.state / "workspace-hold.json").is_file() or marker.exists():
+        with self.admission():
+            missing = False
+            try:
+                published = json.loads((self.state / "notice.json").read_text())
+            except FileNotFoundError:
+                published, missing = None, True
+            except (ValueError, RecursionError):
+                published = None
+            if published != self.notice(job):
                 self.verify_job(job)
-                check(job["phase"] != "withdrawn" or not marker.exists(),
-                      "A withdrawn release has a request. Inspect the installation.")
-                self.release_hold(job)
-                if marker.exists():
-                    marker.rmdir()
-            return
-        if job["phase"] == "staged" and not marker.exists():
-            check(action == "process", "No accepted release is ready for recovery.")
-            return
+                if job["phase"] == "staged":
+                    check(not any(self.inbox.iterdir()), "Accepted request and release notice disagree. Inspect the installation.")
+                    if not missing:
+                        # A stale view must not authorize the corrected offer by ID.
+                        job = dict(job, id=uuid4().hex)
+                self.publish(job)
+            if job["phase"] in ("verified", "rolled_back", "withdrawn"):
+                if (self.state / "workspace-hold.json").exists() or marker.exists():
+                    self.verify_job(job)
+                    self.finish(job)
+                return
+            if job["phase"] == "staged" and not marker.exists():
+                check(action == "process", "No accepted release is ready for recovery.")
+                return
         if action == "rollback":
             check(job["phase"] in ("failed","rollback_failed","rolling_back"),
                   "An operator rollback requires a failed application-only update.")
@@ -371,6 +394,18 @@ WantedBy=multi-user.target
         self.apply(job,rollback=rollback)
         self.release_hold(job)
         marker.rmdir()
+
+    def finish(self, job):
+        marker = self.inbox / job["id"]
+        hold = self.state / "workspace-hold.json"
+        check(not hold.exists() or json.loads(hold.read_text()).get("id") == job["id"],
+              "Another operation holds this workspace.")
+        if marker.exists():
+            check(job["phase"] != "withdrawn" and stat.S_ISDIR(marker.lstat().st_mode)
+                  and not any(marker.iterdir()), "Inspect the previous release request.")
+        self.release_hold(job)
+        if marker.exists():
+            marker.rmdir()
 
     def release_hold(self, job):
         hold = self.state/"workspace-hold.json"
