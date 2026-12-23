@@ -20,6 +20,33 @@ from polysia.research import CreateBookmark
 from tests.qa_database import database_enabled, runtime_matches
 
 
+def maintenance_matrix(host_query):
+    """Run both admission decisions against the same temporary PostgreSQL rows."""
+    from polysia.release_request import maintenance_holds
+
+    if not database_enabled("POLYSIA_RECOVERY_TEST_DB"):
+        raise ValueError("Wrong admission test target.")
+    with connect() as db:
+        db.execute("CREATE TEMP TABLE shadow_runs(state jsonb)")
+        db.execute("CREATE TEMP TABLE shadow_shared_accounts(state jsonb)")
+        db.execute("CREATE TEMP TABLE execution_accounts(stopped boolean)")
+        db.execute("CREATE TEMP TABLE execution_intents(status text)")
+        for mask in range(16):
+            db.execute("TRUNCATE pg_temp.shadow_runs, pg_temp.shadow_shared_accounts, "
+                       "pg_temp.execution_accounts, pg_temp.execution_intents")
+            db.execute("INSERT INTO pg_temp.shadow_runs VALUES (jsonb_build_object('supervised', %s))",
+                       (bool(mask & 1),))
+            db.execute("INSERT INTO pg_temp.shadow_shared_accounts VALUES "
+                       "(jsonb_build_object('pending', %s::text))", ("review" if mask & 2 else None,))
+            db.execute("INSERT INTO pg_temp.execution_accounts VALUES (%s)", (not mask & 4,))
+            db.execute("INSERT INTO pg_temp.execution_intents VALUES (%s), ('withheld')",
+                       ("open" if mask & 8 else "closed",))
+            expected = (["shadow"] if mask & 3 else []) + (["execution"] if mask & 12 else [])
+            if maintenance_holds(db) != expected or db.execute(host_query).fetchone() != (mask == 0,):
+                raise AssertionError(f"Maintenance decision differs for mask {mask}")
+    return True
+
+
 def _seed(account, events):
     with connect() as db:
         if (db.execute("SELECT revision FROM discovery_settings").fetchall() != [(0,)]

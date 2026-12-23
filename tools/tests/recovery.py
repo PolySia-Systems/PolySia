@@ -216,6 +216,10 @@ def drill():
         ws.docker("stop", acquired[0])
         ws.docker("container", "rm", acquired[0])
 
+    from release_update import QUIET
+    require(invoke("-c", "import json,sys; from tests.recovery_fixture import maintenance_matrix; "
+                   "print(json.dumps(maintenance_matrix(sys.argv[2])))", "admission", QUIET) is True,
+            "The host and application maintenance decisions differ.")
     before = capture("seed", measure=True)
     history = before.pop("history")
 

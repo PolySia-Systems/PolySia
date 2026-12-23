@@ -545,6 +545,23 @@ class UpdaterOwnership(unittest.TestCase):
         self.assertFalse((self.install.state / "offer.lock").exists())
         self.no_effect()
 
+    def test_malformed_or_changed_admission_cannot_promote_an_image(self):
+        for replies in ([""], ["true"], ["t", "f"], ["t", "unexpected"]):
+            job = self.stage()
+            sequence = iter(replies)
+            def answer(directory, action, *args):
+                if action == "exec":
+                    self.assertEqual(args[-1], self.agent.QUIET)
+                    return next(sequence)
+                return self.run_compose(directory, action, *args)
+            with patch.object(self.install, "compose", side_effect=answer) as commands, \
+                    self.assertRaises(self.agent.UpdateError):
+                self.install.replace_services(job)
+            self.assertEqual(self.tag, IMAGE)
+            self.assertFalse(any(c.args[:3] == ("docker", "image", "tag") for c in self.host.call_args_list))
+            self.assertEqual([c.args[1] for c in commands.call_args_list if c.args[1] != "config"],
+                             ["exec"] if len(replies) == 1 else ["exec", "stop", "exec", "start"])
+
     def test_recheck_on_apply_and_partial_recovery_preserves_hold(self):
         job = self.stage()
         hold = self.install.state / "workspace-hold.json"
