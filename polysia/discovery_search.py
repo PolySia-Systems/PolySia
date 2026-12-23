@@ -86,10 +86,19 @@ def pages(cur, keys):
     return [values[key] for key in keys]
 
 
-def prune(cur):
-    cur.execute(f"""DELETE FROM public.discovery_pages p WHERE id NOT IN (
+def prune(cur, displaced=None):
+    candidates = "p.id = ANY(%s) AND " if displaced is not None else ""
+    cur.execute(f"""DELETE FROM public.discovery_pages p WHERE {candidates}p.id NOT IN (
         SELECT jsonb_array_elements_text(published || checkpoint) FROM public.discovery_searches
-        UNION ALL {HISTORY_REFS})""")
+        UNION ALL {HISTORY_REFS})""", (displaced,) if displaced is not None else ())
+
+
+def retained_bytes(cur, search, parts):
+    # A null part makes absence uncertain, just as in NOT IN over the flattened history.
+    return cur.execute("""SELECT coalesce(sum(octet_length(p.facts::text)),0) AS n
+        FROM discovery_pages p WHERE p.id=ANY(%s) AND NOT EXISTS (
+            SELECT FROM discovery_history h WHERE h.search_id=%s AND (p.id=ANY(h.parts)) IS NOT FALSE
+        )""", (parts, search)).fetchone()["n"]
 
 
 def ceiling(scope):
@@ -452,9 +461,7 @@ def archive(cur, row, keys, receipts, frame, due, work, old, previous_trade):
         summary["recording"] = dict(status=meter["status"], tested=counts.count("tested"),
                                     invalid=counts.count("invalid"), limited=counts.count("capacity"),
                                     incomplete=counts.count("coverage"))
-    plan["retained_bytes"] = cur.execute("""SELECT coalesce(sum(octet_length(facts::text)),0) AS n
-        FROM discovery_pages WHERE id=ANY(%s) AND id NOT IN
-        (SELECT unnest(parts) FROM discovery_history WHERE search_id=%s)""",(parts,row["id"])).fetchone()["n"]
+    plan["retained_bytes"] = retained_bytes(cur, row["id"], parts)
     started = row["lease_ms"]-LEASE_MS
     # Allow one normal execution lease from each fixed due time. A late
     # publication remains inspectable but never backdates a confirmation.
@@ -649,7 +656,9 @@ def checkpoint(search, generation, index, page, work=None):
         cur.execute("""UPDATE public.discovery_searches SET phase=%s,reason='',lease_ms=0,due_ms=%s,
             checkpoint='[]',published=%s,cycles=cycles+1 WHERE id=%s""",
             ("ready" if repeat else "complete", due, Jsonb(keys), search))
-        prune(cur)
+        # Checkpoint pages just became published. Only the previous publication
+        # can lose its last reference here. First publication still sweeps orphans.
+        prune(cur, row["published"] or None)
         return False
 
 

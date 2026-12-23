@@ -191,6 +191,27 @@ class Scheduled(TestCase):
                 jobs.publication(start,finish)
             self.assertEqual(jobs.publication(start)[0][1]["revision"],start.revision)
 
+    def test_displaced_page_cleanup_keeps_every_live_reference_and_unknown_history(self):
+        self.start()
+        self.collect(3)
+        with jobs.locked() as (cur, _), cur.connection.transaction(force_rollback=True):
+            keys = [uuid4().hex * 2 for _ in range(5)]
+            cur.execute("INSERT INTO discovery_pages SELECT key,'{}'::jsonb FROM unnest(%s::text[]) k(key)", (keys,))
+            cur.execute("UPDATE discovery_searches SET checkpoint=%s, published=%s WHERE id=%s",
+                        (jobs.Jsonb(keys[:1]), jobs.Jsonb([keys[1]] * 3), self.search))
+            cur.execute("UPDATE discovery_history SET parts=%s WHERE search_id=%s",
+                        ([keys[2], keys[2], None], self.search))
+            self.assertEqual(jobs.retained_bytes(cur, self.search, keys), 0)
+            jobs.prune(cur, keys[:-1])
+            self.assertEqual(cur.rowcount, 0)
+            cur.execute("UPDATE discovery_history SET parts=%s WHERE search_id=%s", ([keys[2]] * 3, self.search))
+            self.assertEqual(jobs.retained_bytes(cur, self.search, keys + keys), 8)
+            jobs.prune(cur, keys[:-1])
+            survivors = cur.execute("SELECT id FROM discovery_pages WHERE id=ANY(%s)", (keys,)).fetchall()
+            self.assertEqual({row["id"] for row in survivors}, set(keys) - {keys[3]})
+            jobs.prune(cur)
+            self.assertIsNone(cur.execute("SELECT FROM discovery_pages WHERE id=%s", (keys[4],)).fetchone())
+
     def test_scheduled_reentry_reuses_unchanged_sources_and_preserves_history(self):
         self.start()
         first = self.collect(3)
