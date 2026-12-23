@@ -73,7 +73,7 @@ class Automatic(Strict):
     copy_result: CopyResult | None = None
 
 
-def details(address, prior, allowance, observed):
+def details(address, prior, allowance, observed, work=None):
     # This is bounded enrichment only. A missing standing must not discard a
     # valid curve. Never infer a lifetime number from a month of change points.
     public = (
@@ -89,6 +89,7 @@ def details(address, prior, allowance, observed):
         return public
     before = public.standing_at, public.series_at
     for _, field in pending[:allowance]:
+        charged = work.charged if work else None
         try:
             if field == "standing_at":
                 row = data.pnl_standing(address, "all")
@@ -116,6 +117,10 @@ def details(address, prior, allowance, observed):
                             public.change = format(Decimal(items[-1].value) - Decimal(items[0].value), "f")
         except WorkspaceError, ValueError, TypeError, ArithmeticError:
             continue
+        finally:
+            # The wallet clock covers a bundle. One paid component cannot price a cached sibling.
+            if work and charged == work.charged:
+                work.unpriced.add(address)
     # Optional reads finish after the trade page. Keep their own cutoff on reuse.
     if before != (public.standing_at, public.series_at):
         public.captured_at = datetime.now(UTC).isoformat()
@@ -151,7 +156,7 @@ def capture(boards, events, previous, allowance, cycle, *, tracked=(), work=None
     findings = {}
     for address in addresses:
         args = (address, prior.get(address, {}).get("public"), allowance if address == chosen else 0, observed)
-        public = work.read(address,details,*args) if work and address==chosen and allowance else details(*args)
+        public = work.read(address, details, *args, work) if work and address == chosen and allowance else details(*args)
         facts = copies.get(address, dict(copy_status="no_replay"))
         findings[address] = Automatic(public=public, wallet_inventory=receipts.get(address), **facts).model_dump()
     return dict(events, automatic=findings, replay_stamp=stamp, panels=panels, peer_inputs=inputs)

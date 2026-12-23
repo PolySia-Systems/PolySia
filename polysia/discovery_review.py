@@ -181,11 +181,16 @@ def schedule(records, *, as_of=None, spent=None):
         return None
     first = records[0]
     interval = first["interval_ms"]
-    indexed = {(r["sealed_ms"] - r["created_ms"]) // interval: r for r in records}
+    indexed = {(r.get("review_ms", r["sealed_ms"]) - r["created_ms"]) // interval: r for r in records}
     reviews = max(indexed) + 1
     planned = first.get("planned",reviews)
     if as_of is not None:
-        reviews = max(reviews,min(planned,(as_of-first["created_ms"])//interval))
+        # A check has its full lease through the deadline, even when the first publication was late.
+        elapsed = as_of - first["created_ms"]
+        if "review_ms" in first:
+            cutoff = (first["review_ms"] - first["created_ms"]) % interval
+            elapsed += interval - cutoff - 1
+        reviews = max(reviews, min(planned, elapsed // interval))
     total_cost = records[-1]["attempts"] if spent is None else spent
     summaries = []
     for name in first["slots"]:
@@ -547,6 +552,13 @@ def qualify(page, previous, sealed, now, cycle):
     run = page["recording"]
     prior = (previous or {}).get("recording", {})
     anchors = {a:dict(data) for a,data in prior.get("anchors", {}).items()}
+    settlements = page.get("settlements", {})
+    # A correction can arrive even when the wallet is absent. Retire only
+    # selections that relied on the disputed subject or matched control.
+    disputed = {a for a, anchor in anchors.items() if not anchor.get("settled")
+                or any(sample.disputed(settlements, *fact) for fact in anchor["settled"])}
+    for address in disputed:
+        del anchors[address]
     old = (previous or {}).get("automatic", {})
     inputs = page.get("peer_inputs") or {}
     # Only identities in the grant's bounded recordings need to persist across empty pages.
@@ -573,12 +585,22 @@ def qualify(page, previous, sealed, now, cycle):
             anchor["at"] = sealed
         cached = old.get(address,{}).get("qualification")
         if wallet.get("status")=="tested":
-            wallet["basis"] = sample.digest([item["wallet_inventory"]["source"],item.get("panel"),
+            wallet["basis"] = sample.digest([item["wallet_inventory"]["source"],wallet["leader_after_best"],item.get("panel"),
                 item.get("copy_result"),wallet.get("delay"),page["rejected"]])
         before = prior.get("wallets",{}).get(address,{})
         panel = page.get("panels",{}).get(item.get("panel"),{})
         member = next((p for p in panel.get("members",()) if p["address"]==address),{})
         participants = {address, *(pair["wallet"] for pair in member.get("pairs", ()))}
+        settled = [
+            inputs.get(w, {}).get("settled", {}).get(event)
+            for pair in member.get("pairs", ())
+            for w, event in ((address, pair["event"]), (pair["wallet"], pair["control"]))
+        ]
+        if address in disputed or (wallet.get("status") == "tested" and
+                any(not fact or sample.disputed(settlements, *fact) for fact in settled)):
+            item["qualification"] = dict(state="unknown", reason="invalid", expires_ms=None, delayed_net=None,
+                                         events=0, selected_ms=anchor["at"] if anchor else None)
+            continue
 
         def linked(excluded):
             return any(not inputs.get(w, {}).get("complete")
@@ -627,7 +649,7 @@ def qualify(page, previous, sealed, now, cycle):
         if int(leader)-int(account["rebates"])<=0 or int(wallet["leader_after_best"])<=0:
             verdict.update(state="failed",reason="trading")
             continue
-        if not rank or rank["events"]!=proof["event_count"] or page["rejected"]:
+        if not rank or rank["events"]!=proof["event_count"] or len(settled)!=2*rank["events"] or page["rejected"]:
             verdict.update(reason="coverage")
             continue
         if linked(blocked):
@@ -640,7 +662,8 @@ def qualify(page, previous, sealed, now, cycle):
             verdict.update(reason="uncertainty")
             continue
         if not anchor:
-            anchors[address] = dict(at=now,context=context,cycle=cycle,start=account["start_ms"],basis=wallet["basis"])
+            anchors[address] = dict(at=now, context=context, cycle=cycle, start=account["start_ms"],
+                                    basis=wallet["basis"], settled=settled)
             verdict.update(state="waiting",reason="holdout",selected_ms=now)
             continue
         delay = wallet.get("delay")

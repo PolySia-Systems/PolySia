@@ -7,6 +7,7 @@ Public samples can contradict those facts. They never certify missing coverage.
 from collections import Counter, defaultdict
 from datetime import datetime
 from decimal import Decimal
+from functools import cached_property
 import json
 import os
 from pathlib import Path
@@ -53,6 +54,10 @@ class Receipt(Strict):
     rebate: amounts.Units
     transfers: Annotated[list[amounts.Micro], Field(min_length=1, max_length=16)]
 
+    @property
+    def log(self):
+        return self.transaction, self.ordinal
+
 
 class Trade(Strict):
     activity: dict
@@ -97,6 +102,40 @@ class Batch(Strict):
     known_ms: amounts.Millis
     timing: amounts.Evidence[Timing] = None
     wallets: Annotated[list[dict], Field(min_length=1, max_length=24)]
+
+    @cached_property
+    def sources(self):
+        sources = {}
+        for wallet in self.wallets:
+            if not isinstance(wallet.get("address"), str):
+                continue
+            address = wallet["address"].lower()
+            try:
+                sources[address] = None if address in sources else Recording.model_validate(wallet)
+            except ValueError:
+                sources[address] = None
+        return sources
+
+    @cached_property
+    def conflicts(self):
+        """Orders can have partial fills. A transaction log can fund only one fill in the entire batch."""
+        bindings, seen = {}, set()
+        orders, logs = set(), set()
+        for source in self.sources.values():
+            if not source:
+                continue
+            for market in source.markets:
+                for trade in market.trades:
+                    r = trade.receipt
+                    if not r or r.order != trade.order or r.wallet != source.address:
+                        continue
+                    key = (source.address, r.asset, r.side)
+                    if bindings.setdefault(r.order, key) != key:
+                        orders.add(r.order)
+                    if r.log in seen:
+                        logs.add(r.log)
+                    seen.add(r.log)
+        return orders, logs
 
 
 def read_batch(cutoff):
@@ -148,7 +187,7 @@ def settlement(row, trade, when):
         and 2 * abs(r.quantity * row.price - r.principal) <= r.quantity * precision
     )
     return amounts.Fill(
-        id=sample.digest([r.transaction, r.ordinal]),
+        id=sample.digest(r.log),
         asset=r.asset,
         side=r.side,
         at_ms=when,
@@ -193,32 +232,18 @@ def settlement_clocks(events, end):
     ]
 
 
-def conflicting_orders(sources):
-    """Partial fills can share an order. They cannot change its owner, instrument or side."""
-    bindings, conflicts = {}, set()
-    for source in sources:
-        for market in source.markets:
-            for trade in market.trades:
-                if (r := trade.receipt) and r.order == trade.order and r.wallet == source.address:
-                    key = (source.address, r.asset, r.side)
-                    original = bindings.setdefault(r.order, key)
-                    if original != key:
-                        conflicts.update((original[0], source.address))
-    return conflicts
-
-
-def recording(batch, source, public, *, conflicts=None):
+def recording(batch, address, public):
     """Return all supported observations for one wallet. A missing receipt never creates zero costs."""
-    address = source.address
+    source = batch.sources.get(address)
+    require(source)
     events, inventories = [], []
     delayed, leads = {}, defaultdict(int)
     stamps, terms, seen = {}, set(), {}
     settlements = public.get("settlements", {})
-    verified = settlements.get("reused", {}) | settlements.get("outcomes", {})
     claims = defaultdict(Counter)
     supported = source.complete
-    orders_valid = address not in (conflicting_orders([source]) if conflicts is None else conflicts)
-    cash_known = orders_valid
+    orders, logs = batch.conflicts
+    cash_known = True
     bought, purchased = 0, set()
     for instrument in source.markets:
         condition, assets = instrument.condition, instrument.outcomes
@@ -232,17 +257,8 @@ def recording(batch, source, public, *, conflicts=None):
                 batch.start_ms < resolved.source_ms <= resolved.received_ms <= batch.end_ms
                 and binary_payouts(list(map(Decimal, resolved.payouts)))
             )
-            external = verified.get(condition)
-            require(
-                condition not in settlements.get("withheld", ())
-                and (
-                    not external
-                    or (
-                        list(map(Decimal, external["payouts"])) == list(map(Decimal, resolved.payouts))
-                        and milliseconds(datetime.fromisoformat(external["resolved"])) == resolved.source_ms
-                    )
-                )
-            )
+            # Complementary binary payouts are fixed by either leg.
+            require(not sample.disputed(settlements, condition, 0, resolved.source_ms, resolved.payouts[0]))
         fills = []
         buys = {}
         for trade in instrument.trades:
@@ -279,7 +295,8 @@ def recording(batch, source, public, *, conflicts=None):
             else:
                 supported = False
             fill, reconciled = settlement(row, trade, when)
-            cash_known &= reconciled
+            valid = fill is not None and trade.order not in orders and trade.receipt.log not in logs
+            cash_known &= reconciled and valid
             if fill:
                 fills.append(fill)
                 leads[instrument.event_id] += sum(fill.transfers) - fill.rebate
@@ -298,8 +315,8 @@ def recording(batch, source, public, *, conflicts=None):
                 clock="recorded",
             )
             if side == "BUY":
-                terms.add((tuple(sorted(instrument.tags)), index, trade.receipt.role if fill and orders_valid else None))
-                if fill and orders_valid:
+                terms.add((tuple(sorted(instrument.tags)), index, trade.receipt.role if valid else None))
+                if valid:
                     event["role"] = trade.receipt.role
                 buys[asset] = index
                 event.update(

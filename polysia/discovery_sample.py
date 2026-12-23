@@ -75,6 +75,18 @@ def refresh_due(stamp, observed):
     return not 0 <= age < 3_600_000
 
 
+def disputed(settlements, condition, index, at, payout):
+    """A later explicit contradiction matters. Silence is not a correction."""
+    if condition in settlements.get("withheld", ()):
+        return True
+    result = settlements.get("outcomes", {}).get(condition) or settlements.get("reused", {}).get(condition)
+    if not result:
+        return False
+    pair = list(map(Decimal, result["payouts"]))
+    return (not binary_payouts(pair) or pair[index] != Decimal(payout)
+            or milliseconds(datetime.fromisoformat(result["resolved"])) != at)
+
+
 def settle(page, previous, allowance):
     """One optional SDK batch. Rotate pending contracts even after a wallet leaves the page."""
     prior = (previous or {}).get("settlements", {})

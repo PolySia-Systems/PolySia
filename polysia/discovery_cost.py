@@ -27,6 +27,7 @@ class Timing(Strict):
 @dataclass
 class Work:
     reads: list = field(default_factory=list)
+    unpriced: set[str] = field(default_factory=set)
     timing: Timing | None = None
     processing_start: int | None = None
     charged: int = 0
@@ -41,7 +42,8 @@ class Work:
         if source == "settle" and not result["asked"]:
             return result
         duration = (monotonic_ns() - start + 999999) // 1000000
-        self.reads.append(dict(source=source, duration=duration, units=self.charged - before))
+        units = None if source in self.unpriced else self.charged - before
+        self.reads.append(dict(source=source, duration=duration, units=units))
         return result
 
 
@@ -119,6 +121,7 @@ def current(indexed, name, reviews, first, total):
     first_ms = None
     unknown = expired = retained = recovered = lost = timely = priced = units = comparable = 0
     selected_at, expiry = {}, {}
+    timely_picks, timely_selections = set(), {}
     audit, missed, unresolved = set(), set(), set()
     for slot in range(reviews):
         record = indexed.get(slot)
@@ -129,12 +132,16 @@ def current(indexed, name, reviews, first, total):
             active.clear()
             continue
         estimate = record.get("costs", {}).get(name)
+        on_time = bool(estimate and estimate["units"] is not None and estimate["timely"])
         if estimate and estimate["units"] is not None:
             priced += 1
             units += estimate["units"]
-            timely += int(estimate["timely"])
+        cycle = record.get("cycle", slot + 1)
+        if on_time:
+            timely += 1
+            timely_picks.update(record["slots"][name])
         for address in record["slots"][name]:
-            selected_at.setdefault(address, record.get("cycle", slot + 1))
+            selected_at.setdefault(address, cycle)
             enrolled.add(address)
         audit.update(record.get("audit", ()))
         cutoff = record.get("review_ms", record["sealed_ms"])
@@ -161,10 +168,16 @@ def current(indexed, name, reviews, first, total):
                     unresolved.discard(address)
             if address not in enrolled:
                 continue
-            if state == "confirmed" and selected_at[address] > item.get("selected_cycle", 0):
+            selection = item.get("selected_cycle", 0)
+            # A method must have enrolled the wallet and observed its actual
+            # selection by their respective deadlines, even if it later leaves the board.
+            if on_time and address in timely_picks and selection == cycle and state in ("waiting", "confirmed"):
+                timely_selections[address] = selection
+            if state == "confirmed" and selected_at[address] > selection:
                 state = "unknown"
             if state == "confirmed":
                 seen.add(address)
+                comparable += int(on_time and timely_selections.get(address) == selection)
             elif state in ("expired", "failed"):
                 expired += int(state == "expired")
                 lost += int(address in active)
@@ -179,8 +192,6 @@ def current(indexed, name, reviews, first, total):
         failed.difference_update(seen)
         ever.update(seen)
         counts.append(len(seen))
-        if estimate and estimate["timely"]:
-            comparable += len(seen)
         if seen and first_ms is None:
             first_ms = record["sealed_ms"] - first["created_ms"]
     confirmed = sum(counts)

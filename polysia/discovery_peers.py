@@ -79,7 +79,7 @@ def decisions(events):
             and resolved["source_ms"] >= market["end_ms"]
         ):
             value = Decimal(resolved["payout"]) - price
-        out[group] = (context, value)
+        out[group] = (context, value, resolved if value is not None else None)
     return out
 
 
@@ -129,7 +129,7 @@ def replay_links(records):
     return [keys for record in (records or {}).values() for keys in record["links"]]
 
 
-def inputs(peers):
+def inputs(peers, *, recorded=False):
     """Keep enough facts to remove linked events before grouping a later cohort."""
     result = {}
     for address, leg in peers.items():
@@ -143,9 +143,14 @@ def inputs(peers):
             complete=all(valid_event_id(e.get("event_id")) and outcome_key(e) for e in buys),
             rows={
                 key: [digest(context), str(value) if value is not None else None]
-                for key, (context, value) in evidence.items()
+                for key, (context, value, _) in evidence.items()
             },
         )
+        if recorded:
+            result[address]["settled"] = {
+                event: [*outcome_key(row), row["source_ms"], row["payout"]]
+                for event, (_, _, row) in evidence.items() if row
+            }
     return result
 
 

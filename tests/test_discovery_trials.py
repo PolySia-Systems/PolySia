@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 from polymarket.models.data.activity import Trade
 from psycopg.types.json import Jsonb
 
-from polysia import discovery_copy as copies, discovery_cost, discovery_data as data, discovery_recording as raw
+from polysia import discovery_capture, discovery_copy as copies, discovery_cost, discovery_data as data, discovery_recording as raw
 from polysia import discovery_search as jobs, discovery_review as review, shadow_store, web
 from polysia import discovery_trials as trials, shadow_cycle, shadow_match_worker
 from polysia.api.models import SearchHistory, StartSearch, ChangeSearch
@@ -296,11 +296,100 @@ class Inputs(TestCase):
                 timing.sources["week"].requested_ms.pop("research")
                 self.assertNotIn("research", compare())
 
+    def test_only_elapsed_review_deadlines_count_as_missing(self):
+        interval = 14 * DAY
+        deadline = START + jobs.LEASE_MS
+        first = dict(created_ms=START, interval_ms=interval, sealed_ms=START + 5, review_ms=deadline,
+                     planned=4, cycle=1, attempts=3, slots={"board": [A]}, signals={A: "recurring"})
+        for offset, missing in ((-1, 0), (0, 0), (1, 1), (DAY, 1), (interval + 1, 2), (6 * interval, 3)):
+            report = review.schedule([first], as_of=deadline + interval + offset)
+            self.assertEqual((report.completed, report.missing), (1, missing))
+            self.assertEqual(report.methods[0].qualification.counts, [0] * (1 + missing))
+        self.assertEqual(review.schedule([first]).reviews, 1)
+
+    def test_partial_cache_hits_never_supply_an_independent_bundle_price(self):
+        keys = (*discovery_cost.CORE, A)
+        timing = discovery_cost.Timing(cycle=1, sources={
+            key: dict(available_ms=0, requested_ms={"research": 0, "board": 0}) for key in keys
+        })
+        for standing, history in ((1, 1), (0, 1), (1, 0), (0, 0)):
+            work = discovery_cost.Work(timing=timing)
+
+            def read(units):
+                work.charged += units
+                return {"stale": True}
+
+            for key in discovery_cost.CORE:
+                work.read(key, read, 1)
+            with (
+                patch.object(discovery_capture.sample, "cohort", return_value={"findings": [A]}),
+                patch.object(discovery_capture, "connect"),
+                patch.object(discovery_capture, "available", return_value=({}, None, {}, {})),
+                patch.object(data, "pnl_standing", side_effect=lambda *_: read(standing)),
+                patch.object(discovery_capture.discovery_detail, "public_detail", side_effect=lambda *_: read(history)),
+            ):
+                discovery_capture.capture([], {"observed_at": stamp(START).isoformat()}, None, 2, 0, work=work)
+            work.processing()
+            costs = discovery_cost.costs(work, {"board": [], "research": [A]}, [], 45_000, 6, cycle=1)
+            self.assertEqual(work.charged, 3 + standing + history)
+            self.assertEqual(costs["board"]["units"], 3)
+            self.assertEqual(costs["research"]["units"], 5 if standing and history else None)
+            self.assertEqual(costs["research"]["timely"], bool(standing and history))
+
+    def test_comparison_requires_own_pick_selection_and_later_evidence(self):
+        def period(n, *, picked, state, selected, late=()):
+            at = START + (n - 1) * 100
+            methods = ("board", "research")
+            return dict(
+                created_ms=START, interval_ms=100, sealed_ms=at + 5, review_ms=at + 10,
+                cycle=n, attempts=n * 3, signals={A: "recurring"},
+                slots=dict.fromkeys(methods, [A] if picked else []),
+                qualifications={A: dict(state=state, selected_cycle=selected)},
+                costs=discovery_cost.compare_requests({
+                    name: [dict(source="fact", at=209 if name in late else 2, units=3, duration=3)]
+                    for name in methods
+                }, 10, 3),
+            )
+
+        def run(*records):
+            report = review.schedule(list(records))
+            self.assertEqual(report.attempts, 3 * len(records))
+            return {m.method: m.qualification for m in report.methods}
+
+        select = period(1, picked=True, state="waiting", selected=1, late={"board"})
+        confirm = period(2, picked=False, state="confirmed", selected=1)
+        checks = run(select, confirm)
+        self.assertEqual([q.confirmed for q in checks.values()], [1, 1])
+        self.assertEqual([q.comparable_units for q in checks.values()], [6, 6])
+        self.assertEqual([q.comparable_observations for q in checks.values()], [0, 1])
+        # A late original pick cannot borrow the later on-time selection.
+        original = period(1, picked=True, state="unknown", selected=0, late={"research"})
+        second = period(2, picked=False, state="waiting", selected=2)
+        third = period(3, picked=False, state="confirmed", selected=2)
+        self.assertEqual(run(original, second, third)["research"].comparable_observations, 0)
+        # A late selection cannot borrow a timely earlier pick either.
+        second = period(2, picked=True, state="waiting", selected=2, late={"board"})
+        values = run(original, second, third)
+        self.assertEqual([q.comparable_observations for q in values.values()], [0, 1])
+        third["costs"].pop("research")
+        self.assertIsNone(run(original, second, third)["research"].comparable_observations)
+
+    def test_transaction_log_is_unique_across_wallets_but_distinct_ordinals_survive(self):
+        packet = window(size=16)
+        first, second = [w["markets"][0]["trades"][1] for w in packet["wallets"]]
+        second["receipt"]["transaction"] = second["activity"]["transaction_hash"] = first["receipt"]["transaction"]
+        for wallets in (packet["wallets"], packet["wallets"][::-1]):
+            facts, tapes = self.normal(dict(packet, wallets=wallets))
+            self.assertIsNone(facts["wallet_inventory"]["result"]["net"])
+            self.assertIsNone(facts["leader_after_best"])
+            self.assertEqual(facts["wallet_inventory"]["result"]["classified"], 16)
+            self.assertEqual(len(trials.peers.decisions(tapes["follower"])), 16)
+        second["receipt"]["ordinal"] += 1
+        self.assertEqual(self.normal(packet)[0]["wallet_inventory"]["result"]["net"], "20680000")
+        self.assertEqual(self.normal(dict(packet, wallets=packet["wallets"][::-1]))[0]["wallet_inventory"]["result"]["net"], "-24320000")
 
     def normal(self, batch):
-        return raw.recording(
-            raw.Batch.model_validate(batch), raw.Recording.model_validate(batch["wallets"][0]), dict(rows=[])
-        )
+        return raw.recording(raw.Batch.model_validate(batch), batch["wallets"][0]["address"], dict(rows=[]))
 
     def test_partial_fills_share_one_order_and_unrelated_panels_survive(self):
         batch = window(size=2)
@@ -315,8 +404,10 @@ class Inputs(TestCase):
         self.assertEqual(self.normal(batch)[0]["wallet_inventory"]["result"]["net"], "-40000")
         other = batch["wallets"][1]["markets"][0]["trades"][0]
         other["receipt"]["order"] = other["order"] = buy["order"]
-        sources = list(map(raw.Recording.model_validate, batch["wallets"]))
-        self.assertEqual(raw.conflicting_orders(sources), {A, B})
+        parsed = raw.Batch.model_validate(batch)
+        for address in (A, B):
+            facts, _ = raw.recording(parsed, address, dict(rows=[]))
+            self.assertIsNone(facts["wallet_inventory"]["result"]["net"])
         c = "0x" + "9" * 40
         page = dict(automatic={a: dict(panel="manual") for a in (B, c)} | {A: {}},
                     panels={"manual": {"members": [B, c]}}, peer_inputs={B: {}, c: {}})
@@ -373,7 +464,7 @@ class Inputs(TestCase):
         with self.assertRaises(ValueError):
             raw.recording(
                 raw.Batch.model_validate(batch),
-                raw.Recording.model_validate(batch["wallets"][0]),
+                A,
                 dict(rows=[wrong]),
             )
         when = one["activity"]["timestamp"] * 1000
@@ -563,7 +654,7 @@ class AutomaticResearch(TestCase):
         batch = raw.Batch.model_validate(packet)
 
         def tapes(n):
-            return raw.recording(batch, raw.Recording.model_validate(batch.wallets[n]), dict(rows=[]))[1]
+            return raw.recording(batch, batch.wallets[n]["address"], dict(rows=[]))[1]
 
         source = tapes(0)
         native = shadow_match_worker.match
@@ -660,7 +751,7 @@ class AutomaticResearch(TestCase):
 
     def test_only_the_affected_attribution_window_loses_its_rate(self):
         batch = raw.Batch.model_validate(window(size=21))
-        _, tapes = raw.recording(batch, raw.Recording.model_validate(batch.wallets[0]), dict(rows=[]))
+        _, tapes = raw.recording(batch, A, dict(rows=[]))
         with patch.object(jobs, "NOW", f"{self.now}::bigint"):
             request = StartSearch.model_validate(self.grant())
             search, _ = jobs.submit(request)
@@ -921,6 +1012,33 @@ class AutomaticResearch(TestCase):
             self.assertEqual(page["automatic"][A]["copy_result"]["full"]["outcomes"]["net"], "85360000")
 
         # Keep the earnings and change only one prerequisite at a time.
+        original = window(size=16)["wallets"][0]["markets"][0]["resolution"]
+        when = stamp(original["source_ms"]).isoformat()
+        for prior in (selection, observed):
+            for key, reason in ((1100, "invalid"), (1200, "invalid"), (2100, "invalid"),
+                                (2200, "invalid"), (3100, "matched")):
+                page = deepcopy(observed)
+                page["settlements"]["withheld"] = [hexa(key)]
+                verify(page, reason, prior=prior)
+            for payouts, at, reason in (
+                (["0", "1"], when, "invalid"),
+                (["1.0", "0.00"], stamp(original["source_ms"] + 1).isoformat(), "invalid"),
+                (["1.0", "0.00"], when, "matched"),
+            ):
+                page = deepcopy(observed)
+                page["settlements"]["outcomes"][hexa(1100)] = dict(payouts=payouts, resolved=at)
+                verify(page, reason, prior=prior)
+
+        absent = dict(rows=[], recording=dict(wallets={}, status="missing"),
+                      settlements=dict(withheld=[hexa(1200)]))
+        review.qualify(absent, selection, past[3], self.now, 2)
+        self.assertNotIn(A, absent["recording"]["anchors"])
+        fresh = deepcopy(observed)
+        review.qualify(fresh, absent, past[3], self.now, 3)
+        self.assertEqual(fresh["automatic"][A]["qualification"]["state"], "waiting")
+        self.assertEqual(selection["automatic"][A]["qualification"]["state"], "waiting")
+        self.assertEqual(observed["automatic"][A]["qualification"]["state"], "confirmed")
+
         linked = deepcopy(observed)
         linked["peer_inputs"][B]["links"].append(["event:1100"])
         verify(linked, "linked")

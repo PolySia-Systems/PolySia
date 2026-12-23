@@ -1,6 +1,5 @@
 """An explicitly granted research recording uses the ordinary, independent Shadow engine."""
 
-from collections import Counter
 from dataclasses import dataclass
 from decimal import Decimal
 from time import monotonic_ns
@@ -109,8 +108,8 @@ def leg(key, permit, tape):
     return result
 
 
-def execute(search, generation, trial, address, batch, source, page, conflicts):
-    facts, tapes = raw.recording(batch, source, page, conflicts=conflicts)
+def execute(search, generation, trial, address, batch, page):
+    facts, tapes = raw.recording(batch, address, page)
     if not tapes:
         return facts, None, "coverage"
     runs = reserve(search, generation, trial, address, batch.start_ms, tapes)
@@ -189,11 +188,7 @@ def capture(search, generation, trial, targets, page, previous, cutoff, work=Non
 def process(search, generation, trial, targets, page, previous, batch):
     prior = (previous or {}).get("recording", {})
     meter = page["recording"]
-    addresses = Counter(
-        w.get("address", "").lower() for w in batch.wallets if isinstance(w.get("address"), str)
-    )
-    records = {w["address"].lower(): w for w in batch.wallets if isinstance(w.get("address"), str)}
-    selected = [a for a in dict.fromkeys(targets) if a in addresses and a in page.get("automatic", {})]
+    selected = [a for a in dict.fromkeys(targets) if a in batch.sources and a in page.get("automatic", {})]
     if not selected:
         meter["status"] = "outside"
         return
@@ -214,19 +209,10 @@ def process(search, generation, trial, targets, page, previous, batch):
                 entry["wallet_inventory"] = prior_entry["wallet_inventory"]
         page["recording"] = dict(prior)
         return
-    sources = {}
+    candidates, replaced = {}, set()
     for address in selected:
         try:
-            if addresses[address] != 1:
-                raise ValueError("Duplicate recording")
-            sources[address] = raw.Recording.model_validate(records[address])
-        except ValueError:
-            meter["wallets"][address] = dict(status="invalid")
-    conflicts = raw.conflicting_orders(sources.values())
-    candidates, replaced = {}, set()
-    for address, source in sources.items():
-        try:
-            facts, follower, state = execute(search, generation, trial, address, batch, source, page, conflicts)
+            facts, follower, state = execute(search, generation, trial, address, batch, page)
             entry = page["automatic"][address]
             entry["wallet_inventory"] = facts.pop("wallet_inventory")
             if follower:
@@ -239,7 +225,7 @@ def process(search, generation, trial, targets, page, previous, batch):
             meter["wallets"][address] = dict(status="invalid")
         except RuntimeError as error:
             raise WorkspaceError(Failure.UNAVAILABLE, "Local recording interrupted.", "capacity") from error
-    inputs = peers.inputs(candidates)
+    inputs = peers.inputs(candidates, recorded=True)
     for address, item in inputs.items():
         item["links"].extend(meter["wallets"][address]["links"])
     publish_panels(page, inputs, replaced, trial.max_runs)
