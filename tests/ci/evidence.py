@@ -15,7 +15,8 @@ BROWSERS = {"browser": ("controlled", "research"), "decisions": ("shadow", "exec
 FILES = {"prepare": ("manifest.txt",), "browser": ("assets.txt", "discovery.txt", "account-1440.png", "account-390.png"),
          "recovery": ("recovery-receipt.txt",)}
 INPUTS = ("polysia/release.txt", "pyproject.toml", "uv.lock", "frontend/package-lock.json",
-          "frontend/generator/package-lock.json", "contracts/polysia.openapi.json", "frontend/tests/partitions.json")
+          "frontend/generator/package-lock.json", "contracts/polysia.openapi.json", "frontend/tests/partitions.json",
+          "Dockerfile", "tools/sync.py", "tests/Dockerfile", "tests/host/package.json")
 
 
 def require(ok, reason):

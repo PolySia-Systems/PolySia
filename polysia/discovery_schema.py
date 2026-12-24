@@ -210,7 +210,6 @@ def workspace():
             WHERE r.config->>'mode'='shadow' AND r.config->>'source' IN ('public','replay')
             ORDER BY start_ms DESC, r.id
         """))
-        prefs.setdefault("table_spacing", DEFAULT_PREFERENCES["table_spacing"])
         if "discovery_layout" in prefs:
             prefs["discovery_layout"] = research.stored_layout(prefs["discovery_layout"])
         return dict(period=period, revision=settings_revision, preferences=prefs, selections=saved_selections(db),
@@ -417,7 +416,7 @@ def update_settings(body):
         if "discovery_layout" in prefs:
             views = research.stored_layout(current[1].get("discovery_layout"))
             prefs["discovery_layout"] = research.stored_layout(views | updates.get("discovery_layout", {}))
-        if prefs.setdefault("table_spacing", DEFAULT_PREFERENCES["table_spacing"]) not in ("auto", "standard", "compact"):
+        if prefs["table_spacing"] not in ("auto", "standard", "compact"):
             raise WorkspaceError(Failure.INVALID, "Choose a supported table spacing.")
         for field in ("budget_usd","entry_usd"):
             prefs[field] = money(prefs[field],field)

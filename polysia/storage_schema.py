@@ -9,10 +9,8 @@ MAX_ATTEMPTS = 6 * MAX_CYCLES
 # One- and two-check searches retain their original pacing. Longer grants
 # spread the requested cycles over the explicitly authorized time window.
 HISTORY_REFS = "SELECT unnest(parts) FROM public.discovery_history"
-REQUIRED_PREFERENCES = dict(budget_usd="50.00", entry_usd="5.00", policy=HOLD_TO_RESOLUTION,
-                           appearance="system", time_zone="UTC")
-# Schema 12 snapshots can predate the optional display choice.
-DEFAULT_PREFERENCES = dict(REQUIRED_PREFERENCES, table_spacing="auto")
+DEFAULT_PREFERENCES = dict(budget_usd="50.00", entry_usd="5.00", policy=HOLD_TO_RESOLUTION,
+                           appearance="system", time_zone="UTC", table_spacing="auto")
 DEFAULT_READ_CAPS = dict(concurrency=None, budget=None)
 
 # Correlated with discovery_searches AS s. Only immutable operation effects
@@ -272,7 +270,7 @@ SELECT array_agg(revision ORDER BY revision) AS versions, count(instance_id)=1 A
        {STRATEGY_CONSTRAINT} AS strategy,
        (SELECT count(*)=1 AND bool_and(singleton AND revision>=0 AND period IN ('day','week','month','all')
                AND jsonb_typeof(preferences)='object'
-               AND preferences ?& ARRAY{list(REQUIRED_PREFERENCES)}) FROM public.discovery_settings) AS settings,
+               AND preferences ?& ARRAY{list(DEFAULT_PREFERENCES)}) FROM public.discovery_settings) AS settings,
        (SELECT count(*)=1 AND bool_and(singleton AND held IS NOT NULL AND revision>=0
                AND jsonb_typeof(traffic)='object' AND jsonb_typeof(caps)='object'
                AND caps ?& ARRAY{list(DEFAULT_READ_CAPS)}) FROM public.read_policy) AS policy

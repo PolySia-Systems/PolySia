@@ -181,7 +181,7 @@ class FocusedFeedback(unittest.TestCase):
         fixture = "frontend/tests/shortlist.ts"
         spec = "frontend/tests/boundary.spec.ts"
         with patch.object(check.subprocess, "run"), patch.object(
-            check.subprocess, "check_output", side_effect=["v26.15.1", '{"modules": []}']
+            check.subprocess, "check_output", side_effect=["v26.15.1", "12.2.3", '{"modules": []}']
         ):
             edges = check.browser_graph()
         self.assertIn("frontend/tests/contracts.mjs", edges[fixture])
@@ -195,6 +195,12 @@ class FocusedFeedback(unittest.TestCase):
             self.assertIn(check.INCOMPLETE, pending)
             self.assertEqual([c[-1] for c in steps][:3], ["contracts", "lint", "architecture"])
             self.assertIn("controlled", [c[-1] for c in steps])
+
+    def test_wrong_frontend_toolchain_cannot_narrow_checks(self):
+        for versions, name in ((["v999.0.0"], "node"), (["v26.15.1", "999.0.0"], "npm")):
+            with self.subTest(name=name), patch.object(check.subprocess, "check_output", side_effect=versions):
+                with self.assertRaisesRegex(ValueError, "Use " + name):
+                    check.browser_graph()
 
     def test_consumers_follow_real_imports_and_configuration_broadens(self):
         commands, consumers, pending = check.select({"polysia/pricing.py"})

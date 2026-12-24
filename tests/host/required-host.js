@@ -40,6 +40,8 @@ function inventory(args) {
 }
 
 if (import.meta.main) {
+  const { engines } = JSON.parse(readFileSync(join(import.meta.dirname, "package.json"), "utf8"));
+  assert.equal(process.versions.node, engines.node, "Unexpected host Node version");
   const required = inventory(process.argv.slice(2));
   const files = [...required.keys()];
   const totals = new Map(files.map(file => [file, required.get(file).size]));

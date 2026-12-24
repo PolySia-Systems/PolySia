@@ -123,7 +123,7 @@ class OperatorContract(unittest.TestCase):
         human = run("status")
         self.assertEqual(human.returncode, 0)
         self.assertEqual(" ".join(human.stdout.split()), "OK HTTP ready | Shadow | PostgreSQL 19.0 | schema 14")
-        state.update(ready=False, schema=12, error="schema_mismatch")
+        state.update(ready=False, schema=999, error="schema_mismatch")
         mismatch = run("status", "--json")
         self.assertEqual(mismatch.returncode, 1)
         self.assertEqual(json.loads(mismatch.stdout), state)

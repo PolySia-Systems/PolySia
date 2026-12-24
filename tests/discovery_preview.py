@@ -39,7 +39,7 @@ SAMPLE = [
     ("Nadir", "-29081.39", "6213022.65"),
 ]
 SETTINGS = dict(period="week", revision=0, selections=[], drafts=[], linked_runs=[],
-                preferences=dict(appearance="system", time_zone="UTC", budget_usd="50.00",
+                preferences=dict(appearance="system", table_spacing="auto", time_zone="UTC", budget_usd="50.00",
                                  entry_usd="5.00", policy="hold_to_resolution"))
 
 

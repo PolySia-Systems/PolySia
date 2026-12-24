@@ -548,7 +548,7 @@ class Selection(SelectionReceipt):
 class Preferences(Allocation):
     discovery_layout: DiscoveryLayout = None
     appearance: Appearance
-    table_spacing: TableSpacing = "auto"
+    table_spacing: TableSpacing
     time_zone: str
 
 

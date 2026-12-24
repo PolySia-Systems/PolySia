@@ -21,7 +21,7 @@ export function Preferences({ state: s }: { state: ReturnType<typeof useDefaults
   const saved = s.current
   const resetLabels = {
     period: "Period · " + periods[baseline.period],
-    table_spacing: "Table spacing · " + spacingOptions[baseline.table_spacing!],
+    table_spacing: "Table spacing · " + spacingOptions[baseline.table_spacing],
     appearance: "Appearance · " + modes[baseline.appearance],
     time_zone: "Time zone · " + baseline.time_zone,
     budget_usd: "Budget · " + baseline.budget_usd + " USD",

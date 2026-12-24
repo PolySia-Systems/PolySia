@@ -178,7 +178,8 @@ class Archive(unittest.TestCase):
         with foundation.database() as db:
             db.execute(backup_contract.CHECK)
             for table, field, keys in (
-                ("discovery_settings", "preferences", ("budget_usd", "entry_usd", "policy", "appearance", "time_zone")),
+                ("discovery_settings", "preferences",
+                 ("budget_usd", "entry_usd", "policy", "appearance", "time_zone", "table_spacing")),
                 ("read_policy", "caps", ("concurrency", "budget")),
             ):
                 for key in (None, *keys):

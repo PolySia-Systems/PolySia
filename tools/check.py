@@ -98,9 +98,11 @@ def python_graph():
 
 def browser_graph():
     # A stale generated SDK must never narrow the browser selection.
-    version = subprocess.check_output(["node", "--version"], text=True, timeout=10).strip()
-    if version != "v26.15.1":
-        raise ValueError("Use Node 26.15.1 for the frontend dependency graph")
+    engines = json.loads((ROOT / "tests/host/package.json").read_text(encoding="utf-8"))["engines"]
+    for name, executable in (("node", "node"), ("npm", NPM)):
+        version = subprocess.check_output([executable, "--version"], text=True, timeout=10).strip()
+        if version.removeprefix("v") != engines[name]:
+            raise ValueError(f"Use {name} {engines[name]} for the frontend dependency graph")
     subprocess.run(["node", "generator/generate.mjs", "--verify"], cwd=UI, timeout=30, check=True)
     # Native suites also import test fixtures and load production modules through Vite.
     files = sorted(p.relative_to(UI).as_posix() for p in (UI / "tests").glob("*.ts*"))

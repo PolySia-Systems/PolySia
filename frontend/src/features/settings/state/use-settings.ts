@@ -1,4 +1,3 @@
-import { initialPreferences } from "@/domain/preferences"
 import { validZone } from "@/domain/instant"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import {
@@ -15,7 +14,6 @@ function options({ period, revision, preferences }: ResearchWorkspace | Options)
     period,
     revision,
     ...preferences,
-    table_spacing: preferences.table_spacing ?? initialPreferences.table_spacing!,
   }
 }
 type Defaults = ReturnType<typeof options>
