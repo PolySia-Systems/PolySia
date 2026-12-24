@@ -195,27 +195,20 @@ test("ordered cross-page picks, explicit standing, denied save and lost reply UI
   await expect(page.getByText("From comparison")).toBeVisible()
   await expect(page.getByText(/Assessing/)).toHaveCount(0)
   expect(assessments).toBe(0)
-  for (const [width, height] of [
-    [1280, 720],
-    [390, 844],
-  ]) {
-    await page.setViewportSize({ width, height })
-    await page.evaluate(() => document.fonts.ready)
-    await expect(effect).toHaveText("Records a sample. No cash is reserved.")
-    for (const node of [action, effect]) {
-      await expect(node).toBeInViewport({ ratio: 1 })
-      expect(
-        await node.evaluate((element) => {
-          const { left, top, width, height } = element.getBoundingClientRect()
-          return (
-            scrollY === 0 &&
-            element.contains(document.elementFromPoint(left + width / 2, top + height / 2))
-          )
-        })
-      ).toBe(true)
-    }
+  await page.evaluate(() => document.fonts.ready)
+  await expect(effect).toHaveText("Records a sample. No cash is reserved.")
+  for (const node of [action, effect]) {
+    await expect(node).toBeInViewport({ ratio: 1 })
+    expect(
+      await node.evaluate((element) => {
+        const { left, top, width, height } = element.getBoundingClientRect()
+        return (
+          scrollY === 0 &&
+          element.contains(document.elementFromPoint(left + width / 2, top + height / 2))
+        )
+      })
+    ).toBe(true)
   }
-  await page.setViewportSize({ width: 1280, height: 720 })
   await context.setOffline(true)
   await button("Assess budget").click()
   await expect(page.getByRole("alert")).toContainText("Offline")
@@ -270,17 +263,6 @@ test("ordered cross-page picks, explicit standing, denied save and lost reply UI
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
     .analyze()
   expect(violations.map((v) => [v.id, v.nodes.map((n) => n.target)])).toEqual([])
-  await page.setViewportSize({ width: 375, height: 812 })
-  await page.emulateMedia({ colorScheme: "dark" })
-  await expect(page.locator("html")).toHaveCSS("color-scheme", "dark")
-  await page.screenshot({
-    path: info.outputPath("mobile.png"),
-    fullPage: true,
-    animations: "disabled",
-  })
-  expect(
-    await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)
-  ).toBeLessThanOrEqual(1)
   await page.reload()
   await button("Reopen").click()
   await expect(page.getByLabel("Draft name")).toHaveValue("Synthetic plan")

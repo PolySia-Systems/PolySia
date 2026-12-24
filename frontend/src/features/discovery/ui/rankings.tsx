@@ -84,21 +84,12 @@ const headings: Record<FieldId, [string, number]> = {
   opposite_inventory: ["2-sided", 61],
 }
 
-function mobileLabel(field: FieldId) {
-  switch (field) {
-    case "copy_net":
-      return "Copy · USD sim."
-    case "recent_net":
-      return "Recent · USD sim."
-    case "daily_copy":
-      return "14D · USD sim."
-    case "realized":
-      return "Lifetime · USDC"
-    case "average_buy":
-      return "Avg. buy · USDC"
-    default:
-      return headings[field][0]
-  }
+function metricLabel(field: FieldId) {
+  const definition = fields[field][2]
+  const short = headings[field][0]
+  if (definition.endsWith("USDC")) return short + " · USDC"
+  if (definition.endsWith("USD")) return short + " · USD sim."
+  return short
 }
 
 // Compact wide research layouts before allowing horizontal scroll. Manual sizing wins.
@@ -1024,14 +1015,14 @@ export const Rankings = memo(function Rankings(props: Props) {
                       {priority && setFocusMetric && (
                         <ChoiceMenu<FieldId>
                           label="Visible metric"
-                          selectedLabel={showDaily ? "Copy PnL" : undefined}
                           className={
                             "w-auto justify-self-end border-0 bg-transparent text-xs! py-0 px-0! gap-1 shadow-none " +
                             (showDaily ? "max-w-full" : "max-w-[78%]")
                           }
+                          selectedLabel={metricLabel(priority)}
                           options={
                             Object.fromEntries(
-                              narrowFields.map((id) => [id, mobileLabel(id)])
+                              narrowFields.map((id) => [id, fields[id][0] + " · " + fields[id][2]])
                             ) as Record<FieldId, string>
                           }
                           value={priority}

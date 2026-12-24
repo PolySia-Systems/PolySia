@@ -4,6 +4,113 @@ import { test, expect, type Locator, type Page, type TestInfo } from "@playwrigh
 import { AxeBuilder } from "@axe-core/playwright"
 import { substitute } from "./substitution.ts"
 
+test("resizing preserves the Discovery query and selection", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await page.goto("/")
+  const rows = table(page).locator("tbody tr")
+  await expect(rows).toHaveCount(12)
+  const requests: string[] = []
+  page.on("request", (r) => {
+    if (r.method() !== "GET" || board.test(r.url()) || r.url().includes("/api/explore-search"))
+      requests.push(r.url())
+  })
+  const label = "Filter traders on this page"
+  const field = page.getByRole("textbox", { name: label })
+  const opener = button(page, label)
+  await page.keyboard.press("/")
+  await field.fill("North")
+  await field.press("Shift+ArrowLeft")
+  for (const width of [980, 620, 1280]) {
+    await page.setViewportSize({ width, height: 720 })
+    await expect(field).toBeFocused()
+    const redundant = await opener.isVisible()
+    if (redundant) await opener.click()
+    await expect(field).toHaveValue("North")
+    expect(redundant).toBe(false)
+    await expect(rows).toHaveCount(1)
+    await expect(rows).toContainText("Northstar")
+    expect(
+      await field.evaluate((el: HTMLInputElement) => [el.selectionStart, el.selectionEnd])
+    ).toEqual([4, 5])
+  }
+  const lookup = button(page, "Find a wallet")
+  await lookup.click()
+  const lookupSheet = page.getByRole("dialog", { name: "Find a wallet" })
+  const draft = lookupSheet.getByRole("textbox")
+  await draft.fill("Unsubmitted lookup")
+  await page.setViewportSize({ width: 620, height: 720 })
+  await expect(draft).toBeFocused()
+  await expect(draft).toHaveValue("Unsubmitted lookup")
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await expect(draft).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(lookup).toBeFocused()
+  await expect(field).toHaveValue("North")
+  await field.press("Escape")
+  await expect(rows).toHaveCount(12)
+  await page.setViewportSize({ width: 620, height: 720 })
+  await opener.focus()
+  await page.setViewportSize({ width: 980, height: 720 })
+  await expect(field).toBeFocused()
+  await field.press("Escape")
+  const source = page.getByRole("combobox", { name: "Data source" })
+  const leaderboard = button(page, "Leaderboard")
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await leaderboard.focus()
+  await page.setViewportSize({ width: 930, height: 720 })
+  await expect(source).toBeFocused()
+  await expect(source).toContainText("Leaderboard")
+  await source.press("Enter")
+  await expect(page.getByRole("listbox")).toBeVisible()
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await expect(page.getByRole("listbox")).toHaveCount(0)
+  await expect(leaderboard).toBeFocused()
+  await field.focus()
+  await page.setViewportSize({ width: 930, height: 720 })
+  await expect(field).toBeFocused()
+  await page.setViewportSize({ width: 620, height: 720 })
+  await field.press("Escape")
+  await opener.click()
+  await expect(field).toBeFocused()
+  await field.fill("North")
+  await button(page, "Clear search").click()
+  await expect(opener).toBeFocused()
+  await expect(rows).toHaveCount(12)
+  expect(requests).toEqual([])
+
+  // A changed scope adds Reset filters to the toolbar. Preserve room for the query.
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await button(page, "Combos").click()
+  await expect(button(page, "Reset filters")).toBeVisible()
+  await page.setViewportSize({ width: 784, height: 720 })
+  await page.keyboard.press("/")
+  await field.fill("North")
+  await field.press("Shift+ArrowLeft")
+  const queryFits = async () => {
+    await expect(field).toBeFocused()
+    await expect(field).toHaveValue("North")
+    const reading = await field.evaluate((el: HTMLInputElement) => ({
+      visible: el.clientWidth,
+      content: el.scrollWidth,
+      selection: [el.selectionStart, el.selectionEnd],
+    }))
+    expect(reading.visible).toBeGreaterThanOrEqual(reading.content)
+    expect(reading.selection).toEqual([4, 5])
+  }
+  for (const width of [784, 840, 980]) {
+    await page.setViewportSize({ width, height: 720 })
+    await queryFits()
+  }
+  await page.setViewportSize({ width: 375, height: 844 })
+  await page.addStyleTag({ content: "html{font-size:200%}" })
+  await queryFits()
+  await page.setViewportSize({ width: 320, height: 844 })
+  await queryFits()
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+    .toBeLessThanOrEqual(320)
+})
+
 const board = /\/api\/explore-board\?/
 const button = (p: Page, name: string) =>
   p.getByRole("button", { name, exact: !name.startsWith("Inspect ") })
@@ -694,81 +801,67 @@ async function visiblePlot(page: Page) {
 }
 
 for (const appearance of ["Light", "Dark"]) {
-  for (const size of ["desktop", "phone"]) {
-    test(size + " " + appearance + " rankings and chart", async ({ page }, info) => {
-      const phone = size === "phone"
-      if (phone) await page.setViewportSize({ width: 390, height: 844 })
-      await page.emulateMedia({ colorScheme: appearance === "Dark" ? "light" : "dark" })
-      await page.goto("/")
-      await expect(table(page)).toBeVisible()
-      await expect(page.getByRole("combobox", { name: /appearance/i })).toHaveCount(0)
-      await expect(page.getByRole("button", { name: /^Switch to (light|dark) mode$/ })).toHaveCount(
-        1
-      )
-      await button(page, "Switch to " + appearance.toLowerCase() + " mode").click()
-      await expect(page.getByRole("listbox")).toHaveCount(0)
-      const id = size + "-" + appearance.toLowerCase()
-      await expect(page.locator("html")).toHaveCSS("color-scheme", appearance.toLowerCase())
-      await expect(page.locator("header img:visible")).toHaveJSProperty("complete", true)
-      expect(
-        await page
-          .locator("header img:visible")
-          .evaluate((e) => (e as HTMLImageElement).naturalWidth)
-      ).toBeGreaterThan(0)
-      const bars = page.locator(".recharts-bar-rectangle")
-      if (!phone) await expect(bars).toHaveCount(12)
-      await capture(page, info, id)
-      await reflow(page)
-      await accessible(page)
-      if (phone) await button(page, "Chart").click()
-      await expect(bars).toHaveCount(12)
-      if (phone) await visiblePlot(page)
-      await bars.nth(2).click()
-      await expect(page.getByRole("complementary")).toContainText("Quasar")
-      await page
-        .getByRole("group", { name: "Chart metric" })
-        .getByRole("button", { name: "Volume" })
-        .click()
-      await expect(page.getByText("Volume in shares · This page only")).toBeVisible()
-      await expect(page.getByText("Rank by PnL", { exact: true })).toBeVisible()
-      if (phone) await capture(page, info, id + "-chart")
-      else {
-        const chart = page.getByRole("region", { name: "Rank profile" })
-        const point = chart.getByRole("combobox", { name: "Inspect chart trader" })
-        const before = (await chart.boundingBox())!.width
-        const enter = button(page, "Expand chart")
-        await enter.focus()
-        const anchor = await page.evaluate(() => scrollY)
-        await enter.press("Enter")
-        await expect(button(page, "Restore chart")).toBeFocused()
-        await expect.poll(async () => (await chart.boundingBox())!.width).toBeGreaterThan(before)
-        await expect(point).toContainText("Quasar")
-        await expect(chart).toContainText("Volume in shares")
-        await point.press("Enter")
-        await expect(page.getByRole("listbox")).toBeVisible()
-        await page.keyboard.press("Escape")
-        await expect(button(page, "Restore chart")).toBeVisible()
-        await page.keyboard.press("Escape")
-        await expect(enter).toBeFocused()
-        await expect(point).toContainText("Quasar")
-        await expect.poll(() => page.evaluate(() => scrollY)).toBeCloseTo(anchor, 0)
-        await enter.press("Enter")
-        await button(page, "Restore chart").click()
-        await expect(enter).toBeFocused()
-      }
-      await reflow(page)
-      await button(page, "How rankings work").click()
-      const dialog = page.getByRole("dialog")
-      await expect(dialog).toContainText("Profit and loss (USDC)")
-      await expect(dialog).toContainText("14:32:18.001002 UTC")
-      await expect(dialog).toContainText("Unavailable")
-      await expect(dialog).toHaveCSS("color-scheme", appearance.toLowerCase())
-      await expect(dialog).toHaveCSS("opacity", "1")
-      await accessible(page)
-      await page.keyboard.press("Escape")
-      await expect(button(page, "How rankings work")).toBeFocused()
-    })
-  }
+  test("desktop " + appearance + " rankings and chart", async ({ page }, info) => {
+    await page.emulateMedia({ colorScheme: appearance === "Dark" ? "light" : "dark" })
+    await page.goto("/")
+    await expect(table(page)).toBeVisible()
+    await expect(page.getByRole("combobox", { name: /appearance/i })).toHaveCount(0)
+    await expect(page.getByRole("button", { name: /^Switch to (light|dark) mode$/ })).toHaveCount(1)
+    await button(page, "Switch to " + appearance.toLowerCase() + " mode").click()
+    await expect(page.getByRole("listbox")).toHaveCount(0)
+    const id = "desktop-" + appearance.toLowerCase()
+    await expect(page.locator("html")).toHaveCSS("color-scheme", appearance.toLowerCase())
+    await expect(page.locator("header img:visible")).toHaveJSProperty("complete", true)
+    expect(
+      await page.locator("header img:visible").evaluate((e) => (e as HTMLImageElement).naturalWidth)
+    ).toBeGreaterThan(0)
+    const bars = page.locator(".recharts-bar-rectangle")
+    await expect(bars).toHaveCount(12)
+    await capture(page, info, id)
+    await reflow(page)
+    await accessible(page)
+    await bars.nth(2).click()
+    await expect(page.getByRole("complementary")).toContainText("Quasar")
+    await page
+      .getByRole("group", { name: "Chart metric" })
+      .getByRole("button", { name: "Volume" })
+      .click()
+    await expect(page.getByText("Volume in shares · This page only")).toBeVisible()
+    await expect(page.getByText("Rank by PnL", { exact: true })).toBeVisible()
+    const chart = page.getByRole("region", { name: "Rank profile" })
+    const point = chart.getByRole("combobox", { name: "Inspect chart trader" })
+    const before = (await chart.boundingBox())!.width
+    const enter = button(page, "Expand chart")
+    await enter.focus()
+    const anchor = await page.evaluate(() => scrollY)
+    await enter.press("Enter")
+    await expect(button(page, "Restore chart")).toBeFocused()
+    await expect.poll(async () => (await chart.boundingBox())!.width).toBeGreaterThan(before)
+    await expect(point).toContainText("Quasar")
+    await expect(chart).toContainText("Volume in shares")
+    await point.press("Enter")
+    await expect(page.getByRole("listbox")).toBeVisible()
+    await page.keyboard.press("Escape")
+    await expect(button(page, "Restore chart")).toBeVisible()
+    await page.keyboard.press("Escape")
+    await expect(enter).toBeFocused()
+    await expect(point).toContainText("Quasar")
+    await expect.poll(() => page.evaluate(() => scrollY)).toBeCloseTo(anchor, 0)
+    await enter.press("Enter")
+    await button(page, "Restore chart").click()
+    await expect(enter).toBeFocused()
+    await reflow(page)
+    await button(page, "How rankings work").click()
+    const dialog = page.getByRole("dialog")
+    await expect(dialog).toContainText("Profit and loss (USDC)")
+    await expect(dialog).toContainText("14:32:18.001002 UTC")
+    await expect(dialog).toContainText("Unavailable")
+    await expect(dialog).toHaveCSS("color-scheme", appearance.toLowerCase())
+    await expect(dialog).toHaveCSS("opacity", "1")
+    await accessible(page)
+    await page.keyboard.press("Escape")
+    await expect(button(page, "How rankings work")).toBeFocused()
+  })
 }
 test("system changes, shared tokens and restoration", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" })
@@ -806,6 +899,16 @@ test("system changes, shared tokens and restoration", async ({ page }) => {
   page.on("request", (r) => {
     if (board.test(r.url())) requests.push(r.url())
   })
+  const detailsToggle = button(page, "Hide trader details")
+  const differencesToggle = button(page, "Differences")
+  await page.setViewportSize({ width: 944, height: 844 })
+  await detailsToggle.focus()
+  await page.setViewportSize({ width: 943, height: 844 })
+  await expect(detailsToggle).toBeHidden()
+  await expect(differencesToggle).toBeFocused()
+  await page.setViewportSize({ width: 944, height: 844 })
+  await expect(differencesToggle).toBeFocused()
+  await page.setViewportSize({ width: 1280, height: 720 })
   await page.keyboard.press("/")
   const filter = page.getByRole("textbox", { name: "Filter traders on this page" })
   await expect(filter).toBeFocused()
@@ -1497,10 +1600,9 @@ for (const width of [375, 720, 1440]) {
     }
   )
 }
-test.describe("touch and narrow layouts", () => {
-  test.use({ hasTouch: true, viewport: { width: 375, height: 812 } })
-  test("refresh cannot redirect an open inspection to another wallet", async ({ page }, info) => {
-    const touch = await page.context().newCDPSession(page)
+test.describe("constrained layouts", () => {
+  test.use({ viewport: { width: 375, height: 812 } })
+  test("refresh cannot redirect an open inspection to another wallet", async ({ page }) => {
     const by = page.getByRole("combobox", { name: "Rank by", exact: true })
     const leader = table(page).locator("tbody tr").first()
     const switchSort = async (width: number, reply: "rows" | "empty" | "error") => {
@@ -1529,15 +1631,16 @@ test.describe("touch and narrow layouts", () => {
         },
         { times: 1 }
       )
-      await by.tap()
-      await page.getByRole("option", { name: "Volume" }).tap()
+      await by.click()
+      await page.getByRole("option", { name: "Volume" }).click()
       await expect(page.getByText("Loading rankings").first()).toBeVisible()
       await expect(by).toBeFocused()
       await expect(table(page)).toHaveCount(0)
       await expect(button(page, "How rankings work")).toBeDisabled()
       const box = (await by.boundingBox())!
       const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
-      await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] })
+      await page.mouse.move(point.x, point.y)
+      await page.mouse.down()
       releaseSort.resolve()
       try {
         if (reply === "rows") await expect(leader).toContainText("meridian.eth")
@@ -1550,12 +1653,12 @@ test.describe("touch and narrow layouts", () => {
         }
         expect(
           await by.evaluate((el, p) => el.contains(document.elementFromPoint(p.x, p.y)), point),
-          `${reply} at ${width}px must preserve the touch target`
+          `${reply} at ${width}px must preserve the pressed target`
         ).toBe(true)
       } finally {
-        await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
+        await page.mouse.up()
       }
-      await expect(by, "The original contact must still open Rank by").toHaveAttribute(
+      await expect(by, "Release at the original position must still open Rank by").toHaveAttribute(
         "aria-expanded",
         "true"
       )
@@ -1581,9 +1684,8 @@ test.describe("touch and narrow layouts", () => {
         )
         expect(bounds[0]).toEqual(bounds[1])
         expect(bounds[0]).toEqual(bounds[2])
-        if (width === 390) await capture(page, info, "phone-volume")
       } else {
-        await button(page, reply === "error" ? "Retry" : "Refresh rankings").tap()
+        await button(page, reply === "error" ? "Retry" : "Refresh rankings").click()
         await expect(leader).toContainText("meridian.eth")
       }
       await expect(button(page, "How rankings work")).toBeEnabled()
@@ -1592,13 +1694,17 @@ test.describe("touch and narrow layouts", () => {
       await option(page, "Rank by", "Volume")
       await expect(leader).toContainText("meridian.eth")
       await expect(by).toBeFocused()
+      await expect(leader.getByRole("button", { name: /Inspect meridian.eth/ })).toHaveAttribute(
+        "id",
+        "inspect-0x9790e4401c4fdf8bb9dfde6e639230ecb03affde"
+      )
+      for (const url of requests) expect(new URL(url).searchParams.get("sort")).toBe("volume")
       expect(requests).toHaveLength(reply === "rows" ? 1 : 2)
       page.off("request", record)
     }
     for (const width of [390, 320]) {
       for (const reply of ["error", "empty", "rows"] as const) await switchSort(width, reply)
     }
-    await touch.detach()
     await page.setViewportSize({ width: 375, height: 812 })
     let chartFailures = 0
     await page.route("**/assets/rank-chart-*.js", (r) => {
@@ -1627,8 +1733,8 @@ test.describe("touch and narrow layouts", () => {
       },
       { times: 1 }
     )
-    await button(page, "Refresh rankings").tap()
-    await button(page, "Inspect Northstar").tap()
+    await button(page, "Refresh rankings").click()
+    await button(page, "Inspect Northstar").click()
     const forward = button(page, "Next trader")
     const panel = page.getByRole("dialog")
     await forward.dispatchEvent("pointerdown")
@@ -1648,7 +1754,7 @@ test.describe("touch and narrow layouts", () => {
     await expect(panel.locator("code")).toHaveText(original.rows[0].address)
     await expect(panel.getByRole("status").filter({ hasText: explanation })).toBeVisible()
     await expect(forward).toBeFocused()
-    await forward.tap()
+    await forward.click()
     await expect(panel.locator("code")).toHaveText(quasar.address)
     await expect(panel).not.toContainText(explanation)
     await page.keyboard.press("Escape")
@@ -1671,8 +1777,8 @@ test.describe("touch and narrow layouts", () => {
       },
       { times: 1 }
     )
-    await button(page, "Refresh rankings").tap()
-    await button(page, "Inspect Northstar").tap()
+    await button(page, "Refresh rankings").click()
+    await button(page, "Inspect Northstar").click()
     const details = page.getByRole("dialog")
     const next = button(page, "Next trader")
     await expect(details.locator("code")).toHaveText(firstRow.address)
@@ -1709,10 +1815,10 @@ test.describe("touch and narrow layouts", () => {
       },
       { times: 1 }
     )
-    await button(page, "Refresh rankings").tap()
+    await button(page, "Refresh rankings").click()
     const dialog = page.getByRole("dialog")
     try {
-      await button(page, "Inspect Quasar").tap()
+      await button(page, "Inspect Quasar").click()
       await expect(dialog).toContainText("Quasar")
       await expect(dialog.getByRole("button", { name: "Add to comparison" })).toBeVisible()
     } finally {
@@ -1721,13 +1827,13 @@ test.describe("touch and narrow layouts", () => {
     await expect(dialog).toContainText("no longer on this page")
     await expect(dialog).not.toContainText("Northstar")
     await expect(dialog.getByRole("button", { name: /to comparison/ })).toHaveCount(0)
-    await button(page, "Close").tap()
+    await button(page, "Close").click()
     await expect(page.getByRole("heading", { name: "Trader discovery" })).toBeFocused()
     await expect(button(page, "Compare 0 selected traders")).toBeVisible()
     await expect(button(page, "Compare 0 selected traders")).toContainText("0/3")
     await option(page, "Category", "Esports")
     const first = button(page, "Inspect Northstar")
-    await first.tap()
+    await first.click()
     await expect(dialog).toContainText("Stale evidence")
     await page.keyboard.press("Escape")
     await expect(first).toBeFocused()
@@ -1735,10 +1841,10 @@ test.describe("touch and narrow layouts", () => {
       .locator("xpath=ancestor::tr")
       .locator('[data-metric="change"]')
       .innerText()
-    await button(page, "Chart").tap()
+    await button(page, "Chart").click()
     await expect(page.getByText(/Chart unavailable/)).toBeVisible()
     expect(chartFailures).toBe(1)
-    await button(page, "View exact rankings").tap()
+    await button(page, "View exact rankings").click()
     await expect(first).toBeFocused()
     await first.press("Enter")
     await expect(dialog).toContainText(exact)
@@ -1746,7 +1852,9 @@ test.describe("touch and narrow layouts", () => {
     await expect(dialog).toContainText("Stale evidence")
     await expect(button(page, "Try in Builder")).toHaveCount(0)
   })
-  test("touch, close, full address, denied copy and comparison limit", async ({ page }, info) => {
+  test("same-position activation, full address, denied copy and comparison limit", async ({
+    page,
+  }) => {
     const reads: string[] = []
     page.on("request", (r) => {
       if (board.test(r.url())) reads.push(r.url())
@@ -1766,13 +1874,12 @@ test.describe("touch and narrow layouts", () => {
     const source = await (await firstPage).json()
     expect(source.rows[1].name).toBe(source.rows[2].name)
     expect(source.rows[1].address).not.toBe(source.rows[2].address)
-    // The target must stay under the finger through the pressed state.
-    await button(page, "Filter traders on this page").tap()
+    await button(page, "Filter traders on this page").click()
     await page
       .getByRole("textbox", { name: "Filter traders on this page" })
       .fill(source.rows[0].address)
     await expect(table(page).locator("tbody tr")).toHaveCount(1)
-    await button(page, "Clear search").tap()
+    await button(page, "Clear search").click()
     await expect(table(page).locator("tbody tr")).toHaveCount(source.rows.length)
     await expect(button(page, "Filter traders on this page")).toBeFocused()
     const twins = page.getByRole("checkbox", { name: /Compare meridian.eth/ })
@@ -1781,15 +1888,14 @@ test.describe("touch and narrow layouts", () => {
         "Compare meridian.eth · " + row.address.slice(0, 6) + "…" + row.address.slice(-4)
       )
     }
-    await openEvidence(page, () => button(page, "Inspect Northstar").tap(), "+284,730.58")
+    await openEvidence(page, () => button(page, "Inspect Northstar").click(), "+284,730.58")
     const dialog = page.getByRole("dialog")
     await expect(dialog.locator("code")).toHaveText(/^0x[0-9a-f]{40}$/)
-    await capture(page, info, "phone-details")
     const step = button(page, "Next trader")
     const previous = button(page, "Previous trader")
     await expect(previous).toBeDisabled()
     for (const [index, row] of source.rows.slice(0, 3).entries()) {
-      if (index === 1) await step.tap()
+      if (index === 1) await step.click()
       if (index === 2) await step.press("Enter")
       await expect(dialog.locator("code")).toHaveText(row.address)
       await expect(dialog).toContainText(`${index + 1} of ${source.rows.length} on this page`)
@@ -1803,7 +1909,7 @@ test.describe("touch and narrow layouts", () => {
     const anchorId = await trigger.getAttribute("id")
     expect(anchorId).toBe("try-" + source.rows[2].address)
     await expect(page.locator("#" + anchorId)).toHaveCount(1)
-    await trigger.tap()
+    await trigger.click()
     await expect(page.getByRole("article")).toContainText(source.rows[2].address)
     await expect(page.getByRole("article")).not.toContainText(source.rows[1].address)
     await page.getByLabel("Draft name").fill("Keep my pending draft")
@@ -1816,30 +1922,37 @@ test.describe("touch and narrow layouts", () => {
     await page.goBack()
     await expect(dialog).toHaveCount(0)
     await expect(button(page, "Inspect meridian.eth").first()).toBeFocused()
-    await button(page, "Inspect Lyra").tap()
+    await button(page, "Inspect Lyra").click()
     await expect(step).toBeDisabled()
-    await previous.tap()
+    await previous.click()
     await expect(dialog.locator("code")).toHaveText(source.rows.at(-2).address)
-    await button(page, "Back to rankings").tap()
+    await button(page, "Back to rankings").click()
     await expect(button(page, "Inspect Boreal")).toBeFocused()
     expect(reads).toHaveLength(1)
     await expect(button(page, "Compare 0 selected traders")).toBeVisible()
     await expect(button(page, "Compare 0 selected traders")).toContainText("0/3")
     await page.setViewportSize({ width: 360, height: 732 })
-    await button(page, "Inspect Northstar").tap()
+    await button(page, "Inspect Northstar").click()
     const add = button(page, "Add to comparison")
     await expect(add).toBeInViewport({ ratio: 1 })
     const hit = (await add.boundingBox())!
-    const tapHere = () => page.touchscreen.tap(hit.x + hit.width / 2, hit.y + hit.height / 2)
-    await tapHere()
+    const point = { x: hit.x + hit.width / 2, y: hit.y + hit.height / 2 }
+    const clickHere = async (target: Locator) => {
+      expect(
+        await target.evaluate((el, p) => el.contains(document.elementFromPoint(p.x, p.y)), point)
+      ).toBe(true)
+      await page.mouse.click(point.x, point.y)
+      await expect(dialog.locator("code").first()).toHaveText(source.rows[0].address)
+    }
+    await clickHere(add)
     const remove = button(page, "Remove from comparison")
     await expect(remove).toBeFocused()
     await expect(remove).toBeInViewport({ ratio: 1 })
-    await tapHere()
+    await clickHere(remove)
     await expect(add).toBeFocused()
-    await tapHere()
+    await clickHere(add)
     await expect(remove).toBeFocused()
-    await button(page, "Close").tap()
+    await button(page, "Close").click()
     await page.setViewportSize({ width: 375, height: 812 })
     await expect(dialog).toHaveCount(0)
     await expect(page.getByRole("checkbox", { name: "Compare Northstar" })).toBeChecked()
@@ -1847,30 +1960,29 @@ test.describe("touch and narrow layouts", () => {
     await page
       .getByRole("checkbox", { name: /Compare meridian.eth/ })
       .nth(1)
-      .tap()
-    await page.getByRole("checkbox", { name: "Compare Atlas Capital" }).tap()
+      .click()
+    await page.getByRole("checkbox", { name: "Compare Atlas Capital" }).click()
     const fourth = page.getByRole("checkbox", { name: "Compare Tidal" })
     await expect(fourth).toBeDisabled()
     await expect(fourth).toHaveAccessibleDescription("3 traders selected")
     await expect(button(page, "Compare 3 selected traders")).toContainText("3/3")
-    await button(page, "Compare 3 selected traders").tap()
-    await capture(page, info, "phone-comparison")
+    await button(page, "Compare 3 selected traders").click()
     await expect(dialog.locator("code")).toHaveCount(3)
-    await button(page, "Remove Northstar").tap()
+    await button(page, "Remove Northstar").click()
     await expect(dialog.locator("code")).toHaveCount(2)
-    await button(page, "Close").tap()
+    await button(page, "Close").click()
     await expect(button(page, "Compare 2 selected traders")).toContainText("2/3")
     await expect(page.getByRole("checkbox", { name: "Compare Tidal" })).toBeEnabled()
     await tabToBottomPick(page, 2)
-    await button(page, "Inspect Tidal").tap()
+    await button(page, "Inspect Tidal").click()
     await page.context().grantPermissions([])
-    await button(page, "Copy full wallet address").tap()
+    await button(page, "Copy full wallet address").click()
     await expect(dialog.getByRole("status").filter({ hasText: "Copy unavailable" })).toContainText(
       "Select the full address"
     )
-    await button(page, "Close").tap()
-    await button(page, "Workspace menu · Discovery").tap()
-    await page.getByRole("link", { name: "Builder", exact: true }).tap()
+    await button(page, "Close").click()
+    await button(page, "Workspace menu · Discovery").click()
+    await page.getByRole("link", { name: "Builder", exact: true }).click()
     await expect(page.getByLabel("Draft name")).toHaveValue("Keep my pending draft")
     expect(writes).toEqual([])
   })
@@ -1893,9 +2005,9 @@ test.describe("touch and narrow layouts", () => {
     await expect(page.getByRole("time")).toContainText("16:30 UTC")
     await reflow(page)
     await capture(page, info, "extreme-320")
-    await button(page, "How rankings work").tap()
+    await button(page, "How rankings work").click()
     await expect(page.getByRole("dialog")).toContainText("16:30:00.001002 UTC")
-    await button(page, "Close").tap()
+    await button(page, "Close").click()
     await page.setViewportSize({ width: 720, height: 780 })
     await page.addStyleTag({ content: "html {font-size:200%}" })
     await capture(page, info, "double-text")
@@ -2629,7 +2741,6 @@ async function exerciseColumns(
   await expect(measures).toContainText("Latest first buys · up to 20 · 2/2 markets paired")
   await full.scrollIntoViewIfNeeded()
   await expect(full).toBeInViewport()
-  await capture(page, info, "study-phone")
   await page.keyboard.press("Escape")
   await expect(measures).toHaveCount(0)
   await option(page, "Research view", "My layout")
@@ -3196,14 +3307,13 @@ async function checkFrozenPair(
   await expect(guide).toContainText("up to 20 markets")
   await page.keyboard.press("Escape")
   await expect(guide).toHaveCount(0)
-  // The guide now returns to the bottom bar. The page may still be scrolled
-  // after inspecting a trader. Test the actual corner at the top of the page.
+  // The guide returns to the bottom bar. Check the appearance action in the first frame.
   await page.evaluate(() => scrollTo({ top: 0, behavior: "instant" }))
   const scheme = await page.locator("html").evaluate((el) => getComputedStyle(el).colorScheme)
-  await expect(page.getByRole("button", { name: /Switch to (light|dark) mode/ })).toBeInViewport({
-    ratio: 1,
-  })
-  await page.mouse.click(365, 27)
+  const appearanceSwitch = page.getByRole("button", { name: /Switch to (light|dark) mode/ })
+  await expect(appearanceSwitch).toHaveCount(1)
+  await expect(appearanceSwitch).toBeInViewport({ ratio: 1 })
+  await appearanceSwitch.click()
   await expect(page.locator("html")).toHaveCSS("color-scheme", scheme === "dark" ? "light" : "dark")
   await expect(page.getByRole("listbox")).toHaveCount(0)
   await button(page, "Filters").click()
@@ -3228,7 +3338,12 @@ async function checkFrozenPair(
   await expect(localFilter).toBeFocused()
   await localFilter.press("Escape")
   await metric.click()
-  await page.getByRole("option", { name: "Lifetime · USDC", exact: true }).click()
+  await page
+    .getByRole("option", {
+      name: "Lifetime realized PnL · All-time Predictions · USDC",
+      exact: true,
+    })
+    .click()
   await expect(metric.locator('[data-slot="select-value"]')).toHaveText("Lifetime · USDC")
   await page.getByRole("button", { name: /Workspace menu/ }).click()
   await page.getByRole("link", { name: "Research library", exact: true }).click()

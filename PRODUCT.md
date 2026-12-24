@@ -8,7 +8,7 @@ web
 
 ## Users
 
-People researching traders, comparing simulations and checking account access. Operators also need to diagnose interrupted work.
+People using a desktop browser to research traders, compare simulations and check account access. Operators also need to diagnose interrupted work.
 
 ## Product Purpose
 

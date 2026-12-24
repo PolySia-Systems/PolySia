@@ -117,7 +117,9 @@ export function ChoiceMenu<K extends string>({
   hideOption,
   placeholder,
   disabled,
+  returnToTriggerOnly,
 }: Choice<K> & {
+  returnToTriggerOnly?: boolean
   icon?: ReactNode
   prefix?: string
   selectedLabel?: string
@@ -126,6 +128,7 @@ export function ChoiceMenu<K extends string>({
   hideOption?: (key: K) => boolean
   placeholder?: string
 }) {
+  const trigger = useRef<HTMLButtonElement>(null)
   const items = (Object.keys(options) as K[])
     .filter((key) => !hideOption?.(key))
     .map((key) => ({ label: options[key], value: key }))
@@ -139,6 +142,7 @@ export function ChoiceMenu<K extends string>({
       }}
     >
       <SelectTrigger
+        ref={trigger}
         className={[
           "@max-[46rem]:gap-1.5 @max-[46rem]:px-2 @max-[46rem]:text-caption",
           className,
@@ -150,7 +154,11 @@ export function ChoiceMenu<K extends string>({
           {selectedLabel ?? (prefix ? prefix + options[value] : undefined)}
         </SelectValue>
       </SelectTrigger>
-      <SelectContent align="end" alignItemWithTrigger={false}>
+      <SelectContent
+        align="end"
+        alignItemWithTrigger={false}
+        finalFocus={returnToTriggerOnly ? () => trigger.current ?? false : undefined}
+      >
         <SelectGroup>
           {items.map((item) => (
             <SelectItem

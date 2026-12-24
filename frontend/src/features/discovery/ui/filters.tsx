@@ -50,7 +50,7 @@ function restrictions(filter: PageFilter) {
 
 export function AppliedFilters({ filter, change }: FilterProps) {
   const active = restrictions(filter)
-  // A single star filter is reversible in the same header slot, even on touch.
+  // A single star filter is reversible in the same header slot.
   if (!active.length || (filter.starred && active.length === 1)) return null
   function remove(next: PageFilter) {
     change(next)

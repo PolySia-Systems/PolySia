@@ -7,7 +7,7 @@ import { ComparisonPreview, comparisonView } from "./ui/comparison-summary"
 import { Alert } from "@/components/ui/alert"
 import { Empty, EmptyHeader, EmptyTitle, EmptyDescription, EmptyMedia } from "@/components/ui/empty"
 import { observationTime, providerTime } from "@/platform/format/time"
-import { lazy, Suspense, useState, useEffect, useRef } from "react"
+import { lazy, Suspense, useCallback, useLayoutEffect, useState, useEffect, useRef } from "react"
 import {
   ArrowLeft,
   Trophy,
@@ -60,7 +60,7 @@ import { rankingLabel, marketScope, markets, periods, topics } from "./model/sco
 import { useRankings, type Activation } from "./state/use-rankings"
 import { AppliedFilters, TraderFilters } from "./ui/filters"
 import { matchesList, PageHeading, PageTools, useStarredTraders } from "@/workspace/page-tools"
-import { useSidebar, useTableRoom } from "@/components/ui/sidebar"
+import { useTableRoom } from "@/components/ui/sidebar"
 import { WorkspaceNotice } from "@/workspace/shell"
 import { Badge } from "@/components/ui/badge"
 import { useStanding } from "./state/use-standing"
@@ -181,10 +181,30 @@ export function Discovery({
   const [focusMetric, setFocusMetric] = useState<{ view: string; field: FieldId }>()
   const [filter, onFilter] = useState<PageFilter>(unrestricted)
   const [stars, star] = useStarredTraders()
+  const actionsGroup = useRef<HTMLDivElement>(null)
+  const pendingAction = useRef<string | undefined>(undefined)
+  const rememberRankingAction = useCallback(() => {
+    const current = document.activeElement
+    pendingAction.current =
+      current instanceof HTMLElement && actionsGroup.current?.contains(current)
+        ? current.dataset.rankingAction
+        : undefined
+  }, [])
   const [hidePanel, setHidePanel] = useState(false)
   const { attachCompare, fromInspector, restoreDetails } = useComparisonFocus()
   const { view, narrow, singlePane, observeViewControls, chooseView, positionChart } =
-    useRankingPanes()
+    useRankingPanes(rememberRankingAction)
+  useLayoutEffect(() => {
+    const action = pendingAction.current
+    pendingAction.current = undefined
+    if (!action || document.activeElement !== document.body) return
+    const actions = actionsGroup.current
+    const target =
+      actions?.querySelector<HTMLElement>('[data-ranking-action="' + action + '"]') ??
+      actions?.querySelector<HTMLElement>('[data-ranking-action="differences"]')
+    if (target?.getClientRects().length && !target.closest('[inert],[aria-hidden="true"]'))
+      target.focus()
+  }, [narrow])
   const {
     rankStart,
     page: { family, category, period, sort, cursor },
@@ -240,15 +260,23 @@ export function Discovery({
       : overview(columns.applied, enriched)
     : undefined
   const detailColumns = layout ? { ...columns, applied: layout, overview: !advanced } : undefined
-  const sourceKey = buyerSource ? "buyers" : "board"
+  const sourceKey: "board" | "buyers" = buyerSource ? "buyers" : "board"
+  const source = {
+    label: "Data source",
+    options: { board: "Leaderboard", buyers: "Buyer research" },
+    value: sourceKey,
+    onChange: (choice: "board" | "buyers") => {
+      chooseView("table")
+      changeSource(choice === "buyers")
+    },
+  }
   const term = terms[sourceKey]
   const changeTerm = (value: string) => {
     setTerms((previous) => ({ ...previous, [sourceKey]: value }))
     if (value) chooseView("table")
   }
-  const { mode } = useSidebar()
   const [reading, setReading] = useState(false)
-  const canFocus = visible && !!sample && mode !== "mobile"
+  const canFocus = visible && !!sample
   const focused = canFocus && reading
   useTableRoom(focused ? "focus" : visible && !!layout)
   useEffect(() => {
@@ -430,6 +458,7 @@ export function Discovery({
   const compareAction = (
     <Button
       id="compare-traders"
+      data-ranking-action="compare"
       ref={attachCompare}
       className={compareClass}
       variant="default"
@@ -460,10 +489,12 @@ export function Discovery({
   const rankingActions = !buyerSource && (
     <div
       key="ranking-actions"
-      className="flex items-center gap-1 @max-[57rem]:w-full @max-[57rem]:justify-between [@media(max-height:27rem)]:w-auto!"
+      ref={actionsGroup}
+      className="flex items-center gap-1 @max-[10rem]:flex-wrap @max-[57rem]:w-full @max-[57rem]:justify-between [@media(max-height:27rem)]:w-auto!"
     >
       {!chartOnly && (
         <Button
+          data-ranking-action="differences"
           aria-pressed={differences}
           variant="ghost"
           className="text-caption px-3 text-muted-foreground aria-pressed:text-primary aria-pressed:bg-picked @max-[36rem]:text-xs @max-[36rem]:px-2"
@@ -477,11 +508,12 @@ export function Discovery({
           Differences
         </Button>
       )}
-      {!chartOnly && (
+      {!chartOnly && !narrow && (
         <Button
+          data-ranking-action="details"
           variant="ghost"
           size="icon"
-          className="text-muted-foreground @max-[57rem]:hidden"
+          className="text-muted-foreground"
           title={hidePanel ? "Show trader details" : "Hide trader details"}
           aria-label={hidePanel ? "Show trader details" : "Hide trader details"}
           aria-expanded={!hidePanel}
@@ -509,7 +541,7 @@ export function Discovery({
       id="rankings-heading"
       headingRef={rankStart}
       title="Trader discovery"
-      count={board ? displayed.length : undefined}
+      count={board ? displayed.length : null}
     />
   )
   const freshness = buyerSource ? null : query.isError ? (
@@ -541,6 +573,26 @@ export function Discovery({
           query={term}
           change={changeTerm}
           matches={displayed.length}
+          source={
+            chartOnly
+              ? undefined
+              : (showLabels) =>
+                  showLabels ? (
+                    <Segments
+                      {...source}
+                      className="bg-transparent p-0 gap-2 me-2"
+                      itemClassName="text-caption px-2 text-muted-foreground rounded-none border-b-2 border-transparent data-pressed:border-primary data-pressed:bg-transparent data-pressed:shadow-none! data-pressed:font-semibold hover:bg-muted"
+                      icons={{ board: <Trophy />, buyers: <ScanSearch /> }}
+                    />
+                  ) : (
+                    <ChoiceMenu
+                      {...source}
+                      returnToTriggerOnly
+                      className="me-auto @max-[32rem]:me-0 @max-[22rem]:text-xs bg-transparent border-transparent shadow-none text-caption font-semibold px-1 @max-[24rem]:[&>svg:first-child]:hidden"
+                      icon={buyerSource ? <ScanSearch /> : <Trophy />}
+                    />
+                  )
+          }
           actions={
             <>
               {changed && !buyerSource && (
@@ -570,42 +622,7 @@ export function Discovery({
               )}
             </>
           }
-        >
-          {!chartOnly && !(sample && mode === "mobile") && (
-            <Segments
-              label="Data source"
-              className="bg-transparent p-0 gap-2 @max-[59rem]:hidden me-2"
-              itemClassName="text-caption px-2 text-muted-foreground rounded-none border-b-2 border-transparent data-pressed:border-primary data-pressed:bg-transparent data-pressed:shadow-none! data-pressed:font-semibold hover:bg-muted"
-              options={{ board: "Leaderboard", buyers: "Buyer research" }}
-              icons={{ board: <Trophy />, buyers: <ScanSearch /> }}
-              value={buyerSource ? "buyers" : "board"}
-              onChange={(source) => {
-                chooseView("table")
-                changeSource(source === "buyers")
-              }}
-            />
-          )}
-          {!chartOnly && (
-            <ChoiceMenu
-              label="Data source"
-              className={
-                sample && mode === "mobile"
-                  ? "bg-transparent border-transparent shadow-none font-medium text-xs px-1 gap-1"
-                  : "@min-[59rem]:hidden me-auto @max-[32rem]:me-0 @max-[22rem]:text-xs bg-transparent border-transparent shadow-none text-caption font-semibold px-1 @max-[24rem]:[&>svg:first-child]:hidden"
-              }
-              selectedLabel={sample && mode === "mobile" ? "Buyers" : undefined}
-              icon={
-                sample && mode === "mobile" ? undefined : buyerSource ? <ScanSearch /> : <Trophy />
-              }
-              options={{ board: "Leaderboard", buyers: "Buyer research" }}
-              value={buyerSource ? "buyers" : "board"}
-              onChange={(source) => {
-                chooseView("table")
-                changeSource(source === "buyers")
-              }}
-            />
-          )}
-        </PageTools>
+        />
       </div>
       {buyerSource && (
         <ResearchPanel

@@ -23,7 +23,7 @@ export function RangeSlider({
       thumbCollisionBehavior="none"
     >
       <Slider.Label className="text-sm font-medium">{label}</Slider.Label>
-      <Slider.Control className="mx-3 flex min-h-target touch-none select-none items-center">
+      <Slider.Control className="mx-3 flex min-h-target select-none items-center">
         <Slider.Track className="relative h-2 w-full rounded-full bg-muted-foreground/30">
           <Slider.Indicator className="rounded-full bg-primary" />
           {["From", "Until"].map((name, i) => (

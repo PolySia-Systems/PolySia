@@ -7,7 +7,7 @@
 | Quality | Required behavior |
 | --- | --- |
 | Clarity | Plain English, consistent names/actions, accessible names contain visible words. Familiar low-risk icons only, decorative silent, never color/hover/position/gesture alone. Subject, exact amount/unit, state/risk/safe action together. Explain unfamiliar terms, failure cause/protection/next step. Technical detail on demand; typed state drives cues, never prose parsing or fake progress. |
-| Composition | Shared type, whitespace, tabular figures, semantic tokens, restrained brand and redundant status. Stack supporting values before breaking figures, remove decoration before shrinking type. One Sidebar/rail/labelled phone Sheet; active scope/selection/actions together. [Owner](architecture.md#composable-ui-architecture). |
+| Composition | Shared type, whitespace, tabular figures, semantic tokens, restrained brand and redundant status. Stack supporting values before breaking figures, remove decoration before shrinking type. Apply the [shared layout](../DESIGN.md#layout). Keep active scope, selection and actions together. [Owner](architecture.md#composable-ui-architecture). |
 | Identity and focus | First choice verified identity; visible mark beyond tint. Reorder never retargets; disappearance withholds dependent actions. Retain page, draft, focus and disclosure. Modified links open clean tab; Back restores origin. Inactive page/dialog hidden from visibility/access/shortcuts. Test Operations return with interrupted edit, zero effects and exact focus; delayed reply cannot shift action. |
 | Inspection and error | Single standing/profile disclosure; opening makes no request. Limits, attribution, comparison, exact evidence, Builder/error recovery available closed. Distinguish empty directory/page, no local matches, failed read/missing provider time. Failed next page preserves facts/time and offers one scoped retry, clear filter and focus. |
 | Monitor and commands | Pause display only, anchor inspected UTC record, announce new activity once, resume latest verified; static report shows newer only. Wallet filters preserve Live state/commitments/unresolved count/permitted action and original order. Navigation never sends/retargets/revives review; lost scope masks private evidence. Matching readback confirms effect; pause/stop ≠ closure. |
@@ -17,11 +17,13 @@
 
 Keep same-name/wallet strategies distinct by full draft reference, Item actions and revision. Reflow proposed/saved terms and exact figures. At 1280 × 720 retain draft, debit limit and Preview on edited timing; editing Shared proposal restores enabled review focus and keeps members/source.
 
-Builder → linked Independent: distinguish saved revision, unfinished edit and frozen run; full run ID, simulated available USD and limiting rule at heading/period. Trace skip/reservation to event, clock, evidence and cash effect; stable selection; Back restores change/focus. Save inactive; create/find run does not monitor. Interruption distinguishes verified state vs command attribution; same evidence order on phone. Shared creation shows monitoring, both entry permissions and first observation. Partial execution leads with filled/requested quantities, canceled remainder, fees, cash effect and remaining exposure. Live review shows actual authority/account without affecting Shadow; changed/removed revision invalidates it.
+Builder → linked Independent: distinguish saved revision, unfinished edit and frozen run; full run ID, simulated available USD and limiting rule at heading/period. Trace skip/reservation to event, clock, evidence and cash effect; stable selection; Back restores change/focus. Save inactive; create/find run does not monitor. Distinguish verified state from command attribution after interruption. Preserve evidence order and the selected run through reflow. Shared creation shows monitoring, both entry permissions and first observation. Partial execution leads with filled/requested quantities, canceled remainder, fees, cash effect and remaining exposure. Live review shows actual authority/account without affecting Shadow; changed/removed revision invalidates it.
 
 ### Account decision
 
-Public watch ≠ access. Show mode, trading wallet, available pUSD, BUY cash, SELL units per asset and unresolved coverage together. Missing history preserves verified positions/balances; identity conflict/lost access masks private facts. Offer precise next action for pending/paused/rejected/revoked access; obligations survive revocation. Same record desktop/phone/interruption. Test four ordinary orders at 1280 × 720, decisions at 390 × 844, full 12,345,678,901,233.723456 pUSD on one line at 1024. Shared tables, exact held/committed asset ID and clock; colliding IDs, missing rows, larger pages, removal, keyboard return and doubled text.
+Public watch ≠ access. Show mode, trading wallet, available pUSD, BUY cash, SELL units per asset and unresolved coverage together. Preserve verified positions and balances when history is missing. Mask private facts when access or identity fails. Give a precise next action for pending, paused, rejected or revoked access. Obligations survive revocation.
+
+Keep the same record through reflow and interruption. In shared tables verify the exact held or committed asset ID and clock, colliding IDs, missing rows, larger pages, removal, keyboard return and doubled text.
 
 ### Reviewing a copy rule
 
@@ -29,15 +31,21 @@ Public watch ≠ access. Show mode, trading wallet, available pUSD, BUY cash, SE
 
 ## Required check
 
-Choose by what the user could see, misunderstand or do; Q01/A10 apply to affected scope. Reuse matching inputs, behavior and conditions only.
+Choose by what the user could see, misunderstand or do. Apply Q01/A10 to the affected scope. Reuse evidence only for matching inputs, behavior and conditions.
 
-**Local presentation only:** isolated typo/spacing, render at desktop and phone, verify visible/access text, fit, contrast, task and relevant checks. Stop if meaning, identity, amount/unit, risk, authority, behavior, accessibility and shared components unchanged. No scorecard, second consumer, specialist or extra sign-off solely for that edit.
+**Isolated copy or spacing.** Verify the task, visible text, accessible name, fit and contrast in context. Add a constrained check if wrapping or fit can change. Use the full check if meaning, identity, amount, unit, risk, authority, behavior, shared components or accessibility could change. Otherwise this check is sufficient.
 
-**Full check:** all other/uncertain UI changes and releases. Exercise real affected tasks from normal entry on desktop and phone in Repository check, including visible/access labels, current location, requests, effects, refusals, integrity and recovery. Inspect first usable frame after intent before test scroll/focus, normal/scrolled positions: subject, effect/unknown, unit, reason, continuing risk and safe action together. Measure obstruction. Explicit view changes may focus target once; passive updates retain input/caret/reading. Keyboard/touch, valid+deficient case, second actual consumer for shared changes; reject hidden phone labels, false success, heading-only content.
+**Full check.** For shared, financial, uncertain or other substantive changes and for releases, inspect each affected decision at 1280 × 720 and at its meaningful constrained transition. Cross the transition in both directions where the layout actually changes, including after text resizing. Exercise the real task from its normal entry in Repository check. Include a valid and a deficient case, interruption, recovery and a second real consumer for shared changes. Verify visible and accessible labels, current location, meaningful content, requests, effects, refusals and integrity. Reject hidden labels, false success and heading-only content.
+
+**First usable frame.** After the user's action and before test-driven scrolling or focus, verify identity, authority, amount, unit, reason, effect or uncertainty, continuing risk and safe next action together. For accounts include mode, wallet, available cash, warning, Pause and Revoke. Keep four ordinary orders visible at 1280 × 720 and the full `12,345,678,901,233.723456 pUSD` on one line at 1024 CSS pixels wide. Check normal and scrolled states for obstruction.
+
+**Continuity.** An explicit view change may focus its target once. Passive updates, resizing and zoom preserve the selected record, reading position, focus, input, caret and selection. When navigation changes layout, preserve the focused destination or return to its trigger if unavailable. Leave unrelated focus in place. Opening search reveals the existing query. Only Clear or the established Escape action clears it. Compare continuous resizing with a stationary control. Preserve normal refresh and freshness without resize-triggered reads, writes, duplicated effects, unnecessary remounts or observer loops.
+
+**Accessibility.** Meet WCAG 2.2 AA on critical flows. Measure each relevant density on actual controls against the product's ordinary target of at least 44 × 44 CSS pixels. Verify keyboard-only operation, pointer input, visible focus and return, contrast and forced colors. Check charts, focus and financial evidence in Light, Dark and system appearance, including changes while open. Exercise [reflow at 320 CSS pixels](https://www.w3.org/WAI/WCAG22/Understanding/reflow.html), [200% text resizing](https://www.w3.org/WAI/WCAG22/Understanding/resize-text.html) and real desktop browser zoom. Keep necessary two-dimensional scrolling local to the table and preserve exact values and actions. Record the actual browser and assistive technology used.
 
 Bind [destinations](../frontend/src/app/destinations.ts) to [populated installed tasks](../frontend/tests/destinations.ts): empty/access cases, both shared modes, secondary decisions, returns/focus/open-view changes. Retire replaced component's exclusive handlers, styles, assets, dependencies, examples and consumers; before substitutions verify owner, valid recomposition, installed files and hashes from same clean build.
 
-Full check at 1280 × 720 and 390 × 844, each affected decision: score both checks in each pair.
+**Scoring.** For every required layout of each decision under the full check, assess both items in every pair independently. Award one point for each verified pass.
 
 | Dimension | Pair |
 | --- | --- |
@@ -52,7 +60,7 @@ Full check at 1280 × 720 and 390 × 844, each affected decision: score both che
 | Consistency | Shared style · redundant cues |
 | Fit | Initial viewport · retained association at large text |
 
-At least 19/20 per layout, all mandatory checks, no unverified score; record results and reproducible deductions. [Q01/A10 evidence](acceptance.md#interface-qualification), independent review, newcomer understanding and owner visual approval remain separate. Local checks cannot close them.
+Each layout requires at least **19/20** and every mandatory check must pass. Record results and reproducible deductions per layout. Never average scores or score an unseen state. [Q01/A10 evidence](acceptance.md#interface-qualification), independent review, newcomer understanding and owner visual approval remain separate. Local checks cannot close them.
 
 ## Identity, discovery and continuity
 
@@ -67,7 +75,7 @@ At least 19/20 per layout, all mandatory checks, no unverified score; record res
 | UX07 | Recent history deferred; if selected, deliberate bounded recording, dedup and clear without affecting bookmarks. |
 | UX08 | One deliberate bookmark per family/address; existing, hidden, restored, unsaved and same-name drafts without duplicate writes. |
 | UX09 | External account onboarding outside scope; future separate authorization, eligibility, destination and consent checks. Public use independent. |
-| UX10 | Remove provider filters independently; show effective scope, remaining filters, keyboard/touch. |
+| UX10 | Remove each provider filter independently with keyboard and pointer. Verify focus, effective scope and remaining filters. |
 | UX11 | Reset supported family/category/sort defaults and saved period, retain compatible selections/durable records; explain incompatibility. |
 | UX12 | No result, missing, stale and failed data distinct; retry retains input/scope/verified evidence without widening risk. |
 | UX13 | Distinguish loaded distinct identities, provider total and browse limit; overlapping pages and unknown totals. |
@@ -102,7 +110,7 @@ At decision show fixed allowance or variable cap; zero full allowances ≠ varia
 | UX30 | Preserve observed value, clock and past decision threshold through newer observations and cache eviction. |
 | UX31 | Exact run and UTC interval → skipped journal sequence/evidence; export integrity, retain last verified export through malformed results. |
 | UX32 | Verify worker/running revision; idle, stopped, delayed and telemetry unavailable distinct; collection loss/restart. Status/navigation grant no supervision authority. |
-| UX33 | Required table spacing Auto (default/reset), Standard, Compact in Settings → Appearance. Revisioned choice vs effective fit; explain safety override. Host space/field priorities, no data churn. Auto keeps ample Standard and recovers rows when constrained. Verify isolation, legibility, keyboard/touch, reset, interrupted readback, conflicts, no automatic writes/extra reads or strategy effects. |
+| UX33 | Settings → Appearance offers Auto (default and reset), Standard and Compact table spacing. Explain how table width and field priorities affect spacing. Keep the saved choice revisioned and distinct from the spacing in use. Auto uses Standard with ample room and fits more rows when constrained. Verify isolation, legibility, keyboard and pointer operation, reset, interrupted readback and conflicts. Resizing preserves the preference without automatic writes, extra reads or strategy effects. |
 | UX34 | Critical keyboard tasks, visible focus, reliable return, safe Escape and dirty-edit preservation. Custom shortcuts optional. |
 | UX35 | Command palette optional for demonstrated task; canonical action identity, focus return, no implicit financial action. |
 
@@ -119,4 +127,4 @@ At decision show fixed allowance or variable cap; zero full allowances ≠ varia
 
 ## Qualification
 
-Release: real task desktop/phone across public discovery, saved research, inactive drafts, wallet evidence, Independent Shadow, Shared Forward, Replay and authorized operations. Verify keyboard/touch, focus, contrast, recovery, retained input, ordinary targets ≥44 CSS px and WCAG 2.2 AA critical flows; charts/focus/finance in offered light, dark and system modes. Independent rendered financial review against Q01/A10; separate actual human observations and owner approval before installation/propagation. Headless evidence may support only unchanged verified server guarantees.
+Apply the [full check](#required-check) to real tasks in public discovery, saved research, inactive drafts, wallet evidence, Independent Shadow, Shared Forward, Replay and authorized operations. Require independent rendered financial review against Q01/A10. Record automated results, independent findings, actual human observations and owner approval separately before installation or propagation. Headless evidence may support only unchanged verified server guarantees.

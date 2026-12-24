@@ -27,8 +27,8 @@ done
 
 | Gate | Due proof / authority |
 | --- | --- |
-| Graphical qualification | Exact successor, required interaction/quality, independent review, real device/assistive checks, asset rights and owner appearance/release approval. |
-| Human usability | Actual representative unaided installation, recovery and research task comprehension; no substitution by browser or agent. |
+| Graphical qualification | Apply the [decision and accessibility checks](product-interaction-requirements.md#required-check) to the exact candidate. Qualification in an actual desktop browser with assistive technology, independent review, asset and redistribution rights, owner appearance approval and release approval remain open. |
+| Human usability | Verify unaided installation, recovery and research with representative users. Record newcomer comprehension and any assistance separately from automation and agent findings. |
 | Natural activity and coverage | Open. Obtain separately authorized bounded observation of eligible entry and exit, longer cadence and attributable correction. Keep [controlled workload evidence](acceptance.md#integrated-foundation-checkpoint) separate. |
 | Historical estimates / selection | Missing causal price, depth, inventory and follower receipts limit historical claims; comparable later windows and independent evaluation needed. [Feasibility](api/selection-review.md#historical-feasibility-and-natural-forward) |
 | Private account and funded gate | Actual intended provider grant/scope, relevant qualification, explicit account/limits/expiry and permitted executor. No current consent or funded authority. [Account boundary](architecture.md#public-wallets-and-account-authority) |

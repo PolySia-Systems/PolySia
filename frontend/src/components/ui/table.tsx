@@ -65,12 +65,10 @@ function Table({
         <p
           className={cn(
             "text-caption text-muted-foreground py-1",
-            records
-              ? "pointer-fine:@min-[18rem]/density:hidden"
-              : "pointer-fine:@min-[36rem]/density:hidden"
+            records ? "@min-[18rem]/density:hidden" : "@min-[36rem]/density:hidden"
           )}
         >
-          Extra room for touch or narrow columns. Compact stays saved.
+          Narrow columns need more room. Compact stays saved.
         </p>
       )}
       <table
@@ -81,7 +79,7 @@ function Table({
           records && "[&>:is(thead,tbody,tfoot)>tr]:h-target",
           records &&
             spacing !== "standard" &&
-            "pointer-fine:@min-[18rem]/density:[&>:is(thead,tbody,tfoot)>tr]:h-record",
+            "@min-[18rem]/density:[&>:is(thead,tbody,tfoot)>tr]:h-record",
           density === "rankings" &&
             "[&>tbody>tr>td]:h-row [&>thead]:relative [&>thead]:z-10 [&>thead]:bg-surface [&>thead]:shadow-[0_1px_0_var(--border)]",
           contained && "[&>thead]:sticky [&>thead]:top-0",
@@ -90,10 +88,10 @@ function Table({
             "@max-[36rem]/density:[&>tbody>tr>td]:h-14",
           density === "rankings" &&
             spacing === "auto" &&
-            "pointer-fine:@min-[36rem]/density:[&>tbody>tr>td]:h-adaptive-row",
+            "@min-[36rem]/density:[&>tbody>tr>td]:h-adaptive-row",
           density === "rankings" &&
             spacing === "compact" &&
-            "pointer-fine:@min-[36rem]/density:[&>tbody>tr>td]:h-dense-row",
+            "@min-[36rem]/density:[&>tbody>tr>td]:h-dense-row",
           className
         )}
         {...props}

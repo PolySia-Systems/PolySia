@@ -133,7 +133,6 @@ test("Wallets on a normal installation preserves public watching without a read 
 })
 
 test.describe("shared draft choice", () => {
-  test.use({ hasTouch: true, viewport: { width: 375, height: 812 } })
   test("a portal cannot choose a blocked member or dispatch while the form is locked", async ({
     page,
   }) => {
@@ -145,25 +144,23 @@ test.describe("shared draft choice", () => {
     const first = page.getByRole("combobox", { name: "Member 1" })
     const second = page.getByRole("combobox", { name: "Member 2" })
     const member = (n: number) => page.getByRole("option").filter({ hasText: "b17b5d99461" + n })
-    // A forced tap skips Playwright's stability check. Let the portal finish
-    // positioning, then witness the actual touch even on a pointer-inert row.
-    const tapMember = async (index: number, disabled = false) => {
+    // Disabled options ignore pointer events. Witness a real press within the
+    // rendered option bounds after positioning, even when the popup receives it.
+    const clickMember = async (index: number, disabled = false) => {
       const row = member(index)
       await row.evaluate(async (el) => {
         const popup = el.closest('[data-slot="select-content"]')!
         await Promise.all(popup.getAnimations().map((animation) => animation.finished))
       })
       await row.scrollIntoViewIfNeeded()
-      // Arm the witness before the tap. A forced tap can beat a concurrent
-      // evaluation, leaving it waiting for an event that already happened.
-      const touch = await row.evaluateHandle((el) => {
+      const press = await row.evaluateHandle((el) => {
         const observed = { inside: false }
         document.addEventListener(
           "pointerdown",
           (event) => {
             const { left, right, top, bottom } = el.getBoundingClientRect()
             observed.inside =
-              event.pointerType === "touch" &&
+              el.closest('[data-slot="select-content"]')!.contains(event.target as Node) &&
               event.clientX >= left &&
               event.clientX < right &&
               event.clientY >= top &&
@@ -173,40 +170,44 @@ test.describe("shared draft choice", () => {
         )
         return observed
       })
-      await row.tap({ force: disabled })
-      expect(await touch.jsonValue()).toEqual({ inside: true })
-      await touch.dispose()
+      await row.click({ force: disabled })
+      expect(await press.jsonValue()).toEqual({ inside: true })
+      await press.dispose()
     }
     await expect(first).toContainText("Choose a saved draft")
-    await first.tap()
+    await first.click()
     await expect(page.getByRole("option").filter({ hasText: "Harbor" }).first()).toBeDisabled()
     await expect(member(0)).toBeEnabled()
     await expect(page.locator("fieldset").getByRole("option")).toHaveCount(0)
-    await tapMember(0)
+    await clickMember(0)
     await expect(first).toContainText("b17b5d994610")
     await expect(page.getByRole("listbox")).toHaveCount(0)
     await second.press("Enter")
     await expect(member(0)).toBeDisabled()
     await expect(member(1)).toBeEnabled()
-    await tapMember(0, true)
+    await clickMember(0, true)
     await expect(second).toContainText("Choose a saved draft")
+    await expect(first).toContainText("b17b5d994610")
+    expect(writes).toEqual([])
     await page.context().setOffline(true)
     await expect(second).toBeDisabled()
     await expect(member(1)).toBeDisabled()
-    await tapMember(1, true)
+    await clickMember(1, true)
     await page.keyboard.press("Enter")
     await expect(second).toContainText("Choose a saved draft")
+    await expect(first).toContainText("b17b5d994610")
+    expect(writes).toEqual([])
     await page.keyboard.press("Escape")
     await page.context().setOffline(false)
     await expect(second).toBeEnabled()
     await expect(page.getByRole("listbox")).toHaveCount(0)
-    await second.tap()
-    await tapMember(1)
+    await second.click()
+    await clickMember(1)
     await expect(page.getByRole("listbox")).toHaveCount(0)
     await expect(second).toContainText("b17b5d994611")
     const amount = page.getByLabel("Shared cash")
     await amount.fill("11.00")
-    for (const width of [1024, 944, 900, 390]) {
+    for (const width of [1024, 944, 900, 320]) {
       await page.setViewportSize({ width, height: 768 })
       await expect(amount).toBeFocused()
       await expect(amount).toHaveValue("11.00")
@@ -309,47 +310,41 @@ test("five independent runs separate source, interruption and gap and restore th
       },
     })
   )
-  for (const [width, height] of [
-    [1280, 720],
-    [390, 844],
-  ]) {
-    await page.setViewportSize({ width, height })
-    await page.goto("/?tool=independent")
-    const filter = page.getByLabel("Filter this page")
-    await expect(filter).toHaveAttribute("placeholder", /Name, run ID or wallet/)
-    const runs = page.locator('button[id^="row-"]')
-    await expect(runs).toHaveCount(5)
-    await page.evaluate(() => document.fonts.ready)
-    if (width === 1280) {
-      expect(
-        await runs.evaluateAll((rows) =>
-          rows.every((r) => {
-            const { height, top, bottom } = r.getBoundingClientRect()
-            return (
-              height >= 44 &&
-              top >= 0 &&
-              bottom <= innerHeight &&
-              r.clientWidth >= r.scrollWidth - 1
-            )
-          })
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await page.goto("/?tool=independent")
+  const filter = page.getByLabel("Filter this page")
+  await expect(filter).toHaveAttribute("placeholder", /Name, run ID or wallet/)
+  const runs = page.locator('button[id^="row-"]')
+  await expect(runs).toHaveCount(5)
+  await page.evaluate(() => document.fonts.ready)
+  expect(
+    await runs.evaluateAll((rows) =>
+      rows.every((r) => {
+        const { height, top, bottom } = r.getBoundingClientRect()
+        return (
+          height >= 44 && top >= 0 && bottom <= innerHeight && r.clientWidth >= r.scrollWidth - 1
         )
-      ).toBe(true)
-      for (const row of [gap, ...others])
-        await expect(page.locator("#row-" + row.id)).toContainText(row.id)
-    }
-    const selected = page.locator("#row-" + id)
-    await expect(selected).toHaveAccessibleName(
-      /Replay.*Public reading.*Entries paused.*Read interrupted.*Coverage gap/
+      })
     )
-    await filter.fill(id.slice(0, 12))
-    await expect(runs).toHaveCount(1)
-    await selected.press("Enter")
-    await expect(page.getByText("Independent Shadow · Simulation only")).toBeVisible()
-    await page.getByRole("button", { name: "Back to simulations" }).press("Enter")
-    await expect(selected).toBeFocused()
-    await expect(selected).toBeInViewport({ ratio: 1 })
-    await expect(filter).toHaveValue(id.slice(0, 12))
-  }
+  ).toBe(true)
+  for (const row of [gap, ...others])
+    await expect(page.locator("#row-" + row.id)).toContainText(row.id)
+  const selected = page.locator("#row-" + id)
+  await expect(selected).toHaveAccessibleName(
+    /Replay.*Public reading.*Entries paused.*Read interrupted.*Coverage gap/
+  )
+  await filter.fill(id.slice(0, 12))
+  await expect(runs).toHaveCount(1)
+  await selected.press("Enter")
+  await expect(page.getByText("Independent Shadow · Simulation only")).toBeVisible()
+  await page.getByRole("button", { name: "Back to simulations" }).press("Enter")
+  await expect(selected).toBeFocused()
+  await expect(selected).toBeInViewport({ ratio: 1 })
+  await expect(filter).toHaveValue(id.slice(0, 12))
+  await page.setViewportSize({ width: 620, height: 720 })
+  await expect(selected).toBeFocused()
+  await expect(selected).toBeInViewport({ ratio: 1 })
+  await expect(filter).toHaveValue(id.slice(0, 12))
   expect(writes).toEqual([])
 })
 
@@ -407,7 +402,7 @@ test("a partial purchase remains visible through resize and a canceled monitorin
   await expect(page.getByRole("heading", { name: /Shared Forward.*Breakwater r1/ })).toBeFocused()
   const fill = page.getByRole("heading", { name: "5 of 12.69 bought · 7.69 canceled" })
   const trigger = page.getByRole("button", { name: "Start monitoring", exact: true })
-  for (const width of [1920, 1440, 1024, 390, 375, 320]) {
+  for (const width of [1920, 1440, 1024, 320]) {
     await page.setViewportSize({
       width,
       height: width === 1920 ? 1080 : width === 1024 ? 768 : 900,
@@ -436,11 +431,8 @@ test("a partial purchase remains visible through resize and a canceled monitorin
   await expect(review).toBeFocused()
   await page.keyboard.press("Escape")
   await expect(trigger).toBeFocused()
-  for (const [width, height] of [
-    [320, 568],
-    [360, 640],
-  ]) {
-    await page.setViewportSize({ width, height })
+  for (const focused of ["confirm", "cancel"]) {
+    await page.setViewportSize({ width: 320, height: 568 })
     await trigger.click()
     await expect(review).toContainText("Shadow Forward")
     await expect(review.locator("..")).toContainText("Breakwater r1 + Breakwater r1")
@@ -448,14 +440,14 @@ test("a partial purchase remains visible through resize and a canceled monitorin
     await page.keyboard.press("Tab")
     await expect(confirm).toBeFocused()
     const action =
-      width === 320 ? confirm : page.getByRole("button", { name: "Cancel", exact: true })
-    if (width !== 320) await page.keyboard.press("Tab")
+      focused === "confirm" ? confirm : page.getByRole("button", { name: "Cancel", exact: true })
+    if (focused === "cancel") await page.keyboard.press("Tab")
     await expect(action).toBeFocused()
     await page.context().setOffline(true)
     await expect(confirm).toBeDisabled()
     await expect(action).toBeFocused()
     await expect(action).toBeInViewport({ ratio: 1 })
-    if (width === 320) {
+    if (focused === "confirm") {
       await page.keyboard.press("Enter")
       await page.keyboard.press("Space")
     }
@@ -487,7 +479,7 @@ test("a restored snapshot without the linked run cannot turn a review into a new
   await page.goto("/?tool=builder")
   await row.getByText("Reopen").click()
   const name = page.getByLabel("Draft name")
-  await page.setViewportSize({ width: 375, height: 750 })
+  await page.setViewportSize({ width: 620, height: 844 })
   await name.fill("Retained local edit")
   await page.route("**/api/draft", (route) => route.abort("connectionreset"))
   await button("Preview draft").click()
@@ -586,9 +578,15 @@ test("saved work, frozen cash decision and both interrupted activations", async 
   await row(primary).getByText("Reopen").click()
   await page.getByLabel("Draft name").fill("PRIVATE-TEST-MARKER")
   const link = row(primary).getByRole("button", { name: /View Shadow/ })
-  for (const width of [1440, 390, 375, 320, 1024]) {
-    await page.setViewportSize({ width, height: width === 1024 ? 768 : 900 })
-    await link.press("Enter")
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await link.press("Enter")
+  for (const [width, height] of [
+    [1280, 720],
+    [1440, 900],
+    [1024, 768],
+    [320, 900],
+  ]) {
+    await page.setViewportSize({ width, height })
     await expect(page.getByRole("heading", { name: /Harbor.*Frozen revision 1/ })).toBeVisible()
     await expect(page.locator("p > bdi").filter({ hasText: /^2[.]000400$/ })).toBeVisible()
     await expect(
@@ -607,7 +605,7 @@ test("saved work, frozen cash decision and both interrupted activations", async 
       width
     )
     expect(page.url()).not.toContain("PRIVATE")
-    if (width === 1440 || width === 375) {
+    if (width === 1440 || width === 320) {
       expect(
         (
           await new AxeBuilder({ page })
@@ -616,10 +614,12 @@ test("saved work, frozen cash decision and both interrupted activations", async 
         ).violations
       ).toEqual([])
     }
-    await button("Back to Builder").click()
-    await expect(link).toBeFocused()
-    await expect(page.getByLabel("Draft name")).toHaveValue("PRIVATE-TEST-MARKER")
   }
+  await button("Back to Builder").click()
+  await expect(link).toBeFocused()
+  await expect(page.getByLabel("Draft name")).toHaveValue("PRIVATE-TEST-MARKER")
+  await page.setViewportSize({ width: 1024, height: 768 })
+  await expect(link).toBeFocused()
   expect(writes).toEqual([])
   for (const [id, label, monitor] of [
     [other, "Create Shadow simulation", "Monitoring off"],
@@ -685,6 +685,7 @@ test("first read and restored controls require journal evidence before use", asy
   const inject = (json: typeof actual) =>
     page.route("**/api/run-export?*", (r) => r.fulfill({ json }), { times: 1 })
   const failure = page.getByText(/export snapshot conflicts/)
+  // Exercise the journal evidence rendered inside the selected row.
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto("/?tool=independent")
   await page.getByLabel("Filter this page").fill(run)
@@ -831,7 +832,7 @@ test("retain verified cash and focus when evidence, dates or the connection fail
   }
   await checkDisconnect(page, false)
   await expect(cash).toBeVisible()
-  await page.setViewportSize({ width: 375, height: 812 })
+  await page.setViewportSize({ width: 620, height: 844 })
   const original = page.getByText("Original evidence").filter({ visible: true })
   await original.click()
   await page.keyboard.press("Tab")
@@ -1080,7 +1081,6 @@ test("a period needs the postings through its own cutoff before changing cash or
     const url = new URL(r.url())
     if (history(url) || dated(url)) reads.push(history(url) ? "ledger" : "period")
   })
-  await page.setViewportSize({ width: 390, height: 844 })
   for (const corruption of ["none", "cash", "fees"]) {
     await page.route(history, (r) => r.fulfill({ json: initial }), { times: 1 })
     await page.goto("/?tool=independent")
@@ -1208,7 +1208,7 @@ test("period capacity follows real cash, a one micro-dollar shortfall and exhaus
     await expect(title).toHaveAccessibleDescription("Run " + run)
     for (const [width, height] of [
       [1280, 720],
-      [390, 844],
+      [620, 844],
     ]) {
       await page.setViewportSize({ width, height })
       await expect(identity).toBeInViewport({ ratio: 1 })
@@ -1479,7 +1479,7 @@ test("one Replay decision, interrupted commit and a match later than the JSON de
   const browser = page.context().browser()!
   const origin = new URL(page.url()).origin
   await page.close()
-  const cold = await browser.newPage({ viewport: { width: 375, height: 812 } })
+  const cold = await browser.newPage()
   const extra: string[] = []
   cold.on("request", (r) => {
     if (r.method() === "POST") extra.push(r.url())
@@ -1581,7 +1581,6 @@ test("the approved order, holding, permission and cumulative period must have in
   page.on("request", (r) => {
     if (r.method() === "POST") writes.push(r.url())
   })
-  await page.setViewportSize({ width: 390, height: 844 })
   await page.goto("/?tool=shared")
   const inject = async (json: typeof good) =>
     page.route("**/api/joint-report?*", (route) => route.fulfill({ json }), { times: 1 })
@@ -1830,7 +1829,9 @@ test("each leader retains ref-8 in Forward and Replay decisions, matches and exp
   for (const suffix of [1, 2]) {
     const id = "9a0a9c11-30ba-426f-8fd9-2424b6c5000" + suffix
     const params = { shared_account_id: id }
-    const report = await (await page.request.get("/api/joint-report", { params })).json()
+    const report = await (
+      await page.request.get("/api/joint-report", { params, headers: { Connection: "close" } })
+    ).json()
     await page.goto("/")
     await page.getByRole("link", { name: "Forward & Replay", exact: true }).click()
     await page.getByLabel("Shared account ID").fill(id)
@@ -1957,11 +1958,23 @@ test("each leader retains ref-8 in Forward and Replay decisions, matches and exp
     const dates = { from: "2026-12-13", through: "2026-12-13" }
     for (const [key, value] of Object.entries(dates))
       await page.locator("input[name=" + key + "]").fill(value)
+    const received = page.waitForResponse((response) => {
+      const url = new URL(response.url())
+      return (
+        response.request().method() === "GET" &&
+        url.pathname === "/api/joint-period" &&
+        url.searchParams.size === 3 &&
+        Object.entries({ ...params, ...dates }).every(
+          ([key, value]) =>
+            url.searchParams.getAll(key).length === 1 && url.searchParams.get(key) === value
+        )
+      )
+    })
     await button("Show period").click()
+    const reply = await received
+    expect(reply.ok()).toBe(true)
+    const period = await reply.json()
     await expect(page.getByText("4 recorded decisions in this period")).toBeVisible()
-    const period = await (
-      await page.request.get("/api/joint-period", { params: { ...params, ...dates } })
-    ).json()
     const saved = await exported("period")
     expect(saved.period.decisions).toEqual(period.period.decisions)
     expect(saved.period.journal_through_seq).toBe(report.state.journal.length)
@@ -1971,18 +1984,36 @@ test("each leader retains ref-8 in Forward and Replay decisions, matches and exp
           new Date(saved.period.exported_ms).toISOString().replace("T", " ").replace("Z", " UTC")
       )
     ).toBeVisible()
-    await page.route("**/api/joint-period?*", (route) => route.fulfill({ json: saved }), {
-      times: 1,
-    })
+    const extendedRead = Promise.withResolvers<typeof period>()
+    await page.route(
+      "**/api/joint-period?*",
+      async (route) => {
+        try {
+          const url = new URL(route.request().url())
+          expect(url.searchParams.size).toBe(3)
+          expect(Object.fromEntries(url.searchParams)).toEqual({
+            ...params,
+            ...dates,
+            from: "2026-12-12",
+          })
+          const response = await route.fetch({
+            headers: { ...route.request().headers(), Connection: "close" },
+          })
+          expect(response.ok()).toBe(true)
+          const extended = await response.json()
+          await route.fulfill({ json: saved })
+          extendedRead.resolve(extended)
+        } catch (error) {
+          extendedRead.reject(error)
+          await route.abort()
+        }
+      },
+      { times: 1 }
+    )
     await page.locator("input[name=from]").fill("2026-12-12")
-    await button("Show period").click()
+    const [extended] = await Promise.all([extendedRead.promise, button("Show period").click()])
     await expect(page.getByText(/Showing the last verified period below/)).toBeVisible()
     expect(await exported("period")).toEqual(saved)
-    const extended = await (
-      await page.request.get("/api/joint-period", {
-        params: { ...params, ...dates, from: "2026-12-12" },
-      })
-    ).json()
     expect(extended.period.activity.fees_usd).toBe("0.040000")
     for (const change of ["fees", "member", "closing", "spendable"]) {
       const bad = structuredClone(extended)
@@ -2410,6 +2441,7 @@ test("recorded and public starts retain their source on a narrow screen after in
     await page.request.get("/api/joint-source", { params: { run: source }, headers })
   ).json()
   const button = (name: string) => page.getByRole("button", { name, exact: true })
+  // Check exposure and frozen terms with the member fields stacked.
   await page.setViewportSize({ width: 375, height: 812 })
   for (const forward of [false, true]) {
     const ids = forward ? [0, 1].map((n) => "78f23215-80e1-4ad3-9bc5-b17b5d99460" + n) : drafts
@@ -2587,7 +2619,8 @@ test("partial sale, disputed cash and limited coverage stay distinct from a quie
   page.on("request", (r) => {
     if (r.method() === "POST") writes.push(r.url())
   })
-  await page.setViewportSize({ width: 375, height: 812 })
+  // Exercise the journal evidence rendered inside the selected row.
+  await page.setViewportSize({ width: 390, height: 844 })
   await page.goto("/?tool=independent")
   await page.getByLabel("Filter this page").fill(run)
   await page.locator("#row-" + run).click()
@@ -2700,7 +2733,6 @@ test("partial sale, disputed cash and limited coverage stay distinct from a quie
 test("Forward keeps open evidence while the ledger and control version advance", async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 375, height: 812 })
   const id = "9a0a9c11-30ba-426f-8fd9-2424b6c50005"
   const base = await (
     await page.request.get("/api/joint-report", { params: { shared_account_id: id } })
@@ -3300,14 +3332,11 @@ test("copy size explains two buys and Live review leaves the linked Shadow uncha
         })
     )
   }
-  for (const [width, height] of [
-    [1280, 720],
-    [390, 844],
-  ]) {
-    await page.setViewportSize({ width, height })
-    await page.emulateMedia({ colorScheme: width === 390 ? "dark" : "light" })
+  // The pending answer must preserve different neighboring controls in the
+  // two-column and stacked editors. Limit repetition to this pointer check.
+  const checkPending = async (holding: Locator, openMenu?: Locator) => {
     await page.goto("/")
-    if (width === 390) await page.getByRole("button", { name: /Workspace menu/ }).click()
+    await openMenu?.click()
     await page.getByRole("link", { name: "Builder", exact: true }).click()
     await expect(page.getByRole("heading", { name: "Strategy Builder" })).toBeInViewport()
     await expect(rows).toHaveCount(2)
@@ -3337,12 +3366,6 @@ test("copy size explains two buys and Live review leaves the linked Shadow uncha
     await expect(waiting).toBeVisible()
     await expect(box).not.toContainText("USD fee")
     await expect(box).not.toContainText("Size fits")
-    // Keep an adjacent real action under the pointer throughout the reply.
-    // The holding policy now follows the amount fields on narrow hosts.
-    const holding =
-      width === 390
-        ? box.getByRole("button", { name: "9 shares", exact: true })
-        : page.getByRole("combobox", { name: "Holding policy" })
     const underPointer = (before?: number[]) =>
       holding.evaluate((el, prior) => {
         const r = el.getBoundingClientRect()
@@ -3371,34 +3394,6 @@ test("copy size explains two buys and Live review leaves the linked Shadow uncha
     await expect(page.getByRole("banner")).toBeInViewport()
     await expect(choice).toBeInViewport({ ratio: 1 })
     await expect(page.getByRole("heading", { name: "Copy settings" })).toBeInViewport()
-    const valid = async () =>
-      rows.evaluateAll((items) => {
-        const expected = [
-          ["9 shares", "4.50 USD", "4.50 shares", "Size fails", "0 USD", "0.022500 USD fee"],
-          ["11 shares", "5.50 USD", "5.50 shares", "Size fits", "2.777500 USD", "0.027500 USD fee"],
-        ]
-        return (
-          items.length === expected.length &&
-          items.every((row, i) => {
-            const [leader, cost, target, effect, debit, reason] = expected[i]
-            const header = (
-              row.querySelector("th,[role=rowheader]") as HTMLElement
-            )?.innerText.replace(/\s+/g, " ")
-            const content = (row as HTMLElement).innerText.replace(/\s+/g, " ")
-            const words = content.split(" ")
-            return (
-              header?.includes(leader) &&
-              header.includes(cost) &&
-              content.includes(target) &&
-              content.includes(effect) &&
-              words.includes(debit.split(" ")[0]) &&
-              content.includes(debit) &&
-              content.includes(reason)
-            )
-          })
-        )
-      })
-    expect(await valid()).toBe(true)
     expect(
       await rows.evaluateAll((items) =>
         items.every((row) => {
@@ -3409,155 +3404,191 @@ test("copy size explains two buys and Live review leaves the linked Shadow uncha
         })
       )
     ).toBe(true)
-    if (width === 390) {
-      for (const [w, h] of [
-        [375, 812],
-        [360, 800],
-        [359, 800],
-        [390, 844],
-      ]) {
-        await page.setViewportSize({ width: w, height: h })
-        await expect(page.getByRole("banner")).toBeInViewport()
-        expect(await firstView()).toBe(true)
-        expect(await valid()).toBe(true)
-        await expect(rows.last()).toBeInViewport({ ratio: 1 })
-      }
-    }
-    await box.evaluate((el) => (el.style.paddingTop = "100vh"))
-    expect(await firstView()).toBe(false)
-    await box.evaluate((el) => el.style.removeProperty("padding-top"))
+  }
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await checkPending(page.getByRole("combobox", { name: "Holding policy" }))
+  await page.setViewportSize({ width: 390, height: 844 })
+  await checkPending(
+    box.getByRole("button", { name: "9 shares", exact: true }),
+    page.getByRole("button", { name: /Workspace menu/ })
+  )
+  const valid = async () =>
+    rows.evaluateAll((items) => {
+      const expected = [
+        ["9 shares", "4.50 USD", "4.50 shares", "Size fails", "0 USD", "0.022500 USD fee"],
+        ["11 shares", "5.50 USD", "5.50 shares", "Size fits", "2.777500 USD", "0.027500 USD fee"],
+      ]
+      return (
+        items.length === expected.length &&
+        items.every((row, i) => {
+          const [leader, cost, target, effect, debit, reason] = expected[i]
+          const header = (
+            row.querySelector("th,[role=rowheader]") as HTMLElement
+          )?.innerText.replace(/\s+/g, " ")
+          const content = (row as HTMLElement).innerText.replace(/\s+/g, " ")
+          const words = content.split(" ")
+          return (
+            header?.includes(leader) &&
+            header.includes(cost) &&
+            content.includes(target) &&
+            content.includes(effect) &&
+            words.includes(debit.split(" ")[0]) &&
+            content.includes(debit) &&
+            content.includes(reason)
+          )
+        })
+      )
+    })
+  expect(await valid()).toBe(true)
+  // Cross the point where long amounts and the adjacent rows wrap.
+  await page.emulateMedia({ colorScheme: "dark" })
+  for (const [w, h] of [
+    [375, 812],
+    [360, 800],
+    [359, 800],
+    [390, 844],
+  ]) {
+    await page.setViewportSize({ width: w, height: h })
+    await expect(page.getByRole("banner")).toBeInViewport()
     expect(await firstView()).toBe(true)
-    for (const [a, b] of [
-      ["Size fails", "Size fits"],
-      ["0", "2.777500"],
-    ]) {
-      const swap = async () =>
-        box.getByRole("table").evaluate(
-          (el, [a, b]) => {
-            const nodes = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
-            const pair = new Map<string, Node>()
-            for (let node = nodes.nextNode(); node; node = nodes.nextNode()) {
-              if (node.textContent === a || node.textContent === b) pair.set(node.textContent, node)
-            }
-            pair.get(a)!.textContent = b
-            pair.get(b)!.textContent = a
-          },
-          [a, b]
-        )
-      await swap()
-      expect(await valid()).toBe(false)
-      await swap()
-      expect(await valid()).toBe(true)
-    }
-    await box.getByRole("button", { name: "Cost details" }).click()
-    await expect(box).toContainText("2.272500 USD")
-    await box.getByRole("button", { name: "Cost details" }).click()
-    await choice.evaluate((el) => {
-      const row = document.querySelector(
-        '[aria-label="Illustrative Shadow buys"] tbody tr:last-child'
-      )!
-      window.scrollBy(
-        0,
-        Math.min(row.getBoundingClientRect().top, el.getBoundingClientRect().top) - 98
-      )
-    })
+    expect(await valid()).toBe(true)
     await expect(rows.last()).toBeInViewport({ ratio: 1 })
-    await expect(choice).toBeInViewport({ ratio: 1 })
-    if (width === 390) {
-      await page.evaluate(() => (document.documentElement.style.fontSize = "200%"))
-      expect(await valid()).toBe(true)
-      expect(
-        await box
-          .locator("bdi")
-          .evaluateAll((nodes) => nodes.every((el) => el.getClientRects().length === 1))
-      ).toBe(true)
-      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
-        width
+  }
+  await box.evaluate((el) => (el.style.paddingTop = "100vh"))
+  expect(await firstView()).toBe(false)
+  await box.evaluate((el) => el.style.removeProperty("padding-top"))
+  expect(await firstView()).toBe(true)
+  for (const [a, b] of [
+    ["Size fails", "Size fits"],
+    ["0", "2.777500"],
+  ]) {
+    const swap = async () =>
+      box.getByRole("table").evaluate(
+        (el, [a, b]) => {
+          const nodes = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+          const pair = new Map<string, Node>()
+          for (let node = nodes.nextNode(); node; node = nodes.nextNode()) {
+            if (node.textContent === a || node.textContent === b) pair.set(node.textContent, node)
+          }
+          pair.get(a)!.textContent = b
+          pair.get(b)!.textContent = a
+        },
+        [a, b]
       )
-      await page.evaluate(() => document.documentElement.style.removeProperty("font-size"))
-    }
-    await page.getByLabel("Share %").fill("100")
-    await expect(page.getByLabel("Share %")).toHaveAccessibleDescription(/choose 1:1/)
-    if (width === 1280)
-      await page.route("**/api/entry-example", (route) => route.abort(), { times: 1 })
-    await page.getByLabel("Share %").fill("60.1")
-    if (width === 1280) {
-      // The one retry can sit beside the edit. It must still belong to this preview.
-      const status = box.getByRole("status")
-      const retry = page.getByRole("button", { name: "Retry example", exact: true })
-      await expect(status).toContainText("Cannot verify · Debit unknown")
-      await expect(status).toHaveAttribute("id", "example-error")
-      await expect(retry).toHaveAttribute("aria-describedby", "example-error")
-      await expect(retry).toHaveAccessibleDescription(/Cannot verify · Debit unknown/)
-      await expect(page.getByLabel("Share %")).toBeFocused()
-      await expect(retry).toBeInViewport({ ratio: 1 })
-      const attempts = writes.filter((path) => path === "/api/entry-example").length
-      await retry.click()
-      await expect(status).toHaveAttribute("id", "example-result")
-      await expect(status).toBeFocused()
-      await expect(status).toHaveAttribute("aria-busy", "false")
-      expect(writes.filter((path) => path === "/api/entry-example")).toHaveLength(attempts + 1)
-    }
-    await test.step("Explain sizing and the per-buy limit", async () => {
-      await expect(box).toContainText("6.61 shares")
-      await choice.click()
-      await page.getByRole("option", { name: "1:1 share target" }).click()
-      await expect(box.getByRole("region", { name: "Strategy example" })).toContainText(
-        "Over per-buy limit"
-      )
-      await expect(rows.last()).toContainText("0 USD")
-      await expect(rows.last()).not.toContainText("5.555000 USD")
-      await box.getByRole("button", { name: "Cost details" }).click()
-      await expect(box).toContainText("Hypothetical cost 5.555000 USD")
-      await box.getByRole("button", { name: "Cost details" }).click()
-    })
-    await choice.click()
-    await page.getByRole("option", { name: "Percentage of trader shares" }).click()
-    await expect(page.getByLabel("Share %")).toHaveValue("60.1")
-    await expect(box).toContainText("5.40 shares")
-    await page.getByLabel("Share %").fill("50")
-    await expect(box).toContainText("2.777500 USD")
-    await page.getByLabel("Draft name").fill("Partner")
-    const other = page.getByRole("group", { name: /78f23215-80e1-4ad3-9bc5-b17b5d994601/ })
-    const otherReview = other.getByRole("button", { name: "Review for Live" })
-    await otherReview.press("Enter")
-    const partnerReview = page.getByRole("region", { name: "Live review", exact: true })
-    await expect(partnerReview).toContainText(partner(1))
-    await expect(partnerReview).toContainText("2.02 USD")
-    await expect(partnerReview).toContainText("0 USD authorized")
-    await expect(rows).toHaveCount(0)
-    await expect(page.getByRole("region", { name: "Strategy example" })).toHaveCount(0)
-    await partnerReview.getByRole("button", { name: "Back to saved drafts" }).press("Escape")
-    await expect(otherReview).toBeFocused()
-    await expect(page.getByLabel("Draft name")).toHaveValue("Partner")
-    await expect(box).toContainText("2.777500 USD")
+    await swap()
+    expect(await valid()).toBe(false)
+    await swap()
+    expect(await valid()).toBe(true)
+  }
+  await box.getByRole("button", { name: "Cost details" }).click()
+  await expect(box).toContainText("2.272500 USD")
+  await box.getByRole("button", { name: "Cost details" }).click()
+  await choice.evaluate((el) => {
+    const row = document.querySelector(
+      '[aria-label="Illustrative Shadow buys"] tbody tr:last-child'
+    )!
+    window.scrollBy(
+      0,
+      Math.min(row.getBoundingClientRect().top, el.getBoundingClientRect().top) - 98
+    )
+  })
+  await expect(rows.last()).toBeInViewport({ ratio: 1 })
+  await expect(choice).toBeInViewport({ ratio: 1 })
+  await page.evaluate(() => (document.documentElement.style.fontSize = "200%"))
+  expect(await valid()).toBe(true)
+  expect(
+    await box
+      .locator("bdi")
+      .evaluateAll((nodes) => nodes.every((el) => el.getClientRects().length === 1))
+  ).toBe(true)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+  await page.evaluate(() => document.documentElement.style.removeProperty("font-size"))
+  await page.setViewportSize({ width: 1280, height: 720 })
+  expect(await valid()).toBe(true)
+  await page.emulateMedia({ colorScheme: "light" })
+  await page.getByLabel("Share %").fill("100")
+  await expect(page.getByLabel("Share %")).toHaveAccessibleDescription(/choose 1:1/)
+  await page.route("**/api/entry-example", (route) => route.abort(), { times: 1 })
+  await page.getByLabel("Share %").fill("60.1")
+  // The one retry can sit beside the edit. It must still belong to this preview.
+  const status = box.getByRole("status")
+  const retry = page.getByRole("button", { name: "Retry example", exact: true })
+  await expect(status).toContainText("Cannot verify · Debit unknown")
+  await expect(status).toHaveAttribute("id", "example-error")
+  await expect(retry).toHaveAttribute("aria-describedby", "example-error")
+  await expect(retry).toHaveAccessibleDescription(/Cannot verify · Debit unknown/)
+  await expect(page.getByLabel("Share %")).toBeFocused()
+  await expect(retry).toBeInViewport({ ratio: 1 })
+  const attempts = writes.filter((path) => path === "/api/entry-example").length
+  await retry.click()
+  await expect(status).toHaveAttribute("id", "example-result")
+  await expect(status).toBeFocused()
+  await expect(status).toHaveAttribute("aria-busy", "false")
+  expect(writes.filter((path) => path === "/api/entry-example")).toHaveLength(attempts + 1)
+  await test.step("Explain sizing and the per-buy limit", async () => {
+    await expect(box).toContainText("6.61 shares")
     await choice.click()
     await page.getByRole("option", { name: "1:1 share target" }).click()
-    await row.getByText("Review for Live").click()
-    const live = page.getByRole("region", { name: "Live review" })
-    await expect(live).toContainText("0 USD authorized")
-    await expect(live).toContainText("Harbor")
-    await test.step("Return from Live review to the same simulation", async () => {
-      await expect(live).toContainText("No trading authorization")
-      await expect(live).not.toContainText("No trading account")
-      await expect(live.getByText("0 USD authorized")).toBeInViewport({ ratio: 1 })
-      const back = live.getByRole("button", { name: "Back to saved drafts" })
-      await expect(back).toBeInViewport({ ratio: 1 })
-      const tryShadow = live.getByRole("button", { name: "Try in Shadow" })
-      await expect(tryShadow).toBeInViewport({ ratio: 1 })
-      await tryShadow.click()
-      const simulation = page.getByRole("region", { name: "Shadow review" })
-      await expect(simulation).toContainText(primary)
-      await expect(simulation).toContainText("Harbor")
-      await expect(simulation.getByRole("button", { name: "Find existing simulation" })).toBeVisible()
-      await simulation.getByRole("button", { name: "Cancel" }).click()
-      await expect(row.getByRole("button", { name: "Review for Live" })).toBeFocused()
-      await expect(choice).toContainText("1:1 share target")
-    })
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
-      width
+    await expect(box.getByRole("region", { name: "Strategy example" })).toContainText(
+      "Over per-buy limit"
     )
-  }
+    await expect(rows.last()).toContainText("0 USD")
+    await expect(rows.last()).not.toContainText("5.555000 USD")
+    await box.getByRole("button", { name: "Cost details" }).click()
+    await expect(box).toContainText("Hypothetical cost 5.555000 USD")
+    await box.getByRole("button", { name: "Cost details" }).click()
+  })
+  await choice.click()
+  await page.getByRole("option", { name: "Percentage of trader shares" }).click()
+  await expect(page.getByLabel("Share %")).toHaveValue("60.1")
+  await expect(box).toContainText("5.40 shares")
+  await page.getByLabel("Share %").fill("50")
+  await expect(box).toContainText("2.777500 USD")
+  await page.getByLabel("Draft name").fill("Partner")
+  const other = page.getByRole("group", { name: /78f23215-80e1-4ad3-9bc5-b17b5d994601/ })
+  const otherReview = other.getByRole("button", { name: "Review for Live" })
+  await otherReview.press("Enter")
+  const partnerReview = page.getByRole("region", { name: "Live review", exact: true })
+  await expect(partnerReview).toContainText(partner(1))
+  await expect(partnerReview).toContainText("2.02 USD")
+  await expect(partnerReview).toContainText("0 USD authorized")
+  await expect(rows).toHaveCount(0)
+  await expect(page.getByRole("region", { name: "Strategy example" })).toHaveCount(0)
+  await partnerReview.getByRole("button", { name: "Back to saved drafts" }).press("Escape")
+  await expect(otherReview).toBeFocused()
+  await expect(page.getByLabel("Draft name")).toHaveValue("Partner")
+  await expect(box).toContainText("2.777500 USD")
+  await choice.click()
+  await page.getByRole("option", { name: "1:1 share target" }).click()
+  await row.getByText("Review for Live").click()
+  const live = page.getByRole("region", { name: "Live review" })
+  await expect(live).toContainText("0 USD authorized")
+  await expect(live).toContainText("Harbor")
+  await test.step("Return from Live review to the same simulation", async () => {
+    await expect(live).toContainText("No trading authorization")
+    await expect(live).not.toContainText("No trading account")
+    const back = live.getByRole("button", { name: "Back to saved drafts" })
+    const tryShadow = live.getByRole("button", { name: "Try in Shadow" })
+    const checkActions = async () => {
+      await expect(live.getByText("0 USD authorized")).toBeInViewport({ ratio: 1 })
+      await expect(back).toBeInViewport({ ratio: 1 })
+      await expect(tryShadow).toBeInViewport({ ratio: 1 })
+    }
+    await checkActions()
+    await page.setViewportSize({ width: 620, height: 844 })
+    await checkActions()
+    await tryShadow.click()
+    const simulation = page.getByRole("region", { name: "Shadow review" })
+    await expect(simulation).toContainText(primary)
+    await expect(simulation).toContainText("Harbor")
+    await expect(simulation.getByRole("button", { name: "Find existing simulation" })).toBeVisible()
+    await simulation.getByRole("button", { name: "Cancel" }).click()
+    await expect(row.getByRole("button", { name: "Review for Live" })).toBeFocused()
+    await expect(choice).toContainText("1:1 share target")
+  })
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(620)
+  await page.setViewportSize({ width: 1280, height: 720 })
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1280)
   expect(writes.filter((p) => p !== "/api/preview" && p !== "/api/entry-example")).toEqual([])
   expect(await (await page.request.get("/api/workspace")).json()).toEqual(before)
 })
@@ -3796,7 +3827,7 @@ test("a named outcome keeps one edited draft and the current server verdict thro
   await expect(preview).toContainText("Include outcome tokens · 76")
   await expect(preview).toContainText("80–100%")
   await expect(preview).toContainText("Timing history unavailable")
-  await page.setViewportSize({ width: 390, height: 844 })
+  await page.setViewportSize({ width: 620, height: 844 })
   await expect(preview).toBeFocused()
   await expect(preview.getByRole("heading", { name: "Server preview" })).toBeInViewport({
     ratio: 1,
@@ -3927,7 +3958,7 @@ test("the same draft retains its exact timing, evidence and focused input", asyn
   await expect(collapsed).toContainText("80–100%")
   await expect(collapsed).toContainText("End excluded")
   await expect(collapsed).toContainText("Off")
-  await page.setViewportSize({ width: 390, height: 844 })
+  await page.setViewportSize({ width: 620, height: 844 })
   await rules.click()
   await lower.focus()
   await lower.press("Home")
@@ -4313,13 +4344,9 @@ test("choose both Partner wallets by their visible differences and return to the
   })
   const open = (n: number) =>
     page.getByRole("button", { name: new RegExp("^Partner.*" + partner(n)) })
-  for (const [width, height] of [
-    [1280, 720],
-    [390, 844],
-  ]) {
-    await page.setViewportSize({ width, height })
-    await page.emulateMedia({ colorScheme: width === 390 ? "dark" : "light" })
-    await page.goto("/?tool=library")
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await page.goto("/?tool=library")
+  const checkNames = async () => {
     await expect(page.getByRole("button", { name: /^Partner/ })).toHaveCount(2)
     for (const n of [0, 1]) {
       const row = open(n)
@@ -4330,62 +4357,67 @@ test("choose both Partner wallets by their visible differences and return to the
       await expect(address.locator("strong").first()).toHaveCSS("text-decoration-line", "underline")
     }
     await expect(page.getByRole("button", { name: /^Atlas/ }).locator("bdi strong")).toHaveCount(0)
-    for (const n of [0, 1]) {
-      const row = open(n)
-      await row.press("Enter")
-      const note = page.getByLabel("Private note")
-      await note.fill("Local note " + n)
-      await expect(row).toContainText("Unsaved")
-      const enter = page.getByRole("button", { name: "Assess in Builder" })
-      await enter.press("Enter")
-      const candidate = page.getByRole("group", { name: "Assessment 1", exact: true })
-      await expect(candidate).toContainText(partner(n))
-      await expect(candidate).toContainText("Partner")
-      await expect(candidate).toContainText("No provider timestamp")
-      await expect(page.getByRole("article").filter({ hasText: partner(n) })).toContainText(
-        "No provider timestamp"
-      )
-      const savedWallet = page.getByRole("group", {
-        name: "Saved wallet · Partner · " + partner(n),
-      })
-      await expect(savedWallet.locator("bdi")).toHaveText(partner(n))
-      await expect(savedWallet.locator("bdi strong")).toHaveText(["e03" + n, "e03" + n])
-      const pick = savedWallet.getByRole("button", { name: "Use wallet" })
-      await expect(pick).toHaveAccessibleDescription("Partner · " + partner(n))
-      const use = candidate.getByRole("button", { name: "Use for draft" })
-      await expect(use).toBeInViewport({ ratio: 1 })
-      const draft = page.getByLabel("Draft name")
-      if (!n) await draft.fill("Keep these edits")
-      await expect(draft).toHaveValue("Keep these edits")
-      if (n) await pick.press("Enter")
-      else await use.press("Enter")
-      await expect(draft).toBeFocused()
-      await expect(draft).toHaveValue("Keep these edits")
-      await expect(
-        page
-          .getByRole("complementary", { name: "Inactive drafts" })
-          .locator("code")
-          .filter({ hasText: partner(n) })
-          .first()
-      ).toBeVisible()
-      await page.getByRole("button", { name: "Back to selected wallet" }).press("Enter")
-      await expect(candidate.getByRole("button", { name: "Selected for draft" })).toBeFocused()
-      await page.getByRole("button", { name: "Back to Library" }).press("Enter")
-      await expect(enter).toBeFocused()
-      await expect(note).toHaveValue("Local note " + n)
-      await row.click()
-      if (n) {
-        for (const name of ["Settings", "Builder"]) {
-          if (width === 390) await page.getByRole("button", { name: /Workspace menu/ }).click()
-          await page.getByRole("link", { name, exact: true }).click()
-        }
-        await expect(draft).toHaveValue("Keep these edits")
-        const settings = page.getByRole("heading", { name: "Copy settings" }).locator("..")
-        await expect(settings.locator("bdi")).toHaveText(partner(n))
-        await expect(settings).not.toContainText("No wallet selected")
-        await expect(page.getByRole("article").filter({ hasText: partner(n) })).toBeVisible()
-        await expect(page.getByRole("article").filter({ hasText: partner(0) })).toHaveCount(0)
+  }
+  await checkNames()
+  await page.emulateMedia({ colorScheme: "dark" })
+  await checkNames()
+  await page.setViewportSize({ width: 620, height: 844 })
+  await checkNames()
+  for (const n of [0, 1]) {
+    const row = open(n)
+    await row.press("Enter")
+    const note = page.getByLabel("Private note")
+    await note.fill("Local note " + n)
+    await expect(row).toContainText("Unsaved")
+    const enter = page.getByRole("button", { name: "Assess in Builder" })
+    await enter.press("Enter")
+    const candidate = page.getByRole("group", { name: "Assessment 1", exact: true })
+    await expect(candidate).toContainText(partner(n))
+    await expect(candidate).toContainText("Partner")
+    await expect(candidate).toContainText("No provider timestamp")
+    await expect(page.getByRole("article").filter({ hasText: partner(n) })).toContainText(
+      "No provider timestamp"
+    )
+    const savedWallet = page.getByRole("group", {
+      name: "Saved wallet · Partner · " + partner(n),
+    })
+    await expect(savedWallet.locator("bdi")).toHaveText(partner(n))
+    await expect(savedWallet.locator("bdi strong")).toHaveText(["e03" + n, "e03" + n])
+    const pick = savedWallet.getByRole("button", { name: "Use wallet" })
+    await expect(pick).toHaveAccessibleDescription("Partner · " + partner(n))
+    const use = candidate.getByRole("button", { name: "Use for draft" })
+    await expect(use).toBeInViewport({ ratio: 1 })
+    const draft = page.getByLabel("Draft name")
+    if (!n) await draft.fill("Keep these edits")
+    await expect(draft).toHaveValue("Keep these edits")
+    if (n) await pick.press("Enter")
+    else await use.press("Enter")
+    await expect(draft).toBeFocused()
+    await expect(draft).toHaveValue("Keep these edits")
+    await expect(
+      page
+        .getByRole("complementary", { name: "Inactive drafts" })
+        .locator("code")
+        .filter({ hasText: partner(n) })
+        .first()
+    ).toBeVisible()
+    await page.getByRole("button", { name: "Back to selected wallet" }).press("Enter")
+    await expect(candidate.getByRole("button", { name: "Selected for draft" })).toBeFocused()
+    await page.getByRole("button", { name: "Back to Library" }).press("Enter")
+    await expect(enter).toBeFocused()
+    await expect(note).toHaveValue("Local note " + n)
+    await row.click()
+    if (n) {
+      for (const name of ["Settings", "Builder"]) {
+        await page.getByRole("button", { name: /Workspace menu/ }).click()
+        await page.getByRole("link", { name, exact: true }).click()
       }
+      await expect(draft).toHaveValue("Keep these edits")
+      const settings = page.getByRole("heading", { name: "Copy settings" }).locator("..")
+      await expect(settings.locator("bdi")).toHaveText(partner(n))
+      await expect(settings).not.toContainText("No wallet selected")
+      await expect(page.getByRole("article").filter({ hasText: partner(n) })).toBeVisible()
+      await expect(page.getByRole("article").filter({ hasText: partner(0) })).toHaveCount(0)
     }
   }
   expect(writes).toEqual([])
@@ -4428,49 +4460,51 @@ test("Live review keeps the selected wallet through a competing edit and a missi
     await page.evaluate(() => document.documentElement.style.removeProperty("font-size"))
   }
   await page.goto("/?tool=builder")
-  for (const [width, height] of [
-    [1280, 720],
-    [390, 844],
-  ]) {
-    await page.setViewportSize({ width, height })
-    for (const n of [10, 11]) {
-      const row = draft(page, n)
-      await expect(row).toHaveAttribute("data-slot", "item")
-      await expect(row.locator("..")).toHaveAttribute("data-slot", "item-group")
-      await expect(row.locator('[data-slot="item-content"]')).toContainText(id(n))
-      await expect(row.locator('[data-slot="item-actions"]').first()).toContainText("Review Shadow")
-      await expect(row.getByRole("heading")).toHaveText("Breakwater · revision 1")
-      await expect(row.getByText(id(n), { exact: true })).toBeVisible()
-      await expect(row.locator("code bdi")).toHaveText("0x" + "e03b".repeat(10))
-      const trigger = row.getByRole("button", { name: "Review for Live" })
-      await trigger.press("Enter")
-      const review = page.getByRole("region", { name: "Live review", exact: true })
-      await expect(review.getByText(id(n), { exact: true })).toBeVisible()
-      await expect(review).toContainText("0 USD authorized")
-      if (n === 10) await checkTerms(review)
-      await review.getByRole("button", { name: "Back to saved drafts" }).press("Escape")
-      await expect(trigger).toBeFocused()
-      if (n === 11) {
-        const shadow = row.getByRole("button", { name: "Review Shadow" })
-        await shadow.press("Enter")
-        const panel = page.getByRole("region", { name: "Shadow review", exact: true })
-        await expect(panel.getByText(id(n), { exact: true })).toBeVisible()
-        await checkTerms(panel)
-        await panel.getByRole("button", { name: "Cancel", exact: true }).press("Escape")
-        await expect(shadow).toBeFocused()
-      }
+  // Verify the same open review as doubled text forces its terms to stack.
+  const checkReviewTerms = async (panel: Locator) => {
+    await checkTerms(panel)
+    await page.setViewportSize({ width: 390, height: 844 })
+    await checkTerms(panel)
+    await page.setViewportSize({ width: 1280, height: 720 })
+  }
+  await page.setViewportSize({ width: 1280, height: 720 })
+  for (const n of [10, 11]) {
+    const row = draft(page, n)
+    await expect(row).toHaveAttribute("data-slot", "item")
+    await expect(row.locator("..")).toHaveAttribute("data-slot", "item-group")
+    await expect(row.locator('[data-slot="item-content"]')).toContainText(id(n))
+    await expect(row.locator('[data-slot="item-actions"]').first()).toContainText("Review Shadow")
+    await expect(row.getByRole("heading")).toHaveText("Breakwater · revision 1")
+    await expect(row.getByText(id(n), { exact: true })).toBeVisible()
+    await expect(row.locator("code bdi")).toHaveText("0x" + "e03b".repeat(10))
+    const trigger = row.getByRole("button", { name: "Review for Live" })
+    await trigger.press("Enter")
+    const review = page.getByRole("region", { name: "Live review", exact: true })
+    await expect(review.getByText(id(n), { exact: true })).toBeVisible()
+    await expect(review).toContainText("0 USD authorized")
+    if (n === 10) await checkReviewTerms(review)
+    await review.getByRole("button", { name: "Back to saved drafts" }).press("Escape")
+    await expect(trigger).toBeFocused()
+    if (n === 11) {
+      const shadow = row.getByRole("button", { name: "Review Shadow" })
+      await shadow.press("Enter")
+      const panel = page.getByRole("region", { name: "Shadow review", exact: true })
+      await expect(panel.getByText(id(n), { exact: true })).toBeVisible()
+      await checkReviewTerms(panel)
+      await panel.getByRole("button", { name: "Cancel", exact: true }).press("Escape")
+      await expect(shadow).toBeFocused()
     }
-    for (const n of [0, 1]) {
-      const row = draft(page, n)
-      await expect(row.getByRole("heading")).toHaveText("Partner · revision 1")
-      await expect(row).toContainText("10.00 USD")
-      await expect(row).toContainText("Max 2.02 USD per buy")
-      await expect(row.locator("code").filter({ hasText: partner(n) })).toBeVisible()
-      await expect(row).not.toContainText(partner(1 - n))
-      await expect(row).toHaveAccessibleName(
-        new RegExp("Partner.*" + [...partner(n)].join("\\s*") + ".*" + id(n))
-      )
-    }
+  }
+  for (const n of [0, 1]) {
+    const row = draft(page, n)
+    await expect(row.getByRole("heading")).toHaveText("Partner · revision 1")
+    await expect(row).toContainText("10.00 USD")
+    await expect(row).toContainText("Max 2.02 USD per buy")
+    await expect(row.locator("code").filter({ hasText: partner(n) })).toBeVisible()
+    await expect(row).not.toContainText(partner(1 - n))
+    await expect(row).toHaveAccessibleName(
+      new RegExp("Partner.*" + [...partner(n)].join("\\s*") + ".*" + id(n))
+    )
   }
   const subject = draft(page, 0)
   const open = subject.getByRole("button", { name: "Review for Live" })
@@ -4481,6 +4515,7 @@ test("Live review keeps the selected wallet through a competing edit and a missi
   const form = page.locator("form").filter({ has: edit })
   const proposed = form.getByRole("heading", { name: "Proposed terms" })
   const savedAddress = form.locator("bdi").filter({ hasText: partner(1) })
+  // Exercise the long proposed amount in both its aligned and stacked forms.
   for (const [width, height] of [
     [1280, 720],
     [390, 844],

@@ -243,7 +243,6 @@ jobs:
             ${{ runner.temp }}/release-receipt.json
             ${{ runner.temp }}/recovery-receipt.txt
             ${{ runner.temp }}/account-1440.png
-            ${{ runner.temp }}/account-390.png
             ${{ runner.temp }}/discovery.txt
           if-no-files-found: error
           retention-days: 7

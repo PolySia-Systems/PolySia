@@ -245,7 +245,7 @@ export function TraderDetails({
           </>
         )}
       </p>
-      {/* Changing the pick label must never put Builder under the same tap. */}
+      {/* Changing the pick label must never put Builder under the same pointer. */}
       <div className={tryBuy ? "grid gap-1.5 @min-[19rem]:grid-cols-[2fr_3fr]" : "grid"}>
         {tryBuy && (
           <Button

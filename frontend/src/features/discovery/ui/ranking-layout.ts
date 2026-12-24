@@ -4,7 +4,7 @@ import type { Metric } from "../model/markets"
 export const views = { table: "Rankings", chart: "Chart" }
 type View = keyof typeof views
 
-export function useRankingPanes() {
+export function useRankingPanes(beforePaneChange: () => void) {
   const [view, setView] = useState<View>("table")
   const [narrow, setNarrow] = useState(true)
   // The container query owns the breakpoint, including changes to root text size.
@@ -28,7 +28,14 @@ export function useRankingPanes() {
   const observeViewControls = useCallback(
     (element: HTMLDivElement) => {
       viewControls.current = element
-      const update = () => setNarrow(singlePane())
+      let previous: boolean | undefined
+      const update = () => {
+        const next = singlePane()
+        if (previous === next) return
+        beforePaneChange()
+        previous = next
+        setNarrow(next)
+      }
       update()
       const observer = new ResizeObserver(update)
       observer.observe(element)
@@ -37,7 +44,7 @@ export function useRankingPanes() {
         viewControls.current = null
       }
     },
-    [singlePane]
+    [beforePaneChange, singlePane]
   )
 
   function chooseView(next: View) {

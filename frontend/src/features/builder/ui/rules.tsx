@@ -453,7 +453,7 @@ export function StrategyRules({ state: s, recap, showRecap }: EffectPlacement) {
                   Add percentage range
                 </Button>
                 {!s.reviewing && <WindowExample state={s} />}
-                <div className="flex flex-wrap gap-2 @min-[57rem]/workbench:hidden">
+                <div className="flex flex-wrap gap-2 @min-[57rem]/workbench:not-focus-within:hidden">
                   <Button
                     type="button"
                     variant="outline"

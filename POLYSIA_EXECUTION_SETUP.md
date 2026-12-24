@@ -32,7 +32,7 @@ Handoff only goal, criteria, revision, owner, worktree, boundaries and stop; nev
 
 ### Review
 
-Independent reviewer challenges alternatives, removals, consumers and finance/authority invariants at risk-proportionate depth. Exercise installed UI tasks with realistic data, recovery, accessibility and desktop/phone. Separate actual checks, inspected reports and assumptions. Report gap/requirement, severity, evidence, effect and correction; record revision, verdict and failed/unverified/blocked criteria. Recheck changed integrated scope; no self-acceptance.
+Independent reviewer challenges alternatives, removals, consumers and finance/authority invariants at risk-proportionate depth. Apply the [required check](docs/product-interaction-requirements.md#required-check) to affected decisions in the installed UI with realistic data. Separate actual checks, inspected reports and assumptions. Report gap/requirement, severity, evidence, effect and correction; record revision, verdict and failed/unverified/blocked criteria. Recheck changed integrated scope; no self-acceptance.
 
 ## Edit and test the workspace
 
@@ -48,7 +48,7 @@ python tools/check.py
 | --- | --- |
 | Guidance | Links, anchors, requirement IDs, role bindings; verify effective routing when changed. A retired guide alone needs no local product suite; deletion broadens affected qualification. Packaged notices need frontend build. |
 | Policy | [Pricing](polysia/pricing.py), [terms](polysia/strategy_policy.py), [authority](docs/architecture.md#decision-rights), selected callers and independent expected outcomes. |
-| Component/API | Component host without workspace; mixed edits build/affected pages. Discovery [owners](docs/architecture.md#discovery-delivery), [evidence](docs/acceptance.md#discovery-rankings-and-comparisons), desktop/narrow. `npm run build` verifies/regenerates contracts; API changes: `python -m polysia.api.export` and `python -m polysia.api.export --check`, review wire diff before fingerprint update. |
+| Component/API | Component host without workspace; mixed edits build/affected pages. Discovery [owners](docs/architecture.md#discovery-delivery), [evidence](docs/acceptance.md#discovery-rankings-and-comparisons) and [rendered checks](docs/product-interaction-requirements.md#required-check). `npm run build` verifies/regenerates contracts; API changes: `python -m polysia.api.export` and `python -m polysia.api.export --check`, review wire diff before fingerprint update. |
 | Browser membership | In frontend `npm run required -- inventory`; compare full title paths by mode, successor and [runner digests](frontend/tests/check-browser.mjs). Controlled/research/Shadow/execution match independently. [Installed partitions](frontend/tests/partitions.json) stay due on verified targets; installed-only spec edits typecheck/lint locally (exit 2). Filters diagnostic only. |
 
 [Browser config](frontend/playwright.config.ts) owns two isolated workers and serial installed effects. Inspect `frontend/test-results` before overwritten; receipt has named Discovery hashes. Never commit generated logs/captures.

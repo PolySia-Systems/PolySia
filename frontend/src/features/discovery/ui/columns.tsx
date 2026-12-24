@@ -241,8 +241,8 @@ export function ColumnTools({
             <SheetTitle>Research columns</SheetTitle>
             <SheetDescription>
               {selected.length} of {ids.length} selected · Counts cover all {board.rows.length}{" "}
-              traders on this page. {count} visible. The address stays anchored. On phones the
-              selected measures appear under each trader.
+              traders on this page. {count} visible. The address stays anchored. When space is
+              limited, only the selected metric fits beside each trader.
             </SheetDescription>
           </SheetHeader>
           <FieldSet disabled={held} className="grid gap-3 min-w-0">

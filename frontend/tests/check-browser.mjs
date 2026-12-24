@@ -10,9 +10,9 @@ import { fileURLToPath } from "node:url"
 // Review additions, removals and replacements against the previous inventory
 // before updating these digests. Each covers sorted, complete Playwright title paths.
 export const reviewed = {
-  controlled: "7ea8d89d8985152771a8476b2be281bebf2972565ca4e1f0034e6a2723357de3",
+  controlled: "42c30b2fee5f1e69a8afc13eae293894bc27f318a85940216fbe6470a5d04b00",
   research: "7ff19b4e8d34db634562f32ecce419705b394431cccc436b41a53d73eb98a561",
-  shadow: "9ce396ea72603d9850f94c7ded8629c7b10f2a96bb69d651b951931d2382112b",
+  shadow: "75a5851ef1e5e6d80da4ec94cc19b204b92f564ebc6779eff550606587066b72",
   execution: "0bd8910fa918ba077a9528973c3e3c9f6cb1ee809e77ff381f469de118168562",
 }
 const installed = new Map(Object.entries(partitions).map(([mode, file]) => [file, mode]))

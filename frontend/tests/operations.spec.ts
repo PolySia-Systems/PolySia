@@ -258,7 +258,6 @@ const sampleTasks = {
       await expect(comparison.locator("code")).toHaveCount(1)
       await page.keyboard.press("Escape")
       await expect(compare).toBeChecked()
-      const width = page.viewportSize()!.width
       await page.evaluate(() => document.fonts.ready)
       const rows = page.getByRole("table").locator("tbody tr")
       const fit = async () =>
@@ -273,13 +272,12 @@ const sampleTasks = {
               )
             }).length
         )
-      for (const [w, h, min] of width === 1280
-        ? [
-            [1440, 900, 10],
-            [1024, 768, 8],
-            [1280, 720, 8],
-          ]
-        : [[390, 844, 6]]) {
+      for (const [w, h, min] of [
+        [390, 844, 6],
+        [1440, 900, 10],
+        [1024, 768, 8],
+        [1280, 720, 8],
+      ]) {
         await page.setViewportSize({ width: w, height: h })
         if (w === 1024)
           await expect(page.getByRole("combobox", { name: "Rank by", exact: true })).toBeVisible()
@@ -293,11 +291,10 @@ const sampleTasks = {
       }
       const second = page.getByRole("button", { name: /Inspect meridian.eth/ })
       await second.click()
-      const details = width === 390 ? comparison : page.getByRole("complementary")
+      const details = page.getByRole("complementary")
       await expect(details.getByText(/Rank reflects PnL/)).toBeInViewport({ ratio: 1 })
-      if (width !== 390) await expect(compare).toBeChecked()
+      await expect(compare).toBeChecked()
       await details.getByRole("button", { name: "Add to comparison" }).press("Enter")
-      if (width === 390) await page.keyboard.press("Escape")
       await page.getByRole("checkbox", { name: "Compare Quasar" }).click()
       await button(page, "Compare 3 selected traders").click()
       const go = button(page, "Check budget in Builder")
@@ -344,7 +341,7 @@ const sampleTasks = {
       expect(await aligned()).toBe(false)
       await swap()
       expect(await aligned()).toBe(true)
-      for (const w of width === 390 ? [360, 390] : [1440, 1280]) {
+      for (const w of [360, 390, 1440, 1280]) {
         await page.setViewportSize({
           width: w,
           height: w === 360 ? 800 : w === 390 ? 844 : w === 1440 ? 900 : 720,
@@ -409,134 +406,226 @@ const sampleTasks = {
     },
   },
 }
+for (const searched of [false, true]) {
+  test(
+    "menu focus follows the destination at 1215 to 1216" + (searched ? " after search" : ""),
+    async ({ page }) => {
+      await page.setViewportSize({ width: 1215, height: 720 })
+      await signals(page)
+      await page.goto("/")
+      const field = page.getByRole("textbox", { name: "Filter traders on this page" })
+      await expect(field).toBeVisible()
+      if (searched) await field.fill("North")
+      const menu = page.getByRole("button", { name: /Workspace menu/ })
+      await menu.press("Enter")
+      const dialog = page.getByRole("dialog", { name: "Menu" })
+      await expect(dialog.getByRole("link", { name: "Discovery" })).toBeFocused()
+      await page.keyboard.press("Tab")
+      await expect(dialog.getByRole("link", { name: "Research library" })).toBeFocused()
+      await page.setViewportSize({ width: 1216, height: 720 })
+      await expect(dialog).toHaveCount(0)
+      const nav = page.getByRole("navigation", { name: "Workspace" })
+      await expect(nav.getByRole("link", { name: "Research library" })).toBeFocused()
+      await page.keyboard.press("Tab")
+      await expect(nav.getByRole("link").nth(2)).toBeFocused()
+      await page.setViewportSize({ width: 1215, height: 720 })
+      await expect(nav.getByRole("link").nth(2)).toBeFocused()
+      await page.setViewportSize({ width: 980, height: 720 })
+      await expect(menu).toBeFocused()
+      await menu.press("Enter")
+      await page.keyboard.press("Escape")
+      await expect(menu).toBeFocused()
+      await page.keyboard.press("/")
+      await expect(field).toBeFocused()
+      await page.setViewportSize({ width: 1216, height: 720 })
+      await expect(field).toBeFocused()
+      if (searched) await expect(field).toHaveValue("North")
+    }
+  )
+}
+
+test("menu follows actual space across both boundaries with enlarged text", async ({ page }) => {
+  await signals(page)
+  await page.setViewportSize({ width: 1280, height: 850 })
+  await page.goto("/")
+  const shell = page.locator("[data-navigation]")
+  await expect(shell).toHaveAttribute("data-navigation", "wide")
+  await page.addStyleTag({ content: "html{font-size:200%}" })
+  await expect(shell).toHaveAttribute("data-navigation", "bar")
+  const resize = async (width: number) => {
+    await page.setViewportSize({ width, height: 850 })
+    await page.evaluate(() =>
+      new Promise(requestAnimationFrame).then(() => new Promise(requestAnimationFrame))
+    )
+    return shell.getAttribute("data-navigation")
+  }
+  const boundary = async (mode: "rail" | "wide") => {
+    let below = 1280
+    let above = 3200
+    while (above - below > 1) {
+      const mid = Math.floor((above + below) / 2)
+      const visible = await resize(mid)
+      if (visible === mode || visible === "wide") above = mid
+      else below = mid
+    }
+    await resize(above)
+    await expect(shell).toHaveAttribute("data-navigation", mode)
+    return above
+  }
+  const rail = await boundary("rail")
+  const wide = await boundary("wide")
+  const library = page.getByRole("link", { name: "Research library" })
+  const menu = page.getByRole("button", { name: /Workspace menu/ })
+  await library.focus()
+  await resize(wide - 1)
+  await expect(library).toBeFocused()
+  await resize(rail - 1)
+  await expect(menu).toBeFocused()
+  await menu.press("Enter")
+  await expect(page.getByRole("dialog", { name: "Menu" })).toBeVisible()
+  await library.focus()
+  await resize(rail)
+  await expect(library).toBeFocused()
+  await resize(wide)
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  await expect(library).toBeFocused()
+  await resize(rail - 1)
+  await expect(menu).toBeFocused()
+  await menu.press("Enter")
+  await library.press("Enter")
+  await expect(page.getByRole("heading", { name: "Research library", level: 1 })).toBeFocused()
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  await expect(menu).toHaveAccessibleName("Workspace menu · Library")
+})
+
 const pages = { ...sampleTasks, ...shadowTasks }
 checkDestinations(sampleTasks, "sample")
-for (const width of [1440, 375])
-  test("all workspace destinations remain readable and usable at " + width, async ({ page }) => {
-    test.setTimeout(80000)
-    expect(destinations.map((d) => d.id).sort()).toEqual(Object.keys(pages).sort())
-    await page.setViewportSize({ width, height: 900 })
-    await signals(page)
-    const reads: string[] = []
-    for (const [path, json] of Object.entries({
-      runs: { runs: [], next_cursor: null },
-      "joint-list": { accounts: [], next_cursor: null },
-      watched: { wallets: [] },
-    }))
-      await page.route("**/api/" + path + "*", (route) => {
-        reads.push(path)
-        if (path === "joint-list" && reads.filter((v) => v === path).length === 1)
-          return route.fulfill({ status: 403 })
-        return route.fulfill({ json })
-      })
-    await page.goto("/")
-    const menu = page.getByRole("button", { name: /Workspace menu/ })
-    const phone = width === 375
-    if (phone) await menu.click()
-    for (const { id, label } of destinations) {
-      const nav = phone
-        ? page.getByRole("dialog")
-        : page.getByRole("navigation", { name: "Workspace" })
-      const link = nav.getByRole("link", { name: new RegExp(label, "i") })
-      const caption = link
-        .locator("span")
-        .getByText(label, { exact: true })
-        .or(link.getByText(label, { exact: true }))
-      await expect(link).toBeVisible()
-      await expect(link).toHaveAttribute("href", id === "discovery" ? "/" : "/?tool=" + id)
-      await expect(link.locator("a, button, input, [role=button]")).toHaveCount(0)
-      await expect(link).toHaveAccessibleName(new RegExp(label, "i"))
-      await expect(caption).toBeVisible()
-      const readable = () =>
-        caption.evaluate((el) => {
-          const rect = el.getBoundingClientRect()
-          const range = document.createRange()
-          range.selectNodeContents(el)
-          const ink = range.getBoundingClientRect()
-          return (
-            rect.width >= ink.width - 1 &&
-            rect.height >= 14 &&
-            ink.width > 20 &&
-            rect.left >= 0 &&
-            rect.right <= innerWidth + 1 &&
-            el.checkVisibility({ opacityProperty: true, visibilityProperty: true })
-          )
-        })
-      await expect.poll(readable, { message: label }).toBe(true)
-      if (phone && id === "wallets") {
-        await caption.evaluate((el) => (el.style.opacity = "0"))
-        await expect(link).toHaveAccessibleName(label)
-        expect(await readable()).toBe(false)
-        await caption.evaluate((el) => el.style.removeProperty("opacity"))
-      }
-      await link.click()
-      if (phone) await expect(page.getByRole("dialog")).toHaveCount(0)
-      await expect(
-        page.getByRole("heading", { level: 1, name: pages[id].title, exact: true })
-      ).toBeVisible()
-      await expect(page).toHaveTitle(label + " · PolySia")
-      const empty = page.locator('main [data-slot="empty"]:visible')
-      if (id === "library") {
-        const open = page.getByRole("link", { name: "Open Discovery" })
-        await expect(open).toBeInViewport({ ratio: 1 })
-        await expect(open).toHaveAttribute("href", "/")
-        await expect(page.getByText("Revision", { exact: true })).toHaveCount(0)
-      }
-      if (id === "independent") await expect(empty).toContainText("No simulations yet")
-      if (id === "wallets") await expect(empty).toContainText("No watched wallets")
-      if (id === "shared") {
-        const denied = page.getByRole("alert").filter({ hasText: "Access denied" })
-        await expect(denied).toBeVisible()
-        await expect(empty).toHaveCount(0)
-        const prior = [...reads]
-        const retry = denied.getByRole("button", { name: "Retry", exact: true })
-        await retry.press("Enter")
-        await expect(empty).toContainText("No shared accounts yet")
-        await expect(page.locator("#shared-results")).toBeFocused()
-        await expect(denied).toHaveCount(0)
-        expect(reads).toEqual([...prior, "joint-list"])
-      }
-      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
-        width
-      )
-      const audit = await new AxeBuilder({ page })
-        .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
-        .analyze()
-      expect
-        .soft(
-          audit.violations.map((v) => [v.id, v.nodes.slice(0, 2).map((n) => n.target)]),
-          id
+test("all workspace destinations have readable links and usable empty states", async ({ page }) => {
+  test.setTimeout(80000)
+  expect(destinations.map((d) => d.id).sort()).toEqual(Object.keys(pages).sort())
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await signals(page)
+  const reads: string[] = []
+  for (const [path, json] of Object.entries({
+    runs: { runs: [], next_cursor: null },
+    "joint-list": { accounts: [], next_cursor: null },
+    watched: { wallets: [] },
+  }))
+    await page.route("**/api/" + path + "*", (route) => {
+      reads.push(path)
+      if (path === "joint-list" && reads.filter((v) => v === path).length === 1)
+        return route.fulfill({ status: 403 })
+      return route.fulfill({ json })
+    })
+  await page.goto("/")
+  const menu = page.getByRole("button", { name: /Workspace menu/ })
+  const verifyLink = async (id: string, label: string, inMenu: boolean) => {
+    const nav = inMenu
+      ? page.getByRole("dialog")
+      : page.getByRole("navigation", { name: "Workspace" })
+    const link = nav.getByRole("link", { name: new RegExp(label, "i") })
+    const caption = link
+      .locator("span")
+      .getByText(label, { exact: true })
+      .or(link.getByText(label, { exact: true }))
+    await expect(link).toBeVisible()
+    await expect(link).toHaveAttribute("href", id === "discovery" ? "/" : "/?tool=" + id)
+    await expect(link.locator("a, button, input, [role=button]")).toHaveCount(0)
+    await expect(link).toHaveAccessibleName(new RegExp(label, "i"))
+    await expect(caption).toBeVisible()
+    const readable = () =>
+      caption.evaluate((el) => {
+        const rect = el.getBoundingClientRect()
+        const range = document.createRange()
+        range.selectNodeContents(el)
+        const ink = range.getBoundingClientRect()
+        return (
+          rect.width >= ink.width - 1 &&
+          rect.height >= 14 &&
+          ink.width > 20 &&
+          rect.left >= 0 &&
+          rect.right <= innerWidth + 1 &&
+          el.checkVisibility({ opacityProperty: true, visibilityProperty: true })
         )
-        .toEqual([])
-      if (phone) await menu.click()
-      await expect(link).toHaveAttribute("aria-current", "page")
-    }
-    if (phone) {
-      await page.keyboard.press("Escape")
-      await expect(menu).toBeFocused()
-      await page.setViewportSize({ width: 320, height: 780 })
-      await page.emulateMedia({ forcedColors: "active", reducedMotion: "reduce" })
-      await page.addStyleTag({ content: "html{font-size:200%}" })
-      await menu.press("Enter")
-      const dialog = page.getByRole("dialog")
-      const title = dialog.getByRole("heading")
-      const close = dialog.getByRole("button", { name: "Close", exact: true })
-      await expect(close).toBeVisible()
-      const ink = await title.evaluate((el) => {
-        const text = document.createRange()
-        text.selectNodeContents(el)
-        return text.getBoundingClientRect().right
       })
-      expect(ink).toBeLessThan((await close.boundingBox())!.x)
-      const current = dialog.getByRole("link", { name: "Settings" })
-      await current.focus()
-      await expect(current).toBeInViewport()
-      await expect(current).toHaveAttribute("aria-current", "page")
-      expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
-      await page.keyboard.press("Escape")
-      await expect(menu).toBeFocused()
+    await expect.poll(readable, { message: label }).toBe(true)
+    if (inMenu && id === "wallets") {
+      await caption.evaluate((el) => (el.style.opacity = "0"))
+      await expect(link).toHaveAccessibleName(label)
+      expect(await readable()).toBe(false)
+      await caption.evaluate((el) => el.style.removeProperty("opacity"))
     }
+    return link
+  }
+  for (const { id, label } of destinations) {
+    const link = await verifyLink(id, label, false)
+    await link.click()
+    await expect(
+      page.getByRole("heading", { level: 1, name: pages[id].title, exact: true })
+    ).toBeVisible()
+    await expect(page).toHaveTitle(label + " · PolySia")
+    const empty = page.locator('main [data-slot="empty"]:visible')
+    if (id === "library") {
+      const open = page.getByRole("link", { name: "Open Discovery" })
+      await expect(open).toBeInViewport({ ratio: 1 })
+      await expect(open).toHaveAttribute("href", "/")
+      await expect(page.getByText("Revision", { exact: true })).toHaveCount(0)
+    }
+    if (id === "independent") await expect(empty).toContainText("No simulations yet")
+    if (id === "wallets") await expect(empty).toContainText("No watched wallets")
+    if (id === "shared") {
+      const denied = page.getByRole("alert").filter({ hasText: "Access denied" })
+      await expect(denied).toBeVisible()
+      await expect(empty).toHaveCount(0)
+      const prior = [...reads]
+      const retry = denied.getByRole("button", { name: "Retry", exact: true })
+      await retry.press("Enter")
+      await expect(empty).toContainText("No shared accounts yet")
+      await expect(page.locator("#shared-results")).toBeFocused()
+      await expect(denied).toHaveCount(0)
+      expect(reads).toEqual([...prior, "joint-list"])
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      1440
+    )
+    const audit = await new AxeBuilder({ page })
+      .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
+      .analyze()
+    expect
+      .soft(
+        audit.violations.map((v) => [v.id, v.nodes.slice(0, 2).map((n) => n.target)]),
+        id
+      )
+      .toEqual([])
+    await expect(link).toHaveAttribute("aria-current", "page")
+  }
+  await page.setViewportSize({ width: 375, height: 900 })
+  await menu.press("Enter")
+  for (const { id, label } of destinations) await verifyLink(id, label, true)
+  await page.keyboard.press("Escape")
+  await expect(menu).toBeFocused()
+  await page.setViewportSize({ width: 320, height: 780 })
+  await page.emulateMedia({ forcedColors: "active", reducedMotion: "reduce" })
+  await page.addStyleTag({ content: "html{font-size:200%}" })
+  await menu.press("Enter")
+  const dialog = page.getByRole("dialog")
+  const title = dialog.getByRole("heading")
+  const close = dialog.getByRole("button", { name: "Close", exact: true })
+  await expect(close).toBeVisible()
+  const ink = await title.evaluate((el) => {
+    const text = document.createRange()
+    text.selectNodeContents(el)
+    return text.getBoundingClientRect().right
   })
+  expect(ink).toBeLessThan((await close.boundingBox())!.x)
+  const current = dialog.getByRole("link", { name: "Settings" })
+  await current.focus()
+  await expect(current).toBeInViewport()
+  await expect(current).toHaveAttribute("aria-current", "page")
+  expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+  await page.keyboard.press("Escape")
+  await expect(menu).toBeFocused()
+})
 
 function watches(n: number) {
   return Array.from({ length: n }, (_, i) => ({
@@ -1062,11 +1151,32 @@ test("application readiness leaves old polls and diagnostic loss visible", async
   await page.keyboard.press("Tab")
   await expect(link).toBeFocused()
   await expect(compact).toHaveAttribute("aria-pressed", "true")
-  await button(page, "Review changes").press("Enter")
-  await expect(page.getByRole("heading", { name: "One unsaved change" })).toBeFocused()
+  const reviewSpacing = button(page, "Review changes")
+  const backToSpacing = button(page, "Back to table spacing")
+  const reviewHeading = page.getByRole("heading", { name: "One unsaved change" })
+  const zone = page.getByLabel("Time zone · IANA")
+  await page.setViewportSize({ width: 815, height: 844 })
+  await reviewSpacing.focus()
+  await page.setViewportSize({ width: 816, height: 844 })
+  await expect(reviewSpacing).toBeFocused()
+  await reviewSpacing.press("Enter")
+  await expect(reviewHeading).toBeFocused()
+  await expect(reviewSpacing).toBeHidden()
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  await reviewSpacing.press("Enter")
+  await expect(reviewHeading).toBeFocused()
   await expect(button(page, "Save defaults")).toBeInViewport({ ratio: 1 })
-  await button(page, "Back to table spacing").press("Enter")
+  await page.setViewportSize({ width: 815, height: 844 })
+  await backToSpacing.focus()
+  await page.setViewportSize({ width: 816, height: 844 })
+  await expect(backToSpacing).toBeFocused()
+  await backToSpacing.press("Enter")
   await expect(compact).toBeFocused()
+  await expect(backToSpacing).toBeHidden()
+  await zone.focus()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(zone).toBeFocused()
   await page.locator("#default-entry").fill("4.25")
   await button(page, "Review changes").press("Enter")
   await expect(page.getByRole("heading", { name: "2 unsaved changes" })).toBeFocused()

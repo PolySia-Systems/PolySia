@@ -355,6 +355,14 @@ async function contradictoryPairs(page: Page) {
   await cap.fill("5.01")
   await button(page, "Advanced · Entry rules and protection").click()
   await button(page, "Customize this draft").click()
+  const inspectDraft = button(page, "Inspect inactive draft")
+  await page.setViewportSize({ width: 943, height: 844 })
+  await inspectDraft.focus()
+  await page.setViewportSize({ width: 944, height: 844 })
+  await expect(inspectDraft).toBeFocused()
+  await page.keyboard.press("Tab")
+  await expect(inspectDraft).toBeHidden()
+  await page.setViewportSize(viewport)
   const timing = page.getByRole("combobox", { name: "Entry timing" })
   await expect(result).toContainText("2.525000 USD debit")
   pending = substitution("copy", "5.01", [1])
@@ -1947,64 +1955,62 @@ test("history preserves a targetless Builder, ordered picks and lost transient c
   expect(assessed).toEqual([[a.address, b.address]])
   expect(writes).toHaveLength(0)
 })
-test.describe("phone Builder", () => {
-  test.use({ viewport: { width: 375, height: 812 }, hasTouch: true })
-  test("return from the draft to the chosen wallet and finish by keyboard", async ({ page }) => {
-    const { a, b, c, writes } = await setup(page)
-    await page.goto("/")
-    for (const name of [a.name, b.name, c.name])
-      await page.getByRole("checkbox", { name: "Compare " + name, exact: true }).tap()
-    await button(page, "Compare 3 selected traders").tap()
-    await button(page, "Check budget in Builder").tap()
-    await button(page, "Assess budget").tap()
-    await expect(page.getByText(/3 insufficient evidence/)).toBeVisible()
-    const first = page.getByRole("article").first()
-    await first.locator('[data-slot="collapsible-trigger"]').click()
-    await first.getByRole("button", { name: "Use for draft" }).tap()
-    const name = page.getByLabel("Draft name")
-    await expect(name).toBeFocused()
-    await expect(name).toBeInViewport()
-    await name.fill("Phone plan")
-    await button(page, "Back to selected wallet").press("Enter")
-    const selected = first.getByRole("button", { name: "Selected for draft" })
-    await expect(selected).toBeFocused()
-    await expect(selected).toBeInViewport()
-    await selected.press("Enter")
-    await expect(name).toBeFocused()
-    await name.press("Enter")
-    await expect(page.getByText("Server preview")).toBeInViewport()
-    const save = button(page, "Save inactive draft")
-    await expect(save).toBeEnabled()
-    await expect(page.locator("#preview-answer")).toBeFocused()
-    for (const control of [
-      page.getByText("Simulation limits"),
-      page.getByText(/Save reference · revision/),
-      save,
-    ]) {
-      await page.keyboard.press("Tab")
-      await expect(control).toBeFocused()
-      await expect(control).toBeInViewport()
-    }
-    await page.keyboard.press("Enter")
-    await expect(page.getByText(/Inactive draft saved/)).toBeInViewport()
-    expect(writes.map((r) => r.address)).toEqual([a.address])
-    await page.setViewportSize({ width: 320, height: 740 })
-    await page.addStyleTag({ content: "html{font-size:200%}" })
-    const over = await page.evaluate(() =>
-      Array.from(document.querySelectorAll("body *"))
-        .filter((e) => e.getBoundingClientRect().right > innerWidth + 1)
-        .map((e) => [
-          e.tagName,
-          e.getAttribute("aria-label") ?? e.textContent?.slice(0, 36),
-          e.getBoundingClientRect().right,
-        ])
-        .slice(-15)
-    )
-    expect(over).toEqual([])
-    expect(
-      await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)
-    ).toBeLessThanOrEqual(1)
-  })
+test("return from the draft to the chosen wallet and finish by keyboard", async ({ page }) => {
+  const { a, b, c, writes } = await setup(page)
+  await page.setViewportSize({ width: 375, height: 812 })
+  await page.goto("/")
+  for (const name of [a.name, b.name, c.name])
+    await page.getByRole("checkbox", { name: "Compare " + name, exact: true }).click()
+  await button(page, "Compare 3 selected traders").click()
+  await button(page, "Check budget in Builder").click()
+  await button(page, "Assess budget").click()
+  await expect(page.getByText(/3 insufficient evidence/)).toBeVisible()
+  const first = page.getByRole("article").first()
+  await first.locator('[data-slot="collapsible-trigger"]').click()
+  await first.getByRole("button", { name: "Use for draft" }).click()
+  const name = page.getByLabel("Draft name")
+  await expect(name).toBeFocused()
+  await expect(name).toBeInViewport()
+  await name.fill("Synthetic return plan")
+  await button(page, "Back to selected wallet").press("Enter")
+  const selected = first.getByRole("button", { name: "Selected for draft" })
+  await expect(selected).toBeFocused()
+  await expect(selected).toBeInViewport()
+  await selected.press("Enter")
+  await expect(name).toBeFocused()
+  await name.press("Enter")
+  await expect(page.getByText("Server preview")).toBeInViewport()
+  const save = button(page, "Save inactive draft")
+  await expect(save).toBeEnabled()
+  await expect(page.locator("#preview-answer")).toBeFocused()
+  for (const control of [
+    page.getByText("Simulation limits"),
+    page.getByText(/Save reference · revision/),
+    save,
+  ]) {
+    await page.keyboard.press("Tab")
+    await expect(control).toBeFocused()
+    await expect(control).toBeInViewport()
+  }
+  await page.keyboard.press("Enter")
+  await expect(page.getByText(/Inactive draft saved/)).toBeInViewport()
+  expect(writes.map((r) => r.address)).toEqual([a.address])
+  await page.setViewportSize({ width: 320, height: 740 })
+  await page.addStyleTag({ content: "html{font-size:200%}" })
+  const over = await page.evaluate(() =>
+    Array.from(document.querySelectorAll("body *"))
+      .filter((e) => e.getBoundingClientRect().right > innerWidth + 1)
+      .map((e) => [
+        e.tagName,
+        e.getAttribute("aria-label") ?? e.textContent?.slice(0, 36),
+        e.getBoundingClientRect().right,
+      ])
+      .slice(-15)
+  )
+  expect(over).toEqual([])
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)
+  ).toBeLessThanOrEqual(1)
 })
 for (const defaults of [false, true])
   test(
@@ -2158,7 +2164,9 @@ for (const concurrent of [false, true]) {
   )
 }
 
-test("the first denied draft keeps keyboard recovery reachable on a phone", async ({ page }) => {
+test("the first denied draft keeps keyboard recovery reachable in a constrained editor", async ({
+  page,
+}) => {
   await setup(page)
   await page.setViewportSize({ width: 375, height: 812 })
   const finish = Promise.withResolvers<void>()
