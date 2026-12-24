@@ -1,61 +1,59 @@
 # Execution and handoff
 
-For the active assignment use [current state](docs/project-state.md), [authority](AGENTS.md), [setup](README.md#preview-discovery) and, for host loss or interrupted replacement, [recovery](docs/recovery.md).
+Start at [AGENTS.md](AGENTS.md), [current state](docs/project-state.md) and [locked setup](README.md#preview-discovery). The [Master Plan](POLYSIA_MASTER_PLAN.md#10-delivery-sequence-and-engineering-harness) owns assignment, cumulative stops and authority; [capabilities](docs/capabilities.md) owns tool discovery; [recovery](docs/recovery.md) owns host loss and interrupted replacement.
 
 ## Assign work
 
-Use the [Master Plan assignment and stop rules](POLYSIA_MASTER_PLAN.md#10-delivery-sequence-and-engineering-harness). For routine work in the qualified session, choose the shortest reliable method and the smallest check that can expose a mistake. Reuse matching evidence. No separate brief, tool survey, delegation or extra reviewer is due by default. Consequential work requires qualified implementation and independent review. For critical work also verify authority, safeguards, recovery and all affected guarantees before action.
+Routine: work directly using the shortest reliable method and smallest discriminating check; reuse matching evidence. No mandatory survey, separate brief, delegation or extra reviewer. Consequential: qualified implementation and independent review. Critical: also verify authority, safeguards, recovery and all affected guarantees before action.
 
-| Responsibility or delegated role | Route |
+| Role | Route |
 | --- | --- |
-| Routine coordination | Root session; [project defaults](.codex/config.toml). |
-| Consequential planning/coordination | GPT-6.3 Astra xhigh; Max only for named consequential decision with reason. |
-| `polysia_routine_executor` | [Routine implementation](.codex/agents/polysia-routine-executor.toml) within settled contracts. |
-| `polysia_executor` | [Complex or high-risk implementation](.codex/agents/polysia-executor.toml) for architecture, protected finance, authority, security, recovery, shared schemas or uncertain cross-component work. Route directly when warranted. |
-| `polysia_reviewer` | [Independent review](.codex/agents/polysia-reviewer.toml) in fresh context for each due gate, including consequential and final acceptance. |
-| Cleanup, evidence collection, deep audit | Built-in [support defaults](.codex/config.toml), not independent acceptance. Justified lighter high/medium effort only for bounded low-risk support. |
+| Routine coordination | Root session; [.codex defaults](.codex/config.toml). |
+| Consequential coordination | GPT-6.3 Astra xhigh; Max only for named consequential decision with reason. |
+| polysia_routine_executor | [Settled contracts](.codex/agents/polysia-routine-executor.toml) |
+| polysia_executor | [Complex/high-risk implementation](.codex/agents/polysia-executor.toml): architecture, protected finance, authority, security, recovery, schemas, uncertain cross-component work. |
+| polysia_reviewer | [Independent review](.codex/agents/polysia-reviewer.toml) in fresh context for each due gate, including final acceptance. |
+| Support | [Built-in defaults](.codex/config.toml) for cleanup, evidence, audit, not acceptance. Lighter high/medium effort only for bounded low-risk work. |
 
-Named TOMLs own delegated settings. Preserve qualified pins until comparable outcomes justify change. Confirm the coordinator override separately. At dispatch verify actual role, model, effort, context origin and checkout. Recheck affected settings on change. On drift suspend and reload the trusted checkout. If a setting is unavailable, use a supported separate session with the approved settings, scope and revision or report the gap.
+TOMLs own delegated settings. At dispatch verify role/model/effort, context origin, trusted checkout and coordinator override; recheck on change. On drift suspend/reload. If unavailable use a separate session with approved settings, scope and revision or report the gap. Qualify changes before adoption.
 
-Delegate only for shorter critical path, focus or independent proof. Group coupled edits; adjust depth/concurrency for actual slots, quotas and contention. Parallel writers: separate worktrees/ports/data, one writer for shared financial contracts, schema, locks and deployment. Worktrees share host privileges/provider limits; record actual isolation. Review: nontrading namespace, actual read-only access where available, no signing credentials.
+Delegate for shorter critical path, focus or independent proof; group coupled edits and match concurrency to actual slots/quotas/contention. Separate worktrees/ports/data for parallel writers, one writer for shared finance, schema, locks/deployment. Worktrees share host privileges/provider limits; record actual isolation. Review in nontrading namespace with enforced read-only access where available and no signing credentials.
 
-Start eligible CI/observation early, continue independent work during bounded waits; native Goals when required/useful within allowance. Track effort, wall time and observable credits separately; reserve review/correction/integration. Apply [cumulative stops](POLYSIA_MASTER_PLAN.md#10-delivery-sequence-and-engineering-harness) before dispatch; no unapproved costs. Require acknowledgment of changed consequential foundation before dependent work.
+Start eligible CI/observation early; work independently during bounded waits. Native Goals when required/useful within allowance. Track effort, wall time and observable credits separately; reserve review/correction/integration. Apply cumulative stops before dispatch, no unapproved costs. Acknowledge changed consequential foundations before dependent work.
 
 ### Execute
 
-For handoffs give the goal, due criteria, revision, owners, worktree, boundaries and stop. Exclude the earlier transcript. Verify the affected environment, permissions and [capabilities](docs/capabilities.md). Acknowledge changed instructions at a safe checkpoint. Choose the sequence and tools that prove the outcome within these limits.
+Handoff only goal, criteria, revision, owner, worktree, boundaries and stop; never previous transcript. Verify environment, authority and relevant tools. Acknowledge changed instructions at safe checkpoint.
 
-- Apply the [reuse policy](POLYSIA_MASTER_PLAN.md#7-reuse-policy-for-the-rest-of-the-product) before substantial new work. Reopen settled decisions only on material evidence.
-- For defects trace the first wrong decision and affected consumers. Pair a rejecting case with a valid neighbor. Respect cumulative stops and report any stalled path and distinct next step.
-- Check affected behavior through the normal entry point, including [rendering](docs/product-interaction-requirements.md#required-check), installed effects, logs and recovery where applicable. Reconstruct only disposable data from canonical sources. Retire obsolete paths and exclusive consumers after equivalent proof. Protect records, obligations, evidence and notices.
-- Keep each change coherent. Record [evidence](POLYSIA_MASTER_PLAN.md#11-acceptance-and-evidence-record) and remaining limits in the owning task or contract. Close completed handoffs.
+- Apply [reuse policy](POLYSIA_MASTER_PLAN.md#7-reuse-policy-for-the-rest-of-the-product); reopen settled choices only on material evidence.
+- Trace first wrong decision and consumers. Pair rejecting case with valid neighbor. Stop/report stalled paths per cumulative limits.
+- Verify actual entry, [rendered task](docs/product-interaction-requirements.md#required-check), installed effects, logs and recovery as applicable. Retire obsolete paths/exclusive consumers after equivalent proof; protect obligations/notices. Rebuild only disposable data.
+- Keep changes coherent and record [evidence and remaining limits](POLYSIA_MASTER_PLAN.md#11-acceptance-and-evidence-record) at owner; close handoff.
 
 ### Review
 
-Use named independent reviewer for due gates. Challenge alternatives, removals, consumers and financial/authority invariants at depth proportional to risk. For UI exercise installed task with realistic data, recovery, accessibility and narrow/desktop layouts. Distinguish performed checks from inspected reports/assumptions. Report requirement/gap, severity, evidence, effect and corrective direction; reuse unchanged proof, recheck affected integrated scope. Never self-accept; record revision, verdict and all failed/unverified/blocked criteria.
+Independent reviewer challenges alternatives, removals, consumers and finance/authority invariants at risk-proportionate depth. Exercise installed UI tasks with realistic data, recovery, accessibility and desktop/phone. Separate actual checks, inspected reports and assumptions. Report gap/requirement, severity, evidence, effect and correction; record revision, verdict and failed/unverified/blocked criteria. Recheck changed integrated scope; no self-acceptance.
 
 ## Edit and test the workspace
 
-Prepare only the dependencies needed by the selected checks using [locked local setup](README.md#preview-discovery). Discovery: [acceptance](docs/acceptance.md#discovery-rankings-and-comparisons), [owners](docs/architecture.md#discovery-delivery); reproduce affected task narrow and desktop. [Browser config](frontend/playwright.config.ts): two isolated local/CI workers, installed effects serial. Inspect `frontend/test-results` before overwritten; receipt has named Discovery hashes. Never commit generated captures/logs.
-
-After integration confirm GitHub merge, fetch `origin/main`, compare topic/main trees. Start from current main; squash/fetch alone does not reset base or obligations. Preserve unique work; never reset dirty/divergent checkout. Retire verified merged local branch only with authority and no unique work/worktree consumer; no implied remote deletion.
-
-Root, prepared shell, no fixture/CI overrides:
+Prepare only selected dependencies from [setup](README.md#preview-discovery); run from root of prepared shell without fixture/CI overrides:
 
 ```sh
 python tools/check.py
 ```
 
-`--preview` selects only. Active staged/unstaged/untracked work takes priority; clean retry covers branch and failed work. Only successful clean full-branch check earns checkpoint. `--since <full-commit-id>` narrows only after checkpoint on same branch/base; invalid fails or broadens. Empty delta on changed branch reports outstanding work, no pass. Nothing due runs nothing. Read owner, imports, selected commands, pending criteria; fix first failure and rerun. Incomplete groups persist in Git directory; changed revision broadens. Exit 2 = incomplete coverage. Missing standard library modules remain due. Local success is partial; never test live target.
+`--preview` selects only. Active staged/unstaged/untracked work takes priority; clean retry covers branch and failed work. Clean successful full-branch check earns checkpoint. `--since <full-commit-id>` narrows only from matching branch/base checkpoint; invalid fails or broadens. Empty delta on changed branch reports pending work, not pass. Nothing due runs nothing. Read commands, owner/imports and pending criteria; fix first failure and rerun. Incomplete groups persist in Git dir; changed revision broadens. Exit 2 = incomplete coverage. Missing stdlib remains due; never test a live installation.
 
-| Change | Affected checks |
+| Change | Focused checks |
 | --- | --- |
-| Guidance | Check local links and anchors, requirement IDs and role bindings. A retired guide alone needs no product suite. Packaged notices require a frontend build. Confirm effective routing in the client when it changes. |
+| Guidance | Links, anchors, requirement IDs, role bindings; verify effective routing when changed. A retired guide alone needs no local product suite; deletion broadens affected qualification. Packaged notices need frontend build. |
 | Policy | [Pricing](polysia/pricing.py), [terms](polysia/strategy_policy.py), [authority](docs/architecture.md#decision-rights), selected callers and independent expected outcomes. |
-| Component/API | Component host without workspace; mixed edits build/affected pages. In frontend `npm run build` verifies/regenerates contracts. After API change use `python -m polysia.api.export` and `python -m polysia.api.export --check`; review wire diff before fingerprint update. |
-| Browser membership | In frontend `npm run required -- inventory`; compare full title paths by mode and successors before changing [runner digests](frontend/tests/check-browser.mjs). Controlled, research, Shadow and execution match independently. [Installed partitions](frontend/tests/partitions.json) stay due on verified targets; installed-only spec edits typecheck/lint locally, leave installed coverage due (exit 2). Filters are diagnostic only. |
+| Component/API | Component host without workspace; mixed edits build/affected pages. Discovery [owners](docs/architecture.md#discovery-delivery), [evidence](docs/acceptance.md#discovery-rankings-and-comparisons), desktop/narrow. `npm run build` verifies/regenerates contracts; API changes: `python -m polysia.api.export` and `python -m polysia.api.export --check`, review wire diff before fingerprint update. |
+| Browser membership | In frontend `npm run required -- inventory`; compare full title paths by mode, successor and [runner digests](frontend/tests/check-browser.mjs). Controlled/research/Shadow/execution match independently. [Installed partitions](frontend/tests/partitions.json) stay due on verified targets; installed-only spec edits typecheck/lint locally (exit 2). Filters diagnostic only. |
 
-For harness edits compare exact base/candidate; set BASE_SHA to verified base; use workflow's Node and Python:
+[Browser config](frontend/playwright.config.ts) owns two isolated workers and serial installed effects. Inspect `frontend/test-results` before overwritten; receipt has named Discovery hashes. Never commit generated logs/captures.
+
+For harness edits use exact base/candidate and workflow Node/Python; set BASE_SHA to verified base:
 
 ```sh
 node tests/host/required-host.js
@@ -63,38 +61,40 @@ python3 -m tests.required_unittest tools/tests
 python3 -m tests.coverage_changes "$BASE_SHA" HEAD
 ```
 
-Required Python: unconditional module-level classes, distinct explicit methods, native fixtures/inheritance, subtests/Hypothesis inside methods, IsolatedAsyncioTestCase for async. Node: literal titles and host assertion plans. Compare reported Python declarations/bodies and Node titles/plans with [native runner](tests/host/required-host.js) before digest updates. From frontend run `npm run architecture`, `npm run verify-contracts`, `npm run verify-browser`. Independently compare sources, fixtures, CI and observed results. Map removed/renamed/excluded/weakened assertions to verified successor or justified retirement; no hidden, conditional, generated or selectively omitted tests.
+Python: unconditional module-level classes, explicit distinct methods, native fixtures/inheritance, subtests/Hypothesis inside methods, IsolatedAsyncioTestCase for async. Node: literal titles and assertion plans. Compare reported declarations/bodies/titles/plans to [native runner](tests/host/required-host.js) before digest updates. Frontend: `npm run architecture`, `npm run verify-contracts`, `npm run verify-browser`. Independently compare sources, fixtures, CI and observed results. Map removed, renamed, excluded or weakened assertions to verified successor/justified retirement; no hidden/conditional/generated/selectively omitted tests.
 
 ### Full Repository check
 
-For unknown impact/release use unfiltered [required CI](.github/workflows/ci.yml) on exact PR revision. Keep first failure/repro; group repeats by assertion/revision/environment/cause. Follow [CI qualification](#ci-qualification) for the installed image, detached core and physical recovery. Preserve ordered effects within each installation. Keep privileged steps out of personal checkouts.
+For unknown impact/release use unfiltered [required CI](.github/workflows/ci.yml) on exact PR revision. Keep first failure/repro; group repeats by assertion/revision/environment/cause. [CI qualification](#ci-qualification) owns release evidence. Preserve ordered effects within a shared installation, keep privileged steps out of personal checkouts.
 
-For local Shadow and Execution, set `POLYSIA_REPLAY_FILE` to a new absolute file in a writable, private temporary directory. Run Shadow first. Mount its result read-only at `/tmp/replay.json` in the test receiver. Use the same host file, QA project and release for Execution. A new Shadow run needs an unused path. [Preflight](frontend/tests/target.mjs) checks the path and handoff before browser work. The receiver checks the database match.
+Local Shadow and Execution: new absolute `POLYSIA_REPLAY_FILE` in writable private temp directory. Run Shadow first; mount result read-only at `/tmp/replay.json` in receiver. Same file, QA project and release for Execution; new path for new Shadow. [Preflight](frontend/tests/target.mjs) verifies handoff, receiver checks DB match.
 
-Before database fixtures verify physical isolation of Compose/database/socket/app/worker/writers/credentials. Exact disposable project (`polysia-ci` or `polysia-` name with distinct `qa` segment), loopback origin, expected 40-hex revision. Verify ready Shadow, Live disabled, embedded revision; explicitly pass project, revision and opt-in flags. CI owns releases and commands.
+Database fixtures: verify physically isolated Compose/database/socket/app/worker/writers/credentials; exact disposable project (`polysia-ci` or name with distinct `qa` segment prefixed `polysia-`), loopback origin, expected 40-hex revision. Verify ready Shadow, Live disabled and embedded revision; explicitly pass project/revision/opt-ins.
 
-Within seven-day receipt retention retrieve `release-receipt-<run>-<attempt>`; match exact revision, image, locked source hashes and all four browser digests. Separately verify provenance, required step conclusions, inventories and teardown.
+After integration confirm GitHub merge, fetch `origin/main`, compare topic/main trees. Start from current main, preserve unique work; squash/fetch alone does not reset base/obligations. Never reset dirty/divergent checkout. Retire merged local branch only with authority and no unique work/worktree consumer; no implied remote deletion.
 
 ## Qualify the harness
 
-After a change to architecture, recovery or engineering practice, give an independent reviewer a neutral practical task at immutable revision, authorized environment, need and success criteria. Have it find owner, perform smallest meaningful check and explain limits. Exclude initiator transcript, proposed implementation and expected findings. Recovery drill: [prerequisites](tools/tests/recovery.py), fresh credential-free QA with only database running.
+After changes to architecture, recovery or engineering practice, give an independent reviewer a neutral practical task at immutable revision, authorized environment and success criteria. Have it find owner, perform smallest meaningful check and explain limits. Exclude initiator transcript, proposed implementation and expected findings. [Recovery drill](tools/tests/recovery.py): credential-free disposable QA with only DB running.
 
-High impact: compare valid and hidden deficient variant in disposable checkout/response. Record detected/missed defects, correction and decisive reproducible input. Correct material miss and rerun fresh; preserve valid regressions. For routing verify loaded config, discovery/dispatch, actual model/effort, independent review and fallback on installed client before adoption. Compare accepted outcome, scope/settings, corrections, elapsed effort and consumption including review/rework on comparable baseline/candidate tasks. Record in existing evidence; state gaps, no unmeasured savings/equivalence claim. Preserve approved pins and gates.
+High impact: compare valid and hidden deficient variant in disposable checkout/response. Record detected/missed defects, correction and decisive reproducible input; correct miss and rerun fresh, preserving valid regressions. For routing verify loaded config, discovery/dispatch, actual model/effort, reviewer independence and fallback on installed client. Compare accepted outcome, scope/settings, corrections, elapsed effort and consumption including review/rework on comparable baseline/candidate tasks. Record in existing evidence, state gaps; no unmeasured savings/equivalence claim. Preserve approved pins/gates.
 
 ## Resume
 
-Check [current state](docs/project-state.md), relevant [acceptance rows](docs/acceptance.md), active task, Git state/revision, running environment and pending obligations. Resume only authorized active mission; at stop report boundary/next action and await owner when required. For changed host/capabilities consult [catalog](docs/capabilities.md) and [runtime](docs/technical-baseline.md). Verify designated disposable Helsinki host, ownership and reprovision authority before rebuilding. No secrets in transcripts; public research needs no private credentials, paid/funded effects require explicit scope.
+Check current state, acceptance rows, active task, Git state/revision, running environment and pending obligations. Resume only authorized active mission. At stop report boundary/next action and await owner when required. For changed host/capabilities consult catalog/runtime. Verify designated disposable Helsinki host, ownership and reprovision authority before rebuilding. No secrets in transcripts; paid/funded effects require explicit scope.
 
 ## CI qualification
 
-Use `python tools/check.py --preview` to see local scope. Product Python needs the release interpreter and locked Grimp. In frontend, use the pinned Node version and `npm run contracts` before graph selection. Local diagnostics cannot replace Repository check. When comparing an export across systems, use `git -c core.autocrlf=false archive` to preserve the committed bytes.
+Product Python needs release interpreter and locked Grimp; frontend graph needs pinned Node and `npm run contracts`. Local diagnostics cannot replace Repository check. Use `git -c core.autocrlf=false archive` to preserve committed bytes.
 
-Quick Install, host and frontend checks start together. The installed test image runs the offline architecture diagnostic. Four [independent jobs](tests/ci/lane.sh) qualify the same build against the [acceptance criteria](docs/acceptance.md#ci-qualification). Backend executes the complete suite. Run CI manually for a full check on a selected revision. Rerun all jobs together because evidence cannot cross attempts.
+Quick Install, host and frontend checks start together; derivative image runs offline architecture checks. Four [independent jobs](tests/ci/lane.sh) qualify the same build against [acceptance](docs/acceptance.md#ci-qualification); backend runs complete suite. Run manually for full selected revision; rerun all jobs together (no cross-attempt evidence).
+
+Within seven-day retention retrieve `release-receipt-<run>-<attempt>`; verify exact revision, image, locked source hashes, all four browser digests, provenance, required conclusions, inventories and teardown.
 
 ### After a merge
 
-Only the [protected base verifier](tests/ci/reuse.py) can confirm integration. It checks a same-repository PR against its exact base, head, merged tree and complete successful workflow. Only application source changes can reuse that run. Missing proof, a direct push or a change to tests, contracts, workflows or build inputs requires full qualification.
+Only [protected verifier](tests/ci/reuse.py) confirms exact same-repository PR base/head/merged tree/complete successful workflow. Only application source changes may reuse. Missing proof, direct push or tests/contracts/workflow/build changes require full qualification.
 
-For an eligible merge, read `integration.json` and retrieve the original candidate by its artifact ID within seven days. Verify the ZIP digest before opening it. Use its `source.tar` and `app.tar.zst` together. Check the original revision in `polysia/release.txt` and the loaded Docker image ID against the receipt. Keep the original identity. If the artifact has expired or a new build is needed, run the full workflow manually on the intended revision. Set `POLYSIA_FORCE_FULL=true` to disable shortcuts.
+Eligible merge: read `integration.json`; retrieve original candidate by artifact ID within seven days, verify ZIP digest before opening. Use its `source.tar` and `app.tar.zst` together; match `polysia/release.txt` and loaded image ID with receipt. Preserve original identity. Expired artifact or new build requires full workflow on intended revision. `POLYSIA_FORCE_FULL=true` disables shortcuts.
 
-Only separately approved, non-operational notes under `docs/notes/` can use the documentation check. Set `POLYSIA_DOCS_APPROVED=true` only after reviewing their scope. Deletions, renames, mixed changes, guidance and shipped files require full checks. Documentation results cannot qualify a product.
+Only separately approved non-operational `docs/notes/` may use documentation check with `POLYSIA_DOCS_APPROVED=true`. Deletions, renames, mixed changes, guidance and shipped files require full checks. Documentation results cannot qualify a product.
