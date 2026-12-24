@@ -8,9 +8,6 @@ supported-markers = [
     "platform_machine == 'x86_64' and sys_platform == 'linux'",
 ]
 
-[options]
-exclude-newer = "2026-12-24T08:49:24Z"
-
 [manifest]
 build-constraints = [{ name = "setuptools", specifier = "==84.2.1" }]
 
