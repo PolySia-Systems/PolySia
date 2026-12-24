@@ -17,7 +17,7 @@ export const spacingOptions = {
   auto: "Auto",
   standard: "Standard",
   compact: "Compact",
-} satisfies Record<NonNullable<Workspace["preferences"]["table_spacing"]>, string>
+} satisfies Record<Workspace["preferences"]["table_spacing"], string>
 export const periods = {
   day: "Day",
   week: "Week",

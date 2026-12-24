@@ -23,7 +23,7 @@ case "$1" in
     if [[ $2 != recovery ]]; then
       zstd -dc browser.zst | tar -C "$RUNNER_TEMP" -xf -
       export PATH="$RUNNER_TEMP/npm/node_modules/.bin:$PATH"
-      test "$(npm --version)" = 12.2.3
+      test "$(npm --version)" = "$(node -p 'require("../polysia-release/tests/host/package.json").engines.npm')"
       if [[ $2 != backend ]]; then
         cd "$RUNNER_TEMP/polysia-release/frontend"
         node node_modules/@playwright/test/cli.js install --with-deps chromium --only-shell

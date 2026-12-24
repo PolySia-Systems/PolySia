@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 set -euo pipefail
-test "$(node --version)" = v26.15.1
 release="$RUNNER_TEMP/polysia-release"
 # Host checks use the checkout. Frontend writes only Docker-ignored
 # dependencies and generated output. Only Quick Install touches Compose.
@@ -15,9 +14,11 @@ host=$!
 (
   trap 'echo "::error::frontend failed at $SECONDS s"' ERR
   cd "$release/frontend"
-  npm install --prefix "$RUNNER_TEMP/npm" --no-fund --no-audit --ignore-scripts npm@12.2.3
+  npm_version=$(node -p 'require("../tests/host/package.json").engines.npm')
+  test "$(node -p 'require("./package.json").packageManager')" = "npm@$npm_version"
+  npm install --prefix "$RUNNER_TEMP/npm" --no-fund --no-audit --ignore-scripts "npm@$npm_version"
   export PATH="$RUNNER_TEMP/npm/node_modules/.bin:$PATH"
-  test "$(npm --version)" = 12.2.3
+  test "$(npm --version)" = "$npm_version"
   npm ci --no-fund --no-audit --ignore-scripts
   npm ci --prefix generator --ignore-scripts --no-fund --no-audit
   npm run lint && touch "$RUNNER_TEMP/lint.ok" || exit 1
@@ -40,10 +41,12 @@ frontend=$!
   image=$(docker inspect -f '{{.Image}}' "$app")
   test "$image" = "$(docker inspect -f '{{.Image}}' "$worker")"
   docker image tag "$image" polysia-ci-tested-app
-  docker compose exec -T app python -c "from importlib.util import find_spec; assert find_spec('hypothesis') is None"
+  docker compose exec -T app python -c "from importlib.util import find_spec; assert not any(find_spec(name) for name in ('hypothesis', 'httpx2', 'grimp', 'setuptools'))"
   time docker build --target uv -t polysia-ci-build-uv .
   time docker build -f tests/Dockerfile --build-context qa-uv=docker-image://polysia-ci-build-uv \
     --build-arg APP_IMAGE=polysia-ci-tested-app -t "$POLYSIA_TEST_IMAGE" .
+  native='import ckzg, hashlib, pathlib; print(hashlib.sha256(pathlib.Path(ckzg.__file__).read_bytes()).hexdigest())'
+  test "$(docker compose exec -T app python -c "$native")" = "$(docker run --rm --network none "$POLYSIA_TEST_IMAGE" python -c "$native")"
   docker run --rm --network none -v "$PWD/tests:/app/tests:ro" "$POLYSIA_TEST_IMAGE" \
     python -m unittest -f tests.test_architecture
   echo "Architecture verified at $SECONDS s"

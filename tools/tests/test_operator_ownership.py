@@ -23,6 +23,7 @@ REVISION = "a" * 40
 IMAGE = "sha256:" + "b" * 64
 DB_IMAGE = "sha256:" + "c" * 64
 MAJOR = workspace.postgres_major(ops.ROOT)
+INCOMPATIBLE_MAJOR = "999"
 DB_REF = f"postgres:{MAJOR}.0-trixie@{DB_IMAGE}"
 PGDATA = f"/var/lib/postgresql/{MAJOR}/docker"
 
@@ -163,13 +164,13 @@ class OperatorOwnership(unittest.TestCase):
                 self.monitor.assert_not_called()
 
     def test_cross_major_and_stopped_service_marker(self):
-        self.services["db"]["Config"]["Image"] = DB_REF.replace(f":{MAJOR}.", ":18.")
+        self.services["db"]["Config"]["Image"] = DB_REF.replace(f":{MAJOR}.", f":{INCOMPATIBLE_MAJOR}.")
         self.rejected("install", "setup", "start")
         self.services["db"] = service("db")
-        self.server = "18|" + PGDATA
+        self.server = INCOMPATIBLE_MAJOR + "|" + PGDATA
         self.rejected("setup", "start", "shadow")
         self.services["db"]["State"]["Running"] = False
-        self.version = "18"
+        self.version = INCOMPATIBLE_MAJOR
         self.rejected("setup", "start")
         self.version = str(MAJOR)
         self.assertEqual(workspace.preflight(PROJECT, "start", "18765"), IMAGE)
@@ -533,7 +534,7 @@ class UpdaterOwnership(unittest.TestCase):
                 "foundation","initialize","research","projections","pricing","public_identity","discovery_schema",
                 "shadow_store","joint_shadow","shadow_evidence","watch_accounts","storage_schema","strategy_policy","backup_contract")),
         })
-        self.server = "18|" + PGDATA
+        self.server = INCOMPATIBLE_MAJOR + "|" + PGDATA
         for name in workspace.COMPATIBLE:
             path = self.new / name
             original = path.read_bytes()
@@ -553,7 +554,7 @@ class UpdaterOwnership(unittest.TestCase):
         self.stage()
 
     def test_stage_rejects_mismatched_runtime_before_tags_or_offer(self):
-        self.server = "18|" + PGDATA
+        self.server = INCOMPATIBLE_MAJOR + "|" + PGDATA
         with self.assertRaisesRegex(self.agent.UpdateError, "running PostgreSQL"):
             self.stage()
         self.server = f"{MAJOR}|{PGDATA}"
@@ -595,7 +596,7 @@ class UpdaterOwnership(unittest.TestCase):
             for item, replacement in ((self.services["db"], {"Id": "replaced"}),
                                       (self.services["db"]["Mounts"][0], {"Name": "foreign_socket"}),
                                       (self.volumes, {PROJECT + "_database": ("changed", "different")}),
-                                      (self.services["db"]["Config"], {"Image": "postgres:18"})):
+                                      (self.services["db"]["Config"], {"Image": f"postgres:{INCOMPATIBLE_MAJOR}"})):
                 with self.subTest(phase=phase), patch.dict(item, replacement), self.assertRaises(self.agent.UpdateError):
                     self.install.replace_services(dict(job, phase=phase), rollback=phase != "staged")
                 self.assertEqual(json.loads(hold.read_text()), {"id": job["id"]})

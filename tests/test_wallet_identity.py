@@ -46,6 +46,7 @@ class WalletIdentity(unittest.TestCase):
             self.lookup(signer,[None])
 
     def test_definitive_result_supersedes_older_inflight_read(self):
+        self.enterContext(patch.object(discovery_data, "public_client", return_value=AsyncMock()))
         started, release = Event(), Event()
         key = ("identity-order", "synthetic")
 

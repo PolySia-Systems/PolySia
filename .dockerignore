@@ -2,6 +2,8 @@
 !Dockerfile
 !pyproject.toml
 !uv.lock
+!tools/
+!tools/sync.py
 !polysia/
 !polysia/**
 !brand/

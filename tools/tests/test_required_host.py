@@ -26,7 +26,7 @@ class RequiredHost(unittest.TestCase):
             with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 shutil.copy("tests/host/required-host.js", root)
-                (root / "package.json").write_text('{"type":"module"}')
+                shutil.copy("tests/host/package.json", root)
                 if source is not None:
                     (root / "sample.test.js").write_text('import test from "node:test";\n' + source)
                 result = subprocess.run(["node", "required-host.js"], cwd=root, capture_output=True,

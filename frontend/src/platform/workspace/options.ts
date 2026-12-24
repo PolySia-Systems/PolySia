@@ -8,7 +8,7 @@ const sameSettings = (a: Options, b: Options) =>
   samePlan(a.preferences, b.preferences) &&
   identical(a.preferences.discovery_layout, b.preferences.discovery_layout) &&
   a.preferences.appearance === b.preferences.appearance &&
-  (a.preferences.table_spacing ?? "auto") === (b.preferences.table_spacing ?? "auto") &&
+  a.preferences.table_spacing === b.preferences.table_spacing &&
   a.preferences.time_zone === b.preferences.time_zone
 export async function saveOptions(body: Options, current: Options) {
   const plan = amounts(body.preferences)

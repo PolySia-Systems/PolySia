@@ -1,5 +1,5 @@
-FROM ghcr.io/astral-sh/uv:0.13.16@sha256:492bbd8e3e2c99944a4c1d7b27710e89394d969552b744997797029223094c09 AS uv
-FROM postgres:19.0-trixie@sha256:ffa9a6909478743bc0d0ad74a0540bba05b2986730665aa4ad8b092ec0422553 AS pgclient
+FROM ghcr.io/astral-sh/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c08003422c4ada0ed87c7edc734ad2358f2c7f AS uv
+FROM postgres:19.0-trixie@sha256:a3b48114862b375a73475637947e96ac529f8833eb805f85e9b3c7257e5f03e8 AS pgclient
 # Only pg_dump and the client libraries absent from the pinned Trixie Python runtime.
 RUN set -eu; mkdir -p /pgclient/lib /pgclient/licenses; \
     cp /usr/lib/postgresql/19/bin/pg_dump /pgclient/; \
@@ -25,10 +25,19 @@ RUN --network=none test ! -e .contracts && test ! -e dist && test ! -e src/gener
     npm run build && \
     find dist -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > /build/assets.sha256
 
-FROM python:3.14.11-slim-trixie@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e AS core
+FROM python:3.15.3-slim-trixie@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a AS runtime
+FROM python:3.15.3-trixie@sha256:75ff2c421ef26d5a83ea3bfa5296d8fb66942745325809744f930547dc74067d AS dependencies
+COPY --from=runtime /usr/local/ /usr/local/
 WORKDIR /app
 COPY pyproject.toml uv.lock ./
-RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv,ro uv sync --locked --no-dev --no-build --no-cache
+COPY tools/sync.py tools/
+RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv,ro \
+    python tools/sync.py && .venv/bin/python -B -c 'import ckzg, nautilus_trader, polymarket'
+
+FROM runtime AS core
+WORKDIR /app
+COPY pyproject.toml uv.lock ./
+COPY --from=dependencies /app/.venv ./.venv
 COPY --from=pgclient /pgclient /opt/pgclient
 COPY polysia ./polysia
 ENV PATH="/app/.venv/bin:${PATH}" PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1

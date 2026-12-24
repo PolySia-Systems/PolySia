@@ -16,7 +16,7 @@ const health = {
   mode: "shadow",
   live_enabled: false,
   environment: workspace,
-  python: "3.14",
+  python: "3.15",
   release: {
     source_revision: revision,
     packages: { "nautilus-trader": "2", "polymarket-client": "public" },
@@ -117,7 +117,7 @@ test("unready is a verified status during a Workspace outage, unrelated errors s
         json: {
           ...health,
           ready: false,
-          schema: 12,
+          schema: 999,
           error: "schema_mismatch",
           diagnostic: {
             ...health.diagnostic,
@@ -131,6 +131,8 @@ test("unready is a verified status during a Workspace outage, unrelated errors s
   await button(page, "Refresh status").click()
   await expect(page.getByRole("heading", { name: "Workspace unavailable" })).toBeVisible()
   await expect(preview).toContainText("schema_mismatch")
+  await button(page, "Service details").click()
+  await expect(page.getByText("Database unknown · Schema 999")).toBeVisible()
   bad = true
   await button(page, "Refresh status").click()
   await expect(page.getByRole("heading", { name: "Readiness unknown" })).toBeVisible()

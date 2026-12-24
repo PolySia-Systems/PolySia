@@ -102,7 +102,8 @@ def integration(repo, pr, tree, get, download):
             "release stamp mismatch")
     # Confirm the byte-level dependency and contract inputs in addition to the tree.
     for path in ("uv.lock", "pyproject.toml", "frontend/package-lock.json", "frontend/generator/package-lock.json",
-                 "contracts/polysia.openapi.json", "frontend/tests/partitions.json"):
+                 "contracts/polysia.openapi.json", "frontend/tests/partitions.json",
+                 "Dockerfile", "tools/sync.py", "tests/Dockerfile", "tests/host/package.json"):
         require(sha256(git("show", f"{sha}:{path}")).hexdigest() == receipt["inputs"][path], "input changed")
     return dict(integration=sha, original_revision=revision, image=receipt["image"], run=key,
                 candidate=receipt["candidate"], receipt_id=evidence["id"], receipt_digest=evidence["digest"])

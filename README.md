@@ -18,7 +18,7 @@ Self-hosted Polymarket research and strategy simulation with NautilusTrader. Exp
 Use Linux x86_64 and the [pinned development tools](docs/technical-baseline.md). In a fresh checkout:
 
 ```sh
-uv sync --locked --no-dev --group test --no-build
+python tools/sync.py --test
 . .venv/bin/activate
 cd frontend
 npm ci --ignore-scripts --no-fund --no-audit

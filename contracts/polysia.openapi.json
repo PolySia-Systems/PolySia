@@ -7558,7 +7558,6 @@
             "type": "string"
           },
           "table_spacing": {
-            "default": "auto",
             "enum": [
               "auto",
               "standard",
@@ -7577,6 +7576,7 @@
           "entry_usd",
           "policy",
           "appearance",
+          "table_spacing",
           "time_zone"
         ],
         "title": "Preferences",

@@ -3,7 +3,7 @@ set -euo pipefail
 image=$(docker inspect -f '{{.Image}}' "$(docker compose ps -q app)")
 docker run --rm --network none "$image" python -m polysia.api.export --stdout | cmp - contracts/polysia.openapi.json
 (
-tar -cf - Dockerfile pyproject.toml uv.lock polysia | docker build --target core -t polysia-ci-core -
+tar -cf - Dockerfile pyproject.toml uv.lock tools/sync.py polysia | docker build --target core -t polysia-ci-core -
 export POLYSIA_TEST_IMAGE=polysia-ci-core
 docker compose -f compose.yaml -f tests/ci.compose.yaml run --rm --no-deps -T -e POLYSIA_CASE_RECEIPT=1 app python - <<'PY' | tee "$RUNNER_TEMP/detached.log"
 import json

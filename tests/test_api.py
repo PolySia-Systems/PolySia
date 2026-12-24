@@ -39,9 +39,9 @@ class Api(unittest.TestCase):
 
         db = Mock()
         db.execute.return_value.fetchall.return_value = []
-        for version in (14, 12):
+        for version in (14, 999):
             db.execute.return_value.fetchone.return_value = ([version], True, True, True, True)
-            expected = dict(ready=True, schema=14) if version == 14 else dict(ready=False, schema=12, error="schema_mismatch")
+            expected = dict(ready=True, schema=14) if version == 14 else dict(ready=False, schema=999, error="schema_mismatch")
             self.assertEqual(storage_status(db), expected)
 
     def test_baseline_surface_distinct_registration_and_finite_scopes(self):
