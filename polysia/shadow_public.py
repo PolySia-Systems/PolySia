@@ -230,6 +230,8 @@ def poll(run_id, *, generation=None):
             if cfg["source"] != "public":
                 raise ValueError("Poll requires an activated public draft")
             owner = PollLedger.INDEPENDENT.claim(db, run_id, state, generation, started)
+        if owner is None:
+            return dict(deferred="unfinished poll held for reconciliation")
         with PollLedger.INDEPENDENT.holding(run_id, owner):
             return poll_owned(guard, run_id, owner, cfg, state)
 

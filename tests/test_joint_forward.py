@@ -200,6 +200,50 @@ class Forward(unittest.TestCase):
         self.round(run,gen)
         self.assertTrue(all(m["gap"] and m["paused"] for m in joint.report(run)["state"]["members"].values()))
 
+    def test_lost_stop_reply_and_stale_owner_cannot_release_or_stop_a_successor(self):
+        import psycopg
+        from polysia.errors import MatchInterrupted
+        from polysia.operating import PollOwner
+        from polysia.shadow_store import PollLedger
+
+        run, generation = self.new()
+        original = PollLedger._stop_owned
+        attempts = []
+
+        def lost_reply(ledger, key, owner):
+            original(ledger, key, owner)
+            attempts.append(owner)
+            if len(attempts) == 1:
+                raise psycopg.OperationalError("lost commit reply")
+
+        with (patch.object(PollLedger, "_stop_owned", lost_reply),
+              patch("polysia.shadow_match_worker.match", side_effect=MatchInterrupted("lost"))):
+            with self.assertRaises(MatchInterrupted):
+                self.round(run, generation, "BUY")
+        state = joint.report(run)["state"]
+        self.assertEqual(attempts, [attempts[0]] * 2)
+        self.assertFalse(state["supervised"])
+        self.assertTrue(all(m["paused"] for m in state["members"].values()))
+        self.assertEqual(state["generation"], generation+1)
+        self.assertEqual([x["action"] for x in state["controls"]].count("unsupervise"), 1)
+        self.assertEqual([x["kind"] for x in state["journal"]], ["approved"])
+        self.assertEqual(Decimal(state["pending"]["reserve_usd"]), Decimal("2.02"))
+        self.assertEqual(Decimal(state["cash_usd"]), Decimal("4.04"))
+        self.assertNotIn((run, generation, True), shadow_worker.subscriptions())
+
+        # Only an explicit control may replace that generation.
+        current = forward.subscribe(run, True)["generation"]
+        with foundation.connect() as db:
+            _, _, fresh = joint._read(db, run, lock=True)
+            owner = PollLedger.SHARED.claim(db, run, fresh, current, self.clock)
+        for stale in (attempts[0], PollOwner(generation, owner.token), PollOwner(current, attempts[0].token)):
+            with self.assertRaises(MatchInterrupted), PollLedger.SHARED.holding(run, stale):
+                raise MatchInterrupted("old process")
+            self.assertEqual(joint.report(run)["state"], fresh)
+        with PollLedger.SHARED.holding(run, owner):
+            pass
+        self.assertIsNone(joint.report(run)["state"]["poll_token"])
+
     def test_one_reader_two_claims_restart_partial_sale_and_settlement(self):
         run, gen = self.new()
         with self.subTest(stage="one public read"):

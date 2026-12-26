@@ -676,5 +676,7 @@ def poll(run, generation):
             if remaining := remaining_poll_ms(state, started):
                 return dict(deferred="poll cadence", retry_after_ms=remaining)
             owner = PollLedger.SHARED.claim(db, run, state, generation, started)
+        if owner is None:
+            return dict(deferred="unfinished poll held for reconciliation")
         with PollLedger.SHARED.holding(run, owner):
             return protected_read(poll_readers(run, owner, cfg, state))

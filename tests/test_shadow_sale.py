@@ -224,6 +224,57 @@ class LaterSale(unittest.TestCase):
         self.assertEqual(Decimal(snapshot["state"]["cash"]), 20)
         self.assertGreater(Decimal(snapshot["state"]["reserved"]), 0)
 
+    def test_unwritten_outage_stop_fences_the_next_poll_until_reconciled(self):
+        from contextlib import contextmanager
+        from polysia import shadow_store, shadow_worker
+        from polysia.errors import EngineUnavailable
+
+        run = self.new("public")
+        buy = trade(1, "BUY")
+        when = buy["received_ms"]
+        with patch("polysia.clock.now_ms", return_value=START):
+            generation = shadow_store.subscribe(run, True)["generation"]
+        self.addCleanup(shadow_store.subscribe, run, False)
+        row = (run, generation, False)
+
+        @contextmanager
+        def bounded():
+            # The match transaction has now rolled back its own row lock.
+            blocker.execute("SELECT id FROM shadow_runs WHERE id=%s FOR UPDATE", (run,))
+            with foundation.connect() as db:
+                db.execute("SET LOCAL lock_timeout='80ms'")
+                yield db
+
+        with foundation.connect() as blocker:
+            with (patch.object(shadow_store, "connect", bounded),
+                  patch("polysia.shadow_cycle.now_ms", return_value=when),
+                  patch("polysia.shadow_public.now_ms", return_value=when),
+                  patch("polysia.shadow_public.fetch", return_value=([buy], False, when, {})),
+                  patch("polysia.shadow_match_worker.match", side_effect=EngineUnavailable("lost")) as native):
+                self.assertEqual(shadow_worker.poll_one(row)["error"], "LockNotAvailable")
+                native.assert_called_once()
+
+        before = report(run, export=True)
+        self.assertTrue(before["state"]["poll_token"])
+        self.assertTrue(before["state"]["pending"])
+        self.assertEqual(Decimal(before["state"]["reserved"]), Decimal("9.999"))
+        with (patch("polysia.shadow_public.now_ms", return_value=when+10001),
+              patch("polysia.shadow_public.fetch") as feed,
+              patch("polysia.shadow_match_worker.match") as native):
+            self.assertIn("deferred", shadow_worker.poll_one(row))
+            self.assertNotIn(row, shadow_worker.subscriptions())
+            feed.assert_not_called()
+            native.assert_not_called()
+        after = report(run, export=True)
+        self.assertEqual(after["intents"], before["intents"])
+        self.assertEqual(after["observations"], before["observations"])
+        self.assertEqual(after["journal"][:-1], before["journal"])
+        self.assertEqual(after["journal"][-1]["kind"], "subscription_stopped")
+        self.assertEqual(after["state"]["generation"], generation+1)
+        self.assertTrue(after["state"]["paused"])
+        for key in ("pending", "cash", "reserved"):
+            self.assertEqual(after["state"][key], before["state"][key])
+
     def test_interrupted_public_buy_waits_for_current_poll(self):
         run = self.new("public")
         buy = trade(1, "BUY")
