@@ -207,7 +207,7 @@ def _record(run_id, event, source, superseded, generation, permit):
         if cfg["policy"] == EXIT_ON_LATER_SALE:
             require_sale_terms(event)
         when = event["received_ms"]
-        isolate = (source == "replay" and event["side"] in ("BUY", "SELL")
+        isolate = (event["side"] in ("BUY", "SELL")
                    and any(item["due_ms"] <= when for item in state["receivables"]))
 
         # Keep the original row lock and the final permit check outside the

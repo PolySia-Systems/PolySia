@@ -224,6 +224,63 @@ class LaterSale(unittest.TestCase):
         self.assertEqual(Decimal(snapshot["state"]["cash"]), 20)
         self.assertGreater(Decimal(snapshot["state"]["reserved"]), 0)
 
+    def test_supervised_admission_failure_keeps_an_undisputed_due_return(self):
+        from polysia import shadow_store, shadow_worker
+
+        def poll_at(second, *rows):
+            when = START + second * 1000 + 100
+            with (patch("polysia.clock.now_ms", return_value=when),
+                  patch("polysia.shadow_cycle.now_ms", return_value=when),
+                  patch("polysia.shadow_public.now_ms", return_value=when),
+                  patch("polysia.shadow_public.fetch", return_value=(list(rows), False, when, {}))):
+                return shadow_worker.poll_one(subscription)
+
+        for policy, side in (("hold_to_resolution", "BUY"), ("exit_on_later_sale", "BUY"),
+                             ("exit_on_later_sale", "SELL")):
+            with self.subTest(policy=policy, side=side):
+                run = self.new("public", policy)
+                with patch("polysia.clock.now_ms", return_value=START):
+                    generation = shadow_store.subscribe(run, True)["generation"]
+                self.addCleanup(shadow_store.subscribe, run, False)
+                subscription = (run, generation, False)
+                buy = trade(11, "BUY")
+                buy["book"].update(bid="0.39", bid_size="10")
+                self.assertEqual(poll_at(11, buy)["decisions"], ["recorded"])
+                terminal = trade(22, "RESOLVE", payout="1")
+                self.assertEqual(poll_at(22, terminal)["decisions"], ["recorded"])
+                other = dict(asset="12", condition="0x"+"3"*64)
+                if side == "SELL":
+                    self.assertEqual(poll_at(42, trade(42, "BUY", **other))["decisions"], ["recorded"])
+                else:
+                    self.assertEqual(poll_at(42)["decisions"], [])
+                self.assertEqual(poll_at(62)["decisions"], [])
+                before = report(run, export=True)
+                due, = before["state"]["receivables"]
+                order = trade(82, side, **other)
+                order["book"].update(bid="0.39", bid_size="10")
+                self.assertEqual(order["received_ms"], due["due_ms"])
+                repeated = dict(terminal, received_ms=due["due_ms"])
+                with (patch.dict("os.environ", POLYSIA_MATCHING_DISABLED="1"),
+                      patch("polysia.shadow_match_worker.match") as native):
+                    self.assertEqual(poll_at(82, repeated, order)["error"], "EngineUnavailable")
+                    self.assertIn("deferred", poll_at(93, order))
+                    native.assert_not_called()
+                after = report(run, export=True)
+                state = after["state"]
+                self.assertEqual(Decimal(state["cash"]), Decimal(before["state"]["cash"]) + Decimal(due["amount"]))
+                self.assertEqual(state["receivables"], [])
+                self.assertEqual(state["cursor_ms"], due["due_ms"])
+                self.assertTrue(state["paused"])
+                self.assertFalse(state["supervised"])
+                self.assertEqual(state["generation"], generation+1)
+                for key in ("pending", "reserved", "admission", "lots"):
+                    self.assertEqual(state.get(key), before["state"].get(key))
+                for key in ("observations", "intents"):
+                    self.assertEqual(after[key], before[key])
+                self.assertEqual(after["journal"][:-2], before["journal"])
+                self.assertEqual([r["kind"] for r in after["journal"][-2:]],
+                                 ["modeled_capital_return", "subscription_stopped"])
+
     def test_unwritten_outage_stop_fences_the_next_poll_until_reconciled(self):
         from contextlib import contextmanager
         from polysia import shadow_store, shadow_worker
