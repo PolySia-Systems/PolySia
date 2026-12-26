@@ -14,7 +14,7 @@ from polysia import (
     backup_web,
     diagnostics,
     discovery_data,
-    discovery_schema,
+    discovery_workspace,
     foundation,
     graphical,
     perps,
@@ -181,7 +181,7 @@ def backup():
 
 
 def appearance():
-    return discovery_schema.initial_appearance
+    return discovery_workspace.initial_appearance
 
 
 @assets.get("/")

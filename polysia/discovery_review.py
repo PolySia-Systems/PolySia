@@ -11,7 +11,7 @@ from fractions import Fraction
 from itertools import combinations
 from typing import Annotated, Literal
 
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from polysia import discovery_cost, discovery_peers
 from polysia import discovery_sample as sample
@@ -45,6 +45,13 @@ class Review(Strict):
     source: Publication
     later: Later = None
     addresses: Annotated[list[Address], Field(max_length=SLOTS)] = Field(default_factory=list)
+
+    @field_validator("addresses")
+    @classmethod
+    def distinct(cls, addresses):
+        if len(set(addresses)) != len(addresses):
+            raise WorkspaceError(Failure.INVALID, "Choose distinct wallets from this observation.")
+        return addresses
 
 
 class Track(Strict):
@@ -788,7 +795,7 @@ def check(earlier, later, wallet, updates):
 
 
 def report(review, frame, following=None):
-    if len(set(review.addresses)) != len(review.addresses) or not set(review.addresses) <= frame.population:
+    if not set(review.addresses) <= frame.population:
         raise WorkspaceError(Failure.INVALID, "Choose distinct wallets from this observation.")
     arms, slots, audit = frame.decisions()
     if frame.record and (frame.record["slots"] != slots or frame.record["audit"] != audit):
@@ -971,7 +978,7 @@ def suggestion(source, frame, decision, report=None):
 
 def decision_link(evidence, draft, terms_id, now):
     """Compare the reviewed draft with a saved budget receipt, preserving its original date."""
-    from polysia.discovery_schema import observation_identity
+    from polysia.discovery_models import observation_identity
 
     record = evidence.get("budget_review")
     if (

@@ -9,8 +9,8 @@ from polysia import (
     discovery_detail,
     discovery_search,
     discovery_review,
-    discovery_timing,
-    discovery_schema as store,
+    drafts,
+    discovery_workspace as store,
     explore,
     selection_review,
     wallet_positions,
@@ -19,10 +19,9 @@ from polysia.api.query_types import AddressQuery
 from polysia.api import models as m
 from polysia.api.boundary import ERRORS, Operation, operation
 from polysia.errors import Failure, WorkspaceError
-from polysia.preview import illustrate, with_preview
-from polysia.strategy_terms import review_stamp, rules as review_rules, save_reference
+from polysia.preview import illustrate
 from polysia.discovery_models import SelectionReceipt
-from polysia.strategy_models import DraftCreate, DraftEdit, PersistedDraft
+from polysia.strategy_models import CreateReviewedDraft, DraftCreate, DraftEdit, EditReviewedDraft, PersistedDraft
 
 router = APIRouter(prefix="/api", route_class=Operation, responses=ERRORS, tags=["Research", "Browser"])
 
@@ -91,12 +90,9 @@ def assess(
     if body.later and not body.source:
         raise WorkspaceError(Failure.INVALID, "Choose the original check before comparing later results.")
     if body.source:
-        request = discovery_review.Review.model_validate(
-            body.model_dump(include={"source", "addresses", "later"}, exclude_unset=True)
-        )
-        report, frame = discovery_search.review(request, for_assessment=True)
+        report, frame = discovery_search.review(body, for_assessment=True)
         advice = partial(discovery_review.suggestion, report.source, frame, report=report)
-    return explore.shortlist(body.model_dump(exclude={"source", "later"}),
+    return explore.shortlist(body,
                              illustrations=illustrations == "1", advice=advice)
 
 
@@ -132,46 +128,19 @@ def entry_example(body: m.EntryExample):
 
 @router.post("/preview", **operation("preview", "preview", response_model=m.Preview))
 def preview(body: DraftCreate | DraftEdit):
-    draft = body.model_dump(exclude_unset=True)
-    rendered = with_preview(draft)
-    with store.connect() as db:
-        db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-        instance = store.database_instance(db)
-        store.check_edit(db, instance, draft)
-        review = review_stamp(instance, "save", draft, rendered["terms_id"])
-        proposal = {}
-        saved = db.execute("""SELECT evidence, floor(extract(epoch FROM clock_timestamp())*1000)::bigint
-            FROM discovery_selections WHERE family='predictions' AND address=%s""", (draft["address"],)).fetchone()
-        if saved:
-            decision = discovery_review.decision_link(saved[0],draft,rendered["terms_id"],saved[1])
-            if decision:
-                proposal["decision"] = decision
-        timing = discovery_timing.retained(db, draft, rendered["terms_id"], selection=saved)
-        if timing is not None:
-            proposal["timing"] = timing
-        if body.revision:
-            from polysia.foundation import validate_mode
-            validate_mode()
-            receipt = db.execute("SELECT terms_id FROM draft_receipts WHERE draft_id=%s AND revision=%s",
-                                 (body.id, body.revision)).fetchone()
-            if receipt and receipt[0] == rendered["terms_id"]:
-                proposal["live"] = dict(draft=body.id, revision=body.revision, terms_id=receipt[0],
-                                        mode="live", decision="disabled", authorized_debit="0", account=None)
-        return dict(proposal, base=draft, rules=review_rules(body.policy), preview=rendered["preview"], terms_id=rendered["terms_id"],
-                    review=review, save_reference=save_reference(review),
-                    activation_review=review_stamp(instance, "activate", draft, rendered["terms_id"]) if body.revision else None)
+    return drafts.preview(body)
 
 
 @router.get("/draft-receipt", **operation("draftReceipt", response_model=m.DraftResult))
 def saved_transition(query: Annotated[m.DraftLookup, Query()]):
     if int(query.revision) > 2147483647:
         raise WorkspaceError(Failure.INVALID, "Enter a valid saved revision.")
-    return {"receipt": store.draft_receipt(query.draft, int(query.revision))}
+    return {"receipt": drafts.draft_receipt(query.draft, int(query.revision))}
 
 
 @router.post("/draft", **operation("draft", "save", response_model=PersistedDraft))
-def save_draft(body: m.CreateReviewedDraft | m.EditReviewedDraft):
-    return store.save_draft(body.model_dump(exclude={"review"}, exclude_unset=True), review=body.review)
+def save_draft(body: CreateReviewedDraft | EditReviewedDraft):
+    return drafts.save_draft(body)
 
 
 @router.get(

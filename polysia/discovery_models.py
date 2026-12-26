@@ -1,13 +1,28 @@
 """Discovery research grants, table layout, selections and linked workspace runs."""
 
+import hashlib
+import json
 from typing import Annotated, Literal, get_args
 
 from pydantic import Field, ValidationError, model_validator
 
+from polysia.errors import Failure, WorkspaceError
 from polysia.search_contract import MAX_RUNS, MIN_RUNS
 from polysia.strategy_models import Allocation
 from polysia.strategy_policy import HOLD_TO_RESOLUTION
 from polysia.value_types import Address, Family, Identifier, SavedRevision, Strict, choice
+
+
+class Comparison(Allocation):
+    addresses: Annotated[
+        list[Address], Field(min_length=1, max_length=3, json_schema_extra={"uniqueItems": True})
+    ]
+
+    @model_validator(mode="after")
+    def distinct(self):
+        if len(set(self.addresses)) != len(self.addresses):
+            raise WorkspaceError(Failure.INVALID, "A wallet occurs more than once in this comparison.")
+        return self
 
 
 class ResearchTrial(Allocation):
@@ -93,3 +108,26 @@ class LinkedRun(Strict):
     name: str
     source: Literal["public", "replay"]
     start_ms: Annotated[int, Field(ge=0)]
+
+
+# Export these exclusions to the browser. New fields participate in identity by default.
+OBSERVATION_TEXT = {
+    "observation": ["source", "reason", "primary_reason"],
+    "sample": ["source", "reason"],
+    "metric": ["meaning"],
+}
+
+
+def observation_identity(evidence, kind):
+    def immutable(record, scope):
+        return {key: value for key, value in record.items() if key not in OBSERVATION_TEXT[scope]}
+
+    facts = immutable(evidence, "observation")
+    facts.pop("observation_id", None)
+    if "definitions" in facts:
+        facts["definitions"] = {metric: immutable(value, "metric")
+                                for metric, value in facts["definitions"].items()}
+    if "sample" in facts:
+        facts["sample"] = immutable(facts["sample"], "sample")
+    encoded = json.dumps([kind, facts], sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(encoded.encode()).hexdigest()

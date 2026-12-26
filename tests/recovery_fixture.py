@@ -9,7 +9,8 @@ from uuid import UUID, uuid4, uuid5
 
 from polysia import discovery_data, explore, joint_forward, joint_shadow
 from tests.research_fixture import PublicObservations, review as stamp, reviewed, save_draft, save_selection
-from polysia.discovery_schema import observation_identity, save_budget_review, update_settings, workspace
+from polysia.discovery_models import observation_identity
+from polysia.discovery_workspace import save_budget_review, update_settings, workspace
 from polysia.foundation import connect, validate_mode
 from polysia.shadow_cycle import replay
 from polysia.shadow_report import report

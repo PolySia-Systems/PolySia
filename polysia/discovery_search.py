@@ -544,6 +544,8 @@ def review(request, *, for_assessment=False):
 
 def publication(point, follow_up=None, *, for_assessment=False):
     """Read only the chosen versions from one grant. Never substitute the newest check."""
+    if follow_up is not None and (not point.cycle or follow_up.cycle <= point.cycle):
+        raise conflict()
     with connect() as db, db.cursor(row_factory=dict_row) as cur:
         cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         row = cur.execute(VALIDATED + f""" WHERE s.id=(
@@ -578,8 +580,6 @@ def publication(point, follow_up=None, *, for_assessment=False):
             if initial[3] and "trial" in row["scope"] and not for_assessment:
                 initial[1]["schedule"], _ = comparison_history(cur,row,point.cycle,point.cycle,None)
             return initial, None
-        if not point.cycle or follow_up.cycle<=point.cycle:
-            raise conflict()
         later = snapshot(follow_up.cycle,follow_up.revision)
         if (not initial[3] or not later[3] or initial[3]>=later[3] or later[2]<initial[2]
                 or datetime_ms(later[0][2])<=initial[3]):

@@ -9,6 +9,7 @@ from psycopg.types.json import Jsonb
 from polysia import joint_coverage, joint_exposure, strategy_policy as policy_rules
 from polysia.shadow_evidence import require_sale_terms
 from polysia import clock, shadow_store
+from polysia.draft_records import locked_draft
 from polysia.errors import SharedAccountMissing
 from polysia.joint_identity import snapshot_digest
 from polysia.public_identity import compatible_outcome, same_condition, outcome_key
@@ -33,16 +34,12 @@ def create_schema(db):
 def load_members(db, revisions):
     members = {}
     for key, revision in sorted(revisions.items()):
-        row = db.execute("SELECT revision,address,name,budget_usd,entry_usd,policy,sizing,rules "
-                         "FROM discovery_drafts WHERE id=%s FOR SHARE", (key,)).fetchone()
-        if not row or row[0] != revision or row[5] not in EXIT_POLICIES:
+        draft = locked_draft(db, key)
+        if not draft or draft["revision"] != revision or draft["policy"] not in EXIT_POLICIES:
             raise ValueError("Missing, revised or unsupported draft. Choose a current Predictions strategy revision.")
-        members[key] = dict(revision=revision, leader=row[1], name=row[2], budget_usd=str(row[3]),
-                            entry_usd=str(row[4]), policy=row[5])
-        if row[6] is not None:
-            members[key]["sizing"] = row[6]
-        if row[7] is not None:
-            members[key]["rules"] = row[7]
+        draft.pop("id")
+        draft["leader"] = draft.pop("address")
+        members[key] = draft
     return members
 
 

@@ -1,7 +1,7 @@
 """An inactive draft's source-time question over retained independent receipts."""
 from collections import defaultdict
 
-from polysia import discovery_copy, discovery_schema, strategy_policy as policy
+from polysia import discovery_copy, discovery_models, strategy_policy as policy
 from polysia.public_identity import outcome_key, token_id
 
 
@@ -68,7 +68,7 @@ def retained(db, draft, terms_id, *, selection=None):
         evidence = selection[0]
         origin = evidence.get("discovery")
         if origin:
-            accuracy = discovery_schema.observation_identity(
+            accuracy = discovery_models.observation_identity(
                 {k:v for k,v in evidence.items() if k not in ("budget_review","first_budget_review")}, "standing")
             if evidence.get("observation_id") != accuracy:
                 return

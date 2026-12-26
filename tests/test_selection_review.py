@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
-from polysia import web, discovery_data as data, discovery_schema as store, selection_review as review
+from polysia import web, discovery_data as data, discovery_workspace as store, selection_review as review
 from polysia.errors import Failure, WorkspaceError
 
 

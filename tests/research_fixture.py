@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from psycopg import sql
 
-from polysia import discovery_data, discovery_schema, explore
+from polysia import discovery_data, discovery_workspace, explore
 from polysia.foundation import connect
 
 
@@ -143,19 +143,23 @@ def save_selection(fields):
     query = dict(address=address,period=period,family="predictions")
     with patch.object(explore,"standing",return_value=provider):
         observed = explore.wallet(**query)
-    return discovery_schema.save_observation(dict(query,observation_id=observed["observation_id"]))
+    return discovery_workspace.save_observation(dict(query,observation_id=observed["observation_id"]))
 
 
 def review(draft, action="save"):
     from polysia.strategy_terms import review_stamp, terms_id
     from polysia.strategy_models import DraftInput
     fields = DraftInput.model_validate({k: draft[k] for k in DraftInput.model_fields if k in draft}).model_dump(exclude_unset=True)
-    with discovery_schema.connect() as db:
-        return review_stamp(discovery_schema.database_instance(db), action, fields, terms_id(fields))
+    with discovery_workspace.connect() as db:
+        return review_stamp(discovery_workspace.database_instance(db), action, fields, terms_id(fields))
 
 
 def save_draft(draft):
-    return discovery_schema.save_draft(draft, review=review(draft))
+    from polysia.drafts import save_draft as persist
+    from polysia.strategy_models import CreateReviewedDraft, EditReviewedDraft
+
+    model = EditReviewedDraft if draft["revision"] else CreateReviewedDraft
+    return persist(model.model_validate(dict(draft, review=review(draft))))
 
 
 def reviewed(create, *args, **kwargs):

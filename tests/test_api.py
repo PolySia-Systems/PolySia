@@ -17,10 +17,10 @@ from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
-from polysia import diagnostics, discovery_schema, web
+from polysia import diagnostics, discovery_workspace, web
 from polysia.api import research
 from polysia.api.export import document
-from polysia.discovery_schema import observation_identity
+from polysia.discovery_models import observation_identity
 from tests.research_fixture import PublicObservations, WALLETS, draft
 
 ORIGIN = "http://localhost"
@@ -32,6 +32,17 @@ class Api(unittest.TestCase):
     def setUpClass(cls):
         cls.app = web.application(provider=PublicObservations)
         cls.client = cls.enterClassContext(TestClient(cls.app, base_url=ORIGIN, headers={"origin": ORIGIN}))
+
+    def test_preview_prose_cannot_set_review_identity(self):
+        from polysia.drafts import with_preview
+        from polysia.strategy_models import DraftCreate
+        from polysia.strategy_terms import terms_id
+
+        value = DraftCreate.model_validate(draft()).model_dump(exclude_unset=True)
+        expected = terms_id(value)
+        with patch("polysia.drafts.describe", return_value="Presentation only"):
+            self.assertEqual(with_preview(value), dict(value, terms_id=expected, preview="Presentation only"))
+        self.assertNotEqual(terms_id(value | {"entry_usd": "1.01"}), expected)
 
     def test_search_admission_and_tape_boundaries(self):
         from polysia.api.models import StartSearch
@@ -58,6 +69,24 @@ class Api(unittest.TestCase):
         self.assertEqual(read_tape(text), text[1:-1])
         with self.assertRaises(WorkspaceError):
             read_tape(text + " ")
+
+    def test_shortlist_rejects_impossible_scope_before_publication_or_provider(self):
+        address = "0x" + "a" * 40
+        point = dict(reference="a586336b-aafc-461d-bcbe-8d15e082102b", cycle=2, revision="a" * 64)
+        body = dict(addresses=[address], budget_usd="5", entry_usd="5.00", policy="hold_to_resolution")
+        later = dict(cycle=2, revision="b" * 64)
+        with (patch("polysia.discovery_search.connect") as db, patch("polysia.explore.market_sample") as provider):
+            for change, status in (
+                (dict(source=point, addresses=[address, "0x" + "A" * 40]), 400),
+                (dict(source=point, addresses=[]), 400), (dict(source=point, entry_usd="5.01"), 400),
+                (dict(later=later), 400), (dict(source=point, later=later), 409),
+                (dict(source=point | {"cycle": 3}, later=later), 409),
+            ):
+                with self.subTest(change=change):
+                    response = self.client.post("/api/research-shortlist", json=body | change)
+                    self.assertEqual(response.status_code, status, response.text)
+            db.assert_not_called()
+            provider.assert_not_called()
 
     def test_readiness_requires_the_installed_schema(self):
         from unittest.mock import Mock
@@ -160,11 +189,11 @@ class Api(unittest.TestCase):
             reply = self.client.get("/api/explore-board?family=combos&sort=" + sort)
             self.assertEqual(reply.status_code, expected, reply.text[:150])
         with patch.object(
-            discovery_schema,
+            discovery_workspace,
             "update_settings",
             return_value={
                 "revision": 1,
-                "preferences": discovery_schema.DEFAULT_PREFERENCES,
+                "preferences": discovery_workspace.DEFAULT_PREFERENCES,
                 "period": "week",
             },
         ) as change:
@@ -213,7 +242,7 @@ class Api(unittest.TestCase):
         receipt = dict(address=WALLETS[0], family="predictions", name="A", revision=2, visible=True)
         with (
             patch.object(diagnostics, "_enqueue"),
-            patch.object(discovery_schema, "edit_selection", return_value=receipt) as edit,
+            patch.object(discovery_workspace, "edit_selection", return_value=receipt) as edit,
         ):
             result = self.client.post(
                 "/api/selection-edit", content=payload, headers={"content-type": "application/json"}
@@ -250,7 +279,7 @@ class Api(unittest.TestCase):
 
             with (
                 self.subTest(field=field, token=raw),
-                patch.object(discovery_schema, "capture", side_effect=observation_identity) as capture,
+                patch.object(discovery_workspace, "capture", side_effect=observation_identity) as capture,
                 TestClient(web.application(provider=Mixed), base_url=ORIGIN) as client,
             ):
                 response = client.post(
@@ -344,7 +373,7 @@ class Api(unittest.TestCase):
         with (
             patch.object(diagnostics, "_signals", diagnostics.instruments(signals, metrics)),
             patch.object(diagnostics, "_enqueue") as events,
-            patch.object(discovery_schema, "capture", return_value="a" * 64) as captures,
+            patch.object(discovery_workspace, "capture", return_value="a" * 64) as captures,
             TestClient(app, base_url=ORIGIN) as client,
             ThreadPoolExecutor(2) as pool,
         ):

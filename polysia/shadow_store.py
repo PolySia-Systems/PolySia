@@ -2,13 +2,15 @@
 
 import re
 from decimal import Decimal
-from polysia.clock import now_ms
-from polysia.errors import RunMissing
-from polysia.operating import READER_LIMIT
 from typing import NamedTuple
 from uuid import UUID, uuid4
 
 from psycopg.types.json import Jsonb
+
+from polysia import clock
+from polysia.draft_records import locked_draft
+from polysia.errors import RunMissing
+from polysia.operating import READER_LIMIT
 from polysia.strategy_policy import EXIT_ON_LATER_SALE, EXIT_POLICIES, affordable
 from polysia.foundation import connect, control_stamp, database_instance, required_package_version, validate_mode
 from polysia.strategy_terms import review_stamp, terms_id
@@ -160,7 +162,7 @@ def reader_snapshot(db):
     """, (READER_LIMIT + 1,)).fetchall()
     if any(slots not in (1, 2) for _, _, slots, _ in rows) or sum(row[2] for row in rows) > READER_LIMIT:
         raise ValueError("Inconsistent supervised reader state")
-    return dict(observed_ms=now_ms(), limit=READER_LIMIT, occupied=sum(row[2] for row in rows),
+    return dict(observed_ms=clock.now_ms(), limit=READER_LIMIT, occupied=sum(row[2] for row in rows),
                 holders=[dict(target=str(key), mode=mode, slots=slots, last_poll_ms=poll)
                          for key, mode, slots, poll in rows])
 
@@ -212,7 +214,7 @@ def set_subscription(db, run_id, enabled, *, expected=None):
         return state
     if enabled:
         reserve_subscription_slots(db, 1)
-    when = now_ms()
+    when = clock.now_ms()
     if not enabled:
         cancel_unsent(db, run_id, state, "subscription removed", when)
         state["paused"] = True
@@ -236,16 +238,9 @@ def activate_draft(draft_id, revision, *, review, supervised=False):
     draft_id = str(UUID(str(draft_id)))
     with connect() as db:
         db.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,7302))", (draft_id,))
-        row = db.execute("SELECT revision,address,budget_usd,entry_usd,policy,name,sizing,rules "
-                         "FROM discovery_drafts WHERE id=%s FOR SHARE", (draft_id,)).fetchone()
-        if not row or row[0] != revision:
+        draft = locked_draft(db, draft_id)
+        if not draft or draft["revision"] != revision:
             raise ValueError("Draft missing or revised; reload its preview before activation")
-        draft = dict(id=draft_id, revision=row[0], address=row[1], budget_usd=format(row[2], "f"),
-                     entry_usd=format(row[3], "f"), policy=row[4], name=row[5])
-        if row[6] is not None:
-            draft["sizing"] = row[6]
-        if row[7] is not None:
-            draft["rules"] = row[7]
         from polysia.strategy_policy import supplied_only
         if supplied_only(draft):
             raise ValueError("Public activity lacks the required action or market evidence. Use supplied Replay.")
@@ -257,8 +252,10 @@ def activate_draft(draft_id, revision, *, review, supervised=False):
                               "ORDER BY (config->>'start_ms')::bigint,id LIMIT 1", (draft_id, str(revision))).fetchone()
         if existing:
             return existing[0]
-        run_id = create(db, leader=row[1], budget=row[2], entry=row[3], policy=row[4], source="public",
-                        start_ms=now_ms(), sizing=row[6], rules=row[7], draft={"id": draft_id, "revision":revision, "name":row[5]})
+        run_id = create(db, leader=draft["address"], budget=Decimal(draft["budget_usd"]),
+                        entry=Decimal(draft["entry_usd"]), policy=draft["policy"], source="public",
+                        start_ms=clock.now_ms(), sizing=draft.get("sizing"), rules=draft.get("rules"),
+                        draft={"id": draft_id, "revision": revision, "name": draft["name"]})
         if supervised:
             set_subscription(db, run_id, True)
         return run_id

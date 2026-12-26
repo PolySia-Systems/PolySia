@@ -92,7 +92,7 @@ def main(argv=None):
         case "supervise" | "unsupervise":
             result = subscribe(args.run, args.action == "supervise", expected=args.version)
         case "review":
-            from polysia.discovery_schema import workspace
+            from polysia.discovery_workspace import workspace
             from polysia.strategy_terms import review_stamp
             result = next((d for d in workspace()["drafts"] if d["id"] == str(args.draft)), None)
             if result is None:

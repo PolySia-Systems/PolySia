@@ -8,13 +8,16 @@ from typing import NamedTuple
 
 import psycopg
 import re
-from polysia import perps as perps_provider, value_types
+from pydantic import ValidationError
+
+from polysia import perps as perps_provider
+from polysia.discovery_models import Comparison
 
 from polymarket.errors import UnexpectedResponseError
 from polymarket.models.data.activity import TradeActivity
 
-from polysia import discovery_data as data, discovery_sample, discovery_schema as store, public_books
-from polysia.strategy_policy import affordable, EXIT_ON_LATER_SALE, EXIT_POLICIES
+from polysia import discovery_data as data, discovery_sample, discovery_workspace as store, public_books
+from polysia.strategy_policy import EXIT_ON_LATER_SALE
 from polysia.shadow_capacity import entry_capacity, sale_capacity
 from polysia.pricing import MAX_AMOUNT, SIZE_PLACES, PriceIssue, number, milliseconds, MAX_DELAY_MS, MAX_INTENTS, executable_price, fee, fixed_entry
 from polysia.public_identity import public_trade_key, decimal_text
@@ -302,21 +305,25 @@ def assess_entry(sample,entry,policy,now):
                             "The actual fill can be smaller or absent."), quote, "fit"
 
 
-def shortlist(body, *, illustrations=False, advice=None):
-    if set(body)!={"addresses","budget_usd","entry_usd","policy"}:
-        raise WorkspaceError(Failure.INVALID,"Supply the explicit research list, exact budget, entry allowance and holding policy.")
-    addresses = body["addresses"]
-    if not isinstance(addresses,list) or not 1<=len(addresses)<=3:
-        raise WorkspaceError(Failure.INVALID,"Choose one to three Predictions wallets for this comparison.")
-    addresses = [value_types.address_value(a) for a in addresses]
-    if len(set(addresses))!=len(addresses):
-        raise WorkspaceError(Failure.INVALID,"A wallet occurs more than once in this comparison.")
-    budget = value_types.money(body["budget_usd"],"budget")
-    entry = value_types.money(body["entry_usd"],"per-entry allowance")
-    policy = body["policy"]
-    if policy not in EXIT_POLICIES or not affordable(entry, budget):
-        raise WorkspaceError(Failure.INVALID,"Choose a supported holding policy and an entry within the stated budget.")
-
+def shortlist(body: Comparison | dict, *, illustrations=False, advice=None):
+    if not isinstance(body, Comparison):
+        try:
+            body = Comparison.model_validate(body)
+        except ValidationError as error:
+            field = error.errors(include_input=False)[0]["loc"]
+            if field and field[0] == "addresses":
+                message = ("Enter a wallet address beginning with 0x and containing 40 hexadecimal digits."
+                           if len(field) > 1 else "Choose one to three Predictions wallets for this comparison.")
+            elif field and field[0] in ("entry_usd", "budget_usd"):
+                label = "budget" if field[0] == "budget_usd" else "per-entry allowance"
+                message = f"Enter {label} as a positive dollar amount with up to two decimal places."
+            elif field and field[0] != "policy":
+                message = "Supply the explicit research list, exact budget, entry allowance and holding policy."
+            else:
+                message = "Choose a supported holding policy and an entry within the stated budget."
+            raise WorkspaceError(Failure.INVALID, message) from None
+    addresses = body.addresses
+    budget, entry, policy = body.budget_usd, body.entry_usd, body.policy
     approvals = sale_capacity()["entry_intents"] if policy == EXIT_ON_LATER_SALE else MAX_INTENTS
     capacity = entry_capacity("initial_budget", budget, entry, approvals)
 

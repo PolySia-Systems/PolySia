@@ -11,7 +11,7 @@ from polysia.discovery_capture import Automatic, ComparisonPanel
 from polysia.discovery_review import DecisionLink, Later, Publication, Suggestion
 from polysia.search_contract import ATTEMPTS_PER_CHECK, METHOD, MAX_ATTEMPTS, MAX_CYCLES, MAX_MINUTES
 from polysia.pricing import MAX_DELAY_MS, MAX_INTENTS
-from polysia.discovery_models import ResearchTrial, DiscoveryLayout, LinkedRun, SelectionReceipt
+from polysia.discovery_models import Comparison, ResearchTrial, DiscoveryLayout, LinkedRun, SelectionReceipt
 from polysia.strategy_models import Allocation, EntryExample, DraftCreate, DraftEdit, PersistedDraft, Policy
 from polysia.value_types import (
     Address,
@@ -374,12 +374,9 @@ class Detail(Observed):
     reason: str | None
 
 
-class Compare(Allocation):
+class Compare(Comparison):
     source: Publication = None
     later: Later = None
-    addresses: Annotated[
-        list[Address], Field(min_length=1, max_length=3, json_schema_extra={"uniqueItems": True})
-    ]
 
 
 class Levels(Strict):
@@ -707,11 +704,3 @@ class DraftReceipt(Strict):
 
 class DraftResult(Strict):
     receipt: DraftReceipt | None
-
-
-class CreateReviewedDraft(DraftCreate):
-    review: ObservationId
-
-
-class EditReviewedDraft(DraftEdit):
-    review: ObservationId

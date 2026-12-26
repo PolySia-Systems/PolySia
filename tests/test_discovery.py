@@ -14,7 +14,7 @@ from psycopg import sql
 from polymarket.errors import TransportError
 from polymarket.models.data.leaderboard import TraderLeaderboardEntry
 
-from polysia import web, discovery_data as data, discovery_schema as store
+from polysia import web, discovery_data as data, discovery_schema, discovery_workspace as store, drafts
 from polysia.foundation import connect
 from polysia.strategy_models import DraftInput
 from polysia.errors import Failure, WorkspaceError
@@ -172,9 +172,9 @@ class PostgresTests(unittest.TestCase):
         with connect() as db:
             db.execute(sql.SQL("CREATE SCHEMA {}").format(schema))
         self.addCleanup(self.drop, schema)
-        with patch.object(store, "connect", scoped):
+        with patch.object(store, "connect", scoped), patch.object(drafts, "connect", scoped):
             with scoped() as db:
-                store.create_schema(db)
+                discovery_schema.create_schema(db)
                 from polysia import shadow_store
                 shadow_store.create_schema(db)
             body = DraftInput.model_validate(draft()).model_dump(exclude_unset=True)

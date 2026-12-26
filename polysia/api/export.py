@@ -4,7 +4,7 @@ import argparse
 import json
 from pathlib import Path
 
-from polysia import diagnostics, discovery_schema, pricing, preview, shadow_store, strategy_terms
+from polysia import diagnostics, discovery_models, discovery_schema, pricing, preview, shadow_store, strategy_terms
 from polysia.operating import POLL_INTERVAL_MS
 from polysia import search_contract as grants
 from polysia.shadow_evidence import MAX_TAPE_BYTES
@@ -32,7 +32,7 @@ def document():
         },
     }
     schema["x-workspace-defaults"] = dict(discovery_schema.DEFAULT_PREFERENCES,period=discovery_schema.DEFAULT_PERIOD)
-    schema["x-observation-text"] = discovery_schema.OBSERVATION_TEXT
+    schema["x-observation-text"] = discovery_models.OBSERVATION_TEXT
     schema["x-operator-signals"] = {
         "actions": diagnostics.ACTIONS,
         "scan_interval_ms": POLL_INTERVAL_MS,

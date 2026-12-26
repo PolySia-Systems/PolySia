@@ -10,6 +10,23 @@ from polysia.public_identity import market_facts, same_condition
 from polysia.value_types import Identifier, ObservationId, Strict
 
 
+class ExecutionProgress(Strict):
+    outstanding: int
+    oldest: Time | None
+    latest: Time | None
+
+
+def progress(db,wallet,entries,fills):
+    pending = {key for key,_,status,_,_ in entries if status!="closed"}
+    pending.update(i for i, trades in fills.items() if any(f["kind"] == "fill" for f in trades.values()))
+    oldest,latest = db.execute("""SELECT
+        min(booked_at) FILTER(WHERE evidence->>'kind'='approved' AND intent=ANY(%s::uuid[])),
+        max(booked_at) FILTER(WHERE evidence->>'kind' IN ('order','reconcile','settled','void'))
+        FROM execution_events WHERE wallet=%s""",(sorted(pending),wallet)).fetchone()
+    return ExecutionProgress(outstanding=len(pending),oldest=oldest.isoformat() if oldest else None,
+                    latest=latest.isoformat() if latest else None)
+
+
 class ShadowReference(Strict):
     account: Identifier
     snapshot: ObservationId

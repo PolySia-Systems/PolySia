@@ -173,3 +173,11 @@ class PersistedDraft(DraftInput):
     terms_id: ObservationId
     revision: SavedRevision
     preview: Annotated[str, Field(min_length=1)]
+
+
+class CreateReviewedDraft(DraftCreate):
+    review: ObservationId
+
+
+class EditReviewedDraft(DraftEdit):
+    review: ObservationId
