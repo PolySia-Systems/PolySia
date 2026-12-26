@@ -29,7 +29,7 @@ from polysia.public_identity import (
     token_id,
 )
 from polysia.value_types import Address, Asset, Strict
-from polysia.shadow_evidence import MAX_TAPE_BYTES, MarketInterval, MAX_EVENTS, Payout, ShadowBook, validate_replay
+from polysia.shadow_evidence import MAX_TAPE_BYTES, MarketInterval, MAX_EVENTS, Payout, RecordedTape, ShadowBook
 from polysia.clock import DAY
 from polysia.pricing import SETTLEMENT_MS
 
@@ -422,8 +422,7 @@ def recording(batch, address, public):
         items = sorted(items + settlement_clocks(items, batch.end_ms), key=lambda e: e["received_ms"])
         require(len({e["id"] for e in items}) == len(items))
         require(len(json.dumps(items, separators=(",", ":")).encode()) <= MAX_TAPE_BYTES)
-        validate_replay(items)
-        return items
+        return RecordedTape(items)
 
     try:
         ordinary = tape(events)

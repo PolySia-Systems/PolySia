@@ -203,13 +203,110 @@ class ShadowCycle(unittest.TestCase):
         book = event("bad")["book"]
         broken = [dict(book={k: v for k, v in book.items() if k != missing})
                   for missing in ("ask", "ask_size", "bid", "bid_size")]
-        for change in (dict(price="-0.1"), dict(price=0.5), dict(shares=False), dict(extra=0), *broken):
+        for change in (dict(price="-0.1"), dict(price=0.5), dict(shares=False), dict(extra=0), dict(leader="0x" + "b" * 40), *broken):
             bad = event("bad", "SELL", **change)
             with self.assertRaises(ValueError):
                 observe(public, bad, source="public")
             with self.assertRaises(ValueError):
                 replay(run, [event("valid"), bad])
             self.assertEqual(before, [report(key, export=True) for key in (public, run)])
+
+    def test_replay_snapshots_nested_values_before_the_first_commit(self):
+        from polysia import shadow_cycle as cycle
+
+        run = self.run_id()
+        later = event("later", "SELL", offset=2000, tags=["original"])
+        later["fragments"] = [dict(id="part", shares="100", source_ms=later["source_ms"], price="0.39")]
+        expected = json.loads(json.dumps(later))
+        write = cycle.record_observation
+
+        def edit(db, key, row):
+            write(db, key, row)
+            if row["id"] == "first":
+                later["book"]["bid"] = "0.37"
+                later["fragments"][0]["shares"] = "90"
+                later["tags"][0] = "edited"
+
+        with patch.object(cycle, "record_observation", side_effect=edit):
+            replay(run, [event("first", "TICK"), later])
+        with foundation.connect() as db:
+            stored, = db.execute("SELECT event FROM shadow_observations WHERE run_id=%s AND source_id='later'",
+                                 (run,)).fetchone()
+        self.assertEqual(stored, expected)
+        self.assertNotEqual(stored, later)
+
+    def test_replay_obeys_the_locked_exit_policy_after_admission(self):
+        from polysia import shadow_cycle as cycle
+
+        run = self.run_id()
+        notice = event("frozen", "SELL", sale_policy="hold_to_resolution")
+        original = cycle.read
+
+        def changed(db, key, **options):
+            cfg, state = original(db, key, **options)
+            if options.get("locked"):
+                cfg["policy"] = "exit_on_later_sale"
+            return cfg, state
+
+        with patch.object(cycle, "read", side_effect=changed), self.assertRaisesRegex(ValueError, "Invalid source"):
+            replay(run, [notice])
+        self.assertEqual(report(run, export=True)["observations"], [])
+
+    def test_tick_recovers_prior_approval_but_idle_and_failed_commits_never_match(self):
+        from polysia import shadow_cycle as cycle
+
+        run = self.run_id()
+        transaction = cycle.observation_transaction
+
+        @contextmanager
+        def rollback(permit):
+            with transaction(permit) as db:
+                yield db
+                raise RuntimeError("commit failed")
+
+        with patch.object(cycle, "recover", wraps=recover) as matches:
+            self.assertEqual(replay(run, [event("empty", "TICK")])["decisions"], ["recorded"])
+            matches.assert_not_called()
+            buy = event("pending", offset=2000)
+            with patch.object(cycle, "observation_transaction", rollback), self.assertRaisesRegex(RuntimeError, "commit"):
+                replay(run, [buy])
+            matches.assert_not_called()
+            self.assertFalse(report(run, export=True)["intents"])
+            self.assertEqual(observe(run, buy), "recorded")
+            self.assertEqual(replay(run, [event("later", "TICK", offset=3000)])["decisions"], ["recorded"])
+            matches.assert_called_once()
+            self.assertEqual(replay(run, [buy])["decisions"], ["duplicate"])
+            matches.assert_called_once()
+        saved = report(run, export=True)
+        self.assertEqual((len(saved["intents"]), Decimal(saved["state"]["cash"])), (1, Decimal("15.96")))
+        self.assertEqual(saved["state"]["reserved"], "0")
+        self.assertIsNone(saved["state"]["pending"])
+
+    def test_new_approval_after_idle_commit_has_its_own_durable_recovery(self):
+        from polysia import shadow_cycle as cycle
+
+        run = self.run_id()
+        transaction = cycle.observation_transaction
+        interrupt = True
+
+        @contextmanager
+        def interleaved(permit):
+            nonlocal interrupt
+            with transaction(permit) as db:
+                yield db
+            if interrupt:
+                interrupt = False
+                # A separate writer commits, then crashes before its match.
+                self.assertEqual(observe(run, event("new", offset=2000)), "recorded")
+
+        with patch.object(cycle, "observation_transaction", interleaved):
+            self.assertEqual(replay(run, [event("idle", "TICK")])["decisions"], ["recorded"])
+        saved = report(run, export=True)
+        self.assertTrue(saved["state"]["pending"])
+        self.assertGreater(Decimal(saved["state"]["reserved"]), 0)
+        self.assertEqual(recover(run)["fills"][0]["size"], "10.00")
+        self.assertEqual(recover(run), "idle")
+        self.assertEqual(Decimal(report(run)["state"]["cash"]), Decimal("15.96"))
 
     def test_workspace_controls_check_source_under_lock_before_reporting(self):
         from fastapi.testclient import TestClient

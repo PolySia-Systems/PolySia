@@ -61,6 +61,15 @@ def save(db, run_id, state):
     db.execute("UPDATE shadow_runs SET state=%s WHERE id=%s", (Jsonb(state), run_id))
 
 
+def replay_terms(db, run_id):
+    """Only immutable source terms are needed before checking the batch."""
+    row = db.execute("SELECT config->>'source',config->>'leader',config->>'policy' "
+                     "FROM shadow_runs WHERE id=%s", (run_id,)).fetchone()
+    if not row:
+        raise RunMissing("Shadow run not found")
+    return row
+
+
 def read(db, run_id, *, locked=False, permit=None):
     row = db.execute("SELECT config,state FROM shadow_runs WHERE id=%s" + (" FOR UPDATE" if locked else ""),
                      (run_id,)).fetchone()

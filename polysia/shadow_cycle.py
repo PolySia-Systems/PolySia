@@ -11,7 +11,7 @@ from polysia.strategy_policy import EXIT_ON_LATER_SALE
 from polysia.foundation import connect, validate_mode
 from polysia.public_identity import condition_key, outcome_key, sale_policy_identity, ambiguous_sale, public_trade_key, same_source_facts
 from polysia.shadow_capacity import omitted_sale, ordinary_room, quarantined_future_sale, remember_omitted_sale
-from polysia.shadow_evidence import MAX_EVENTS, resolution_conflict, require_sale_terms, validate_observation
+from polysia.shadow_evidence import MAX_EVENTS, Observation, SaleNoticeObservation, resolution_conflict, require_sale_terms, validate_observation
 from polysia.pricing import SETTLEMENT_MS, resolution_value
 from polysia.clock import now_ms
 from polysia.shadow_store import (
@@ -22,6 +22,7 @@ from polysia.shadow_store import (
     check_generation,
     control_version,
     read,
+    replay_terms,
     save,
 )
 
@@ -167,7 +168,9 @@ def settle_due(db, run_id, state, when):
         else:
             state["cash"] = format(D(state["cash"]) + D(item["amount"]), "f")
             append(db, run_id, "modeled_capital_return", when, item)
+    changed = len(remaining) != len(state["receivables"])
     state["receivables"] = remaining
+    return changed
 
 
 @contextmanager
@@ -181,11 +184,23 @@ def observation_transaction(permit):
 def observe(run_id, event, *, source="replay", superseded=False, generation=None, permit=None):
     """Persist each source identity once. Commit approval before the separate match step."""
     validate_mode()
-    validate_observation(event)
-    when = event["received_ms"]
-    observed = event["source_ms"]
-    asset = event["asset"]
-    side = event["side"]
+    delivery = validate_observation(event)
+    decision, _ = _record(run_id, delivery, source, superseded, generation, permit)
+    return decision
+
+
+def _process_observation(run_id, event, *, source, superseded=False, generation=None, permit=None):
+    """Match only after the recording committed with a new or prior pending intent."""
+    validate_mode()
+    if type(event) not in (Observation, SaleNoticeObservation):
+        raise TypeError("Expected admitted observation")
+    decision, pending = _record(run_id, event, source, superseded, generation, permit)
+    if pending:
+        recover(run_id, generation=generation, permit=permit)
+    return decision
+
+
+def _record(run_id, event, source, superseded, generation, permit):
     with observation_transaction(permit) as db:
         cfg, state = read(db, run_id, locked=True, permit=permit)
         check_generation(state, generation)
@@ -193,131 +208,144 @@ def observe(run_id, event, *, source="replay", superseded=False, generation=None
             raise ValueError("Input source or leader differs from run snapshot")
         if cfg["policy"] == EXIT_ON_LATER_SALE:
             require_sale_terms(event)
-        if side == "RESOLVE" and cfg["policy"] == EXIT_ON_LATER_SALE:
-            issue = terminal_identity_issue(event, state["lots"].get(asset))
-            if issue:
-                return omit_delivery(db, run_id, state, event, issue)
-        existing = db.execute("SELECT event FROM shadow_observations WHERE run_id=%s AND source_id=%s",
-                              (run_id, event["id"])).fetchone()
-        # A provider may redeliver the same trade under a different source ID.
-        trade_key = public_trade_key(event) if source == "public" and not existing else None
-        if trade_key:
-            candidates = db.execute("SELECT event FROM shadow_observations WHERE run_id=%s "
-                                    "AND lower(event->>'transaction')=%s AND event->>'asset'=%s",
-                                    (run_id, trade_key[0], event["asset"]))
-            existing = next((row for row in candidates if public_trade_key(row[0]) == trade_key), None)
-        if existing:
-            # Delivery time and a later book can differ on an overlap. Source facts must agree.
-            keys = ("source_ms", "asset", "side", "price", "shares", "payout", "leader")
-            if cfg["policy"] == EXIT_ON_LATER_SALE:
-                keys += ("condition", "outcome_index", "transaction")
-            if source == "public" and side == "RESOLVE":
-                # Providers can refresh the same terminal result at a later update time.
-                keys = tuple(field for field in keys if field != "source_ms")
-            if not same_source_facts(existing[0], event, keys):
-                cancel_sale = False
-                if cfg["policy"] == EXIT_ON_LATER_SALE and state["pending"]:
-                    pending_source = db.execute("SELECT intent->>'source_id' FROM shadow_intents WHERE id=%s",
-                                                (state["pending"],)).fetchone()[0]
-                    cancel_sale = pending_source == existing[0]["id"]
-                cancel_unsent(db, run_id, state, "conflicting observation identity", when, include_sale=cancel_sale)
-                state["gap"] = True
-                save(db, run_id, state)
-                append(db, run_id, "conflicting_identity", when, dict(source_id=event["id"]))
-                return "conflicting observation identity; resume after review"
-            return "duplicate"
+        decision = _record_locked(db, run_id, cfg, state, event, source, superseded)
+        return decision, decision == "recorded" and bool(state["pending"])
+
+
+def _record_locked(db, run_id, cfg, state, event, source, superseded):
+    when = event["received_ms"]
+    observed = event["source_ms"]
+    asset = event["asset"]
+    side = event["side"]
+    if side == "RESOLVE" and cfg["policy"] == EXIT_ON_LATER_SALE:
+        issue = terminal_identity_issue(event, state["lots"].get(asset))
+        if issue:
+            return omit_delivery(db, run_id, state, event, issue)
+    existing = db.execute("SELECT event FROM shadow_observations WHERE run_id=%s AND source_id=%s",
+                          (run_id, event["id"])).fetchone()
+    # A provider may redeliver the same trade under a different source ID.
+    trade_key = public_trade_key(event) if source == "public" and not existing else None
+    if trade_key:
+        candidates = db.execute("SELECT event FROM shadow_observations WHERE run_id=%s "
+                                "AND lower(event->>'transaction')=%s AND event->>'asset'=%s",
+                                (run_id, trade_key[0], event["asset"]))
+        existing = next((row for row in candidates if public_trade_key(row[0]) == trade_key), None)
+    if existing:
+        # Delivery time and a later book can differ on an overlap. Source facts must agree.
+        keys = ("source_ms", "asset", "side", "price", "shares", "payout", "leader")
         if cfg["policy"] == EXIT_ON_LATER_SALE:
-            usage = state["admission"]
-            limit = usage.get("entry_capture_closed") or ordinary_room(cfg, state, event)
-            if limit:
-                lot = state["lots"].get(asset)
-                held_sale = side == "SELL" and lot and not lot["resolved"] and D(lot["size"]) > 0
-                terminal = side == "RESOLVE" and lot and not lot["resolved"] and observed <= when
-                due_tick = (side == "TICK" and state["floor_ms"] < observed <= when and when >= state["cursor_ms"]
-                            and any(item["due_ms"] <= when and item["asset"] not in state.get("disputes", {})
-                                    for item in state["receivables"]))
-                if terminal:
-                    booked = max(when, state["cursor_ms"])
-                    reason = decide(db, run_id, cfg, state, dict(event, received_ms=booked), False)
-                    if reason is not None:
-                        return omit_delivery(db, run_id, state, event, reason)
-                    state["cursor_ms"] = booked
-                    settle_due(db, run_id, state, booked)
+            keys += ("condition", "outcome_index", "transaction")
+        if source == "public" and side == "RESOLVE":
+            # Providers can refresh the same terminal result at a later update time.
+            keys = tuple(field for field in keys if field != "source_ms")
+        if not same_source_facts(existing[0], event, keys):
+            cancel_sale = False
+            if cfg["policy"] == EXIT_ON_LATER_SALE and state["pending"]:
+                pending_source = db.execute("SELECT intent->>'source_id' FROM shadow_intents WHERE id=%s",
+                                            (state["pending"],)).fetchone()[0]
+                cancel_sale = pending_source == existing[0]["id"]
+            cancel_unsent(db, run_id, state, "conflicting observation identity", when, include_sale=cancel_sale)
+            state["gap"] = True
+            save(db, run_id, state)
+            append(db, run_id, "conflicting_identity", when, dict(source_id=event["id"]))
+            return "conflicting observation identity; resume after review"
+        return "duplicate"
+    if cfg["policy"] == EXIT_ON_LATER_SALE:
+        usage = state["admission"]
+        limit = usage.get("entry_capture_closed") or ordinary_room(cfg, state, event)
+        if limit:
+            lot = state["lots"].get(asset)
+            held_sale = side == "SELL" and lot and not lot["resolved"] and D(lot["size"]) > 0
+            terminal = side == "RESOLVE" and lot and not lot["resolved"] and observed <= when
+            due_tick = (side == "TICK" and state["floor_ms"] < observed <= when and when >= state["cursor_ms"]
+                        and any(item["due_ms"] <= when and item["asset"] not in state.get("disputes", {})
+                                for item in state["receivables"]))
+            if terminal:
+                booked = max(when, state["cursor_ms"])
+                reason = decide(db, run_id, cfg, state, dict(event, received_ms=booked), False)
+                if reason is not None:
+                    return omit_delivery(db, run_id, state, event, reason)
+                state["cursor_ms"] = booked
+                settle_due(db, run_id, state, booked)
+                record_observation(db, run_id, event)
+                save(db, run_id, state)
+                return "recorded"
+            if held_sale:
+                # Preserve executable evidence after ordinary capture fills. Only an
+                # approval consumes this holding's renewable sale allowance.
+                if not state["floor_ms"] < observed <= when or when < state["cursor_ms"]:
+                    reason = "outside active observation window"
+                else:
+                    settle_due(db, run_id, state, when)
+                    state["cursor_ms"] = when
+                    reason = decide(db, run_id, cfg, state, event, False)
+                if reason is None:
                     record_observation(db, run_id, event)
                     save(db, run_id, state)
                     return "recorded"
-                if held_sale:
-                    # Preserve executable evidence after ordinary capture fills. Only an
-                    # approval consumes this holding's renewable sale allowance.
-                    if not state["floor_ms"] < observed <= when or when < state["cursor_ms"]:
-                        reason = "outside active observation window"
-                    else:
-                        settle_due(db, run_id, state, when)
-                        state["cursor_ms"] = when
-                        reason = decide(db, run_id, cfg, state, event, False)
-                    if reason is None:
-                        record_observation(db, run_id, event)
-                        save(db, run_id, state)
-                        return "recorded"
-                    remember_omitted_sale(lot, event, MAX_DELAY_MS)
-                    return omit_delivery(db, run_id, state, event, reason)
-                if not terminal and not due_tick:
-                    if not usage.get("entry_capture_closed"):
-                        cancel_unsent(db, run_id, state, limit, when)
-                        usage["entry_capture_closed"] = limit
-                        state.update(capacity_reached=True, paused=True)
-                        append(db, run_id, "observation_capacity", when, dict(reason=limit))
-                    return omit_delivery(db, run_id, state, event, limit)
-        elif db.execute("SELECT count(*) FROM shadow_observations WHERE run_id=%s", (run_id,)).fetchone()[0] >= MAX_OBSERVATIONS:
-            if not state.get("capacity_reached"):
-                state.update(capacity_reached=True, paused=True)
-                append(db, run_id, "observation_capacity", when, dict(max_observations=MAX_OBSERVATIONS))
-                save(db, run_id, state)
-            # Preserve the finite tail of existing obligations when new input is full.
-            lot = state["lots"].get(asset)
-            final_resolution = side == "RESOLVE" and lot and not lot["resolved"]
-            due_tick = side == "TICK" and any(item["due_ms"] <= when for item in state["receivables"])
-            if not final_resolution and not due_tick:
-                return "run observation limit; entries closed, settlement monitored"
-        record_observation(db, run_id, event)
-        cutoff = state["floor_ms"] if side == "BUY" or cfg["policy"] == EXIT_ON_LATER_SALE else cfg["start_ms"]
-        if side in ("BUY", "SELL") and ("interrupted_ms" in state or observed <= state.get("recovered_ms", 0)):
-            return journal_skip(db, run_id, event, "observed during interruption · awaiting a fresh opportunity")
-        if observed > when or (side != "RESOLVE" and (observed <= cutoff or when < state["cursor_ms"])):
-            if "admission" in state:
-                save(db, run_id, state)
-            return journal_skip(db, run_id, event, "outside active observation window")
-        when = max(when, state["cursor_ms"])
-        state["cursor_ms"] = when
-        settle_due(db, run_id, state, when)
-        limited = state.get("intent_limit")
-        reason = decide(db, run_id, cfg, state, dict(event, received_ms=when), superseded)
+                remember_omitted_sale(lot, event, MAX_DELAY_MS)
+                return omit_delivery(db, run_id, state, event, reason)
+            if not terminal and not due_tick:
+                if not usage.get("entry_capture_closed"):
+                    cancel_unsent(db, run_id, state, limit, when)
+                    usage["entry_capture_closed"] = limit
+                    state.update(capacity_reached=True, paused=True)
+                    append(db, run_id, "observation_capacity", when, dict(reason=limit))
+                return omit_delivery(db, run_id, state, event, limit)
+    elif db.execute("SELECT count(*) FROM shadow_observations WHERE run_id=%s", (run_id,)).fetchone()[0] >= MAX_OBSERVATIONS:
+        if not state.get("capacity_reached"):
+            state.update(capacity_reached=True, paused=True)
+            append(db, run_id, "observation_capacity", when, dict(max_observations=MAX_OBSERVATIONS))
+            save(db, run_id, state)
+        # Preserve the finite tail of existing obligations when new input is full.
+        lot = state["lots"].get(asset)
+        final_resolution = side == "RESOLVE" and lot and not lot["resolved"]
+        due_tick = side == "TICK" and any(item["due_ms"] <= when for item in state["receivables"])
+        if not final_resolution and not due_tick:
+            return "run observation limit; entries closed, settlement monitored"
+    record_observation(db, run_id, event)
+    cutoff = state["floor_ms"] if side == "BUY" or cfg["policy"] == EXIT_ON_LATER_SALE else cfg["start_ms"]
+    if side in ("BUY", "SELL") and ("interrupted_ms" in state or observed <= state.get("recovered_ms", 0)):
+        return journal_skip(db, run_id, event, "observed during interruption Â· awaiting a fresh opportunity")
+    if observed > when or (side != "RESOLVE" and (observed <= cutoff or when < state["cursor_ms"])):
+        if "admission" in state:
+            save(db, run_id, state)
+        return journal_skip(db, run_id, event, "outside active observation window")
+    when = max(when, state["cursor_ms"])
+    advanced = when != state["cursor_ms"]
+    state["cursor_ms"] = when
+    settled = settle_due(db, run_id, state, when)
+    limited = state.get("intent_limit")
+    decision_event = event if when == event["received_ms"] else dict(event, received_ms=when)
+    reason = decide(db, run_id, cfg, state, decision_event, superseded)
+    # Same-clock hold notices, clocks and unsupported activity change no ledger
+    # state of their own. Later-sale capacity accounting still has to persist.
+    if advanced or settled or side in ("BUY", "RESOLVE") or "admission" in state:
         save(db, run_id, state)
-        if not reason:
-            return "recorded"
-        return journal_skip(db, run_id, event, reason, intent_limit=not limited and state.get("intent_limit"))
+    if not reason:
+        return "recorded"
+    return journal_skip(db, run_id, event, reason, intent_limit=not limited and state.get("intent_limit"))
 
 
 def replay(run_id, events, *, permit=None):
     if not isinstance(events, list) or not 1 <= len(events) <= MAX_EVENTS:
         raise ValueError(f"Supply a finite array of 1 to {MAX_EVENTS} observations")
     with connect() as db:
-        cfg, _ = read(db, run_id)
-    if cfg["source"] != "replay":
+        source, leader, policy = replay_terms(db, run_id)
+    if source != "replay":
         raise ValueError("JSON replay is only available to replay runs")
-    for event in events:
-        validate_observation(event, sale_policy=cfg["policy"] == EXIT_ON_LATER_SALE)
+    later = policy == EXIT_ON_LATER_SALE
+    deliveries = tuple(validate_observation(event, sale_policy=later) for event in events)
+    if any(event["leader"] != leader for event in deliveries):
+        raise ValueError("Input source or leader differs from run snapshot")
     # Later reliable sales already in the same delivered batch can supersede an unsent entry.
     decisions = []
-    for event in events:
-        superseded = (cfg["policy"] == EXIT_ON_LATER_SALE and event.get("side") == "BUY" and any(
-                sale.get("side") == "SELL" and sale.get("leader") == cfg["leader"]
-                and sale.get("asset") == event.get("asset") and sale.get("received_ms") == event["received_ms"]
-                and event["source_ms"] <= sale["source_ms"] <= sale["received_ms"] for sale in events))
-        decision = observe(run_id, event, superseded=superseded, permit=permit)
-        if decision == "recorded":
-            recover(run_id, permit=permit)
-        decisions.append(decision)
+    for event in deliveries:
+        superseded = (later and event["side"] == "BUY" and any(
+                sale["side"] == "SELL" and sale["leader"] == leader
+                and sale["asset"] == event["asset"] and sale["received_ms"] == event["received_ms"]
+                and event["source_ms"] <= sale["source_ms"] <= sale["received_ms"] for sale in deliveries))
+        decisions.append(_process_observation(run_id, event, source="replay", superseded=superseded, permit=permit))
     return dict(decisions=decisions, run=str(run_id))
 
 

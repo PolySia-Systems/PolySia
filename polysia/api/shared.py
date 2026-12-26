@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Query
-from pydantic import BeforeValidator, Field, Json, WithJsonSchema, model_validator
+from pydantic import AfterValidator, BeforeValidator, Field, Json, WithJsonSchema, model_validator
 
 from polysia.errors import SharedAccountMissing
 from polysia import joint_forward, joint_period, joint_shadow, joint_source, joint_workspace
@@ -13,7 +13,7 @@ from polysia.api.query_types import Cursor, Day, Page, Run
 from polysia.errors import Failure, WorkspaceError, decode
 from polysia.strategy_models import CopySize, CopyRules, Policy
 from polysia.value_types import choice, Address, Identifier, Money, ObservationId, SavedRevision, Strict
-from polysia.shadow_evidence import MAX_TAPE_BYTES, ReplayTape
+from polysia.shadow_evidence import MAX_TAPE_BYTES, RecordedTape, ReplayTape
 from polysia.clock import bounds
 from polysia.shadow_store import ReaderLimit
 
@@ -100,6 +100,7 @@ class Replay(Start):
     tape: Annotated[
         ReplayTape,
         BeforeValidator(read_tape, json_schema_input_type=Json[ReplayTape]),
+        AfterValidator(RecordedTape._from_deliveries),
         Field(description=f"Replay observations encoded as JSON. UTF-8 limit {MAX_TAPE_BYTES // 1024} KiB."),
     ]
 
@@ -279,7 +280,7 @@ def prepare(body, proof):
     if isinstance(body, Recording):
         return commit(joint_shadow.create, *args, None, None, recorded=(UUID(body.source), body.window),
                       review=proof, receipt=True)
-    return commit(joint_shadow.create, *args, body.start_ms, body.model_dump(exclude_unset=True)["tape"],
+    return commit(joint_shadow.create, *args, body.start_ms, body.tape,
                   review=proof, receipt=True, weights=body.weights)
 
 

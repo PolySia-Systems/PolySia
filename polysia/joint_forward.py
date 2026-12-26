@@ -18,8 +18,7 @@ from polysia.joint_tape import SALE_PRIORITY, canonical_revisions, schedule
 from polysia.public_identity import condition_key, same_condition, public_trade_key, same_source_facts
 from polysia.shadow_capacity import omitted_sale, quarantined_future_sale, remember_omitted_sale
 from polysia.pricing import MAX_DELAY_MS, fresh_evidence, number
-from polysia.shadow_evidence import resolution_conflict
-from polysia.shadow_evidence import validate_observation
+from polysia.shadow_evidence import public_page, resolution_conflict
 from polysia.clock import now_ms
 from polysia.operating import remaining_poll_ms
 from polysia.shadow_store import ObsoletePoll, PollOwner, check_generation, reserve_subscription_slots
@@ -149,9 +148,7 @@ async def read_one(leader, floor, lots):
             issue = None
         except shadow_public.ActivityUnavailable as exc:
             rows, clipped, received, resolutions, issue = exc.rows, False, exc.received, exc.resolutions, str(exc)
-        for row in rows:
-            validate_observation(row, sale_policy=True)
-        return rows, clipped, received, resolutions, issue
+        return public_page(rows, sale_policy=True), clipped, received, resolutions, issue
     except Exception as exc:
         return [], False, now_ms(), {}, type(exc).__name__
 
@@ -503,7 +500,7 @@ def step(db, run, request, cfg, state, rows_by_wallet, issues, owner, result=Non
         elif event["received_ms"] < state["clock_ms"]:
             decision = "receipt predates committed shared decisions"
         elif event["source_ms"] <= state["members"][key].get("recovered_ms", 0):
-            decision = "observed during interruption · awaiting a fresh opportunity"
+            decision = "observed during interruption Â· awaiting a fresh opportunity"
         elif terminal or leader in issues or when - event["source_ms"] > MAX_DELAY_MS:
             decision = "expired, incomplete or terminal public evidence"
         elif not revalidated(event, rows_by_wallet[leader]):
