@@ -22,7 +22,7 @@ def check_grant(command):
     required = ATTEMPTS_PER_CHECK * command.cycles
     duration = 1 + MINUTES_PER_ADDITIONAL_CHECK * (command.cycles - 1)
     if command.units < required or command.minutes < duration:
-        raise WorkspaceError(Failure.INVALID, "Allow three attempts per check and enough time between checks.")
+        raise WorkspaceError(Failure.INVALID, f"Allow {ATTEMPTS_PER_CHECK} attempts per check and enough time between checks.")
     needs_spare = command.units <= required and any(getattr(command, field) for field in SPARE_ATTEMPT)
     if command.enrich and (command.cycles < SCHEDULED_CYCLES or needs_spare):
         raise WorkspaceError(Failure.INVALID, "Additional public details require a schedule and spare allowance.")

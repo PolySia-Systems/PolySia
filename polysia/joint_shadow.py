@@ -8,7 +8,7 @@ from psycopg.types.json import Jsonb
 
 from polysia import joint_coverage, joint_exposure, strategy_policy as policy_rules
 from polysia.shadow_evidence import require_sale_terms
-from polysia import clock, shadow_store
+from polysia import clock
 from polysia.draft_records import locked_draft
 from polysia.errors import SharedAccountMissing
 from polysia.joint_identity import snapshot_digest
@@ -17,7 +17,7 @@ from polysia.strategy_policy import EXIT_ON_LATER_SALE, EXIT_POLICIES, HOLD_TO_R
 from polysia.foundation import connect, control_stamp, database_instance, required_package_version, validate_mode
 from polysia.lifetime import instance_stamp
 from polysia.joint_tape import PRIORITY, SALE_PRIORITY, canonical_request, current_book, schedule
-from polysia.pricing import SETTLEMENT_MS, resolution_value, open_cost, MAX_DELAY_MS, executable_price, fee, entry_target
+from polysia.pricing import SETTLEMENT_SECONDS, SETTLEMENT_MS, resolution_value, open_cost, MAX_DELAY_MS, executable_price, fee, entry_target
 from polysia.public_identity import sale_policy_identity, ambiguous_sale
 
 
@@ -143,7 +143,7 @@ def create(run, drafts, cash, start_ms, events, *, review, recorded=None, receip
                       members=members, priority=SALE_PRIORITY if sale_leaders else PRIORITY,
                       schedule=schedule(request, members), engine=f"NautilusTrader {required_package_version('nautilus-trader')}",
                       fee_model="1% of gross, rounded up to 0.000001 simulated USD",
-                      settlement_model="Payout becomes spendable at the first event at least 60 seconds after receipt.",
+                      settlement_model=f"Payout becomes spendable at the first event at least {SETTLEMENT_SECONDS} seconds after receipt.",
                       valuation="Open shares are unmarked. Outcomes apply only to this replay.")
         view = check_start(db, run, config["mode"], request, members, review)
         if view:

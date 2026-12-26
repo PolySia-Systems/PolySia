@@ -1,5 +1,6 @@
 """Owner archive format and restore validation."""
 
+from polysia.search_contract import SCHEDULED_CYCLES
 from polysia.storage_schema import CATALOG_ISSUES, CONTROLS, INVALID_SEARCH, SCHEMA_VERSION, TABLES
 
 MAX_BYTES = 256 * 1024 * 1024
@@ -45,14 +46,14 @@ BEGIN
                OR EXISTS (SELECT FROM jsonb_array_elements_text(s.published || s.checkpoint) AS ref(id)
                           WHERE NOT EXISTS (SELECT FROM public.discovery_pages p WHERE p.id=ref.id)))
        OR EXISTS (SELECT FROM public.discovery_history h JOIN public.discovery_searches s ON s.id=h.search_id
-                  WHERE h.cycle>s.cycles OR (s.scope->>'cycles')::int<=2
+                  WHERE h.cycle>s.cycles OR (s.scope->>'cycles')::int<{SCHEDULED_CYCLES}
                      OR (h.record#>>'{{summary,cycle}}')::int IS DISTINCT FROM h.cycle
                      OR ((h.record#>>'{{summary,used}}')::int BETWEEN 0 AND s.attempts) IS DISTINCT FROM true
                      OR h.record#>>'{{summary,observed_at}}' IS DISTINCT FROM h.record->'times'->>2
                      OR jsonb_array_length(h.record->'times') IS DISTINCT FROM 3
                      OR EXISTS (SELECT FROM unnest(h.parts) part
                                 WHERE NOT EXISTS (SELECT FROM public.discovery_pages p WHERE p.id=part)))
-       OR EXISTS (SELECT FROM public.discovery_searches s WHERE (s.scope->>'cycles')::int>2 AND s.published!='[]'
+       OR EXISTS (SELECT FROM public.discovery_searches s WHERE (s.scope->>'cycles')::int>={SCHEDULED_CYCLES} AND s.published!='[]'
                   AND s.cycles<>(SELECT count(*) FROM public.discovery_history h WHERE h.search_id=s.id))
        OR EXISTS (SELECT FROM public.discovery_drafts d
           LEFT JOIN public.draft_receipts r ON r.draft_id=d.id

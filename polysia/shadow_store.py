@@ -16,11 +16,11 @@ from polysia.strategy_policy import EXIT_ON_LATER_SALE, EXIT_POLICIES, affordabl
 from polysia.foundation import connect, control_stamp, database_instance, required_package_version, validate_mode
 from polysia.strategy_terms import review_stamp, terms_id
 from polysia.shadow_capacity import sale_capacity
-from polysia.pricing import SETTLEMENT_MS, MAX_DELAY_MS, MAX_INTENTS
+from polysia.pricing import SETTLEMENT_SECONDS, MAX_DELAY_MS, MAX_INTENTS
 
 
 FEE_MODEL = "assumed 1% of gross notional in simulated USD, rounded up to 0.000001"
-SETTLEMENT_MODEL = f"modeled cash return after {SETTLEMENT_MS // 1000} seconds"
+SETTLEMENT_MODEL = f"modeled cash return after {SETTLEMENT_SECONDS} seconds"
 
 
 def create_schema(db):
