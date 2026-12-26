@@ -90,6 +90,15 @@ class Api(unittest.TestCase):
             db.assert_not_called()
             provider.assert_not_called()
 
+    def test_missing_engine_metadata_keeps_the_sdk_identity(self):
+        from polysia import foundation
+        from importlib.metadata import MetadataNotFound, PackageNotFoundError
+
+        for failure in (PackageNotFoundError(), MetadataNotFound(), KeyError("Version")):
+            with patch.object(foundation, "version", side_effect=[failure, "sdk"]):
+                release = foundation.installed_release.__wrapped__()
+                self.assertEqual(release["packages"], {"nautilus-trader": None, "polymarket-client": "sdk"})
+
     def test_matching_disabled_refuses_release_health_with_usable_core(self):
         from polysia import foundation
 

@@ -77,7 +77,9 @@ def installed_release():
     for package in ("nautilus-trader", "polymarket-client"):
         try:
             packages[package] = version(package)
-        except PackageNotFoundError:
+        except (PackageNotFoundError, OSError, KeyError, UnicodeError):
+            # A damaged dist-info directory can outlive its metadata or version.
+            # Keep the independent package visible for core readiness.
             packages[package] = None
     return {"source_revision": revision if re.fullmatch(r"[a-f0-9]{40}", revision) else None,
             "packages": packages}
