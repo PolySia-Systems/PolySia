@@ -12,12 +12,14 @@ import {
 } from "./sheet"
 import { TooltipProvider, Tooltip, TooltipContent, TooltipTrigger } from "./tooltip"
 
-type Mode = "mobile" | "rail" | "wide"
+const railRem = 64
+const wideRem = 76
+type Mode = "bar" | "rail" | "wide"
 type SidebarContextProps = {
   mode: Mode
   collapsed: boolean
-  openMobile: boolean
-  setOpenMobile: (open: boolean) => void
+  open: boolean
+  setOpen: (open: boolean) => void
   toggleSidebar: () => void
   requestRoom: (needed: boolean | "focus") => void
   focused: boolean
@@ -45,36 +47,111 @@ export function useTableRoom(needed: boolean | "focus") {
 }
 
 function SidebarProvider({ children }: { children: React.ReactNode }) {
-  const [mode, setMode] = React.useState<Mode>("mobile")
-  const [preference, setCollapsed] = React.useState<boolean>()
+  const [mode, setMode] = React.useState<Mode>("bar")
+  const [preference, setPreference] = React.useState<boolean>()
   const [room, requestRoom] = React.useState<boolean | "focus">(false)
   const [limited, setLimited] = React.useState(false)
   const collapsed = preference ?? (room && limited)
-  const [openMobile, setOpenMobile] = React.useState(false)
+  const [open, setOpen] = React.useState(false)
   const ref = React.useRef<HTMLDivElement>(null)
+  const unit = React.useRef<HTMLSpanElement>(null)
+  const pending = React.useRef<string | null>(null)
   React.useLayoutEffect(() => {
     const root = ref.current!
+    const content = root.querySelector<HTMLElement>("#workspace")!
+    let previous: Mode = "bar"
+    let contentWidth: number | undefined
+    // ResizeObserver runs before the new intersections are delivered. Restore
+    // focus visibility only if the reader hadn't already scrolled away.
+    let offscreen: Element | null = null
+    const visibility = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (entry.target === document.activeElement)
+          offscreen = entry.intersectionRect.height > 0 ? null : entry.target
+      }
+    })
+    function trackFocus() {
+      visibility.disconnect()
+      offscreen = null
+      const active = document.activeElement
+      if (active && active !== content && content.contains(active)) visibility.observe(active)
+    }
+    content.addEventListener("focusin", trackFocus)
+    content.addEventListener("focusout", trackFocus)
+    trackFocus()
     function update() {
-      const width =
-        root.clientWidth / parseFloat(getComputedStyle(document.documentElement).fontSize)
-      const next = width >= 76 ? "wide" : width >= 64 ? "rail" : "mobile"
-      setMode(next)
+      const width = root.clientWidth / unit.current!.getBoundingClientRect().width
+      const next = width >= wideRem ? "wide" : width >= railRem ? "rail" : "bar"
+      const active = document.activeElement
+      if (previous !== next) {
+        // Capture the destination while its original tree still owns focus.
+        const link = active?.closest<HTMLElement>("[data-destination]")
+        if (link?.dataset.destination) pending.current = link.dataset.destination
+        else if (active?.closest("[data-navigation-trigger], [data-workspace-menu]"))
+          pending.current = ""
+        previous = next
+        setMode(next)
+        if (next === "wide") setOpen(false)
+      }
       setLimited(width < 99)
-      if (next === "wide") setOpenMobile(false)
+      const before = contentWidth
+      contentWidth = content.clientWidth
+      if (
+        before === undefined ||
+        before === contentWidth ||
+        !(active instanceof HTMLElement) ||
+        active === content ||
+        active === offscreen ||
+        !content.contains(active) ||
+        !active.getClientRects().length
+      )
+        return
+      const { top, bottom, height } = active.getBoundingClientRect()
+      if (
+        top >= window.innerHeight ||
+        bottom <= 0 ||
+        (height <= window.innerHeight && (top < 0 || bottom > window.innerHeight))
+      )
+        active.scrollIntoView({ block: height > window.innerHeight ? "start" : "nearest" })
     }
     const observer = new ResizeObserver(update)
     observer.observe(root)
+    observer.observe(unit.current!)
+    observer.observe(content)
     update()
-    return () => observer.disconnect()
+    return () => {
+      observer.disconnect()
+      visibility.disconnect()
+      content.removeEventListener("focusin", trackFocus)
+      content.removeEventListener("focusout", trackFocus)
+    }
   }, [])
+  React.useLayoutEffect(() => {
+    const destination = pending.current
+    pending.current = null
+    if (destination === null) return
+    // The dialog releases inertness when its focus scope finishes closing.
+    const frame = requestAnimationFrame(() => {
+      const active = document.activeElement
+      if (active !== document.body && !active?.closest("[data-navigation-trigger]")) return
+      const root = ref.current!
+      const links = Array.from(root.querySelectorAll<HTMLAnchorElement>("[data-destination]"))
+      const link = links.find((item) => item.dataset.destination === destination)
+      const trigger = root.querySelector<HTMLElement>("[data-navigation-trigger]")
+      const target = link ?? trigger
+      if (target?.getClientRects().length && !target.closest('[inert],[aria-hidden="true"]'))
+        target.focus()
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [mode])
   const value = {
     mode,
-    collapsed: mode === "wide" ? collapsed : mode === "rail" && !openMobile,
-    openMobile,
-    setOpenMobile,
-    toggleSidebar: () => setCollapsed(!collapsed),
+    collapsed: mode === "wide" ? collapsed : mode === "rail" && !open,
+    open,
+    setOpen,
+    toggleSidebar: () => setPreference(!collapsed),
     requestRoom,
-    focused: room === "focus" && mode !== "mobile",
+    focused: room === "focus",
   }
   return (
     <SidebarContext value={value}>
@@ -82,9 +159,11 @@ function SidebarProvider({ children }: { children: React.ReactNode }) {
         <div
           ref={ref}
           data-slot="sidebar-wrapper"
+          data-navigation={mode}
           data-table-focus={value.focused || undefined}
           className="group/workspace flex min-h-svh w-full flex-wrap content-start items-start"
         >
+          <span ref={unit} aria-hidden className="absolute w-[1rem] h-0 pointer-events-none" />
           {children}
         </div>
       </TooltipProvider>
@@ -101,34 +180,43 @@ function Sidebar({
   header: React.ReactNode
   location: string
 }) {
-  const { mode, collapsed, openMobile, setOpenMobile, focused } = useSidebar()
+  const { mode, collapsed, open, setOpen, focused } = useSidebar()
   if (focused) return null
-  const mobile = mode === "mobile"
+  const bar = mode === "bar"
   const overlay = mode !== "wide"
   return (
-    <Sheet open={overlay && openMobile} onOpenChange={setOpenMobile}>
+    <Sheet open={overlay && open} onOpenChange={setOpen}>
       <div
         data-slot="sidebar"
         data-state={collapsed ? "collapsed" : "expanded"}
         className={cn(
           "group/sidebar bg-sidebar motion-safe:transition-colors border-e shrink-0 sticky top-0 h-svh overflow-y-auto flex flex-col gap-3 p-3",
-          mobile
-            ? "static border-e-0 border-b w-full h-auto p-0"
+          bar
+            ? "border-e-0 border-b w-full h-auto p-0 relative"
             : mode === "rail" || collapsed
               ? "w-[4.625rem] px-3"
               : "w-[13.25rem]"
         )}
       >
         {header}
-        {!mobile && !(overlay && openMobile) && children}
+        <nav
+          aria-label="Workspace"
+          className={cn(
+            "flex flex-col gap-5",
+            bar ? "absolute start-1 top-0.5" : collapsed && "items-center"
+          )}
+        >
+          <SidebarTrigger location={location} />
+          {!bar && !open && children}
+        </nav>
       </div>
       {overlay && (
-        <SheetContent side="left" className="w-72 max-w-full">
+        <SheetContent data-workspace-menu side="left" className="w-72 max-w-full">
           <SheetHeader>
             <SheetTitle>Menu</SheetTitle>
             <SheetDescription>Workspace · {location}</SheetDescription>
           </SheetHeader>
-          {children}
+          <nav aria-label="Workspace">{children}</nav>
         </SheetContent>
       )}
     </Sheet>
@@ -140,15 +228,23 @@ function SidebarTrigger({ location }: { location: string }) {
   if (mode !== "wide")
     return (
       <SheetTrigger
-        render={<Button variant="ghost" size="icon" aria-label={"Workspace menu · " + location} />}
+        render={
+          <Button
+            data-navigation-trigger
+            variant="ghost"
+            size="icon"
+            aria-label={"Workspace menu · " + location}
+          />
+        }
       >
-        {mode === "mobile" ? <Menu aria-hidden /> : <PanelLeftOpen aria-hidden />}
+        {mode === "bar" ? <Menu aria-hidden /> : <PanelLeftOpen aria-hidden />}
       </SheetTrigger>
     )
   return (
     <Button
       variant="ghost"
       size="icon"
+      data-navigation-trigger
       title={collapsed ? "Expand navigation" : "Collapse navigation"}
       className={cn("text-muted-foreground", collapsed ? "self-center" : "absolute top-3 end-3")}
       aria-expanded={!collapsed}
@@ -236,9 +332,8 @@ function SidebarMenuLink({
       {children}
     </a>
   )
-  if (!collapsed) return control
   return (
-    <Tooltip>
+    <Tooltip disabled={!collapsed}>
       <TooltipTrigger render={control} />
       <TooltipContent side="right">{tooltip}</TooltipContent>
     </Tooltip>
@@ -253,6 +348,5 @@ export {
   SidebarMenu,
   SidebarMenuItem,
   SidebarMenuLink,
-  SidebarTrigger,
   useSidebar,
 }

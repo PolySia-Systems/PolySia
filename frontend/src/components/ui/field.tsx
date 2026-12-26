@@ -107,7 +107,7 @@ export function InputField({
     containerClass?: string
   }) {
   const group = useRef<HTMLDivElement>(null)
-  // An invalid edit can remove a tall preview above the editor on a phone.
+  // An invalid edit can remove a tall preview above the editor in a short window.
   // Keep the label with the active input without moving focus to a message.
   useLayoutEffect(() => {
     const field = group.current

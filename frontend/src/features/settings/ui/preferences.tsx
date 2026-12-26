@@ -174,13 +174,14 @@ export function Preferences({ state: s }: { state: ReturnType<typeof useDefaults
                 onChange={(table_spacing) => s.update({ table_spacing })}
               />
               <p className="text-caption text-muted-foreground">
-                Auto fits the available space. Touch and narrow tables keep room to read and select.
+                Auto adjusts spacing to the table width. Narrow tables give controls and values more
+                room.
               </p>
               {changes.includes("table_spacing") && !disabled && (
                 <Button
                   type="button"
                   variant="outline"
-                  className="@min-[49rem]:hidden"
+                  className="@min-[49rem]:not-focus:hidden"
                   onClick={() => {
                     review.current?.focus({ preventScroll: true })
                     review.current?.scrollIntoView({ block: "start" })
@@ -295,7 +296,7 @@ export function Preferences({ state: s }: { state: ReturnType<typeof useDefaults
           <Button
             type="button"
             variant="ghost"
-            className="@min-[49rem]:hidden"
+            className="@min-[49rem]:not-focus:hidden"
             onClick={(event) => focus(event.currentTarget.form!, "table_spacing")}
           >
             Back to table spacing

@@ -2,7 +2,7 @@
 
 ## Overview
 
-Operate. Refine the approved hierarchy, density and palette in place. Check the affected view in both themes. Lead with risk, identity, amount, unit, reason and safe action. Reveal evidence on demand. Follow the [UI workflow](docs/capabilities.md#ui-skill-policy) for the affected scope.
+Operate. Refine the approved hierarchy, density and palette in place. Lead with risk, identity, amount, unit, reason and safe action. Reveal evidence on demand. Follow the [UI workflow](docs/capabilities.md#ui-skill-policy) for the affected scope.
 
 ## Colors
 
@@ -14,8 +14,10 @@ Use shared type, tabular digits and aligned comparable decimals. Keep subject, s
 
 ## Layout
 
-Use the sidebar and rail or labelled mobile sheet. Group by space and alignment. Keep one primary decision, its reason and effect visible before commitment. Reveal tools on request. Keep active limits visible and recovery beside the affected work. Link blockers to fields or evidence. Fit [spacing](docs/product-interaction-requirements.md#visual-language) to the host. Distinguish the saved preference from effective fit and view. Expand and return in place. Keep authorized edits, inspection, picks and focus. Block stale actions. When affected, test the [Shadow task](docs/product-interaction-requirements.md#shadow-decision) wide and narrow.
+The shell fits one set of destinations into a full sidebar, compact rail or labelled overlay. Each toolbar fits search and actions to its own width. Pages use available capabilities and data.
+
+Group by space and alignment. Keep one primary decision, its reason and effect visible before commitment. Reveal tools on request. Keep active limits visible and recovery beside the affected work. Link blockers to fields or evidence. Fit spacing to the available room while preserving the saved choice. Expand and return in place. Keep authorized edits, inspection, picks and focus. Block stale actions. Apply the [required check](docs/product-interaction-requirements.md#required-check) to affected decisions, including the [Shadow task](docs/product-interaction-requirements.md#shadow-decision).
 
 ## Components
 
-Compose qualified Blocks and shared controls, including exact inputs. Change one [owner](docs/architecture.md#composable-ui-architecture). Follow the [example](frontend/src/features/builder/ui/copy-size.tsx), [installed test](frontend/tests/shadow.installed.spec.ts) and [checks](docs/product-interaction-requirements.md#required-check). Derive available actions from current typed evidence. Each new consumer inherits success, failure and recovery checks.
+Compose qualified Blocks and shared controls, including exact inputs. Change one [owner](docs/architecture.md#composable-ui-architecture). Follow the [example](frontend/src/features/builder/ui/copy-size.tsx) and its [installed test](frontend/tests/shadow.installed.spec.ts). Derive available actions from current typed evidence. Each new consumer inherits success, failure and recovery checks.

@@ -1,8 +1,31 @@
 import { test, expect } from "@playwright/test"
 import { readFileSync } from "node:fs"
 import { execFileSync } from "node:child_process"
+import type { Activity, FillComparison } from "../src/generated/api/types.gen.ts"
 
-test.use({ hasTouch: true })
+function checkDelivery(
+  valid: FillComparison,
+  expected: FillComparison | null,
+  observed: FillComparison | null
+) {
+  expect(observed).not.toEqual(valid)
+  expect(observed).toEqual(expected)
+}
+
+function checkCompleted(completed: string[]) {
+  expect(completed).toHaveLength(8)
+  expect(new Set(completed).size).toBe(8)
+  expect(completed).toEqual([
+    "depth",
+    "quantity",
+    "timing",
+    "identity",
+    "unknown",
+    "time",
+    "link",
+    "unverified_result",
+  ])
+}
 
 test("one reviewed revision survives a lost reply, pause, independent readback and partial fill", async ({
   page,
@@ -192,7 +215,8 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   await expect(review).toContainText("Executable ask 0.50 pUSD/share")
   await expect(review).toContainText("Taker rate 0.02")
   await button("Price and fee basis").click()
-  await page.setViewportSize({ width: 390, height: 844 })
+  // Keep the entire review and both safety actions together as the controls stack.
+  await page.setViewportSize({ width: 620, height: 844 })
   await checkFrame()
   await expect(button("Price and fee basis")).toBeFocused()
   await button("Cancel review").click()
@@ -223,9 +247,9 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
       },
       { times: 1 }
     )
-    await open.tap()
+    await open.click()
     const rejected = page.waitForResponse("**/api/account-command")
-    await button(buttonName).tap()
+    await button(buttonName).click()
     const result = await rejected
     expect(result.status()).toBe(409)
     expect(await result.json()).toMatchObject({ outcome: "refused" })
@@ -237,7 +261,7 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   }
   const refusedBuy = await stale("Confirm one isolated buy", start)
   await expect(activity).toContainText("0 pUSD committed")
-  await start.tap()
+  await start.click()
   await expect(review).toContainText("Buy 5.50 shares")
   await checkReview()
   const comparison = activity.getByRole("region", { name: "Same observed action" })
@@ -273,16 +297,19 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
       else if (fault === "link") {
         trace.comparison = null
         trace.reference_missing = true
-      } else {
-        codes.push("future_reason_2")
+      } else if (fault === "unknown") codes.push("future_reason_2")
+      else {
         if (fault === "wrong_review") order.review = "0".repeat(64)
-        if (fault === "unmatched") data.last_control = crypto.randomUUID()
-        if (fault === "no_effect") data.paused = false
-        if (fault === "session") data.session = crypto.randomUUID()
-        if (fault === "wallet") data.wallet = "0x" + "2".repeat(40)
-        if (fault === "revision") data.revision++
-        if (fault === "committed") data.committed = "2.777499"
-        if (fault === "permission") data.can_control = false
+        else if (fault === "unmatched") data.last_control = crypto.randomUUID()
+        else if (fault === "no_effect") data.paused = false
+        else if (fault === "session") data.session = crypto.randomUUID()
+        else if (fault === "wallet") data.wallet = "0x" + "2".repeat(40)
+        else if (fault === "revision") data.revision++
+        else if (fault === "committed") data.committed = "2.777499"
+        else if (fault === "permission") data.can_control = false
+        else throw Error("Unexpected activity fault: " + fault)
+        // The separate receipt and scope failures also carry an unknown comparison code.
+        codes.push("future_reason_2")
       }
     }
     await route.fulfill({ response, json: data })
@@ -290,7 +317,11 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   async function checkProtection() {
     await expect(unavailable).toHaveCount(1)
     await expect(comparison).toHaveCount(0)
-    await expect(activity).not.toContainText("future_reason_2")
+    await expect(activity).not.toContainText(
+      /future_reason_2|depth_differs|unverified_result|reference_identity/
+    )
+    await expect(choices).toHaveCount(0)
+    await expect(button("Review isolated reduction")).toHaveCount(0)
     await expect(activity).toContainText("Delivery unknown")
     await expect(risk).toContainText("2.777500 pUSD committed")
     await expect(risk).toContainText("1 unresolved")
@@ -325,7 +356,22 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   await expect(button("Review isolated reduction")).toHaveCount(0)
   await expect(activity).toContainText("2.777500 pUSD still reserved")
   await checkProtection()
-  await refresh("")
+  const submitted = (await lost).request().postDataJSON()
+  expect(submitted.draft).toBe(chosen.id)
+  const liveIntent = submitted.operation
+  expect(liveIntent).not.toBe(refusedBuy)
+  async function readOriginal(reason: string) {
+    const reply = page.waitForResponse("**/api/account-activity")
+    await refresh(reason)
+    const data: Activity = await (await reply).json()
+    expect(data.wallet).toBe(recipient)
+    const order = data.orders.find((order) => order.operation === liveIntent)!
+    expect(order.status).toBe("uncertain")
+    return order
+  }
+  const baseline = await readOriginal("")
+  const valid = baseline.trace.comparison!
+  expect(valid).toMatchObject({ matched: "5.50", quantity: "5.50", depth: "11" })
   await expect(comparison).toContainText("Executable depth differs")
   await expect(comparison).toContainText("5.50 of 5.50 shares · Depth 11")
   await expect(comparison).toContainText("5.50 requested · Depth 2 · 1 sent")
@@ -335,10 +381,6 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   await expect(comparison).not.toContainText("Executable depth differs")
   const original = activity.getByRole("article").filter({ hasText: "Delivery unknown" })
   const jump = risk.getByRole("button", { name: "Go to original order" })
-  const submitted = (await lost).request().postDataJSON()
-  expect(submitted.draft).toBe(chosen.id)
-  const liveIntent = submitted.operation
-  expect(liveIntent).not.toBe(refusedBuy)
   for (const name of ["Live", "All", "Shadow"]) {
     await activity.getByRole("button", { name, exact: true }).click()
     await expect(button("Pause new entries")).toBeEnabled()
@@ -353,25 +395,49 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   await expect(risk).toContainText("Isolated engine loaded")
   await expect(risk).toContainText("Writer verified")
   await expect(risk).toContainText("Oldest unresolved request")
-  for (const phone of [true, false]) {
-    if (!phone) await page.setViewportSize({ width: 1280, height: 720 })
-    await expect(original).toHaveCount(0)
-    if (phone) await jump.tap()
-    else await jump.press("Enter")
-    await expect(original).toBeFocused()
-    await expect(original).toHaveAttribute("id", "order-" + liveIntent)
-    await expect(review).toHaveCount(0)
-    for (const reason of phone
-      ? ["depth", "quantity", "timing", "identity"]
-      : ["unknown", "time", "link", "unverified_result"]) {
-      await refresh(reason)
-      await checkProtection()
-      await refresh("")
-      await expect(comparison).toContainText("Executable depth differs")
-      await expect(unavailable).toHaveCount(0)
-    }
-    await activity.getByRole("button", { name: "Shadow", exact: true }).click()
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await expect(original).toHaveCount(0)
+  await jump.press("Enter")
+  await expect(original).toBeFocused()
+  await expect(original).toHaveAttribute("id", "order-" + liveIntent)
+  await expect(activity.getByRole("button", { name: "Live", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true"
+  )
+  await expect(activity.locator("code bdi").filter({ hasText: recipient })).toHaveText(recipient)
+  await expect(review).toHaveCount(0)
+
+  // Compare the actual browser response with the valid order, independently of the route.
+  const without = (name: string) => valid.difference_codes.filter((code) => code !== name)
+  const faults = {
+    depth: { ...valid, depth: baseline.trace.depth },
+    quantity: { ...valid, matched: "5.500001" },
+    timing: { ...valid, difference_codes: without("timing") },
+    identity: { ...valid, intent: liveIntent },
+    unknown: { ...valid, difference_codes: [...valid.difference_codes, "future_reason_2"] },
+    time: { ...valid, at_ms: baseline.source_ms - 1 },
+    link: null,
+    unverified_result: { ...valid, difference_codes: without("unverified_result") },
   }
+  const completedFaults: string[] = []
+  for (const [reason, expected] of Object.entries(faults)) {
+    await test.step(reason, async () => {
+      const { trace } = await readOriginal(reason)
+      checkDelivery(valid, expected, trace.comparison)
+      expect(trace.reference_missing).toBe(reason === "link")
+      await checkProtection()
+      await expect(original.getByText(/Shadow reference unavailable/)).toBeVisible()
+      const restored = await readOriginal("")
+      expect(restored.trace.comparison).toEqual(valid)
+      await expect(original.getByRole("region", { name: "Same observed action" })).toContainText(
+        "Executable depth differs"
+      )
+      await expect(unavailable).toHaveCount(0)
+      completedFaults.push(reason)
+    })
+  }
+  checkCompleted(completedFaults)
+  await activity.getByRole("button", { name: "Shadow", exact: true }).click()
   expect(actions).toEqual(["cancel", "dispatch", "dispatch"])
   await page.route(
     "**/api/account-command",
@@ -461,7 +527,7 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   } finally {
     await page.context().setOffline(false)
   }
-  await page.setViewportSize({ width: 390, height: 844 })
+  await page.setViewportSize({ width: 620, height: 720 })
   await page.reload()
   await button("Check account access").click()
   await expect(activity).toContainText("Live exercise · Paused")
@@ -489,13 +555,13 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
     await route.fulfill({ response, json: data })
   })
   const refreshed = page.waitForResponse("**/api/account-activity")
-  await button("Check activity").tap()
+  await button("Check activity").click()
   await refreshed
   await expect(verified).toBeVisible()
   await finishInterception()
-  await button("Pause reading").tap()
+  await button("Pause reading").click()
   await expect(activity).toHaveCount(0)
-  await button("Resume reading").tap()
+  await button("Resume reading").click()
   await expect(activity).toContainText("1.767500 pUSD still reserved")
   const refusal = page.waitForResponse((r) => r.url().endsWith("/api/account-command"))
   await recheck.click()
@@ -531,7 +597,7 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
     "Confirm one isolated reduction",
     button("Review isolated reduction")
   )
-  await button("Review isolated reduction").tap()
+  await button("Review isolated reduction").click()
   await expect(review).toContainText("later leader sale")
   await expect(review).toContainText("Sell 2.00 shares")
   await expect(review).toContainText("Available 3.59 pUSD")

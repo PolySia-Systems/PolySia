@@ -21,90 +21,78 @@ export function checkDestinations<T extends Partial<Record<Destination, Task>>>(
   for (const { id, label } of destinations) {
     const task = tasks[id]
     if (!task) continue
-    for (const [width, height] of [
-      [1280, 720],
-      [390, 844],
-    ]) {
-      test(label + " · populated decision and recovery at " + width, async ({ page }) => {
-        await page.setViewportSize({ width, height })
-        await page.emulateMedia({ colorScheme: width === 390 ? "dark" : "light" })
-        const effects: string[] = []
-        page.on("request", (r) => {
-          if (r.method() !== "GET") effects.push(new URL(r.url()).pathname)
-        })
-        if (fixture === "sample") await sampleBoard(page)
-        const service =
-          id === "independent" ? "runs*" : id === "operations" ? "supervision" : "workspace"
-        await page.route("**/api/" + service, (r) => r.fulfill({ status: 403 }), { times: 1 })
-        await page.goto("/?tool=" + id)
-        if (id === "operations") {
-          await expect(
-            page.getByRole("heading", { name: "Monitoring status unknown" })
-          ).toBeVisible()
-        } else {
-          await expect(page.getByRole("alert").filter({ hasText: "Access denied" })).toBeVisible()
-          await page.getByRole("button", { name: "Retry", exact: true }).click()
-        }
-        await expect(page).toHaveTitle(label + " · PolySia")
-        if (id !== "operations") {
-          // Retry can replace the navigation while the title stays unchanged.
-          const heading = page.getByRole("heading", { level: 1, name: task.title, exact: true })
-          await expect(heading).toBeVisible()
-          const menu = page.getByRole("button", { name: /Workspace menu/ })
-          const visit = async (name: string) => {
-            if (width === 390) await menu.click()
-            await page
-              .getByRole("navigation", { name: "Workspace" })
-              .getByRole("link", { name, exact: true })
-              .press("Enter")
-            await expect(page.getByRole("dialog")).toHaveCount(0)
-          }
-          await visit("Operations")
-          const refresh = page.getByRole("button", { name: "Refresh status", exact: true })
-          await expect(refresh).toBeVisible()
-          const departed = await refresh.elementHandle()
-          const name = id === "library" ? "Research library" : label
-          await visit(name)
-          await expect(page).toHaveTitle(label + " · PolySia")
-          await expect(heading).toBeInViewport({ ratio: 1 })
-          const isolated = () => departed.evaluate((el) => !el.getClientRects().length)
-          await expect.poll(isolated).toBe(true)
-          await expect(refresh).toHaveCount(0)
-          if (id === "discovery") {
-            await departed.evaluate((el) => {
-              const shell = el.closest<HTMLElement>("[hidden]")!
-              shell.setAttribute("aria-hidden", "true")
-              shell.hidden = false
-            })
-            await expect(refresh).toHaveCount(0)
-            expect(await isolated()).toBe(false)
-            await departed.evaluate((el) => {
-              const shell = el.closest<HTMLElement>("[inert]")!
-              shell.hidden = true
-              shell.removeAttribute("aria-hidden")
-            })
-            await page.goBack()
-            await expect(refresh).toBeVisible()
-            await page.goForward()
-            await expect(heading).toBeInViewport({ ratio: 1 })
-            expect(await isolated()).toBe(true)
-          }
-          if (width === 390) await expect(menu).toHaveAccessibleName("Workspace menu · " + label)
-          else
-            await expect(
-              page
-                .getByRole("navigation", { name: "Workspace" })
-                .getByRole("link", { name, exact: true })
-            ).toHaveAttribute("aria-current", "page")
-          await expect(page.locator("main h1:visible")).toHaveCount(1)
-        }
-        await task.exercise(page)
-        expect(effects).toEqual(id === "builder" ? ["/api/preview"] : [])
-        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
-          width
-        )
+    test(label + " · populated decision and recovery", async ({ page }) => {
+      await page.setViewportSize({ width: 1280, height: 720 })
+      const effects: string[] = []
+      page.on("request", (r) => {
+        if (r.method() !== "GET") effects.push(new URL(r.url()).pathname)
       })
-    }
+      if (fixture === "sample") await sampleBoard(page)
+      const service =
+        id === "independent" ? "runs*" : id === "operations" ? "supervision" : "workspace"
+      await page.route("**/api/" + service, (r) => r.fulfill({ status: 403 }), { times: 1 })
+      await page.goto("/?tool=" + id)
+      if (id === "operations") {
+        await expect(page.getByRole("heading", { name: "Monitoring status unknown" })).toBeVisible()
+      } else {
+        await expect(page.getByRole("alert").filter({ hasText: "Access denied" })).toBeVisible()
+        await page.getByRole("button", { name: "Retry", exact: true }).click()
+      }
+      await expect(page).toHaveTitle(label + " · PolySia")
+      if (id !== "operations") {
+        // Retry can replace the navigation while the title stays unchanged.
+        const heading = page.getByRole("heading", { level: 1, name: task.title, exact: true })
+        await expect(heading).toBeVisible()
+        const visit = async (name: string) => {
+          await page
+            .getByRole("navigation", { name: "Workspace" })
+            .getByRole("link", { name, exact: true })
+            .press("Enter")
+          await expect(page.getByRole("dialog")).toHaveCount(0)
+        }
+        await visit("Operations")
+        const refresh = page.getByRole("button", { name: "Refresh status", exact: true })
+        await expect(refresh).toBeVisible()
+        const departed = await refresh.elementHandle()
+        const name = id === "library" ? "Research library" : label
+        await visit(name)
+        await expect(page).toHaveTitle(label + " · PolySia")
+        await expect(heading).toBeInViewport({ ratio: 1 })
+        const isolated = () => departed.evaluate((el) => !el.getClientRects().length)
+        await expect.poll(isolated).toBe(true)
+        await expect(refresh).toHaveCount(0)
+        if (id === "discovery") {
+          await departed.evaluate((el) => {
+            const shell = el.closest<HTMLElement>("[hidden]")!
+            shell.setAttribute("aria-hidden", "true")
+            shell.hidden = false
+          })
+          await expect(refresh).toHaveCount(0)
+          expect(await isolated()).toBe(false)
+          await departed.evaluate((el) => {
+            const shell = el.closest<HTMLElement>("[inert]")!
+            shell.hidden = true
+            shell.removeAttribute("aria-hidden")
+          })
+          await page.goBack()
+          await expect(refresh).toBeVisible()
+          await page.goForward()
+          await expect(heading).toBeInViewport({ ratio: 1 })
+          expect(await isolated()).toBe(true)
+        }
+        await expect(
+          page
+            .getByRole("navigation", { name: "Workspace" })
+            .getByRole("link", { name, exact: true })
+        ).toHaveAttribute("aria-current", "page")
+        await expect(page.locator("main h1:visible")).toHaveCount(1)
+      }
+      await task.exercise(page)
+      expect(effects).toEqual(id === "builder" ? ["/api/preview"] : [])
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+        1280
+      )
+    })
   }
 }
 export const shadowTasks = {

@@ -264,7 +264,7 @@ test("ordered research survives a denied save and a committed create with a lost
     try {
       await expect.poll(() => !!committed).toBe(true)
       await expect(save).toBeDisabled()
-      await page.setViewportSize({ width: 375, height: 812 })
+      await page.setViewportSize({ width: 620, height: 720 })
       await expect(save).toBeDisabled()
       expect((await snapshot(page)).drafts).toEqual([committed])
       for (const address of [undefined, "0x" + "A".repeat(40), "0xabc"])
@@ -624,7 +624,6 @@ test("budget-first replacement verifies the inactive save after losing its reply
   page.on("request", (r) => {
     if (r.method() === "POST") actions.push(new URL(r.url()).pathname)
   })
-  await page.setViewportSize({ width: 375, height: 812 })
   await substitute(page, info, "planner")
   await button("Budget planner").click()
   await page.getByLabel("Total budget · USD").fill("50")
@@ -774,6 +773,7 @@ async function discoveryReturn(page: Page, prior: Workspace) {
   await expect(editor).toContainText("Saved. Confirmed revision " + (prior.revision + 1))
   await button("Done").click()
   expect(external.slice(count)).toEqual(["POST /api/settings"])
+  // Force the single-column result so a saved pin must be suspended.
   await page.setViewportSize({ width: 390, height: 844 })
   await expect(page.getByText(/pin paused/)).toBeVisible()
   await button("Compare 2 selected traders").click()
@@ -963,7 +963,7 @@ test("disconnected operator fixture recovers a request and verifies a private tr
   expect(result.status()).toBe(200)
   expect(await result.json()).toMatchObject({ id, target, phase: "requested" })
   await page.context().close()
-  const reopened = await browser.newPage({ baseURL, viewport: { width: 375, height: 812 } })
+  const reopened = await browser.newPage({ baseURL })
   reopened.on("request", (r) => {
     if (r.method() === "POST") writes.push(new URL(r.url()).pathname)
   })
@@ -1071,6 +1071,25 @@ test("scoped account sections reject swapped balances and recover without a new 
   })
   const warning = section.getByText(/History missing/)
   await expect(warning).toBeVisible()
+  const decision = [
+    section.getByText("Simulation · Live off"),
+    section.getByRole("heading", { name: "Harbor 1", exact: true }),
+    section.locator("code bdi").filter({ hasText: aspen }),
+    cash,
+    warning,
+    pause,
+    revoke,
+  ]
+  const checkDecision = async () => {
+    for (const item of decision) await expect(item).toBeInViewport({ ratio: 1 })
+    await expect(cash).toHaveText("4.60 pUSD")
+    for (const control of [copy, pause, revoke, action("Harbor 1"), action("4 open orders")]) {
+      const rect = await control.boundingBox()
+      expect(Math.min(rect!.height, rect!.width)).toBeGreaterThanOrEqual(44)
+    }
+  }
+  // Inspect the first usable 1280 by 720 frame before scrolling or moving focus.
+  await checkDecision()
   await expect(section.getByText("Equity unknown", { exact: true })).toBeVisible()
   await expect(holdings.getByRole("row")).toHaveCount(3)
   await expect(holdings.getByRole("row").nth(1).getByRole("cell")).toHaveText([
@@ -1102,14 +1121,6 @@ test("scoped account sections reject swapped balances and recover without a new 
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
     .analyze()
   expect(audit.violations).toEqual([])
-  const decision = [
-    section.getByText("Simulation · Live off"),
-    section.getByRole("heading", { name: "Harbor 1", exact: true }),
-    cash,
-    warning,
-    pause,
-    revoke,
-  ]
   const starts = reads
   await expect(section.getByText(/1 open buy may still fill/)).toBeVisible()
   await expect(section.getByText(/3 open sells may still fill/)).toBeVisible()
@@ -1118,12 +1129,9 @@ test("scoped account sections reject swapped balances and recover without a new 
     [1280, 720],
     [1366, 768],
     [1920, 1080],
-    [1440, 965],
     [1024, 812],
     [728, 812],
-    [375, 812],
     [320, 760],
-    [390, 844],
   ]) {
     await page.setViewportSize({ width, height })
     await page.evaluate(() => window.scrollTo(0, 0))
@@ -1146,24 +1154,27 @@ test("scoped account sections reject swapped balances and recover without a new 
       for (const row of await orders.getByRole("row").all())
         await expect(row).toBeInViewport({ ratio: 1 })
     }
-    if (width === 390 || width === 1280 || width === 1366)
-      for (const item of decision) await expect(item).toBeInViewport({ ratio: 1 })
-    if (process.env.GITHUB_ACTIONS && (width === 1440 || width === 390)) {
-      await page.screenshot({
-        path: process.env.RUNNER_TEMP + "/account-" + width + ".png",
-        animations: "disabled",
-        mask: [page.locator("code"), page.locator("bdi").filter({ hasText: /^0x/ })],
-      })
-    }
+    if (width === 1366) await checkDecision()
     await expect(cash).toHaveText("4.60 pUSD")
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
       width
     )
   }
-  for (const button of [copy, pause, revoke, action("Harbor 1"), disclosure]) {
-    const rect = await button.boundingBox()
-    expect(Math.min(rect!.height, rect!.width)).toBeGreaterThanOrEqual(44)
+  await page.setViewportSize({ width: 1440, height: 965 })
+  await page.evaluate(() => window.scrollTo(0, 0))
+  await expect(cash).toHaveText("4.60 pUSD")
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1440)
+  if (process.env.GITHUB_ACTIONS) {
+    await page.screenshot({
+      path: process.env.RUNNER_TEMP + "/account-1440.png",
+      animations: "disabled",
+      mask: [page.locator("code"), page.locator("bdi").filter({ hasText: /^0x/ })],
+    })
   }
+  // The account summary stacks below its two-column fit. Keep the decision together.
+  await page.setViewportSize({ width: 620, height: 844 })
+  await checkDecision()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(620)
   const positions = () =>
     Promise.all(
       decision.map((el) => el.evaluate((node) => node.getBoundingClientRect().top + scrollY))
@@ -1281,7 +1292,8 @@ test("scoped account sections reject swapped balances and recover without a new 
   })
   await disclosure.click()
   await disclosure.focus()
-  await page.setViewportSize({ width: 390, height: 844 })
+  await page.setViewportSize({ width: 620, height: 720 })
+  await expect(disclosure).toBeFocused()
   await page.setViewportSize({ width: 1366, height: 768 })
   await expect(disclosure).toHaveAttribute("aria-expanded", "false")
   await expect(disclosure).toBeFocused()
@@ -1339,7 +1351,7 @@ test("scoped account sections reject swapped balances and recover without a new 
   await expect(page.getByText("Access revoked", { exact: true })).toBeVisible()
   expect(effects).toEqual(Array(6).fill("/api/connection"))
   await page.close()
-  const other = await browser.newPage({ baseURL, hasTouch: true })
+  const other = await browser.newPage({ baseURL })
   await other.goto("/?tool=wallets")
   await other.getByRole("button", { name: "Check account access" }).click()
   await expect(other.getByText("Access revoked", { exact: true })).toBeVisible()
@@ -1433,7 +1445,7 @@ async function accountScale(page: Page) {
   await button("Check account access").click()
   await select.press("Enter")
   await expect(page.getByRole("option")).toHaveCount(16)
-  await page.getByRole("option").filter({ hasText: wallet }).tap()
+  await page.getByRole("option").filter({ hasText: wallet }).click()
   await expect(cash).toHaveText("12,345,678,901,233.723456 pUSD")
   await page.evaluate(() => document.fonts.ready)
   const lines = await cash.evaluate((node) => {
@@ -1467,10 +1479,11 @@ async function accountScale(page: Page) {
     await page.keyboard.press("Escape")
     await expect(show).toBeFocused()
   }
-  await button("Next orders").tap()
+  await button("Next orders").click()
   await expect(button("Previous orders")).toBeEnabled()
-  await button("Next assets").tap()
+  await button("Next assets").click()
   await expect(assets.getByRole("cell", { name: "#106", exact: true })).toBeVisible()
+  // Stress doubled-text currency and share cells after paging both tables.
   await page.setViewportSize({ width: 375, height: 844 })
   await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" })
   await page.evaluate(() => {
@@ -1573,7 +1586,7 @@ test("operator preview, navigation and lost limit reply preserve one revision", 
     await field.fill("0")
     await expect(button("Preview limits")).toBeDisabled()
     await field.fill("8")
-    for (const width of [1920, 1440, 1024, 728, 390, 320, 1440]) {
+    for (const width of [1920, 1440, 1024, 728, 320, 1440]) {
       await page.setViewportSize({ width, height: width === 1920 ? 1080 : 810 })
       await expect(field).toBeFocused()
       await expect(field).toHaveValue("8")

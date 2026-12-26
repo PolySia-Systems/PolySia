@@ -29,7 +29,7 @@ cd ..
 python -B -m tests.discovery_preview
 ```
 
-Open [Discovery](http://127.0.0.1:18785/). Compare two traders; use the **Rank by** and **Compare** controls on narrow screens. This loopback preview requires no database, credentials or provider and cannot persist research or start searches. Stop with Ctrl+C; rebuild after UI changes. Use `--assets PATH` for extracted `/app/polysia/ui` assets. On a clean Linux host, with permission, add `--with-deps` to install browser system libraries.
+Open [Discovery](http://127.0.0.1:18785/) in a desktop browser. Select two traders and choose **Compare** to inspect their differences. This loopback preview requires no database, credentials or provider and cannot persist research or start searches. Stop with Ctrl+C; rebuild after UI changes. Use `--assets PATH` for extracted `/app/polysia/ui` assets. On a clean Linux host, with permission, add `--with-deps` to install browser system libraries.
 
 For an isolated component check: `npm --prefix frontend run required -- selected components.spec.ts`. After edits run `python tools/check.py` from the root; [execution and CI](POLYSIA_EXECUTION_SETUP.md#edit-and-test-the-workspace) own qualification.
 
