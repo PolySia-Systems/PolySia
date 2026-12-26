@@ -11,6 +11,7 @@
     "Asset": {"$ref": "polysia.openapi.json#/components/schemas/OutcomeAsset"},
     "Leader": {"$ref": "polysia.openapi.json#/components/schemas/LeaderAddress"},
     "Revision": {"type": "integer", "minimum": 1, "maximum": 2147483647},
+    "MatchRelease": {"type": "string", "pattern": "^[a-f0-9]{40}$"},
     "Digest": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
     "Milliseconds": {
       "type": "integer",

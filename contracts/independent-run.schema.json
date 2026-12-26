@@ -392,6 +392,7 @@
               "properties": {
                 "intent_id": {"type": "string", "format": "uuid"},
                 "result": {"$ref": "shadow-evidence.schema.json#/$defs/Match"},
+                "matched_by": {"$ref": "shadow-evidence.schema.json#/$defs/MatchRelease"},
                 "gross_usd": {"$ref": "shadow-evidence.schema.json#/$defs/PostingAmount"},
                 "fee_usd": {"$ref": "shadow-evidence.schema.json#/$defs/PostingAmount"},
                 "settled_cash_usd": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"}

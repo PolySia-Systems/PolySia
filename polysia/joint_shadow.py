@@ -10,7 +10,7 @@ from polysia import joint_coverage, joint_exposure, strategy_policy as policy_ru
 from polysia.shadow_evidence import require_sale_terms
 from polysia import clock, shadow_match_worker
 from polysia.draft_records import locked_draft
-from polysia.errors import SharedAccountMissing
+from polysia.errors import EngineUnavailable, MatchCapacity, MatchInterrupted, SharedAccountMissing
 from polysia.joint_identity import snapshot_digest
 from polysia.public_identity import compatible_outcome, same_condition, outcome_key
 from polysia.strategy_policy import EXIT_ON_LATER_SALE, EXIT_POLICIES, HOLD_TO_RESOLUTION
@@ -592,12 +592,22 @@ def advance(run, *, expected=None, intent_id=None, receipt=False):
         in_window = when >= request["start_ms"] and event["source_ms"] <= when
         if in_window:
             state["clock_ms"] = max(state["clock_ms"], when)
-            _settle(state, when)
+            settled = _settle(state, when)
         if not in_window:
             decision = "outside replay window"
         elif member_id and event["side"] in ("BUY", "SELL", "TICK"):
             book = current_book(request["events"], event["asset"], when)
-            decision = _claim(run, config, state, member_id, event, book, request, admit=True)
+            try:
+                decision = _claim(run, config, state, member_id, event, book, request, admit=True)
+            except (EngineUnavailable, MatchCapacity, MatchInterrupted):
+                if not settled:
+                    raise
+                # Discard any tentative sale history or protective trigger. Only
+                # post the due return. The same claim remains at the cursor.
+                _, _, state = _read(db, run)
+                state["clock_ms"] = max(state["clock_ms"], when)
+                _settle(state, when)
+                return finish("capital_return")
         elif event["side"] == "RESOLVE":
             decision = _resolve(state, event)
         else:

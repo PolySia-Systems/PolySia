@@ -449,9 +449,10 @@ class JointReplay(unittest.TestCase):
                 pool.kill_workers.assert_called_once()
             self.assertEqual(joint.report(run),reservation)
             # Exercise the actual spawned child. Discard its reply after SQL commit.
-            pool = worker.ProcessPoolExecutor(max_workers=1, mp_context=worker.get_context("spawn"))
-            pool.identity = worker.runtime()
-            self.addCleanup(pool.shutdown)
+            slot = LifoQueue(1)
+            slot.put(None)
+            with worker.process(slot) as pool:
+                self.addCleanup(pool.shutdown)
             submit = pool.submit
             def lose_reply(*args, **kwargs):
                 future = submit(*args, **kwargs)
@@ -462,8 +463,6 @@ class JointReplay(unittest.TestCase):
                     raise TimeoutError
                 future.result = interrupted
                 return future
-            slot = LifoQueue(1)
-            slot.put(pool)
             with (patch.object(worker, "_replay", slot),
                   patch.object(pool, "submit", side_effect=lose_reply)):
                 self.assertEqual(post(posting).json()["outcome"], "unknown")
@@ -837,6 +836,37 @@ class JointReplay(unittest.TestCase):
             self.assertEqual(D(report["shared_spendable_usd"]), D("6.02"))
             self.assertIsNone(report["state"]["pending"])
             self.assertEqual(sum(r["kind"] == "matched" for r in report["state"]["journal"]), 1)
+
+    def test_due_return_commits_without_consuming_an_eligible_sale_on_outage(self):
+        revs = self.drafts((A, B), policies=("exit_on_later_sale", "exit_on_later_sale"))
+        first = observation(condition="0x" + "4" * 64, outcome_index=1)
+        terms = dict(asset="YES02", condition="0x" + "3" * 64, outcome_index=1)
+        second = observation("second", B, 150, **terms)
+        resolution = dict(id="resolved", leader=A, asset="YES01", side="RESOLVE",
+                          source_ms=START + 200, received_ms=START + 300, payout="1")
+        resolution.update(condition=first["condition"], outcome_index=first["outcome_index"])
+        sale = observation("sale", B, 60300, side="SELL", price="0.49", **terms)
+        run = reviewed(joint.create, uuid4(), revs, "4.04", START, [first, second, resolution, sale])
+        for decision in ("approved", "matched", "approved", "matched", "modeled resolution"):
+            self.assertEqual(joint.advance(run), decision)
+        joint.control(run, "pause", revs[1][0])
+        before = joint.report(run)
+        step = dict(intent_id=str(uuid4()), expected=before["version"])
+        with patch.dict("os.environ", POLYSIA_MATCHING_DISABLED="1"):
+            outcome = joint.advance(run, **step)
+            self.assertEqual(outcome["decision"], "capital_return")
+            self.assertEqual(joint.advance(run, **step), outcome)
+            with self.assertRaisesRegex(RuntimeError, "Matching unavailable"):
+                joint.advance(run)
+        after = joint.report(run)
+        self.assertEqual(after["state"]["cursor"], before["state"]["cursor"])
+        self.assertIsNone(after["state"]["pending"])
+        self.assertEqual(D(after["shared_spendable_usd"]), 4)
+        self.assertEqual(joint.advance(run), "approved")
+        self.assertEqual(joint.advance(run), "matched")
+        history = joint.report(run)["state"]["journal"]
+        self.assertEqual(sum(r["kind"] == "capital_return" for r in history), 1)
+        self.assertEqual(history[-1]["order"]["side"], "SELL")
 
     def test_market_receipts_supersede_attached_books_before_strategy_decisions(self):
         revs = self.drafts((A, B))
