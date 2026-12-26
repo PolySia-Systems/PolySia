@@ -61,6 +61,24 @@ function SidebarProvider({ children }: { children: React.ReactNode }) {
     const content = root.querySelector<HTMLElement>("#workspace")!
     let previous: Mode = "bar"
     let contentWidth: number | undefined
+    // ResizeObserver runs before the new intersections are delivered. Restore
+    // focus visibility only if the reader hadn't already scrolled away.
+    let offscreen: Element | null = null
+    const visibility = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (entry.target === document.activeElement)
+          offscreen = entry.intersectionRect.height > 0 ? null : entry.target
+      }
+    })
+    function trackFocus() {
+      visibility.disconnect()
+      offscreen = null
+      const active = document.activeElement
+      if (active && active !== content && content.contains(active)) visibility.observe(active)
+    }
+    content.addEventListener("focusin", trackFocus)
+    content.addEventListener("focusout", trackFocus)
+    trackFocus()
     function update() {
       const width = root.clientWidth / unit.current!.getBoundingClientRect().width
       const next = width >= wideRem ? "wide" : width >= railRem ? "rail" : "bar"
@@ -83,6 +101,7 @@ function SidebarProvider({ children }: { children: React.ReactNode }) {
         before === contentWidth ||
         !(active instanceof HTMLElement) ||
         active === content ||
+        active === offscreen ||
         !content.contains(active) ||
         !active.getClientRects().length
       )
@@ -100,7 +119,12 @@ function SidebarProvider({ children }: { children: React.ReactNode }) {
     observer.observe(unit.current!)
     observer.observe(content)
     update()
-    return () => observer.disconnect()
+    return () => {
+      observer.disconnect()
+      visibility.disconnect()
+      content.removeEventListener("focusin", trackFocus)
+      content.removeEventListener("focusout", trackFocus)
+    }
   }, [])
   React.useLayoutEffect(() => {
     const destination = pending.current

@@ -18,6 +18,22 @@ test("resizing preserves the Discovery query and selection", async ({ page }) =>
   const field = page.getByRole("textbox", { name: label })
   const opener = button(page, label)
   await page.keyboard.press("/")
+  // Reading farther down the rankings leaves keyboard focus in the search field.
+  await expect(field).toBeFocused()
+  await page.evaluate(() => document.fonts.ready)
+  await page.mouse.move(550, 505)
+  await page.mouse.wheel(0, 640)
+  await expect(field).not.toBeInViewport()
+  const readingPosition = await page.evaluate(() => scrollY)
+  await page.setViewportSize({ width: 1281, height: 720 })
+  await page.evaluate(
+    () =>
+      new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())))
+  )
+  await expect(field).toBeFocused()
+  expect(await page.evaluate(() => scrollY)).toBe(readingPosition)
+  await page.evaluate(() => window.scrollTo(0, 0))
+  await page.setViewportSize({ width: 1280, height: 720 })
   await field.fill("North")
   await field.press("Shift+ArrowLeft")
   for (const width of [980, 620, 1280]) {
