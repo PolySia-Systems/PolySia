@@ -1,6 +1,7 @@
 import rule from "@/generated/entry.json"
 import { instant, sameTime } from "./instant"
-import { exact, unit, samePlan, type Plan } from "./strategy"
+import { samePlan, type Plan } from "./strategy"
+import { exact, unit } from "./amounts"
 
 export const shareStep = exact(rule.share_increment)
 const maxShares = exact(rule.max_shares)
@@ -84,6 +85,13 @@ export function validDecision(result: BudgetDecision, entry: string, policy: Pla
   const observed = instant(sample?.observed_at)
   const qualifying = status !== "insufficient_evidence"
   const ms = 1000000n
+  let leader: bigint | undefined
+  function validTrade(shares: string, price: string) {
+    const n = exact(shares)
+    if (n > maxShares || n % tradeStep) return false
+    leader = exact(price)
+    return leader > 0n && leader % tradeStep === 0n
+  }
   if (
     q === undefined ||
     id === undefined ||
@@ -118,11 +126,8 @@ export function validDecision(result: BudgetDecision, entry: string, policy: Pla
             !sample.asset ||
             sample.side !== "BUY" ||
             !sample.shares ||
-            exact(sample.shares) > maxShares ||
-            exact(sample.shares) % tradeStep !== 0n ||
             !sample.price ||
-            !exact(sample.price) ||
-            exact(sample.price) % tradeStep !== 0n ||
+            !validTrade(sample.shares, sample.price) ||
             sample.outcome == null ||
             !sample.outcome.trim() ||
             !tick ||
@@ -169,7 +174,7 @@ export function validDecision(result: BudgetDecision, entry: string, policy: Pla
   )
     return false
   if (!qualifying) return true
-  const leader = exact(sample?.price)
+  if (leader === undefined) return false
   const allowance = exact(entry)
   if (!depth) return false
   if (reason_code === "adverse") return ask > leader

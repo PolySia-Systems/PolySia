@@ -6,7 +6,8 @@ import { observation } from "@/domain/observation"
 import { queryOptions, replaceEqualDeep, type QueryClient } from "@tanstack/react-query"
 import { policy, ReadError } from "@/platform/transport/client"
 import { validOriginal } from "@/domain/ranking"
-import { amounts, exact } from "@/domain/strategy"
+import { amounts } from "@/domain/strategy"
+import { exact } from "@/domain/amounts"
 import { instant, validZone } from "@/domain/instant"
 export type ResearchWorkspace = import("@/generated/api/types.gen").WorkspaceResponse
 type Stored = ResearchWorkspace["drafts"][number]

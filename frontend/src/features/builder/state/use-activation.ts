@@ -3,7 +3,7 @@ import { useQueryClient } from "@tanstack/react-query"
 import { readBack } from "@/platform/workspace/query"
 import { refused, useAction } from "@/platform/workspace/action"
 import { activate, describe, inspectActivation, type Saved } from "../data/requests"
-import { edit } from "./use-builder"
+import { edit } from "@/domain/strategy"
 
 type Intent = { saved: Saved; review: string }
 type Stage =

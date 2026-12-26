@@ -1,4 +1,4 @@
-import { exact } from "@/domain/strategy"
+import { exact } from "@/domain/amounts"
 import { useList } from "@/platform/workspace/shared-directory"
 import { createContext, useContext, useLayoutEffect, useRef, useState } from "react"
 import { useQuery } from "@tanstack/react-query"

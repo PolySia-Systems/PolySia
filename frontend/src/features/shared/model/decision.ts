@@ -1,4 +1,4 @@
-import { exact, unit } from "@/domain/strategy"
+import { exact, unit } from "@/domain/amounts"
 import type { Posting, StartReview } from "@/generated/api/types.gen"
 import { matchLabel, reservationLabel } from "@/domain/run"
 

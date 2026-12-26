@@ -7,7 +7,7 @@ import {
   activate as callActivate,
   run as callRun,
 } from "@/generated/api/sdk.gen"
-import { initialExample, reviewRules } from "@/domain/strategy"
+import { hasEntryWindow, initialExample, reviewRules } from "@/domain/strategy"
 import { verifiedCapacity, verifiedRun } from "@/domain/run"
 import { instant } from "@/domain/instant"
 import { identical } from "@/platform/transport/values"
@@ -21,7 +21,8 @@ import {
 } from "@/domain/decision"
 import { sampleFacts } from "@/domain/observation"
 import { policy, ReadError } from "@/platform/transport/client"
-import { exact, unit, sameSize, samePlan, type Draft, type Plan } from "@/domain/strategy"
+import { sameSize, samePlan, type Draft, type Plan } from "@/domain/strategy"
+import { exact, unit } from "@/domain/amounts"
 export type Assessment = import("@/generated/api/types.gen").ResearchShortlistResponse
 export type Saved = import("@/generated/api/types.gen").DraftResponse
 export type Proposal = { input: Draft } & import("@/generated/api/types.gen").PreviewResponse
@@ -120,7 +121,7 @@ export async function describe(input: Draft): Promise<Proposal> {
     (t.address !== input.address ||
       t.terms_id !== result.terms_id ||
       t.clock !== input.rules?.clock ||
-      !(input.rules?.windows || input.rules?.first_seconds || input.rules?.last_seconds) ||
+      !hasEntryWindow(input.rules) ||
       t.total !== t.inside + t.outside + t.unknown ||
       t.expired_on_arrival > t.inside ||
       t.total + t.unlinked > 512 ||
@@ -206,16 +207,17 @@ export async function example(
 ) {
   const { data } = await entryExample({ ...policy(signal), body: plan })
   const price = exact(data.price)
-  const basis = exact(data.limit ?? data.price)
+  const basis = data.limit === null ? price : exact(data.limit)
   const minimum = exact(data.minimum)
   const cap = exact(plan.entry_usd)
-  const above = price > exact(plan.rules?.price_max ?? "1")
+  const maximumPrice = exact(plan.rules?.price_max ?? "1")
+  const above = price > maximumPrice
   const below = price < exact(plan.rules?.price_min ?? "0")
   // Only for the illustration. The modeled ask and leader price coincide.
   const rules = plan.rules
   // The illustration has a recorded clock and no provider market mapping.
   // A decisive refusal can still precede either missing fact.
-  const timed = rules?.windows || rules?.first_seconds || rules?.last_seconds
+  const timed = hasEntryWindow(rules)
   const unsupported =
     !!rules &&
     ((["tags", "conditions", "outcomes"] as const).some(
@@ -230,8 +232,9 @@ export async function example(
   const elapsed = source - origin
   const percent = (elapsed * 100n * unit) / (end - origin)
   const inside =
-    (!rules?.first_seconds || elapsed < BigInt(rules.first_seconds) * 1000000000n) &&
-    (!rules?.last_seconds || end - source <= BigInt(rules.last_seconds) * 1000000000n) &&
+    (rules?.first_seconds === undefined || elapsed < BigInt(rules.first_seconds) * 1000000000n) &&
+    (rules?.last_seconds === undefined ||
+      end - source <= BigInt(rules.last_seconds) * 1000000000n) &&
     (!rules?.windows ||
       rules.windows.some(({ lower, upper }) => exact(lower) <= percent && percent < exact(upper)))
   const covered = data.windows.some(({ start, end }) => {
@@ -243,7 +246,7 @@ export async function example(
   const tick = unit / 100n
   const allowed = (candidate: bigint) =>
     candidate < unit &&
-    candidate <= exact(plan.rules?.price_max ?? "1") &&
+    candidate <= maximumPrice &&
     (candidate - price) * 100n <= exact(plan.rules?.adverse_cents ?? "0") &&
     (candidate - price) * 100n <= exact(plan.rules?.slippage_cents ?? "0")
   if (
@@ -265,10 +268,11 @@ export async function example(
       const leader = exact(row.leader_shares)
       const size = exact(row.target)
       const gross = (size * basis) / unit
-      const sourceBelow = exact(row.leader_gross) < exact(rules?.source_min_usd ?? "0")
-      const orderBelow = exact(row.target_cost) < exact(rules?.order_min_usd ?? "0")
-      const charge = exact(row.fee)
+      const sourceGross = exact(row.leader_gross)
+      const sourceBelow = sourceGross < exact(rules?.source_min_usd ?? "0")
       const cost = exact(row.target_cost)
+      const orderBelow = cost < exact(rules?.order_min_usd ?? "0")
+      const charge = exact(row.fee)
       const exceeds = (maximum?: string) => maximum !== undefined && cost > exact(maximum)
       // Check the returned bids against their exact cost basis and the venue tick.
       // No exit level exists for a row that cannot be sized or priced.
@@ -322,16 +326,15 @@ export async function example(
         (plan.sizing.mode === "percentage" &&
           (leader * exact(plan.sizing.percent)) / (100n * unit * shareStep) !== size / shareStep) ||
         leader <= 0n ||
-        exact(row.leader_gross) * unit !== price * leader ||
+        sourceGross * unit !== price * leader ||
         (plan.sizing.mode === "mirror" && size !== leader) ||
         gross * unit !== size * basis ||
         size % shareStep !== 0n ||
         !validFee(gross, charge) ||
-        gross + charge !== exact(row.target_cost) ||
-        exact(row.debit) !== (row.skip === null ? exact(row.target_cost) : 0n) ||
+        gross + charge !== cost ||
+        exact(row.debit) !== (row.skip === null ? cost : 0n) ||
         (row.skip === "rounded size below market minimum") !== size < minimum ||
-        (row.skip === "target exceeds all-in entry ceiling") !==
-          (size >= minimum && exact(row.target_cost) > cap) ||
+        (row.skip === "target exceeds all-in entry ceiling") !== (size >= minimum && cost > cap) ||
         row.skip === "target exceeds remaining spendable cash"
       )
     })

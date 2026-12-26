@@ -1,7 +1,7 @@
 import { researchPick } from "@/domain/target"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
-import { useReviewedEvidence } from "@/platform/workspace/evidence"
+import { coversSelection, useReviewedEvidence } from "@/platform/workspace/evidence"
 import { workspaceQuery, readBack } from "@/platform/workspace/query"
 import { useAction, readbackConflict, useProtect } from "@/platform/workspace/action"
 import { inspect, saveObservation, matchesObservation, type Observation } from "../data/standing"
@@ -60,13 +60,7 @@ export function useStanding(
       if (!response) setPending((old) => [...without(old), { data, conflict, retry: true }])
       return
     }
-    if (
-      response &&
-      (!durable ||
-        durable.revision < response.revision ||
-        durable.name !== response.name ||
-        (durable.revision === response.revision && durable.visible !== response.visible))
-    )
+    if (response && !coversSelection(durable, response))
       throw new Error("Check saved research again.")
     const same = !!durable && matchesObservation(durable.evidence, data)
     if (!response && !conflict && !same) return

@@ -1,5 +1,5 @@
 import type { BudgetDecision } from "@/domain/decision"
-import { decimal, exact } from "@/domain/strategy"
+import { decimal, exact } from "@/domain/amounts"
 import type { EntryQuote } from "@/domain/strategy"
 import { observationTime } from "@/platform/format/time"
 import { Fragment } from "react"

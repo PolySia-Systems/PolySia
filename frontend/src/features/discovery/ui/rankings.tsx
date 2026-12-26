@@ -1,5 +1,5 @@
 import { ReadingCursor } from "@/financial/reading-cursor"
-import { canScale, differenceText, signedScale } from "@/domain/amounts"
+import { differenceText, trySignedScale } from "@/domain/amounts"
 import { ChoiceMenu } from "@/components/controls"
 import { ArrowDown, ArrowDownUp, ChevronRight, GitCompareArrows, Plus, Star } from "lucide-react"
 import { maximum, ReadingValue, ValueBar } from "@/financial/reading"
@@ -213,10 +213,10 @@ function RelativeValue({ row, metric }: { row: Trader; metric: Metric }) {
   if (!benchmark || board.stale || holdDifferences) return <>—</>
   if (row.address === benchmark.address)
     return <span className="text-caption text-primary">Reference</span>
-  const value = row[metric],
-    base = benchmark[metric]
-  if (!value || !base || !canScale(value) || !canScale(base)) return <>—</>
-  const difference = signedScale(value) - signedScale(base)
+  const value = trySignedScale(row[metric]),
+    base = trySignedScale(benchmark[metric])
+  if (value === undefined || base === undefined) return <>—</>
+  const difference = value - base
   return <MetricValue value={differenceText(difference)} kind="change" />
 }
 

@@ -6,6 +6,7 @@ import {
   publishPreferences,
   type ResearchWorkspace,
 } from "@/platform/workspace/query"
+import { preview } from "@/features/shared/data/accounts"
 import { assess } from "@/features/builder/data/requests"
 import { refused } from "@/platform/transport/client"
 import { updateBookmark, type Bookmark, compareSaved } from "@/features/library/data/records"
@@ -19,6 +20,7 @@ const api = {
   draft: (d: ResearchWorkspace["drafts"][number]) => publishDraft(client, d),
   defaults: (d: ResearchWorkspace) => publishPreferences(client, d),
   assess,
+  preview,
   edit: async (body: Bookmark) => {
     try {
       await updateBookmark(body, "Measured")

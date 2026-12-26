@@ -1,4 +1,5 @@
 import { createClient } from "@/generated/api/client"
+import tape from "@/generated/tape.json"
 import errorMaps from "@/generated/errors.json"
 import operations from "@/generated/operations.json"
 
@@ -94,13 +95,13 @@ export function policy(cancel?: AbortSignal, deadline = 18000) {
       try {
         if (
           typeof body.tape !== "string" ||
-          new TextEncoder().encode(body.tape).length > 262144 ||
+          new TextEncoder().encode(body.tape).length > tape.bytes ||
           !validate.tape(JSON.parse(body.tape))
         )
           throw new Error()
       } catch {
         const error = new ReadError(
-          "Check the Replay JSON. Use 1 to 64 valid observations within 256 KiB. Nothing sent.",
+          `Check the Replay JSON. Use ${tape.minimum} to ${tape.maximum} valid observations within ${tape.size}. Nothing sent.`,
           0
         )
         error.field = "tape"

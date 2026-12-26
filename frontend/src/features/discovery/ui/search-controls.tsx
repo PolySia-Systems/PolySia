@@ -1,3 +1,11 @@
+import {
+  attemptsFor,
+  grantIssue,
+  isScheduled,
+  scheduledChecks,
+  trialOptions,
+  withinGrant,
+} from "../model/scope"
 import { buyerPageSize } from "@/domain/ranking"
 import { useLayoutEffect, useRef, useState } from "react"
 import { Alert } from "@/components/ui/alert"
@@ -128,7 +136,7 @@ function terms(trial: ResearchTrial) {
 
 function Simulation({ discovery: d }: { discovery: ReturnType<typeof useSample> }) {
   const { limits, setLimits, trial, setTrial, assessment } = d
-  const spare = limits.units > limits.cycles * 3
+  const spare = !grantIssue({ ...limits, ...trialOptions })
   return (
     <FieldSet className="gap-2 border-t pt-2">
       <FieldLegend className="sr-only">Local copy test</FieldLegend>
@@ -138,7 +146,7 @@ function Simulation({ discovery: d }: { discovery: ReturnType<typeof useSample> 
           disabled={!spare || d.pending || !!d.uncertain || !d.status?.can_start}
           onCheckedChange={(enabled) => {
             if (enabled) {
-              setLimits({ ...limits, enrich: true, settlements: true })
+              setLimits({ ...limits, ...trialOptions })
               setTrial({
                 policy: "hold_to_resolution",
                 max_runs: 12,
@@ -180,6 +188,7 @@ function Simulation({ discovery: d }: { discovery: ReturnType<typeof useSample> 
               <ChoiceMenu<string>
                 label="Local run limit"
                 options={{ "6": "6 runs", "12": "12 runs", "18": "18 runs", "24": "24 runs" }}
+                unavailable={(v) => !withinGrant("runs", Number(v))}
                 value={String(trial.max_runs)}
                 onChange={(v) => setTrial({ ...trial, max_runs: Number(v) })}
               />
@@ -451,7 +460,8 @@ export function SearchControls({
   zone: string
 }) {
   const { limits, status, setLimits } = d
-  const scheduled = limits.cycles > 2
+  const scheduled = isScheduled(limits.cycles)
+  const noOutcomes = !!grantIssue({ ...limits, settlements: true })
   const [retiring, setRetiring] = useState<string>()
   const attempts = scheduled
     ? Object.fromEntries(
@@ -514,12 +524,18 @@ export function SearchControls({
       {(!d.record || open || d.uncertain) && (
         <Button
           className="order-1"
-          disabled={blocked || busy || !status?.can_start || (!!d.trial && !d.assessment?.plan)}
+          disabled={
+            blocked ||
+            busy ||
+            !status?.can_start ||
+            !!d.limitIssue ||
+            (!!d.trial && !d.assessment?.plan)
+          }
           onClick={d.scan}
         >
           {d.pending
             ? "Checking…"
-            : limits.cycles > 2
+            : scheduled
               ? (d.record ? "Start or join " : "Start ") +
                 limits.cycles +
                 " checks" +
@@ -662,12 +678,13 @@ export function SearchControls({
               <ChoiceMenu
                 label="Cycles"
                 options={cycleChoices}
+                unavailable={(v) => !withinGrant("cycles", Number(v))}
                 value={String(limits.cycles) as keyof typeof cycleChoices}
                 onChange={(v) => {
                   const cycles = Number(v)
                   d.setTrial()
                   setLimits(
-                    cycles > 2
+                    isScheduled(cycles)
                       ? {
                           cycles,
                           minutes:
@@ -686,7 +703,7 @@ export function SearchControls({
                           cycles,
                           units: Math.max(
                             scheduled ? 6 : limits.units,
-                            cycles * 3 + (limits.settlements ? 3 : 0)
+                            attemptsFor(cycles + Number(limits.settlements))
                           ),
                           minutes: scheduled ? 5 : limits.minutes,
                           enrich: false,
@@ -698,16 +715,14 @@ export function SearchControls({
               <ChoiceMenu<string>
                 label="Total public attempts"
                 options={attempts}
-                unavailable={(v) =>
-                  Number(v) < limits.cycles * 3 + Number(limits.enrich || limits.settlements)
-                }
+                unavailable={(v) => !!grantIssue({ ...limits, units: Number(v) })}
                 value={String(limits.units)}
                 onChange={(v) => setLimits({ ...limits, units: Number(v) })}
               />
               <Label className="min-h-target">
                 <Checkbox
                   checked={limits.settlements}
-                  disabled={limits.units <= limits.cycles * 3}
+                  disabled={noOutcomes}
                   onCheckedChange={(settlements) => {
                     if (!settlements) d.setTrial()
                     setLimits({ ...limits, settlements })
@@ -719,7 +734,7 @@ export function SearchControls({
                 <Label className="min-h-target">
                   <Checkbox
                     checked={limits.enrich}
-                    disabled={limits.units <= limits.cycles * 3}
+                    disabled={!!grantIssue({ ...limits, enrich: true })}
                     onCheckedChange={(enrich) => {
                       if (!enrich) d.setTrial()
                       setLimits({ ...limits, enrich })
@@ -731,21 +746,23 @@ export function SearchControls({
                 <ChoiceMenu
                   label="Grant expires in"
                   options={durationChoices}
+                  unavailable={(v) => !!grantIssue({ ...limits, minutes: Number(v) })}
                   value={String(limits.minutes) as keyof typeof durationChoices}
                   onChange={(v) => setLimits({ ...limits, minutes: Number(v) })}
                 />
               )}
             </div>
+            {d.limitIssue && <Alert>{d.limitIssue}</Alert>}
             <p className="text-caption max-w-prose">
               Up to {limits.units} provider attempts including retries. Reusing an available page
               costs no attempt.{" "}
-              {limits.units <= limits.cycles * 3
+              {noOutcomes
                 ? "Increase the allowance to check outcomes. "
                 : limits.settlements &&
                   "Spare attempts can check up to 20 markets per check. Unresolved outcomes stay unknown. "}
               {scheduled
                 ? "Matching schedules share one limit. History lasts 90 days after expiry. Extra lookups rotate by buyer and need attempts above " +
-                  limits.cycles * 3 +
+                  attemptsFor(limits.cycles) +
                   "."
                 : "Standing lookups are separate."}
             </p>
@@ -753,7 +770,8 @@ export function SearchControls({
               <Simulation discovery={d} />
             ) : (
               <p className="text-caption">
-                Choose a schedule with 3 or more checks to test local copy simulations.
+                Choose a schedule with {scheduledChecks} or more checks to test local copy
+                simulations.
               </p>
             )}
             {!!status?.history.length && (
@@ -797,7 +815,7 @@ export function SearchControls({
                               "The source could not be verified. Check availability before resuming.")}
                       </p>
                     )}
-                    {g.cycles > 2 && (
+                    {isScheduled(g.cycles) && (
                       <p>
                         {g.enrich
                           ? "Standing and PnL lookups included."
@@ -837,7 +855,7 @@ export function SearchControls({
                           setOpen(false)
                         }}
                       >
-                        {g.closed && !(g.cycles > 2 && g.available)
+                        {g.closed && !(isScheduled(g.cycles) && g.available)
                           ? "Check closed grant"
                           : g.available
                             ? "Open dated result"
@@ -880,7 +898,7 @@ export function SearchControls({
                             variant="ghost"
                             disabled={blocked}
                             onClick={() =>
-                              g.cycles > 2
+                              isScheduled(g.cycles)
                                 ? setRetiring(g.control!)
                                 : d.change("stop", g.search, g.generation)
                             }

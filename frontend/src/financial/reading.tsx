@@ -1,6 +1,6 @@
 import { useId } from "react"
 import { formatDecimal } from "./decimal"
-import { canScale, signedScale } from "@/domain/amounts"
+import { canScale, sourceUnit, trySignedScale } from "@/domain/amounts"
 import { instant } from "@/domain/instant"
 import { fields, type FieldId, type Reading } from "@/domain/study"
 
@@ -8,11 +8,12 @@ function magnitude(n: bigint) {
   return n < 0n ? -n : n
 }
 
+function peakOf(peak: bigint, value?: bigint) {
+  const next = magnitude(value ?? 0n)
+  return next > peak ? next : peak
+}
 export function maximum(values: (string | null)[]) {
-  return values.reduce((peak, value) => {
-    const next = value && canScale(value) ? magnitude(signedScale(value)) : 0n
-    return next > peak ? next : peak
-  }, 0n)
+  return values.reduce((peak, value) => peakOf(peak, trySignedScale(value)), 0n)
 }
 
 // Project a bounded ratio only after doing the subtraction in exact units.
@@ -29,8 +30,9 @@ export function ValueBar({
   peak: bigint
   change?: boolean
 }) {
-  if (!value || !canScale(value) || !peak) return null
-  const n = signedScale(value)
+  if (!peak) return null
+  const n = trySignedScale(value)
+  if (n === undefined) return null
   const tone = !change ? "bg-primary" : n < 0n ? "bg-loss" : "bg-gain"
   return (
     <span
@@ -59,8 +61,8 @@ export function DailyBars({
   omit?: number
   marker?: number
 }) {
-  const values = series.map(([, v]) => v.replace(/^\+/, ""))
-  const peak = ceiling ?? maximum(values)
+  const values = series.map(([, v]) => trySignedScale(v.replace(/^\+/, "")))
+  const peak = ceiling ?? values.reduce<bigint>(peakOf, 0n)
   return (
     <svg
       aria-hidden
@@ -72,9 +74,9 @@ export function DailyBars({
         <rect x={6 * marker} width={6} height={32} className="fill-primary" opacity=".23" />
       )}
       <path d="M0 16H84" stroke="currentColor" opacity=".22" />
-      {values.map((v, i) => {
+      {values.map((n, i) => {
         const x = i * 6 + 1
-        if (!canScale(v))
+        if (n === undefined)
           return (
             <path
               key={i}
@@ -83,7 +85,6 @@ export function DailyBars({
               className="text-muted-foreground"
             />
           )
-        const n = signedScale(v)
         const height = Math.max(1, ratio(magnitude(n), peak) * 15)
         return (
           <rect
@@ -116,7 +117,7 @@ function Trend({ series }: { series: Series }) {
   const begin = t[0],
     end = t.at(-1)
   if (begin === undefined || end === undefined || begin >= end) return null
-  const points = series.map(([, v]) => (canScale(v) ? signedScale(v) : undefined))
+  const points = series.map(([, v]) => trySignedScale(v))
   const valid = points.filter((v) => v !== undefined)
   if (valid.length < 2) return null
   const min = valid.reduce((a, b) => (a < b ? a : b))
@@ -165,9 +166,8 @@ function Trend({ series }: { series: Series }) {
 }
 
 // Only shorten scan labels. Inspection, assistive text and sort keep the exact value.
-function scanLabel(raw: string, signed: boolean, average = false) {
-  const scale = signedScale("1")
-  const n = signedScale(raw)
+function scanLabel(raw: string, n: bigint, signed: boolean, average = false) {
+  const scale = sourceUnit
   const abs = magnitude(n)
   const prefix = n < 0n ? "−" : signed && abs ? "+" : ""
   const places =
@@ -186,9 +186,8 @@ function scanLabel(raw: string, signed: boolean, average = false) {
   return prefix + String(cents / 100n) + "." + String(cents % 100n).padStart(2, "0") + suffix
 }
 
-function scoreLabel(raw: string) {
-  const scale = signedScale("1")
-  const tenths = (signedScale(raw) * 10n + scale / 2n) / scale
+function scoreLabel(n: bigint) {
+  const tenths = (n * 10n + sourceUnit / 2n) / sourceUnit
   return String(tenths / 10n) + (tenths % 10n ? "." + String(tenths % 10n) : "")
 }
 
@@ -233,19 +232,21 @@ export function ReadingValue({
       : "")
   const compact = dense && !unit?.includes("test simulation")
   const raw = value?.replace(/^\+/, "")
+  const shorten = compact && (score || amount || id === "average_buy")
+  const n = shorten ? trySignedScale(raw) : undefined
   const ring =
-    compact && score && raw && canScale(raw)
-      ? Math.min(100, Math.max(0, ratio(signedScale(raw), signedScale("100")) * 100))
+    score && n !== undefined
+      ? Math.min(100, Math.max(0, ratio(n, 100n * sourceUnit) * 100))
       : undefined
   const digits =
-    raw && canScale(raw) && !unit?.includes("test simulation")
+    raw && !unit?.includes("test simulation") && (shorten ? n !== undefined : canScale(raw))
       ? percentage || score
         ? score && ring !== undefined && ring >= 0.1 && ring <= 99.9
-          ? scoreLabel(raw)
+          ? scoreLabel(n!)
           : raw.replace(/(\.\d*?[1-9])0+$/, "$1").replace(/\.0+$/, "")
         : amount || id === "average_buy"
           ? compact
-            ? scanLabel(raw, !!signed, id === "average_buy")
+            ? scanLabel(raw, n!, !!signed, id === "average_buy")
             : formatDecimal(raw, !!signed)
           : value
       : value
@@ -332,7 +333,7 @@ export function ReadingValue({
         {compact && value && percentage && <span aria-hidden>%</span>}
         {compact && value && unit === "×" && <span aria-hidden>×</span>}
       </span>
-      {value && rate && !supporting && <ValueBar value={value} peak={signedScale("100")} />}
+      {value && rate && !supporting && <ValueBar value={value} peak={100n * sourceUnit} />}
       {unit && (
         <small className={compact ? "sr-only" : "block text-xs text-muted-foreground"}>
           {unit}

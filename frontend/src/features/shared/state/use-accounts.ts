@@ -58,7 +58,7 @@ export function useStart(active: boolean) {
       }
       try {
         const data = current ?? (await api.account(id, undefined, intent))
-        client.setQueryData(["jointReport", id], data)
+        client.setQueryData(api.jointReportKey(id), data)
         void client.invalidateQueries({ queryKey: ["jointList"] })
         remember(id)
         retain(undefined)
@@ -114,7 +114,7 @@ export function useStart(active: boolean) {
 export type StartState = ReturnType<typeof useStart>
 export function useAccount(id: string, verifiedStart: boolean) {
   return useQuery<api.Account>({
-    queryKey: ["jointReport", id],
+    queryKey: api.jointReportKey(id),
     // Only the just-verified start supplies the first read. Reopening other accounts revalidates controls.
     staleTime: verifiedStart ? 3000 : 0,
     queryFn: ({ signal, client, queryKey }) =>
@@ -170,7 +170,7 @@ export function useCommands(run: api.Account, steps: Steps, blocked: boolean) {
   const current = useControlResult(steps.activity, id, blocked)
   const slots = useQuery({ ...readers, enabled: review?.action === "supervise" })
   async function inspect(snapshot?: api.Account | null) {
-    const queryKey = ["jointReport", id]
+    const queryKey = api.jointReportKey(id)
     await client.cancelQueries({ queryKey })
     const data =
       snapshot && client.getQueryData(queryKey) === run
@@ -224,7 +224,7 @@ export function useCommands(run: api.Account, steps: Steps, blocked: boolean) {
       )
     } catch {
       finish(status + " Readback failed. Verify the current account before continuing.")
-      void client.invalidateQueries({ queryKey: ["jointReport", id] })
+      void client.invalidateQueries({ queryKey: api.jointReportKey(id) })
     }
   })
   const step = useAction(async (mode: "check" | "retry" | undefined) => {
@@ -252,7 +252,7 @@ export function useCommands(run: api.Account, steps: Steps, blocked: boolean) {
         if (!pending && refused(e)) {
           steps.settle(command)
           show(e instanceof Error ? e.message : "Step refused.")
-          void client.invalidateQueries({ queryKey: ["jointReport", id] })
+          void client.invalidateQueries({ queryKey: api.jointReportKey(id) })
           return
         }
       }

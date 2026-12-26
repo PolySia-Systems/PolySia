@@ -216,3 +216,76 @@ export function reviewedSettings(document) {
   }
   return result
 }
+
+// Extract the same schemas used by the standalone guards. Only cross-field
+// constraints and the raw tape byte ceiling need additional server metadata.
+export function inputLimits(document, choices) {
+  const { money, tape_bytes, search } = document["x-input-limits"]
+  const { Replay, ReviewedReplay, ReplayTape, StartSearch, ResearchTrial } =
+    document.components.schemas
+  function range(minimum, maximum) {
+    if (
+      !Number.isSafeInteger(minimum) ||
+      minimum <= 0 ||
+      !Number.isSafeInteger(maximum) ||
+      maximum < minimum
+    )
+      throw Error("Invalid input limits")
+    return { minimum, maximum }
+  }
+  const bounds = ({ minimum, maximum }) => range(minimum, maximum)
+  const pattern = choices.Builder.budget_usd.pattern
+  for (const fields of [...Object.values(choices), ResearchTrial.properties]) {
+    for (const [name, field] of Object.entries(fields))
+      if ((name.endsWith("_usd") || name === "cash") && (!pattern || field.pattern !== pattern))
+        throw Error("Inconsistent money inputs")
+  }
+  range(money.minimum_cents, money.maximum_cents)
+  range(money.places, 18)
+  function display(cents) {
+    const digits = String(cents).padStart(money.places + 1, "0")
+    const fraction = digits.slice(-money.places).replace(/0+$/, "")
+    return (
+      BigInt(digits.slice(0, -money.places)).toLocaleString("en-US") +
+      (fraction ? "." + fraction : "")
+    )
+  }
+  const decimals =
+    money.places === 2
+      ? "two decimals"
+      : money.places === 1
+        ? "one decimal"
+        : money.places + " decimals"
+  for (const replay of [Replay, ReviewedReplay])
+    if (replay.properties.tape.contentSchema.$ref !== "#/components/schemas/ReplayTape")
+      throw Error("Inconsistent Replay tapes")
+  if (!Number.isSafeInteger(tape_bytes) || tape_bytes <= 0) throw Error("Invalid tape size")
+  const fields = StartSearch.properties
+  const cycles = bounds(fields.cycles)
+  const minutes = bounds(fields.minutes)
+  const units = bounds(fields.units)
+  range(search.scheduled_cycles, cycles.maximum)
+  range(search.attempts_per_check, units.maximum)
+  range(search.minutes_per_additional_check, minutes.maximum)
+  for (const flags of [search.trial_requires, search.spare_attempt]) {
+    if (
+      !Array.isArray(flags) ||
+      !flags.length ||
+      flags.some((key) => fields[key]?.type !== "boolean")
+    )
+      throw Error("Invalid search options")
+  }
+  return {
+    money: {
+      ...money,
+      pattern,
+      guidance: `Use ${display(money.minimum_cents)} to ${display(money.maximum_cents)} USD with up to ${decimals}.`,
+    },
+    tape: {
+      ...range(ReplayTape.minItems, ReplayTape.maxItems),
+      bytes: tape_bytes,
+      size: tape_bytes % 1024 === 0 ? tape_bytes / 1024 + " KiB" : tape_bytes + " bytes",
+    },
+    search: { ...search, cycles, minutes, units, runs: bounds(ResearchTrial.properties.max_runs) },
+  }
+}

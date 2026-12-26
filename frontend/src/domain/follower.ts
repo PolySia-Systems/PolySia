@@ -1,4 +1,4 @@
-import { decimal, exact } from "./strategy"
+import { decimal, exact } from "./amounts"
 import type { IndependentPeriodSchema, RunExportResponse } from "@/generated/api/types.gen"
 
 const day = 86_400_000
@@ -158,7 +158,8 @@ function dailyWindow(report: IndependentPeriodSchema) {
         b = covered[i + 1]
       const date = new Date(start + i * day).toISOString().slice(0, 10)
       if (reasons[i]) return { date, gap: reasons[i], postings: postings[i] }
-      if (a === undefined || b === undefined) return { date, gap: "Valuation unavailable", postings: postings[i] }
+      if (a === undefined || b === undefined)
+        return { date, gap: "Valuation unavailable", postings: postings[i] }
       if (duration !== day) return { date, gap: "Observation gap", postings: postings[i] }
       const flow = b.allocation - a.allocation
       return {

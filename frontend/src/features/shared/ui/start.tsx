@@ -13,15 +13,9 @@ import { Button } from "@/components/ui/button"
 import { ExactEvidence } from "@/financial/report"
 import { Input, Textarea } from "@/components/ui/input"
 import { Alert } from "@/components/ui/alert"
-import {
-  sizeLabel,
-  exitLabel,
-  sameAmount,
-  exact,
-  dollars,
-  needsSuppliedReplay,
-  suppliedReplayReason,
-} from "@/domain/strategy"
+import { sizeLabel, exitLabel, needsSuppliedReplay, suppliedReplayReason } from "@/domain/strategy"
+import replay from "@/generated/tape.json"
+import { sameAmount, exact, dollars, unit, moneyGuidance } from "@/domain/amounts"
 import {
   useReportOffline,
   type StartState,
@@ -80,12 +74,17 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
     const [a, b] = pair
     if (!a || !b || a.id === b.id) return warn("Choose two different saved drafts.")
     if (incompatible) return warn(suppliedReplayReason)
-    if (!dollars(cash)) return warn("Choose positive shared cash with up to two decimals.")
+    const pool = dollars(cash)
+    if (!pool) return warn("Check shared cash. " + moneyGuidance)
+    const ceiling = forward ? dollars(cap) : undefined
     if (
       forward &&
-      (!dollars(cap) ||
-        exact(cap) > exact(cash) ||
-        [a, b].some((d) => exact(d.entry_usd) > exact(cap) || d.policy !== "exit_on_later_sale"))
+      (!ceiling ||
+        ceiling.cents > pool.cents ||
+        [a, b].some(
+          (d) =>
+            exact(d.entry_usd) > ceiling.cents * (unit / 100n) || d.policy !== "exit_on_later_sale"
+        ))
     )
       return warn(
         "Both drafts must exit on a later sale. Fit both entry amounts within the per-outcome cap and the cap within shared cash."
@@ -98,13 +97,13 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
     if (mode === "tape" && (!Number.isSafeInteger(Number(start)) || Number(start) <= 0))
       return warn("Use a positive start time in Unix milliseconds.")
     const weighted = mode === "tape" && weights.some(Boolean)
-    if (
-      weighted &&
-      (a.address === b.address ||
-        !weights.every((w) => /^[0-9]{1,2}(?:\.[0-9]{1,6})?$/.test(w) && exact(w) > 0n) ||
-        exact(weights[0]) + exact(weights[1]) !== exact("100"))
-    )
-      return warn("Choose distinct leaders and two positive weights totaling 100%.")
+    if (weighted) {
+      const [left, right] = weights.map((w) =>
+        /^[0-9]{1,2}(?:\.[0-9]{1,6})?$/.test(w) ? exact(w) : 0n
+      )
+      if (a.address === b.address || !left || !right || left + right !== 100n * unit)
+        return warn("Choose distinct leaders and two positive weights totaling 100%.")
+    }
     const base = {
       shared_account_id: crypto.randomUUID(),
       drafts: [
@@ -293,7 +292,7 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
             </Field>
             <Field>
               <FieldLabel stacked>
-                Recorded JSON · up to 64 observations, 256 KiB
+                Recorded JSON · up to {replay.maximum} observations, {replay.size}
                 <Textarea
                   name="recorded-json"
                   className="min-h-32 font-mono"

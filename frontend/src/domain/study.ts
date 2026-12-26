@@ -1,5 +1,4 @@
-import { canScale, cumulativeChange, signedScale } from "./amounts"
-import { scaled } from "./strategy"
+import { canScale, cumulativeChange, trySignedScale } from "./amounts"
 import type {
   DiscoveryEvidence,
   Buyer,
@@ -357,20 +356,19 @@ export function activityReading(
             ? "Indistinguishable purchase legs."
             : "No verified gross purchase amounts.",
         }
+      const cash = trySignedScale(facts.bought_usdc)
+      const turnover = trySignedScale(facts.turnover_usdc)
       if (
         !Number.isSafeInteger(facts.purchases) ||
         !Number.isSafeInteger(facts.purchased_markets) ||
         facts.purchased_markets < 1 ||
         facts.purchased_markets > facts.purchases ||
         facts.purchased_markets > facts.markets ||
-        !canScale(facts.bought_usdc) ||
+        cash === undefined ||
         facts.bought_usdc.startsWith("-") ||
-        (facts.turnover_usdc != null &&
-          (!canScale(facts.turnover_usdc) ||
-            signedScale(facts.turnover_usdc) < scaled(facts.bought_usdc)))
+        (facts.turnover_usdc != null && (turnover === undefined || turnover < cash))
       )
         return { detail: "Conflicting purchase counts or amounts. Check the original activity." }
-      const cash = scaled(facts.bought_usdc)
       return {
         value: meanBuy(cash, facts.purchased_markets),
         fraction: [cash, BigInt(facts.purchased_markets)],
@@ -517,8 +515,7 @@ function capturedReadings(
     known(detail.series_at) &&
     delta !== undefined &&
     detail.change != null &&
-    canScale(detail.change) &&
-    signedScale(detail.change) === delta
+    trySignedScale(detail.change) === delta
       ? {
           value: detail.change,
           unit: "USDC",

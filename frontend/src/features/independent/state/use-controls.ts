@@ -1,6 +1,7 @@
 import { useControlResult, type ControlActivity } from "@/platform/workspace/control-activity"
 import { useState } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { runExportPrefix, runsPrefix } from "@/platform/workspace/independent"
 import { readers } from "@/platform/workspace/readers"
 import { refused, useAction } from "@/platform/workspace/action"
 import { change, type Control } from "../data/control"
@@ -34,8 +35,8 @@ export function useControls(run: Run, activity: ControlActivity, blocked: boolea
           : "Reply interrupted. The current state alone cannot identify this request."
     }
     await Promise.all([
-      client.invalidateQueries({ queryKey: ["runExport", target] }),
-      client.invalidateQueries({ queryKey: ["runs"] }),
+      client.invalidateQueries({ queryKey: runExportPrefix(target) }),
+      client.invalidateQueries({ queryKey: runsPrefix }),
       client.invalidateQueries({ queryKey: readers.queryKey }),
     ])
     finish(message + " Check the latest entry and monitoring status.")

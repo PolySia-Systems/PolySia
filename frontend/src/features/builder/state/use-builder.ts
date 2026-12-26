@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query"
 import { workspaceQuery, type ResearchWorkspace } from "@/platform/workspace/query"
 import { useAction, useProtect } from "@/platform/workspace/action"
 import {
+  edit,
   initialExample,
   samePlan,
   normalizedRules,
@@ -32,37 +33,11 @@ function blank({ budget_usd, entry_usd, policy }: Plan): Draft {
     policy,
   }
 }
-export function edit({
-  id,
-  revision,
-  name,
-  address,
-  budget_usd,
-  entry_usd,
-  policy,
-  sizing,
-  rules,
-  edit_base,
-}: Saved): Draft {
-  return {
-    id,
-    revision,
-    name,
-    address,
-    budget_usd,
-    entry_usd,
-    policy,
-    edit_base,
-    ...(sizing && { sizing }),
-    ...(rules && { rules }),
-  }
-}
 function selectRecords(w: ResearchWorkspace) {
   const links: Record<string, ResearchWorkspace["linked_runs"]> = {}
   for (const link of w.linked_runs) (links[link.draft_id] ??= []).push(link)
-  const byAddress = new Map(
-    w.selections.filter((s) => s.family === "predictions").map((w) => [w.address, w])
-  )
+  const predictions = w.selections.filter((s) => s.family === "predictions")
+  const byAddress = new Map(predictions.map((w) => [w.address, w]))
   // A unique wallet can still refer to several independently saved strategies.
   const seen = new Set<string>()
   const repeated = new Set<string>()
@@ -78,16 +53,16 @@ function selectRecords(w: ResearchWorkspace) {
     drafts: w.drafts,
     links,
     preferences: w.preferences,
-    wallets: w.selections
-      .filter((r) => r.family === "predictions")
-      .map(({ address, name, visible, revision, budget_review, first_budget_review }) => ({
+    wallets: predictions.map(
+      ({ address, name, visible, revision, budget_review, first_budget_review }) => ({
         address,
         name,
         visible,
         revision,
         budget_review,
         first_budget_review,
-      })),
+      })
+    ),
   }
 }
 const fields = ["name", "sizing", "rules", "budget_usd", "entry_usd", "policy", "address"] as const
@@ -390,9 +365,9 @@ export function useBuilder(
     useComparison: () => setTarget({ request, single: "" }),
     useDraftWallet: () => setTarget({ request, single: input.address }),
     retained: (address: string) =>
-      assessment && decisions.decisionState(assessment, address, wallets),
+      assessment && decisions.decisionState(assessment, address, byAddress.get(address)),
     retain(address: string) {
-      const wallet = wallets.find((w) => w.address === address)
+      const wallet = byAddress.get(address)
       const observation_id = assessment?.results.find((r) => r.address === address)?.observation_id
       if (
         !assessment ||
@@ -400,7 +375,7 @@ export function useBuilder(
         !wallet ||
         !observation_id ||
         locked ||
-        decisions.decisionState(assessment, address, wallets)
+        decisions.decisionState(assessment, address, wallet)
       )
         return
       return decisions.save({ address, revision: wallet.revision, observation_id, assessment })

@@ -2,7 +2,7 @@ import { accountSection, connections, changeConnection } from "@/generated/api/s
 import type { AccountSectionData, Decision, Access } from "@/generated/api/types.gen"
 import { policy, ReadError, UnverifiedScope } from "@/platform/transport/client"
 import { instant, displayDeadline } from "@/domain/instant"
-import { scaled } from "@/domain/strategy"
+import { scaled, sourceUnit } from "@/domain/amounts"
 
 export type { Access, Decision }
 export type Query = AccountSectionData["body"]
@@ -76,21 +76,19 @@ export async function section(query: Query, signal: AbortSignal, expires: string
       verify(data.orders !== null && data.sell_commitments !== null)
       const sells = new Map<string, bigint>()
       let total = 0n
-      const one = scaled("1")
       for (const order of data.orders) {
         const price = scaled(order.price),
           remaining = scaled(order.original) - scaled(order.matched)
-        verify(price > 0n && price < one && remaining > 0n)
+        verify(price > 0n && price < sourceUnit && remaining > 0n)
         if (order.side === "BUY") total += price * remaining
         else sells.set(order.asset, (sells.get(order.asset) ?? 0n) + remaining)
       }
       verify(Object.keys(data.sell_commitments).length === sells.size)
       for (const [asset, value] of Object.entries(data.sell_commitments))
         verify(sells.get(asset) === scaled(value))
-      verify(total === scaled(source.reserved) * one)
-      verify(
-        available !== null && scaled(available) + scaled(source.reserved) === scaled(source.cash)
-      )
+      const reserved = scaled(source.reserved)
+      verify(total === reserved * sourceUnit)
+      verify(available !== null && scaled(available) + reserved === scaled(source.cash))
     } else verify(available === null && data.orders === null && data.sell_commitments === null)
   } else
     verify(

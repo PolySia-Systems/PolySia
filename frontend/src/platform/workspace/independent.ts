@@ -12,8 +12,8 @@ import {
   utcBounds,
   type Interval,
 } from "@/domain/interval"
-import { verifiedRun, matchedSize } from "@/domain/run"
-import { exact } from "@/domain/strategy"
+import { verifiedRun, matchedAmounts } from "@/domain/run"
+import { exact } from "@/domain/amounts"
 import { identical } from "@/platform/transport/values"
 import { connected, policy, ReadError } from "@/platform/transport/client"
 import type { Balance, RunExportResponse, RunResponse } from "@/generated/api/types.gen"
@@ -173,6 +173,7 @@ function verifyJournal(ledger: RunExportResponse, snapshot: RunResponse, dated?:
   let lastEvidence = config.start_ms
   const coverage = coverageEvidence(config.source)
   const intervalCoverage = period && coverageEvidence(config.source)
+  const budget = exact(config.budget)
   const posted = postedFlows()
   const opening = period?.opening && postedFlows()
   const activity = period?.activity && postedFlows()
@@ -257,7 +258,7 @@ function verifyJournal(ledger: RunExportResponse, snapshot: RunResponse, dated?:
     switch (kind) {
       case "activated":
         if (row !== first) throw conflict()
-        mark.cash += exact(config.budget)
+        mark.cash += budget
         break
       case "subscription_started":
       case "subscription_stopped": {
@@ -296,7 +297,7 @@ function verifyJournal(ledger: RunExportResponse, snapshot: RunResponse, dated?:
       case "skipped":
         if (
           evidence.spendable_usd !== undefined &&
-          exact(evidence.spendable_usd) !== posted.cash(config.budget)
+          exact(evidence.spendable_usd) !== posted.cash(budget)
         )
           throw conflict()
         if (evidence.intent_limit) {
@@ -318,13 +319,14 @@ function verifyJournal(ledger: RunExportResponse, snapshot: RunResponse, dated?:
         const asset = pending.asset
         const lot = state.lots[asset]
         if (!lot) throw conflict()
-        const units = matchedSize(pending, evidence)
-        if (units === undefined) throw conflict()
+        const match = matchedAmounts(pending, evidence)
+        if (!match) throw conflict()
+        const { filled: units, gross, fee } = match
         if (pending.side === "BUY") {
           if (
             holdings.has(asset) ||
             exact(lot.original_size) !== units ||
-            exact(lot.cost_basis_usd) !== exact(evidence.gross_usd) + exact(evidence.fee_usd) ||
+            exact(lot.cost_basis_usd) !== gross + fee ||
             lot.source_entry_ms !== pending.source_entry_ms ||
             lot.condition !== pending.condition ||
             lot.outcome_index !== pending.outcome_index
@@ -339,11 +341,11 @@ function verifyJournal(ledger: RunExportResponse, snapshot: RunResponse, dated?:
         mark.pending--
         const sign = pending.side === "BUY" ? 1n : -1n
         mark.units += units * sign
-        mark.cash -= exact(evidence.gross_usd) * sign + exact(evidence.fee_usd)
-        posted.match(pending.side, evidence)
-        flows?.match(pending.side, evidence)
+        mark.cash -= gross * sign + fee
+        posted.match(pending.side, match)
+        flows?.match(pending.side, match)
         pending = undefined
-        if (posted.cash(config.budget) !== exact(evidence.settled_cash_usd))
+        if (posted.cash(budget) !== exact(evidence.settled_cash_usd))
           throw new ReadError("The recorded cash after a match is inconsistent.")
         break
       }
@@ -358,21 +360,25 @@ function verifyJournal(ledger: RunExportResponse, snapshot: RunResponse, dated?:
           throw conflict()
         pending = undefined
         break
-      case "modeled_resolution":
+      case "modeled_resolution": {
         if (holdings.get(evidence.asset) == null) throw conflict()
         mark.units -= holdings.get(evidence.asset)!
-        mark.due += exact(evidence.value)
+        const due = exact(evidence.value)
+        mark.due += due
         holdings.set(evidence.asset, null)
-        receivables.set(evidence.asset, exact(evidence.value))
+        receivables.set(evidence.asset, due)
         break
-      case "modeled_capital_return":
-        if (receivables.get(evidence.asset) !== exact(evidence.amount)) throw conflict()
+      }
+      case "modeled_capital_return": {
+        const amount = exact(evidence.amount)
+        if (receivables.get(evidence.asset) !== amount) throw conflict()
         receivables.delete(evidence.asset)
-        mark.due -= exact(evidence.amount)
-        mark.cash += exact(evidence.amount)
-        posted.returned(evidence.amount)
-        flows?.returned(evidence.amount)
+        mark.due -= amount
+        mark.cash += amount
+        posted.returned(amount)
+        flows?.returned(amount)
         break
+      }
     }
   }
   if (dated && index !== dated.journal.length)
@@ -423,7 +429,7 @@ function verifyJournal(ledger: RunExportResponse, snapshot: RunResponse, dated?:
       const clear =
         t >= config.start_ms && t <= lastEvidence && !disputed && !units && !due && !unresolved
       if (
-        exact(point.allocation_usd) !== (t > config.start_ms ? exact(config.budget) : 0n) ||
+        exact(point.allocation_usd) !== (t > config.start_ms ? budget : 0n) ||
         (point.equity_usd !== null) !== (point.status === "verified flat") ||
         (point.equity_usd !== null && (!clear || exact(point.equity_usd) !== cash)) ||
         (clear && period.cash_receipts.missing === 0 && point.equity_usd === null)
@@ -450,7 +456,7 @@ function verifyJournal(ledger: RunExportResponse, snapshot: RunResponse, dated?:
     (period && !intervalCoverage?.matches(period.observation_coverage)) ||
     approvals !== snapshot.entry_approvals ||
     posted.sums.fees_usd !== exact(state.fees) ||
-    posted.cash(config.budget) !== exact(state.cash) ||
+    posted.cash(budget) !== exact(state.cash) ||
     (pending?.id ?? null) !== state.pending ||
     exact(pending?.reserve ?? "0") !== exact(state.reserved) ||
     generation !== state.generation ||
@@ -593,13 +599,14 @@ async function report(
       if (row.kind === "skipped" && row.evidence.required_entry_usd !== undefined) {
         const { required_entry_usd: need, spendable_usd: available, reason } = row.evidence
         const fixed = (result.config.sizing?.mode ?? "fixed") === "fixed"
+        if (available === undefined) return true
+        const required = exact(need)
         return (
-          available === undefined ||
-          exact(available) >= exact(need) ||
+          exact(available) >= required ||
           (fixed
             ? need !== result.config.entry ||
               reason !== "fixed entry exceeds remaining spendable cash"
-            : exact(need) > exact(result.config.entry) ||
+            : required > exact(result.config.entry) ||
               reason !== "target exceeds remaining spendable cash")
         )
       }
@@ -666,10 +673,14 @@ async function report(
   return { raw: result, ...verifyJournal(result, snapshot) }
 }
 
+export const runsPrefix = ["runs"] as const
+export const runsKey = (cursor?: string) => [...runsPrefix, cursor] as const
+export const runExportPrefix = (id: string) => ["runExport", id] as const
+const runExportKey = (id: string, dates?: Interval) => [...runExportPrefix(id), dates] as const
+
 export function reportQuery(id: string, dates?: Interval) {
-  const lifetime = ["runExport", id, undefined] as const
   return queryOptions({
-    queryKey: dates ? ["runExport", id, dates] : lifetime,
+    queryKey: runExportKey(id, dates),
     queryFn: ({ signal, client }): Promise<VerifiedReport> =>
       report(
         signal,
@@ -678,8 +689,7 @@ export function reportQuery(id: string, dates?: Interval) {
         client
           .getQueryData(workspaceQuery.queryKey)
           ?.linked_runs.find((link) => link.run_id === id),
-        (window) =>
-          client.getQueryData<VerifiedReport>(window ? ["runExport", id, window] : lifetime)?.raw,
+        (window) => client.getQueryData<VerifiedReport>(runExportKey(id, window))?.raw,
         async () => (await client.fetchQuery(reportQuery(id))).raw
       ),
     retry: false,
