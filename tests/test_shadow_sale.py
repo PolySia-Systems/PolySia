@@ -1,6 +1,7 @@
 """The public-sale trigger uses follower holdings and observed native L2 liquidity."""
 
 from tests.qa_database import database_enabled
+import json
 import unittest
 from decimal import Decimal
 from unittest.mock import patch
@@ -10,7 +11,7 @@ from polysia.shadow_cycle import replay
 from polysia.shadow_report import report
 from polysia.shadow_cycle import control, observe, recover
 from polysia.shadow_public import poll
-from polysia.shadow_store import create
+from polysia.shadow_store import create, read
 
 
 START = 1_800_000_000_000
@@ -40,12 +41,82 @@ class LaterSale(unittest.TestCase):
             return create(db, leader=LEADER, budget=Decimal(20), entry=Decimal(10),
                           policy=policy, source=source, start_ms=START)
 
-    def public_trade(self, run, trade_event):
-        when = trade_event["received_ms"]
+    def public_poll(self, run, when, rows=(), *, error=None):
         with patch("polysia.shadow_cycle.now_ms", return_value=when), \
                 patch("polysia.shadow_public.now_ms", return_value=when), \
-                patch("polysia.shadow_public.fetch", return_value=([trade_event], False, when, {})):
-            return poll(run)["decisions"][0]
+                patch("polysia.shadow_public.fetch", side_effect=error, return_value=(rows, False, when, {})):
+            return poll(run)["decisions"]
+
+    def public_trade(self, run, trade_event):
+        return self.public_poll(run, trade_event["received_ms"], [trade_event])[0]
+
+    @staticmethod
+    def receipt_bytes(row):
+        return len(json.dumps(row, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8"))
+
+    def check_usage(self, run, count, omitted=0):
+        with foundation.connect() as db:
+            _, state = read(db, run)
+            rows = db.execute("SELECT event FROM shadow_observations WHERE run_id=%s", (run,)).fetchall()
+            self.assertIsNone(db.execute("SELECT 1 FROM shadow_intents WHERE run_id=%s", (run,)).fetchone())
+        self.assertEqual(len(rows), count)
+        usage = state["admission"]
+        self.assertEqual(usage["observations"], count)
+        self.assertEqual(usage["bytes"], sum(self.receipt_bytes(row) for row, in rows))
+        self.assertEqual(usage["omitted_deliveries"], omitted)
+        self.assertEqual(state["paused"], bool(omitted))
+        self.assertIsNone(state["pending"])
+        self.assertEqual((Decimal(state["cash"]), Decimal(state["reserved"])), (20, 0))
+        return usage
+
+    def test_interrupted_sale_counts_once_at_the_public_window_limit(self):
+        run = self.new("public")
+        for start in range(1, 512, 50):
+            page = [trade(i, "SELL", source=1, received_ms=START + 1100, book=None)
+                    for i in range(start, min(start + 50, 512))]
+            self.public_poll(run, START + 1100, page)
+        self.check_usage(run, 511)
+        with self.assertRaisesRegex(RuntimeError, "interrupted"):
+            self.public_poll(run, START + 10_000, error=TimeoutError())
+        missed = trade(512, "SELL", source=19, received_ms=START + 20_000, book=None)
+        reason = "observed during interruption · awaiting a fresh opportunity"
+        decision = self.public_trade(run, missed)
+        with self.subTest(stage="recovery"):
+            self.check_usage(run, 512)
+        with self.subTest(stage="decision"):
+            self.assertEqual(decision, reason)
+        self.assertEqual(self.public_trade(run, dict(missed, received_ms=START + 21_000)), "duplicate")
+        with self.subTest(stage="duplicate"):
+            self.check_usage(run, 512)
+        with foundation.connect() as db:
+            skips = db.execute("SELECT evidence->>'reason' FROM shadow_journal WHERE run_id=%s "
+                               "AND kind='skipped' AND evidence->>'source_id'=%s", (run, missed["id"])).fetchall()
+        with self.subTest(stage="journal"):
+            self.assertEqual(skips, [(reason,)])
+        fresh = trade(513, "SELL", source=22, received_ms=START + 22_000, book=None)
+        decision = self.public_trade(run, fresh)
+        usage = self.check_usage(run, 512, omitted=1)
+        self.assertEqual(decision, "ordinary receipt window limit")
+        self.assertEqual(usage["entry_capture_closed"], decision)
+
+    def test_recovered_sale_at_and_one_byte_over_the_utf8_limit(self):
+        for extra in (0, 1):
+            with self.subTest(extra=extra):
+                run = self.new("public")
+                first = trade(1, "SELL", detail="é")
+                missed = trade(20, "SELL", source=19)
+                room = 2 * 1024 * 1024 - self.receipt_bytes(first) - self.receipt_bytes(missed)
+                first["detail"] += "x" * (room + extra)
+                self.public_trade(run, first)
+                with self.assertRaisesRegex(RuntimeError, "interrupted"):
+                    self.public_poll(run, START + 10_000, error=TimeoutError())
+                decision = self.public_trade(run, missed)
+                usage = self.check_usage(run, 2 - extra, omitted=extra)
+                if extra:
+                    self.assertEqual(decision, "ordinary receipt byte limit")
+                else:
+                    self.assertEqual(usage["bytes"], 2 * 1024 * 1024)
+                    self.assertEqual(decision, "observed during interruption · awaiting a fresh opportunity")
 
     def test_sale_terms_are_required_before_an_actionable_batch_can_write(self):
         run = self.new()

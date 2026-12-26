@@ -499,7 +499,7 @@ def step(db, run, request, cfg, state, rows_by_wallet, issues, owner, result=Non
         elif event["received_ms"] < state["clock_ms"]:
             decision = "receipt predates committed shared decisions"
         elif event["source_ms"] <= state["members"][key].get("recovered_ms", 0):
-            decision = "observed during interruption Â· awaiting a fresh opportunity"
+            decision = "observed during interruption · awaiting a fresh opportunity"
         elif terminal or leader in issues or when - event["source_ms"] > MAX_DELAY_MS:
             decision = "expired, incomplete or terminal public evidence"
         elif not revalidated(event, rows_by_wallet[leader]):

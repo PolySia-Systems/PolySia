@@ -187,7 +187,10 @@ class Forward(unittest.TestCase):
         self.round(run,gen,"BUY")
         self.assertNotIn("interrupted", listed())
         self.assertNotIn(joint.report(run)["version"], (prior, held))
-        self.assertFalse(any(m["lots"] for m in joint.report(run)["state"]["members"].values()))
+        recovered = joint.report(run)["state"]
+        self.assertFalse(any(m["lots"] for m in recovered["members"].values()))
+        self.assertEqual([row["kind"] for row in recovered["journal"] if row.get("source_id") == self.feed[A][0]["id"]],
+                         ["observed during interruption · awaiting a fresh opportunity"] * len(members))
         self.round(run,gen,"BUY")
         self.assertTrue(any(m["lots"] for m in joint.report(run)["state"]["members"].values()))
         self.feed[A] = ConnectionError()

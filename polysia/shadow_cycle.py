@@ -300,12 +300,14 @@ def _record_locked(db, run_id, cfg, state, event, source, superseded):
             return "run observation limit; entries closed, settlement monitored"
     record_observation(db, run_id, event)
     cutoff = state["floor_ms"] if side == "BUY" or cfg["policy"] == EXIT_ON_LATER_SALE else cfg["start_ms"]
-    if side in ("BUY", "SELL") and ("interrupted_ms" in state or observed <= state.get("recovered_ms", 0)):
-        return journal_skip(db, run_id, event, "observed during interruption Â· awaiting a fresh opportunity")
-    if observed > when or (side != "RESOLVE" and (observed <= cutoff or when < state["cursor_ms"])):
+    interrupted = side in ("BUY", "SELL") and ("interrupted_ms" in state or observed <= state.get("recovered_ms", 0))
+    if interrupted or observed > when or (side != "RESOLVE" and (observed <= cutoff or when < state["cursor_ms"])):
+        # A skipped trade still consumes the receipt capacity charged under this lock.
         if "admission" in state:
             save(db, run_id, state)
-        return journal_skip(db, run_id, event, "outside active observation window")
+        reason = ("observed during interruption · awaiting a fresh opportunity" if interrupted
+                  else "outside active observation window")
+        return journal_skip(db, run_id, event, reason)
     when = max(when, state["cursor_ms"])
     advanced = when != state["cursor_ms"]
     state["cursor_ms"] = when
