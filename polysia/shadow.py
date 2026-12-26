@@ -184,7 +184,7 @@ def main(argv=None):
             result = subscribe(args.run, args.action == "supervise", expected=args.version)
         case "review":
             from polysia.discovery_schema import workspace
-            from polysia.preview import review_stamp
+            from polysia.strategy_terms import review_stamp
             result = next((d for d in workspace()["drafts"] if d["id"] == str(args.draft)), None)
             if result is None:
                 raise ValueError("Saved draft unavailable.")

@@ -17,7 +17,7 @@ from polysia.backup_capacity import capacity_warning, MIB
 from polysia.errors import Failure, WorkspaceError
 from polysia.foundation import connect, MaintenanceActive
 from polysia.pricing import milliseconds
-from polysia.research import ResearchTrial
+from polysia.discovery_models import ResearchTrial
 from polysia.storage_schema import INVALID_SEARCH, HISTORY_REFS
 import psycopg
 

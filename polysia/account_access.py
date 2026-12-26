@@ -9,7 +9,7 @@ from pydantic import Field, ValidationError
 
 from polysia.errors import Failure, WorkspaceError
 from polysia.foundation import connect, database_instance
-from polysia.research import Address, Asset, Identifier, Name, Revision, Strict
+from polysia.value_types import Address, Asset, Identifier, Name, Revision, Strict
 
 Money = Annotated[str, Field(pattern=r"^[0-9]{1,14}(?:\.[0-9]{1,6})?$")]
 Time = Annotated[str, Field(json_schema_extra={"format": "date-time"})]

@@ -16,7 +16,7 @@ from polymarket.models.data.leaderboard import TraderLeaderboardEntry
 
 from polysia import web, discovery_data as data, discovery_schema as store
 from polysia.foundation import connect
-from polysia.research import DraftInput
+from polysia.strategy_models import DraftInput
 from polysia.errors import Failure, WorkspaceError
 from tests.qa_database import database_enabled
 

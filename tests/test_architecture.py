@@ -12,9 +12,32 @@ import grimp
 
 
 PACKAGE = Path(__file__).resolve().parents[1] / "polysia"
-FINANCIAL = {"execution_operator", "execution_recovery", "execution", "shadow_worker", "shadow_match", "joint_forward", "joint_shadow", "joint_exposure", "strategy_policy", "shadow_cycle"}
-PRESENTATION = {"server", "web", "api", "graphical", "backup_web", "monitoring"}
-RESEARCH = {"explore", "selection_review", "watch_accounts"}
+# Package prefixes are roles. A new top-level family needs an explicit decision.
+PURE = {"errors", "lifetime", "value_types", "public_identity", "pricing", "strategy_models",
+        "strategy_policy", "strategy_terms", "shadow_capacity", "shadow_evidence", "joint_exposure"}
+FINANCIAL = {"account_access", "execution", "strategy_policy", "pricing", "strategy_terms"}
+PRESENTATION = {"server", "web", "api", "graphical", "backup_web", "monitoring", "shadow", "joint_cli", "preview"}
+RESEARCH = {"explore", "selection_review", "watch_accounts", "wallet_positions", "wallet_models", "perps"}
+INFRASTRUCTURE = {"", "foundation", "storage_schema", "initialize", "release_request", "projections",
+                  "backup", "backup_capacity", "backup_contract", "diagnostics", "read_limits", "read_recovery",
+                  "read_operator", "public_books", "public_http", "public_sdk", "public_transport"}
+
+
+def classify(name):
+    role = name.split(".")[0]
+    if name in PURE:
+        return "pure"
+    if role in PRESENTATION:
+        return "presentation"
+    if role in FINANCIAL or role.startswith(("execution_", "shadow_", "joint_")):
+        return "financial"
+    if role in RESEARCH or role.startswith("discovery_"):
+        return "research"
+    if role in INFRASTRUCTURE:
+        return "infrastructure"
+    return None
+
+
 ADAPTERS = {"public_transport", "account_access", "public_http", "public_sdk", "public_books", "perps", "discovery_data", "discovery_detail", "explore", "wallet_positions",
             "watch_accounts", "shadow_public", "discovery_sample"}
 PROVIDER_CALLS = {"list_wallet_open_orders", "get_market", "get_order_book", "list_activity", "list_positions", "list_trader_leaderboard",
@@ -28,6 +51,8 @@ def violations(package):
     issues = []
     targets = {"fastapi", "starlette", "rich", "granian"}
     roots = set()
+    pure = set()
+    impure = {"psycopg", "polymarket", "httpx", "nautilus_trader"}
     order = TopologicalSorter()
     # Include real initializer imports and reexports. Implicit package loading
     # affects reachability below, but is not a return import from every child.
@@ -48,9 +73,16 @@ def violations(package):
         else:
             continue
         role = name.split(".")[0]
-        if role in FINANCIAL:
+        category = classify(name)
+        if category is None:
+            issues.append(f"{name}: unclassified production module")
+        if category == "pure":
+            pure.add(module)
+        elif name:
+            impure.add(module)
+        if category == "financial" or role in FINANCIAL:
             roots.add(module)
-        if role.startswith("discovery_") or role in PRESENTATION | RESEARCH:
+        if category in ("research", "presentation"):
             targets.add(module)
         path = package.joinpath(*name.split("."))
         source = path / "__init__.py" if path.is_dir() else path.with_suffix(".py")
@@ -78,6 +110,11 @@ def violations(package):
                     issues.append(f"{name}:{node.lineno} calls a provider outside its adapter")
     if not roots:
         raise AssertionError("No financial modules were checked")
+    for root in sorted(pure):
+        for target in sorted((impure | targets) & graph.modules):
+            chain = graph.find_shortest_chain(root, target)
+            if chain:
+                issues.append(" -> ".join(chain))
     for root in sorted(roots):
         for target in sorted(targets & graph.modules):
             chain = (root,) if root == target else graph.find_shortest_chain(root, target)
@@ -114,48 +151,67 @@ class Architecture(unittest.TestCase):
     def test_application_graph_and_single_submission_boundary(self):
         self.assertEqual(violations(PACKAGE), [])
 
+    def test_new_roles_and_neutral_dependencies(self):
+        self.assertEqual(check_fixture(shadow_new="from . import value_types", value_types=""), [])
+        self.assertIn("orphan: unclassified production module", check_fixture(shadow_new="", orphan=""))
+        issues = check_fixture(shadow_new="", strategy_terms="from . import pricing",
+                               pricing="def late(): from . import foundation", foundation="import psycopg")
+        self.assertIn("fixture.strategy_terms -> fixture.pricing -> fixture.foundation", issues)
+
+    def test_terms_and_values_load_without_storage_or_presentation(self):
+        import subprocess
+        subprocess.run([sys.executable, "-c", """
+import sys
+for name in ("psycopg", "polysia.storage_schema", "polysia.preview"):
+    sys.modules[name] = None
+from polysia import strategy_terms, value_types
+assert not any(m.startswith(("polysia.api", "polysia.discovery_", "polysia.execution")) for m in sys.modules)
+"""], check=True)
+
     def test_discovery_modules_stay_out_of_the_financial_graph(self):
         issues = check_fixture(shadow_cycle="from fixture import discovery_trials", discovery_trials="")
         self.assertIn("fixture.shadow_cycle -> fixture.discovery_trials", issues)
 
     def test_indirect_import_cycle_through_package_reexport(self):
-        modules = {"shadow_worker": "def later(): from .helpers import acquire",
-                   "helpers.__init__": "from .nested import acquire",
-                   "helpers.nested": "from fixture import shadow_worker"}
+        modules = {"shadow_worker": "def later(): from .shadow_helpers import acquire",
+                   "shadow_helpers.__init__": "from .nested import acquire",
+                   "shadow_helpers.nested": "from fixture import shadow_worker"}
         problems = check_fixture(**modules)
         self.assertEqual(len(problems), 1)
-        for name in ("fixture.shadow_worker", "fixture.helpers", "fixture.helpers.nested"):
+        for name in ("fixture.shadow_worker", "fixture.shadow_helpers", "fixture.shadow_helpers.nested"):
             self.assertIn(name, problems[0])
-        modules["helpers.nested"] = "def acquire(): pass"
+        modules["shadow_helpers.nested"] = "def acquire(): pass"
         self.assertEqual(check_fixture(**modules), [])
 
     def test_native_call_can_be_bound_without_allowing_a_second_submitter(self):
         self.assertEqual(check_fixture(shadow_match="submit = engine.submit_order"), [])
-        for module, attribute in (("shadow_match", "post_order"), ("another_worker", "submit_order"),
-                                  ("another_worker", "place_limit_order"), ("shadow_match", "place_market_order")):
+        for module, attribute in (("shadow_match", "post_order"), ("shadow_another_worker", "submit_order"),
+                                  ("shadow_another_worker", "place_limit_order"), ("shadow_match", "place_market_order")):
             with self.subTest(module=module, attribute=attribute):
                 source = f"def send(client, order): client.{attribute}(order)"
                 self.assertEqual(check_fixture(shadow_worker="", **{module:source}),
                                  [f"{module}:1 introduces a second submission path"])
 
     def test_nested_import_and_reexport_report_the_full_chain(self):
-        sources = {"shadow_worker": "def later(): from .helpers import acquire",
-                   "helpers.__init__": "from .nested import acquire",
-                   "helpers.nested": "from fixture.explore import acquire", "explore": "acquire = None"}
+        sources = {"shadow_worker": "def later(): from .shadow_helpers import acquire",
+                   "shadow_helpers.__init__": "from .nested import acquire",
+                   "shadow_helpers.nested": "from fixture.explore import acquire", "explore": "acquire = None"}
         self.assertEqual(check_fixture(**sources), [
-            "fixture.shadow_worker -> fixture.helpers -> fixture.helpers.nested -> fixture.explore"])
-        sources["helpers.nested"] = "def acquire(): pass"
+            "fixture.shadow_helpers -> fixture.shadow_helpers.nested -> fixture.explore",
+            "fixture.shadow_helpers.nested -> fixture.explore",
+            "fixture.shadow_worker -> fixture.shadow_helpers -> fixture.shadow_helpers.nested -> fixture.explore"])
+        sources["shadow_helpers.nested"] = "def acquire(): pass"
         self.assertEqual(check_fixture(**sources), [])
 
     def test_package_initializers_are_implicit_dependencies(self):
         self.assertIn("fixture.shadow_worker -> fixture -> rich",
                       check_fixture(shadow_worker="", __init__="import rich"))
-        source = {"shadow_worker": "import fixture.tasks.execute",
-                  "tasks.__init__": "from opentelemetry import exporter as telemetry",
-                  "tasks.execute": "def run(): pass"}
-        self.assertIn("fixture.shadow_worker -> fixture.tasks.execute -> fixture.tasks",
+        source = {"shadow_worker": "import fixture.shadow_tasks.execute",
+                  "shadow_tasks.__init__": "from opentelemetry import exporter as telemetry",
+                  "shadow_tasks.execute": "def run(): pass"}
+        self.assertIn("fixture.shadow_worker -> fixture.shadow_tasks.execute -> fixture.shadow_tasks",
                       check_fixture(**source))
-        source["tasks.__init__"] = "from opentelemetry import trace"
+        source["shadow_tasks.__init__"] = "from opentelemetry import trace"
         self.assertEqual(check_fixture(**source), [])
 
     def test_direct_and_qualified_external_violations(self):

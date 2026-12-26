@@ -7,9 +7,9 @@ from typing import NamedTuple
 from uuid import UUID, uuid4
 
 from psycopg.types.json import Jsonb
-from polysia.strategy_policy import EXIT_ON_LATER_SALE, EXIT_POLICIES
+from polysia.strategy_policy import EXIT_ON_LATER_SALE, EXIT_POLICIES, affordable
 from polysia.foundation import connect, control_stamp, database_instance, required_package_version, validate_mode
-from polysia.preview import review_stamp, terms_id
+from polysia.strategy_terms import review_stamp, terms_id
 from polysia.shadow_capacity import sale_capacity
 from polysia.pricing import MAX_DELAY_MS, MAX_INTENTS
 
@@ -92,7 +92,7 @@ def create(db, *, leader, budget, entry, policy, source, start_ms, draft=None, s
     if source not in ("public", "replay"):
         raise ValueError("Choose public observation or a recorded replay")
     if not all(n.is_finite() and 0 < n <= Decimal("1000000") and n == n.quantize(Decimal(".01"))
-               for n in (entry, budget)) or entry > budget:
+               for n in (entry, budget)) or not affordable(entry, budget):
         raise ValueError("Require 0.01 <= entry ceiling <= budget <= 1000000 USD")
     run_id = uuid4()
     config = dict(leader=leader, budget=format(budget, "f"), entry=format(entry, "f"), policy=policy,
@@ -120,7 +120,7 @@ def create(db, *, leader, budget, entry, policy, source, start_ms, draft=None, s
     if rules is not None:
         raise ValueError("Independent runs do not support advanced rules. Use Shared supplied Replay.")
     if sizing is not None:
-        from polysia.research import CopySize
+        from polysia.strategy_models import CopySize
         from polysia.strategy_policy import supplied_only
         config["sizing"] = CopySize.model_validate(sizing).model_dump(exclude_unset=True)
         if source == "public" and supplied_only(config):

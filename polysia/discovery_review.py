@@ -21,7 +21,8 @@ from polysia.discovery_measures import Percentage, Qualification, percent
 from polysia.errors import Failure, WorkspaceError
 from polysia.pricing import milliseconds
 from polysia.public_identity import binary_payouts, outcome_key
-from polysia.research import Address, Allocation, Identifier, ObservationId, Strict
+from polysia.strategy_models import Allocation
+from polysia.value_types import Address, Identifier, ObservationId, Strict
 from polysia.storage_schema import MAX_CYCLES
 
 type Cycle = Annotated[int, Field(ge=1, le=MAX_CYCLES)]

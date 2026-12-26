@@ -9,7 +9,7 @@ from pydantic import Field, WithJsonSchema, model_validator
 from polysia import foundation, shadow, shadow_directory, shadow_store
 from polysia.api.boundary import ERRORS, Operation, external, operation
 from polysia.errors import Failure, WorkspaceError
-from polysia.research import Identifier, ObservationId, SavedRevision, Strict
+from polysia.value_types import Identifier, ObservationId, SavedRevision, Strict
 from polysia.shadow_cycle import control
 from polysia.shadow_period import bounds
 from polysia.shadow_store import RunMissing, activate_draft, subscribe

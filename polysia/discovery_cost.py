@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field
 
-from polysia.research import Strict
+from polysia.value_types import Strict
 
 Method = Literal["research", "board", "weekly", "pnl", "turnover", "seed"]
 CORE = ("all", "week", "sample")

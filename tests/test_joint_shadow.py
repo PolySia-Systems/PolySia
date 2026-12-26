@@ -95,7 +95,7 @@ class ReplayChronology(unittest.TestCase):
 class EngineReceipts(unittest.TestCase):
     def test_condition_identity_across_restored_opposite_exposure(self):
         from polysia.joint_tape import canonical_request
-        from polysia.research import CopyRules
+        from polysia.strategy_models import CopyRules
         from tests.test_strategy_policy import RULE
         a,other = "0x"+"ab"*32,"0x"+"cd"*32
         upper = "0x"+"AB"*32

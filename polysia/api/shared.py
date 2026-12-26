@@ -10,7 +10,8 @@ from polysia import joint_forward, joint_period, joint_shadow, joint_source, joi
 from polysia.api.boundary import ERRORS, Operation, external, operation
 from polysia.api.runs import Cursor, Day, Page, Run
 from polysia.errors import Failure, WorkspaceError, decode
-from polysia.research import choice, CopySize, CopyRules, Address, Identifier, Money, ObservationId, Policy, SavedRevision, Strict
+from polysia.strategy_models import CopySize, CopyRules, Policy
+from polysia.value_types import choice, Address, Identifier, Money, ObservationId, SavedRevision, Strict
 from polysia.shadow_evidence import ReplayTape
 from polysia.shadow_period import bounds
 from polysia.shadow_store import ReaderLimit

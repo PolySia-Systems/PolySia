@@ -4,7 +4,7 @@ import argparse
 import json
 from pathlib import Path
 
-from polysia import diagnostics, discovery_schema, pricing, preview, shadow_store
+from polysia import diagnostics, discovery_schema, pricing, preview, shadow_store, strategy_terms
 from polysia.api.boundary import ERRORS, Problem
 from polysia.web import application
 
@@ -24,7 +24,7 @@ def document():
     initial = {key: discovery_schema.DEFAULT_PREFERENCES[key] for key in ("budget_usd", "entry_usd", "policy")}
     schema["x-shadow-entry"] = {
         "initial_example": preview.illustrate(dict(initial, sizing={"mode": "fixed"})),
-        "reviews": {key: preview.rules(key) for key in preview.EXIT_RULES},
+        "reviews": {key: strategy_terms.rules(key) for key in preview.EXIT_RULES},
         "independent_fee_model": shadow_store.FEE_MODEL,
         "independent_settlement_model": shadow_store.SETTLEMENT_MODEL,
         "fee_rate": str(pricing.FEE_RATE),

@@ -4,7 +4,7 @@ from itertools import product
 from unittest import TestCase
 
 from polysia import pricing, strategy_policy as policy
-from polysia.research import CopyRules, CopySize
+from polysia.strategy_models import CopyRules, CopySize
 
 START = 1797336000000
 END = START + 300000
@@ -118,7 +118,7 @@ class Strategy(TestCase):
         skip,copy = illustrate(dict(plan,sizing=dict(mode="percentage",percent="50")))["examples"]
         self.assertEqual((skip["target"],skip["target_cost"],skip["debit"]),("4.50","2.272500","0"))
         self.assertEqual((copy["target"],copy["debit"],copy["fee"]),("5.50","2.777500","0.027500"))
-        from polysia.research import EntryExample
+        from polysia.strategy_models import EntryExample
         subject = dict(plan, policy="hold_to_resolution", id="baba0000-3030-4060-8000-012345678900",
                        revision=1, address="0x"+"ab"*20)
         payload = EntryExample(**subject).model_dump(exclude_unset=True)

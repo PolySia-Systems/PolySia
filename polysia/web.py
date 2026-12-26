@@ -26,7 +26,7 @@ from polysia.api import accounts, models, read_controls, research, runs, shared,
 from polysia import joint_workspace
 from polysia.api.boundary import Diagnostic, ERRORS, Operation, operation, unmatched
 from polysia.initialize import initialize_schema
-from polysia.research import Strict
+from polysia.value_types import Strict
 
 
 class Packages(Strict):

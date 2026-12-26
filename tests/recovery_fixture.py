@@ -16,7 +16,7 @@ from polysia.shadow_cycle import control, observe
 from polysia.shadow_store import ObsoletePoll, activate_draft, create, subscribe
 from polysia.storage_schema import TABLES
 from polysia.watch_accounts import list_wallets, create_wallet
-from polysia.research import CreateBookmark
+from polysia.wallet_models import CreateBookmark
 from tests.qa_database import database_enabled, runtime_matches
 
 
@@ -323,7 +323,7 @@ def restored_reviews(snapshot, other):
     from unittest.mock import patch
     from fastapi.testclient import TestClient
     from polysia import diagnostics, web
-    from polysia.research import DraftInput
+    from polysia.strategy_models import DraftInput
 
     issued = {}
     drafts = sorted(snapshot["workspace"]["drafts"], key=lambda d: d["id"])

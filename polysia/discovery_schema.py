@@ -11,13 +11,16 @@ import psycopg
 
 from psycopg.types.json import Jsonb
 
-from polysia import research
-from polysia.strategy_policy import EXIT_POLICIES
+from polysia.discovery_models import DiscoveryLayout, stored_layout
+from polysia.strategy_policy import EXIT_POLICIES, affordable
 from polysia.storage_schema import DEFAULT_PREFERENCES, MAX_CYCLES, MAX_ATTEMPTS
 from polysia.foundation import connect, control_stamp, database_instance
-from polysia.preview import review_stamp, save_reference, terms_id, with_preview
+from polysia.preview import with_preview
+from polysia.strategy_terms import review_stamp, save_reference, terms_id
 from polysia.projections import projected
-from polysia.research import DraftCreate, DraftEdit, DraftInput, LinkedRun, SelectionReceipt, address_value, money, period_value, revision_value
+from polysia.discovery_models import LinkedRun, SelectionReceipt
+from polysia.strategy_models import DraftCreate, DraftEdit, DraftInput
+from polysia.value_types import address_value, money, period_value, revision_value
 from polysia.errors import Failure, WorkspaceError
 
 
@@ -211,7 +214,7 @@ def workspace():
             ORDER BY start_ms DESC, r.id
         """))
         if "discovery_layout" in prefs:
-            prefs["discovery_layout"] = research.stored_layout(prefs["discovery_layout"])
+            prefs["discovery_layout"] = stored_layout(prefs["discovery_layout"])
         return dict(period=period, revision=settings_revision, preferences=prefs, selections=saved_selections(db),
                     drafts=drafts, linked_runs=linked_runs)
 
@@ -403,7 +406,7 @@ def update_settings(body):
         raise WorkspaceError(Failure.INVALID, "Unknown research preference.")
     if "discovery_layout" in updates:
         try:
-            research.DiscoveryLayout.model_validate(updates["discovery_layout"])
+            DiscoveryLayout.model_validate(updates["discovery_layout"])
         except ValueError:
             raise WorkspaceError(Failure.INVALID,"Check the research column layout.") from None
     with connect() as db:
@@ -414,13 +417,13 @@ def update_settings(body):
         period = period_value(body.get("period", current[0]))
         prefs = current[1] | updates
         if "discovery_layout" in prefs:
-            views = research.stored_layout(current[1].get("discovery_layout"))
-            prefs["discovery_layout"] = research.stored_layout(views | updates.get("discovery_layout", {}))
+            views = stored_layout(current[1].get("discovery_layout"))
+            prefs["discovery_layout"] = stored_layout(views | updates.get("discovery_layout", {}))
         if prefs["table_spacing"] not in ("auto", "standard", "compact"):
             raise WorkspaceError(Failure.INVALID, "Choose a supported table spacing.")
         for field in ("budget_usd","entry_usd"):
             prefs[field] = money(prefs[field],field)
-        if Decimal(prefs["entry_usd"]) > Decimal(prefs["budget_usd"]):
+        if not affordable(prefs["entry_usd"], prefs["budget_usd"]):
             raise WorkspaceError(Failure.INVALID, "Per-entry allowance exceeds the total budget.")
         if prefs["policy"] not in EXIT_POLICIES or prefs["appearance"] not in ("system","light","dark"):
             raise WorkspaceError(Failure.INVALID, "Choose a supported holding policy and appearance.")

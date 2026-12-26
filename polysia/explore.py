@@ -8,13 +8,13 @@ from typing import NamedTuple
 
 import psycopg
 import re
-from polysia import perps as perps_provider, research
+from polysia import perps as perps_provider, value_types
 
 from polymarket.errors import UnexpectedResponseError
 from polymarket.models.data.activity import TradeActivity
 
 from polysia import discovery_data as data, discovery_sample, discovery_schema as store, public_books
-from polysia.strategy_policy import EXIT_ON_LATER_SALE, EXIT_POLICIES
+from polysia.strategy_policy import affordable, EXIT_ON_LATER_SALE, EXIT_POLICIES
 from polysia.shadow_capacity import entry_capacity, sale_capacity
 from polysia.pricing import MAX_AMOUNT, SIZE_PLACES, PriceIssue, number, milliseconds, MAX_DELAY_MS, MAX_INTENTS, executable_price, fee, fixed_entry
 from polysia.public_identity import public_trade_key, decimal_text
@@ -308,13 +308,13 @@ def shortlist(body, *, illustrations=False, advice=None):
     addresses = body["addresses"]
     if not isinstance(addresses,list) or not 1<=len(addresses)<=3:
         raise WorkspaceError(Failure.INVALID,"Choose one to three Predictions wallets for this comparison.")
-    addresses = [research.address_value(a) for a in addresses]
+    addresses = [value_types.address_value(a) for a in addresses]
     if len(set(addresses))!=len(addresses):
         raise WorkspaceError(Failure.INVALID,"A wallet occurs more than once in this comparison.")
-    budget = research.money(body["budget_usd"],"budget")
-    entry = research.money(body["entry_usd"],"per-entry allowance")
+    budget = value_types.money(body["budget_usd"],"budget")
+    entry = value_types.money(body["entry_usd"],"per-entry allowance")
     policy = body["policy"]
-    if policy not in EXIT_POLICIES or Decimal(entry)>Decimal(budget):
+    if policy not in EXIT_POLICIES or not affordable(entry, budget):
         raise WorkspaceError(Failure.INVALID,"Choose a supported holding policy and an entry within the stated budget.")
 
     approvals = sale_capacity()["entry_intents"] if policy == EXIT_ON_LATER_SALE else MAX_INTENTS

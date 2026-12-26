@@ -10,27 +10,19 @@ from polysia.discovery_capture import Automatic, ComparisonPanel
 from polysia.discovery_review import DecisionLink, Later, Publication, Suggestion
 from polysia.storage_schema import MAX_ATTEMPTS, MAX_CYCLES, MAX_MINUTES
 from polysia.pricing import MAX_DELAY_MS, MAX_INTENTS
-from polysia.research import (
+from polysia.discovery_models import ResearchTrial, DiscoveryLayout, LinkedRun, SelectionReceipt
+from polysia.strategy_models import Allocation, EntryExample, DraftCreate, DraftEdit, PersistedDraft, Policy
+from polysia.value_types import (
     Address,
     Asset,
-    Allocation,
-    ResearchTrial,
-    EntryExample,
-    DraftCreate,
-    DraftEdit,
-    DiscoveryLayout,
     ExistingRevision,
     Family,
     Identifier,
     SavedRevision,
-    LinkedRun,
     Money,
     ObservationId,
     Period,
-    PersistedDraft,
-    Policy,
     Revision,
-    SelectionReceipt,
     Strict,
     choice,
 )

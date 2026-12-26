@@ -16,7 +16,7 @@ from polysia.errors import WorkspaceError
 from polysia.foundation import connect
 from polysia.pricing import milliseconds
 from polysia.public_identity import valid_event_id
-from polysia.research import Address, ObservationId, Strict
+from polysia.value_types import Address, ObservationId, Strict
 
 
 class Endpoint(Strict):

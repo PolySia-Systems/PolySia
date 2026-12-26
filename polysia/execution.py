@@ -15,13 +15,15 @@ from pydantic import Field, TypeAdapter
 
 from polysia import account_access as access, pricing, strategy_policy as policy
 from polysia.errors import Failure, WorkspaceError
-from polysia.foundation import connect, database_instance, instance_stamp, validate_mode
+from polysia.foundation import connect, database_instance, validate_mode
+from polysia.lifetime import instance_stamp
 from polysia.execution_report import ShadowReference, DecisionTrace, PriceBasis, price_basis, traces
 from polysia.joint_exposure import open_cost
 from polysia.public_identity import outcome_key, condition_key, compatible_outcome, market_facts, same_condition, token_id
 from polysia.public_http import RESTRICTION_SECONDS
-from polysia.preview import terms_id
-from polysia.research import Address, Asset, DraftInput, Identifier, Name, ObservationId, SavedRevision, Strict
+from polysia.strategy_terms import terms_id
+from polysia.strategy_models import DraftInput
+from polysia.value_types import Address, Asset, Identifier, Name, ObservationId, SavedRevision, Strict
 from polysia.shadow_evidence import SourceClock, SourceTrade, TwoSidedBook
 
 

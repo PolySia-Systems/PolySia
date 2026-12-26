@@ -236,7 +236,7 @@ class ResearchPersistence(unittest.TestCase):
 
     def test_projection_metadata_rejects_duplicate_missing_and_extra_names(self):
         from polysia.projections import projected
-        from polysia.research import SelectionReceipt
+        from polysia.discovery_models import SelectionReceipt
         columns = "'predictions' AS family, 'x' AS address, 1 AS revision, true AS visible"
         with self.scoped() as db:
             for extra in ("", ", 'a' AS name, 'b' AS name", ", 'a' AS name, 'b' AS extra"):

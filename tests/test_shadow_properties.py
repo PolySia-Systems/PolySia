@@ -13,7 +13,7 @@ from polysia.shadow_evidence import validate_observation, validate_replay
 class ShadowProperties(unittest.TestCase):
     def test_exact_copy_targets_and_binding_limits(self):
         from polysia.pricing import entry_target
-        from polysia.research import CopySize
+        from polysia.strategy_models import CopySize
 
         def decide(mode, shares, cap="5", minimum="5", cash="50"):
             option = dict(mode=mode)

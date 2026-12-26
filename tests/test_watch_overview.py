@@ -186,7 +186,7 @@ class Overview(unittest.TestCase):
     def test_canonical_readd_and_rename_count_once(self):
         from uuid import uuid4
         address = "0x" + uuid4().hex + "abcdef00"
-        from polysia.research import CreateBookmark, RenameBookmark, RemoveBookmark
+        from polysia.wallet_models import CreateBookmark, RenameBookmark, RemoveBookmark
         from concurrent.futures import ThreadPoolExecutor
         create = CreateBookmark(id=str(uuid4()), address=address, label="Temporary overview")
         a = watch.create_wallet(create)

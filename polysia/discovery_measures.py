@@ -16,7 +16,7 @@ from pydantic import ConfigDict, Field, ValidationError, WrapValidator
 
 from polysia.errors import WorkspaceError, decode
 from polysia.public_identity import token_id
-from polysia.research import Address, Asset, ObservationId, Strict
+from polysia.value_types import Address, Asset, ObservationId, Strict
 
 
 type Key = Annotated[str, Field(pattern=r"^[a-zA-Z0-9._-]{1,64}$")]

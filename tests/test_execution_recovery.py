@@ -6,7 +6,7 @@ from unittest import TestCase
 from uuid import uuid4
 
 from polysia import execution, execution_recovery, read_recovery
-from polysia.preview import terms_id
+from polysia.strategy_terms import terms_id
 from tests.account_peer import Peer
 
 
@@ -191,7 +191,7 @@ class StoppedSource(TestCase):
         terms = dict(id=draft, revision=1, name="Test", address=peer.wallet,
                      budget_usd="3.00", entry_usd="2.02", policy="hold_to_resolution")
         from tests.test_strategy_policy import RULE
-        from polysia.research import CopyRules
+        from polysia.strategy_models import CopyRules
         terms["rules"] = CopyRules.model_validate(dict(RULE, age_seconds=1)).model_dump(exclude_unset=True)
         digest = terms_id(terms)
         policy = dict(wallet=peer.wallet, session=peer.session, signer=peer.signer, environment="isolated",

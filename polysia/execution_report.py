@@ -7,7 +7,7 @@ from pydantic import WithJsonSchema
 
 from polysia.account_access import Money, Time
 from polysia.public_identity import market_facts, same_condition
-from polysia.research import Identifier, ObservationId, Strict
+from polysia.value_types import Identifier, ObservationId, Strict
 
 
 class ShadowReference(Strict):

@@ -12,6 +12,11 @@ EXIT_ON_LATER_SALE = "exit_on_later_sale"
 EXIT_POLICIES = (HOLD_TO_RESOLUTION, EXIT_ON_LATER_SALE)
 
 
+def affordable(entry, budget):
+    """Compare normalized strategy amounts without rounding either limit."""
+    return D(entry) <= D(budget)
+
+
 def ranges(windows):
     result = []
     for lo, hi in sorted((D(w["lower"]), D(w["upper"])) for w in windows):

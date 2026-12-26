@@ -9,7 +9,7 @@ from uuid import UUID
 
 from polymarket.errors import UnexpectedResponseError
 from polysia import discovery_data
-from polysia.research import address_value
+from polysia.value_types import address_value
 from polysia.public_sdk import wallet_kind
 from polysia.foundation import connect
 from polysia.wallet_positions import position_page

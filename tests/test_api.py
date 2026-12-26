@@ -75,7 +75,7 @@ class Api(unittest.TestCase):
                     self.assertEqual(response.json()["diagnostic"]["scope"], "other")
 
     def test_only_draft_input_can_normalize_wallet_identity(self):
-        from polysia.research import DraftCreate, PersistedDraft
+        from polysia.strategy_models import DraftCreate, PersistedDraft
 
         mixed = "0x" + "aB" * 20
         created = DraftCreate.model_validate(dict(draft(), address=mixed))
@@ -169,7 +169,7 @@ class Api(unittest.TestCase):
                 self.assertEqual(submit(view|bad).status_code,400)
             self.assertEqual(change.call_count,calls)
             from typing import get_args
-            from polysia.research import DiscoveryField, stored_layout
+            from polysia.discovery_models import DiscoveryField, stored_layout
             old = view | dict(order=["retired","wallet","markets"],sort="retired")
             saved = stored_layout(dict(predictions_advanced=old))["predictions_advanced"]
             self.assertEqual(set(saved["order"]), set(get_args(DiscoveryField)))

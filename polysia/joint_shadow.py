@@ -13,7 +13,8 @@ from polysia.shadow_evidence import require_sale_terms
 from polysia import shadow_store
 from polysia.public_identity import compatible_outcome, same_condition, outcome_key
 from polysia.strategy_policy import EXIT_ON_LATER_SALE, EXIT_POLICIES, HOLD_TO_RESOLUTION
-from polysia.foundation import connect, control_stamp, database_instance, instance_stamp, required_package_version, validate_mode
+from polysia.foundation import connect, control_stamp, database_instance, required_package_version, validate_mode
+from polysia.lifetime import instance_stamp
 from polysia.joint_tape import PRIORITY, SALE_PRIORITY, canonical_request, current_book, schedule
 from polysia.pricing import MAX_DELAY_MS, executable_price, fee, entry_target
 from polysia.shadow_cycle import sale_policy_identity
@@ -63,7 +64,7 @@ PREVIEW = object()
 
 def check_start(db, run, mode, request, members, review, *, existing=None):
     """Use locked member terms for creation, frozen terms for an idempotent retry."""
-    from polysia.preview import terms_id
+    from polysia.strategy_terms import terms_id
     meaning = {key: terms_id(dict(member, address=member["leader"])) for key, member in members.items()}
     stamp = control_stamp(db, mode, run, [request, members, meaning])
     if review is PREVIEW:

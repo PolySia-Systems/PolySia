@@ -18,8 +18,10 @@ from polysia import (
 from polysia.api import models as m
 from polysia.api.boundary import ERRORS, Operation, operation
 from polysia.errors import Failure, WorkspaceError
-from polysia.preview import illustrate, review_stamp, rules as review_rules, save_reference, with_preview
-from polysia.research import DraftCreate, DraftEdit, PersistedDraft, SelectionReceipt
+from polysia.preview import illustrate, with_preview
+from polysia.strategy_terms import review_stamp, rules as review_rules, save_reference
+from polysia.discovery_models import SelectionReceipt
+from polysia.strategy_models import DraftCreate, DraftEdit, PersistedDraft
 
 router = APIRouter(prefix="/api", route_class=Operation, responses=ERRORS, tags=["Research", "Browser"])
 
