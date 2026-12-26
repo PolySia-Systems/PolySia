@@ -41,7 +41,9 @@ export default function Operations({
       : !health
         ? "Checking readiness"
         : !health.ready
-          ? health.core_ready ? "Matching unavailable" : "Workspace unavailable"
+          ? health.core_ready
+            ? "Matching unavailable"
+            : "Workspace unavailable"
           : s.notice.error
             ? "Release status unknown"
             : incident
