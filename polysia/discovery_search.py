@@ -39,7 +39,8 @@ NOW = "floor(extract(epoch FROM clock_timestamp())*1000)::bigint"
 
 def bound_trial_wait(db):
     from polysia.shadow_match_worker import remaining
-    timeout = max(1, int(remaining() * 1000))
+    from polysia.foundation import STATEMENT_TIMEOUT_MS
+    timeout = min(STATEMENT_TIMEOUT_MS, max(1, int(remaining() * 1000)))
     db.execute("SELECT set_config('statement_timeout', %s, true)", (str(timeout),))
 
 

@@ -2,6 +2,8 @@
 
 from copy import deepcopy
 from time import monotonic_ns
+from uuid import uuid4
+from psycopg.types.json import Jsonb
 
 import psycopg
 
@@ -16,14 +18,17 @@ def leg(key, permit, tape):
     shadow_match_worker.remaining()
     try:
         return _leg(key, permit, tape)
-    except MatchConflict:
-        with shadow_cycle.observation_transaction(permit) as db:
-            _, state = shadow_store.read(db, key, locked=True, permit=permit)
-            if not state["paused"]:
-                state["paused"] = True
-                shadow_store.save(db, key, state)
-                shadow_store.append(db, key, "pause", state["cursor_ms"],
-                                    dict(reason="reconciliation required", floor_ms=state["floor_ms"]))
+    except MatchConflict as conflict:
+        try:
+            with shadow_cycle.observation_transaction(permit) as db:
+                _, state = shadow_store.read(db, key, locked=True, permit=permit)
+                if not state["paused"]:
+                    state["paused"] = True
+                    shadow_store.save(db, key, state)
+                    shadow_store.append(db, key, "pause", state["cursor_ms"],
+                                        dict(reason="reconciliation required", floor_ms=state["floor_ms"]))
+        except (MatchDeadline, psycopg.OperationalError) as error:
+            raise conflict from error
         raise
 
 
@@ -68,8 +73,11 @@ def execute(reserve, address, batch, page):
         return facts, None, "capacity"
     ordinary = leg(*runs["follower"], tapes["follower"])
     mirror = leg(*runs["mirror"], tapes["mirror"])
+    if ordinary["interrupted"] or mirror["interrupted"]:
+        return facts, None, "interrupted"
     result = copies.compare(ordinary, mirror)
-    facts["copy_result"] = result.model_dump()
+    if result.reference_status != "paired":
+        return facts, None, "coverage"
     if "delayed" in runs:
         later = leg(*runs["delayed"], tapes["delayed"])
         delayed = copies.compare(later, None)
@@ -88,6 +96,9 @@ def execute(reserve, address, batch, page):
                 and delayed.through_ms == result.through_ms
             ),
         )
+        if not facts["delay"]["valid"]:
+            return facts, None, "interrupted" if later["interrupted"] else "coverage"
+    facts["copy_result"] = result.model_dump()
     return facts, ordinary, "tested"
 
 
@@ -107,16 +118,38 @@ def publish_panels(page, inputs, replaced, family):
         page["automatic"][address]["panel"] = mapping.get(address)
 
 
-def account(search, size, elapsed=None):
-    # Resource usage is independent of permission and of publication. A killed
-    # process leaves a counted input and an explicitly incomplete duration.
-    with connect() as db:
-        db.execute("""UPDATE discovery_requests SET request=jsonb_set(request,'{usage}',
-            jsonb_build_object(
-                'bytes', coalesce((request#>>'{usage,bytes}')::bigint,0)+%s,
-                'compute_ms', coalesce((request#>>'{usage,compute_ms}')::bigint,0)+%s,
-                'pending', coalesce((request#>>'{usage,pending}')::bigint,0)+%s))
-            WHERE reference=%s""", (size, elapsed or 0, 1 if elapsed is None else -1, search))
+def account(search, ticket, source, cutoff, elapsed=None):
+    """Lock before consuming the file. Read back an uncertain charge before retrying it."""
+    for attempt in range(2):
+        try:
+            with connect() as db:
+                db.execute("SET LOCAL statement_timeout = '500ms'")
+                usage, pending = db.execute("""SELECT request->'usage', request->'open_inputs'
+                    FROM discovery_requests WHERE reference=%s FOR UPDATE NOWAIT""", (search,)).fetchone()
+                pending = pending or []
+                usage = usage or dict(bytes=0, compute_ms=0, pending=0)
+                if elapsed is None:
+                    if not source:
+                        shadow_match_worker.remaining()
+                        source.append(raw.read_batch(cutoff))
+                    size = source[0][2]
+                    if not size or ticket in pending:
+                        return
+                    pending.append(ticket)
+                    usage["bytes"] += size
+                    usage["pending"] += 1
+                else:
+                    if ticket not in pending:
+                        return
+                    pending.remove(ticket)
+                    usage["compute_ms"] += elapsed
+                    usage["pending"] -= 1
+                db.execute("""UPDATE discovery_requests SET request=request || %s
+                    WHERE reference=%s""", (Jsonb(dict(usage=usage, open_inputs=pending)), search))
+            return
+        except psycopg.OperationalError:
+            if attempt or not source:
+                raise
 
 
 def capture(search, trial, targets, page, previous, cutoff, *, reserve, work=None, deadline=None):
@@ -125,25 +158,31 @@ def capture(search, trial, targets, page, previous, cutoff, *, reserve, work=Non
         try:
             shadow_match_worker.remaining()
             _capture(search, trial, targets, page, previous, cutoff, reserve, work)
-        except MatchCapacity:
+        except (MatchDeadline, psycopg.OperationalError) as error:
+            if work and work.public_base is not None:
+                page.clear()
+                page.update(deepcopy(work.public_base))
+                work.timing = None
+            reason = "deadline" if isinstance(error, MatchDeadline) else "interrupted"
             page["recording"] = dict(status="incomplete", wallets={
-                a: dict(status="deadline") for a in page.get("automatic", {})})
+                a: dict(status=reason) for a in page.get("automatic", {})})
 
 
 def _capture(search, trial, targets, page, previous, cutoff, reserve, work):
     started = monotonic_ns()
-    batch, status, size = raw.read_batch(cutoff)
+    ticket, source = str(uuid4()), []
+    account(search, ticket, source, cutoff)
+    batch, status, size = source[0]
     page["recording"] = dict(status=status, wallets={})
     if not size:
         return
-    account(search, size)
     try:
         if batch:
             process(trial, targets, page, previous, batch, reserve=reserve, search=str(search))
             if work and page["recording"]["status"] == "complete":
                 work.timing = batch.timing
     finally:
-        account(search, 0, (monotonic_ns() - started + 999999) // 1_000_000)
+        account(search, ticket, source, cutoff, (monotonic_ns() - started + 999999) // 1_000_000)
 
 
 def recording_proof(page):

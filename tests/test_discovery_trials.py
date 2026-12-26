@@ -435,11 +435,12 @@ class Inputs(TestCase):
         trial = ResearchTrial(max_runs=6, policy="hold_to_resolution", entry_usd="5.00", budget_usd="50.00")
         def attempt(previous=None, search="scope"):
             page = dict(automatic={A: {}, B: {"panel": None}}, rows=[], recording=dict(wallets={}))
-            trials.process(trial, [A, B], page, previous, batch, reserve=self.fail, search=search)
+            with patch.object(trials.peers, "inputs", return_value={}):
+                trials.process(trial, [A, B], page, previous, batch, reserve=self.fail, search=search)
             return page
 
         def result():
-            return dict(wallet_inventory={"source": "sealed"}, copy_result={"run": "one"}), {"interrupted": True}, "tested"
+            return dict(wallet_inventory={"source": "sealed"}, copy_result={"run": "one"}), {"interrupted": False}, "tested"
 
         with patch.object(trials, "execute", side_effect=[result(), result()]) as execute:
             original = attempt()
@@ -460,6 +461,20 @@ class Inputs(TestCase):
                 self.assertEqual(out["recording"]["wallets"][B]["status"], "deadline")
                 self.assertEqual(out["automatic"][A], original["automatic"][A])
                 self.assertNotIn("copy_result", out["automatic"][B])
+
+    def test_interrupted_leg_cannot_supply_a_reusable_recording(self):
+        for index in (0, 1, 2):
+            legs = [dict(interrupted=j == index) for j in range(3)]
+            runs = dict.fromkeys(("follower", "mirror", "delayed"), (None, None))
+            tapes = dict.fromkeys(runs, [])
+            with (patch.object(raw, "recording", return_value=({}, tapes)),
+                  patch.object(trials, "leg", side_effect=legs),
+                  patch.object(copies, "compare") as compare):
+                compare.return_value.reference_status = "paired"
+                compare.return_value.interrupted = True
+                _, follower, status = trials.execute(lambda *_: runs, A, SimpleNamespace(start_ms=START), {})
+                self.assertIsNone(follower)
+                self.assertEqual(status, "interrupted")
 
     def test_receipt_identity_and_clocks(self):
         batch = window(size=4)
@@ -881,6 +896,45 @@ class AutomaticResearch(TestCase):
                         self.assertGreater(jobs.run_count(cur, search), 0)
                         usage = jobs.resources(cur, search)["usage"]
                         self.assertEqual((usage["bytes"], usage["pending"]), (len(json.dumps(self.batch)), 0))
+
+    def test_failed_or_unacknowledged_charge_uses_one_read_and_one_publication(self):
+        import psycopg
+        self.batch = window(size=2)
+        execute = psycopg.Connection.execute
+        for committed in (False, True):
+            self.remove_grant(self.search)
+            self.search = str(uuid4())
+            self.addCleanup(self.remove_grant, self.search)
+            self.calls.clear()
+            writes = 0
+
+            def interrupt(db, query, *args, **kwargs):
+                nonlocal writes
+                result = execute(db, query, *args, **kwargs)
+                if "UPDATE discovery_requests SET request=request ||" in str(query):
+                    writes += 1
+                    if writes == (2 if committed else 1):
+                        if committed:
+                            db.commit()
+                        raise psycopg.OperationalError("uncertain charge")
+                return result
+
+            with (TemporaryDirectory() as folder, data.sdk_factory.set(self.provider()), self.clock(),
+                  patch.object(jobs, "NOW", f"{self.now}::bigint"),
+                  patch.dict(os.environ, POLYSIA_DISCOVERY_RECORDING=str(Path(folder) / "input.json")),
+                  patch.object(raw, "read_batch", wraps=raw.read_batch) as read,
+                  patch.object(psycopg.Connection, "execute", interrupt)):
+                Path(folder, "input.json").write_text(json.dumps(self.batch), encoding="utf-8")
+                search, _ = jobs.submit(StartSearch.model_validate(self.grant()))
+                jobs.execute(search)
+                jobs.execute(search)
+                read.assert_called_once()
+                self.assertEqual((len(self.calls), writes), (6, 2 if committed else 3))
+                with jobs.locked() as (cur, _):
+                    self.assertEqual(jobs.load(cur, search)["cycles"], 1)
+                    usage = jobs.resources(cur, search)["usage"]
+                    self.assertEqual((usage["bytes"], usage["pending"]), (len(json.dumps(self.batch)), 0))
+                    self.assertGreater(usage["compute_ms"], 0)
 
     def test_oversized_trial_keeps_one_qualified_sample(self):
         self.batch = window(size=2)
