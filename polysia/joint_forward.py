@@ -1,10 +1,10 @@
 """Supervised public observations for two strategies sharing one simulated cash ledger."""
 
 import asyncio
+from polysia.joint_identity import snapshot_digest
 from polysia.public_sdk import protected_read
 import json
 from decimal import Decimal
-from uuid import uuid4
 
 from psycopg.types.json import Jsonb
 
@@ -16,10 +16,11 @@ from polysia.foundation import connect, required_package_version, validate_mode
 from polysia.joint_tape import SALE_PRIORITY, canonical_revisions, schedule
 from polysia.public_identity import condition_key, same_condition, public_trade_key, same_source_facts
 from polysia.shadow_capacity import omitted_sale, quarantined_future_sale, remember_omitted_sale
-from polysia.pricing import MAX_DELAY_MS, fresh_evidence, number
-from polysia.shadow_cycle import resolution_conflict
-from polysia.shadow_evidence import validate_observation
-from polysia.shadow_store import ObsoletePoll, PollOwner, check_generation, now_ms, remaining_poll_ms, reserve_subscription_slots
+from polysia.pricing import SETTLEMENT_SECONDS, MAX_DELAY_MS, fresh_evidence, number
+from polysia.shadow_evidence import public_page, resolution_conflict
+from polysia.clock import now_ms
+from polysia.operating import ObsoletePoll, check_generation, remaining_poll_ms
+from polysia.shadow_store import PollLedger, reserve_subscription_slots
 
 
 OBSERVATION_LIMIT = 512
@@ -61,9 +62,9 @@ def create(run, drafts, cash, asset_cap, *, review, receipt=False):
                       members=members, priority=SALE_PRIORITY, engine=f"NautilusTrader {required_package_version('nautilus-trader')}",
                       reader_slots=len({m["leader"] for m in members.values()}),
                       fee_model="Assumed 1% of gross, rounded up to 0.000001 simulated USD",
-                      settlement_model="Modeled return after 60 seconds at the next polling receipt.",
+                      settlement_model=f"Modeled return after {SETTLEMENT_SECONDS} seconds at the next polling receipt.",
                       valuation="Open shares are unmarked. Cash alone is not portfolio return.")
-        config["snapshot_sha256"] = ledger.snapshot_digest(request, config)
+        config["snapshot_sha256"] = snapshot_digest(request, config)
         state = ledger.initial_state(start, request["starting_cash_usd"], members)
         for member in state["members"].values():
             member.update(paused=True, gap=False)
@@ -146,9 +147,7 @@ async def read_one(leader, floor, lots):
             issue = None
         except shadow_public.ActivityUnavailable as exc:
             rows, clipped, received, resolutions, issue = exc.rows, False, exc.received, exc.resolutions, str(exc)
-        for row in rows:
-            validate_observation(row, sale_policy=True)
-        return rows, clipped, received, resolutions, issue
+        return public_page(rows, sale_policy=True), clipped, received, resolutions, issue
     except Exception as exc:
         return [], False, now_ms(), {}, type(exc).__name__
 
@@ -612,8 +611,8 @@ def dispatch_steps(db, run, owner, batches, waiting, issues, stop):
             if state["cursor"] >= stop:
                 if not waiting:
                     when = now_ms()
-                    ledger._settle(state, when, booked_ms=when)
-                    ledger._save(db, run, state)
+                    if ledger._settle(state, when, booked_ms=when):
+                        ledger._save(db, run, state)
                 return
             if not waiting and not state["pending"]:
                 index, _ = state["queue"][state["cursor"]]
@@ -678,15 +677,8 @@ def poll(run, generation):
                 raise ObsoletePoll("Joint observation is disabled or restored")
             check_generation(state, generation)
             started = now_ms()
-            remaining = remaining_poll_ms(state, started)
-            if remaining:
+            if remaining := remaining_poll_ms(state, started):
                 return dict(deferred="poll cadence", retry_after_ms=remaining)
-            owner = PollOwner(generation, str(uuid4()))
-            state.update(poll_token=owner.token, last_attempt_ms=started)
-            ledger._save(db, run, state)
-        try:
+            owner = PollLedger.SHARED.claim(db, run, state, generation, started)
+        with PollLedger.SHARED.holding(run, owner):
             return protected_read(poll_readers(run, owner, cfg, state))
-        finally:
-            with connect() as db:
-                db.execute("UPDATE shadow_shared_accounts SET state=jsonb_set(state,'{poll_token}','null'::jsonb) "
-                           "WHERE id=%s AND state->>'poll_token'=%s", (run, owner.token))

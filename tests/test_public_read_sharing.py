@@ -12,8 +12,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from polymarket import AsyncPublicClient
 from polysia import discovery_data, explore, foundation, public_books, shadow_public
 from polysia.strategy_policy import EXIT_ON_LATER_SALE, HOLD_TO_RESOLUTION
-from polysia.shadow import report
-from polysia.shadow_store import create, now_ms
+from polysia.shadow_report import report
+from polysia.clock import now_ms
+from polysia.shadow_store import create
 from tests.test_shadow_burst import LEADER, feed
 
 

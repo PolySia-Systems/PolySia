@@ -4,6 +4,7 @@ import {
   guardGroups,
   entryPath,
   readSettings,
+  inputLimits,
   reviewedSettings,
   registry,
   uri,
@@ -148,7 +149,10 @@ await writeFile(output + "/errors.json", JSON.stringify(errorMaps.map((key) => J
 await writeFile(output + "/operations.json", JSON.stringify(metadata))
 await writeFile(output + "/signals.json", JSON.stringify(api["x-operator-signals"]))
 await writeFile(output + "/defaults.json", JSON.stringify(api["x-workspace-defaults"]))
-await writeFile(output + "/choices.json", JSON.stringify(reviewedSettings(api)))
+const choices = reviewedSettings(api)
+await writeFile(output + "/choices.json", JSON.stringify(choices))
+for (const [name, limits] of Object.entries(inputLimits(api, choices)))
+  await writeFile(output + "/" + name + ".json", JSON.stringify(limits))
 await writeFile(output + "/limits.json", JSON.stringify(readSettings(api)))
 await writeFile(output + "/metrics.json", JSON.stringify(metrics))
 await writeFile(output + "/entry.json", JSON.stringify(api["x-shadow-entry"]))

@@ -1,13 +1,12 @@
 """Identity and catalog requirements for directly initialized workspace storage."""
 
+from polysia.search_contract import (
+    ATTEMPTS_PER_CHECK, MAX_ATTEMPTS, MAX_CYCLES, MAX_MINUTES, MAX_RUNS, METHOD,
+    MINUTES_PER_ADDITIONAL_CHECK, MIN_RUNS, SCHEDULED_CYCLES, SEED,
+)
 from polysia.strategy_policy import EXIT_POLICIES, HOLD_TO_RESOLUTION
 
 SCHEMA_VERSION = 14
-MAX_CYCLES = 2160
-MAX_MINUTES = 90 * 24 * 60
-MAX_ATTEMPTS = 6 * MAX_CYCLES
-# One- and two-check searches retain their original pacing. Longer grants
-# spread the requested cycles over the explicitly authorized time window.
 HISTORY_REFS = "SELECT unnest(parts) FROM public.discovery_history"
 DEFAULT_PREFERENCES = dict(budget_usd="50.00", entry_usd="5.00", policy=HOLD_TO_RESOLUTION,
                            appearance="system", time_zone="UTC", table_spacing="auto")
@@ -17,23 +16,24 @@ DEFAULT_READ_CAPS = dict(concurrency=None, budget=None)
 # establish control. A worker pause pins its exact generation and usage until
 # the next command. Joining an existing search confers no authority.
 INVALID_SEARCH = f"""
-s.scope->>'method' IS DISTINCT FROM 'overall-buyers.v1'
-OR (jsonb_typeof(s.scope->'units')='number' AND (s.scope->>'units')::int BETWEEN 3 AND {MAX_ATTEMPTS}
+s.scope->>'method' IS DISTINCT FROM '{METHOD}'
+OR (jsonb_typeof(s.scope->'units')='number' AND (s.scope->>'units')::int BETWEEN {ATTEMPTS_PER_CHECK} AND {MAX_ATTEMPTS}
                    AND jsonb_typeof(s.scope->'cycles')='number' AND (s.scope->>'cycles')::int BETWEEN 1 AND {MAX_CYCLES}
                    AND jsonb_typeof(s.scope->'minutes')='number' AND (s.scope->>'minutes')::int BETWEEN 1 AND {MAX_MINUTES}
-                   AND (s.scope->>'units')::int >= 3*(s.scope->>'cycles')::int
-                   AND (s.scope->>'minutes')::int >= 2*(s.scope->>'cycles')::int-1) IS DISTINCT FROM true
+                   AND (s.scope->>'units')::int >= {ATTEMPTS_PER_CHECK}*(s.scope->>'cycles')::int
+                   AND (s.scope->>'minutes')::int >= 1+{MINUTES_PER_ADDITIONAL_CHECK}*((s.scope->>'cycles')::int-1)) IS DISTINCT FROM true
 OR (s.scope ? 'ceiling' AND
                    (jsonb_typeof(s.scope->'ceiling')='number' AND (s.scope->>'ceiling')::int
                        BETWEEN 0 AND (s.scope->>'units')::int) IS DISTINCT FROM true)
-OR s.scope->>'seed' IS DISTINCT FROM '576455e'
+OR s.scope->>'seed' IS DISTINCT FROM '{SEED}'
 OR (s.scope ? 'trial' AND (
     s.scope->'enrich'='true'::jsonb AND s.scope->'settlements'='true'::jsonb
-    AND s.scope->'trial'=jsonb_build_object('policy','hold_to_resolution',
+    AND s.scope->'trial'=jsonb_build_object('policy','{HOLD_TO_RESOLUTION}',
         'max_runs',s.scope#>'{{trial,max_runs}}','budget_usd',s.scope#>'{{trial,budget_usd}}',
         'entry_usd',s.scope#>'{{trial,entry_usd}}')
     AND jsonb_typeof(s.scope#>'{{trial,max_runs}}')='number'
-    AND (s.scope#>>'{{trial,max_runs}}') ~ '^([3-9]|1[0-9]|2[0-4])$'
+    AND (s.scope#>>'{{trial,max_runs}}') ~ '^[1-9][0-9]*$'
+    AND (s.scope#>>'{{trial,max_runs}}')::numeric BETWEEN {MIN_RUNS} AND {MAX_RUNS}
     AND CASE WHEN jsonb_typeof(s.scope#>'{{trial,budget_usd}}')='string'
         AND jsonb_typeof(s.scope#>'{{trial,entry_usd}}')='string'
         AND (s.scope#>>'{{trial,budget_usd}}') ~ '^(0|[1-9][0-9]{{0,6}})[.][0-9]{{2}}$'
@@ -43,10 +43,10 @@ OR (s.scope ? 'trial' AND (
         ELSE false END
     ) IS DISTINCT FROM true)
 OR (s.scope ? 'settlements' AND (s.scope->'settlements'<>'true'::jsonb
-    OR (s.scope->>'units')::int<=3*(s.scope->>'cycles')::int))
+    OR (s.scope->>'units')::int<={ATTEMPTS_PER_CHECK}*(s.scope->>'cycles')::int))
 OR (s.scope ? 'enrich' AND (jsonb_typeof(s.scope->'enrich')<>'boolean'
-    OR (s.scope->'enrich'='true'::jsonb AND ((s.scope->>'cycles')::int<3
-        OR (s.scope->>'units')::int<=3*(s.scope->>'cycles')::int))))
+    OR (s.scope->'enrich'='true'::jsonb AND ((s.scope->>'cycles')::int<{SCHEDULED_CYCLES}
+        OR (s.scope->>'units')::int<={ATTEMPTS_PER_CHECK}*(s.scope->>'cycles')::int))))
 OR s.expires_ms IS DISTINCT FROM s.created_ms+60000::bigint*(s.scope->>'minutes')::int
 OR NOT EXISTS (SELECT FROM public.discovery_requests r WHERE r.search_id=s.id AND r.reference=s.id)
 OR EXISTS (SELECT FROM public.discovery_requests r

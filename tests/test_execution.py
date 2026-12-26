@@ -1507,7 +1507,7 @@ print(json.dumps([report.model_dump(),quote.model_dump()]))
 
     def test_comparison_codes_preserve_side_depth_and_book_identity(self):
         from polysia.execution_report import index_reference, reference
-        from polysia.joint_shadow import snapshot_digest
+        from polysia.joint_identity import snapshot_digest
         self.reserve()
         approved = run.inspect(self.peer,self.subject)["orders"][0]["approved"]
         venue = approved["venue"]

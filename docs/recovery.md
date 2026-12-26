@@ -89,7 +89,9 @@ Checksum failure: retrieve verified copy. Rejected import rolls back and removes
 
 ## Apply an operator-staged application update
 
-For a compatible, populated installation, qualify the exact target image in isolated representative fixtures. Place the target trusted Git archive at `/opt/<project>/releases/<revision>`; keep `current` pointing to the matching installed revision until the qualified update. Enable once from reviewed healthy operator checkout; verify the copied `ops.py`, `workspace.py`, `release_update.py` hashes and service executable. The app receives read-only release status and separate request volume, never Docker socket access.
+Use this procedure only within [one compatible generation](architecture.md#application-update-boundary) on a qualified Linux host with systemd. Both trusted Git archives must carry the generation 2 marker and identical protected files. Keep older installations on their matching tooling. A changed agent, database initialization, durable dependency, control or recovery rule requires separate qualification and authorization.
+
+Qualify the exact target image in isolated representative fixtures. Place the target trusted Git archive at `/opt/<project>/releases/<revision>` and keep `current` pointing to the installed revision until the update verifies. Enable from the selected, healthy checkout. Verify the copied `ops.py`, `workspace.py`, `release_update.py` hashes and systemd service executable. The app receives read-only release status and a separate request volume without Docker socket access.
 
 ```sh
 python3 tools/release_update.py --project polysia-dev --port 18765 enable
@@ -97,7 +99,7 @@ agent=/opt/polysia-dev/maintenance/agent/release_update.py
 python3 "$agent" --project polysia-dev --port 18765 stage "$TARGET_REVISION" "$TESTED_IMAGE_ID"
 ```
 
-Substitute actual project/port. Use the installed agent thereafter, even after app replacement. Agent changes require separate authorization; finish existing requests with matching agent/tools, never transfer pending approval.
+Substitute the actual project and port. Use the installed agent for every subsequent command, including after app replacement. Repeating `enable` from the selected checkout can complete an interrupted setup. It refuses to overwrite different copies or units. Before staging, inspect any unit override, stale systemd definition or inactive path or timer. Resolve outstanding requests with the original matching tools. Never transfer approval to a different target.
 
 Before requesting an update, pause monitoring and reconcile pending work. Read `GET /api/release-status` and request the exact staged offer through authorized same-origin `POST /api/release-request` ([contract](../contracts/polysia.openapi.json)). Persist request; systemd watches and rechecks every 30 seconds. Expect brief disconnect; inspect status/progress before retry. Completion verifies both staged service images, HTTP/SQL readiness and expected commit.
 

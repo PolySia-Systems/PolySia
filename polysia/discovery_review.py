@@ -11,18 +11,20 @@ from fractions import Fraction
 from itertools import combinations
 from typing import Annotated, Literal
 
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from polysia import discovery_cost, discovery_peers
 from polysia import discovery_sample as sample
 from polysia.discovery_copy import Participation, ReplayContext
 from polysia.discovery_history import PurchaseFacts
+from polysia.discovery_models import conflict, require_distinct
 from polysia.discovery_measures import Percentage, Qualification, percent
 from polysia.errors import Failure, WorkspaceError
 from polysia.pricing import milliseconds
 from polysia.public_identity import binary_payouts, outcome_key
-from polysia.research import Address, Allocation, Identifier, ObservationId, Strict
-from polysia.storage_schema import MAX_CYCLES
+from polysia.strategy_models import Allocation
+from polysia.value_types import Address, Identifier, ObservationId, Strict
+from polysia.search_contract import MAX_CYCLES, SEED
 
 type Cycle = Annotated[int, Field(ge=1, le=MAX_CYCLES)]
 SLOTS = 3
@@ -39,11 +41,22 @@ class Later(Strict):
     cycle: Cycle
     revision: ObservationId
 
+    def require_after(self, source):
+        if source is None:
+            raise WorkspaceError(Failure.INVALID, "Choose the original check before comparing later results.")
+        if not source.cycle or self.cycle <= source.cycle:
+            raise conflict()
+
 
 class Review(Strict):
     source: Publication
     later: Later = None
     addresses: Annotated[list[Address], Field(max_length=SLOTS)] = Field(default_factory=list)
+
+    @field_validator("addresses")
+    @classmethod
+    def distinct(cls, addresses):
+        return require_distinct(addresses, "Choose distinct wallets from this observation.")
 
 
 class Track(Strict):
@@ -498,7 +511,7 @@ class Frame:
 
     def ordering(self):
         def seed(address):
-            return sample.digest([sample.SEED, address])
+            return sample.digest([SEED, address])
 
         def priority(address):
             item = self.profile(address)
@@ -787,7 +800,7 @@ def check(earlier, later, wallet, updates):
 
 
 def report(review, frame, following=None):
-    if len(set(review.addresses)) != len(review.addresses) or not set(review.addresses) <= frame.population:
+    if not set(review.addresses) <= frame.population:
         raise WorkspaceError(Failure.INVALID, "Choose distinct wallets from this observation.")
     arms, slots, audit = frame.decisions()
     if frame.record and (frame.record["slots"] != slots or frame.record["audit"] != audit):
@@ -970,7 +983,7 @@ def suggestion(source, frame, decision, report=None):
 
 def decision_link(evidence, draft, terms_id, now):
     """Compare the reviewed draft with a saved budget receipt, preserving its original date."""
-    from polysia.discovery_schema import observation_identity
+    from polysia.discovery_models import observation_identity
 
     record = evidence.get("budget_review")
     if (

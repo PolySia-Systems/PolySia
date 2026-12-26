@@ -1,3 +1,5 @@
+import { unit, exact, dollars, moneyGuidance, sameAmount } from "./amounts"
+import type { DraftResponse } from "@/generated/api/types.gen"
 import rules from "@/generated/entry.json"
 import settings from "@/generated/choices.json"
 export const guidance = settings.Builder
@@ -9,13 +11,45 @@ export const reviewRules = rules.reviews
 export const initialExample =
   rules.initial_example as import("@/generated/api/types.gen").EntryIllustration
 // The server owns acceptance and all calculations.
-export type Plan = Pick<
-  import("@/generated/api/types.gen").DraftResponse,
-  "budget_usd" | "entry_usd" | "policy"
->
+export type Plan = Pick<DraftResponse, "budget_usd" | "entry_usd" | "policy">
 export type EntryQuote = import("@/generated/api/types.gen").Quote
 export type Draft = import("@/generated/api/types.gen").PreviewData["body"]
 export type Rules = NonNullable<Draft["rules"]>
+export function edit({
+  id,
+  revision,
+  name,
+  address,
+  budget_usd,
+  entry_usd,
+  policy,
+  sizing,
+  rules,
+  edit_base,
+}: DraftResponse): Draft {
+  return {
+    id,
+    revision,
+    name,
+    address,
+    budget_usd,
+    entry_usd,
+    policy,
+    edit_base,
+    ...(sizing && { sizing }),
+    ...(rules && { rules }),
+  }
+}
+
+// Presence determines whether timing evidence is required. Validate the values separately.
+export function hasEntryWindow(rules?: Rules) {
+  return (
+    rules?.windows !== undefined ||
+    rules?.first_seconds !== undefined ||
+    rules?.last_seconds !== undefined
+  )
+}
+
 // Normalize the outgoing copy only. An unfinished field stays as typed and
 // must pass ruleIssues before either request can run.
 export function normalizedRules(rules: Rules): Rules {
@@ -67,49 +101,18 @@ export function exitLabel(draft: Pick<Draft, "policy" | "rules">) {
   if (draft.policy !== "exit_on_later_sale") return policies[draft.policy]
   return draft.rules?.fraction_sold ? saleQuantities.fraction : saleQuantities.all + " on sale"
 }
-// Keep supplied quote and retained minimum precision when checking consistency.
-export const unit = 10n ** 18n
-export function exact(text: unknown) {
-  if (typeof text !== "string" || !/^\d{1,20}(?:\.\d{1,18})?$/.test(text))
-    throw new Error("Unverified decimal in sample.")
-  const [whole, fraction = ""] = text.split(".")
-  return BigInt(whole + fraction.padEnd(18, "0"))
-}
-export function decimal(amount: bigint, places = 0) {
-  const fraction = (amount % unit)
-    .toString()
-    .padStart(18, "0")
-    .replace(/0+$/, "")
-    .padEnd(places, "0")
-  return String(amount / unit) + (fraction ? "." + fraction : "")
-}
-
-// Retain the source scale for public subtotals and partial shared positions.
-export function scaled(raw: string) {
-  const [whole, fraction = ""] = raw.split(".")
-  if (!/^\d{1,512}(?:\.\d{1,256})?$/.test(raw)) throw new Error("Unverified decimal.")
-  return BigInt(whole + fraction.padEnd(256, "0"))
-}
-export function dollars(raw: string) {
-  if (!/^[0-9]{1,7}(?:\.[0-9]{1,2})?$/.test(raw)) return
-  const [whole, fraction = ""] = raw.split(".")
-  const cents = BigInt(whole + fraction.padEnd(2, "0"))
-  if (cents > 0n && cents <= 100000000n)
-    return { cents, value: BigInt(whole) + "." + fraction.padEnd(2, "0") }
-}
 export function assessAmounts(plan: Plan) {
   const budget = dollars(plan.budget_usd)
   const entry = dollars(plan.entry_usd)
   const exceeds = !!budget && !!entry && entry.cents > budget.cents
-  const amount = "Use 0.01 to 1,000,000 USD with up to two decimals."
   return {
     budget: !budget
-      ? amount
+      ? moneyGuidance
       : exceeds
         ? "Budget must cover the per-entry amount. Raise it or lower the entry."
         : undefined,
     entry: !entry
-      ? amount
+      ? moneyGuidance
       : exceeds
         ? "The entry must fit the budget. Enter at most " + budget.value + " USD."
         : undefined,
@@ -124,23 +127,24 @@ export function amounts(plan: Plan) {
 }
 
 export function rangeIssue(row: NonNullable<Rules["windows"]>[number]) {
-  const valid = (value: string) =>
-    new RegExp(guidance["rules.windows.lower"].pattern).test(value) && exact(value) <= 100n * unit
-  const lower = valid(row.lower),
-    upper = valid(row.upper)
-  const reversed = lower && upper && exact(row.lower) >= exact(row.upper)
+  const pattern = new RegExp(guidance["rules.windows.lower"].pattern)
+  const parse = (value: string) => {
+    if (!pattern.test(value)) return
+    const n = exact(value)
+    if (n <= 100n * unit) return n
+  }
+  const lower = parse(row.lower),
+    upper = parse(row.upper)
+  const reversed = lower !== undefined && upper !== undefined && lower >= upper
   const message = "Enter 0 to 100% with up to six decimal places."
   return {
-    lower: !lower ? message : reversed ? "From must be less than Until." : undefined,
-    upper: !upper ? message : reversed ? "Until must be greater than From." : undefined,
+    lower: lower === undefined ? message : reversed ? "From must be less than Until." : undefined,
+    upper:
+      upper === undefined ? message : reversed ? "Until must be greater than From." : undefined,
   }
 }
 export const samePlan = (a: Plan, b: Plan) =>
   a.policy === b.policy && a.budget_usd === b.budget_usd && a.entry_usd === b.entry_usd
-export function sameAmount(left: string, right: string) {
-  const value = dollars(left)
-  return left === right || (!!value && value.cents === dollars(right)?.cents)
-}
 const editBase = (draft: Draft) => ("edit_base" in draft ? draft.edit_base : undefined)
 export const sameDraftInput = (a: Draft, b: Draft) =>
   sameSize(a.sizing, b.sizing) &&
@@ -157,6 +161,12 @@ export const sameDraftInput = (a: Draft, b: Draft) =>
 export function ruleIssues(r?: Rules) {
   const issues: Partial<Record<keyof Rules, string>> = {}
   if (!r) return issues
+  if (
+    r.windows !== undefined &&
+    (r.windows.length < guidance["rules.windows"].minItems ||
+      r.windows.length > guidance["rules.windows"].maxItems)
+  )
+    issues.windows = `Use ${guidance["rules.windows"].minItems}–${guidance["rules.windows"].maxItems} entry windows.`
   for (const k of Object.keys(r) as (keyof Rules)[]) {
     if (k === "version" || k === "windows" || r[k] === undefined) continue
     const schema = guidance[`rules.${k}`]
@@ -171,11 +181,12 @@ export function ruleIssues(r?: Rules) {
       issues[k] = `Enter ${schema.minimum}–${schema.maximum} ${schema.unit}.`
     if (
       "pattern" in schema &&
-      (!new RegExp(schema.pattern).test(String(value)) ||
-        (k.endsWith("_usd") && !dollars(String(value))))
+      (k.endsWith("_usd")
+        ? !dollars(String(value))
+        : !new RegExp(schema.pattern).test(String(value)))
     )
       issues[k] = k.endsWith("_usd")
-        ? "Use a positive USD amount up to 1,000,000 with up to two decimals."
+        ? moneyGuidance
         : "Use a nonnegative amount with up to six decimals."
     if (
       "itemPattern" in schema &&
@@ -208,11 +219,15 @@ export function ruleIssues(r?: Rules) {
   for (const k of ["adverse_cents", "slippage_cents"] as const)
     if (!issues[k] && r[k] && exact(r[k]) > 100n * unit) issues[k] = "Use 0–100 cents per share."
   for (const k of ["stop_loss", "take_profit"] as const)
-    if (!issues[k] && r[k] && (!exact(r[k]) || exact(r[k]) >= 100n * unit))
-      issues[k] = "Use a percentage above zero and below 100."
+    if (!issues[k] && r[k]) {
+      const percent = exact(r[k])
+      if (!percent || percent >= 100n * unit)
+        issues[k] = "Use a percentage above zero and below 100."
+    }
   if (!issues.sell_floor) {
     if (r.stop_loss || r.take_profit) {
-      if (!r.sell_floor || !exact(r.sell_floor) || exact(r.sell_floor) >= unit)
+      const floor = r.sell_floor && exact(r.sell_floor)
+      if (!floor || floor >= unit)
         issues.sell_floor = "Set a floor above 0 and below 1 USD per share."
     } else if (r.sell_floor) issues.sell_floor = "Set a trigger or clear the floor."
   }

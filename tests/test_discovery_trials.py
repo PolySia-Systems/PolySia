@@ -24,8 +24,8 @@ from polysia.api.models import SearchHistory, StartSearch, ChangeSearch
 from polysia.errors import WorkspaceError
 from polysia.foundation import connect
 from polysia.initialize import initialize_schema
-from polysia.research import ResearchTrial
-from polysia.shadow_period import DAY
+from polysia.discovery_models import ResearchTrial
+from polysia.clock import DAY
 from tests.qa_database import database_enabled
 from tests.research_fixture import Page, PublicObservations
 
@@ -272,7 +272,7 @@ class Inputs(TestCase):
                     now += 3
 
             def compare(cycle=1):
-                return discovery_cost.costs(work, arms, [], 10, 6, cycle=cycle)
+                return discovery_cost.costs(work, arms, [], 10, 6, cycle=cycle, duration_ms=60_000)
 
             now = 0
             with patch.object(discovery_cost, "monotonic_ns", side_effect=lambda: now * 1000000):
@@ -289,6 +289,10 @@ class Inputs(TestCase):
                     "board": dict(units=6, ready=12, timely=False),
                 })
                 self.assertEqual(work.charged, 6)
+                timing.sources[A].available_ms = 60_000
+                self.assertIn("research", compare())
+                timing.sources[A].available_ms += 1
+                self.assertEqual(compare(), {})
                 timing.sources[A].available_ms = 8
                 self.assertFalse(compare()["research"]["timely"])
                 timing.sources[A].available_ms = 1
@@ -331,7 +335,7 @@ class Inputs(TestCase):
             ):
                 discovery_capture.capture([], {"observed_at": stamp(START).isoformat()}, None, 2, 0, work=work)
             work.processing()
-            costs = discovery_cost.costs(work, {"board": [], "research": [A]}, [], 45_000, 6, cycle=1)
+            costs = discovery_cost.costs(work, {"board": [], "research": [A]}, [], 45_000, 6, cycle=1, duration_ms=60_000)
             self.assertEqual(work.charged, 3 + standing + history)
             self.assertEqual(costs["board"]["units"], 3)
             self.assertEqual(costs["research"]["units"], 5 if standing and history else None)

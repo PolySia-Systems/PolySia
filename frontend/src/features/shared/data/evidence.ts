@@ -14,9 +14,10 @@ import {
   flowFields,
   utcBounds,
 } from "@/domain/interval"
-import { matchedSize } from "@/domain/run"
+import { matchedAmounts } from "@/domain/run"
 import { validFee } from "@/domain/decision"
-import { exact, needsSuppliedReplay, scaled, unit } from "@/domain/strategy"
+import { needsSuppliedReplay } from "@/domain/strategy"
+import { exact, scaled, unit } from "@/domain/amounts"
 import { identical } from "@/platform/transport/values"
 
 type Risk = Account["exposure"]
@@ -35,12 +36,13 @@ function held(row: Outcome, state?: Account["state"]) {
   let total = 0n
   for (const [id, member] of Object.entries(state?.members ?? {})) {
     const lot = member.lots[row.asset]
-    if (!lot || exact(lot.shares) === 0n) continue
+    if (!lot) continue
+    const remaining = exact(lot.shares)
+    if (!remaining) continue
     if (!members.delete(id)) return false
     const amount = scaled(row.held_by_member[id])
     const basis = scaled(lot.cost_basis_usd)
-    const acquired = exact(lot.acquired_shares),
-      remaining = exact(lot.shares)
+    const acquired = exact(lot.acquired_shares)
     if (remaining > acquired || amount <= 0n || amount > basis) return false
     // Verify the published proportion by cross multiplication. Python Decimal retains
     // 28 significant digits, including for a non-terminating partial position.
@@ -186,25 +188,31 @@ function verifiedRows(
 function allocations(members: StartReview["members"], cash: string) {
   const values = Object.values(members)
   if (values.every((m) => m.weight === undefined && m.allocation_usd === undefined)) return true
-  return (
-    values.length === 2 &&
-    new Set(values.map((m) => m.leader)).size === 2 &&
-    values.every(
-      (m) =>
-        !!m.weight &&
-        !!m.allocation_usd &&
-        exact(m.weight) > 0n &&
-        exact(m.allocation_usd) > 0n &&
-        exact(m.allocation_usd) <= exact(m.budget_usd) &&
-        exact(m.allocation_usd) === ((exact(cash) * exact(m.weight)) / unit / unit) * (unit / 100n)
-    ) &&
-    values.reduce((sum, m) => sum + exact(m.weight), 0n) === 100n * unit
-  )
+  if (values.length !== 2 || new Set(values.map((m) => m.leader)).size !== 2) return false
+  const pool = exact(cash)
+  let sum = 0n
+  for (const m of values) {
+    if (!m.weight || !m.allocation_usd) return false
+    const weight = exact(m.weight)
+    const allocation = exact(m.allocation_usd)
+    if (
+      !weight ||
+      !allocation ||
+      allocation > exact(m.budget_usd) ||
+      allocation !== ((pool * weight) / unit / unit) * (unit / 100n)
+    )
+      return false
+    sum += weight
+  }
+  return sum === 100n * unit
 }
 
 export function verifiedStart(review: StartReview) {
   if (!allocations(review.members, review.cash)) return false
-  if (review.replay?.source !== "supplied" && Object.values(review.members).some(needsSuppliedReplay))
+  if (
+    review.replay?.source !== "supplied" &&
+    Object.values(review.members).some(needsSuppliedReplay)
+  )
     return false
   // Existing accounts have a separate current ledger. Inspect it before showing exposure.
   if (review.existing) return true
@@ -290,7 +298,8 @@ function postedByMember(run: Account, interval?: { period: Reconciled; start: nu
     Object.keys(run.config.members).map((key) => [key, { ...postedFlows(), assets: new Map() }])
   )
   const total = postedFlows()
-  const cash = () => total.cash(run.request.starting_cash_usd)
+  const initial = exact(run.request.starting_cash_usd)
+  const cash = () => total.cash(initial)
   const seen = new Set<string>()
   let pending: Reservation | undefined
   let disputed = false
@@ -355,14 +364,15 @@ function postedByMember(run: Account, interval?: { period: Reconciled; start: nu
       if (
         event?.side !== "RESOLVE" ||
         event.id !== row.source_id ||
-        event.received_ms !== row.received_ms ||
-        exact(event.payout) !== exact(run.state.terminal[event.asset]?.payout)
+        event.received_ms !== row.received_ms
       )
         return
+      const payout = exact(event.payout)
+      if (payout !== exact(run.state.terminal[event.asset]?.payout)) return
       for (const member of members.values()) {
         const position = member.assets.get(event.asset)
         if (!position) continue
-        const value = position.units * exact(event.payout)
+        const value = position.units * payout
         if (position.settlement !== "unresolved" || value % unit) return
         position.settled = position.units
         position.units = 0n
@@ -385,25 +395,26 @@ function postedByMember(run: Account, interval?: { period: Reconciled; start: nu
     const part = members.get(row.member)
     if (!part) return
     if (row.financial_effect === "match") {
-      const filled = matchedSize(row.order, row)
-      if (filled === undefined) return
-      const { asset, size, limit, side } = row.order
+      const match = matchedAmounts(row.order, row)
+      if (!match) return
+      const { filled, requested, limit, fee } = match
+      const { asset, side } = row.order
       const lot = run.state.members[row.member]?.lots[asset]
       if (!lot) return
       const depth = "ask_before" in row ? exact(row.ask_before) : exact(row.bid_before)
       const remaining = "ask_after" in row ? exact(row.ask_after) : exact(row.bid_after)
       if (depth !== remaining + filled) return
-      const fee = exact(row.fee_usd)
       if (side === "BUY") {
-        const gross = (exact(limit) * exact(size)) / unit
-        const debit = exact(row.gross_usd) + fee
+        const gross = (limit * requested) / unit
+        const debit = match.gross + fee
+        const reserved = exact(row.reserve_usd)
         const prior = part.assets.get(asset)
         if (
           (prior &&
             (!run.config.members[row.member]?.rules?.repeat ||
               prior.settlement !== "unresolved")) ||
-          !validFee(gross, exact(row.reserve_usd) - gross) ||
-          debit > exact(row.reserve_usd)
+          !validFee(gross, reserved - gross) ||
+          debit > reserved
         )
           return
         const active = prior?.units ? prior : undefined
@@ -422,15 +433,15 @@ function postedByMember(run: Account, interval?: { period: Reconciled; start: nu
         if (
           !position ||
           position.settlement !== "unresolved" ||
-          position.units < exact(size) ||
-          (position.units !== exact(size) && !run.config.members[row.member]?.rules?.fraction_sold)
+          position.units < requested ||
+          (position.units !== requested && !run.config.members[row.member]?.rules?.fraction_sold)
         )
           return
         position.units -= filled
         position.fees += fee
       }
-      total.match(side, row)
-      part.match(side, row)
+      total.match(side, match)
+      part.match(side, match)
       if (cash() !== exact(row.cash_after_usd)) return
     } else {
       const position = part.assets.get(row.asset)
@@ -443,8 +454,8 @@ function postedByMember(run: Account, interval?: { period: Reconciled; start: nu
       position.returned = position.receivable
       position.receivable = 0n
       position.settlement = "returned"
-      total.returned(row.returned_usd)
-      part.returned(row.returned_usd)
+      total.returned(position.returned)
+      part.returned(position.returned)
     }
   }
   if (!checkThrough(run.state.journal.length, Infinity)) return
@@ -497,7 +508,7 @@ export function verifiedExposure(run: Account) {
         member &&
         terms.weight === ("weights" in request ? request.weights?.[key] : undefined) &&
         posted.sums.fees_usd === exact(member.fees_usd) &&
-        posted.cash(terms.allocation_usd ?? terms.budget_usd) === exact(member.available_usd)
+        posted.cash(exact(terms.allocation_usd ?? terms.budget_usd)) === exact(member.available_usd)
       )
     }) &&
     source === exposure.source &&

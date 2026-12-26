@@ -1,25 +1,10 @@
 """UTC-calendar evidence reconstructed from a single simulated run's immutable journal."""
 
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC
 from decimal import Decimal
-import re
 
-
-def bounds(first, last):
-    if not all(isinstance(s, str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", s) for s in (first, last)):
-        raise ValueError("Choose both UTC dates in YYYY-MM-DD format.")
-    try:
-        start, end = date.fromisoformat(first), date.fromisoformat(last)
-        if end < start or not (1970 <= start.year <= end.year <= 2099):
-            raise ValueError
-
-        def millis(day):
-            return int(datetime.combine(day, time.min, UTC).timestamp()) * 1000
-
-        return millis(start), millis(end + timedelta(days=1))
-    except ValueError as exc:
-        raise ValueError("Choose valid UTC dates in chronological order between 1970 and 2099.") from exc
+from polysia.clock import DAY, bounds
 
 
 # Explicit non-postings. An unfamiliar journal kind might change the account and
@@ -211,9 +196,6 @@ def interval_decisions(db, run_id, start, stop, opening, closing, flows, checks,
         basis = "Recorded simulated cash change after fees, excluding allocated capital. Both boundaries are clear."
     return dict(filled_orders=counts.get("filled",0),unfilled_orders=counts.get("unfilled",0),skipped=skips,
                 follower_result_usd=net,result_basis=basis)
-
-
-DAY = 86400000
 
 
 def equity_boundaries(ledger, points, start, stop, activated, observed, issue, missing):

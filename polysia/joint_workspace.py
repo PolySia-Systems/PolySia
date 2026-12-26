@@ -5,6 +5,7 @@ from concurrent.futures.process import BrokenProcessPool
 from multiprocessing import get_context
 from threading import BoundedSemaphore
 
+from polysia.errors import SharedAccountMissing
 from polysia import joint_shadow
 from polysia.foundation import connect, validate_mode
 from polysia.shadow_directory import RUN_PAGE_SIZE, parse_cursor
@@ -24,7 +25,7 @@ def replay_progress(run):
             FROM shadow_shared_accounts CROSS JOIN public.schema_metadata WHERE id=%s
         """, (run,)).fetchone()
         if row is None:
-            raise joint_shadow.SharedAccountMissing("Joint replay not found")
+            raise SharedAccountMissing("Joint replay not found")
         state, steps, instance = row
         version = joint_shadow.instance_version(instance, run, state)
     return state, version, steps is not None and state["cursor"] == steps and not state["pending"]

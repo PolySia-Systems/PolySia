@@ -1,4 +1,4 @@
-import { decimal, exact } from "@/domain/strategy"
+import { decimal, exact } from "@/domain/amounts"
 // Preserve the signed decimal and all trailing zeros. Only chart geometry uses Number.
 const formatter = new Intl.NumberFormat("en-US")
 export function formatDecimal(value: string | null, positive = false) {

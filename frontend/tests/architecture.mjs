@@ -65,6 +65,31 @@ test("features can move views and share navigation while peer, history and hook 
     'import {Button} from "@/components/ui/button"; export const Alternate = () => <Button>Review</Button>'
   )
   for (const result of [graph(), lint()]) assert.equal(result.code, 0, result.log)
+  put("src/domain/amounts.ts", 'export { count } from "./count"')
+  put("src/domain/strategy.ts", 'import "./amounts"')
+  put("src/features/report/index.tsx", 'import "@/financial/currency";import "@/domain/strategy"')
+  const neutral = graph()
+  assert.equal(neutral.code, 0, neutral.log)
+  put("src/domain/strategy.ts", "export type Plan = string")
+  put("src/features/report/index.tsx", 'import "@/financial/currency";import "@/domain/amounts"')
+  put("src/domain/amounts.ts", 'import type { Plan } from "./strategy";import "./count"')
+  assert.match(graph().log, /neutral-amounts/)
+  put("src/domain/amounts.ts", 'import "./count"')
+  put("src/domain/count.ts", 'import("./strategy")')
+  assert.match(graph().log, /neutral-amounts/)
+  put("src/domain/count.ts", "export const count = 2n")
+  put("src/domain/strategy.ts", 'import "./amounts"')
+  put("src/features/report/index.tsx", 'import "@/financial/currency";import "@/domain/strategy"')
+  put("src/other/leaf.ts", "export const anything = true")
+  assert.match(graph().log, /unclassified-orphan/)
+  put("src/domain/count.ts", 'import "@/other/leaf"')
+  assert.match(graph().log, /unclassified-module/)
+  renameSync(join(dir.path, "src/other/leaf.ts"), join(dir.path, "src/domain/leaf.ts"))
+  put("src/domain/count.ts", 'import "./leaf";import "./strategy"')
+  put("src/domain/amounts.ts", "export const total = 2n")
+  put("src/features/report/index.tsx", 'import "@/financial/currency";import "@/domain/count"')
+  const classified = graph()
+  assert.equal(classified.code, 0, classified.log)
   put(
     "src/features/ledger/ui/total.tsx",
     `export const illegal = <select><option>One</option></select>
@@ -929,6 +954,30 @@ function owners(cwd) {
 }
 
 test("each shipped operation has one binding and every guard has a consumer", () => {
+  // Run the real numeric roots in a fresh Vite process without strategy code.
+  const isolated = spawnSync(process.execPath, ["--input-type=module"], {
+    encoding: "utf8",
+    input: `
+      import { createServer } from "vite"
+      import { resolve } from "node:path"
+      const server = await createServer({
+        configFile: false,
+        resolve: { alias: { "@": resolve("src") } },
+        server: { middlewareMode: true, hmr: false, ws: false, watch: null },
+        optimizeDeps: { noDiscovery: true },
+        plugins: [{ name: "unavailable-strategy", load(id) {
+          if (id.endsWith("/domain/strategy.ts")) throw new Error("Unexpected strategy import")
+        } }],
+      })
+      try {
+        const { formatDecimal } = await server.ssrLoadModule("/src/financial/decimal.ts")
+        if (formatDecimal("1234.00") !== "1,234.00") throw Error("Numeric root did not load")
+        await server.ssrLoadModule("/src/domain/study.ts")
+      } finally { await server.close() }
+    `,
+  })
+  assert.ifError(isolated.error)
+  assert.equal(isolated.status, 0, isolated.stderr)
   const operations = JSON.parse(source("src/generated/operations.json"))
   assert.deepEqual(owners("."), new Set(Object.keys(operations)))
   const guards = new Set(Object.entries(operations).map(([id, op]) => op.guard ?? id))
@@ -945,7 +994,12 @@ test("generated dimensions match both contract definitions and returned values",
   const sortable = ResearchBoard.properties.sort.enum
   const defined = Object.keys(Definitions.properties)
   for (const key of new Set([...keys, ...sortable, ...defined])) {
-    const missing = Object.entries({ generated: keys, sortable, defined, returned: Ranking.required })
+    const missing = Object.entries({
+      generated: keys,
+      sortable,
+      defined,
+      returned: Ranking.required,
+    })
       .filter(([, fields]) => !fields.includes(key))
       .map(([source]) => source)
     assert.deepEqual(missing, [], key + " missing from " + missing.join(", "))

@@ -1,7 +1,7 @@
 """Seed only a fresh, explicitly selected nontrading decision exercise."""
 from unittest.mock import patch
 
-from polysia import foundation, shadow, shadow_cycle, shadow_store
+from polysia import foundation, shadow_report, shadow_cycle, shadow_store
 from tests.research_fixture import PublicObservations, review, reviewed, save_draft, save_selection, trade
 from tests.qa_database import database_enabled
 from tests.test_joint_shadow import observation, START
@@ -27,7 +27,7 @@ def seed():
     draft = dict(id=FIRST, revision=0, address=LEADER, name="Harbor",
                  budget_usd="6.00", entry_usd="4.00", policy="hold_to_resolution")
     saved = save_draft(draft)
-    with patch.object(shadow_store, "now_ms", return_value=CLOCK):
+    with patch("polysia.clock.now_ms", return_value=CLOCK):
         run = shadow_store.activate_draft(FIRST, 1, review=review(saved, "activate_supervised"), supervised=True)
     for n, offset in enumerate((200005, 387000), 1):
         event = observation("fill-" + str(n), LEADER, CLOCK - START + offset,
@@ -38,7 +38,7 @@ def seed():
         if decision == "recorded":
             with patch.object(shadow_cycle, "now_ms", return_value=CLOCK + offset + 10):
                 shadow_cycle.recover(run)
-    report = shadow.report(run, export=True)
+    report = shadow_report.report(run, export=True)
     assert report["spendable_usd"] == "2.000400"
     assert report["latest_decision"]["evidence"]["required_entry_usd"] == "4.00"
     save_draft(dict(draft, id=SECOND, budget_usd="25.00"))
@@ -73,7 +73,7 @@ def capacity_evidence():
             assert decision == "recorded", decision
             with patch.object(shadow_cycle, "now_ms", return_value=when + (31000 if expired else 10)):
                 shadow_cycle.recover(run)
-        report = shadow.report(run)
+        report = shadow_report.report(run)
         assert report["spendable_usd"] == cash, report["spendable_usd"]
         assert report["entry_capacity"]["remaining_approvals"] == (0 if expired else MAX_INTENTS - 1)
 
@@ -124,7 +124,7 @@ def settlement_evidence():
             poll(event["received_ms"], event)
         poll(before_midnight + 6100, trade(5, "RESOLVE", payout="1", **disputed),
              trade(6, "RESOLVE", payout="0", **disputed), clipped=True)
-    actual = shadow.report(run, export=True)
+    actual = shadow_report.report(run, export=True)
     assert actual["spendable_usd"] == "0" and actual["state"]["paused"]
     assert Decimal(actual["state"]["lots"]["11"]["size"]) == 8
     assert actual["settlement_scenarios"]["11"]["status"] == "previous_sale"
@@ -163,7 +163,7 @@ def shared_evidence():
         return [feed[cfg["leader"]]], False, CLOCK + 10_001, {}
 
     with patch.object(joint_forward, "now_ms", return_value=CLOCK) as clock, \
-            patch.object(shadow_store, "now_ms", return_value=CLOCK), \
+            patch("polysia.clock.now_ms", return_value=CLOCK), \
             patch("polysia.shadow_public.fetch", side_effect=read):
         reviewed(joint_forward.create, forward, members, "10.00", "6.00")
         generation = joint_forward.subscribe(forward, True)["generation"]
@@ -214,7 +214,7 @@ def partial_evidence():
         return [event], False, event["received_ms"], {}
 
     with patch.object(joint_forward, "now_ms", return_value=CLOCK) as clock, \
-            patch.object(shadow_store, "now_ms", return_value=CLOCK), \
+            patch("polysia.clock.now_ms", return_value=CLOCK), \
             patch("polysia.shadow_public.fetch", side_effect=read):
         reviewed(joint_forward.create, account, members, "10.00", "10.00")
         generation = joint_forward.subscribe(account, True)["generation"]
@@ -279,7 +279,7 @@ def terminal_history(members):
         return feed.get(cfg["leader"], []), False, clock.return_value, {}
 
     with patch.object(joint_forward, "now_ms", return_value=CLOCK) as clock, \
-            patch.object(shadow_store, "now_ms", return_value=CLOCK), \
+            patch("polysia.clock.now_ms", return_value=CLOCK), \
             patch("polysia.shadow_public.fetch", side_effect=read):
         reviewed(joint_forward.create, account, members, "10.00", "10.00")
         generation = joint_forward.subscribe(account, True)["generation"]

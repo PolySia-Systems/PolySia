@@ -1,5 +1,5 @@
 import type { Flows } from "@/generated/api/types.gen"
-import { exact } from "./strategy"
+import { exact } from "./amounts"
 
 export const flowFields = ["buy_gross_usd", "sale_gross_usd", "fees_usd", "returned_usd"] as const
 // Only add amounts already posted by the producer. No pricing, allocation or fee policy here.
@@ -12,21 +12,15 @@ export function postedFlows(balance?: Flows) {
   }
   return {
     sums,
-    match(side: "BUY" | "SELL", row: { fee_usd: string; gross_usd: string }) {
-      sums.fees_usd += exact(row.fee_usd)
-      sums[side === "BUY" ? "buy_gross_usd" : "sale_gross_usd"] += exact(row.gross_usd)
+    match(side: "BUY" | "SELL", { fee, gross }: { fee: bigint; gross: bigint }) {
+      sums.fees_usd += fee
+      sums[side === "BUY" ? "buy_gross_usd" : "sale_gross_usd"] += gross
     },
-    returned(amount: string) {
-      sums.returned_usd += exact(amount)
+    returned(amount: bigint) {
+      sums.returned_usd += amount
     },
-    cash(initial: string) {
-      return (
-        exact(initial) -
-        sums.buy_gross_usd +
-        sums.sale_gross_usd -
-        sums.fees_usd +
-        sums.returned_usd
-      )
+    cash(initial: bigint) {
+      return initial - sums.buy_gross_usd + sums.sale_gross_usd - sums.fees_usd + sums.returned_usd
     },
   }
 }
@@ -34,7 +28,7 @@ export function consistentFlows(open: Flows, close: Flows, activity: Flows) {
   return flowFields.every((key) => exact(close[key]) - exact(open[key]) === exact(activity[key]))
 }
 export function consistentCash(balance: Flows, cash: string, allocation: string) {
-  return postedFlows(balance).cash(allocation) === exact(cash)
+  return postedFlows(balance).cash(exact(allocation)) === exact(cash)
 }
 export function consistentSpendable(
   cash: string,

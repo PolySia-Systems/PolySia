@@ -5,7 +5,7 @@ import sys
 import psycopg
 from psycopg.types.json import Jsonb
 
-from polysia import discovery_schema, joint_shadow, shadow_store, watch_accounts
+from polysia import discovery_schema, joint_shadow, shadow_store, wallet_bookmarks
 from polysia.foundation import database, storage_status, validate_mode
 from polysia.storage_schema import DEFAULT_READ_CAPS, SCHEMA_VERSION
 
@@ -55,7 +55,7 @@ def initialize_schema():
             CREATE TABLE read_changes(reference uuid PRIMARY KEY, revision integer NOT NULL, evidence jsonb NOT NULL)
         """)
         db.execute("INSERT INTO read_policy VALUES (true,0,%s,'{}',false)", (Jsonb(DEFAULT_READ_CAPS),))
-        watch_accounts.create_schema(db)
+        wallet_bookmarks.create_schema(db)
         shadow_store.create_schema(db)
         joint_shadow.create_schema(db)
         db.execute("CREATE TABLE schema_metadata (revision integer PRIMARY KEY, instance_id uuid NOT NULL DEFAULT gen_random_uuid())")

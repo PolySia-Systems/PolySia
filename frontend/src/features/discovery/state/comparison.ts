@@ -1,7 +1,7 @@
 import { useState, useMemo } from "react"
 import { instant } from "@/domain/instant"
 import { matchingDefinitions } from "@/domain/ranking"
-import { canScale, differenceText, signedScale } from "@/domain/amounts"
+import { differenceText, trySignedScale } from "@/domain/amounts"
 import { evidenceSource, type Board, type Trader } from "../model/markets"
 export const comparisonLimit = 3
 type Picked = { row: Trader; board: Board }
@@ -91,6 +91,10 @@ export function assessComparison(selection: Selection, board: Board, blocked: bo
         s.discovery?.revision === first.discovery?.revision
     )
   const metric = first.sort
+  const values = picks.flatMap(({ row }) => {
+    const value = trySignedScale(row[metric])
+    return value === undefined ? [] : [{ row, value }]
+  })
   const reason =
     first.stale || board.stale || picks.some((p) => p.board.stale)
       ? "The data is stale. Refresh and reselect the traders."
@@ -100,14 +104,12 @@ export function assessComparison(selection: Selection, board: Board, blocked: bo
           ? "Reselect traders from the current snapshot."
           : !shared || metric !== board.sort
             ? "Choose the same ranking and observation time."
-            : picks.some(({ row }) => !canScale(row[metric] ?? ""))
+            : values.length !== picks.length
               ? "A value is unavailable or outside the supported precision."
               : null
   const basis = { first, clocks, sorts, shared, metric, reason }
   if (reason || picks.length < 2) return { ...basis, gap: null }
-  const ranked = picks
-    .map(({ row }) => ({ row, value: signedScale(row[metric]!) }))
-    .sort((a, b) => (a.value === b.value ? 0 : a.value > b.value ? -1 : 1))
+  const ranked = values.sort((a, b) => (a.value === b.value ? 0 : a.value > b.value ? -1 : 1))
   const [a, b] = ranked
   return {
     ...basis,

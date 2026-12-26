@@ -3,13 +3,8 @@
 from collections import defaultdict
 from decimal import Decimal, localcontext
 from fractions import Fraction
+from polysia.pricing import open_cost
 from polysia.public_identity import outcome_key
-
-
-def open_cost(lot):
-    if not lot or Decimal(lot["shares"]) <= 0:
-        return Fraction(0)
-    return Fraction(lot["cost_basis_usd"]) * Fraction(lot["shares"]) / Fraction(lot["acquired_shares"])
 
 
 def _sum(values):

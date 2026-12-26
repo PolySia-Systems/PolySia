@@ -9,7 +9,7 @@ import { MarketLabel } from "./market"
 import { RuleSummary } from "./rules"
 import { Alert } from "@/components/ui/alert"
 import { Identity, WalletAddress, WalletReference } from "@/financial/identity"
-import { exitLabel, needsSuppliedReplay, sizeLabel } from "@/domain/strategy"
+import { hasEntryWindow, exitLabel, needsSuppliedReplay, sizeLabel } from "@/domain/strategy"
 import { FileCheck2, FileText, Save } from "lucide-react"
 import type { BuilderState } from "../state/use-builder"
 
@@ -227,10 +227,7 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
                   </CollapsibleContent>
                 </Collapsible>
               </section>
-            ) : proposal.review &&
-              (proposal.input.rules?.windows ||
-                proposal.input.rules?.first_seconds ||
-                proposal.input.rules?.last_seconds) ? (
+            ) : proposal.review && hasEntryWindow(proposal.input.rules) ? (
               <p>
                 Timing history unavailable. A single retained Replay with attributable purchases is
                 needed. Public activity alone cannot verify whole purchases.

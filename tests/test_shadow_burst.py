@@ -11,9 +11,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from polymarket.models.data.activity import TradeActivity
 from polysia import foundation, public_books, shadow_public
-from polysia.shadow import report
+from polysia.shadow_report import report
 from polysia.shadow_cycle import control
-from polysia.shadow_store import append, create, now_ms
+from polysia.clock import now_ms
+from polysia.shadow_store import append, create
 
 
 LEADER = "0x" + "1" * 40

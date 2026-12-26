@@ -2,9 +2,7 @@
 
 from contextlib import contextmanager
 from functools import cache
-from hashlib import sha256
 from importlib.metadata import PackageNotFoundError, version
-import json
 import os
 from pathlib import Path
 import platform
@@ -12,6 +10,7 @@ import re
 
 import psycopg
 
+from polysia.lifetime import instance_stamp
 from polysia.storage_schema import CATALOG_ISSUES, CONTROLS, SCHEMA_VERSION
 
 
@@ -31,12 +30,6 @@ def database_instance(db):
 
 def control_stamp(db, scope, target, facts):
     return instance_stamp(database_instance(db), scope, target, facts)
-
-
-def instance_stamp(instance, scope, target, facts):
-    """Bind the observed control state to one resource in one database lifetime."""
-    payload = [scope, str(instance), str(target), facts]
-    return sha256(json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
 
 
 def database():

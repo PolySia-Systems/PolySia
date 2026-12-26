@@ -2,7 +2,7 @@ import { useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import type { Assessment } from "../data/requests"
 import { readBack, workspaceQuery } from "@/platform/workspace/query"
-import { useReviewedEvidence } from "@/platform/workspace/evidence"
+import { coversSelection, useReviewedEvidence } from "@/platform/workspace/evidence"
 import { useAction, useProtect, readbackConflict } from "@/platform/workspace/action"
 import { attachBudget, decisionState, type BudgetInput } from "../data/budget"
 type Pending = { value: BudgetInput; conflict: boolean; retry?: boolean }
@@ -38,15 +38,9 @@ export function useDecision() {
       const item = snapshot.selections.find(
         (r) => r.address === address && r.family === "predictions"
       )
-      if (
-        !item ||
-        (receipt &&
-          (item.revision < receipt.revision ||
-            item.name !== receipt.name ||
-            (item.revision === receipt.revision && item.visible !== receipt.visible)))
-      )
+      if (!item || (receipt && !coversSelection(item, receipt)))
         throw new Error("Check the saved record again.")
-      const match = decisionState(value.assessment, address, snapshot.selections)
+      const match = decisionState(value.assessment, address, item)
       const same = match === "latest"
       if (!same && !conflict && item.revision <= revision) {
         if (!receipt) setPending((old) => [...without(old), { value, conflict, retry: true }])

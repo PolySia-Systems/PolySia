@@ -1,32 +1,26 @@
 """Shadow run snapshots, durable intent and append-only decision evidence."""
 
 import re
+from contextlib import contextmanager
 from decimal import Decimal
-from time import time_ns
-from typing import NamedTuple
+from enum import Enum
 from uuid import UUID, uuid4
 
 from psycopg.types.json import Jsonb
-from polysia.strategy_policy import EXIT_ON_LATER_SALE, EXIT_POLICIES
+
+from polysia import clock
+from polysia.draft_records import locked_draft
+from polysia.errors import RunMissing
+from polysia.operating import PollOwner, READER_LIMIT
+from polysia.strategy_policy import EXIT_ON_LATER_SALE, EXIT_POLICIES, affordable
 from polysia.foundation import connect, control_stamp, database_instance, required_package_version, validate_mode
-from polysia.preview import review_stamp, terms_id
+from polysia.strategy_terms import review_stamp, terms_id
 from polysia.shadow_capacity import sale_capacity
-from polysia.pricing import MAX_DELAY_MS, MAX_INTENTS
+from polysia.pricing import SETTLEMENT_SECONDS, MAX_DELAY_MS, MAX_INTENTS
 
 
-POLL_INTERVAL_MS = 10_000
 FEE_MODEL = "assumed 1% of gross notional in simulated USD, rounded up to 0.000001"
-SETTLEMENT_MODEL = "modeled cash return after 60 seconds"
-SETTLEMENT_MS = 60_000
-
-
-def now_ms():
-    return time_ns() // 1_000_000
-
-
-def remaining_poll_ms(state, started):
-    previous = state.get("last_attempt_ms")
-    return 0 if previous is None else max(0, previous + POLL_INTERVAL_MS - started)
+SETTLEMENT_MODEL = f"modeled cash return after {SETTLEMENT_SECONDS} seconds"
 
 
 def create_schema(db):
@@ -68,8 +62,13 @@ def save(db, run_id, state):
     db.execute("UPDATE shadow_runs SET state=%s WHERE id=%s", (Jsonb(state), run_id))
 
 
-class RunMissing(ValueError):
-    pass
+def replay_terms(db, run_id):
+    """Only immutable source terms are needed before checking the batch."""
+    row = db.execute("SELECT config->>'source',config->>'leader',config->>'policy' "
+                     "FROM shadow_runs WHERE id=%s", (run_id,)).fetchone()
+    if not row:
+        raise RunMissing("Shadow run not found")
+    return row
 
 
 def read(db, run_id, *, locked=False, permit=None):
@@ -92,7 +91,7 @@ def create(db, *, leader, budget, entry, policy, source, start_ms, draft=None, s
     if source not in ("public", "replay"):
         raise ValueError("Choose public observation or a recorded replay")
     if not all(n.is_finite() and 0 < n <= Decimal("1000000") and n == n.quantize(Decimal(".01"))
-               for n in (entry, budget)) or entry > budget:
+               for n in (entry, budget)) or not affordable(entry, budget):
         raise ValueError("Require 0.01 <= entry ceiling <= budget <= 1000000 USD")
     run_id = uuid4()
     config = dict(leader=leader, budget=format(budget, "f"), entry=format(entry, "f"), policy=policy,
@@ -120,7 +119,7 @@ def create(db, *, leader, budget, entry, policy, source, start_ms, draft=None, s
     if rules is not None:
         raise ValueError("Independent runs do not support advanced rules. Use Shared supplied Replay.")
     if sizing is not None:
-        from polysia.research import CopySize
+        from polysia.strategy_models import CopySize
         from polysia.strategy_policy import supplied_only
         config["sizing"] = CopySize.model_validate(sizing).model_dump(exclude_unset=True)
         if source == "public" and supplied_only(config):
@@ -138,29 +137,33 @@ def create(db, *, leader, budget, entry, policy, source, start_ms, draft=None, s
     return run_id
 
 
-class ObsoletePoll(RuntimeError):
-    """The subscription was removed or replaced while data was in flight."""
+class PollLedger(Enum):
+    """Claim under the caller's row lock. Release only this attempt after I/O."""
 
+    INDEPENDENT = "shadow_runs"
+    SHARED = "shadow_shared_accounts"
 
-class PollOwner(NamedTuple):
-    subscription: int | None
-    token: str
+    def claim(self, db, run, state, generation, started):
+        owner = PollOwner(generation, str(uuid4()))
+        patch = {"poll_token": owner.token}
+        if started is not None:
+            patch["last_attempt_ms"] = started
+        db.execute(f"UPDATE {self.value} SET state=state || %s WHERE id=%s", (Jsonb(patch), run))
+        state.update(patch)
+        return owner
 
-
-def check_generation(state, generation):
-    if isinstance(generation, PollOwner):
-        if state.get("poll_token") != generation.token:
-            raise ObsoletePoll("A newer poll owns this run")
-        generation = generation.subscription
-    if generation is not None and (not state.get("supervised") or state.get("generation") != generation):
-        raise ObsoletePoll("This polling generation was stopped")
+    @contextmanager
+    def holding(self, run, owner):
+        try:
+            yield
+        finally:
+            with connect() as db:
+                db.execute(f"UPDATE {self.value} SET state=jsonb_set(state,'{{poll_token}}','null'::jsonb) "
+                           "WHERE id=%s AND state->>'poll_token'=%s", (run, owner.token))
 
 
 class ReaderLimit(ValueError):
     """The locked workspace cannot admit this subscription."""
-
-
-READER_LIMIT = 2
 
 
 def reader_snapshot(db):
@@ -176,7 +179,7 @@ def reader_snapshot(db):
     """, (READER_LIMIT + 1,)).fetchall()
     if any(slots not in (1, 2) for _, _, slots, _ in rows) or sum(row[2] for row in rows) > READER_LIMIT:
         raise ValueError("Inconsistent supervised reader state")
-    return dict(observed_ms=now_ms(), limit=READER_LIMIT, occupied=sum(row[2] for row in rows),
+    return dict(observed_ms=clock.now_ms(), limit=READER_LIMIT, occupied=sum(row[2] for row in rows),
                 holders=[dict(target=str(key), mode=mode, slots=slots, last_poll_ms=poll)
                          for key, mode, slots, poll in rows])
 
@@ -228,7 +231,7 @@ def set_subscription(db, run_id, enabled, *, expected=None):
         return state
     if enabled:
         reserve_subscription_slots(db, 1)
-    when = now_ms()
+    when = clock.now_ms()
     if not enabled:
         cancel_unsent(db, run_id, state, "subscription removed", when)
         state["paused"] = True
@@ -252,16 +255,9 @@ def activate_draft(draft_id, revision, *, review, supervised=False):
     draft_id = str(UUID(str(draft_id)))
     with connect() as db:
         db.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,7302))", (draft_id,))
-        row = db.execute("SELECT revision,address,budget_usd,entry_usd,policy,name,sizing,rules "
-                         "FROM discovery_drafts WHERE id=%s FOR SHARE", (draft_id,)).fetchone()
-        if not row or row[0] != revision:
+        draft = locked_draft(db, draft_id)
+        if not draft or draft["revision"] != revision:
             raise ValueError("Draft missing or revised; reload its preview before activation")
-        draft = dict(id=draft_id, revision=row[0], address=row[1], budget_usd=format(row[2], "f"),
-                     entry_usd=format(row[3], "f"), policy=row[4], name=row[5])
-        if row[6] is not None:
-            draft["sizing"] = row[6]
-        if row[7] is not None:
-            draft["rules"] = row[7]
         from polysia.strategy_policy import supplied_only
         if supplied_only(draft):
             raise ValueError("Public activity lacks the required action or market evidence. Use supplied Replay.")
@@ -273,8 +269,10 @@ def activate_draft(draft_id, revision, *, review, supervised=False):
                               "ORDER BY (config->>'start_ms')::bigint,id LIMIT 1", (draft_id, str(revision))).fetchone()
         if existing:
             return existing[0]
-        run_id = create(db, leader=row[1], budget=row[2], entry=row[3], policy=row[4], source="public",
-                        start_ms=now_ms(), sizing=row[6], rules=row[7], draft={"id": draft_id, "revision":revision, "name":row[5]})
+        run_id = create(db, leader=draft["address"], budget=Decimal(draft["budget_usd"]),
+                        entry=Decimal(draft["entry_usd"]), policy=draft["policy"], source="public",
+                        start_ms=clock.now_ms(), sizing=draft.get("sizing"), rules=draft.get("rules"),
+                        draft={"id": draft_id, "revision": revision, "name": draft["name"]})
         if supervised:
             set_subscription(db, run_id, True)
         return run_id

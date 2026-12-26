@@ -2,8 +2,14 @@ import { ratio, signed, type closedResult, type Outcomes } from "@/domain/follow
 import type { TableLayout } from "@/generated/api/types.gen"
 import type { Board, Trader } from "./markets"
 export type { TableLayout }
-import { scaled } from "@/domain/strategy"
-import { canScale, signedScale, cumulativeChange, differenceText } from "@/domain/amounts"
+import {
+  scaled,
+  sourceUnit,
+  trySignedScale,
+  signedScale,
+  cumulativeChange,
+  differenceText,
+} from "@/domain/amounts"
 import { instant } from "@/domain/instant"
 import type { ExploreDetailResponse } from "@/generated/api/types.gen"
 import {
@@ -334,8 +340,8 @@ export const unrestricted: PageFilter = { kind: "all", starred: false, bounds: {
 export function invalidLimit(key: Limit, text: string) {
   if (!text) return false
   if (key === "markets") return !/^\d{1,12}$/.test(text)
-  if (!canScale(text)) return true
-  return key !== "profit_gap" && (signedScale(text) < 0n || signedScale(text) > scaled("100"))
+  const n = trySignedScale(text)
+  return n === undefined || (key !== "profit_gap" && (n < 0n || n > 100n * sourceUnit))
 }
 
 export function filterPage(
@@ -348,17 +354,17 @@ export function filterPage(
   const { kind, starred, bounds } = filter
   const keys = (Object.keys(limits) as Limit[]).filter((key) => bounds[key])
   if (kind === "all" && !starred && !keys.length) return rows
+  const thresholds = keys.map((key) => [key, signedScale(bounds[key]!)] as const)
   const read = observeRows(board, results)
   return rows.filter((row) => {
     if (starred && !stars.has(row.address)) return false
-    for (const key of keys) {
+    for (const [key, threshold] of thresholds) {
       const reading = read(row, key)
       if (reading.value === undefined) return false
-      const threshold = signedScale(bounds[key]!)
       const [n, d] = reading.fraction ?? []
       const delta =
         n !== undefined && d !== undefined
-          ? n * scaled("1") - threshold * d
+          ? n * sourceUnit - threshold * d
           : signedScale(reading.value.replace(/^\+/, "")) - threshold
       if (key === "profit_gap" ? delta > 0n : delta < 0n) return false
     }
@@ -366,9 +372,9 @@ export function filterPage(
     if (kind === "complete") return !!dailyWindow(read(row, "daily_copy").series)
     const v = read(row, "copy_net").value?.replace(/^\+/, "")
     if (kind === "missing") return v === undefined
-    if (!v || !canScale(v)) return false
-    if (kind === "known") return true
-    return kind === "profitable" ? signedScale(v) > 0n : signedScale(v) < 0n
+    const n = trySignedScale(v)
+    if (n === undefined) return false
+    return kind === "known" || (kind === "profitable" ? n > 0n : n < 0n)
   })
 }
 
@@ -382,14 +388,13 @@ export function dailyWindow(series: Reading["series"]) {
     previous: bigint | undefined
   for (const [i, [date, raw]] of series.entries()) {
     const at = instant(date + "T00:00:00Z")
-    const value = raw.replace(/^\+/, "")
+    const n = trySignedScale(raw.replace(/^\+/, ""))
     if (
       at === undefined ||
       (previous !== undefined && at - previous !== 86400000000000n) ||
-      !canScale(value)
+      n === undefined
     )
       return
-    const n = signedScale(value)
     total += n
     if (i === 0 || n > best) {
       best = n
@@ -483,6 +488,17 @@ export function readingOrder(
   const key = layout.sort
   if (!key || orderHeld(board, key, results, compatible)) return board.rows
   const values = new Map(board.rows.map((r) => [r.address, observed(board, r, key, results)]))
+  // Only parse values that the comparator needs. Ties, missing values and exact
+  // fractions should not force a parse of their (possibly rounded) labels.
+  const numbers = new Map<string, bigint>()
+  function numeric(text: string) {
+    let n = numbers.get(text)
+    if (n === undefined) {
+      n = text.startsWith("-") ? -scaled(text.slice(1)) : scaled(text.replace(/^\+|^</, ""))
+      numbers.set(text, n)
+    }
+    return n
+  }
   return [...board.rows].sort((a, b) => {
     const av = values.get(a.address)?.value,
       bv = values.get(b.address)?.value
@@ -495,8 +511,6 @@ export function readingOrder(
       return (cross < 0n ? -1 : cross > 0n ? 1 : 0) * (layout.descending ? -1 : 1)
     }
     if (av === bv) return 0
-    const numeric = (text: string) =>
-      text.startsWith("-") ? -scaled(text.slice(1)) : scaled(text.replace(/^\+|^</, ""))
     const cmp = key === "wallet" ? av.localeCompare(bv) : numeric(av) - numeric(bv)
     return (cmp < 0 ? -1 : cmp > 0 ? 1 : 0) * (layout.descending ? -1 : 1)
   })

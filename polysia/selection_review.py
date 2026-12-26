@@ -4,7 +4,7 @@ from datetime import datetime
 
 from polysia import discovery_data as data
 from typing import get_args
-from polysia.research import Period
+from polysia.value_types import Period
 from polysia.foundation import connect
 from polysia.errors import Failure, WorkspaceError
 

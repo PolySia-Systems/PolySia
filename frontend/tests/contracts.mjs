@@ -22,6 +22,7 @@ import { createRequire } from "node:module"
 import {
   api as entry,
   guardGroups,
+  inputLimits,
   readSettings,
   reviewedSettings,
   entryPath,
@@ -74,6 +75,19 @@ test("reviewed fields retain their owner across module moves and reject unclassi
   }
   delete schemas.CopyRules
   const actual = reviewedSettings(valid)
+  const limits = inputLimits(valid, actual)
+  for (const [name, facts] of Object.entries(limits))
+    assert.deepEqual(facts, JSON.parse(readFileSync("src/generated/" + name + ".json", "utf8")))
+  for (const field of ["money", "tape_bytes", "search"]) {
+    const changed = structuredClone(valid)
+    delete changed["x-input-limits"][field]
+    assert.throws(() => inputLimits(changed, actual))
+  }
+  const changed = structuredClone(valid)
+  changed.components.schemas.StartSearch.properties.cycles.maximum--
+  assert.equal(inputLimits(changed, actual).search.cycles.maximum, limits.search.cycles.maximum - 1)
+  changed.components.schemas.ResearchTrial.properties.entry_usd.pattern = "^.*$"
+  assert.throws(() => inputLimits(changed, actual), /Inconsistent money inputs/)
   assert.deepEqual(
     JSON.parse(JSON.stringify(actual)),
     JSON.parse(readFileSync("src/generated/choices.json", "utf8"))
@@ -214,7 +228,7 @@ test("wire identities, status variants and independently owned representations s
   assert.notEqual(digest(edited), actual)
   assert.equal(
     actual,
-    "b561b720aff1db56bc11684c3f2c83ee190db7b09573fe8f9146937156e16110",
+    "1ae730e7e545a734478b1a109c2b5e106298860a173649d064542c4c6d326666",
     "Review changed fields with git diff <reviewed-revision> -- contracts/ before accepting a new fingerprint"
   )
 })
@@ -543,6 +557,186 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
   }
   const server = await controlledServer()
   try {
+    await check("readback covers only the acknowledged selection", async () => {
+      const { coversSelection } = await server.ssrLoadModule("/src/platform/workspace/evidence.ts")
+      const { decisionState } = await server.ssrLoadModule("/src/features/builder/data/budget.ts")
+      const { compareEdit } = await server.ssrLoadModule("/src/domain/edits.ts")
+      const receipt = { family: "predictions", address: "a", name: "A", revision: 2, visible: true }
+      assert.equal(coversSelection(undefined, receipt), false)
+      assert.equal(coversSelection({ ...receipt }, receipt), true)
+      assert.equal(coversSelection({ ...receipt, revision: 3, visible: false }, receipt), true)
+      for (const change of [
+        { revision: 1 },
+        { visible: false },
+        { family: "combos" },
+        { address: "b" },
+        { name: "B" },
+        { revision: 3, name: "B" },
+      ])
+        assert.equal(coversSelection({ ...receipt, ...change }, receipt), false)
+      const first = { observation_id: "first" },
+        latest = { observation_id: "latest" }
+      const saved = { ...receipt, first_budget_review: first, budget_review: latest }
+      const assess = (item) => ({ results: [{ address: "a", ...item }] })
+      assert.equal(decisionState(assess(first), "a", saved), "first")
+      assert.equal(decisionState(assess(latest), "a", saved), "latest")
+      assert.equal(decisionState(assess(latest), "a", { ...saved, family: "perps" }), undefined)
+      assert.equal(decisionState(assess(latest), "a", { ...saved, address: "b" }), undefined)
+      assert.equal(decisionState(assess(first), "a", { ...saved, budget_review: first }), "latest")
+      const base = { revision: 1, budget_usd: "5.00" },
+        typed = { ...base, budget_usd: "6" }
+      const compare = (saved) => compareEdit(base, typed, saved, ["budget_usd"])
+      const concurrent = compare({ revision: 2, budget_usd: "6.00" })
+      assert.ok(concurrent.edited)
+      assert.deepEqual(concurrent.changed, [])
+      assert.deepEqual(compare({ revision: 2, budget_usd: "7" }).overlapping, ["budget_usd"])
+      assert.deepEqual(compare(base).changed, ["budget_usd"])
+      assert.equal(
+        compareEdit(base, { ...base, budget_usd: "5" }, typed, ["budget_usd"]).edited,
+        false
+      )
+    })
+    await check("grant limits, optional fields and prerequisites", async () => {
+      const { grantIssue, isScheduled } = await server.ssrLoadModule(
+        "/src/features/discovery/model/scope.ts"
+      )
+      const valid = { units: 3, minutes: 1, cycles: 1 }
+      const request = validator("exploreSample")[operations.exploreSample.request ?? "request"]
+      const accepted = (scope) =>
+        request({
+          body: {
+            ...scope,
+            action: "start",
+            lifetime: "a612ca35-085c-493e-a0ff-e0138e491550",
+            reference: "f93016db-a050-453d-8201-930b575c4224",
+          },
+        })
+      const maximum = { cycles: 2160, minutes: 129600, units: 12960 }
+      const scheduled = { cycles: 3, minutes: 5, units: 10, enrich: true, settlements: true }
+      const trial = { policy: "hold_to_resolution", budget_usd: "10", entry_usd: "5", max_runs: 3 }
+      assert.equal(isScheduled(2), false)
+      assert.equal(isScheduled(3), true)
+      for (const scope of [
+        valid,
+        maximum,
+        { ...valid, units: 4, settlements: true },
+        scheduled,
+        { ...scheduled, trial },
+        { ...scheduled, trial: { ...trial, max_runs: 24 } },
+      ]) {
+        assert.equal(accepted(scope), true)
+        assert.equal(grantIssue(scope), undefined)
+      }
+      for (const key of ["cycles", "minutes", "units"]) {
+        for (const value of [valid[key] - 1, maximum[key] + 1, null, undefined]) {
+          const scope = { ...maximum, [key]: value }
+          assert.equal(accepted(scope), false)
+          assert.ok(grantIssue(scope))
+        }
+      }
+      for (const key of ["trial", "settlements", "enrich"])
+        assert.equal(accepted({ ...scheduled, [key]: null }), false)
+      for (const max_runs of [2, 25, null, undefined]) {
+        const scope = { ...scheduled, trial: { ...trial, max_runs } }
+        assert.equal(accepted(scope), false)
+        assert.ok(grantIssue(scope))
+      }
+      for (const scope of [
+        { ...valid, settlements: true },
+        { ...valid, units: 4, enrich: true },
+        { ...scheduled, units: 9 },
+        { ...scheduled, minutes: 4 },
+        { ...scheduled, units: 8 },
+        { ...scheduled, trial, enrich: false },
+        { ...scheduled, trial, settlements: false },
+      ])
+        assert.ok(grantIssue(scope))
+    })
+    await check("exact units, entry-window presence and saved draft identity", async () => {
+      const {
+        decimal,
+        exact,
+        unit,
+        sourceUnit,
+        scaled,
+        signedScale,
+        trySignedScale,
+        dollars,
+        sameAmount,
+      } = await server.ssrLoadModule("/src/domain/amounts.ts")
+      const { edit, hasEntryWindow, rangeIssue, ruleIssues, sameDraftInput } =
+        await server.ssrLoadModule("/src/domain/strategy.ts")
+      assert.equal(exact("0"), 0n)
+      assert.equal(exact("9".repeat(20) + "." + "9".repeat(18)), 10n ** 38n - 1n)
+      assert.equal(decimal(10n * unit + 1n), "10.000000000000000001")
+      assert.equal(decimal(unit, 6), "1.000000")
+      assert.equal(scaled("9".repeat(512) + "." + "9".repeat(256)), 10n ** 768n - 1n)
+      assert.equal(signedScale("-1." + "0".repeat(255) + "1"), -sourceUnit - 1n)
+      assert.equal(trySignedScale("-0"), 0n)
+      for (const raw of ["", " ", "1.", ".5", "1e2", "+2", "1..2", "--1", "2x", "2\n"]) {
+        assert.throws(() => exact(raw))
+        assert.throws(() => scaled(raw))
+        assert.throws(() => signedScale(raw))
+        assert.equal(trySignedScale(raw), undefined)
+        assert.equal(dollars(raw), undefined)
+      }
+      for (const raw of ["-1", "9".repeat(21), "0." + "1".repeat(19)])
+        assert.throws(() => exact(raw))
+      assert.throws(() => scaled("-1"))
+      for (const raw of ["1".repeat(513), "0." + "1".repeat(257)]) {
+        assert.throws(() => scaled(raw))
+        assert.equal(trySignedScale(raw), undefined)
+      }
+      assert.equal(dollars("0"), undefined)
+      assert.equal(dollars("0.001"), undefined)
+      assert.equal(dollars("0.01").cents, 1n)
+      assert.equal(dollars("1000000.00").cents, 100000000n)
+      assert.equal(dollars("1000000.01"), undefined)
+      assert.equal(sameAmount("0001.2", "1.20"), true)
+      assert.equal(sameAmount("1.2", "1.21"), false)
+      for (const r of [undefined, {}, { windows: undefined }])
+        assert.equal(hasEntryWindow(r), false)
+      for (const r of [{ windows: [] }, { first_seconds: 0 }, { last_seconds: -1 }]) {
+        assert.equal(hasEntryWindow(r), true)
+        assert.ok(Object.keys(ruleIssues(r)).length)
+      }
+      assert.equal(hasEntryWindow({ first_seconds: 1 }), true)
+      assert.deepEqual(ruleIssues({ last_seconds: 1 }), {})
+      assert.equal(rangeIssue({ lower: "0", upper: "100" }).lower, undefined)
+      assert.ok(rangeIssue({ lower: "0", upper: "0" }).upper)
+      assert.ok(rangeIssue({ lower: "0", upper: "100.000001" }).upper)
+      const { matchedAmounts } = await server.ssrLoadModule("/src/domain/run.ts")
+      const { postedFlows } = await server.ssrLoadModule("/src/domain/interval.ts")
+      const order = { side: "BUY", size: "2", limit: "0.5" }
+      const result = { status: "FILLED", fills: [{ trade_id: "a", price: "0.50", size: "2" }] }
+      const row = { result, fee_usd: "0.01", gross_usd: "1" }
+      const match = matchedAmounts(order, row)
+      assert.equal(match.filled, 2n * unit)
+      const posted = postedFlows()
+      posted.match("BUY", match)
+      assert.equal(posted.cash(2n * unit), (99n * unit) / 100n)
+      for (const patch of [
+        { fee_usd: "0.009999" },
+        { gross_usd: "0.99" },
+        { result: { ...result, status: "CANCELED" } },
+        { result: { ...result, fills: [...result.fills, ...result.fills] } },
+      ])
+        assert.equal(matchedAmounts(order, { ...row, ...patch }), undefined)
+      const draft = {
+        id: "d",
+        name: "A",
+        revision: 2,
+        edit_base: "base",
+        address: "a",
+        policy: "hold_to_resolution",
+        budget_usd: "5.00",
+        entry_usd: "1.00",
+        rules: { first_seconds: 1 },
+      }
+      assert.deepEqual(edit({ ...draft, terms_id: "digest" }), draft)
+      assert.equal(sameDraftInput(draft, edit(draft)), true)
+      assert.equal(sameDraftInput(draft, edit({ ...draft, edit_base: "different" })), false)
+    })
     const { entryHistory, completedDays, ratio } =
       await server.ssrLoadModule("/src/domain/follower.ts")
     const {
@@ -555,6 +749,31 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
       preset,
       visible,
     } = await server.ssrLoadModule("/src/features/discovery/model/columns.ts")
+    await check("prefixes, stable ties, missing values and exact fractions", async () => {
+      const rows = ["+0.02", "-1", "<0.000001", "0.02", undefined, "0"].map((pnl, i) => ({
+        address: String(i),
+        pnl,
+      }))
+      const board = { rows, definitions: { pnl: { meaning: "test" } } }
+      const sort = (descending, results) =>
+        readingOrder({ sort: "realized", descending }, board, results).map((row) =>
+          Number(row.address)
+        )
+      assert.deepEqual(sort(false), [1, 5, 2, 0, 3, 4])
+      assert.deepEqual(sort(true), [0, 3, 2, 5, 1, 4])
+      const fractions = new Map(
+        rows.map(({ address }, i) => [
+          address,
+          {
+            realized: {
+              value: "0.33",
+              fraction: [10n ** 25n + BigInt(i), 3n * 10n ** 25n],
+            },
+          },
+        ])
+      )
+      assert.deepEqual(sort(true, fractions), [5, 4, 3, 2, 1, 0])
+    })
     // An enriched summary must explain priority without opening Advanced.
     const allFields = { ...preset("all"), sort: "priority", descending: true }
     const summary = overview(allFields, true)
@@ -584,10 +803,39 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
       // Exercise the real dated query with only the transport substituted. Losing
       // the lifetime cache cannot authorize a different configuration or rewind.
       const { QueryClient } = await import("@tanstack/react-query")
-      const { reportQuery } = await server.ssrLoadModule("/src/platform/workspace/independent.ts")
+      const { reportQuery, runExportPrefix, runsPrefix, runsKey } = await server.ssrLoadModule(
+        "/src/platform/workspace/independent.ts"
+      )
+      const { jointReportKey } = await server.ssrLoadModule("/src/features/shared/data/accounts.ts")
       const { replies } = await server.ssrLoadModule("/src/platform/transport/client.ts")
       const client = new QueryClient()
       const query = reportQuery("run", completedDays(start))
+      {
+        const cache = new QueryClient()
+        const full = reportQuery("run").queryKey
+        const other = reportQuery("elsewhere", completedDays(start)).queryKey
+        const shared = jointReportKey("run")
+        assert.deepEqual(full, ["runExport", "run", undefined])
+        assert.deepEqual(query.queryKey, ["runExport", "run", completedDays(start)])
+        assert.deepEqual(shared, ["jointReport", "run"])
+        assert.deepEqual(runsKey("next"), ["runs", "next"])
+        const keys = [
+          full,
+          query.queryKey,
+          other,
+          shared,
+          jointReportKey("elsewhere"),
+          runsKey(),
+          runsKey("next"),
+        ]
+        for (const key of keys) cache.setQueryData(key, "verified")
+        const invalid = () => keys.map((key) => cache.getQueryState(key).isInvalidated)
+        await cache.invalidateQueries({ queryKey: runExportPrefix("run") })
+        assert.deepEqual(invalid(), [true, true, false, false, false, false, false])
+        await cache.invalidateQueries({ queryKey: shared })
+        await cache.invalidateQueries({ queryKey: runsPrefix })
+        assert.deepEqual(invalid(), [true, true, false, true, false, true, true])
+      }
       const frozen = {
         run: "run",
         config: { entry: "5" },

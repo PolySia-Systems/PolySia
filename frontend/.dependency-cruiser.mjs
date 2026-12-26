@@ -14,6 +14,12 @@ const clients = "^src/(?:platform/workspace|features/[^/]+/data)/"
 const ui = "^src/components/ui/"
 const design = "^src/components/"
 const shared = "^src/(?:components/|financial/|domain/|platform/format/)"
+const roles = [
+  "^src/(?:app|components|domain|financial|workspace|generated)/",
+  platform + "(?:preferences|navigation|workspace|format|transport)/",
+  page,
+  feature + "(?:data|model|navigation|state|ui)/",
+]
 const modules = "^node_modules/"
 const edge = (path, target) => ({ from: { path }, to: { path: target } })
 
@@ -28,6 +34,27 @@ export default {
     doNotFollow: { path: "node_modules" },
   },
   forbidden: [
+    // Also classify leaves with no outgoing edge, including disconnected modules.
+    ...[false, true].map((orphan) => ({
+      name: orphan ? "unclassified-orphan" : "unclassified-module",
+      severity: "error",
+      from: { path: "^src/", pathNot: roles, orphan },
+      to: {},
+    })),
+    {
+      name: "neutral-amounts",
+      severity: "error",
+      from: {
+        path: "^src/(?:domain/(?:amounts|edits|follower|interval|study)|financial/decimal)[.]ts$",
+      },
+      to: { path: "^src/domain/strategy[.]ts$", reachable: true },
+    },
+    {
+      name: "activation-independent-of-editor",
+      severity: "error",
+      from: { path: "^src/features/builder/state/use-activation[.]ts$" },
+      to: { path: "^src/features/builder/state/use-builder[.]ts$", reachable: true },
+    },
     {
       name: "operation-runtime-at-boundary",
       severity: "error",
@@ -92,8 +119,11 @@ export default {
     edge(clients, ["^src/generated/api/(?:sdk|types)[.]gen[.]ts$", platform + "transport/"]),
     edge(platform + "transport/", [
       "^src/generated/api/(?:client/index|types[.]gen)[.]ts$",
-      "^src/generated/(?:operations|errors)[.]json$",
+      "^src/generated/(?:operations|errors|tape)[.]json$",
     ]),
+    edge("^src/features/shared/ui/start[.]tsx$", "^src/generated/tape[.]json$"),
+    edge("^src/domain/amounts[.]ts$", "^src/generated/money[.]json$"),
+    edge("^src/features/discovery/model/scope[.]ts$", "^src/generated/search[.]json$"),
     edge("^src/generated/api/", "^src/generated/api/"),
     edge(platform + "transport/values[.]ts$", modules + "@tanstack/react-query/"),
     edge(platform + "([^/]+)/", platform + "$1/"),

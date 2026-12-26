@@ -12,6 +12,11 @@ EXIT_ON_LATER_SALE = "exit_on_later_sale"
 EXIT_POLICIES = (HOLD_TO_RESOLUTION, EXIT_ON_LATER_SALE)
 
 
+def affordable(entry, budget):
+    """Compare normalized strategy amounts without rounding either limit."""
+    return D(entry) <= D(budget)
+
+
 def ranges(windows):
     result = []
     for lo, hi in sorted((D(w["lower"]), D(w["upper"])) for w in windows):
@@ -33,6 +38,10 @@ def supplied_only(terms):
     # coverage, pre-sale inventory or continuous protective monitoring.
     return (terms.get("sizing", {}).get("mode") in ("percentage","mirror")
             or bool(terms.get("rules")))
+
+
+def has_entry_window(rules):
+    return any(key in rules for key in ("windows", "first_seconds", "last_seconds"))
 
 
 def intervals(rules, duration):
@@ -74,7 +83,7 @@ def _selected_window(rules, event, earliest, latest, schedule):
     facts = event.get("market", {})
     source = event["source_ms"]
     end_source = event.get("source_until_ms", source)
-    if not any(k in rules for k in ("windows", "first_seconds", "last_seconds")):
+    if not has_entry_window(rules):
         return None, None
     basis = rules["clock"]
     if event.get("clock") != basis:

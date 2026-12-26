@@ -6,6 +6,7 @@ from uuid import uuid4
 from copy import deepcopy
 from decimal import Decimal
 
+from polysia.joint_identity import snapshot_digest
 from polysia import joint_period, joint_shadow
 from tests.research_fixture import A, B, trade
 
@@ -17,7 +18,7 @@ def saved_account():
     members = {key:dict(name=key,budget_usd="10",revision=1,leader="0x"+"1"*40) for key in ("first","second")}
     request = dict(revisions={k:1 for k in members}, start_ms=DAY, starting_cash_usd="5.00")
     config = dict(mode="joint_shadow_forward", source="public", evidence_model=joint_shadow.DEPTH_EVIDENCE, members=members)
-    config["snapshot_sha256"] = joint_shadow.snapshot_digest(request,config)
+    config["snapshot_sha256"] = snapshot_digest(request,config)
     event = dict(id="observed",leader=members["first"]["leader"],side="BUY",asset="held",received_ms=DAY+1)
     reservation = dict(id="original",asset="held",side="BUY",size="4")
     state = joint_shadow.initial_state(DAY, "5.00", members)
@@ -61,7 +62,7 @@ def replay_account(*actions, **rules):
             # Round-trip durable evidence before consuming a controlled top-of-book fill.
             state = json.loads(json.dumps(state))
             joint_shadow._post(state, dict(fills=[dict(size=quantity, price=price)]))
-    config["snapshot_sha256"] = joint_shadow.snapshot_digest(request, config)
+    config["snapshot_sha256"] = snapshot_digest(request, config)
     return request, config, state
 
 
@@ -120,7 +121,7 @@ class SharedHistory(unittest.TestCase):
                     state["members"][A]["lots"]["11"]["source_entry_ms"] += 1
                 elif fault == "threshold":
                     cfg["members"][A]["rules"]["stop_loss"] = "20"
-                    cfg["snapshot_sha256"] = joint_shadow.snapshot_digest(request, cfg)
+                    cfg["snapshot_sha256"] = snapshot_digest(request, cfg)
                 elif fault == "trigger_time":
                     trigger["triggered_ms"] += 1
                 else:
@@ -246,7 +247,7 @@ class SharedHistory(unittest.TestCase):
                     request["revisions"]["extra"] = 1
                 else:
                     config["members"]["second"]["revision"] = 2
-                config["snapshot_sha256"] = joint_shadow.snapshot_digest(request,config)
+                config["snapshot_sha256"] = snapshot_digest(request,config)
                 period = self.period(source)
                 self.assertEqual(period["status"],"incomplete")
                 self.assertIsNone(period["closing"])

@@ -4,6 +4,8 @@
 
 [Protected main](https://github.com/PolySia-Systems/PolySia/commits/main) is integration source. Resolve actual Git revision, [required CI](https://github.com/PolySia-Systems/PolySia/actions), [acceptance scope](acceptance.md#requirement-map) and [runtime](technical-baseline.md) separately. Follow the [storage compatibility rule](recovery.md#match-the-release-before-recovery) before using existing data.
 
+Use the [ownership map](architecture.md#ownership-and-change-checks) for rule changes, [contract and recovery checks](acceptance.md#change-boundaries) for their evidence, and [the installed update procedure](recovery.md#apply-an-operator-staged-application-update) for application-only compatibility. The generation 2 updater requires matching protected archives and installed tools. Retain the matching tools for earlier generations.
+
 Current supported research includes [scheduled checks](acceptance.md#scheduled-predictions-evidence), [opt-in supplied-recording copies](acceptance.md#automatic-copy-checks) and [dated comparison](acceptance.md#buyer-evidence-and-decisions). Automatic replay requires raw recordings. Selection/copy efficacy and natural coverage unverified.
 
 **Current installation unverified.** Confirm the actual deployment and scope of a current owner authorization before any operation. Checkout, CI and previous receipts grant no external installation, private access, funding, trading or integration authority.

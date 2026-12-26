@@ -7,14 +7,14 @@ from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
-from polysia import discovery_schema, foundation, joint_source, shadow_cycle, shadow_store, web
+from polysia import discovery_workspace, foundation, joint_source, shadow_cycle, shadow_store, web
 from tests.qa_database import database_enabled
 from tests.research_fixture import save_draft, save_selection
 from tests.test_joint_shadow import START, observation
 
 
 def edit_form(draft):
-    current = next(d for d in discovery_schema.workspace()["drafts"] if d["id"] == draft["id"])
+    current = next(d for d in discovery_workspace.workspace()["drafts"] if d["id"] == draft["id"])
     return dict(draft, edit_base=current["edit_base"])
 
 
@@ -116,7 +116,7 @@ class ReviewLifetime(unittest.TestCase):
         self.assertEqual((saved["revision"], saved["name"], saved["budget_usd"]), (3, "Renamed", "80.00"))
         self.assertEqual(evidence()[1][:2], before[1])
         self.assertEqual(len(evidence()[1]), 3)
-        self.assertEqual(saved, next(d for d in discovery_schema.workspace()["drafts"] if d["id"] == draft["id"]))
+        self.assertEqual(saved, next(d for d in discovery_workspace.workspace()["drafts"] if d["id"] == draft["id"]))
 
     def test_reused_revision_and_existing_results(self):
         client = TestClient(web.application(), base_url="http://localhost", headers={"origin": "http://localhost"})

@@ -9,7 +9,7 @@ import type {
 import { policy, ReadError, UnverifiedScope } from "@/platform/transport/client"
 import { identical } from "@/platform/transport/values"
 import { instant } from "@/domain/instant"
-import { exact, unit } from "@/domain/strategy"
+import { exact, unit } from "@/domain/amounts"
 export type { Activity, Exercise, ProposedOrder, Subject }
 export type Command = AccountCommandData["body"]
 
@@ -89,6 +89,7 @@ function withVerifiedComparison(order: Activity["orders"][number]) {
   if (!pair) return order
   const codes = new Set(pair.difference_codes)
   const dispatch = trace.admitted
+  const quantity = exact(pair.quantity)
   if (
     !trace.reference_missing &&
     codes.size === pair.difference_codes.length &&
@@ -99,12 +100,12 @@ function withVerifiedComparison(order: Activity["orders"][number]) {
     Number.isSafeInteger(pair.at_ms) &&
     pair.at_ms >= order.source_ms &&
     pair.at_ms <= 8640000000000000 &&
-    exact(pair.matched) <= exact(pair.quantity) &&
+    exact(pair.matched) <= quantity &&
     codes.has("reference_identity") === (pair.intent === order.operation) &&
     codes.has("unverified_result") === (order.status !== "closed") &&
     codes.has("timing") ===
       (dispatch?.earliest_ms !== pair.at_ms || dispatch?.latest_ms !== pair.at_ms) &&
-    codes.has("target_differs") === (exact(order.quantity) !== exact(pair.quantity)) &&
+    codes.has("target_differs") === (exact(order.quantity) !== quantity) &&
     codes.has("depth_differs") === (exact(trace.depth) !== exact(pair.depth)) &&
     !(codes.has("depth_differs") && codes.has("book_differs"))
   )
@@ -185,11 +186,12 @@ function checked(query: Subject, data: Activity) {
     }
     ids.add(order.operation)
     const sale = order.side === "SELL"
-    verify(
-      sale === !!order.opening && (!sale || (exact(order.amount) === 0n && !!order.exit_reason))
-    )
+    const amount = exact(order.amount),
+      quantity = exact(order.quantity)
+    verify(sale === !!order.opening && (!sale || (amount === 0n && !!order.exit_reason)))
     const opening = order.position_id
     const basis = order.position_before
+    const remaining = basis ? exact(basis.remaining) : 0n
     const parent = data.orders.find((row) => row.operation === opening)
     verify(
       parent &&
@@ -209,11 +211,12 @@ function checked(query: Subject, data: Activity) {
         (opening === order.operation
           ? basis === null
           : basis &&
-            exact(basis.acquired) >= exact(basis.remaining) &&
-            exact(basis.remaining) > 0n &&
-            (!sale || exact(order.quantity) <= exact(basis.remaining)))
+            exact(basis.acquired) >= remaining &&
+            remaining > 0n &&
+            (!sale || quantity <= remaining))
     )
     for (const skip of trace.skipped_sales) {
+      const sold = exact(skip.sold)
       verify(
         opening === order.operation &&
           Number.isSafeInteger(skip.posting) &&
@@ -221,8 +224,8 @@ function checked(query: Subject, data: Activity) {
           skip.posting <= data.through &&
           !revisions.has(skip.posting) &&
           Number.isSafeInteger(skip.source_ms) &&
-          exact(skip.sold) > 0n &&
-          exact(skip.sold) <= exact(skip.before)
+          sold > 0n &&
+          sold <= exact(skip.before)
       )
       revisions.add(skip.posting)
     }
@@ -232,56 +235,54 @@ function checked(query: Subject, data: Activity) {
       cost = 0n,
       matched = 0n,
       fees = 0n
+    const limit = order.fills.length ? exact(order.limit) : 0n
+    let inFlight = false
     for (const fill of order.fills) {
       const key = fill.venue_order + "/" + fill.trade
       const value = exact(fill.cost)
+      const size = exact(fill.quantity),
+        price = exact(fill.price),
+        fee = exact(fill.fee)
       verify(
         (!owners.has(fill.venue_order) || owners.get(fill.venue_order) === order.operation) &&
           fill.venue_order === order.fills[0].venue_order &&
           !trades.has(key) &&
-          exact(fill.quantity) > 0n &&
-          exact(fill.price) > 0n &&
+          size > 0n &&
+          price > 0n &&
           fill.side === order.side &&
-          (sale
-            ? exact(fill.price) >= exact(order.limit)
-            : exact(fill.price) <= exact(order.limit)) &&
-          value * unit ===
-            exact(fill.price) * exact(fill.quantity) + (sale ? -1n : 1n) * exact(fill.fee) * unit
+          (sale ? price >= limit : price <= limit) &&
+          value * unit === price * size + (sale ? -1n : 1n) * fee * unit
       )
       owners.set(fill.venue_order, order.operation)
       trades.add(key)
-      matched += exact(fill.quantity)
-      fees += exact(fill.fee)
+      matched += size
+      fees += fee
+      if (fill.kind === "fill") inFlight = true
+      if (order.status !== "withheld" && fill.kind === "settled") {
+        const position = inventory.get(opening) ?? { acquired: 0n, cost: 0n, remaining: 0n }
+        if (!sale) {
+          position.acquired += size
+          position.cost += value
+        }
+        position.remaining += (sale ? -1n : 1n) * size
+        inventory.set(opening, position)
+      }
       if (!sale) cost += value
       if (!sale && fill.kind !== "void") held += value
     }
-    if (order.status !== "withheld") {
-      if (order.status !== "closed" || order.fills.some((f) => f.kind === "fill")) {
-        incomplete.add(opening)
-        unsettled.add(order.operation)
-      }
-      for (const row of order.fills)
-        if (row.kind === "settled") {
-          const position = inventory.get(opening) ?? { acquired: 0n, cost: 0n, remaining: 0n }
-          if (!sale) {
-            position.acquired += exact(row.quantity)
-            position.cost += exact(row.cost)
-          }
-          position.remaining += (sale ? -1n : 1n) * exact(row.quantity)
-          inventory.set(opening, position)
-        }
+    if (order.status !== "withheld" && (order.status !== "closed" || inFlight)) {
+      incomplete.add(opening)
+      unsettled.add(order.operation)
     }
     if (order.status === "closed" || order.status === "settling")
-      verify((order.status === "settling") === order.fills.some((f) => f.kind === "fill"))
+      verify((order.status === "settling") === inFlight)
     const closed =
       order.status === "closed" || order.status === "settling" || order.status === "withheld"
     verify(
-      matched <= exact(order.quantity) &&
+      matched <= quantity &&
         fees <= exact(order.fee_ceiling) &&
-        cost + reserved <= exact(order.amount) &&
-        (closed
-          ? reserved === 0n
-          : order.status === "disputed" || reserved + cost === exact(order.amount)) &&
+        cost + reserved <= amount &&
+        (closed ? reserved === 0n : order.status === "disputed" || reserved + cost === amount) &&
         (order.status !== "withheld" || matched === 0n)
     )
     committed += held + reserved
@@ -341,6 +342,9 @@ export async function preview(body: Exercise) {
   const { data } = await accountProposal({ ...policy(), body })
   if (!identical(data.subject, body.subject))
     throw new UnverifiedScope("Check the original account before using these readings.")
+  const remaining = data.position_before ? exact(data.position_before.remaining) : 0n
+  const amount = exact(data.amount),
+    quantity = exact(data.quantity)
   verify(
     data.operation === body.operation &&
       data.draft === body.draft &&
@@ -349,17 +353,13 @@ export async function preview(body: Exercise) {
       (data.opening ?? null) === (body.opening ?? null) &&
       (data.side === "SELL") === !!body.opening &&
       (data.position_before
-        ? exact(data.position_before.remaining) > 0n &&
-          exact(data.position_before.acquired) >= exact(data.position_before.remaining) &&
-          (!body.opening ||
-            (data.position_id === body.opening &&
-              exact(data.position_before.remaining) >= exact(data.quantity)))
+        ? remaining > 0n &&
+          exact(data.position_before.acquired) >= remaining &&
+          (!body.opening || (data.position_id === body.opening && remaining >= quantity))
         : data.position_id === data.operation && !body.opening) &&
-      exact(data.amount) <= exact(data.available) &&
-      exact(data.quantity) >= exact(data.minimum) &&
-      (body.opening
-        ? exact(data.amount) === 0n
-        : exact(data.quantity) * exact(data.limit) <= exact(data.amount) * unit)
+      amount <= exact(data.available) &&
+      quantity >= exact(data.minimum) &&
+      (body.opening ? amount === 0n : quantity * exact(data.limit) <= amount * unit)
   )
   return data
 }

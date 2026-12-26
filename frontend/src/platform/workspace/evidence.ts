@@ -8,6 +8,22 @@ type Workspace = import("@/generated/api/types.gen").WorkspaceResponse
 type Standing = import("@/generated/api/types.gen").ExploreWalletResponse
 type Assessment = import("@/generated/api/types.gen").ResearchShortlistResponse
 type Selection = Workspace["selections"][number]
+// This compares a validated receipt with a real Workspace read. A later edit
+// can change visibility, but cannot move the selection or rename its source.
+export function coversSelection(
+  saved: Selection | undefined,
+  receipt: import("@/generated/api/types.gen").SelectionReceipt
+) {
+  return (
+    !!saved &&
+    saved.family === receipt.family &&
+    saved.address === receipt.address &&
+    saved.name === receipt.name &&
+    (saved.revision > receipt.revision ||
+      (saved.revision === receipt.revision && saved.visible === receipt.visible))
+  )
+}
+
 type Live = Standing | Assessment
 type Check = (workspace: Workspace, include: (value: Live) => void) => void
 const checks = new WeakMap<QueryClient, Set<Check>>()

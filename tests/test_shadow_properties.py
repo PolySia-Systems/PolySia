@@ -13,7 +13,7 @@ from polysia.shadow_evidence import validate_observation, validate_replay
 class ShadowProperties(unittest.TestCase):
     def test_exact_copy_targets_and_binding_limits(self):
         from polysia.pricing import entry_target
-        from polysia.research import CopySize
+        from polysia.strategy_models import CopySize
 
         def decide(mode, shares, cap="5", minimum="5", cash="50"):
             option = dict(mode=mode)
@@ -87,6 +87,40 @@ class ShadowProperties(unittest.TestCase):
             self.assertEqual(bool(reason), bool(mask & 7))
             if mask & 1:
                 self.assertIn("disputed", reason)
+
+    def test_sale_shape_decimal_bounds_and_frozen_notice_identity(self):
+        from polysia.shadow_evidence import IgnoredSale, SaleNotice, SourceTrade
+
+        sale = dict(id="sale", asset="2", leader="0x" + "1" * 40, side="SELL",
+                    price="000.57000000000", shares="1000000000.00", source_ms=5, received_ms=11,
+                    book=dict(source_ms=3, received_ms=4, minimum="1.00", tick="0.00010",
+                              ask="0.59000", ask_size="0.00", bid=None))
+        partial = {k: v for k, v in sale.items() if k != "shares"}
+        frozen = dict(sale, sale_policy="hold_to_resolution")
+        for raw, kind in ((sale, SourceTrade), (partial, SaleNotice), (frozen, IgnoredSale)):
+            delivery, = validate_replay([raw])
+            self.assertIs(type(delivery), kind)
+            self.assertEqual(delivery.model_dump(exclude_unset=True), raw)
+            validate_observation(raw)
+            if kind is SourceTrade:
+                validate_observation(raw, sale_policy=True)
+            else:
+                with self.assertRaises(ValueError):
+                    validate_observation(raw, sale_policy=True)
+        for changes in (dict(price=None), dict(price="0.0000000000"), dict(price="0.123456789"),
+                        dict(shares="1000000000.01"), dict(shares=None), dict(shares="0"),
+                        dict(sale_policy=None), dict(book=dict(sale["book"], minimum="00.000")),
+                        dict(book=dict(sale["book"], tick="0.00001")),
+                        dict(book=dict(sale["book"], ask_size="0.001"))):
+            with self.subTest(changes=changes):
+                with self.assertRaises(ValueError):
+                    validate_observation(sale | changes)
+                with self.assertRaises(ValueError):
+                    validate_replay([sale | changes])
+        other = dict(sale, side="UNSUPPORTED")
+        validate_observation(other, sale_policy=True)
+        with self.assertRaises(ValueError):
+            validate_replay([other])
 
     def test_each_observed_level_is_wholly_present_or_unavailable(self):
         metadata = dict(source_ms=1000, received_ms=1001, minimum="1", tick="0.01")

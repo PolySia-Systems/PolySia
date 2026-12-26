@@ -828,7 +828,7 @@ class Limits(TestCase):
     def test_shared_shadow_activity_earns_one_timely_delivery_and_no_credit_for_clipping(self):
         from polysia import public_sdk, shadow_public
         from polysia.public_transport import urgent
-        from polysia.shadow_store import POLL_INTERVAL_MS
+        from polysia.operating import POLL_INTERVAL_MS
 
         attempts = []
         async def venue(request):

@@ -23,15 +23,15 @@ def leg(key, permit, tape):
         ):
             raise ValueError("Incompatible recording")
         prior = dict(db.execute("SELECT source_id,event FROM shadow_observations WHERE run_id=%s", (key,)))
-        if prior != {row["id"]: row for row in tape[: len(prior)]}:
+        if prior != {row["id"]: row.wire() for row in tape[: len(prior)]}:
             raise ValueError("Recording interruption")
     if state["pending"]:
         shadow_cycle.recover(key, permit=permit)
     if len(prior) < len(tape):
-        shadow_cycle.replay(key, tape[len(prior) :], permit=permit)
+        shadow_cycle.replay(key, list(tape[len(prior) :]), permit=permit)
     with connect() as db:
         result = copies.read_leg(db, key, *shadow_store.read(db, key))
-    if {r["id"]: r for r in result["events"]} != {r["id"]: r for r in tape}:
+    if {r["id"]: r for r in result["events"]} != {r["id"]: r.wire() for r in tape}:
         raise ValueError("Incomplete recording")
     return result
 

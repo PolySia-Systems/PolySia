@@ -35,6 +35,15 @@ Use the [requirement criteria](../POLYSIA_MASTER_PLAN.md#11-acceptance-and-evide
 - Independent execution qualification remains open for the current candidate. Verify synthetic peers, transaction interruptions, installed browser behavior and the resulting journal together.
 - Use [exact candidate qualification](../POLYSIA_EXECUTION_SETUP.md#full-repository-check), actual entry and affected failure/effects/recovery. [Open gates](project-state.md#open-gates) remain separate.
 
+### Change boundaries
+
+Follow the [rule and writer map](architecture.md#ownership-and-change-checks) and [update boundary](architecture.md#application-update-boundary). For a candidate, link the integrated revision, runtime images, lock digests, test inventory and independent review. Keep local observations separate from release qualification.
+
+- Compare reviewed terms, save identities, sampling and generated input limits. [Admission](../tests/test_api.py) rejects malformed local scope before lookup. [Persisted history](../tests/test_discovery_history.py) and [recovery](../tools/tests/recovery.py) verify their own inputs.
+- Validate a complete observation batch before writing. Exercise malformed tails, nested mutation, locked policy changes, committed pending work and competing recovery in [Independent](../tests/test_shadow_cycle.py) and verify [Shared](../tests/test_joint_shadow.py) schedule and receipt identity separately. Repeat [reader replacement](../tests/test_joint_forward.py) and saturation when cadence or claims change.
+- Check scoped receipt and cache identity in [browser contracts](../frontend/tests/contracts.mjs), then exercise actual interrupted edits, reflow, report return and control readback in [browser journeys](../frontend/tests). Match the [rendered requirements](product-interaction-requirements.md#required-check).
+- Check [installed ownership](../tools/tests/test_operator_ownership.py), then qualify the actual installed agent on empty synthetic projects. Include repeated setup, missing and conflicting offers, failed and interrupted replacements, rollback, maintenance hold, retained identities and restoration. Archive completeness and header integrity require separate checks.
+
 ## Research and discovery
 
 ### Buyer evidence and decisions

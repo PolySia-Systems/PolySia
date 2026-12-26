@@ -18,7 +18,9 @@ from uuid import uuid4
 from polysia import foundation, joint_forward as forward, joint_shadow as joint, shadow_worker
 from tests.research_fixture import A, B, listed_run, reviewed, save_draft, save_selection, trade
 from polysia.shadow_public import fetch as sdk_fetch
-from polysia.shadow_store import ObsoletePoll, create, now_ms, subscribe
+from polysia.clock import now_ms
+from polysia.operating import ObsoletePoll
+from polysia.shadow_store import create, subscribe
 
 
 class Exposure(unittest.TestCase):
@@ -94,7 +96,7 @@ class Forward(unittest.TestCase):
         self.reads = []
         self.runs = []
         self.start_patch("polysia.joint_forward.now_ms", side_effect=lambda:self.clock)
-        self.start_patch("polysia.shadow_store.now_ms", side_effect=lambda:self.clock)
+        self.start_patch("polysia.clock.now_ms", side_effect=lambda:self.clock)
         self.start_patch("polysia.shadow_public.fetch", side_effect=self.fetch)
 
     def start_patch(self, name, **kwargs):
@@ -133,6 +135,26 @@ class Forward(unittest.TestCase):
             self.feed[A] = [trade(self.clock, side, A, self.clock, depth)]
         return forward.poll(run, generation)
 
+    def test_idle_poll_writes_only_its_receipt_and_repeated_controls_do_not_rewrite_state(self):
+        run, generation = self.new()
+        member = next(iter(joint.report(run)["state"]["members"]))
+        with patch.object(joint, "_save", wraps=joint._save) as save:
+            self.assertEqual(self.round(run, generation)["observed"], 0)
+            self.assertEqual(save.call_count, 1)
+            state = joint.report(run)["state"]
+            self.assertEqual(state["last_poll_ms"], self.clock)
+            self.assertEqual(state["receipts"][-1]["new"], 0)
+            for action, key in (("release", None), ("resume", member)):
+                self.assertEqual(joint.control(run, action, key)["outcome"], "unchanged")
+            self.assertEqual(save.call_count, 1)
+            pause = joint.control(run, "pause", member)
+            self.assertEqual(pause["outcome"], "committed")
+            repeat = joint.control(run, "pause", member, expected=pause["version"])
+            self.assertEqual(repeat["outcome"], "unchanged")
+            self.assertEqual(repeat["version"], pause["version"])
+            self.assertEqual(save.call_count, 2)
+            self.assertTrue(joint.report(run)["state"]["members"][member]["paused"])
+
     def test_partial_and_complete_readers_enforce_the_same_source_contract(self):
         from polysia.shadow_public import ActivityUnavailable
 
@@ -165,7 +187,10 @@ class Forward(unittest.TestCase):
         self.round(run,gen,"BUY")
         self.assertNotIn("interrupted", listed())
         self.assertNotIn(joint.report(run)["version"], (prior, held))
-        self.assertFalse(any(m["lots"] for m in joint.report(run)["state"]["members"].values()))
+        recovered = joint.report(run)["state"]
+        self.assertFalse(any(m["lots"] for m in recovered["members"].values()))
+        self.assertEqual([row["kind"] for row in recovered["journal"] if row.get("source_id") == self.feed[A][0]["id"]],
+                         ["observed during interruption · awaiting a fresh opportunity"] * len(members))
         self.round(run,gen,"BUY")
         self.assertTrue(any(m["lots"] for m in joint.report(run)["state"]["members"].values()))
         self.feed[A] = ConnectionError()

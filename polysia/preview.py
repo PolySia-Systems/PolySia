@@ -1,11 +1,6 @@
 """Render the complete inactive strategy before and after saving."""
 
-import json
-from hashlib import sha256
-
 from polysia import pricing
-from polysia.foundation import instance_stamp
-from polysia.shadow_capacity import sale_capacity
 from polysia.strategy_policy import EXIT_ON_LATER_SALE, HOLD_TO_RESOLUTION
 
 
@@ -17,45 +12,6 @@ EXIT_RULES = {
         "Tied timestamps, missing evidence or an ineligible price cannot trigger a fill."
     ),
 }
-
-
-RULE_VERSION = "predictions-shadow-v1"
-
-
-def rules(policy):
-    return dict(
-        rule=RULE_VERSION, unit="simulated USD", allocation="independent",
-        policy=policy,
-        fee_rate=str(pricing.FEE_RATE), fee_increment=str(pricing.MICRO),
-        share_increment=str(pricing.CENT), max_delay_ms=pricing.MAX_DELAY_MS,
-        adverse_deviation="0", max_intents=pricing.MAX_INTENTS,
-        sale_limits=sale_capacity() if policy == EXIT_ON_LATER_SALE else None,
-    )
-
-
-def terms(draft):
-    sizing = draft.get("sizing")
-    extension = {"sizing": sizing, "sizing_version": 1} if sizing else {}
-    if draft.get("rules"):
-        extension["rules"] = draft["rules"]
-    return dict(extension, **rules(draft["policy"]), name=draft["name"], address=draft["address"],
-                budget_usd=draft["budget_usd"], entry_usd=draft["entry_usd"])
-
-
-def _digest(facts):
-    return sha256(json.dumps(facts, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
-
-
-def terms_id(draft):
-    return _digest(terms(draft))
-
-
-def review_stamp(instance, action, draft, digest):
-    return instance_stamp(instance, action, draft["id"], [draft["revision"], digest])
-
-
-def save_reference(review):
-    return sha256(("draft-save-v1:" + review).encode("ascii")).hexdigest()
 
 
 def example_decision(plan, row, buy, price, price_issue):
@@ -156,17 +112,17 @@ def illustrate(plan):
     return dict(plan=plan, price=str(price), limit=str(limit) if limit is not None else None, minimum=str(minimum), examples=tuple(rows), windows=spans)
 
 
-def with_preview(draft):
-    facts = terms(draft)
+def describe(facts):
+    """Render prose for canonical terms without determining any durable identity."""
     policy = facts["policy"]
-    sizing = draft.get("sizing") or {"mode":"fixed"}
+    sizing = facts.get("sizing") or {"mode":"fixed"}
     size_rule = {
         "fixed": "Use a fixed all-in allowance even when it exceeds the leader's spend.",
         "minimum": "Target the market minimum.",
         "percentage": f"Target {sizing.get('percent')}% of verified leader shares, rounded down.",
         "mirror": "Target exactly the leader's shares. Actual fills may differ.",
     }[sizing["mode"]]
-    options = draft.get("rules",{})
+    options = facts.get("rules",{})
     frequency = "eligible" if options.get("repeat") else "first eligible"
     adverse = options.get("adverse_cents","0")
     slip = options.get("slippage_cents","0")
@@ -183,17 +139,13 @@ def with_preview(draft):
             f"and {limits['ordinary_receipt_bytes'] // 1048576} MiB in total. The first omitted ordinary "
             "receipt closes entries for this run. Exits and settlement continue. "
         )
-    return dict(
-        draft,
-        terms_id=_digest(facts),
-        preview=(
-            f"{draft['name']} follows {draft['address']} in Predictions. "
-            f"{size_rule} Plan up to ${draft['entry_usd']} per {frequency} buy in each outcome, "
-            f"within a total simulated budget of ${draft['budget_usd']} including costs. "
-            f"Model a {pricing.FEE_RATE * 100:g}% fee on gross value, rounded up to {facts['fee_increment']} USD. "
-            f"Allow {adverse} cents per share against the trader and {slip} cents from the executable quote. "
-            f"Maximum delay {delay} seconds. Skip entries outside the remaining budget or market minimum. "
-            f"{exit_rule} {capacity}The entire allocated stake is at risk. "
-            "No account is attached to this draft. Saving it cannot start or change a simulation."
-        ),
+    return (
+        f"{facts['name']} follows {facts['address']} in Predictions. "
+        f"{size_rule} Plan up to ${facts['entry_usd']} per {frequency} buy in each outcome, "
+        f"within a total simulated budget of ${facts['budget_usd']} including costs. "
+        f"Model a {pricing.FEE_RATE * 100:g}% fee on gross value, rounded up to {facts['fee_increment']} USD. "
+        f"Allow {adverse} cents per share against the trader and {slip} cents from the executable quote. "
+        f"Maximum delay {delay} seconds. Skip entries outside the remaining budget or market minimum. "
+        f"{exit_rule} {capacity}The entire allocated stake is at risk. "
+        "No account is attached to this draft. Saving it cannot start or change a simulation."
     )

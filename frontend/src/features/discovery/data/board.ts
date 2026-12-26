@@ -5,7 +5,7 @@ import {
 } from "@/generated/api/sdk.gen"
 import type { Board, Sample } from "../model/markets"
 import type { ExploreSampleData, SearchHistoryResponse } from "@/generated/api/types.gen"
-import { defaultScope } from "../model/scope"
+import { defaultScope, grantIssue, isScheduled } from "../model/scope"
 import { policy, ReadError } from "@/platform/transport/client"
 import { identical } from "@/platform/transport/values"
 import {
@@ -42,14 +42,8 @@ function mismatch(): never {
 type Observation = Grant | Confirmation["effect"]
 function metered(view: Observation) {
   const { trial, runs } = view
-  return trial
-    ? !!view.enrich &&
-        !!view.settlements &&
-        view.cycles > 2 &&
-        Number.isSafeInteger(runs) &&
-        runs! >= 0 &&
-        runs! <= trial.max_runs
-    : !runs
+  if (grantIssue(view)) return false
+  return trial ? Number.isSafeInteger(runs) && runs! >= 0 && runs! <= trial.max_runs : !runs
 }
 function inOrder(earlier: Observation, later: Observation) {
   return (
@@ -252,7 +246,7 @@ function history(
   const record = data.record
   if (
     (cycle !== undefined && cycle !== record?.cycle) ||
-    !!record !== (!!data.sample && !!selected && selected.cycles > 2) ||
+    !!record !== (!!data.sample && !!selected && isScheduled(selected.cycles)) ||
     (record &&
       (!selected ||
         record.cycle < 1 ||

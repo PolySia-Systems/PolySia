@@ -14,7 +14,7 @@ from uuid import uuid4
 
 from psycopg import sql
 
-from polysia import discovery_data as data, discovery_schema as store, explore
+from polysia import discovery_data as data, discovery_schema, discovery_workspace as store, drafts, explore
 from polysia import graphical, shadow_store
 from polysia.foundation import connect
 from polysia.errors import Failure, WorkspaceError
@@ -219,8 +219,9 @@ class ResearchPersistence(unittest.TestCase):
         self.addCleanup(cleanup)
         self.scoped = scoped
         self.enterContext(patch.object(store, "connect", scoped))
+        self.enterContext(patch.object(drafts, "connect", scoped))
         with scoped() as db:
-            store.create_schema(db)
+            discovery_schema.create_schema(db)
             shadow_store.create_schema(db)
 
     def test_locked_appearance_falls_back_without_holding_the_entry_page(self):
@@ -236,7 +237,7 @@ class ResearchPersistence(unittest.TestCase):
 
     def test_projection_metadata_rejects_duplicate_missing_and_extra_names(self):
         from polysia.projections import projected
-        from polysia.research import SelectionReceipt
+        from polysia.discovery_models import SelectionReceipt
         columns = "'predictions' AS family, 'x' AS address, 1 AS revision, true AS visible"
         with self.scoped() as db:
             for extra in ("", ", 'a' AS name, 'b' AS name", ", 'a' AS name, 'b' AS extra"):

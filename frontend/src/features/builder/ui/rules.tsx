@@ -6,7 +6,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { useRef } from "react"
 import { EffectRecap, type EffectPlacement } from "./copy-size"
 import { ChoiceMenu } from "@/components/controls"
-import { guidance, saleQuantities, type Rules } from "@/domain/strategy"
+import { hasEntryWindow, guidance, saleQuantities, type Rules } from "@/domain/strategy"
 import type { BuilderState } from "../state/use-builder"
 
 const bounds = {
@@ -22,7 +22,7 @@ const presets = {
   custom: "Custom",
 }
 function currentPreset(r: Rules) {
-  if (!r.windows) return r.first_seconds || r.last_seconds ? "custom" : "anytime"
+  if (!r.windows) return hasEntryWindow(r) ? "custom" : "anytime"
   return (
     entries(bounds).find(
       ([, w]) =>
@@ -76,7 +76,7 @@ const entries = <T extends object>(record: T) =>
 
 export function RuleSummary({ value: r }: { value?: Rules }) {
   if (!r) return null
-  const timed = r.windows?.length || r.first_seconds || r.last_seconds
+  const timed = hasEntryWindow(r)
   return (
     <div
       className="grid gap-1.5 text-sm wrap-anywhere tabular-nums"
@@ -391,6 +391,7 @@ export function StrategyRules({ state: s, recap, showRecap }: EffectPlacement) {
                     />
                   </Field>
                 </div>
+                {s.issues.windows && <FieldDescription>{s.issues.windows}</FieldDescription>}
                 {r.windows?.map((row, i) => (
                   <div key={i} className="grid gap-1">
                     {!s.ranges?.[i].lower && !s.ranges?.[i].upper && (

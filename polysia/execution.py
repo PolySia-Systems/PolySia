@@ -14,14 +14,19 @@ from psycopg.types.json import Jsonb
 from pydantic import Field, TypeAdapter
 
 from polysia import account_access as access, pricing, strategy_policy as policy
+from polysia.draft_records import reviewed_draft
 from polysia.errors import Failure, WorkspaceError
-from polysia.foundation import connect, database_instance, instance_stamp, validate_mode
-from polysia.execution_report import ShadowReference, DecisionTrace, PriceBasis, price_basis, traces
-from polysia.joint_exposure import open_cost
+from polysia.foundation import connect, database_instance, validate_mode
+from polysia.lifetime import instance_stamp
+from polysia.execution_report import (
+    DecisionTrace, ExecutionProgress, PriceBasis, ShadowReference, price_basis, progress, traces,
+)
+from polysia.pricing import open_cost
 from polysia.public_identity import outcome_key, condition_key, compatible_outcome, market_facts, same_condition, token_id
 from polysia.public_http import RESTRICTION_SECONDS
-from polysia.preview import terms_id
-from polysia.research import Address, Asset, DraftInput, Identifier, Name, ObservationId, SavedRevision, Strict
+from polysia.strategy_terms import terms_id
+from polysia.strategy_models import DraftInput
+from polysia.value_types import Address, Asset, Identifier, Name, ObservationId, SavedRevision, Strict
 from polysia.shadow_evidence import SourceClock, SourceTrade, TwoSidedBook
 
 
@@ -231,16 +236,12 @@ def provision(peer,subject):
 
 
 def draft_terms(db, key):
-    row = db.execute("""SELECT d.id::text, d.revision, d.address, d.name, d.budget_usd::text,
-                        d.entry_usd::text,d.policy,d.sizing,d.rules,r.terms_id FROM discovery_drafts d
-                        JOIN draft_receipts r ON r.draft_id=d.id AND r.revision=d.revision
-                        WHERE d.id=%s FOR SHARE OF d""",(key,)).fetchone()
-    require(row,"Missing reviewed strategy")
-    draft = DraftInput.model_validate({k:v for k,v in zip(
-        ("id","revision","address","name","budget_usd","entry_usd","policy","sizing","rules"),
-        row[:-1],strict=True) if v is not None}).model_dump(exclude_unset=True)
-    require(terms_id(draft)==row[-1], "Reviewed terms changed")
-    return draft,row[-1]
+    row = reviewed_draft(db, key)
+    require(row, "Missing reviewed strategy")
+    digest = row.pop("terms_id")
+    draft = DraftInput.model_validate({k: v for k, v in row.items() if v is not None}).model_dump(exclude_unset=True)
+    require(terms_id(draft) == digest, "Reviewed terms changed")
+    return draft, digest
 
 
 def usage(db,wallet):
@@ -1334,23 +1335,6 @@ class Outcome(ProposedOrder):
     reason: str | None
     conflict: Identifier | None
     last_recheck: Identifier | None
-
-
-class ExecutionProgress(Strict):
-    outstanding: int
-    oldest: access.Time | None
-    latest: access.Time | None
-
-
-def progress(db,wallet,entries,fills):
-    pending = {key for key,_,status,_,_ in entries if status!="closed"}
-    pending.update(i for i, trades in fills.items() if any(f["kind"] == "fill" for f in trades.values()))
-    oldest,latest = db.execute("""SELECT
-        min(booked_at) FILTER(WHERE evidence->>'kind'='approved' AND intent=ANY(%s::uuid[])),
-        max(booked_at) FILTER(WHERE evidence->>'kind' IN ('order','reconcile','settled','void'))
-        FROM execution_events WHERE wallet=%s""",(sorted(pending),wallet)).fetchone()
-    return ExecutionProgress(outstanding=len(pending),oldest=oldest.isoformat() if oldest else None,
-                    latest=latest.isoformat() if latest else None)
 
 
 class Activity(access.Subject):

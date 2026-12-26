@@ -13,6 +13,7 @@ import {
   type Command,
   type SearchState,
 } from "../data/board"
+import { grantIssue, isScheduled } from "../model/scope"
 import type { Board, ResearchTrial } from "../model/markets"
 
 export function useSample(visible: boolean) {
@@ -63,6 +64,7 @@ export function useSample(visible: boolean) {
     enrich: false,
     settlements: false,
   })
+  const limitIssue = grantIssue({ ...limits, trial })
   const operation = useRef<ReturnType<typeof trackCommand> | undefined>(undefined)
   const directory = useQuery({
     enabled: visible,
@@ -74,7 +76,9 @@ export function useSample(visible: boolean) {
       // Only the first directory read can open a retained result. A refresh
       // cannot replace a chosen check or acknowledge an unresolved command.
       if (first || status || uncertain || operation.current) return listing
-      const saved = listing.data.history.find((g) => g.available && (!g.closed || g.cycles > 2))
+      const saved = listing.data.history.find(
+        (g) => g.available && (!g.closed || isScheduled(g.cycles))
+      )
       if (!saved) return listing
       try {
         const latest = await savedSearch(saved.search, signal)
@@ -198,8 +202,9 @@ export function useSample(visible: boolean) {
       !acquisition.isPending &&
       !directory.isFetching &&
       !uncertain &&
-      status?.history.some((g) => g.available && (!g.closed || g.cycles > 2)),
+      status?.history.some((g) => g.available && (!g.closed || isScheduled(g.cycles))),
     limits,
+    limitIssue,
     setLimits,
     pending: acquisition.isPending || directory.isFetching || (!!visit && window.isFetching),
     error: acquisition.error ?? directory.error,
@@ -210,6 +215,7 @@ export function useSample(visible: boolean) {
     refresh: directory.refetch,
     scan: () =>
       status &&
+      !limitIssue &&
       (!trial || assessment?.plan) &&
       submit({
         lifetime: status.lifetime,

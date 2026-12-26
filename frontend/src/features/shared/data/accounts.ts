@@ -22,7 +22,7 @@ import type {
 import { policy, ReadError } from "@/platform/transport/client"
 import { identical } from "@/platform/transport/values"
 import { alignedPeriod, verifiedExposure, verifiedStart } from "./evidence"
-import { sameAmount } from "@/domain/strategy"
+import { sameAmount } from "@/domain/amounts"
 export type Input = JointReviewData["body"]
 export type Account = JointReportResponse
 export type Pair = [DraftResponse, DraftResponse]
@@ -87,6 +87,8 @@ export async function preview({ request, pair }: { request: Input; pair: Pair })
   )
   return { request, review: data }
 }
+export const jointReportKey = (id: string) => ["jointReport", id] as const
+
 export async function account(
   id: string,
   signal?: AbortSignal,

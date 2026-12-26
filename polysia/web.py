@@ -14,7 +14,7 @@ from polysia import (
     backup_web,
     diagnostics,
     discovery_data,
-    discovery_schema,
+    discovery_workspace,
     foundation,
     graphical,
     perps,
@@ -26,7 +26,7 @@ from polysia.api import accounts, models, read_controls, research, runs, shared,
 from polysia import joint_workspace
 from polysia.api.boundary import Diagnostic, ERRORS, Operation, operation, unmatched
 from polysia.initialize import initialize_schema
-from polysia.research import Strict
+from polysia.value_types import Strict
 
 
 class Packages(Strict):
@@ -181,7 +181,7 @@ def backup():
 
 
 def appearance():
-    return discovery_schema.initial_appearance
+    return discovery_workspace.initial_appearance
 
 
 @assets.get("/")

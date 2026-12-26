@@ -4,13 +4,13 @@ import { useVerifiedReport } from "@/platform/workspace/reports"
 
 import { useQuery } from "@tanstack/react-query"
 import type { Interval } from "@/domain/interval"
-import { directory, reportQuery, type Report } from "@/platform/workspace/independent"
+import { directory, reportQuery, runsKey, type Report } from "@/platform/workspace/independent"
 export type { Report }
 export type Snapshot = import("@/generated/api/types.gen").RunResponse
 export type Entry = Report["journal"][number]
 export function useDirectory(cursor?: string) {
   return useQuery({
-    queryKey: ["runs", cursor],
+    queryKey: runsKey(cursor),
     queryFn: ({ signal }) => directory(signal, cursor),
     retry: false,
     staleTime: 0,

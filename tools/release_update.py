@@ -13,14 +13,16 @@ import sys
 import tempfile
 from uuid import uuid4
 
+import ops
 from ops import InstallError, compose_args, status
 import workspace
+from workspace import AGENT_FILES
 
 
 SHA = r"[a-f0-9]{40}"
 IMAGE = r"sha256:[a-f0-9]{64}"
 SERVICES = ("app", "shadow-worker")
-AGENT_FILES = ("ops.py", "workspace.py", "release_update.py")
+UNIT_DIRECTORY = Path("/etc/systemd/system")
 # Only read control flags. An operator must resolve in-flight work before changing code.
 QUIET = """SELECT NOT EXISTS(SELECT FROM shadow_runs WHERE state->>'supervised' = 'true'
 OR state->>'pending' IS NOT NULL OR state->>'poll_token' IS NOT NULL)
@@ -71,17 +73,19 @@ def write_json(path, data, mode):
         name.unlink(missing_ok=True)
 
 
+def verify_file(path, content):
+    info = path.lstat()
+    check(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_nlink == 1
+          and not info.st_mode & 0o022, "Unexpected update file ownership or permissions.")
+    check(path.read_bytes() == content, "The installed update agent or unit differs. Inspect the installation.")
+
+
 def install_file(path, content, *, unit=False):
     try:
-        info = path.lstat()
+        verify_file(path, content)
+        return
     except FileNotFoundError:
         pass
-    else:
-        check(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_nlink == 1
-              and not info.st_mode & 0o022, "Unexpected update file ownership or permissions.")
-        if path.read_bytes() == content:
-            return
-        check(not unit, "The installation has a different update unit. Inspect it before changing the service.")
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as output:
         try:
             output.write(content)
@@ -183,9 +187,27 @@ class Installation:
         identity = json.dumps([services["db"]["Id"], volumes, network["Id"]], sort_keys=True)
         return tag, hashlib.sha256(identity.encode()).hexdigest()
 
+    def agent_directory(self):
+        agent = self.control / "agent"
+        info = agent.lstat()
+        check(stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o077,
+              "Expected a private installed update agent directory.")
+        return agent
+
+    @staticmethod
+    def check_origin(directory):
+        check(all(Path(source).resolve().parent == directory for source in (__file__, workspace.__file__, ops.__file__)),
+              "Use the selected checkout to enable and the installed update agent thereafter.")
+
     def compatible(self, old, target):
         check(workspace.same_storage(old, target),
               "Staged updates require matching deployment and storage definitions.")
+        agent = self.agent_directory()
+        self.check_origin(agent)
+        for name in AGENT_FILES:
+            verify_file(agent / name, (old / "tools" / name).read_bytes())
+        for path, content in self.units(agent):
+            verify_file(path, content)
 
     def verify_job(self, job):
         old, target = self.release(job["base"]), self.release(job["target"])
@@ -229,15 +251,23 @@ class Installation:
     def enable(self):
         selected = self.release((self.root / "current").resolve().name)
         self.snapshot({selected: None})
-        self.offer_lock()
-        agent = self.control/"agent"
-        agent.mkdir(mode=0o700, exist_ok=True)
-        info = agent.lstat()
-        check(stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o077,
-              "Expected a private update agent directory.")
+        self.check_origin(selected / "tools")
+        check(workspace.generation(selected), "Use the matching release and update agent generation.")
+        (self.control / "agent").mkdir(mode=0o700, exist_ok=True)
+        agent = self.agent_directory()
         for name in AGENT_FILES:
-            install_file(agent/name, Path(__file__).with_name(name).read_bytes())
-        unit = self.project+"-update"
+            install_file(agent / name, (selected / "tools" / name).read_bytes())
+        for path, content in self.units(agent):
+            install_file(path, content, unit=True)
+        self.offer_lock()
+        unit = self.project + "-update"
+        command("systemctl", "daemon-reload")
+        self.loaded_units(active=False)
+        command("systemctl", "enable", unit+".service", unit+".path", unit+".timer")
+        command("systemctl", "start", unit+".path", unit+".timer")
+
+    def units(self, agent):
+        unit = self.project + "-update"
         definitions = {
             "service": f"""[Unit]
 Description=Apply a staged PolySia release for {self.project}
@@ -274,11 +304,7 @@ WantedBy=multi-user.target
 """
         }
         for kind, body in definitions.items():
-            dest = Path("/etc/systemd/system")/(unit+"."+kind)
-            install_file(dest, body.encode("utf-8"), unit=True)
-        command("systemctl", "daemon-reload")
-        command("systemctl", "enable", unit+".service", unit+".path", unit+".timer")
-        command("systemctl", "start", unit+".path", unit+".timer")
+            yield UNIT_DIRECTORY / (unit + "." + kind), body.encode("utf-8")
 
     def offer_lock(self):
         lock = self.state/"offer.lock"
@@ -290,9 +316,26 @@ WantedBy=multi-user.target
         if stat.S_IMODE(info.st_mode) != 0o644:
             lock.chmod(0o644)
 
+    def loaded_units(self, *, active):
+        # A local drop-in or a stale manager can run a different executable even
+        # when the three unit files in /etc still match the installed agent.
+        expected = {path.name: str(path) for path, _ in self.units(self.control / "agent")}
+        result = command("systemctl", "show", "--all",
+                         "--property=Id,LoadState,ActiveState,FragmentPath,DropInPaths,NeedDaemonReload",
+                         *expected)
+        problem = "Inspect the installed update units and their active definitions before retrying."
+        for block in result.split("\n\n"):
+            fields = dict(line.partition("=")[::2] for line in block.splitlines())
+            name = fields.get("Id")
+            check(name in expected and fields.get("LoadState") == "loaded"
+                  and fields.get("FragmentPath") == expected.pop(name)
+                  and fields.get("DropInPaths") == "" and fields.get("NeedDaemonReload") == "no"
+                  and (not active or name.endswith(".service") or fields.get("ActiveState") == "active"),
+                  problem)
+        check(not expected, problem)
+
     def stage(self, revision, image):
-        for suffix in ("path","timer"):
-            command("systemctl", "is-active", self.project+"-update."+suffix)
+        self.loaded_units(active=True)
         last = None
         if self.manifest.exists():
             last = json.loads(self.manifest.read_text())
@@ -303,8 +346,6 @@ WantedBy=multi-user.target
               "The current Shadow installation must be healthy.")
         previous = health.get("release",{}).get("source_revision") or ""
         old, target = self.release(previous), self.release(revision)
-        check(all((p/"polysia/update-contract.txt").read_text().strip() == "1"
-                  for p in (old,target)), "Both releases must support the workspace update interlock.")
         check(previous != revision and (self.root/"current").resolve() == old, "Current release mismatch.")
         self.compatible(old, target)
         before, storage = self.snapshot({old: None})

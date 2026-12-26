@@ -4,15 +4,17 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Query
-from pydantic import BeforeValidator, Field, Json, WithJsonSchema, model_validator
+from pydantic import AfterValidator, BeforeValidator, Field, Json, WithJsonSchema, model_validator
 
+from polysia.errors import SharedAccountMissing
 from polysia import joint_forward, joint_period, joint_shadow, joint_source, joint_workspace
 from polysia.api.boundary import ERRORS, Operation, external, operation
-from polysia.api.runs import Cursor, Day, Page, Run
+from polysia.api.query_types import Cursor, Day, Page, Run
 from polysia.errors import Failure, WorkspaceError, decode
-from polysia.research import choice, CopySize, CopyRules, Address, Identifier, Money, ObservationId, Policy, SavedRevision, Strict
-from polysia.shadow_evidence import ReplayTape
-from polysia.shadow_period import bounds
+from polysia.strategy_models import CopySize, CopyRules, Policy
+from polysia.value_types import choice, Address, Identifier, Money, ObservationId, SavedRevision, Strict
+from polysia.shadow_evidence import MAX_TAPE_BYTES, RecordedTape, ReplayTape
+from polysia.clock import bounds
 from polysia.shadow_store import ReaderLimit
 
 router = APIRouter(prefix="/api", route_class=Operation, responses=ERRORS, tags=["Shared","Browser"])
@@ -87,8 +89,8 @@ class Recording(Start):
 
 
 def read_tape(value):
-    if not isinstance(value, str) or not 1 <= len(value.encode()) <= 262144:
-        raise WorkspaceError(Failure.INVALID, "Provide replay JSON up to 256 KiB.")
+    if not isinstance(value, str) or not 1 <= len(value.encode()) <= MAX_TAPE_BYTES:
+        raise WorkspaceError(Failure.INVALID, f"Provide replay JSON up to {MAX_TAPE_BYTES // 1024} KiB.")
     return decode(value)
 
 
@@ -98,7 +100,8 @@ class Replay(Start):
     tape: Annotated[
         ReplayTape,
         BeforeValidator(read_tape, json_schema_input_type=Json[ReplayTape]),
-        Field(description="Replay observations encoded as JSON. UTF-8 limit 256 KiB."),
+        AfterValidator(RecordedTape._from_deliveries),
+        Field(description=f"Replay observations encoded as JSON. UTF-8 limit {MAX_TAPE_BYTES // 1024} KiB."),
     ]
 
 
@@ -177,7 +180,7 @@ def receipt(account_id, result, *, compact=False):
 def commit(command, *args, **kwargs):
     try:
         return command(*args, **kwargs)
-    except joint_shadow.SharedAccountMissing:
+    except SharedAccountMissing:
         raise
     except ReaderLimit as exc:
         raise WorkspaceError(Failure.CONFLICT, str(exc), 'reader_limit') from exc
@@ -277,7 +280,7 @@ def prepare(body, proof):
     if isinstance(body, Recording):
         return commit(joint_shadow.create, *args, None, None, recorded=(UUID(body.source), body.window),
                       review=proof, receipt=True)
-    return commit(joint_shadow.create, *args, body.start_ms, body.model_dump(exclude_unset=True)["tape"],
+    return commit(joint_shadow.create, *args, body.start_ms, body.tape,
                   review=proof, receipt=True, weights=body.weights)
 
 

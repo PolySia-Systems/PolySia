@@ -2,12 +2,15 @@
 
 from decimal import Decimal
 
+from polysia.joint_identity import snapshot_digest
+from polysia.errors import SharedAccountMissing
 from polysia import joint_shadow, strategy_policy
 from polysia.joint_tape import current_book
 from polysia.pricing import executable_price
 from polysia.public_identity import outcome_key
 from polysia.foundation import connect, validate_mode
-from polysia.shadow_period import Ledger, bounds, number, period_amount
+from polysia.clock import bounds
+from polysia.shadow_period import Ledger, number, period_amount
 
 
 FLOWS = ("buy_gross_usd", "sale_gross_usd", "fees_usd", "returned_usd")
@@ -273,7 +276,7 @@ def period_report(run, request, cfg, state, first, last, captured_ms):
     if stop > as_of + 1:
         notes.append("The closing balance is as of the available account clock within the selected period.")
     try:
-        if cfg.get("snapshot_sha256") != joint_shadow.snapshot_digest(request,cfg):
+        if cfg.get("snapshot_sha256") != snapshot_digest(request,cfg):
             raise ValueError("Frozen strategy inputs disagree with their recorded digest")
         revisions = request["revisions"]
         members = cfg["members"]
@@ -330,7 +333,7 @@ def report(run, first, last):
         row = db.execute("SELECT request,config,state,floor(extract(epoch FROM statement_timestamp())*1000)::bigint "
                          "FROM shadow_shared_accounts WHERE id=%s", (run,)).fetchone()
         if row is None:
-            raise joint_shadow.SharedAccountMissing("Shared account not found")
+            raise SharedAccountMissing("Shared account not found")
         request, config, state, captured = row
         version = joint_shadow.state_version(db, run, state)
     return dict(period_report(run, request, config, state, first, last, captured), version=version)

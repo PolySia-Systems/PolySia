@@ -12,8 +12,8 @@ from pydantic import Field, model_validator
 from polysia import diagnostics
 from polysia.errors import Failure, WorkspaceError
 from polysia.foundation import connect
-from polysia.research import Identifier, Revision, Strict
-from polysia.shadow_store import POLL_INTERVAL_MS, READER_LIMIT
+from polysia.value_types import Identifier, Revision, Strict
+from polysia.operating import POLL_INTERVAL_MS, READER_LIMIT
 
 ACQUISITION_MS = 12_000
 WINDOW_MS = 10_000

@@ -7,7 +7,7 @@ import type {
   Summary,
 } from "@/generated/api/types.gen"
 import { validFee } from "./decision"
-import { decimal, exact, unit } from "./strategy"
+import { decimal, exact, unit } from "./amounts"
 import { consistentSpendable } from "./interval"
 
 export function entryStatus(paused: boolean, held: boolean, ready = "Not paused at last check") {
@@ -94,7 +94,7 @@ export function verifiedRun(run: RunResponse, lifetimeIntents?: number) {
 type Request = { side: "BUY" | "SELL"; size: string; limit: string }
 type Execution = { result: Match; fee_usd: string; gross_usd: string }
 
-export function matchedSize(order: Request, row: Execution) {
+export function matchedAmounts(order: Request, row: Execution) {
   const ids = new Set<string>()
   let filled = 0n
   let value = 0n
@@ -115,14 +115,15 @@ export function matchedSize(order: Request, row: Execution) {
   }
   const requested = exact(order.size)
   const gross = exact(row.gross_usd)
+  const fee = exact(row.fee_usd)
   if (
     filled > requested ||
     (filled === requested) !== (row.result.status === "FILLED") ||
     value !== gross * unit ||
-    !validFee(gross, exact(row.fee_usd))
+    !validFee(gross, fee)
   )
     return
-  return filled
+  return { filled, requested, limit, gross, fee }
 }
 
 export function matchLabel(result: Match, order: Request) {
@@ -130,14 +131,15 @@ export function matchLabel(result: Match, order: Request) {
   const action = order.side === "BUY" ? "bought" : "sold"
   if (result.status === "FILLED") return "Filled · " + decimal(size) + " " + action
   if (!size) return "Canceled without a fill · No cash moved"
+  const requested = exact(order.size)
   return (
     decimal(size) +
     " of " +
-    decimal(exact(order.size)) +
+    decimal(requested) +
     " " +
     action +
     " · " +
-    decimal(exact(order.size) - size) +
+    decimal(requested - size) +
     " canceled"
   )
 }

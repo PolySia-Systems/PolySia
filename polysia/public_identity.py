@@ -100,3 +100,16 @@ def same_source_facts(previous, event, keys):
         if left != right:
             return False
     return True
+
+
+def sale_policy_identity(event, *, public):
+    if not outcome_key(event):
+        return "missing or invalid trade outcome identity"
+    if public and (not token_id(event["asset"])
+                   or not re.fullmatch(r"0x[0-9a-fA-F]{64}", str(event.get("transaction") or ""))):
+        return "missing or invalid public trade identity"
+    return None
+
+
+def ambiguous_sale(event, lot):
+    return event["source_ms"] <= lot["source_entry_ms"]

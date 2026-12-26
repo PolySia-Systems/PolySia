@@ -9,6 +9,10 @@ declare global {
       edit: (
         body: import("../src/generated/api/types.gen.ts").SelectionEditData["body"]
       ) => Promise<string>
+      preview: (input: {
+        pair: [typeof draft, typeof draft]
+        request: import("../src/generated/api/types.gen.ts").JointReviewData["body"]
+      }) => Promise<unknown>
       cold: () => Promise<Workspace>
       refresh: () => Promise<Workspace>
       cancel: () => Promise<void>
@@ -341,7 +345,9 @@ test("verified observations can advance independently without losing first decis
     ).toBe(ok)
   }
 })
-test("shortlist transport requests illustrations and keeps mixed and duplicate receipts distinct", async ({ page }) => {
+test("shortlist transport requests illustrations and keeps mixed and duplicate receipts distinct", async ({
+  page,
+}) => {
   const { result, project, row, sample, book } = shortlist(address, plan)
   const other = "0x" + "a".repeat(40)
   const mixed = [
@@ -786,6 +792,59 @@ test("saved definitions, identities and original observations stay bound to the 
 })
 
 test("exact UTF-8 bytes and only verified failures establish refusal", async ({ page }) => {
+  const observed: number[] = []
+  await page.route("**/api/joint-review", async (route) => {
+    const body = route.request().postDataJSON()
+    observed.push(Buffer.byteLength(body.tape))
+    expect(route.request().postDataBuffer()!.byteLength).toBeGreaterThan(
+      Buffer.byteLength(body.tape)
+    )
+    await route.fulfill({ status: 400, json: {} })
+  })
+  const review = (tape: string) =>
+    page.evaluate(
+      async ({ tape, draft }) => {
+        const second = { ...draft, id: "d73016db-a050-453d-8201-930b575c4224" }
+        try {
+          await window.probe.preview({
+            pair: [draft, second],
+            request: {
+              shared_account_id: "e73016db-a050-453d-8201-930b575c4224",
+              start_ms: 1,
+              cash: "50.00",
+              drafts: [
+                [draft.id, 1],
+                [second.id, 1],
+              ],
+              tape,
+            },
+          })
+          return "unexpected success"
+        } catch (error) {
+          return (error as Error).message
+        }
+      },
+      { tape, draft }
+    )
+  const events = Array.from({ length: 65 }, (_, index) => ({
+    side: "TICK",
+    id: "clock-" + index,
+    leader: address,
+    asset: "2",
+    source_ms: 2 + index,
+    received_ms: 3 + index,
+    detail: "🌔",
+  }))
+  const raw = JSON.stringify(events.slice(0, 64))
+  const exact = raw + " ".repeat(262144 - Buffer.byteLength(raw))
+  for (const invalid of ["[]", JSON.stringify(events), exact + " ", "{"]) {
+    expect(await review(invalid)).toContain("1 to 64 valid observations within 256 KiB")
+    expect(observed).toEqual([])
+  }
+  await review(exact)
+  const one = JSON.stringify(events.slice(0, 1))
+  await review(one)
+  expect(observed).toEqual([262144, Buffer.byteLength(one)])
   const request = {
     family: "predictions" as const,
     address,

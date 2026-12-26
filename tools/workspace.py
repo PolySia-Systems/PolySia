@@ -17,12 +17,31 @@ from ops import ROOT, InstallError, compose, compose_args
 
 INSTALLATIONS = Path("/opt")
 RESTORED = r"polysia-r-[a-f0-9]{30}"
-COMPATIBLE = ("compose.yaml", "deploy/001-owner.sql", "polysia/foundation.py",
-              "polysia/initialize.py", "polysia/research.py", "polysia/projections.py", "polysia/pricing.py",
-              "polysia/public_identity.py", "polysia/discovery_schema.py", "polysia/shadow_store.py", "polysia/joint_shadow.py",
-              "polysia/shadow_evidence.py",
-              "polysia/watch_accounts.py", "polysia/storage_schema.py", "polysia/strategy_policy.py",
-              "polysia/backup_contract.py")
+AGENT_FILES = ("ops.py", "workspace.py", "release_update.py")
+# The installed agent reads both archives as data. Keep writers, retained identities,
+# admission and recovery together, including definitions reached through local imports.
+COMPATIBLE = (
+    "compose.yaml", "deploy/001-owner.sql", "deploy/monitoring/compose.yaml",
+    ".dockerignore", "Dockerfile", "pyproject.toml", "uv.lock", "tools/sync.py",
+    "tools/maintenance.py", "tools/monitor.py", *("tools/" + name for name in AGENT_FILES),
+    *("polysia/" + name + ".py" for name in (
+        "__init__", "foundation", "initialize", "storage_schema", "projections", "errors",
+        "value_types", "clock", "lifetime", "operating", "search_contract", "strategy_models",
+        "wallet_models", "wallet_bookmarks", "api/wallets", "api/__init__", "api/query_types", "discovery_models", "discovery_schema", "discovery_workspace",
+        "drafts", "draft_records", "strategy_terms", "joint_identity", "explore", "discovery_data",
+        "discovery_search", "discovery_sample", "discovery_cost", "discovery_recording",
+        "discovery_trials", "discovery_review", "discovery_history", "discovery_copy",
+        "discovery_measures", "discovery_peers", "discovery_capture", "discovery_detail", "perps", "shadow_period",
+        "pricing", "public_identity", "strategy_policy", "shadow_evidence", "shadow_capacity",
+        "shadow_store", "shadow_cycle", "shadow_match", "shadow_match_worker", "shadow_public",
+        "shadow_worker", "joint_shadow", "joint_exposure", "joint_coverage", "joint_forward",
+        "joint_source", "joint_tape", "joint_workspace", "public_books", "public_http", "public_transport",
+        "public_sdk", "execution_operator", "execution_report", "backup_web", "web",
+        "api/boundary", "api/models", "api/research", "api/accounts", "api/read_controls", "api/runs", "api/shared",
+        "read_limits", "read_operator", "account_access", "execution", "execution_recovery",
+        "read_recovery", "release_request", "backup", "backup_capacity", "backup_contract",
+    )),
+)
 PREFIX = "com.docker.compose."
 VOLUMES = {"database", "socket", "update-state", "update-inbox"}
 IMAGE = r"sha256:[0-9a-f]{64}"
@@ -120,7 +139,13 @@ def restore_installation():
 
 
 def same_storage(old, target):
-    return all((old / f).read_bytes() == (target / f).read_bytes() for f in COMPATIBLE)
+    return (generation(old) and generation(target)
+            and all((old / f).read_bytes() == (target / f).read_bytes() for f in COMPATIBLE))
+
+
+def generation(release):
+    # Earlier installed agents refuse a v2 target. Matching markers alone never suffice.
+    return (release / "polysia/update-contract.txt").read_bytes() == b"2\n"
 
 
 def compatible_checkout(project, directory, release):
@@ -275,18 +300,20 @@ def check_update_hold(project, image, services, volumes):
     if state not in volumes:
         return
     root = "/run/polysia-update/state"
-    probe = ("python", "-B", "-c", "import os,sys; print('held' if 'workspace-hold.json' in "
-             "os.listdir(sys.argv[1]) else 'clear')", root)
+    probe = ("sh", "-ec", 'cd "$1"; ls -A >/dev/null; '
+             'if [ -e workspace-hold.json ] || [ -L workspace-hold.json ]; then echo held; else echo clear; fi',
+             "check-hold", root)
     for service in ("app", "shadow-worker"):
         info = services.get(service)
         if info and info["State"]["Running"]:
             result = docker("exec", info["Id"], *probe)
             break
     else:
-        require(image, "Cannot verify the update hold without a matching image.")
+        # A fresh restore can have only the verified DB image before its first build.
         result = docker("run", "--rm", "--pull", "never", "--network", "none", "--read-only",
                         "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--mount",
-                        f"type=volume,source={state},target={root},readonly", image, *probe)
+                        f"type=volume,source={state},target={root},readonly", "--entrypoint", probe[0],
+                        image or services["db"]["Image"], *probe[1:])
     require(result == "clear", "Check the update hold with the installed release agent's status command.")
 
 
@@ -322,7 +349,7 @@ def preflight(project, action, port=None, *, observed=None):
         verify_image(image, revision)
     if action != "setup":
         require(image, "The application image is unavailable. Use setup from the matching release.")
-    if action in ("setup", "start") and image:
+    if action in ("setup", "start"):
         check_update_hold(project, image, services, volumes)
     if action == "setup" and observed is not None:
         observed.update(services)

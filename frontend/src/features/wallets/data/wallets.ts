@@ -12,7 +12,7 @@ import type {
   WalletPositionPageV1Schema,
 } from "@/generated/api/types.gen"
 import { policy, ReadError } from "@/platform/transport/client"
-import { scaled } from "@/domain/strategy"
+import { scaled } from "@/domain/amounts"
 import { instant } from "@/domain/instant"
 
 export type Wallet = SavedBookmark

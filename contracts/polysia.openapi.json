@@ -19640,6 +19640,27 @@
       }
     }
   },
+  "x-input-limits": {
+    "money": {
+      "maximum_cents": 100000000,
+      "minimum_cents": 1,
+      "places": 2
+    },
+    "search": {
+      "attempts_per_check": 3,
+      "minutes_per_additional_check": 2,
+      "scheduled_cycles": 3,
+      "spare_attempt": [
+        "enrich",
+        "settlements"
+      ],
+      "trial_requires": [
+        "enrich",
+        "settlements"
+      ]
+    },
+    "tape_bytes": 262144
+  },
   "x-observation-text": {
     "metric": [
       "meaning"

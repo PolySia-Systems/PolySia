@@ -8,6 +8,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from polysia import discovery_data as data
+from polysia.discovery_models import conflict
 from polysia import discovery_peers as peers
 from polysia import discovery_review as review
 from polysia import discovery_sample as sample
@@ -448,7 +449,7 @@ class FixedDecisions(TestCase):
                 self.assertEqual(
                     (cache["asked"], cache["status"], cache["reused"]), (0, "reused", first["outcomes"])
                 )
-            with patch.object(data, "public_read", side_effect=jobs.conflict()):
+            with patch.object(data, "public_read", side_effect=conflict()):
                 self.assertEqual(sample.settle(page, None, True)["status"], "unavailable")
 
 

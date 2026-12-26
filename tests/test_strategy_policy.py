@@ -4,7 +4,7 @@ from itertools import product
 from unittest import TestCase
 
 from polysia import pricing, strategy_policy as policy
-from polysia.research import CopyRules, CopySize
+from polysia.strategy_models import CopyRules, CopySize
 
 START = 1797336000000
 END = START + 300000
@@ -24,6 +24,16 @@ def window(a,b):
 
 
 class Strategy(TestCase):
+    def test_explicit_windows_and_normalized_limits(self):
+        self.assertFalse(policy.has_entry_window({}))
+        for invalid in (dict(windows=[]), dict(first_seconds=0), dict(last_seconds=None)):
+            self.assertTrue(policy.has_entry_window(invalid))
+            with self.assertRaises(ValueError):
+                CopyRules(**(RULE | invalid))
+        values = ("0.01", "0.02", "0.10", "0.50", "1.00", "1.01", "9.99", "10.00", "1000000.00")
+        for entry, budget in product(values, repeat=2):
+            self.assertEqual(policy.affordable(entry, budget), int(entry.replace(".", "")) <= int(budget.replace(".", "")))
+
     def test_retained_timing_preserves_the_economic_denominator(self):
         from polysia.discovery_timing import counts
         leaders = ["0x" + str(i)*40 for i in range(10)]
@@ -118,7 +128,7 @@ class Strategy(TestCase):
         skip,copy = illustrate(dict(plan,sizing=dict(mode="percentage",percent="50")))["examples"]
         self.assertEqual((skip["target"],skip["target_cost"],skip["debit"]),("4.50","2.272500","0"))
         self.assertEqual((copy["target"],copy["debit"],copy["fee"]),("5.50","2.777500","0.027500"))
-        from polysia.research import EntryExample
+        from polysia.strategy_models import EntryExample
         subject = dict(plan, policy="hold_to_resolution", id="baba0000-3030-4060-8000-012345678900",
                        revision=1, address="0x"+"ab"*20)
         payload = EntryExample(**subject).model_dump(exclude_unset=True)
@@ -260,7 +270,7 @@ class Strategy(TestCase):
 
     def test_proportional_cost_cannot_round_a_cap_down(self):
         from fractions import Fraction
-        from polysia.joint_exposure import open_cost
+        from polysia.pricing import open_cost
         third = open_cost(dict(cost_basis_usd="1.00",acquired_shares="3",shares="1"))
         self.assertEqual(third,Fraction(1,3))
         for residue in (Fraction(0),Fraction(1,10**30)):
