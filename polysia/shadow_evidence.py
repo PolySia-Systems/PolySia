@@ -9,6 +9,21 @@ from polysia.public_identity import EVENT_ID_PATTERN
 from polysia.strategy_policy import HOLD_TO_RESOLUTION
 
 
+def book_facts(book):
+    """Numeric equality only. Missing levels are distinct from zero depth."""
+    return tuple(Decimal(book[k]) if book.get(k) is not None else None
+                 for k in ("bid", "ask", "bid_size", "ask_size", "minimum", "tick"))
+
+
+def same_quote(original, current, side):
+    field = "ask" if side == "BUY" else "bid"
+    return (bool(original.get("hash")) and original["hash"] == current.get("hash")
+            and original.get("source_ms") is not None and original["source_ms"] == current.get("source_ms")
+            and all(current.get(k) is not None and original.get(k) is not None
+                    and Decimal(current[k]) == Decimal(original[k])
+                    for k in (field, field + "_size", "minimum", "tick")))
+
+
 def nonzero(value):
     # The wire patterns bound unsigned decimal syntax, precision and range.
     # Preserve the original spelling, including leading and trailing zeros.

@@ -64,6 +64,24 @@ class Scheduled(TestCase):
             self.lifetime = state["lifetime"]
         self.addCleanup(self.clean)
 
+    def test_exact_jsonb_checkpoint_limit(self):
+        from psycopg.types.json import Jsonb
+        self.start()
+        with self.clock():
+            generation, _ = jobs.claim(self.search)
+            item = dict(page(0, self.now), padding="")
+            with connect() as db:
+                size, = db.execute("SELECT octet_length(%s::jsonb::text)", (Jsonb(item),)).fetchone()
+            for index, delta in ((0, 1), (0, 0), (1, -1)):
+                item["padding"] = "x" * (jobs.PAGE_BYTES - size + delta)
+                if delta > 0:
+                    with self.assertRaisesRegex(WorkspaceError, "storage limit"):
+                        jobs.checkpoint(self.search, generation, index, item)
+                else:
+                    self.assertTrue(jobs.checkpoint(self.search, generation, index, item))
+            with jobs.locked() as (cur, _):
+                self.assertEqual(len(jobs.load(cur, self.search)["checkpoint"]), 2)
+
     def test_bulk_trial_counts_preserve_interrupted_runs_and_empty_reads(self):
         keys = [str(uuid4()) for _ in range(16)]
         with jobs.locked() as (cur, _):

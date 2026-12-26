@@ -25,7 +25,7 @@ from polysia.public_identity import (
     binary_payouts,
     condition_key,
     decimal_text,
-    public_trade_key,
+    public_trade_key, trade_facts,
     token_id,
 )
 from polysia.value_types import Address, Asset, Strict
@@ -136,7 +136,7 @@ class Batch(Strict):
         return orders, logs
 
 
-def read_batch(cutoff):
+def read_batch(cutoff, *, debit):
     path = os.environ.get("POLYSIA_DISCOVERY_RECORDING")
     if not path:
         return None, "missing", 0
@@ -146,15 +146,25 @@ def read_batch(cutoff):
         if not path.is_absolute() or not path.is_file():
             raise ValueError()
         with path.open("rb") as stream:
-            raw = stream.read(MAX_INPUT + 1)
-        size = len(raw)
+            # Reserve against the opened file before touching its contents.
+            length = os.fstat(stream.fileno()).st_size
+            expected = min(length, MAX_INPUT + 1)
+            if expected:
+                debit(expected)
+            raw = stream.read(expected)
+            size = len(raw)
+            if size != expected or os.fstat(stream.fileno()).st_size != length:
+                raise ValueError()
         if size > MAX_INPUT:
             raise ValueError()
+    except OSError, ValueError:
+        return None, "invalid", size
+    try:
         batch = Batch.model_validate(decode(raw.decode("utf-8")))
         if not batch.start_ms < batch.end_ms <= batch.known_ms <= cutoff:
             return None, "clock", size
         return batch, "observed", size
-    except OSError, ValueError, WorkspaceError:
+    except ValueError, WorkspaceError:
         return None, "invalid", size
 
 
@@ -272,17 +282,10 @@ def recording(batch, address, public):
                 and batch.start_ms < when <= trade.received_ms <= batch.end_ms
                 and (not resolved or when < resolved.source_ms)
             )
-            tx, side = row.transaction_hash.lower(), str(row.side)
-            leg = dict(
-                asset=asset,
-                condition=condition,
-                outcome_index=index,
-                transaction=tx,
-                side=side,
-                shares=decimal_text(row.shares),
-                price=decimal_text(row.price),
-            )
-            require(public_trade_key(leg))
+            leg = dict(trade_facts(row, row.shares), condition=condition, outcome_index=index)
+            tx, side = leg["transaction"], leg["side"]
+            identity = public_trade_key(leg)
+            require(identity)
             key = (tx, asset, side)
             claims[key][when, condition, index, leg["shares"], leg["price"], row.event_slug] += 1
             if row.event_slug:
@@ -300,7 +303,7 @@ def recording(batch, address, public):
                     bought += fill.principal
                     purchased.add(condition)
             # All trades reach the hold policy, including sale notices and skipped opportunities.
-            ident = sample.digest([public_trade_key(leg), trade.order, when])
+            ident = sample.digest([identity, trade.order, when])
             event = dict(
                 leg,
                 id=ident,

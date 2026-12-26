@@ -6,6 +6,8 @@ export async function readiness(signal: AbortSignal) {
   try {
     const { data, response } = await health(policy(signal))
     if (
+      data.matching === "unavailable" ||
+      data.core_ready === false ||
       data.diagnostic.scope !== "health" ||
       data.diagnostic.reason !== "ok" ||
       data.diagnostic.reference !== response.headers.get("X-PolySia-Reference") ||

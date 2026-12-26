@@ -373,15 +373,36 @@ class JointReplay(unittest.TestCase):
         revisions = self.drafts()
         earlier = uuid4()
         event = observation()
-        with patch("polysia.foundation.installed_release", return_value={"packages": {"nautilus-trader": "fixture-engine"}}):
-            reviewed(joint.create, earlier, revisions, "4.04", START, [event])
+        args = earlier, revisions, "4.04", START, [event, observation("second", received=200)]
+        with patch.object(joint, "schedule", wraps=joint.schedule) as build:
+            preview = joint.create(*args, review=joint.PREVIEW)
+            self.assertEqual(build.call_count, 1)
+        with patch("polysia.foundation.installed_release", return_value={"packages": {}}):
+            disabled = joint.create(*args, review=joint.PREVIEW)
+            self.assertFalse(disabled["activation_available"])
+            self.assertEqual(preview["review"], disabled["review"])
+            with self.assertRaisesRegex(RuntimeError, "Matching unavailable"):
+                joint.create(*args, review=preview["review"])
+        schedule = joint.schedule(*build.call_args.args)
+        for changed in (schedule[::-1], schedule[:2] + schedule[2:][::-1]):
+            with patch.object(joint, "schedule", return_value=changed):
+                with self.assertRaisesRegex(ValueError, "Shared terms changed"):
+                    joint.create(*args, review=preview["review"])
+            with self.assertRaises(SharedAccountMissing):
+                joint.report(earlier)
+        with patch.object(joint, "schedule", wraps=joint.schedule) as build:
+            joint.create(*args, review=preview["review"])
+            self.assertEqual(build.call_count, 1)
         snapshot = joint.report(earlier)
-        self.assertEqual(snapshot["config"]["engine"], "NautilusTrader fixture-engine")
+        self.assertEqual(snapshot["config"]["schedule"], schedule)
+        with (patch.object(joint, "schedule", side_effect=AssertionError),
+              patch("polysia.foundation.installed_release", return_value={"packages": {}})):
+            self.assertEqual(joint.create(*args, review=preview["review"]), earlier)
 
         current = reviewed(joint.create, uuid4(), revisions, "4.04", START, [event])
         current_engine = version("nautilus-trader")
         self.assertEqual(joint.report(current)["config"]["engine"], f"NautilusTrader {current_engine}")
-        self.assertEqual(reviewed(joint.create, earlier, revisions, "4.04", START, [event]), earlier)
+        self.assertEqual(reviewed(joint.create, *args), earlier)
         self.assertEqual(joint.report(earlier), snapshot)
 
     def complete(self, run):
@@ -392,7 +413,9 @@ class JointReplay(unittest.TestCase):
 
     def test_step_receipts_distinguish_interruption_report_failure_and_replay(self):
         from fastapi.testclient import TestClient
-        from polysia import joint_workspace
+        from queue import LifoQueue
+        from unittest.mock import Mock
+        from polysia import shadow_match_worker as worker
         from polysia.web import application
         run = uuid4()
         reviewed(joint.create, run, self.drafts(), "4.04", START, [observation()])
@@ -415,19 +438,34 @@ class JointReplay(unittest.TestCase):
             version = reservation["version"]
             self.assertEqual(post(dict(request,version=version)).status_code,409)
             posting = dict(request, version=version, step_id=str(uuid4()))
-            with patch.object(joint_workspace,"match_pool") as pool:
-                pool.submit.return_value.result.side_effect = joint_workspace.BrokenProcessPool("private text")
+            slot = LifoQueue(1)
+            pool = Mock(identity=worker.runtime())
+            pool.exited.return_value = False
+            slot.put(pool)
+            with (patch.object(worker, "_replay", slot), patch.object(worker, "_failed", False)):
+                pool.submit.return_value.result.side_effect = worker.BrokenProcessPool("private text")
                 reply = post(posting)
                 self.assertEqual(reply.json()["outcome"],"unknown")
                 self.assertNotIn("private text",reply.text)
                 pool.kill_workers.assert_called_once()
             self.assertEqual(joint.report(run),reservation)
-            with patch.object(joint_workspace,"match_pool") as pool:
-                def lose_reply(*,timeout):
-                    self.assertEqual(timeout,45)
-                    joint.advance(run,expected=version,intent_id=posting["step_id"])
+            # Exercise the actual spawned child. Discard its reply after SQL commit.
+            slot = LifoQueue(1)
+            slot.put(None)
+            with worker.process(slot) as pool:
+                self.addCleanup(pool.shutdown)
+            submit = pool.submit
+            def lose_reply(*args, **kwargs):
+                future = submit(*args, **kwargs)
+                result = future.result
+                def interrupted(*, timeout):
+                    self.assertEqual(timeout, 45)
+                    result(timeout=timeout)
                     raise TimeoutError
-                pool.submit.return_value.result.side_effect = lose_reply
+                future.result = interrupted
+                return future
+            with (patch.object(worker, "_replay", slot),
+                  patch.object(pool, "submit", side_effect=lose_reply)):
                 self.assertEqual(post(posting).json()["outcome"], "unknown")
             committed = joint.report(run)
             self.assertEqual(committed["state"]["cursor"],1)
@@ -455,7 +493,7 @@ class JointReplay(unittest.TestCase):
                 self.assertEqual(sum("UPDATE shadow_shared_accounts" in q for q in calls), 1)
                 calls.clear()
                 # The pending matcher may be occupied even though this step already committed.
-                with joint_workspace.MATCH_SLOT:
+                with patch.object(worker, "_replay", LifoQueue(1)):
                     self.assertEqual(post(command).json(), first)
                     self.assertLessEqual(len(calls), 2)
                     self.assertEqual(post(dict(command, version=first["current"]["version"],
@@ -782,6 +820,54 @@ class JointReplay(unittest.TestCase):
         self.assertEqual(D(lot["receivable_usd"]), 4)
         self.assertEqual(D(r["shared_spendable_usd"]), D("2.02"))
         self.assertEqual(D(self.complete(run)["shared_spendable_usd"]), D("6.02"))
+
+    def test_paused_claim_does_not_block_non_native_settlement_during_outage(self):
+        revs = self.drafts((A, B))
+        resolution = dict(id="resolved", leader=A, asset="YES01", side="RESOLVE",
+                          source_ms=START + 200, received_ms=START + 300, payout="1")
+        skipped = observation("paused", B, 60300)
+        run = reviewed(joint.create, uuid4(), revs, "4.04", START, [observation(), resolution, skipped])
+        self.assertEqual(joint.advance(run), "approved")
+        self.assertEqual(joint.advance(run), "matched")
+        joint.control(run, "pause", revs[1][0])
+        with patch.dict("os.environ", POLYSIA_MATCHING_DISABLED="1"):
+            self.assertEqual(joint.advance(run), "modeled resolution")
+            self.assertEqual(joint.advance(run), "paused or outside entry window")
+            report = joint.report(run)
+            self.assertEqual(D(report["shared_spendable_usd"]), D("6.02"))
+            self.assertIsNone(report["state"]["pending"])
+            self.assertEqual(sum(r["kind"] == "matched" for r in report["state"]["journal"]), 1)
+
+    def test_due_return_commits_without_consuming_an_eligible_sale_on_outage(self):
+        revs = self.drafts((A, B), policies=("exit_on_later_sale", "exit_on_later_sale"))
+        first = observation(condition="0x" + "4" * 64, outcome_index=1)
+        terms = dict(asset="YES02", condition="0x" + "3" * 64, outcome_index=1)
+        second = observation("second", B, 150, **terms)
+        resolution = dict(id="resolved", leader=A, asset="YES01", side="RESOLVE",
+                          source_ms=START + 200, received_ms=START + 300, payout="1")
+        resolution.update(condition=first["condition"], outcome_index=first["outcome_index"])
+        sale = observation("sale", B, 60300, side="SELL", price="0.49", **terms)
+        run = reviewed(joint.create, uuid4(), revs, "4.04", START, [first, second, resolution, sale])
+        for decision in ("approved", "matched", "approved", "matched", "modeled resolution"):
+            self.assertEqual(joint.advance(run), decision)
+        joint.control(run, "pause", revs[1][0])
+        before = joint.report(run)
+        step = dict(intent_id=str(uuid4()), expected=before["version"])
+        with patch.dict("os.environ", POLYSIA_MATCHING_DISABLED="1"):
+            outcome = joint.advance(run, **step)
+            self.assertEqual(outcome["decision"], "capital_return")
+            self.assertEqual(joint.advance(run, **step), outcome)
+            with self.assertRaisesRegex(RuntimeError, "Matching unavailable"):
+                joint.advance(run)
+        after = joint.report(run)
+        self.assertEqual(after["state"]["cursor"], before["state"]["cursor"])
+        self.assertIsNone(after["state"]["pending"])
+        self.assertEqual(D(after["shared_spendable_usd"]), 4)
+        self.assertEqual(joint.advance(run), "approved")
+        self.assertEqual(joint.advance(run), "matched")
+        history = joint.report(run)["state"]["journal"]
+        self.assertEqual(sum(r["kind"] == "capital_return" for r in history), 1)
+        self.assertEqual(history[-1]["order"]["side"], "SELL")
 
     def test_market_receipts_supersede_attached_books_before_strategy_decisions(self):
         revs = self.drafts((A, B))

@@ -50,7 +50,7 @@ class ShadowProperties(unittest.TestCase):
         db = Mock()
         terms = dict(leader="0x"+"1"*40, budget=Decimal("10"), entry=Decimal("5.00"),
                      policy="hold_to_resolution", start_ms=1000)
-        with patch.object(store, "validate_mode"), patch.object(store, "required_package_version", return_value="test"):
+        with patch.object(store, "validate_mode"):
             for source in ("public", "replay"):
                 with self.assertRaisesRegex(ValueError, "advanced rules"):
                     store.create(db, **terms, source=source,

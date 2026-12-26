@@ -7,7 +7,7 @@ from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
-from polysia import foundation, joint_forward, joint_workspace, clock, shadow_cycle, shadow_store, web
+from polysia import foundation, joint_forward, shadow_match_worker, clock, shadow_cycle, shadow_store, web
 from tests.research_fixture import post_reviewed, save_draft, save_selection, trade
 from tests.qa_database import database_enabled
 from tests.test_joint_shadow import START, observation
@@ -163,4 +163,4 @@ if __name__ == "__main__":
             print(json.dumps([name, response.request.url.path, response.request.method.lower(), response.json()]))
     finally:
         client.close()
-        joint_workspace.shutdown()
+        shadow_match_worker.shutdown()

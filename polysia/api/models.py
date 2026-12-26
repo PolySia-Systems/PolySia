@@ -270,7 +270,7 @@ class SearchGrant(Strict):
 
 
 class RecordingStatus(Strict):
-    status: Literal["missing", "clock", "outside", "invalid", "complete"]
+    status: Literal["missing", "clock", "outside", "invalid", "incomplete", "complete"]
     tested: int
     invalid: int
     limited: int

@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 HEALTH_ERRORS = {"unexpected_http_response", "app_unavailable", "unexpected_service",
                  "database_unavailable", "schema_missing", "schema_incompatible",
-                 "schema_uninitialized", "schema_mismatch", "runtime_package_missing"}
+                 "schema_uninitialized", "schema_mismatch", "runtime_package_missing", "matching_unavailable"}
 
 
 # The host can run independently of application dependencies. Only accept the known
@@ -32,6 +32,7 @@ HEALTH_ACTIONS = {
     "schema_uninitialized": SCHEMA_ACTION,
     "schema_incompatible": SCHEMA_ACTION,
     "schema_mismatch": SCHEMA_ACTION,
+    "matching_unavailable": "Check the locked engine and reconcile pending simulations.",
     "runtime_package_missing": "Check the installed release and rebuild its locked image.",
 }
 

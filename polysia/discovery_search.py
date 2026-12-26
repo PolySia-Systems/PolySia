@@ -1,6 +1,8 @@
 """Durable, finite grants for the bounded overall Predictions search."""
 
 from contextlib import contextmanager
+from copy import deepcopy
+from time import monotonic
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
@@ -24,6 +26,9 @@ import psycopg
 
 
 LEASE_MS = 45_000
+PUBLICATION_MS = 5_000
+# Separate from publication. Allow a final connection, hold and ticket settlement.
+TRIAL_CLEANUP_MS = 5_000
 INTERVAL_MS = 90_000
 MAX_SEARCHES = 16
 MAX_ACTIONS = 128
@@ -34,9 +39,18 @@ RETIRE_AT = f"""expires_ms + CASE WHEN (scope->>'cycles')::int >= {SCHEDULED_CYC
 NOW = "floor(extract(epoch FROM clock_timestamp())*1000)::bigint"
 
 
+def bound_trial_wait(db):
+    from polysia.shadow_match_worker import remaining
+    from polysia.foundation import STATEMENT_TIMEOUT_MS
+    timeout = min(STATEMENT_TIMEOUT_MS, max(1, int(remaining() * 1000)))
+    db.execute("SELECT set_config('statement_timeout', %s, true)", (str(timeout),))
+
+
 @contextmanager
-def locked():
+def locked(*, trial=False):
     with connect() as db, db.cursor(row_factory=dict_row) as cur:
+        if trial:
+            bound_trial_wait(db)
         # Serialize grant changes only. Public I/O never holds this lock.
         cur.execute("SELECT pg_advisory_xact_lock(81074006)")
         state = cur.execute(f"""SELECT instance_id::text AS lifetime, {NOW} AS now, held
@@ -299,14 +313,18 @@ class TrialPermit:
     identity: dict
     generation: int
     trial: ResearchTrial
+    bound_wait = staticmethod(bound_trial_wait)
 
     def check(self, db, *, final=False):
         """Do not hold admission or control locks during matching. Fence the commit after any wait."""
+        from polysia.shadow_match_worker import remaining
+        remaining()
         if final:
+            self.bound_wait(db)
             db.execute("SELECT singleton FROM read_policy WHERE singleton FOR SHARE")
             db.execute("SELECT id FROM discovery_searches WHERE id=%s FOR SHARE", (self.identity["search"],))
         row = db.execute(
-            f"""SELECT s.scope->'trial'
+            f"""SELECT s.scope->'trial',s.cycles
             FROM discovery_searches s CROSS JOIN schema_metadata m CROSS JOIN read_policy p
             WHERE s.id=%s AND s.lifetime=m.instance_id AND p.singleton AND NOT p.held
               AND s.generation=%s AND s.phase='running' AND s.created_ms<={NOW}
@@ -314,17 +332,19 @@ class TrialPermit:
               AND NOT ({INVALID_SEARCH})""",
             (self.identity["search"], self.generation),
         ).fetchone()
+        remaining()
         if not row or row[0] != self.trial.model_dump():
             raise conflict()
+        return row[1] + 1
 
 
 def reserve_trial(search, generation, trial, address, start, tapes):
     """The committed run itself is the debit. Allocate all arms or none, even on a lost reply."""
-    from polysia import shadow_store
+    from polysia import shadow_match_worker, shadow_store
 
     identity = dict(search=str(search), input=sample.digest(tapes))
     grant = TrialPermit(identity, generation, trial)
-    with locked() as (cur, _):
+    with shadow_match_worker.poll_slot(research=True), locked(trial=True) as (cur, _):
         db = cur.connection
         grant.check(db)
         runs = db.execute(
@@ -451,7 +471,7 @@ def archive(cur, row, keys, receipts, frame, due, work, old, previous_trade):
         counts = [v["status"] for v in meter["wallets"].values()]
         summary["recording"] = dict(status=meter["status"], tested=counts.count("tested"),
                                     invalid=counts.count("invalid"), limited=counts.count("capacity"),
-                                    incomplete=counts.count("coverage"))
+                                    incomplete=sum(s not in ("tested", "capacity", "invalid") for s in counts))
     plan["retained_bytes"] = retained_bytes(cur, row["id"], parts)
     started = row["lease_ms"]-LEASE_MS
     # Allow one normal execution lease from each fixed due time. A late
@@ -622,7 +642,17 @@ def checkpoint(search, generation, index, page, work=None):
                 (Jsonb(facts), key, PAGE_BYTES, key)).fetchone()
             return key if stored["ok"] else None
         key = retain(page)
-        if not key and "peer_inputs" in page and "recording" not in page:
+        if not key and work and work.public_base is not None:
+            wallets = {a: dict(status="storage") for a in page["recording"]["wallets"]}
+            base = work.public_base
+            for address, item in base.get("automatic", {}).items():
+                if "window" in page["automatic"][address]:
+                    item["window"] = page["automatic"][address]["window"]
+            page = dict(base, recording=dict(status="incomplete", wallets=wallets))
+            work.timing = None
+            discovery_review.qualify(page, previous_page, seal, now, row["cycles"] + 1)
+            key = retain(page)
+        if not key and "peer_inputs" in page:
             key = retain({k: v for k,v in page.items() if k != "peer_inputs"})
         if not key:
             raise WorkspaceError(Failure.UNAVAILABLE, "The evidence exceeds the storage limit.", "storage")
@@ -645,6 +675,10 @@ def checkpoint(search, generation, index, page, work=None):
             archive(cur, row, keys, (all_time, weekly, events), frame,
                     due if repeat and due < row["expires_ms"] else None, work,
                     old if old is not None else prior_cycle(cur, row), previous_page)
+        finished = cur.execute(f"SELECT {NOW} AS ms").fetchone()["ms"]
+        if (not row["created_ms"] <= finished < min(row["expires_ms"], row["lease_ms"])
+                or not current_pages([all_time, weekly, events], finished)):
+            raise conflict()
         cur.execute("""UPDATE public.discovery_searches SET phase=%s,reason='',lease_ms=0,due_ms=%s,
             checkpoint='[]',published=%s,cycles=cycles+1 WHERE id=%s""",
             ("ready" if repeat else "complete", due, Jsonb(keys), search))
@@ -656,6 +690,7 @@ def checkpoint(search, generation, index, page, work=None):
 
 def complete_sample(search,generation,page,work=None):
     """Do the expensive reads outside the grant lock. Check the lease again at commit."""
+    started = monotonic()
     with locked() as (cur,state):
         row = cur.execute(VALIDATED + " WHERE s.id=%s FOR UPDATE OF s", (search,)).fetchone()
         if not row or row["invalid"]:
@@ -676,6 +711,10 @@ def complete_sample(search,generation,page,work=None):
         settlements=row["scope"].get("settlements",False)
         enrich=row["scope"].get("enrich",False)
         trial = row["scope"].get("trial")
+        if trial:
+            expires = min(row["expires_ms"], row["lease_ms"],
+                          *(datetime_ms(p) + data.FRESH_SECONDS * 1000 for p in [*boards, page]))
+            deadline = started + (expires - state["now"] - PUBLICATION_MS - TRIAL_CLEANUP_MS) / 1000
         tracked = []
         if enrich and row["cycles"] and row["scope"]["cycles"] >= SCHEDULED_CYCLES:
             item = cur.execute("SELECT record,revision FROM discovery_history WHERE search_id=%s AND cycle=%s",
@@ -700,10 +739,13 @@ def complete_sample(search,generation,page,work=None):
         if trial:
             if work:
                 work.processing()
+                work.public_base = page
+            page = deepcopy(page)
             terms = ResearchTrial.model_validate(trial)
             discovery_trials.capture(
                 search, terms, [*tracked, *page.get("automatic", {})], page, prior, datetime_ms(page),
-                reserve=partial(reserve_trial, search, generation, terms), work=work,
+                reserve=partial(reserve_trial, search, generation, terms), work=work, deadline=deadline,
+                permit=TrialPermit(dict(search=str(search)), generation, terms),
             )
         return page
 

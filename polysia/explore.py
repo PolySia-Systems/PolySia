@@ -20,7 +20,7 @@ from polysia import discovery_data as data, discovery_sample, discovery_workspac
 from polysia.strategy_policy import EXIT_ON_LATER_SALE
 from polysia.shadow_capacity import entry_capacity, sale_capacity
 from polysia.pricing import MAX_AMOUNT, SIZE_PLACES, PriceIssue, number, milliseconds, MAX_DELAY_MS, MAX_INTENTS, executable_price, fee, fixed_entry
-from polysia.public_identity import public_trade_key, decimal_text
+from polysia.public_identity import public_trade_key, trade_facts
 from polysia.errors import Failure, WorkspaceError
 
 FAMILIES = {"predictions": "overall", "combos": "combos", "perps": None}
@@ -148,8 +148,8 @@ def market_sample(address,policy):
         buy = next((p for p in page.items if isinstance(p,TradeActivity) and p.side=="BUY"),None)
         if buy is None:
             return dict(sample,reason="No supported binary buy in the ten most recent wallet activity rows.")
-        trade = dict(transaction=str(buy.transaction_hash),side=str(buy.side),asset=str(buy.asset_id),
-                     shares=decimal_text(buy.shares),price=decimal_text(buy.price))
+        trade = trade_facts(buy, buy.shares)
+        trade["transaction"] = str(buy.transaction_hash)  # Keep the original sample spelling.
         # A provider Decimal may be negative or outside the bounded plain
         # representation. Reject just that wallet before caching or capturing it.
         for value, maximum in ((trade["price"], Decimal(1)), (trade["shares"], MAX_AMOUNT)):

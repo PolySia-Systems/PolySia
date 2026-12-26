@@ -10,6 +10,7 @@ import re
 
 import psycopg
 
+from polysia.errors import EngineUnavailable
 from polysia.lifetime import instance_stamp
 from polysia.storage_schema import CATALOG_ISSUES, CONTROLS, SCHEMA_VERSION
 
@@ -32,8 +33,11 @@ def control_stamp(db, scope, target, facts):
     return instance_stamp(database_instance(db), scope, target, facts)
 
 
+STATEMENT_TIMEOUT_MS = 5000
+
+
 def database():
-    return psycopg.connect(connect_timeout=3, options="-c statement_timeout=5000")
+    return psycopg.connect(connect_timeout=3, options=f"-c statement_timeout={STATEMENT_TIMEOUT_MS}")
 
 
 WORKSPACE_STATE = Path("/run/polysia-update/state")
@@ -73,7 +77,9 @@ def installed_release():
     for package in ("nautilus-trader", "polymarket-client"):
         try:
             packages[package] = version(package)
-        except PackageNotFoundError:
+        except (PackageNotFoundError, OSError, KeyError, UnicodeError):
+            # A damaged dist-info directory can outlive its metadata or version.
+            # Keep the independent package visible for core readiness.
             packages[package] = None
     return {"source_revision": revision if re.fullmatch(r"[a-f0-9]{40}", revision) else None,
             "packages": packages}
@@ -82,7 +88,7 @@ def installed_release():
 def required_package_version(package):
     installed_version = installed_release()["packages"][package]
     if not installed_version:
-        raise RuntimeError(f"Missing installed package identity for {package}. Rebuild the locked application image.")
+        raise EngineUnavailable(f"Missing installed package identity for {package}. Rebuild the locked application image.")
     return installed_version
 
 
@@ -104,18 +110,30 @@ def storage_status(db):
     return dict(ready=True, schema=SCHEMA_VERSION)
 
 
+# Session ownership makes a supervisor outage visible to the app without
+# granting the worker a writable host mount or creating persistent state.
+MATCHING_OUTAGE = 81074048
+
+
 def status():
     validate_mode()
     state = {"application": "polysia", "environment": os.getenv("POLYSIA_ENVIRONMENT_NAME"),
              "mode": "shadow", "live_enabled": False, "python": platform.python_version(),
              "release": installed_release()}
     missing = [name for name, installed in state["release"]["packages"].items() if not installed]
-    if missing:
-        return dict(state, ready=False, error="runtime_package_missing", components=missing)
     try:
         with database() as db:
             db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
             state["database"] = db.info.parameter_status("server_version")
-            return dict(state, **storage_status(db))
+            storage = storage_status(db)
+            state["core_ready"] = storage["ready"] and "polymarket-client" not in missing
+            if missing:
+                return dict(state, ready=False, error="runtime_package_missing", components=missing)
+            if storage["ready"] and db.execute("""SELECT EXISTS (SELECT FROM pg_locks
+                    WHERE locktype='advisory' AND classid=0 AND objid=%s AND objsubid=1 AND granted
+                      AND database=(SELECT oid FROM pg_database WHERE datname=current_database()))""",
+                    (MATCHING_OUTAGE,)).fetchone()[0]:
+                return dict(state, **(storage | dict(ready=False, error="matching_unavailable")))
+            return dict(state, **storage)
     except psycopg.Error:
         return dict(state, ready=False, error="database_unavailable")

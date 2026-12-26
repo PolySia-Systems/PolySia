@@ -81,7 +81,12 @@ const explanation = new Map([
   ["uncertainty", "The evidence is too weak to distinguish an advantage."],
   ["concentration", "One event accounts for the advantage."],
   ["age", "A new period is needed."],
-  ["capacity", "Check the local run limit and available storage."],
+  ["capacity", "Check available matching slots, run limits and storage."],
+  ["deadline", "Too little time remained to finish the trial safely."],
+  ["storage", "Trial details exceeded the page limit. Inspect the saved runs."],
+  ["engine", "Matching unavailable. Check Operations before reviewing the run."],
+  ["reconcile", "Simulation evidence conflicts. Reconcile the original journal."],
+  ["interrupted", "Trial interrupted. Check the original reservation and journal."],
   ["invalid", "Check the recording for conflicting or invalid inputs."],
   ["clock", "Check the recording dates and receipt times."],
 ])

@@ -16,6 +16,8 @@ from pydantic import Field, TypeAdapter
 from polysia import account_access as access, pricing, strategy_policy as policy
 from polysia.draft_records import reviewed_draft
 from polysia.errors import Failure, WorkspaceError
+from polysia import shadow_match_worker
+from polysia.errors import EngineUnavailable
 from polysia.foundation import connect, database_instance, validate_mode
 from polysia.lifetime import instance_stamp
 from polysia.execution_report import (
@@ -504,6 +506,7 @@ def reduction(subject,grant,draft_id,opening,venue,private,event,book,others,fil
     order = dict(id=prior["order"]["id"] if prior else identity or str(uuid4()),asset=asset,side="SELL",
                  size=stamp(size),limit=stamp(limit),book=book,book_model="L2_MBP")
     return dict(mode="live",environment="isolated",wallet=subject.wallet,subject=subject.model_dump(),
+                matching=shadow_match_worker.binding(dict(mode="live", book_model="L2_MBP")),
                 draft=draft_id,revision=opened["revision"],terms_id=opened["terms_id"],terms=draft,
                 mandate=grant.reference,generation=grant.generation,control=revision,source_action=event["id"],
                 condition=opened["condition"],venue=venue.model_dump(exclude_unset=True),order=order,
@@ -529,10 +532,19 @@ def turnover(entries,fills):
 def matcher():
     """Only the isolated order path needs the native engine. Recovery remains independent."""
     try:
-        from polysia.shadow_match import match_history
-    except (ImportError, OSError):
+        shadow_match_worker.capability()
+        return shadow_match_worker.exercise
+    except EngineUnavailable:
         return None
-    return match_history
+
+
+def check_matching(approved):
+    require(approved["order"]["book_model"] == "L2_MBP" and
+            approved.get("matching") == shadow_match_worker.binding(dict(mode="live", book_model="L2_MBP")),
+            "Execution engine unavailable or incompatible")
+    match = matcher()
+    require(match is not None, "Execution engine unavailable")
+    return match
 
 
 def check_action(grant, opening, paused, stopped):
@@ -660,6 +672,14 @@ def entry_opening(lots, asset, draft, digest, retained):
     return key, lot.basis()
 
 
+def check_opening(entries, opening, venue):
+    if opening:
+        for *_, approved in entries:
+            if approved["position_id"] == opening:
+                check_matching(approved)
+                require(approved["venue"]["fee_rate"] == venue.fee_rate, "Historical fee basis differs")
+
+
 def calculate(db, peer, subject, draft_id, venue, private, *, prior=None, identity=None, opening=None):
     funds,positions,_,snapshot = private
     (revision,_,paused,generation,stopped),owner,grant = authorized_position(db,peer,subject,lock=True)
@@ -692,6 +712,7 @@ def calculate(db, peer, subject, draft_id, venue, private, *, prior=None, identi
     check_private(peer,subject,private)
     lots = verified_inventory(others,fills,positions,funds,asset)
     if opening:
+        check_opening(others, opening, venue)
         return reduction(subject,grant,draft_id,opening,venue,private,event,book,others,fills,prior,identity,revision,owner,lots,
                          signals,trigger)
     require(grant.strategies.get(draft_id)==digest and event["leader"]==draft["address"]
@@ -701,9 +722,11 @@ def calculate(db, peer, subject, draft_id, venue, private, *, prior=None, identi
     uncommitted = D(funds.available)-(used-included)
     size, limit, debit, charge, window = entry_cost(grant, draft, venue, others, fills, lots, uncommitted, used, prior)
     opening_id, basis = entry_opening(lots, asset, draft, digest, retained)
+    check_opening(others, opening_id, venue)
     order = dict(id=prior["order"]["id"] if prior else identity or str(uuid4()), asset=asset, side="BUY", size=stamp(size),
                  limit=stamp(limit), book=book, book_model="L2_MBP")
     return dict(mode="live",environment="isolated",wallet=subject.wallet,subject=subject.model_dump(),
+                matching=shadow_match_worker.binding(dict(mode="live", book_model="L2_MBP")),
                 draft=draft_id,revision=draft["revision"],terms_id=digest,terms=draft,
                 mandate=grant.reference,generation=generation,control=revision,source_action=event["id"],
                 condition=condition_key(event["condition"]),venue=venue.model_dump(exclude_unset=True),order=order,
@@ -731,6 +754,8 @@ def reserve(peer,subject,draft_id,venue,*,review=None):
             require(stamp_id==review.review and review.terms_id==approval["terms_id"]
                     and review.revision==approval["revision"], "Review expired. Check current costs and permission.")
         identity = approval["order"]["id"]
+        check_matching(approval)
+        shadow_match_worker.prepare(dict(mode="live", book_model="L2_MBP", matching=approval["matching"]))
         inserted = db.execute("""INSERT INTO execution_intents VALUES (%s,%s,%s,%s,'reserved',%s,%s)
                               ON CONFLICT(wallet,draft,source_action) DO NOTHING""",
                               (identity,subject.wallet,draft_id,approval["source_action"],approval["reserve"],Jsonb(approval)))
@@ -791,6 +816,7 @@ class FinalAdmission:
                     and market_facts(fresh["venue"]["signal"])==market_facts(expected["signal"])
                     and all(fresh["venue"][k]==expected[k] for k in
                             ("fee_rate","cash_min","route","expires_ms")), "Approved economics changed")
+            check_matching(approved)
             check_dispatch(expected, fresh["venue"]["earliest_ms"], fresh["venue"]["latest_ms"],
                            RouteCheck.model_validate(fresh["venue"]["restriction"]))
             check_private(peer,subject,private)
@@ -802,8 +828,6 @@ class FinalAdmission:
 
 def dispatch(peer,subject,identity):
     validate_mode()
-    match_history = matcher()
-    require(match_history is not None, "Execution engine unavailable")
     with connect() as db:
         position(db,peer,subject)
         status, approved = original(db,subject,identity)
@@ -817,10 +841,12 @@ def dispatch(peer,subject,identity):
                     JOIN execution_events e ON i.id=e.intent AND e.evidence->>'kind'='native'
                     WHERE i.wallet=%s AND i.approved->>'position_id'=%s
                     ORDER BY e.seq""",(subject.wallet,opening)):
+                check_matching(previous)
                 require(previous["venue"]["fee_rate"]==approved["venue"]["fee_rate"],
                         "Historical fee basis differs")
                 history.append(dict(previous["order"],result=receipt["result"]))
             require(history and history[0]["id"]==opening,"No verified opening receipt")
+    match_history = check_matching(approved)
     gate = FinalAdmission(peer,subject,approved)
     result = match_history([*history,approved["order"]],approved["terms"]["budget_usd"] if history
                            else approved["reserve"],final=gate)
@@ -833,6 +859,7 @@ def dispatch(peer,subject,identity):
         raise Withheld(gate.refusal)
     with connect() as db:
         record(db,subject.wallet,"native:"+identity,dict(kind="native",result=result,
+               **shadow_match_worker.matched_by(),
                cancelled="OrderCanceled" in result["events"]),identity)
     peer.observe_native(subject,identity,result)
     return reconcile(peer,subject,identity)

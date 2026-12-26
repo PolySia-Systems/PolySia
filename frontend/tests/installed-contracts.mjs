@@ -75,6 +75,16 @@ function reject(name, change) {
   assert.equal(checks[name](damaged), false, name + " accepted " + change)
 }
 
+const producer = examples.ready.release.source_revision
+const firstMatch = (data) => data.journal.find((row) => row.kind === "matched").evidence
+assert.equal(firstMatch(lifetime).matched_by, producer)
+assert.equal(replay.state.journal[1].matched_by, producer)
+reject("lifetime", (data) => (firstMatch(data).matched_by = "unknown"))
+reject("replay", (data) => (data.state.journal[1].matched_by = "unknown"))
+const historical = structuredClone(lifetime)
+delete firstMatch(historical).matched_by
+assert.ok(checks.lifetime(historical))
+
 // A level is either quoted with its depth or unavailable. Missing and null both
 // represent absence. Zero depth is observable even when execution is impossible.
 const levels = [
@@ -188,6 +198,7 @@ for (const [index, side, level, opposite] of [
     "gross_usd",
     "fee_usd",
     "cash_after_usd",
+    "matched_by",
   ])
     delete receipt[key]
   receipt.financial_effect = "cancel"

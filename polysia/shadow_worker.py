@@ -10,8 +10,9 @@ from time import monotonic, sleep
 import psycopg
 
 from polysia.foundation import MaintenanceActive, connect, validate_mode
-from polysia import diagnostics, joint_forward
+from polysia import diagnostics, joint_forward, shadow_match_worker
 from polysia.shadow_public import poll
+from polysia.errors import EngineUnavailable, MatchConflict, MatchInterrupted
 from polysia.operating import POLL_INTERVAL_MS, READER_LIMIT, ObsoletePoll
 
 
@@ -22,9 +23,12 @@ def poll_one(row):
     run_id, generation, shared = row
     with diagnostics.operation("worker", "shadow_poll") as sample:
         try:
-            result = joint_forward.poll(run_id, generation) if shared else poll(run_id, generation=generation)
+            with shadow_match_worker.poll_slot():
+                result = joint_forward.poll(run_id, generation) if shared else poll(run_id, generation=generation)
         except ObsoletePoll:
             result = dict(deferred="subscription or worker ownership changed")
+        except (EngineUnavailable, MatchConflict, MatchInterrupted) as exc:
+            result = dict(error=type(exc).__name__, next_action="inspect the locked engine and reconcile pending work")
         except (RuntimeError, ValueError, psycopg.Error) as exc:
             # Keep independent runs eligible. A failed operation retains its durable commitments.
             result = dict(error=type(exc).__name__, next_action="inspect run status, gap and pending intent")
@@ -64,6 +68,11 @@ def serve(cycles, enable_monitoring, *, discretionary=None):
     stopping = Event()
     previous = signal.signal(signal.SIGTERM, lambda *_: stopping.set())
     try:
+        # App startup owns schema initialization. Never scan an uninitialized database.
+        from polysia.foundation import status
+        while not status().get("core_ready"):
+            if stopping.wait(2):
+                return
         providers = enable_monitoring("polysia-shadow-worker")
         try:
             return run(cycles, stopping=stopping, discretionary=discretionary)
@@ -99,6 +108,7 @@ def run(cycles=1, *, stopping=None, discretionary=None):
             resources.enter_context(worker_connections())
 
     research = None
+    outage = None
     with ExitStack() as resources, ThreadPoolExecutor(max_workers=READER_LIMIT+int(discretionary is not None), initializer=initialize) as pool:
         while (cycles > 0 if stopping is None else not stopping.is_set()):
             started = monotonic()
@@ -107,6 +117,12 @@ def run(cycles=1, *, stopping=None, discretionary=None):
                 with diagnostics.operation("worker", "subscription_scan") as scan:
                     try:
                         rows = subscriptions()
+                        if stopping is not None and not shadow_match_worker.available():
+                            from polysia.foundation import database, MATCHING_OUTAGE
+                            if outage is None or outage.closed:
+                                outage = resources.enter_context(database())
+                                outage.autocommit = True
+                                outage.execute("SELECT pg_advisory_lock_shared(%s)", (MATCHING_OUTAGE,))
                     except MaintenanceActive:
                         scan.result("deferred")
                         raise

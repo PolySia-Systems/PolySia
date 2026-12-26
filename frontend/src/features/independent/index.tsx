@@ -419,7 +419,12 @@ function Detail({ id, activity }: { id: string; activity: ControlActivity }) {
             </p>
           )}
           <p>
-            Simulation started {utc(config.start_ms)} · Engine {config.engine_version}
+            Simulation started {utc(config.start_ms)} · Original engine {config.engine_version}
+          </p>
+          <p>
+            {config.matching
+              ? "Check Operations for current availability. Matching rechecks this run’s terms."
+              : "Matching held. Inspect the original journal before starting a new run."}
           </p>
           <p>Lifetime coverage at export</p>
           <Coverage value={now.observation_coverage} />

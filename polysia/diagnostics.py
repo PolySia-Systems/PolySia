@@ -58,6 +58,7 @@ ACTIONS = {
     "schema_incompatible": "Check /health and the installed host status for the schema and release.",
     "schema_uninitialized": "Check /health and the installed host status for the schema and release.",
     "schema_mismatch": "Check /health and the installed host status for the schema and release.",
+    "matching_unavailable": "Check the locked engine and reconcile pending simulations.",
     "runtime_package_missing": "Check the installed release and rebuild its locked image.",
     "failed": "Inspect the affected service and read back its current state.",
 }

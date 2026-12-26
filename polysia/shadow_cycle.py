@@ -1,6 +1,6 @@
 """One bounded Shadow run. PostgreSQL owns approvals and cash, Nautilus owns matching."""
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from decimal import Decimal
 from typing import NamedTuple
 from uuid import UUID, uuid4
@@ -8,6 +8,8 @@ from uuid import UUID, uuid4
 from psycopg.types.json import Jsonb
 
 from polysia.strategy_policy import EXIT_ON_LATER_SALE
+from polysia import shadow_match_worker
+from polysia.errors import EngineUnavailable, MatchCapacity, MatchConflict, MatchInterrupted
 from polysia.foundation import connect, validate_mode
 from polysia.public_identity import condition_key, outcome_key, sale_policy_identity, ambiguous_sale, public_trade_key, same_source_facts
 from polysia.shadow_capacity import omitted_sale, ordinary_room, quarantined_future_sale, remember_omitted_sale
@@ -17,7 +19,7 @@ from polysia.clock import now_ms
 from polysia.operating import PollOwner, check_generation
 from polysia.shadow_store import append, cancel_unsent, check_control, control_version, read, replay_terms, save
 
-from polysia.pricing import TARGET_SHORTFALL, SIZE_PLACES, MAX_DELAY_MS, MAX_INTENTS, fresh_evidence, executable_price, fee, entry_target, number, timestamp
+from polysia.pricing import TARGET_SHORTFALL, SIZE_PLACES, MAX_DELAY_MS, MAX_INTENTS, fresh_evidence, executable_price, fill_totals, entry_target, number, timestamp
 
 D = Decimal
 MAX_OBSERVATIONS = 512
@@ -89,6 +91,7 @@ def control(run_id, action, replay_ms=None, reason=None, *, generation=None, pub
             cancel_unsent(db, run_id, state, action, when)
             changes["gap" if action == "gap" else "paused"] = True
         elif action == "resume":
+            shadow_match_worker.compatible(cfg)
             # Never trade observations collected before this new cutoff.
             if blocker := resume_blocker(state):
                 raise ValueError(blocker)
@@ -203,8 +206,29 @@ def _record(run_id, event, source, superseded, generation, permit):
             raise ValueError("Input source or leader differs from run snapshot")
         if cfg["policy"] == EXIT_ON_LATER_SALE:
             require_sale_terms(event)
-        decision = _record_locked(db, run_id, cfg, state, event, source, superseded)
-        return decision, decision == "recorded" and bool(state["pending"])
+        when = event["received_ms"]
+        isolate = (event["side"] in ("BUY", "SELL")
+                   and any(item["due_ms"] <= when for item in state["receivables"]))
+
+        # Keep the original row lock and the final permit check outside the
+        # savepoint. Only a clock already admitted by the writer can settle.
+        prior = len(state["receivables"])
+        try:
+            with db.transaction() if isolate else nullcontext():
+                decision = _record_locked(db, run_id, cfg, state, event, source, superseded)
+            return decision, decision == "recorded" and bool(state["pending"])
+        except (EngineUnavailable, MatchCapacity, MatchInterrupted) as error:
+            if not isolate or len(state["receivables"]) >= prior:
+                raise
+            # Discard the failed delivery and all tentative capacity changes.
+            # Advance the clock so earlier orders cannot spend a later return.
+            _, original = read(db, run_id)
+            if not settle_due(db, run_id, original, when):
+                raise
+            original["cursor_ms"] = when
+            save(db, run_id, original)
+            refusal = error
+    raise refusal
 
 
 def _record_locked(db, run_id, cfg, state, event, source, superseded):
@@ -486,6 +510,9 @@ def decide(db, run_id, cfg, state, event, superseded):
         reserve = D(0)
         if size < minimum:
             return "rounded size below market minimum"
+    shadow_match_worker.prepare(cfg)
+    if cfg["source"] == "public" and not fresh_evidence(event["source_ms"], book, when, now_ms()):
+        return "expired signal or follower book before matching"
     if cfg["policy"] == EXIT_ON_LATER_SALE:
         limits = cfg["capacity"]
         if side == "BUY":
@@ -531,8 +558,6 @@ def recover(run_id, *, generation=None, permit=None):
 
 def recover_locked(db, run_id, cfg, state):
     """Complete an earlier approved local match under the same row lock."""
-    from polysia.shadow_match_worker import match
-
     if not state["pending"]:
         return "idle"
     pending = UUID(state["pending"])
@@ -541,22 +566,22 @@ def recover_locked(db, run_id, cfg, state):
     history = [dict(old, result=res) for old, res in db.execute(
         "SELECT intent,result FROM shadow_intents WHERE run_id=%s AND asset=%s AND result IS NOT NULL "
         "AND NOT(result ? 'suppressed') ORDER BY seq", (run_id, intent["asset"]))]
+    shadow_match_worker.compatible(cfg)
     checked = now_ms() if cfg["source"] == "public" else intent["received_ms"]
     if not fresh_evidence(intent["source_entry_ms"], intent["book"], intent["received_ms"], checked):
         cancel_unsent(db, run_id, state, "expired signal or follower book before matching", checked, include_sale=True)
         save(db, run_id, state)
         return "expired"
-    result = match([*history, intent], cfg["budget"], **({"research": True} if "research" in cfg else {}))
-    fills = result["fills"]
-    size = sum((D(f["size"]) for f in fills), D(0))
-    gross = sum((D(f["size"]) * D(f["price"]) for f in fills), D(0))
-    cost = fee(gross)
+    if intent.get("book_model") != cfg["book_model"]:
+        raise ValueError("Incompatible matching model in approved reservation")
+    result = shadow_match_worker.match([*history, intent], cfg["budget"], **({"research": True} if "research" in cfg else {}))
+    size, gross, cost = fill_totals(result["fills"])
     if size > D(intent["size"]) or D(state["reserved"]) != D(intent["reserve"]):
-        raise RuntimeError("Engine fills or reservation do not reconcile")
+        raise MatchConflict("Engine fills or reservation do not reconcile")
     cash = D(state["cash"])
     if intent["side"] == "BUY":
         if gross + cost > D(state["reserved"]) or gross + cost > cash:
-            raise RuntimeError("Buy exceeds reserved cash")
+            raise MatchConflict("Buy exceeds reserved cash")
         cash -= gross + cost
         state["lots"][intent["asset"]] = dict(original_size=str(size), size=str(size),
                                              source_entry_ms=intent["source_entry_ms"],
@@ -565,12 +590,13 @@ def recover_locked(db, run_id, cfg, state):
     else:
         lot = state["lots"][intent["asset"]]
         if size > D(lot["size"]):
-            raise RuntimeError("Sale exceeds attributable shares")
+            raise MatchConflict("Sale exceeds attributable shares")
         lot["size"] = str(D(lot["size"]) - size)
         cash += gross - cost
     state.update(pending=None, cash=format(cash, "f"), reserved="0", fees=str(D(state["fees"]) + cost))
     db.execute("UPDATE shadow_intents SET result=%s WHERE id=%s", (Jsonb(result), pending))
     save(db, run_id, state)
     append(db, run_id, "matched", intent["received_ms"], dict(intent_id=str(pending), result=result,
+           **shadow_match_worker.matched_by(),
            gross_usd=str(gross), fee_usd=str(cost), settled_cash_usd=format(cash, "f")))
     return result

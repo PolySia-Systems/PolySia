@@ -184,7 +184,8 @@ class Execution(TestCase):
             with self.assertRaisesRegex(run.Withheld,"[Ii]ntervention"):
                 self.reserve()
             self.assertFalse(run.inspect(p,s,activity=True).can_increase)
-        with patch.dict("sys.modules",{"polysia.shadow_match":None}):
+        with (patch.dict("sys.modules",{"polysia.shadow_match":None}),
+              patch.object(run.shadow_match_worker, "_failed", False)):
             with self.assertRaisesRegex(run.Withheld,"[Ee]ngine"):
                 self.reserve()
             report = run.inspect(p,s,activity=True)
@@ -206,6 +207,7 @@ class Execution(TestCase):
         self.assertEqual(p.admissions,[identity])
 
     def test_same_revision_rehearsal_requires_separate_authority_and_original_costs(self):
+        from unittest.mock import patch
         from fastapi.testclient import TestClient
         from polysia.web import application
         app = application()
@@ -233,7 +235,9 @@ class Execution(TestCase):
             self.assertFalse(p.admissions)
             p.venue.fee_rate = "0.02"
             p.lost = True
-            post("command",command,503)
+            with patch.object(run.shadow_match_worker, "_admit", wraps=run.shadow_match_worker._admit) as admission:
+                post("command",command,503)
+                admission.assert_called_once()
             read = post("activity",s.model_dump())
             self.assertEqual((read["committed"],read["orders"][0]["status"]),("2.777500","uncertain"))
             stop = dict(subject=s.model_dump(),control=1,action="stop",operation=ref())
@@ -670,6 +674,13 @@ print(json.dumps([report.model_dump(),quote.model_dump()]))
         with self.assertRaisesRegex(run.Withheld,"inventory"):
             run.preview(p,second)
         p.owned = "6"
+        from unittest.mock import patch
+        with patch.object(run.shadow_match_worker, "binding", return_value="b" * 64):
+            with self.assertRaisesRegex(run.Withheld, "incompatible"):
+                run.preview(p, second)
+            with patch.object(p, "venue", p.venue), self.assertRaisesRegex(run.Withheld, "incompatible"):
+                run.preview(p, offer("25", first, before="100"))
+        self.assertEqual(p.admissions, [first])
         take(second,"6")
         with self.assertRaises(run.Withheld):
             run.preview(p,second)

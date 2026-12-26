@@ -6,11 +6,12 @@ from decimal import Decimal
 from enum import Enum
 from uuid import UUID, uuid4
 
+import psycopg
 from psycopg.types.json import Jsonb
 
-from polysia import clock
+from polysia import clock, shadow_match_worker
 from polysia.draft_records import locked_draft
-from polysia.errors import RunMissing
+from polysia.errors import EngineUnavailable, MatchConflict, MatchInterrupted, RunMissing
 from polysia.operating import PollOwner, READER_LIMIT
 from polysia.strategy_policy import EXIT_ON_LATER_SALE, EXIT_POLICIES, affordable
 from polysia.foundation import connect, control_stamp, database_instance, required_package_version, validate_mode
@@ -72,6 +73,8 @@ def replay_terms(db, run_id):
 
 
 def read(db, run_id, *, locked=False, permit=None):
+    if locked and permit is not None:
+        permit.bound_wait(db)
     row = db.execute("SELECT config,state FROM shadow_runs WHERE id=%s" + (" FOR UPDATE" if locked else ""),
                      (run_id,)).fetchone()
     if not row:
@@ -132,6 +135,8 @@ def create(db, *, leader, budget, entry, policy, source, start_ms, draft=None, s
                  pending=None, last_poll_ms=None, supervised=False, generation=0, last_attempt_ms=None)
     if policy == EXIT_ON_LATER_SALE:
         state["admission"] = dict(window=0, observations=0, bytes=0, entries=0, omitted_deliveries=0)
+    config["matching"] = shadow_match_worker.binding(config)
+    shadow_match_worker.prepare(config)
     db.execute("INSERT INTO shadow_runs VALUES (%s,%s,%s)", (run_id, Jsonb(config), Jsonb(state)))
     append(db, run_id, "activated", start_ms, config)
     return run_id
@@ -144,7 +149,13 @@ class PollLedger(Enum):
     SHARED = "shadow_shared_accounts"
 
     def claim(self, db, run, state, generation, started):
-        owner = PollOwner(generation, str(uuid4()))
+        # The caller owns the poll advisory lock and has checked the generation
+        # under FOR UPDATE. An abandoned supervised token cannot be overwritten:
+        # the previous owner may have lost the transaction that stopped matching.
+        if state.get("supervised") and state.get("poll_token") is not None:
+            self._stop(db, run, state)
+            return None
+        owner = PollOwner(state["generation"] if state.get("supervised") else generation, str(uuid4()))
         patch = {"poll_token": owner.token}
         if started is not None:
             patch["last_attempt_ms"] = started
@@ -152,14 +163,49 @@ class PollLedger(Enum):
         state.update(patch)
         return owner
 
+    def _stop(self, db, run, state):
+        """Under the owner lock, preserve the original intent and reservation."""
+        when = clock.now_ms()
+        state.update(supervised=False, generation=state["generation"] + 1,
+                     last_attempt_ms=None, poll_token=None)
+        if self is PollLedger.INDEPENDENT:
+            state.update(paused=True, floor_ms=max(state["floor_ms"], when))
+            append(db, run, "subscription_stopped", when,
+                   dict(generation=state["generation"], paused=True))
+        else:
+            for member in state["members"].values():
+                member.update(paused=True, floor_ms=max(member["floor_ms"], when))
+            state["controls"].append(dict(action="unsupervise", clock_ms=when))
+        db.execute(f"UPDATE {self.value} SET state=%s WHERE id=%s", (Jsonb(state), run))
+
+    def _stop_owned(self, run, owner):
+        with connect() as db:
+            row = db.execute(f"SELECT state FROM {self.value} WHERE id=%s AND state->>'poll_token'=%s "
+                             "AND (state->>'generation')::bigint=%s AND state->>'supervised'='true' FOR UPDATE",
+                             (run, owner.token, owner.subscription)).fetchone()
+            if row:
+                self._stop(db, run, row[0])
+
     @contextmanager
     def holding(self, run, owner):
+        release = True
         try:
             yield
+        except (EngineUnavailable, MatchConflict, MatchInterrupted):
+            if owner.subscription is not None:
+                release = False
+                try:
+                    self._stop_owned(run, owner)
+                except psycopg.Error:
+                    # Re-read after a timeout or missing commit acknowledgement.
+                    # If storage is still unavailable, claim must reconcile the token.
+                    self._stop_owned(run, owner)
+            raise
         finally:
-            with connect() as db:
-                db.execute(f"UPDATE {self.value} SET state=jsonb_set(state,'{{poll_token}}','null'::jsonb) "
-                           "WHERE id=%s AND state->>'poll_token'=%s", (run, owner.token))
+            if release:
+                with connect() as db:
+                    db.execute(f"UPDATE {self.value} SET state=jsonb_set(state,'{{poll_token}}','null'::jsonb) "
+                               "WHERE id=%s AND state->>'poll_token'=%s", (run, owner.token))
 
 
 class ReaderLimit(ValueError):
@@ -230,6 +276,7 @@ def set_subscription(db, run_id, enabled, *, expected=None):
     if bool(state.get("supervised")) == enabled:
         return state
     if enabled:
+        shadow_match_worker.prepare(cfg)
         reserve_subscription_slots(db, 1)
     when = clock.now_ms()
     if not enabled:

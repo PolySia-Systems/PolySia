@@ -11,14 +11,15 @@ from psycopg.types.json import Jsonb
 from polysia import joint_shadow as ledger
 from polysia.strategy_policy import EXIT_ON_LATER_SALE
 from polysia.joint_coverage import retain_receipt
-from polysia import shadow_public
-from polysia.foundation import connect, required_package_version, validate_mode
+from polysia import shadow_public, shadow_match_worker
+from polysia.foundation import connect, validate_mode
 from polysia.joint_tape import SALE_PRIORITY, canonical_revisions, schedule
 from polysia.public_identity import condition_key, same_condition, public_trade_key, same_source_facts
 from polysia.shadow_capacity import omitted_sale, quarantined_future_sale, remember_omitted_sale
 from polysia.pricing import SETTLEMENT_SECONDS, MAX_DELAY_MS, fresh_evidence, number
-from polysia.shadow_evidence import public_page, resolution_conflict
+from polysia.shadow_evidence import public_page, resolution_conflict, book_facts, same_quote
 from polysia.clock import now_ms
+from polysia.errors import EngineUnavailable, MatchCapacity, MatchInterrupted
 from polysia.operating import ObsoletePoll, check_generation, remaining_poll_ms
 from polysia.shadow_store import PollLedger, reserve_subscription_slots
 
@@ -53,17 +54,19 @@ def create(run, drafts, cash, asset_cap, *, review, receipt=False):
             raise ValueError("Public activity does not prove complete leader shares. Use supplied Replay.")
         if any(m["policy"] != EXIT_ON_LATER_SALE or Decimal(m["entry_usd"]) > cap for m in members.values()):
             raise ValueError("Choose two later-sale drafts with fixed entries within the shared outcome limit.")
-        view = ledger.check_start(db, run, "joint_shadow_forward", request, members, review)
-        if view:
-            return view
-        start = now_ms()
-        request["start_ms"] = start
         config = dict(mode="joint_shadow_forward", evidence_model=ledger.DEPTH_EVIDENCE, source="public",
-                      members=members, priority=SALE_PRIORITY, engine=f"NautilusTrader {required_package_version('nautilus-trader')}",
+                      members=members, priority=SALE_PRIORITY, engine=shadow_match_worker.engine_label(),
                       reader_slots=len({m["leader"] for m in members.values()}),
                       fee_model="Assumed 1% of gross, rounded up to 0.000001 simulated USD",
                       settlement_model=f"Modeled return after {SETTLEMENT_SECONDS} seconds at the next polling receipt.",
                       valuation="Open shares are unmarked. Cash alone is not portfolio return.")
+        config["matching"] = shadow_match_worker.binding(config)
+        view = ledger.check_start(db, run, "joint_shadow_forward", request, members, review, config=config)
+        if view:
+            return view
+        shadow_match_worker.prepare(config)
+        start = now_ms()
+        request["start_ms"] = start
         config["snapshot_sha256"] = snapshot_digest(request, config)
         state = ledger.initial_state(start, request["starting_cash_usd"], members)
         for member in state["members"].values():
@@ -104,6 +107,7 @@ def subscribe(run, enabled, expected=None, *, receipt=False):
         if enabled:
             if state["restore_hold"]:
                 raise ValueError("Release the inspected restore hold before starting observation.")
+            shadow_match_worker.prepare(cfg)
             reserve_subscription_slots(db, cfg["reader_slots"])
         when = now_ms()
         for member in state["members"].values():
@@ -309,8 +313,7 @@ def receipt_conflicts(observations, batches, declined):
         book = event.get("book")
         if book:
             key = (event["asset"], book["source_ms"])
-            values = tuple(Decimal(book[k]) if book.get(k) is not None else None
-                           for k in ("ask", "ask_size", "bid", "bid_size", "tick", "minimum"))
+            values = book_facts(book)
             # A redelivery never changes its own frozen quote. Its current
             # market observation still participates in cross-reader consensus.
             snapshots = []
@@ -427,7 +430,6 @@ def ingest(run, cfg, state, batches, when):
 
 
 def revalidated(event, rows):
-    field = "ask" if event["side"] == "BUY" else "bid"
     key = public_trade_key(event)
     original = event.get("book") or {}
     if not original.get("hash"):
@@ -436,12 +438,7 @@ def revalidated(event, rows):
         if row["id"] != event["id"] and (key is None or public_trade_key(row) != key):
             continue
         book = row.get("book") or {}
-        if not same_source_facts(event, row, SOURCE_FACTS) or not book.get("hash"):
-            return False
-        if original["hash"] != book["hash"] or original["source_ms"] != book.get("source_ms"):
-            return False
-        return all(book.get(k) is not None and original.get(k) is not None and Decimal(book[k]) == Decimal(original[k])
-                   for k in (field, field + "_size", "minimum", "tick"))
+        return same_source_facts(event, row, SOURCE_FACTS) and same_quote(original, book, event["side"])
     return False
 
 
@@ -509,7 +506,7 @@ def step(db, run, request, cfg, state, rows_by_wallet, issues, owner, result=Non
                 number(event["shares"])
                 decision = ledger._claim(run, cfg, state, key, event, event.get("book"),
                                          dict(request, recorded={"source":"public"}, events=state["observations"]),
-                                         checked_ms=when)
+                                         checked_ms=when, admit=True, recheck=now_ms)
             except (ValueError, KeyError, TypeError):
                 decision = "invalid or missing public execution evidence"
         if (state["pending"] and side == "SELL" and index >= OBSERVATION_LIMIT + EXIT_TAIL and
@@ -614,13 +611,30 @@ def dispatch_steps(db, run, owner, batches, waiting, issues, stop):
                     if ledger._settle(state, when, booked_ms=when):
                         ledger._save(db, run, state)
                 return
+            settled = False
             if not waiting and not state["pending"]:
                 index, _ = state["queue"][state["cursor"]]
                 when = now_ms()
-                ledger._settle(state, min(when, state["observations"][index]["received_ms"]), booked_ms=when)
-            needs_match = step(db, run, request, cfg, state, rows_by_wallet, issues, owner)
+                cutoff = min(when, state["observations"][index]["received_ms"])
+                settled = ledger._settle(state, cutoff, booked_ms=when)
+            refusal = None
+            try:
+                needs_match = step(db, run, request, cfg, state, rows_by_wallet, issues, owner)
+            except (EngineUnavailable, MatchCapacity, MatchInterrupted) as error:
+                if not settled:
+                    raise
+                # Admission may have mutated tentative sale or trigger state.
+                # Reread under the same lock and retain only the complete
+                # receipt's eligible returns. Leave this claim at the cursor.
+                _, _, original = ledger._read(db, run)
+                original["clock_ms"] = max(original["clock_ms"], cutoff)
+                ledger._settle(original, cutoff, booked_ms=when)
+                ledger._save(db, run, original)
+                refusal = error
+        if refusal is not None:
+            raise refusal
         if needs_match:
-            result = ledger._match_pending(state, forward=True)
+            result = ledger._match_pending(state, config=cfg, forward=True)
             intent = state["pending"]
             with db.transaction():
                 request, cfg, state = ledger._read(db, run, lock=True)
@@ -680,5 +694,7 @@ def poll(run, generation):
             if remaining := remaining_poll_ms(state, started):
                 return dict(deferred="poll cadence", retry_after_ms=remaining)
             owner = PollLedger.SHARED.claim(db, run, state, generation, started)
+        if owner is None:
+            return dict(deferred="unfinished poll held for reconciliation")
         with PollLedger.SHARED.holding(run, owner):
             return protected_read(poll_readers(run, owner, cfg, state))

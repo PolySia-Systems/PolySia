@@ -226,6 +226,7 @@ class ReviewedReplay(Replay):
 
 
 class FrozenReplay(Strict):
+    schedule: list[tuple[Annotated[int, Field(ge=0)], Identifier | Literal[""]]]
     first_claim: tuple[Annotated[int, Field(ge=0)], Identifier | Literal[""]] | None
     start_ms: int
     source: Literal["recorded", "supplied"]
@@ -261,6 +262,7 @@ class SharedExposure(Strict):
 
 
 class StartReview(Account):
+    activation_available: bool
     existing: bool
     exposure: SharedExposure
     mode: Mode

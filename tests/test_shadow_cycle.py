@@ -451,10 +451,14 @@ class ShadowCycle(unittest.TestCase):
     def test_creation_records_installed_packages_and_preserves_earlier_receipt(self):
         earlier_versions = {"nautilus-trader": "fixture-engine", "polymarket-client": "fixture-sdk"}
         with patch("polysia.foundation.installed_release", return_value={"packages": earlier_versions}):
-            earlier = self.run_id()
+            with self.assertRaisesRegex(RuntimeError, "Matching terms changed"):
+                self.run_id()
+        earlier = self.run_id()
         receipt = report(earlier, export=True)
-        self.assertEqual(receipt["config"]["engine_version"], earlier_versions["nautilus-trader"])
-        self.assertEqual(receipt["config"]["sdk_version"], earlier_versions["polymarket-client"])
+        with patch("polysia.foundation.installed_release", return_value={"packages": earlier_versions}):
+            self.assertEqual(report(earlier, export=True), receipt)
+            with self.assertRaisesRegex(RuntimeError, "Matching unavailable"):
+                observe(earlier, event("denied"))
 
         current = report(self.run_id(), export=True)
         self.assertEqual(current["config"]["engine_version"], version("nautilus-trader"))
@@ -800,6 +804,82 @@ class ShadowCycle(unittest.TestCase):
                 self.assertEqual(snapshot["last_gap"]["evidence"]["source_id"], terminal["id"])
                 self.assertEqual(snapshot["observation_coverage"]["gap_declarations"], 1)
 
+    def test_due_replay_return_survives_rejected_order_without_consuming_it(self):
+        from polysia.errors import EngineUnavailable
+
+        for policy in ("hold_to_resolution", "exit_on_later_sale"):
+            with self.subTest(policy=policy):
+                run = self.run_id(policy)
+                replay(run, [event("buy"), event("resolve", "RESOLVE", offset=2000, payout="1")])
+                before = report(run, export=True)
+                buy = event("other", asset="YES02", condition="0x"+"3"*64, offset=62000)
+                early = event("early", asset="YES02", condition="0x"+"3"*64, offset=61999)
+                with patch.dict("os.environ", POLYSIA_MATCHING_DISABLED="1"):
+                    with self.assertRaises(EngineUnavailable):
+                        replay(run, [early])
+                    self.assertEqual(report(run, export=True)["state"], before["state"])
+                    for _ in range(2):
+                        with self.assertRaises(EngineUnavailable):
+                            replay(run, [buy])
+                        after = report(run, export=True)
+                        self.assertEqual(after["intents"], before["intents"])
+                        self.assertEqual(after["observations"], before["observations"])
+                        self.assertEqual(after["journal"][:-1], before["journal"])
+                        self.assertEqual(after["journal"][-1]["kind"], "modeled_capital_return")
+                        self.assertEqual(Decimal(after["state"]["cash"]), Decimal("25.96"))
+                        self.assertEqual(after["state"]["cursor_ms"], START+62000)
+                        for field in ("admission", "paused", "pending", "reserved"):
+                            self.assertEqual(after["state"].get(field), before["state"].get(field))
+                self.assertIn("outside", observe(run, early))
+                self.assertEqual(replay(run, [buy])["decisions"], ["recorded"])
+                self.assertEqual(replay(run, [buy])["decisions"], ["duplicate"])
+                replay(run, [event("later", "TICK", offset=64000)])
+                final = report(run, export=True)
+                self.assertEqual(len(final["intents"]), 2)
+                self.assertEqual(sum(r["kind"] == "modeled_capital_return" for r in final["journal"]), 1)
+
+    def test_replay_return_obeys_disputes_and_final_authority_under_lock(self):
+        from polysia import shadow_cycle as cycle
+        from polysia.errors import EngineUnavailable
+        from polysia.shadow_store import save
+
+        run = self.run_id()
+        replay(run, [event("buy"), event("resolve", "RESOLVE", offset=2000, payout="1")])
+        buy = event("new", asset="YES02", condition="0x"+"3"*64, offset=63000)
+        with foundation.connect() as db:
+            _, state = read(db, run, locked=True)
+            state["disputes"] = {"YES01": {"asset": "YES01"}}
+            save(db, run, state)
+        with patch.dict("os.environ", POLYSIA_MATCHING_DISABLED="1"), self.assertRaises(EngineUnavailable):
+            replay(run, [buy])
+        with foundation.connect() as db:
+            self.assertEqual(read(db, run)[1], state)
+
+        # A recorded trial can lose its permit while admission is in flight.
+        from unittest.mock import Mock
+        permit = Mock(identity={"search": str(uuid4()), "role": "mirror"})
+        with foundation.connect() as db:
+            run = create(db, leader=LEADER, budget=Decimal("20"), entry=Decimal("10"),
+                         policy="hold_to_resolution", source="replay", start_ms=START, permit=permit)
+        replay(run, [event("buy"), event("resolve", "RESOLVE", offset=2000, payout="1")], permit=permit)
+        with foundation.connect() as db:
+            original = read(db, run)[1]
+
+        def check(db, *, final=False):
+            if final:
+                with foundation.connect() as observer, self.assertRaises(psycopg.errors.LockNotAvailable):
+                    observer.execute("SELECT id FROM shadow_runs WHERE id=%s FOR UPDATE NOWAIT", (run,))
+                raise ValueError("permit revoked")
+
+        permit.check.side_effect = check
+        with (patch.object(cycle.shadow_match_worker, "prepare", side_effect=EngineUnavailable("lost")),
+              self.assertRaisesRegex(ValueError, "permit revoked")):
+            replay(run, [buy], permit=permit)
+        with foundation.connect() as db:
+            self.assertEqual(read(db, run)[1], original)
+            self.assertIsNone(db.execute("SELECT 1 FROM shadow_journal WHERE run_id=%s "
+                                         "AND kind='modeled_capital_return'", (run,)).fetchone())
+
     def test_resolution_hold_zero_and_deferred_cash(self):
         run = self.run_id(policy='hold_to_resolution')
         replay(run, [event("buy1"), event("buy2", asset="NO02", offset=1500)])
@@ -1129,6 +1209,22 @@ class ShadowCycle(unittest.TestCase):
             results = list(pool.map(lambda _: recover(run), range(2)))
         self.assertEqual(results.count("idle"), 1)
         self.assertEqual(Decimal(report(run)["state"]["cash"]), Decimal("15.96"))
+
+    def test_matching_rules_change_holds_committed_reservation_until_reconciliation(self):
+        run = self.run_id()
+        observe(run, event("approved"))
+        before = report(run, export=True)
+        with (patch("polysia.strategy_terms.RULE_VERSION", "different"),
+              patch("polysia.shadow_match_worker.match") as submit):
+            with self.assertRaisesRegex(RuntimeError, "Matching terms changed"):
+                recover(run)
+            submit.assert_not_called()
+            self.assertEqual(report(run, export=True), before)
+        recover(run)
+        posted = report(run, export=True)
+        self.assertIsNone(posted["state"]["pending"])
+        self.assertEqual(recover(run), "idle")
+        self.assertEqual(report(run, export=True), posted)
 
     def test_missing_book_model_preserves_unmatched_reservation(self):
         run = self.run_id()

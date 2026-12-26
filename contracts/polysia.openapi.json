@@ -3471,6 +3471,7 @@
               "schema_incompatible",
               "schema_uninitialized",
               "schema_mismatch",
+              "matching_unavailable",
               "runtime_package_missing",
               "failed"
             ],
@@ -5098,6 +5099,33 @@
             ],
             "title": "First Claim"
           },
+          "schedule": {
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "minimum": 0.0,
+                  "type": "integer"
+                },
+                {
+                  "anyOf": [
+                    {
+                      "format": "uuid",
+                      "type": "string"
+                    },
+                    {
+                      "const": "",
+                      "type": "string"
+                    }
+                  ]
+                }
+              ],
+              "type": "array"
+            },
+            "title": "Schedule",
+            "type": "array"
+          },
           "source": {
             "enum": [
               "recorded",
@@ -5112,6 +5140,7 @@
           }
         },
         "required": [
+          "schedule",
           "first_claim",
           "start_ms",
           "source",
@@ -8941,6 +8970,11 @@
             "title": "Application",
             "type": "string"
           },
+          "core_ready": {
+            "default": false,
+            "title": "Core Ready",
+            "type": "boolean"
+          },
           "database": {
             "anyOf": [
               {
@@ -8970,6 +9004,15 @@
             "const": false,
             "title": "Live Enabled",
             "type": "boolean"
+          },
+          "matching": {
+            "default": "unavailable",
+            "enum": [
+              "available",
+              "unavailable"
+            ],
+            "title": "Matching",
+            "type": "string"
           },
           "mode": {
             "const": "shadow",
@@ -9140,6 +9183,7 @@
               "clock",
               "outside",
               "invalid",
+              "incomplete",
               "complete"
             ],
             "title": "Status",
@@ -12868,6 +12912,10 @@
       "StartReview": {
         "additionalProperties": false,
         "properties": {
+          "activation_available": {
+            "title": "Activation Available",
+            "type": "boolean"
+          },
           "asset_cap_usd": {
             "anyOf": [
               {
@@ -12937,6 +12985,7 @@
         },
         "required": [
           "shared_account_id",
+          "activation_available",
           "existing",
           "exposure",
           "mode",
@@ -14143,6 +14192,11 @@
             "title": "Components",
             "type": "array"
           },
+          "core_ready": {
+            "default": false,
+            "title": "Core Ready",
+            "type": "boolean"
+          },
           "database": {
             "anyOf": [
               {
@@ -14171,6 +14225,7 @@
           "error": {
             "enum": [
               "runtime_package_missing",
+              "matching_unavailable",
               "schema_missing",
               "schema_incompatible",
               "schema_mismatch",
@@ -14184,6 +14239,15 @@
             "const": false,
             "title": "Live Enabled",
             "type": "boolean"
+          },
+          "matching": {
+            "default": "unavailable",
+            "enum": [
+              "available",
+              "unavailable"
+            ],
+            "title": "Matching",
+            "type": "string"
           },
           "mode": {
             "const": "shadow",
@@ -19687,6 +19751,7 @@
       "failed": "Inspect the affected service and read back its current state.",
       "idle": "No supervised subscription was eligible at this scan.",
       "incompatible_response": "Check the provider contract before using this evidence.",
+      "matching_unavailable": "Check the locked engine and reconcile pending simulations.",
       "ok": "No action required.",
       "preview_changed": "Request a fresh preview and review it before saving.",
       "provider_unavailable": "Check the public source and refresh the affected read later.",

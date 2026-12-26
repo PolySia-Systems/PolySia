@@ -146,6 +146,8 @@
     "Terms": {
       "type": "object",
       "properties": {
+        "matching": {"$ref": "shadow-evidence.schema.json#/$defs/Digest"},
+        "start_review": {"$ref": "shadow-evidence.schema.json#/$defs/Digest"},
         "priority": {"type": "string", "minLength": 1},
         "engine": {"type": "string", "minLength": 1},
         "fee_model": {"type": "string", "minLength": 1},
@@ -498,6 +500,7 @@
                 "financial_effect": {"const": "match"},
                 "booked_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
                 "result": {"$ref": "shadow-evidence.schema.json#/$defs/Match"},
+                "matched_by": {"$ref": "shadow-evidence.schema.json#/$defs/MatchRelease"},
                 "gross_usd": {"$ref": "shadow-evidence.schema.json#/$defs/PostingAmount"},
                 "fee_usd": {"$ref": "shadow-evidence.schema.json#/$defs/PostingAmount"},
                 "cash_after_usd": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"}
@@ -569,6 +572,7 @@
         },
         {
           "type": "object",
+          "allOf": [{"$ref": "#/$defs/StepIdentity"}],
           "properties": {
             "kind": {"const": "capital_return"},
             "financial_effect": {"const": "return"},
@@ -579,7 +583,7 @@
             "returned_usd": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"}
           },
           "required": ["kind", "financial_effect", "member", "asset", "received_ms", "booked_ms", "returned_usd"],
-          "additionalProperties": false
+          "unevaluatedProperties": false
         },
         {
           "type": "object",
