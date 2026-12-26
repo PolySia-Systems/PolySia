@@ -17,6 +17,7 @@ from polysia import discovery_cost, discovery_peers
 from polysia import discovery_sample as sample
 from polysia.discovery_copy import Participation, ReplayContext
 from polysia.discovery_history import PurchaseFacts
+from polysia.discovery_models import conflict, require_distinct
 from polysia.discovery_measures import Percentage, Qualification, percent
 from polysia.errors import Failure, WorkspaceError
 from polysia.pricing import milliseconds
@@ -40,6 +41,12 @@ class Later(Strict):
     cycle: Cycle
     revision: ObservationId
 
+    def require_after(self, source):
+        if source is None:
+            raise WorkspaceError(Failure.INVALID, "Choose the original check before comparing later results.")
+        if not source.cycle or self.cycle <= source.cycle:
+            raise conflict()
+
 
 class Review(Strict):
     source: Publication
@@ -49,9 +56,7 @@ class Review(Strict):
     @field_validator("addresses")
     @classmethod
     def distinct(cls, addresses):
-        if len(set(addresses)) != len(addresses):
-            raise WorkspaceError(Failure.INVALID, "Choose distinct wallets from this observation.")
-        return addresses
+        return require_distinct(addresses, "Choose distinct wallets from this observation.")
 
 
 class Track(Strict):

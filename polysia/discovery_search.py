@@ -17,7 +17,7 @@ from polysia.backup_capacity import capacity_warning, MIB
 from polysia.errors import Failure, WorkspaceError
 from polysia.foundation import connect, MaintenanceActive
 from polysia.pricing import milliseconds
-from polysia.discovery_models import ResearchTrial
+from polysia.discovery_models import ResearchTrial, conflict
 from polysia.search_contract import METHOD, SEED, check_grant
 from polysia.storage_schema import INVALID_SEARCH, HISTORY_REFS
 import psycopg
@@ -32,10 +32,6 @@ PAGE_BYTES = MIB
 RETIRE_AT = """expires_ms + CASE WHEN (scope->>'cycles')::int > 2
              THEN 7776000000 ELSE 86400000 END"""
 NOW = "floor(extract(epoch FROM clock_timestamp())*1000)::bigint"
-
-
-def conflict():
-    return WorkspaceError(Failure.CONFLICT, "The search changed. Check its current state before continuing.")
 
 
 @contextmanager
@@ -544,8 +540,8 @@ def review(request, *, for_assessment=False):
 
 def publication(point, follow_up=None, *, for_assessment=False):
     """Read only the chosen versions from one grant. Never substitute the newest check."""
-    if follow_up is not None and (not point.cycle or follow_up.cycle <= point.cycle):
-        raise conflict()
+    if follow_up:
+        follow_up.require_after(point)
     with connect() as db, db.cursor(row_factory=dict_row) as cur:
         cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         row = cur.execute(VALIDATED + f""" WHERE s.id=(

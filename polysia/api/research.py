@@ -87,8 +87,8 @@ def assess(
     illustrations: Annotated[Literal["1"], Header(alias="X-PolySia-Entry-Illustrations")] = None,
 ):
     advice = None
-    if body.later and not body.source:
-        raise WorkspaceError(Failure.INVALID, "Choose the original check before comparing later results.")
+    if body.later:
+        body.later.require_after(body.source)
     if body.source:
         report, frame = discovery_search.review(body, for_assessment=True)
         advice = partial(discovery_review.suggestion, report.source, frame, report=report)

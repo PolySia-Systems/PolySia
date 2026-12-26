@@ -5,7 +5,7 @@ from psycopg.types.json import Jsonb
 from polysia import discovery_review, discovery_timing
 from polysia.draft_records import DRAFT_SELECT
 from polysia.errors import Failure, WorkspaceError
-from polysia.foundation import connect, control_stamp, database_instance
+from polysia.foundation import connect, control_stamp, database_instance, validate_mode
 from polysia.preview import describe
 from polysia.projections import projected
 from polysia.strategy_models import CreateReviewedDraft, DraftCreate, DraftEdit, DraftInput, EditReviewedDraft
@@ -57,7 +57,6 @@ def preview(body: DraftCreate | DraftEdit):
         if timing is not None:
             proposal["timing"] = timing
         if body.revision:
-            from polysia.foundation import validate_mode
             validate_mode()
             receipt = db.execute("SELECT terms_id FROM draft_receipts WHERE draft_id=%s AND revision=%s",
                                  (body.id, body.revision)).fetchone()

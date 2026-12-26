@@ -75,7 +75,8 @@ class Api(unittest.TestCase):
         point = dict(reference="a586336b-aafc-461d-bcbe-8d15e082102b", cycle=2, revision="a" * 64)
         body = dict(addresses=[address], budget_usd="5", entry_usd="5.00", policy="hold_to_resolution")
         later = dict(cycle=2, revision="b" * 64)
-        with (patch("polysia.discovery_search.connect") as db, patch("polysia.explore.market_sample") as provider):
+        with (patch("polysia.discovery_search.review") as review, patch("polysia.discovery_search.connect") as db,
+              patch("polysia.explore.market_sample") as provider):
             for change, status in (
                 (dict(source=point, addresses=[address, "0x" + "A" * 40]), 400),
                 (dict(source=point, addresses=[]), 400), (dict(source=point, entry_usd="5.01"), 400),
@@ -85,6 +86,7 @@ class Api(unittest.TestCase):
                 with self.subTest(change=change):
                     response = self.client.post("/api/research-shortlist", json=body | change)
                     self.assertEqual(response.status_code, status, response.text)
+            review.assert_not_called()
             db.assert_not_called()
             provider.assert_not_called()
 

@@ -13,6 +13,16 @@ from polysia.strategy_policy import HOLD_TO_RESOLUTION
 from polysia.value_types import Address, Family, Identifier, SavedRevision, Strict, choice
 
 
+def conflict():
+    return WorkspaceError(Failure.CONFLICT, "The search changed. Check its current state before continuing.")
+
+
+def require_distinct(addresses, message):
+    if len(set(addresses)) != len(addresses):
+        raise WorkspaceError(Failure.INVALID, message)
+    return addresses
+
+
 class Comparison(Allocation):
     addresses: Annotated[
         list[Address], Field(min_length=1, max_length=3, json_schema_extra={"uniqueItems": True})
@@ -20,8 +30,7 @@ class Comparison(Allocation):
 
     @model_validator(mode="after")
     def distinct(self):
-        if len(set(self.addresses)) != len(self.addresses):
-            raise WorkspaceError(Failure.INVALID, "A wallet occurs more than once in this comparison.")
+        require_distinct(self.addresses, "A wallet occurs more than once in this comparison.")
         return self
 
 
