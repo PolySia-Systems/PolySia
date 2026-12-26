@@ -269,6 +269,12 @@ def reconcile_interrupted(run_id, generation, rows, done):
                 cancel_unsent(db, run_id, current, "interrupted trade no longer verified", done, include_sale=True)
                 save(db, run_id, current)
         pending = current["pending"]
+        # The completed page has passed the conflict and owner checks. A
+        # revalidated reservation must not block an unrelated return if its
+        # subsequent native recovery fails.
+        if pending and done >= current["cursor_ms"] and settle_due(db, run_id, current, done):
+            current["cursor_ms"] = done
+            save(db, run_id, current)
     if pending:
         recover(run_id, generation=generation)
 

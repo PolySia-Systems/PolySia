@@ -283,6 +283,44 @@ class Forward(unittest.TestCase):
         self.assertIsNone(state["poll_token"])
         self.assertEqual(state["receipts"][-1]["new"], 0)
 
+    def test_complete_forward_receipt_keeps_due_returns_when_admission_fails(self):
+        run, gen = self.new((A, B))
+        self.clock += 10_001
+        self.feed = {w: [trade(1, "BUY", w, self.clock, "8")] for w in (A, B)}
+        forward.poll(run, gen)
+        self.clock += 10_001
+        self.feed = {w: [dict(trade(2, "SELL", w, self.clock, "1"), id="resolution:11", side="RESOLVE",
+                              payout="1", book=None)] for w in (A, B)}
+        forward.poll(run, gen)
+        self.feed = {}
+        for _ in range(5):
+            self.round(run, gen)
+        before = joint.report(run)["state"]
+        self.assertEqual(Decimal(before["cash_usd"]), 0)
+        self.clock += 10_001
+        self.feed[A] = [dict(trade(3, "BUY", A, self.clock, "8", asset="12"), condition="0x"+"7"*64)]
+        row = (run, gen, True)
+        with (patch.dict("os.environ", POLYSIA_MATCHING_DISABLED="1"),
+              patch.object(joint, "_match_pending") as native):
+            self.assertEqual(shadow_worker.poll_one(row)["error"], "EngineUnavailable")
+            self.assertIn("deferred", shadow_worker.poll_one(row))
+            native.assert_not_called()
+        after = joint.report(run)["state"]
+        self.assertTrue(after["receipts"][-1]["complete"])
+        self.assertEqual(after["clock_ms"], self.clock)
+        self.assertEqual(after["cursor"], before["cursor"])
+        self.assertEqual(len(after["queue"]), after["cursor"]+1)
+        self.assertIsNone(after["pending"])
+        self.assertFalse(after["supervised"])
+        self.assertEqual(Decimal(after["cash_usd"]), 8)
+        self.assertEqual(after["journal"][:-2], before["journal"])
+        self.assertEqual({r["member"] for r in after["journal"][-2:] if r["kind"] == "capital_return"},
+                         set(after["members"]))
+        for key, member in after["members"].items():
+            self.assertTrue(member["paused"])
+            self.assertEqual(Decimal(member["available_usd"]), Decimal(before["members"][key]["available_usd"])+4)
+            self.assertEqual(member["lots"]["11"]["receivable_usd"], "0")
+
     def test_concentration_and_source_conflict(self):
         run, gen = self.new(cap="2.02")
         self.round(run, gen, "BUY")

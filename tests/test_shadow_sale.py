@@ -281,6 +281,41 @@ class LaterSale(unittest.TestCase):
                 self.assertEqual([r["kind"] for r in after["journal"][-2:]],
                                  ["modeled_capital_return", "subscription_stopped"])
 
+    def test_revalidated_public_reservation_does_not_block_an_unrelated_return(self):
+        from polysia import shadow_store, shadow_worker
+
+        run = self.new("public")
+        with patch("polysia.clock.now_ms", return_value=START):
+            generation = shadow_store.subscribe(run, True)["generation"]
+        self.addCleanup(shadow_store.subscribe, run, False)
+        self.assertEqual(self.public_trade(run, trade(11, "BUY")), "recorded")
+        self.assertEqual(self.public_trade(run, trade(22, "RESOLVE", payout="1")), "recorded")
+        for second in (42, 62):
+            self.public_poll(run, START + second*1000)
+        order = trade(72, "BUY", asset="12", condition="0x"+"7"*64)
+        order["book"]["hash"] = "q"+"2"*39
+        with patch("polysia.shadow_cycle.now_ms", return_value=order["received_ms"]):
+            self.assertEqual(observe(run, order, source="public"), "recorded")
+        before = report(run, export=True)
+        self.assertTrue(before["state"]["pending"])
+        when = before["state"]["receivables"][0]["due_ms"]
+        page = ([dict(order, received_ms=when)], False, when, {})
+        with (patch("polysia.clock.now_ms", return_value=when),
+              patch("polysia.shadow_cycle.now_ms", return_value=when),
+              patch("polysia.shadow_public.now_ms", return_value=when),
+              patch("polysia.shadow_public.fetch", return_value=page),
+              patch.dict("os.environ", POLYSIA_MATCHING_DISABLED="1")):
+            self.assertEqual(shadow_worker.poll_one((run, generation, False))["error"], "EngineUnavailable")
+        after = report(run, export=True)
+        self.assertEqual(after["intents"], before["intents"])
+        self.assertEqual(after["state"]["pending"], before["state"]["pending"])
+        self.assertEqual(after["state"]["reserved"], before["state"]["reserved"])
+        self.assertEqual(Decimal(after["state"]["cash"]), Decimal("25.96"))
+        self.assertEqual(after["state"]["receivables"], [])
+        self.assertFalse(after["state"]["supervised"])
+        self.assertEqual([r["kind"] for r in after["journal"][-2:]],
+                         ["modeled_capital_return", "subscription_stopped"])
+
     def test_unwritten_outage_stop_fences_the_next_poll_until_reconciled(self):
         from contextlib import contextmanager
         from polysia import shadow_store, shadow_worker

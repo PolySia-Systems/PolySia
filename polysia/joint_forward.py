@@ -19,6 +19,7 @@ from polysia.shadow_capacity import omitted_sale, quarantined_future_sale, remem
 from polysia.pricing import SETTLEMENT_SECONDS, MAX_DELAY_MS, fresh_evidence, number
 from polysia.shadow_evidence import public_page, resolution_conflict, book_facts, same_quote
 from polysia.clock import now_ms
+from polysia.errors import EngineUnavailable, MatchCapacity, MatchInterrupted
 from polysia.operating import ObsoletePoll, check_generation, remaining_poll_ms
 from polysia.shadow_store import PollLedger, reserve_subscription_slots
 
@@ -610,11 +611,28 @@ def dispatch_steps(db, run, owner, batches, waiting, issues, stop):
                     if ledger._settle(state, when, booked_ms=when):
                         ledger._save(db, run, state)
                 return
+            settled = False
             if not waiting and not state["pending"]:
                 index, _ = state["queue"][state["cursor"]]
                 when = now_ms()
-                ledger._settle(state, min(when, state["observations"][index]["received_ms"]), booked_ms=when)
-            needs_match = step(db, run, request, cfg, state, rows_by_wallet, issues, owner)
+                cutoff = min(when, state["observations"][index]["received_ms"])
+                settled = ledger._settle(state, cutoff, booked_ms=when)
+            refusal = None
+            try:
+                needs_match = step(db, run, request, cfg, state, rows_by_wallet, issues, owner)
+            except (EngineUnavailable, MatchCapacity, MatchInterrupted) as error:
+                if not settled:
+                    raise
+                # Admission may have mutated tentative sale or trigger state.
+                # Reread under the same lock and retain only the complete
+                # receipt's eligible returns. Leave this claim at the cursor.
+                _, _, original = ledger._read(db, run)
+                original["clock_ms"] = max(original["clock_ms"], cutoff)
+                ledger._settle(original, cutoff, booked_ms=when)
+                ledger._save(db, run, original)
+                refusal = error
+        if refusal is not None:
+            raise refusal
         if needs_match:
             result = ledger._match_pending(state, config=cfg, forward=True)
             intent = state["pending"]
