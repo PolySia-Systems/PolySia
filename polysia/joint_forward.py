@@ -5,7 +5,6 @@ from polysia.joint_identity import snapshot_digest
 from polysia.public_sdk import protected_read
 import json
 from decimal import Decimal
-from uuid import uuid4
 
 from psycopg.types.json import Jsonb
 
@@ -20,8 +19,8 @@ from polysia.shadow_capacity import omitted_sale, quarantined_future_sale, remem
 from polysia.pricing import MAX_DELAY_MS, fresh_evidence, number
 from polysia.shadow_evidence import public_page, resolution_conflict
 from polysia.clock import now_ms
-from polysia.operating import remaining_poll_ms
-from polysia.shadow_store import ObsoletePoll, PollOwner, check_generation, reserve_subscription_slots
+from polysia.operating import ObsoletePoll, check_generation, remaining_poll_ms
+from polysia.shadow_store import PollLedger, reserve_subscription_slots
 
 
 OBSERVATION_LIMIT = 512
@@ -678,15 +677,8 @@ def poll(run, generation):
                 raise ObsoletePoll("Joint observation is disabled or restored")
             check_generation(state, generation)
             started = now_ms()
-            remaining = remaining_poll_ms(state, started)
-            if remaining:
+            if remaining := remaining_poll_ms(state, started):
                 return dict(deferred="poll cadence", retry_after_ms=remaining)
-            owner = PollOwner(generation, str(uuid4()))
-            state.update(poll_token=owner.token, last_attempt_ms=started)
-            ledger._save(db, run, state)
-        try:
+            owner = PollLedger.SHARED.claim(db, run, state, generation, started)
+        with PollLedger.SHARED.holding(run, owner):
             return protected_read(poll_readers(run, owner, cfg, state))
-        finally:
-            with connect() as db:
-                db.execute("UPDATE shadow_shared_accounts SET state=jsonb_set(state,'{poll_token}','null'::jsonb) "
-                           "WHERE id=%s AND state->>'poll_token'=%s", (run, owner.token))

@@ -664,6 +664,28 @@ class ShadowCycle(unittest.TestCase):
         self.assertNotIn("interrupted_ms", held["state"])
         self.assertEqual(held["observation_coverage"]["gap_declarations"], 1)
 
+    def test_stale_manual_poll_cannot_release_another_attempt(self):
+        from polysia.operating import ObsoletePoll
+        from polysia.shadow_public import poll
+
+        with foundation.connect() as db:
+            run = create(db, leader=LEADER, budget=Decimal("25"), entry=Decimal("4.04"),
+                         policy="hold_to_resolution", source="public", start_ms=now_ms())
+        replacement = str(uuid4())
+
+        def replace(*args, **kwargs):
+            with foundation.connect() as db:
+                db.execute("SET LOCAL lock_timeout='1s'")
+                row = db.execute("UPDATE shadow_runs SET state=state || jsonb_build_object('poll_token',%s::text) "
+                                 "WHERE id=%s AND state->>'poll_token' IS NOT NULL RETURNING state",
+                                 (replacement, run)).fetchone()
+                self.assertIsNone(row[0].get("last_attempt_ms"))
+            return [], False, now_ms(), {}
+
+        with patch("polysia.shadow_public.fetch", side_effect=replace), self.assertRaises(ObsoletePoll):
+            poll(run)
+        self.assertEqual(report(run)["state"]["poll_token"], replacement)
+
     def test_public_poll_releases_ownership_after_success_and_provider_failure(self):
         from polysia.shadow_public import poll
         with foundation.connect() as db:

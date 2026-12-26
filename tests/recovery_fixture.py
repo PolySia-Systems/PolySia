@@ -15,7 +15,8 @@ from polysia.foundation import connect, validate_mode
 from polysia.shadow_cycle import replay
 from polysia.shadow_report import report
 from polysia.shadow_cycle import control, observe
-from polysia.shadow_store import ObsoletePoll, activate_draft, create, subscribe
+from polysia.operating import ObsoletePoll
+from polysia.shadow_store import activate_draft, create, subscribe
 from polysia.storage_schema import TABLES
 from polysia.watch_accounts import list_wallets, create_wallet
 from polysia.wallet_models import CreateBookmark

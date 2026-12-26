@@ -19,7 +19,8 @@ from polysia import foundation, joint_forward as forward, joint_shadow as joint,
 from tests.research_fixture import A, B, listed_run, reviewed, save_draft, save_selection, trade
 from polysia.shadow_public import fetch as sdk_fetch
 from polysia.clock import now_ms
-from polysia.shadow_store import ObsoletePoll, create, subscribe
+from polysia.operating import ObsoletePoll
+from polysia.shadow_store import create, subscribe
 
 
 class Exposure(unittest.TestCase):

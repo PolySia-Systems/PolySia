@@ -4,7 +4,6 @@ import asyncio
 from decimal import Decimal
 from hashlib import sha256
 import json
-from uuid import uuid4
 
 from polymarket import PolymarketError
 from polysia.public_sdk import borrowed, protected_read, public_client
@@ -21,8 +20,8 @@ from polysia.pricing import MAX_DELAY_MS, milliseconds
 from polysia.shadow_evidence import public_page, received_page
 from polysia.shadow_cycle import control, hold_conflicting_payouts, observe, _process_observation, recover, settle_due
 from polysia.clock import now_ms
-from polysia.operating import remaining_poll_ms
-from polysia.shadow_store import PollOwner, append, cancel_unsent, check_generation, read, save
+from polysia.operating import check_generation, remaining_poll_ms
+from polysia.shadow_store import PollLedger, append, cancel_unsent, read, save
 
 
 ACTIVITY_PAGE_SIZE = 64
@@ -216,7 +215,7 @@ async def _fetch(cfg, floor_ms, lots):
 
 
 def poll(run_id, *, generation=None):
-    # Session-level advisory lock serializes bounded polls without holding a run-row lock over network I/O.
+    # Transaction-level advisory lock serializes bounded polls without holding a run-row lock over network I/O.
     with connect() as guard:
         if not guard.execute("SELECT pg_try_advisory_xact_lock(hashtextextended(%s, 7301))",
                              (str(run_id),)).fetchone()[0]:
@@ -224,24 +223,14 @@ def poll(run_id, *, generation=None):
         with connect() as db:
             cfg, state = read(db, run_id, locked=True)
             check_generation(state, generation)
-            if generation is not None:
-                started = now_ms()
-                remaining = remaining_poll_ms(state, started)
-                if remaining:
-                    return dict(deferred="poll cadence", retry_after_ms=remaining)
-                state["last_attempt_ms"] = started
+            started = now_ms() if generation is not None else None
+            if remaining := remaining_poll_ms(state, started):
+                return dict(deferred="poll cadence", retry_after_ms=remaining)
             if cfg["source"] != "public":
                 raise ValueError("Poll requires an activated public draft")
-            generation = PollOwner(generation, str(uuid4()))
-            state["poll_token"] = generation.token
-            save(db, run_id, state)
-        try:
-            return poll_owned(guard, run_id, generation, cfg, state)
-        finally:
-            # Release only this attempt. Subscription replacement may already own the row.
-            with connect() as db:
-                db.execute("UPDATE shadow_runs SET state=jsonb_set(state, '{poll_token}', 'null'::jsonb) "
-                           "WHERE id=%s AND state->>'poll_token'=%s", (run_id, generation.token))
+            owner = PollLedger.INDEPENDENT.claim(db, run_id, state, generation, started)
+        with PollLedger.INDEPENDENT.holding(run_id, owner):
+            return poll_owned(guard, run_id, owner, cfg, state)
 
 
 def increase_superseded(event, rows):

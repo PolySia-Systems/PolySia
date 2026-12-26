@@ -14,17 +14,8 @@ from polysia.shadow_capacity import omitted_sale, ordinary_room, quarantined_fut
 from polysia.shadow_evidence import MAX_EVENTS, Observation, SaleNoticeObservation, resolution_conflict, require_sale_terms, validate_observation
 from polysia.pricing import SETTLEMENT_MS, resolution_value
 from polysia.clock import now_ms
-from polysia.shadow_store import (
-    PollOwner,
-    append,
-    cancel_unsent,
-    check_control,
-    check_generation,
-    control_version,
-    read,
-    replay_terms,
-    save,
-)
+from polysia.operating import PollOwner, check_generation
+from polysia.shadow_store import append, cancel_unsent, check_control, control_version, read, replay_terms, save
 
 from polysia.pricing import TARGET_SHORTFALL, SIZE_PLACES, MAX_DELAY_MS, MAX_INTENTS, fresh_evidence, executable_price, fee, entry_target, number, timestamp
 

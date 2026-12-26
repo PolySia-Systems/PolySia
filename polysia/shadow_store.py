@@ -1,8 +1,9 @@
 """Shadow run snapshots, durable intent and append-only decision evidence."""
 
 import re
+from contextlib import contextmanager
 from decimal import Decimal
-from typing import NamedTuple
+from enum import Enum
 from uuid import UUID, uuid4
 
 from psycopg.types.json import Jsonb
@@ -10,7 +11,7 @@ from psycopg.types.json import Jsonb
 from polysia import clock
 from polysia.draft_records import locked_draft
 from polysia.errors import RunMissing
-from polysia.operating import READER_LIMIT
+from polysia.operating import PollOwner, READER_LIMIT
 from polysia.strategy_policy import EXIT_ON_LATER_SALE, EXIT_POLICIES, affordable
 from polysia.foundation import connect, control_stamp, database_instance, required_package_version, validate_mode
 from polysia.strategy_terms import review_stamp, terms_id
@@ -136,22 +137,29 @@ def create(db, *, leader, budget, entry, policy, source, start_ms, draft=None, s
     return run_id
 
 
-class ObsoletePoll(RuntimeError):
-    """The subscription was removed or replaced while data was in flight."""
+class PollLedger(Enum):
+    """Claim under the caller's row lock. Release only this attempt after I/O."""
 
+    INDEPENDENT = "shadow_runs"
+    SHARED = "shadow_shared_accounts"
 
-class PollOwner(NamedTuple):
-    subscription: int | None
-    token: str
+    def claim(self, db, run, state, generation, started):
+        owner = PollOwner(generation, str(uuid4()))
+        patch = {"poll_token": owner.token}
+        if started is not None:
+            patch["last_attempt_ms"] = started
+        db.execute(f"UPDATE {self.value} SET state=state || %s WHERE id=%s", (Jsonb(patch), run))
+        state.update(patch)
+        return owner
 
-
-def check_generation(state, generation):
-    if isinstance(generation, PollOwner):
-        if state.get("poll_token") != generation.token:
-            raise ObsoletePoll("A newer poll owns this run")
-        generation = generation.subscription
-    if generation is not None and (not state.get("supervised") or state.get("generation") != generation):
-        raise ObsoletePoll("This polling generation was stopped")
+    @contextmanager
+    def holding(self, run, owner):
+        try:
+            yield
+        finally:
+            with connect() as db:
+                db.execute(f"UPDATE {self.value} SET state=jsonb_set(state,'{{poll_token}}','null'::jsonb) "
+                           "WHERE id=%s AND state->>'poll_token'=%s", (run, owner.token))
 
 
 class ReaderLimit(ValueError):
