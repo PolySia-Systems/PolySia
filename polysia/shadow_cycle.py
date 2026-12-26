@@ -1,6 +1,6 @@
 """One bounded Shadow run. PostgreSQL owns approvals and cash, Nautilus owns matching."""
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from decimal import Decimal
 from typing import NamedTuple
 from uuid import UUID, uuid4
@@ -9,7 +9,7 @@ from psycopg.types.json import Jsonb
 
 from polysia.strategy_policy import EXIT_ON_LATER_SALE
 from polysia import shadow_match_worker
-from polysia.errors import MatchConflict
+from polysia.errors import EngineUnavailable, MatchCapacity, MatchConflict, MatchInterrupted
 from polysia.foundation import connect, validate_mode
 from polysia.public_identity import condition_key, outcome_key, sale_policy_identity, ambiguous_sale, public_trade_key, same_source_facts
 from polysia.shadow_capacity import omitted_sale, ordinary_room, quarantined_future_sale, remember_omitted_sale
@@ -206,8 +206,29 @@ def _record(run_id, event, source, superseded, generation, permit):
             raise ValueError("Input source or leader differs from run snapshot")
         if cfg["policy"] == EXIT_ON_LATER_SALE:
             require_sale_terms(event)
-        decision = _record_locked(db, run_id, cfg, state, event, source, superseded)
-        return decision, decision == "recorded" and bool(state["pending"])
+        when = event["received_ms"]
+        isolate = (source == "replay" and event["side"] in ("BUY", "SELL")
+                   and any(item["due_ms"] <= when for item in state["receivables"]))
+
+        # Keep the original row lock and the final permit check outside the
+        # savepoint. Only a clock already admitted by the writer can settle.
+        prior = len(state["receivables"])
+        try:
+            with db.transaction() if isolate else nullcontext():
+                decision = _record_locked(db, run_id, cfg, state, event, source, superseded)
+            return decision, decision == "recorded" and bool(state["pending"])
+        except (EngineUnavailable, MatchCapacity, MatchInterrupted) as error:
+            if not isolate or len(state["receivables"]) >= prior:
+                raise
+            # Discard the failed delivery and all tentative capacity changes.
+            # Advance the clock so earlier orders cannot spend a later return.
+            _, original = read(db, run_id)
+            if not settle_due(db, run_id, original, when):
+                raise
+            original["cursor_ms"] = when
+            save(db, run_id, original)
+            refusal = error
+    raise refusal
 
 
 def _record_locked(db, run_id, cfg, state, event, source, superseded):
