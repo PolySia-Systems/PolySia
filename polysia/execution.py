@@ -859,7 +859,7 @@ def dispatch(peer,subject,identity):
         raise Withheld(gate.refusal)
     with connect() as db:
         record(db,subject.wallet,"native:"+identity,dict(kind="native",result=result,
-               matched_by=shadow_match_worker.matched_by(),
+               **shadow_match_worker.matched_by(),
                cancelled="OrderCanceled" in result["events"]),identity)
     peer.observe_native(subject,identity,result)
     return reconcile(peer,subject,identity)

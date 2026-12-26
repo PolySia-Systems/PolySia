@@ -11,6 +11,13 @@ from polysia import shadow_worker
 
 
 class RollingPolling(unittest.TestCase):
+    def test_source_checkout_does_not_invent_a_producing_release(self):
+        from polysia import shadow_match_worker as worker
+        with patch.object(worker, "runtime", return_value=(None, worker.interpretation())):
+            self.assertEqual(worker.matched_by(), {})
+        with patch.object(worker, "runtime", return_value=("a" * 40, worker.interpretation())):
+            self.assertEqual(worker.matched_by(), {"matched_by": "a" * 40})
+
     def test_one_process_qualification_and_invalidation(self):
         from concurrent.futures import ThreadPoolExecutor
         from polysia import shadow_match_worker as worker, pricing

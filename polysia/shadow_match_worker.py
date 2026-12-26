@@ -106,7 +106,8 @@ def runtime():
 
 def matched_by():
     # The child verifies this same release at startup and the caller fences its reply.
-    return runtime()[0]
+    revision = runtime()[0]
+    return {"matched_by": revision} if revision else {}
 
 
 def initialize_child(expected):
