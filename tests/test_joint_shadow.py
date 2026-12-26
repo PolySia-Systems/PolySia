@@ -413,7 +413,9 @@ class JointReplay(unittest.TestCase):
 
     def test_step_receipts_distinguish_interruption_report_failure_and_replay(self):
         from fastapi.testclient import TestClient
-        from polysia import joint_workspace
+        from queue import LifoQueue
+        from unittest.mock import Mock
+        from polysia import shadow_match_worker as worker
         from polysia.web import application
         run = uuid4()
         reviewed(joint.create, run, self.drafts(), "4.04", START, [observation()])
@@ -436,18 +438,19 @@ class JointReplay(unittest.TestCase):
             version = reservation["version"]
             self.assertEqual(post(dict(request,version=version)).status_code,409)
             posting = dict(request, version=version, step_id=str(uuid4()))
-            with (patch.object(joint_workspace,"match_pool") as pool,
-                  patch.object(joint_workspace.shadow_match_worker, "_failed", False)):
-                pool.identity = joint_workspace.shadow_match_worker.runtime()
-                pool.submit.return_value.result.side_effect = joint_workspace.BrokenProcessPool("private text")
+            slot = LifoQueue(1)
+            pool = Mock(identity=worker.runtime())
+            slot.put(pool)
+            with (patch.object(worker, "_replay", slot), patch.object(worker, "_failed", False)):
+                pool.submit.return_value.result.side_effect = worker.BrokenProcessPool("private text")
                 reply = post(posting)
                 self.assertEqual(reply.json()["outcome"],"unknown")
                 self.assertNotIn("private text",reply.text)
                 pool.kill_workers.assert_called_once()
             self.assertEqual(joint.report(run),reservation)
             # Exercise the actual spawned child. Discard its reply after SQL commit.
-            pool = joint_workspace.ProcessPoolExecutor(max_workers=1, mp_context=joint_workspace.get_context("spawn"))
-            pool.identity = joint_workspace.shadow_match_worker.runtime()
+            pool = worker.ProcessPoolExecutor(max_workers=1, mp_context=worker.get_context("spawn"))
+            pool.identity = worker.runtime()
             self.addCleanup(pool.shutdown)
             submit = pool.submit
             def lose_reply(*args, **kwargs):
@@ -459,7 +462,9 @@ class JointReplay(unittest.TestCase):
                     raise TimeoutError
                 future.result = interrupted
                 return future
-            with (patch.object(joint_workspace, "match_pool", pool),
+            slot = LifoQueue(1)
+            slot.put(pool)
+            with (patch.object(worker, "_replay", slot),
                   patch.object(pool, "submit", side_effect=lose_reply)):
                 self.assertEqual(post(posting).json()["outcome"], "unknown")
             committed = joint.report(run)
@@ -488,7 +493,7 @@ class JointReplay(unittest.TestCase):
                 self.assertEqual(sum("UPDATE shadow_shared_accounts" in q for q in calls), 1)
                 calls.clear()
                 # The pending matcher may be occupied even though this step already committed.
-                with joint_workspace.MATCH_SLOT:
+                with patch.object(worker, "_replay", LifoQueue(1)):
                     self.assertEqual(post(command).json(), first)
                     self.assertLessEqual(len(calls), 2)
                     self.assertEqual(post(dict(command, version=first["current"]["version"],
@@ -815,6 +820,23 @@ class JointReplay(unittest.TestCase):
         self.assertEqual(D(lot["receivable_usd"]), 4)
         self.assertEqual(D(r["shared_spendable_usd"]), D("2.02"))
         self.assertEqual(D(self.complete(run)["shared_spendable_usd"]), D("6.02"))
+
+    def test_paused_claim_does_not_block_non_native_settlement_during_outage(self):
+        revs = self.drafts((A, B))
+        resolution = dict(id="resolved", leader=A, asset="YES01", side="RESOLVE",
+                          source_ms=START + 200, received_ms=START + 300, payout="1")
+        skipped = observation("paused", B, 60300)
+        run = reviewed(joint.create, uuid4(), revs, "4.04", START, [observation(), resolution, skipped])
+        self.assertEqual(joint.advance(run), "approved")
+        self.assertEqual(joint.advance(run), "matched")
+        joint.control(run, "pause", revs[1][0])
+        with patch.dict("os.environ", POLYSIA_MATCHING_DISABLED="1"):
+            self.assertEqual(joint.advance(run), "modeled resolution")
+            self.assertEqual(joint.advance(run), "paused or outside entry window")
+            report = joint.report(run)
+            self.assertEqual(D(report["shared_spendable_usd"]), D("6.02"))
+            self.assertIsNone(report["state"]["pending"])
+            self.assertEqual(sum(r["kind"] == "matched" for r in report["state"]["journal"]), 1)
 
     def test_market_receipts_supersede_attached_books_before_strategy_decisions(self):
         revs = self.drafts((A, B))

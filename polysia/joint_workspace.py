@@ -1,20 +1,11 @@
 """Shared Shadow directory, replay progress and isolated matcher."""
 
-from concurrent.futures import ProcessPoolExecutor
-from concurrent.futures.process import BrokenProcessPool
-from multiprocessing import get_context
-from threading import BoundedSemaphore
-
+from polysia.errors import MatchInterrupted, MatchCapacity
 from polysia.errors import SharedAccountMissing
 from polysia import joint_shadow, shadow_match_worker
-from polysia.errors import EngineUnavailable
 from polysia.foundation import connect, validate_mode
 from polysia.shadow_directory import RUN_PAGE_SIZE, parse_cursor
 from polysia.errors import Failure, WorkspaceError
-
-MATCH_SLOT = BoundedSemaphore(1)
-match_pool = None
-
 
 def replay_progress(run):
     """Read the fenced view and completion state without transferring the replay tape."""
@@ -32,18 +23,8 @@ def replay_progress(run):
     return state, version, steps is not None and state["cursor"] == steps and not state["pending"]
 
 
-def shutdown():
-    global match_pool
-    if match_pool is not None:
-        match_pool.kill_workers()
-        match_pool = None
-
-
 def step(run, version, intent_id):
-    # The pinned native matcher can crash a threaded web interpreter when a later
-    # request constructs its next engine on a different thread. Reuse one spawned
-    # process with one main thread. The durable SQL fence still owns each posting.
-    global match_pool
+    """Receipt retries take priority over worker availability and capacity."""
     state, current, _ = replay_progress(run)
     if previous := joint_shadow.step_evidence(state, intent_id, version):
         return previous
@@ -51,28 +32,13 @@ def step(run, version, intent_id):
     if not state["pending"]:
         return joint_shadow.advance(run, expected=version, intent_id=intent_id)
     shadow_match_worker.capability()
-    if not MATCH_SLOT.acquire(blocking=False):
-        raise ValueError("The simulation worker is busy. Refresh and retry this step.")
     try:
-        identity = shadow_match_worker.runtime()
-        if match_pool is not None and match_pool.identity != identity:
-            shutdown()
-        if match_pool is None:
-            match_pool = ProcessPoolExecutor(max_workers=1, mp_context=get_context("spawn"),
-                                             initializer=shadow_match_worker.initialize_child,
-                                             initargs=(identity,))
-            match_pool.identity = identity
-        return match_pool.submit(joint_shadow.advance, run, expected=version, intent_id=intent_id).result(timeout=45)
-    except EngineUnavailable:
-        shutdown()
-        raise
-    except (BrokenProcessPool, TimeoutError, OSError) as error:
-        if isinstance(error, BrokenProcessPool):
-            shadow_match_worker.retire()
-        shutdown()
+        with shadow_match_worker.process(shadow_match_worker._replay) as pool:
+            return pool.submit(joint_shadow.advance, run, expected=version, intent_id=intent_id).result(timeout=45)
+    except MatchCapacity as error:
+        raise ValueError("The simulation worker is busy. Refresh and retry this step.") from error
+    except MatchInterrupted as error:
         raise WorkspaceError(Failure.UNCERTAIN, "Simulation interrupted. Check the step ID in the journal.") from error
-    finally:
-        MATCH_SLOT.release()
 
 
 def listing(fields):

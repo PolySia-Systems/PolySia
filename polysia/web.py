@@ -23,7 +23,7 @@ from polysia import (
     release_request,
 )
 from polysia.api import accounts, models, read_controls, research, runs, shared, wallets
-from polysia import joint_workspace, shadow_match_worker
+from polysia import shadow_match_worker
 from polysia.errors import EngineUnavailable
 from polysia.api.boundary import Diagnostic, ERRORS, Operation, operation, unmatched
 from polysia.initialize import initialize_schema
@@ -100,6 +100,7 @@ assets = APIRouter(route_class=Operation, include_in_schema=False)
 )
 async def health(response: Response):
     state = await asyncio.to_thread(foundation.status)
+    shadow_match_worker.observe_supervisor(state.get("error") == "matching_unavailable")
     try:
         shadow_match_worker.capability()
         state["matching"] = "available"
@@ -245,7 +246,7 @@ def application(*, installed=False, provider=None, assets_root=graphical.ROOT, s
             if app.state.perps:
                 await app.state.perps.client.aclose()
             if installed:
-                joint_workspace.shutdown()
+                shadow_match_worker.shutdown()
                 diagnostics.flush_before_exit(sinks or (), timeout=3)
 
     app = FastAPI(

@@ -33,6 +33,26 @@ class RollingPolling(unittest.TestCase):
                     worker.capability()
             self.assertEqual(qualify.call_count, 3)
 
+    def test_unavailable_child_prevents_approval_and_is_not_restarted_per_poll(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from queue import LifoQueue
+        from polysia import shadow_match_worker as worker
+        from polysia.errors import EngineUnavailable
+
+        cfg = {"mode": "shadow", "source": "public"}
+        cfg["matching"] = worker.binding(cfg)
+        slots = LifoQueue(1)
+        slots.put(None)
+        with (patch.object(worker, "_slots", slots), patch.object(worker, "_failed", False),
+              patch.object(worker, "ProcessPoolExecutor") as pool, ThreadPoolExecutor(1) as thread):
+            pool.return_value.submit.return_value.result.side_effect = EngineUnavailable("child initialization")
+            for _ in range(3):
+                with self.assertRaises(EngineUnavailable):
+                    thread.submit(worker.prepare, cfg).result()
+            pool.assert_called_once()
+            pool.return_value.kill_workers.assert_called_once()
+            self.assertIsNone(slots.get_nowait())
+
     def test_independent_worker_arguments_and_empty_slot(self):
         from concurrent.futures import ThreadPoolExecutor
         from queue import LifoQueue

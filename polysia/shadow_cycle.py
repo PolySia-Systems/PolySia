@@ -489,6 +489,9 @@ def decide(db, run_id, cfg, state, event, superseded):
         reserve = D(0)
         if size < minimum:
             return "rounded size below market minimum"
+    shadow_match_worker.prepare(cfg)
+    if cfg["source"] == "public" and not fresh_evidence(event["source_ms"], book, when, now_ms()):
+        return "expired signal or follower book before matching"
     if cfg["policy"] == EXIT_ON_LATER_SALE:
         limits = cfg["capacity"]
         if side == "BUY":
@@ -506,7 +509,6 @@ def decide(db, run_id, cfg, state, event, superseded):
     elif db.execute("SELECT count(*) FROM shadow_intents WHERE run_id=%s", (run_id,)).fetchone()[0] >= MAX_INTENTS:
         state.update(intent_limit=True, paused=True, truncated=True)
         return "intent limit reached; copy result truncated, settlement monitored"
-    shadow_match_worker.compatible(cfg)
     intent_id = str(uuid4())
     intent = dict(id=intent_id, side=side, asset=asset, size=str(size), limit=str(limit), book=book,
                   reserve=str(reserve), source_id=event["id"], source_entry_ms=event["source_ms"],

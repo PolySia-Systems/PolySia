@@ -33,8 +33,11 @@ def control_stamp(db, scope, target, facts):
     return instance_stamp(database_instance(db), scope, target, facts)
 
 
+STATEMENT_TIMEOUT_MS = 5000
+
+
 def database():
-    return psycopg.connect(connect_timeout=3, options="-c statement_timeout=5000")
+    return psycopg.connect(connect_timeout=3, options=f"-c statement_timeout={STATEMENT_TIMEOUT_MS}")
 
 
 WORKSPACE_STATE = Path("/run/polysia-update/state")
@@ -105,6 +108,11 @@ def storage_status(db):
     return dict(ready=True, schema=SCHEMA_VERSION)
 
 
+# Session ownership makes a supervisor outage visible to the app without
+# granting the worker a writable host mount or creating persistent state.
+MATCHING_OUTAGE = 81074048
+
+
 def status():
     validate_mode()
     state = {"application": "polysia", "environment": os.getenv("POLYSIA_ENVIRONMENT_NAME"),
@@ -119,6 +127,11 @@ def status():
             state["core_ready"] = storage["ready"] and "polymarket-client" not in missing
             if missing:
                 return dict(state, ready=False, error="runtime_package_missing", components=missing)
+            if storage["ready"] and db.execute("""SELECT EXISTS (SELECT FROM pg_locks
+                    WHERE locktype='advisory' AND classid=0 AND objid=%s AND objsubid=1 AND granted
+                      AND database=(SELECT oid FROM pg_database WHERE datname=current_database()))""",
+                    (MATCHING_OUTAGE,)).fetchone()[0]:
+                return dict(state, **(storage | dict(ready=False, error="matching_unavailable")))
             return dict(state, **storage)
     except psycopg.Error:
         return dict(state, ready=False, error="database_unavailable")

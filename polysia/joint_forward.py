@@ -63,7 +63,7 @@ def create(run, drafts, cash, asset_cap, *, review, receipt=False):
         view = ledger.check_start(db, run, "joint_shadow_forward", request, members, review, config=config)
         if view:
             return view
-        shadow_match_worker.compatible(config)
+        shadow_match_worker.prepare(config)
         start = now_ms()
         request["start_ms"] = start
         config["snapshot_sha256"] = snapshot_digest(request, config)
@@ -106,7 +106,7 @@ def subscribe(run, enabled, expected=None, *, receipt=False):
         if enabled:
             if state["restore_hold"]:
                 raise ValueError("Release the inspected restore hold before starting observation.")
-            shadow_match_worker.compatible(cfg)
+            shadow_match_worker.prepare(cfg)
             reserve_subscription_slots(db, cfg["reader_slots"])
         when = now_ms()
         for member in state["members"].values():
@@ -503,10 +503,9 @@ def step(db, run, request, cfg, state, rows_by_wallet, issues, owner, result=Non
         else:
             try:
                 number(event["shares"])
-                shadow_match_worker.compatible(cfg)
                 decision = ledger._claim(run, cfg, state, key, event, event.get("book"),
                                          dict(request, recorded={"source":"public"}, events=state["observations"]),
-                                         checked_ms=when)
+                                         checked_ms=when, admit=True, recheck=now_ms)
             except (ValueError, KeyError, TypeError):
                 decision = "invalid or missing public execution evidence"
         if (state["pending"] and side == "SELL" and index >= OBSERVATION_LIMIT + EXIT_TAIL and

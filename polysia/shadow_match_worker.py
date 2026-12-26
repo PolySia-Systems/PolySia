@@ -6,6 +6,7 @@ from multiprocessing import get_context, Pipe
 from queue import Empty, LifoQueue
 from threading import current_thread, main_thread, RLock
 from contextvars import ContextVar
+from contextlib import contextmanager
 from functools import cache
 from hashlib import sha256
 from importlib.metadata import version
@@ -17,7 +18,7 @@ from time import monotonic
 from typing import NotRequired, TypedDict
 
 from polysia import foundation, pricing, strategy_terms
-from polysia.errors import EngineUnavailable, MatchCapacity, MatchDeadline, MatchInterrupted
+from polysia.errors import EngineUnavailable, IncompatibleMatch, MatchCapacity, MatchDeadline, MatchInterrupted
 
 
 # Immutable image facts. Preview reads the intended rules without importing Nautilus.
@@ -27,7 +28,14 @@ def _contract():
     dependencies = tomllib.loads((root.parent / "pyproject.toml").read_text())["project"]["dependencies"]
     pins = dict(item.split("==") for item in dependencies if "==" in item)
     try:
-        adapter = sha256((root / "shadow_match.py").read_bytes()).hexdigest()
+        # These immutable owners determine how a pending approval will be interpreted.
+        # An unrelated release (for example a Wallets wording change) can still resume.
+        owners = ("shadow_match", "shadow_match_worker", "pricing", "shadow_evidence", "public_identity",
+                  "strategy_policy", "strategy_terms", "shadow_cycle", "joint_tape", "joint_shadow",
+                  "joint_forward", "execution")
+        adapter = strategy_terms.terms_digest([
+            (name, sha256((root / f"{name}.py").read_bytes()).hexdigest()) for name in owners
+        ])
     except OSError:
         adapter = None
     return pins["nautilus-trader"], pins["polymarket-client"], adapter
@@ -51,15 +59,25 @@ def binding(config):
 
 _guard = RLock()
 _failed = False
+_worker_failed = False
 _qualified = None
 _deadline = ContextVar("recording_deadline", default=None)
 
 
 def available():
     packages = foundation.installed_release()["packages"]
-    return (_contract()[2] is not None and not _failed and sys.modules.get("polysia.shadow_match", True) is not None
+    return (_contract()[2] is not None and not _failed and not _worker_failed
+            and sys.modules.get("polysia.shadow_match", True) is not None
             and os.getenv("POLYSIA_MATCHING_DISABLED", "0") == "0"
             and (packages.get("nautilus-trader"), packages.get("polymarket-client")) == _contract()[:2])
+
+
+def observe_supervisor(failed):
+    global _worker_failed, _qualified
+    with _guard:
+        _worker_failed = failed
+        if failed:
+            _qualified = None
 
 
 def retire():
@@ -118,7 +136,7 @@ def compatible(config):
             or config.get("engine", engine_label()) != engine_label()
             or config.get("engine_version", _contract()[0]) != _contract()[0]
             or config.get("sdk_version", _contract()[1]) != _contract()[1]):
-        raise EngineUnavailable("Matching terms changed. Reconcile the original run before a new review.")
+        raise IncompatibleMatch("Matching terms changed. Reconcile the original run before a new review.")
     return capability()
 
 
@@ -144,6 +162,45 @@ for _ in range(_slots.maxsize):
 # A local research replay must not take either of the supervised reader slots.
 _research = LifoQueue(maxsize=1)
 _research.put(None)
+# Shared Replay retains its separate one-process limit.
+_replay = LifoQueue(maxsize=1)
+_replay.put(None)
+
+
+def _probe():
+    capability()
+    return runtime()
+
+
+def prepare(config):
+    """Cold admission qualifies the matching process. Warm decisions use its local receipt."""
+    compatible(config)
+    if current_thread() is main_thread() and _deadline.get() is None:
+        return
+    if config.get("mode") == "joint_shadow_replay":
+        slots = _replay
+    elif "research" in config or config.get("mode") == "live":
+        slots = _research
+    else:
+        slots = _slots
+    with process(slots):
+        pass
+    compatible(config)
+
+
+def shutdown():
+    for slots in (_replay, _research, _slots):
+        idle = []
+        while True:
+            try:
+                idle.append(slots.get_nowait())
+            except Empty:
+                break
+        for pool in idle:
+            if pool:
+                pool.kill_workers()
+            slots.put_nowait(None)
+
 
 
 class Order(TypedDict):
@@ -174,6 +231,12 @@ def project(history) -> list[Order]:
 
 
 def calculate(history, budget, **options):
+    if current_thread() is not main_thread():
+        # A concurrent local Replay can call the ledger directly, without the
+        # HTTP step owner. Keep its transaction here and use the same Replay slot.
+        if options:
+            raise MatchInterrupted("Use the isolated final admission path.")
+        return _match(history, budget, None, _replay)
     try:
         return capability()(history, budget, **options)
     except EngineUnavailable:
@@ -257,17 +320,35 @@ def _match(history, budget, sample, slots, *, final=None):
         value, started, ended = _timed_calculation(history, budget)
         sample.matcher_time(0, ended - started, 0)
         return value
+    with process(slots, sample, probe=False) as pool:
+        if "reserve" in history[-1]:
+            history = project(history)
+        dispatch = monotonic()
+        remaining()
+        if final is None:
+            task = calculate if sample is None else _timed_calculation
+            future = pool.submit(task, history, budget)
+            value = future.result(timeout=remaining())
+        else:
+            value = _admit(pool, history, budget, final)
+        if sample is not None:
+            value, started, ended = value
+            sample.matcher_time(started - dispatch, ended - started, monotonic() - ended)
+        return value
+
+
+@contextmanager
+def process(slots, sample=None, *, probe=True):
     try:
         pool = slots.get_nowait()
     except Empty as error:
         if sample is not None:
             sample.result("capacity")
-        raise MatchCapacity("No matching slot available. The reservation remains pending.") from error
+        raise MatchCapacity("No matching slot available. Check the original reservation.") from error
     try:
-        if "reserve" in history[-1]:
-            history = project(history)
-        dispatch = monotonic()
         identity = runtime()
+        if not available():
+            raise EngineUnavailable("Matching unavailable. Check the locked image.")
         if pool is not None and pool.identity != identity:
             pool.kill_workers()
             pool = None
@@ -275,19 +356,15 @@ def _match(history, budget, sample, slots, *, final=None):
             pool = ProcessPoolExecutor(max_workers=1, mp_context=get_context("spawn"),
                                        initializer=initialize_child, initargs=(identity,))
             pool.identity = identity
-        task = calculate if sample is None else _timed_calculation
-        remaining()
-        if final is None:
-            future = pool.submit(task, history, budget)
-            value = future.result(timeout=remaining())
-        else:
-            value = _admit(pool, history, budget, final)
+            if probe:
+                remaining()
+                if pool.submit(_probe).result(timeout=remaining()) != identity or identity != runtime() or not available():
+                    raise EngineUnavailable("Matching identity changed during child qualification.")
+        yield pool
         if identity != runtime() or not available():
             raise EngineUnavailable("Matching runtime changed. Reconcile the reservation.")
-        if sample is not None:
-            value, started, ended = value
-            sample.matcher_time(started - dispatch, ended - started, monotonic() - ended)
-        return value
+    except IncompatibleMatch:
+        raise
     except (BrokenProcessPool, TimeoutError, OSError, EOFError, EngineUnavailable, MatchCapacity) as error:
         if isinstance(error, (BrokenProcessPool, EngineUnavailable)):
             retire()

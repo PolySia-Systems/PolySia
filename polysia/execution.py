@@ -745,6 +745,7 @@ def reserve(peer,subject,draft_id,venue,*,review=None):
                     and review.revision==approval["revision"], "Review expired. Check current costs and permission.")
         identity = approval["order"]["id"]
         check_matching(approval)
+        shadow_match_worker.prepare(dict(mode="live", book_model="L2_MBP", matching=approval["matching"]))
         inserted = db.execute("""INSERT INTO execution_intents VALUES (%s,%s,%s,%s,'reserved',%s,%s)
                               ON CONFLICT(wallet,draft,source_action) DO NOTHING""",
                               (identity,subject.wallet,draft_id,approval["source_action"],approval["reserve"],Jsonb(approval)))

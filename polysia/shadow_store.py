@@ -135,7 +135,7 @@ def create(db, *, leader, budget, entry, policy, source, start_ms, draft=None, s
     if policy == EXIT_ON_LATER_SALE:
         state["admission"] = dict(window=0, observations=0, bytes=0, entries=0, omitted_deliveries=0)
     config["matching"] = shadow_match_worker.binding(config)
-    shadow_match_worker.compatible(config)
+    shadow_match_worker.prepare(config)
     db.execute("INSERT INTO shadow_runs VALUES (%s,%s,%s)", (run_id, Jsonb(config), Jsonb(state)))
     append(db, run_id, "activated", start_ms, config)
     return run_id
@@ -255,7 +255,7 @@ def set_subscription(db, run_id, enabled, *, expected=None):
     if bool(state.get("supervised")) == enabled:
         return state
     if enabled:
-        shadow_match_worker.compatible(cfg)
+        shadow_match_worker.prepare(cfg)
         reserve_subscription_slots(db, 1)
     when = clock.now_ms()
     if not enabled:

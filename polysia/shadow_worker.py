@@ -10,7 +10,7 @@ from time import monotonic, sleep
 import psycopg
 
 from polysia.foundation import MaintenanceActive, connect, validate_mode
-from polysia import diagnostics, joint_forward
+from polysia import diagnostics, joint_forward, shadow_match_worker
 from polysia.shadow_public import poll
 from polysia.errors import EngineUnavailable, MatchConflict, MatchInterrupted
 from polysia.operating import POLL_INTERVAL_MS, READER_LIMIT, ObsoletePoll
@@ -107,6 +107,7 @@ def run(cycles=1, *, stopping=None, discretionary=None):
             resources.enter_context(worker_connections())
 
     research = None
+    outage = None
     with ExitStack() as resources, ThreadPoolExecutor(max_workers=READER_LIMIT+int(discretionary is not None), initializer=initialize) as pool:
         while (cycles > 0 if stopping is None else not stopping.is_set()):
             started = monotonic()
@@ -115,6 +116,12 @@ def run(cycles=1, *, stopping=None, discretionary=None):
                 with diagnostics.operation("worker", "subscription_scan") as scan:
                     try:
                         rows = subscriptions()
+                        if stopping is not None and not shadow_match_worker.available():
+                            from polysia.foundation import database, MATCHING_OUTAGE
+                            if outage is None or outage.closed:
+                                outage = resources.enter_context(database())
+                                outage.autocommit = True
+                                outage.execute("SELECT pg_advisory_lock_shared(%s)", (MATCHING_OUTAGE,))
                     except MaintenanceActive:
                         scan.result("deferred")
                         raise

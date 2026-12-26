@@ -17,7 +17,7 @@ from polysia.strategy_policy import EXIT_ON_LATER_SALE, EXIT_POLICIES, HOLD_TO_R
 from polysia.foundation import connect, control_stamp, database_instance, validate_mode
 from polysia.lifetime import instance_stamp
 from polysia.joint_tape import PRIORITY, SALE_PRIORITY, canonical_request, current_book, schedule
-from polysia.pricing import SETTLEMENT_SECONDS, SETTLEMENT_MS, resolution_value, open_cost, MAX_DELAY_MS, executable_price, fill_totals, entry_target
+from polysia.pricing import SETTLEMENT_SECONDS, SETTLEMENT_MS, resolution_value, open_cost, MAX_DELAY_MS, executable_price, fresh_evidence, fill_totals, entry_target
 from polysia.public_identity import sale_policy_identity, ambiguous_sale
 
 
@@ -163,7 +163,7 @@ def create(run, drafts, cash, start_ms, events, *, review, recorded=None, receip
         view = check_start(db, run, config["mode"], request, members, review, config=config)
         if view:
             return view
-        shadow_match_worker.compatible(config)
+        shadow_match_worker.prepare(config)
         config["snapshot_sha256"] = snapshot_digest(request, config)
         state = initial_state(start_ms, request["starting_cash_usd"], members)
         if depth:
@@ -302,7 +302,7 @@ def _resolve(state, event):
     return "modeled resolution"
 
 
-def _claim(run, cfg, state, member_id, event, book, request, *, checked_ms=None):
+def _claim(run, cfg, state, member_id, event, book, request, *, checked_ms=None, admit=False, recheck=None):
     terms = cfg["members"][member_id]
     policy, rules = terms["policy"], terms.get("rules",{})
     member = state["members"][member_id]
@@ -448,6 +448,10 @@ def _claim(run, cfg, state, member_id, event, book, request, *, checked_ms=None)
                 return "fixed entry exceeds shared outcome exposure limit" if fixed else "shared outcome exposure limit"
     if sale and size < D(book["minimum"]):
         return "rounded IOC below market minimum"
+    if admit:
+        shadow_match_worker.prepare(cfg)
+        if recheck is not None and not fresh_evidence(event["source_ms"], book, when, recheck()):
+            return "expired, incomplete or terminal public evidence"
     intent_id = str(uuid5(run, str(state["cursor"])))
     order = dict(id=intent_id, side=event["side"], asset=asset, size=str(size), limit=str(limit),
                  book={**book, field + "_size": depth})
@@ -592,8 +596,7 @@ def advance(run, *, expected=None, intent_id=None, receipt=False):
             decision = "outside replay window"
         elif member_id and event["side"] in ("BUY", "SELL", "TICK"):
             book = current_book(request["events"], event["asset"], when)
-            shadow_match_worker.compatible(config)
-            decision = _claim(run, config, state, member_id, event, book, request)
+            decision = _claim(run, config, state, member_id, event, book, request, admit=True)
         elif event["side"] == "RESOLVE":
             decision = _resolve(state, event)
         else:

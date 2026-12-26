@@ -44,6 +44,10 @@ class EngineUnavailable(RuntimeError):
     """Matching cannot continue on this runtime. Preserve original terms."""
 
 
+class IncompatibleMatch(EngineUnavailable):
+    """Only this recorded interpretation is held."""
+
+
 class MatchConflict(RuntimeError):
     """Attribution or accounting requires reconciliation."""
 
