@@ -12,7 +12,7 @@ from polysia import discovery_data as data, discovery_measures
 from polysia.search_contract import METHOD, SEED
 from polysia.pricing import milliseconds
 from polysia.errors import Failure, WorkspaceError
-from polysia.public_identity import binary_payouts, condition_key, decimal_text, public_trade_key, token_id
+from polysia.public_identity import binary_payouts, condition_key, decimal_text, public_trade_key, token_id, trade_facts
 
 BOARD_LIMIT = 100
 TRADE_LIMIT = 500
@@ -55,10 +55,8 @@ async def participants(client):
             continue
         label = getattr(trade, "name", None)
         name = label if label and label.isprintable() and len(label) <= 80 else address
-        row = dict(address=address, name=name, side=str(trade.side), condition=condition,
-                   event=trade.event_slug, transaction=trade.transaction_hash.lower(),
-                   shares=decimal_text(trade.size),price=decimal_text(trade.price),
-                   asset=str(trade.asset_id), at=trade.timestamp.astimezone(UTC).isoformat())
+        row = dict(trade_facts(trade, trade.size), address=address, name=name, condition=condition,
+                   event=trade.event_slug, at=trade.timestamp.astimezone(UTC).isoformat())
         index = getattr(trade, "outcome_index", None)
         if type(index) is int and index in (0, 1):
             row["outcome_index"] = index

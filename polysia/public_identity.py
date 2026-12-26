@@ -78,6 +78,12 @@ def decimal_text(value):
     return fixed.rstrip("0").rstrip(".") if "." in fixed else fixed
 
 
+def trade_facts(row, quantity):
+    """The trade feed calls share quantity size. Activity calls it shares."""
+    return dict(transaction=str(row.transaction_hash).lower(), asset=str(row.asset_id),
+                side=str(row.side), shares=decimal_text(quantity), price=decimal_text(row.price))
+
+
 def public_trade_key(event):
     tx = event.get("transaction")
     if event.get("side") not in ("BUY", "SELL") or not isinstance(tx, str) or not re.fullmatch(r"0x[0-9a-fA-F]{64}", tx):

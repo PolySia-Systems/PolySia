@@ -25,7 +25,7 @@ from polysia.public_identity import (
     binary_payouts,
     condition_key,
     decimal_text,
-    public_trade_key,
+    public_trade_key, trade_facts,
     token_id,
 )
 from polysia.value_types import Address, Asset, Strict
@@ -272,17 +272,10 @@ def recording(batch, address, public):
                 and batch.start_ms < when <= trade.received_ms <= batch.end_ms
                 and (not resolved or when < resolved.source_ms)
             )
-            tx, side = row.transaction_hash.lower(), str(row.side)
-            leg = dict(
-                asset=asset,
-                condition=condition,
-                outcome_index=index,
-                transaction=tx,
-                side=side,
-                shares=decimal_text(row.shares),
-                price=decimal_text(row.price),
-            )
-            require(public_trade_key(leg))
+            leg = dict(trade_facts(row, row.shares), condition=condition, outcome_index=index)
+            tx, side = leg["transaction"], leg["side"]
+            identity = public_trade_key(leg)
+            require(identity)
             key = (tx, asset, side)
             claims[key][when, condition, index, leg["shares"], leg["price"], row.event_slug] += 1
             if row.event_slug:
@@ -300,7 +293,7 @@ def recording(batch, address, public):
                     bought += fill.principal
                     purchased.add(condition)
             # All trades reach the hold policy, including sale notices and skipped opportunities.
-            ident = sample.digest([public_trade_key(leg), trade.order, when])
+            ident = sample.digest([identity, trade.order, when])
             event = dict(
                 leg,
                 id=ident,

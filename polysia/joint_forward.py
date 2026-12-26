@@ -17,7 +17,7 @@ from polysia.joint_tape import SALE_PRIORITY, canonical_revisions, schedule
 from polysia.public_identity import condition_key, same_condition, public_trade_key, same_source_facts
 from polysia.shadow_capacity import omitted_sale, quarantined_future_sale, remember_omitted_sale
 from polysia.pricing import SETTLEMENT_SECONDS, MAX_DELAY_MS, fresh_evidence, number
-from polysia.shadow_evidence import public_page, resolution_conflict
+from polysia.shadow_evidence import public_page, resolution_conflict, book_facts, same_quote
 from polysia.clock import now_ms
 from polysia.operating import ObsoletePoll, check_generation, remaining_poll_ms
 from polysia.shadow_store import PollLedger, reserve_subscription_slots
@@ -309,8 +309,7 @@ def receipt_conflicts(observations, batches, declined):
         book = event.get("book")
         if book:
             key = (event["asset"], book["source_ms"])
-            values = tuple(Decimal(book[k]) if book.get(k) is not None else None
-                           for k in ("ask", "ask_size", "bid", "bid_size", "tick", "minimum"))
+            values = book_facts(book)
             # A redelivery never changes its own frozen quote. Its current
             # market observation still participates in cross-reader consensus.
             snapshots = []
@@ -427,7 +426,6 @@ def ingest(run, cfg, state, batches, when):
 
 
 def revalidated(event, rows):
-    field = "ask" if event["side"] == "BUY" else "bid"
     key = public_trade_key(event)
     original = event.get("book") or {}
     if not original.get("hash"):
@@ -436,12 +434,7 @@ def revalidated(event, rows):
         if row["id"] != event["id"] and (key is None or public_trade_key(row) != key):
             continue
         book = row.get("book") or {}
-        if not same_source_facts(event, row, SOURCE_FACTS) or not book.get("hash"):
-            return False
-        if original["hash"] != book["hash"] or original["source_ms"] != book.get("source_ms"):
-            return False
-        return all(book.get(k) is not None and original.get(k) is not None and Decimal(book[k]) == Decimal(original[k])
-                   for k in (field, field + "_size", "minimum", "tick"))
+        return same_source_facts(event, row, SOURCE_FACTS) and same_quote(original, book, event["side"])
     return False
 
 

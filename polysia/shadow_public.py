@@ -14,10 +14,10 @@ from pydantic import ValidationError
 
 from polysia.strategy_policy import EXIT_ON_LATER_SALE
 from polysia.foundation import connect
-from polysia.public_identity import binary_payouts, condition_key, same_condition, decimal_text, public_trade_key, same_source_facts
+from polysia.public_identity import binary_payouts, condition_key, same_condition, decimal_text, public_trade_key, same_source_facts, trade_facts
 from polysia import public_books, read_limits
 from polysia.pricing import MAX_DELAY_MS, milliseconds
-from polysia.shadow_evidence import public_page, received_page
+from polysia.shadow_evidence import public_page, received_page, same_quote
 from polysia.shadow_cycle import control, hold_conflicting_payouts, observe, _process_observation, recover, settle_due
 from polysia.clock import now_ms
 from polysia.operating import check_generation, remaining_poll_ms
@@ -87,15 +87,16 @@ async def activity_rows(client, cfg, floor_ms, lots):
         if row.wallet.lower() != cfg["leader"]:
             raise ValueError("Activity includes another participant")
         source_ms = milliseconds(row.timestamp)
+        facts = trade_facts(row, row.shares) if isinstance(row, TradeActivity) else None
         raw_id = [str(row.transaction_hash).lower(), str(row.type), getattr(row, "asset_id", None),
-                  getattr(row, "side", None), decimal_text(getattr(row, "shares", "")), decimal_text(getattr(row, "price", ""))]
+                  getattr(row, "side", None), facts["shares"] if facts else decimal_text(getattr(row, "shares", "")),
+                  facts["price"] if facts else decimal_text(getattr(row, "price", ""))]
         ident = sha256(json.dumps(raw_id).encode()).hexdigest()
         event = dict(id=ident, leader=cfg["leader"], source_ms=source_ms, received_ms=arrival,
                      activity_arrival_ms=arrival, transaction=str(row.transaction_hash).lower(), asset="UNKNOWN",
                      side="UNSUPPORTED", reason="unsupported participant activity " + str(row.type))
-        if isinstance(row, TradeActivity):
-            event.update(asset=str(row.asset_id), side=str(row.side), shares=decimal_text(row.shares), price=decimal_text(row.price),
-                         slug=row.slug, condition=str(row.condition_id), outcome_index=row.outcome_index)
+        if facts:
+            event.update(facts, slug=row.slug, condition=str(row.condition_id), outcome_index=row.outcome_index)
             lot = lots.get(event["asset"])
             open_sale = (sale_policy and event["side"] == "SELL" and lot and not lot["resolved"]
                          and Decimal(lot["size"]) > 0 and same_condition(lot["condition"],event["condition"])
@@ -257,16 +258,12 @@ def reconcile_interrupted(run_id, generation, rows, done):
             old_book = intent["book"]
             book = repeated and repeated.get("book")
             side = intent["side"]
-            quote = "ask" if side == "BUY" else "bid"
             terminal = any(row["side"] == "RESOLVE" and row["asset"] == intent["asset"]
                            and row["source_ms"] <= row["received_ms"] for row in rows)
             superseded = side == "BUY" and increase_superseded(source, rows)
             matching_source = repeated and same_source_facts(source, repeated, (
                 "transaction", "side", "asset", "condition", "outcome_index", "source_ms", "shares", "price"))
-            same_quote = book and old_book.get("hash") and old_book["hash"] == book.get("hash") and all(
-                decimal_text(old_book.get(field)) == decimal_text(book.get(field))
-                for field in (quote, quote + "_size", "minimum", "tick", "source_ms"))
-            if terminal or superseded or not matching_source or not same_quote:
+            if terminal or superseded or not matching_source or not same_quote(old_book, book or {}, side):
                 cancel_unsent(db, run_id, current, "interrupted trade no longer verified", done, include_sale=True)
                 save(db, run_id, current)
         pending = current["pending"]

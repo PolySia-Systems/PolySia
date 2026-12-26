@@ -6,13 +6,12 @@ from uuid import UUID
 from polysia.strategy_policy import EXIT_ON_LATER_SALE, HOLD_TO_RESOLUTION, protective, fragment_ids, source_terms
 from polysia.public_identity import market_facts
 from polysia.pricing import number, timestamp
-from polysia.shadow_evidence import RecordedTape, SaleNoticeObservation
+from polysia.shadow_evidence import RecordedTape, SaleNoticeObservation, book_facts
 
 PRIORITY = ("Earliest receiver timestamp first. At equal receipt time, terminal evidence and clock "
             "precede buys, then ascending saved draft UUID, leader and source ID.")
 SALE_PRIORITY = ("Earliest receiver timestamp first. At equal receipt time, settlement precedes sales, "
                  "then entries. Ties use ascending draft UUID, wallet and source ID.")
-BOOK_FACTS = ("bid", "ask", "bid_size", "ask_size", "minimum", "tick")
 
 
 def canonical_revisions(drafts):
@@ -38,7 +37,7 @@ def canonical_request(drafts, cash, start_ms, events):
         book = event.get("book")
         if book is not None:
             identity = (event["asset"], book["source_ms"])
-            facts = tuple(Decimal(book[f]) if book.get(f) is not None else None for f in BOOK_FACTS)
+            facts = book_facts(book)
             if snapshots.setdefault(identity, facts) != facts:
                 raise ValueError("Conflicting depth or market rules for the same book snapshot")
         identity = (event["leader"], event["id"])
