@@ -23,7 +23,8 @@ def poll_one(row):
     run_id, generation, shared = row
     with diagnostics.operation("worker", "shadow_poll") as sample:
         try:
-            result = joint_forward.poll(run_id, generation) if shared else poll(run_id, generation=generation)
+            with shadow_match_worker.poll_slot():
+                result = joint_forward.poll(run_id, generation) if shared else poll(run_id, generation=generation)
         except ObsoletePoll:
             result = dict(deferred="subscription or worker ownership changed")
         except (EngineUnavailable, MatchConflict, MatchInterrupted) as exc:

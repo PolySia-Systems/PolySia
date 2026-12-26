@@ -576,5 +576,6 @@ def recover_locked(db, run_id, cfg, state):
     db.execute("UPDATE shadow_intents SET result=%s WHERE id=%s", (Jsonb(result), pending))
     save(db, run_id, state)
     append(db, run_id, "matched", intent["received_ms"], dict(intent_id=str(pending), result=result,
+           matched_by=shadow_match_worker.matched_by(),
            gross_usd=str(gross), fee_usd=str(cost), settled_cash_usd=format(cash, "f")))
     return result

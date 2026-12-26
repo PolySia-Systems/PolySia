@@ -672,6 +672,14 @@ def entry_opening(lots, asset, draft, digest, retained):
     return key, lot.basis()
 
 
+def check_opening(entries, opening, venue):
+    if opening:
+        for *_, approved in entries:
+            if approved["position_id"] == opening:
+                check_matching(approved)
+                require(approved["venue"]["fee_rate"] == venue.fee_rate, "Historical fee basis differs")
+
+
 def calculate(db, peer, subject, draft_id, venue, private, *, prior=None, identity=None, opening=None):
     funds,positions,_,snapshot = private
     (revision,_,paused,generation,stopped),owner,grant = authorized_position(db,peer,subject,lock=True)
@@ -704,6 +712,7 @@ def calculate(db, peer, subject, draft_id, venue, private, *, prior=None, identi
     check_private(peer,subject,private)
     lots = verified_inventory(others,fills,positions,funds,asset)
     if opening:
+        check_opening(others, opening, venue)
         return reduction(subject,grant,draft_id,opening,venue,private,event,book,others,fills,prior,identity,revision,owner,lots,
                          signals,trigger)
     require(grant.strategies.get(draft_id)==digest and event["leader"]==draft["address"]
@@ -713,6 +722,7 @@ def calculate(db, peer, subject, draft_id, venue, private, *, prior=None, identi
     uncommitted = D(funds.available)-(used-included)
     size, limit, debit, charge, window = entry_cost(grant, draft, venue, others, fills, lots, uncommitted, used, prior)
     opening_id, basis = entry_opening(lots, asset, draft, digest, retained)
+    check_opening(others, opening_id, venue)
     order = dict(id=prior["order"]["id"] if prior else identity or str(uuid4()), asset=asset, side="BUY", size=stamp(size),
                  limit=stamp(limit), book=book, book_model="L2_MBP")
     return dict(mode="live",environment="isolated",wallet=subject.wallet,subject=subject.model_dump(),
@@ -849,6 +859,7 @@ def dispatch(peer,subject,identity):
         raise Withheld(gate.refusal)
     with connect() as db:
         record(db,subject.wallet,"native:"+identity,dict(kind="native",result=result,
+               matched_by=shadow_match_worker.matched_by(),
                cancelled="OrderCanceled" in result["events"]),identity)
     peer.observe_native(subject,identity,result)
     return reconcile(peer,subject,identity)

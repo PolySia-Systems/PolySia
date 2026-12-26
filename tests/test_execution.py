@@ -674,6 +674,13 @@ print(json.dumps([report.model_dump(),quote.model_dump()]))
         with self.assertRaisesRegex(run.Withheld,"inventory"):
             run.preview(p,second)
         p.owned = "6"
+        from unittest.mock import patch
+        with patch.object(run.shadow_match_worker, "binding", return_value="b" * 64):
+            with self.assertRaisesRegex(run.Withheld, "incompatible"):
+                run.preview(p, second)
+            with patch.object(p, "venue", p.venue), self.assertRaisesRegex(run.Withheld, "incompatible"):
+                run.preview(p, offer("25", first, before="100"))
+        self.assertEqual(p.admissions, [first])
         take(second,"6")
         with self.assertRaises(run.Withheld):
             run.preview(p,second)

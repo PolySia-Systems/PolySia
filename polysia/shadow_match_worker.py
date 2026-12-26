@@ -33,10 +33,14 @@ def _contract():
         owners = ("shadow_match", "shadow_match_worker", "pricing", "shadow_evidence", "public_identity",
                   "strategy_policy", "strategy_terms", "shadow_cycle", "joint_tape", "joint_shadow",
                   "joint_forward", "execution")
-        adapter = strategy_terms.terms_digest([
-            (name, sha256((root / f"{name}.py").read_bytes()).hexdigest()) for name in owners
-        ])
-    except OSError:
+        packages = tomllib.loads((root.parent / "uv.lock").read_text(encoding="utf-8"))["package"]
+        artifacts = {p["name"]: sorted(w["hash"] for w in p["wheels"]) for p in packages
+                     if p["name"] in ("nautilus-trader", "polymarket-client")
+                     and p["version"] == pins[p["name"]]}
+        sources = {name: sha256((root / f"{name}.py").read_bytes()).hexdigest() for name in owners}
+        adapter = (strategy_terms.terms_digest([sources, artifacts])
+                   if len(artifacts) == 2 and all(artifacts.values()) else None)
+    except (OSError, KeyError, ValueError):
         adapter = None
     return pins["nautilus-trader"], pins["polymarket-client"], adapter
 
@@ -98,6 +102,11 @@ def _qualify():
 
 def runtime():
     return foundation.installed_release().get("source_revision"), interpretation()
+
+
+def matched_by():
+    # The child verifies this same release at startup and the caller fences its reply.
+    return runtime()[0]
 
 
 def initialize_child(expected):
@@ -165,6 +174,27 @@ _research.put(None)
 # Shared Replay retains its separate one-process limit.
 _replay = LifoQueue(maxsize=1)
 _replay.put(None)
+
+
+_lease = ContextVar("matching_slot", default=None)
+
+
+@contextmanager
+def poll_slot(*, research=False):
+    """Lazily pin the first admitted child across the commit and dispatch."""
+    slots = _research if research else _slots
+    local = LifoQueue(maxsize=1)
+    with _lease.set((slots, local)):
+        try:
+            if research:
+                capability()
+                if current_thread() is not main_thread() or _deadline.get() is not None:
+                    with process(slots):
+                        pass
+            yield
+        finally:
+            if not local.empty():
+                slots.put_nowait(local.get_nowait())
 
 
 def _probe():
@@ -339,8 +369,10 @@ def _match(history, budget, sample, slots, *, final=None):
 
 @contextmanager
 def process(slots, sample=None, *, probe=True):
+    lease = _lease.get()
+    destination = lease[1] if lease and lease[0] is slots else slots
     try:
-        pool = slots.get_nowait()
+        pool = (slots if destination.empty() else destination).get_nowait()
     except Empty as error:
         if sample is not None:
             sample.result("capacity")
@@ -356,11 +388,13 @@ def process(slots, sample=None, *, probe=True):
             pool = ProcessPoolExecutor(max_workers=1, mp_context=get_context("spawn"),
                                        initializer=initialize_child, initargs=(identity,))
             pool.identity = identity
-            if probe:
-                remaining()
-                if pool.submit(_probe).result(timeout=remaining()) != identity or identity != runtime() or not available():
-                    raise EngineUnavailable("Matching identity changed during child qualification.")
+            pool.qualified = False
+        if probe and not pool.qualified:
+            remaining()
+            if pool.submit(_probe).result(timeout=remaining()) != identity or identity != runtime() or not available():
+                raise EngineUnavailable("Matching identity changed during child qualification.")
         yield pool
+        pool.qualified = True
         if identity != runtime() or not available():
             raise EngineUnavailable("Matching runtime changed. Reconcile the reservation.")
     except IncompatibleMatch:
@@ -377,4 +411,4 @@ def process(slots, sample=None, *, probe=True):
             remaining()
         raise MatchInterrupted("Shadow matching interrupted. Reconcile the saved reservation.") from error
     finally:
-        slots.put_nowait(pool)
+        destination.put_nowait(pool)

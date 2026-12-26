@@ -535,7 +535,8 @@ def _post(state, result, *, booked_ms=None):
     state["fees_usd"] = str(D(state["fees_usd"]) + cost)
     member["available_usd"] = format(D(member["available_usd"]) + change, "f")
     member["fees_usd"] = str(D(member["fees_usd"]) + cost)
-    posting = dict(intent, kind="matched", financial_effect="match", booked_ms=booked_ms, result=result, gross_usd=str(gross),
+    posting = dict(intent, kind="matched", financial_effect="match", booked_ms=booked_ms, result=result,
+                   matched_by=shadow_match_worker.matched_by(), gross_usd=str(gross),
                    fee_usd=str(cost), cash_after_usd=state["cash_usd"])
     posting[field + "_after"] = remaining
     state["journal"].append(posting)

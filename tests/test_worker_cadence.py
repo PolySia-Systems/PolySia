@@ -53,6 +53,51 @@ class RollingPolling(unittest.TestCase):
             pool.return_value.kill_workers.assert_called_once()
             self.assertIsNone(slots.get_nowait())
 
+    def test_competing_poll_cannot_take_the_admitted_process(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from queue import LifoQueue
+        from unittest.mock import Mock
+        from polysia import shadow_match_worker as worker
+
+        cfg = {"mode": "shadow", "source": "public"}
+        cfg["matching"] = worker.binding(cfg)
+        slots = LifoQueue(2)
+        slots.put(None)
+        warm = Mock(identity=worker.runtime())
+        warm.submit.return_value.result.return_value = {"matched": True}
+        slots.put(warm)
+        admitted, competing, done = Event(), Event(), Event()
+
+        def poll(run, generation):
+            if run == "first":
+                worker.prepare(cfg)
+                admitted.set()
+                self.assertTrue(competing.wait(5))
+                try:
+                    return worker.match([{"id": run}], "20")
+                finally:
+                    done.set()
+            with worker.process(slots):
+                competing.set()
+                self.assertTrue(done.wait(5))
+            return {}
+
+        with (patch.object(worker, "_slots", slots), patch.object(shadow_worker, "poll", poll),
+              patch.object(worker, "ProcessPoolExecutor") as cold, ThreadPoolExecutor(2) as threads):
+            def receive(fn, *args):
+                task = Mock()
+                task.result.return_value = worker.runtime() if fn is worker._probe else {"matched": False}
+                return task
+            cold.return_value.submit.side_effect = receive
+            first = threads.submit(shadow_worker.poll_one, ("first", 1, False))
+            self.assertTrue(admitted.wait(5))
+            second = threads.submit(shadow_worker.poll_one, ("second", 1, False))
+            self.assertEqual(first.result(), {"run": "first", "matched": True})
+            self.assertEqual(second.result(), {"run": "second"})
+            self.assertEqual(slots.qsize(), 2)
+            warm.submit.assert_called_once_with(worker.calculate, [{"id": "first"}], "20")
+            cold.return_value.submit.assert_called_once_with(worker._probe)
+
     def test_independent_worker_arguments_and_empty_slot(self):
         from concurrent.futures import ThreadPoolExecutor
         from queue import LifoQueue
