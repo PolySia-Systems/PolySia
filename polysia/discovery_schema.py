@@ -13,7 +13,8 @@ from psycopg.types.json import Jsonb
 
 from polysia.discovery_models import DiscoveryLayout, stored_layout
 from polysia.strategy_policy import EXIT_POLICIES, affordable
-from polysia.storage_schema import DEFAULT_PREFERENCES, MAX_CYCLES, MAX_ATTEMPTS
+from polysia.search_contract import MAX_CYCLES, MAX_ATTEMPTS
+from polysia.storage_schema import DEFAULT_PREFERENCES
 from polysia.foundation import connect, control_stamp, database_instance
 from polysia.preview import with_preview
 from polysia.strategy_terms import review_stamp, save_reference, terms_id

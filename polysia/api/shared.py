@@ -12,7 +12,7 @@ from polysia.api.runs import Cursor, Day, Page, Run
 from polysia.errors import Failure, WorkspaceError, decode
 from polysia.strategy_models import CopySize, CopyRules, Policy
 from polysia.value_types import choice, Address, Identifier, Money, ObservationId, SavedRevision, Strict
-from polysia.shadow_evidence import ReplayTape
+from polysia.shadow_evidence import MAX_TAPE_BYTES, ReplayTape
 from polysia.shadow_period import bounds
 from polysia.shadow_store import ReaderLimit
 
@@ -88,8 +88,8 @@ class Recording(Start):
 
 
 def read_tape(value):
-    if not isinstance(value, str) or not 1 <= len(value.encode()) <= 262144:
-        raise WorkspaceError(Failure.INVALID, "Provide replay JSON up to 256 KiB.")
+    if not isinstance(value, str) or not 1 <= len(value.encode()) <= MAX_TAPE_BYTES:
+        raise WorkspaceError(Failure.INVALID, f"Provide replay JSON up to {MAX_TAPE_BYTES // 1024} KiB.")
     return decode(value)
 
 
@@ -99,7 +99,7 @@ class Replay(Start):
     tape: Annotated[
         ReplayTape,
         BeforeValidator(read_tape, json_schema_input_type=Json[ReplayTape]),
-        Field(description="Replay observations encoded as JSON. UTF-8 limit 256 KiB."),
+        Field(description=f"Replay observations encoded as JSON. UTF-8 limit {MAX_TAPE_BYTES // 1024} KiB."),
     ]
 
 

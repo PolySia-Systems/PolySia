@@ -33,6 +33,32 @@ class Api(unittest.TestCase):
         cls.app = web.application(provider=PublicObservations)
         cls.client = cls.enterClassContext(TestClient(cls.app, base_url=ORIGIN, headers={"origin": ORIGIN}))
 
+    def test_search_admission_and_tape_boundaries(self):
+        from polysia.api.models import StartSearch
+        from polysia.api.shared import read_tape
+        from polysia.errors import WorkspaceError
+        from polysia.search_contract import check_grant
+
+        key = "a586336b-aafc-461d-bcbe-8d15e082102b"
+        base = dict(action="start", lifetime=key, reference=key, units=3, cycles=1, minutes=1)
+        trial = dict(policy="hold_to_resolution", budget_usd="1", entry_usd="1", max_runs=24)
+        scheduled = dict(units=10, cycles=3, minutes=5, enrich=True, settlements=True, trial=trial)
+        for change in ({}, scheduled, dict(units=12960, cycles=2160, minutes=129600)):
+            check_grant(StartSearch(**(base | change)))
+        for change in (dict(units=2), dict(units=12961), dict(cycles=2161), dict(minutes=129601),
+                       dict(trial=None), dict(enrich=None), dict(trial=trial | {"max_runs": 25})):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                StartSearch(**(base | change))
+        for change in (dict(settlements=True), dict(units=7, cycles=2, minutes=3, enrich=True),
+                       scheduled | {"minutes": 4}, scheduled | {"units": 9}, scheduled | {"units": 8},
+                       scheduled | {"enrich": False}, scheduled | {"settlements": False}):
+            with self.subTest(change=change), self.assertRaises(WorkspaceError):
+                check_grant(StartSearch(**(base | change)))
+        text = '"' + "β" * 131071 + '"'
+        self.assertEqual(read_tape(text), text[1:-1])
+        with self.assertRaises(WorkspaceError):
+            read_tape(text + " ")
+
     def test_readiness_requires_the_installed_schema(self):
         from unittest.mock import Mock
         from polysia.foundation import storage_status

@@ -22,6 +22,7 @@ def quantity(value, places, *, zero=False):
 
 _AWARE = TypeAdapter(AwareDatetime)
 MAX_EVENTS = 64
+MAX_TAPE_BYTES = 256 * 1024
 _NONZERO = {"not": {"type": "string", "pattern": r"^0+(?:\.0+)?$"}}
 
 

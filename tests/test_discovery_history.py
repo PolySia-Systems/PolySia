@@ -568,7 +568,7 @@ class Scheduled(TestCase):
         leaders = ["0x" + uuid4().hex + "00112233" for _ in range(2)]
         from hashlib import sha256
 
-        leaders.sort(key=lambda a: sha256((jobs.sample.SEED + ":" + a).encode()).digest())
+        leaders.sort(key=lambda a: sha256(("576455e" + ":" + a).encode()).digest())
         base = int(datetime.now(UTC).timestamp() * 1000) // DAY * DAY - 16 * DAY
         self.now = int(datetime.now(UTC).timestamp() * 1000)
 

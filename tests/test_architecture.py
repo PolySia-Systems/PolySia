@@ -13,7 +13,7 @@ import grimp
 
 PACKAGE = Path(__file__).resolve().parents[1] / "polysia"
 # Package prefixes are roles. A new top-level family needs an explicit decision.
-PURE = {"errors", "lifetime", "value_types", "public_identity", "pricing", "strategy_models",
+PURE = {"search_contract", "errors", "lifetime", "value_types", "public_identity", "pricing", "strategy_models",
         "strategy_policy", "strategy_terms", "shadow_capacity", "shadow_evidence", "joint_exposure"}
 FINANCIAL = {"account_access", "execution", "strategy_policy", "pricing", "strategy_terms"}
 PRESENTATION = {"server", "web", "api", "graphical", "backup_web", "monitoring", "shadow", "joint_cli", "preview"}

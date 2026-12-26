@@ -5,6 +5,9 @@ import json
 from pathlib import Path
 
 from polysia import diagnostics, discovery_schema, pricing, preview, shadow_store, strategy_terms
+from polysia import search_contract as grants
+from polysia.shadow_evidence import MAX_TAPE_BYTES
+from polysia.value_types import MAX_MONEY, MIN_MONEY, MONEY_PLACES
 from polysia.api.boundary import ERRORS, Problem
 from polysia.web import application
 
@@ -15,6 +18,18 @@ ENTRY = Path(__file__).resolve().parents[2] / "contracts" / "polysia.openapi.jso
 def document():
     app = application()
     schema = app.openapi()
+    schema["x-input-limits"] = {
+        "money": {"minimum_cents": int(MIN_MONEY.scaleb(MONEY_PLACES)),
+                  "maximum_cents": int(MAX_MONEY.scaleb(MONEY_PLACES)), "places": MONEY_PLACES},
+        "tape_bytes": MAX_TAPE_BYTES,
+        "search": {
+            "attempts_per_check": grants.ATTEMPTS_PER_CHECK,
+            "minutes_per_additional_check": grants.MINUTES_PER_ADDITIONAL_CHECK,
+            "scheduled_cycles": grants.SCHEDULED_CYCLES,
+            "trial_requires": list(grants.TRIAL_REQUIRES),
+            "spare_attempt": list(grants.SPARE_ATTEMPT),
+        },
+    }
     schema["x-workspace-defaults"] = dict(discovery_schema.DEFAULT_PREFERENCES,period=discovery_schema.DEFAULT_PERIOD)
     schema["x-observation-text"] = discovery_schema.OBSERVATION_TEXT
     schema["x-operator-signals"] = {

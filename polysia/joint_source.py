@@ -4,7 +4,7 @@ import hashlib
 import json
 
 from polysia.foundation import connect
-from polysia.shadow_evidence import MAX_EVENTS
+from polysia.shadow_evidence import MAX_TAPE_BYTES, MAX_EVENTS
 from polysia.shadow_store import RunMissing
 
 
@@ -67,11 +67,11 @@ def windows(db, run, *, include_events=True):
             close()
             continue
         size = len(material(event)) + 1
-        if size + 2 > 262144:
+        if size + 2 > MAX_TAPE_BYTES:
             excluded += 1
             close()
             continue
-        if len(batch) == MAX_EVENTS or byte_count + size > 262144:
+        if len(batch) == MAX_EVENTS or byte_count + size > MAX_TAPE_BYTES:
             close()
         batch.append((seq, event))
         byte_count += size

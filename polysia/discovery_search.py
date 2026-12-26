@@ -18,6 +18,7 @@ from polysia.errors import Failure, WorkspaceError
 from polysia.foundation import connect, MaintenanceActive
 from polysia.pricing import milliseconds
 from polysia.discovery_models import ResearchTrial
+from polysia.search_contract import METHOD, SEED, check_grant
 from polysia.storage_schema import INVALID_SEARCH, HISTORY_REFS
 import psycopg
 
@@ -152,14 +153,8 @@ def actions(row, state):
 
 def submit(command):
     """Resolve the action first. Replays and concurrent viewers cannot extend a grant."""
-    if command.action=="start" and command.trial and not (command.enrich and command.settlements):
-        raise WorkspaceError(Failure.INVALID,"Local trials require scheduled enrichment and settlement checks.")
-    if command.action=="start" and (command.units < 3*command.cycles or command.minutes < 2*command.cycles-1):
-        raise WorkspaceError(Failure.INVALID, "Allow three attempts per check and enough time between checks.")
-    if command.action=="start" and command.enrich and (command.cycles<3 or command.units<=3*command.cycles):
-        raise WorkspaceError(Failure.INVALID,"Additional public details require a schedule and spare allowance.")
-    if command.action=="start" and command.settlements and command.units<=3*command.cycles:
-        raise WorkspaceError(Failure.INVALID,"Allow at least one additional attempt for settlement checks.")
+    if command.action == "start":
+        check_grant(command)
     request = command.model_dump(exclude_none=True)
     if not request.get("settlements"):
         request.pop("settlements",None)
@@ -174,8 +169,8 @@ def submit(command):
             return known["search_id"], False
         now = state["now"]
         if command.action == "start":
-            scope = dict(method=sample.METHOD, units=command.units, cycles=command.cycles,
-                         minutes=command.minutes, seed=sample.SEED, enrich=command.enrich)
+            scope = dict(method=METHOD, units=command.units, cycles=command.cycles,
+                         minutes=command.minutes, seed=SEED, enrich=command.enrich)
             if command.settlements:
                 scope["settlements"]=True
             if command.trial:
@@ -468,7 +463,8 @@ def archive(cur, row, keys, receipts, frame, due, work, old, previous_trade):
     deadline = started - (started-row["created_ms"]) % plan["interval_ms"] + LEASE_MS
     plan["review_ms"] = min(row["expires_ms"], deadline)
     plan["costs"] = discovery_cost.costs(work,plan["slots"],plan["audit"],LEASE_MS,
-        ceiling(row["scope"])-row["attempts"]+(work.charged if work else 0), cycle=cycle)
+        ceiling(row["scope"])-row["attempts"]+(work.charged if work else 0), cycle=cycle,
+        duration_ms=row["expires_ms"] - row["created_ms"])
     record = dict(summary=summary,first=first,signatures=signatures,
                   review=plan, decision=sample.digest(plan), times=[r["observed_at"] for r in receipts])
     cur.execute("""INSERT INTO discovery_history(search_id,cycle,revision,parts,record)

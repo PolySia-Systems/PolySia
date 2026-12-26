@@ -6,7 +6,7 @@ from uuid import UUID
 
 from polysia import joint_forward, joint_shadow
 from polysia.joint_tape import PRIORITY
-from polysia.shadow_evidence import MAX_EVENTS
+from polysia.shadow_evidence import MAX_TAPE_BYTES, MAX_EVENTS
 
 
 def arguments(commands):
@@ -59,9 +59,9 @@ def execute(args):
     if action in ("supervise", "unsupervise"):
         return joint_forward.subscribe(run, action == "supervise", expected=args.version)
     if action == "start":
-        payload = sys.stdin.buffer.read(262145)
-        if len(payload) > 262144:
-            raise ValueError("Joint tape exceeds 256 KiB")
+        payload = sys.stdin.buffer.read(MAX_TAPE_BYTES + 1)
+        if len(payload) > MAX_TAPE_BYTES:
+            raise ValueError(f"Joint tape exceeds {MAX_TAPE_BYTES // 1024} KiB")
         drafts = [(key, int(rev)) for key, rev in args.draft]
         result = joint_shadow.create(run, drafts, args.cash, args.start_ms, decode(payload.decode("utf-8")),
                                      review=joint_shadow.PREVIEW if args.preview else args.review)

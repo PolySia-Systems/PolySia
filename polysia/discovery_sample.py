@@ -9,6 +9,7 @@ from polymarket.errors import UnexpectedResponseError
 from polymarket.models.data.activity import TradeActivity
 
 from polysia import discovery_data as data, discovery_measures
+from polysia.search_contract import METHOD, SEED
 from polysia.pricing import milliseconds
 from polysia.errors import Failure, WorkspaceError
 from polysia.public_identity import binary_payouts, condition_key, decimal_text, public_trade_key, token_id
@@ -17,8 +18,6 @@ BOARD_LIMIT = 100
 TRADE_LIMIT = 500
 EVENTS = ("participants", TRADE_LIMIT, False)
 PERIODS = ("all", "week")
-METHOD = "overall-buyers.v1"
-SEED = "576455e"
 RECENT_DAYS, LIGHT_DAYS = (7, 21)
 
 

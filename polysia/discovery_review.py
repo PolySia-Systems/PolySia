@@ -23,7 +23,7 @@ from polysia.pricing import milliseconds
 from polysia.public_identity import binary_payouts, outcome_key
 from polysia.strategy_models import Allocation
 from polysia.value_types import Address, Identifier, ObservationId, Strict
-from polysia.storage_schema import MAX_CYCLES
+from polysia.search_contract import MAX_CYCLES, SEED
 
 type Cycle = Annotated[int, Field(ge=1, le=MAX_CYCLES)]
 SLOTS = 3
@@ -499,7 +499,7 @@ class Frame:
 
     def ordering(self):
         def seed(address):
-            return sample.digest([sample.SEED, address])
+            return sample.digest([SEED, address])
 
         def priority(address):
             item = self.profile(address)

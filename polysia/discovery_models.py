@@ -4,6 +4,7 @@ from typing import Annotated, Literal, get_args
 
 from pydantic import Field, ValidationError, model_validator
 
+from polysia.search_contract import MAX_RUNS, MIN_RUNS
 from polysia.strategy_models import Allocation
 from polysia.strategy_policy import HOLD_TO_RESOLUTION
 from polysia.value_types import Address, Family, Identifier, SavedRevision, Strict, choice
@@ -12,7 +13,7 @@ from polysia.value_types import Address, Family, Identifier, SavedRevision, Stri
 class ResearchTrial(Allocation):
     """An explicit ceiling for independent, local recorded runs on this search."""
     policy: Literal[HOLD_TO_RESOLUTION]
-    max_runs: Annotated[int, Field(ge=3, le=24)]
+    max_runs: Annotated[int, Field(ge=MIN_RUNS, le=MAX_RUNS)]
 
 
 DiscoveryField = Literal[

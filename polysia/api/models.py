@@ -8,7 +8,7 @@ from pydantic import Field, StringConstraints, field_validator
 from polysia.discovery_measures import Evidence, Measures
 from polysia.discovery_capture import Automatic, ComparisonPanel
 from polysia.discovery_review import DecisionLink, Later, Publication, Suggestion
-from polysia.storage_schema import MAX_ATTEMPTS, MAX_CYCLES, MAX_MINUTES
+from polysia.search_contract import ATTEMPTS_PER_CHECK, METHOD, MAX_ATTEMPTS, MAX_CYCLES, MAX_MINUTES
 from polysia.pricing import MAX_DELAY_MS, MAX_INTENTS
 from polysia.discovery_models import ResearchTrial, DiscoveryLayout, LinkedRun, SelectionReceipt
 from polysia.strategy_models import Allocation, EntryExample, DraftCreate, DraftEdit, PersistedDraft, Policy
@@ -66,7 +66,7 @@ class SampleBoard(Strict):
 
 
 class SampleScope(Strict):
-    method: Literal["overall-buyers.v1"]
+    method: Literal[METHOD]
     observed_at: Instant
     participants: int
     buyers: int
@@ -210,7 +210,7 @@ class StartSearch(SearchReference):
     settlements: bool = False
     enrich: bool = False
     action: Literal["start"]
-    units: Annotated[int, Field(ge=3, le=MAX_ATTEMPTS)]
+    units: Annotated[int, Field(ge=ATTEMPTS_PER_CHECK, le=MAX_ATTEMPTS)]
     cycles: Annotated[int, Field(ge=1, le=MAX_CYCLES)]
     minutes: Annotated[int, Field(ge=1, le=MAX_MINUTES)]
 
@@ -236,7 +236,7 @@ class AppliedSearch(SearchReference):
     search: Identifier
     generation: ExistingRevision
     phase: Literal["ready","running","paused","stopped"]
-    units: Annotated[int, Field(ge=3,le=MAX_ATTEMPTS)]
+    units: Annotated[int, Field(ge=ATTEMPTS_PER_CHECK,le=MAX_ATTEMPTS)]
     ceiling: Annotated[int, Field(ge=0,le=MAX_ATTEMPTS)]
     minutes: Annotated[int, Field(ge=1,le=MAX_MINUTES)]
     cycles: Annotated[int, Field(ge=1, le=MAX_CYCLES)]

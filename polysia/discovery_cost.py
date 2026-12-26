@@ -6,11 +6,12 @@ from typing import Annotated, Literal
 
 from pydantic import Field
 
+from polysia.search_contract import MAX_CYCLES, MAX_MINUTES
 from polysia.value_types import Strict
 
 Method = Literal["research", "board", "weekly", "pnl", "turnover", "seed"]
 CORE = ("all", "week", "sample")
-type Offset = Annotated[int, Field(ge=0, le=90 * 86_400_000)]
+type Offset = Annotated[int, Field(ge=0, le=MAX_MINUTES * 60_000)]
 
 
 class RequestClock(Strict):
@@ -20,7 +21,7 @@ class RequestClock(Strict):
 
 
 class Timing(Strict):
-    cycle: Annotated[int, Field(gt=0, le=2160)]
+    cycle: Annotated[int, Field(gt=0, le=MAX_CYCLES)]
     sources: Annotated[dict[str, RequestClock], Field(min_length=3, max_length=5)]
 
 
@@ -70,11 +71,14 @@ def compare_requests(requests, deadline, limit, *, processing=0):
     return answers
 
 
-def costs(work, slots, audit, remaining, limit, *, cycle):
+def costs(work, slots, audit, remaining, limit, *, cycle, duration_ms):
     # Dispatch and cache-hit time are not evidence of availability or demand.
     # Physical usage is still measured when independent clocks are unavailable.
     if (not work or not work.timing or work.timing.cycle != cycle or work.processing_start is None
             or not set(CORE) <= {r["source"] for r in work.reads}):
+        return {}
+    if any(max([clock.available_ms, *clock.requested_ms.values()]) > duration_ms
+           for clock in work.timing.sources.values()):
         return {}
     # The audit needs both boards and the same public frame for every method.
     # A method only gets charged for optional follow-up it could use.

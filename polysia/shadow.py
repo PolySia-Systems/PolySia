@@ -12,6 +12,7 @@ from pydantic import BaseModel
 from polysia.projections import projected
 from polysia.strategy_policy import EXIT_ON_LATER_SALE, EXIT_POLICIES
 from polysia.shadow_coverage import observation_coverage
+from polysia.shadow_evidence import MAX_TAPE_BYTES
 from polysia.shadow_cycle import replay
 from polysia.shadow_capacity import entry_capacity
 from polysia.shadow_period import period_evidence
@@ -206,9 +207,9 @@ def main(argv=None):
             from polysia.shadow_public import poll
             result = poll(args.run)
         case "replay":
-            payload = sys.stdin.buffer.read(262145)
-            if len(payload) > 262144:
-                raise ValueError("Replay input exceeds 256 KiB")
+            payload = sys.stdin.buffer.read(MAX_TAPE_BYTES + 1)
+            if len(payload) > MAX_TAPE_BYTES:
+                raise ValueError(f"Replay input exceeds {MAX_TAPE_BYTES // 1024} KiB")
             result = replay(args.run, decode(payload.decode("utf-8")))
         case "status" | "export":
             dates = None
