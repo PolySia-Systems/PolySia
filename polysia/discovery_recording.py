@@ -136,7 +136,7 @@ class Batch(Strict):
         return orders, logs
 
 
-def read_batch(cutoff):
+def read_batch(cutoff, *, debit):
     path = os.environ.get("POLYSIA_DISCOVERY_RECORDING")
     if not path:
         return None, "missing", 0
@@ -146,8 +146,15 @@ def read_batch(cutoff):
         if not path.is_absolute() or not path.is_file():
             raise ValueError()
         with path.open("rb") as stream:
-            raw = stream.read(MAX_INPUT + 1)
-        size = len(raw)
+            # Reserve against the opened file before touching its contents.
+            length = os.fstat(stream.fileno()).st_size
+            expected = min(length, MAX_INPUT + 1)
+            if expected:
+                debit(expected)
+            raw = stream.read(expected)
+            size = len(raw)
+            if size != expected or os.fstat(stream.fileno()).st_size != length:
+                raise ValueError()
         if size > MAX_INPUT:
             raise ValueError()
         batch = Batch.model_validate(decode(raw.decode("utf-8")))

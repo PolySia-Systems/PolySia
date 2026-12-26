@@ -27,6 +27,8 @@ import psycopg
 
 LEASE_MS = 45_000
 PUBLICATION_MS = 5_000
+# Separate from publication. Allow a final connection, hold and ticket settlement.
+TRIAL_CLEANUP_MS = 5_000
 INTERVAL_MS = 90_000
 MAX_SEARCHES = 16
 MAX_ACTIONS = 128
@@ -337,11 +339,11 @@ class TrialPermit:
 
 def reserve_trial(search, generation, trial, address, start, tapes):
     """The committed run itself is the debit. Allocate all arms or none, even on a lost reply."""
-    from polysia import shadow_store
+    from polysia import shadow_match_worker, shadow_store
 
     identity = dict(search=str(search), input=sample.digest(tapes))
     grant = TrialPermit(identity, generation, trial)
-    with locked(trial=True) as (cur, _):
+    with shadow_match_worker.poll_slot(research=True), locked(trial=True) as (cur, _):
         db = cur.connection
         grant.check(db)
         runs = db.execute(
@@ -711,7 +713,7 @@ def complete_sample(search,generation,page,work=None):
         if trial:
             expires = min(row["expires_ms"], row["lease_ms"],
                           *(datetime_ms(p) + data.FRESH_SECONDS * 1000 for p in [*boards, page]))
-            deadline = started + (expires - state["now"] - PUBLICATION_MS) / 1000
+            deadline = started + (expires - state["now"] - PUBLICATION_MS - TRIAL_CLEANUP_MS) / 1000
         tracked = []
         if enrich and row["cycles"] and row["scope"]["cycles"] >= SCHEDULED_CYCLES:
             item = cur.execute("SELECT record,revision FROM discovery_history WHERE search_id=%s AND cycle=%s",

@@ -936,6 +936,94 @@ class AutomaticResearch(TestCase):
                     self.assertEqual((usage["bytes"], usage["pending"]), (len(json.dumps(self.batch)), 0))
                     self.assertGreater(usage["compute_ms"], 0)
 
+    def test_failed_recording_write_cannot_consume_input_or_erase_publication(self):
+        import psycopg
+        self.batch = window(size=2)
+        execute = psycopg.Connection.execute
+
+        def failed(db, query, *args, **kwargs):
+            if "UPDATE discovery_requests SET request=request ||" in str(query):
+                return execute(db, "SELECT 'invalid debit'::integer")
+            return execute(db, query, *args, **kwargs)
+
+        with (TemporaryDirectory() as folder, data.sdk_factory.set(self.provider()), self.clock(),
+              patch.object(jobs, "NOW", f"{self.now}::bigint"),
+              patch.dict(os.environ, POLYSIA_DISCOVERY_RECORDING=str(Path(folder) / "input.json")),
+              patch.object(psycopg.Connection, "execute", failed)):
+            Path(folder, "input.json").write_text(json.dumps(self.batch), encoding="utf-8")
+            search, _ = jobs.submit(StartSearch.model_validate(self.grant()))
+            jobs.execute(search)
+            jobs.execute(search)
+            self.assertEqual(len(self.calls), 6)
+            with jobs.locked() as (cur, _):
+                row = jobs.load(cur, search)
+                self.assertEqual((row["cycles"], row["attempts"]), (1, 6))
+                self.assertEqual(jobs.pages(cur, row["published"])[2]["recording"]["status"], "incomplete")
+                self.assertEqual(jobs.resources(cur, search), {"runs": 0, "usage": {}})
+
+    def test_interrupted_debit_blocks_physical_reread_and_duplicate_charge(self):
+        import psycopg
+        self.batch = window(size=2)
+        execute = psycopg.Connection.execute
+        writes = 0
+
+        def failed(db, query, *args, **kwargs):
+            nonlocal writes
+            if "UPDATE discovery_requests SET request=request ||" in str(query):
+                writes += 1
+                if writes > 1:
+                    raise psycopg.OperationalError("lost settlement")
+            return execute(db, query, *args, **kwargs)
+
+        with (TemporaryDirectory() as folder, data.sdk_factory.set(self.provider()), self.clock(),
+              patch.object(jobs, "NOW", f"{self.now}::bigint"),
+              patch.dict(os.environ, POLYSIA_DISCOVERY_RECORDING=str(Path(folder) / "input.json"))):
+            Path(folder, "input.json").write_text(json.dumps(self.batch), encoding="utf-8")
+            search, _ = jobs.submit(StartSearch.model_validate(self.grant()))
+            with patch.object(psycopg.Connection, "execute", failed):
+                jobs.execute(search)
+            self.assertEqual((len(self.calls), writes), (6, 3))
+            with jobs.locked() as (cur, _):
+                row = jobs.load(cur, search)
+                usage = jobs.resources(cur, search)["usage"]
+                self.assertEqual((usage["bytes"], usage["pending"]), (len(json.dumps(self.batch)), 1))
+                self.assertEqual(row["cycles"], 1)
+                self.assertEqual(jobs.pages(cur, row["published"])[2]["recording"]["status"], "incomplete")
+            with patch.object(raw, "decode", side_effect=AssertionError("second read")):
+                page = {}
+                trials.capture(search, None, [], page, None, self.now, reserve=self.fail)
+                self.assertEqual(page["recording"]["status"], "incomplete")
+            with jobs.locked() as (cur, _):
+                self.assertEqual(jobs.resources(cur, search)["usage"], usage)
+
+    def test_mismatch_at_trial_deadline_still_holds_the_leg(self):
+        from polysia.errors import MatchConflict
+        self.batch = window(size=2)
+        batch = raw.Batch.model_validate(self.batch)
+        tapes = raw.recording(batch, A, dict(rows=[]))[1]
+
+        def mismatch(*args, **kwargs):
+            shadow_match_worker.recording_deadline(0)
+            raise MatchConflict("Historical fill changed")
+
+        with patch.object(jobs, "NOW", f"{self.now}::bigint"):
+            request = StartSearch.model_validate(self.grant())
+            search, _ = jobs.submit(request)
+            generation, _ = jobs.claim(search)
+            key, permit = jobs.reserve_trial(search, generation, request.trial, A, START, tapes)["follower"]
+            with (shadow_match_worker.recording_deadline(None),
+                  patch.object(shadow_match_worker, "match", side_effect=mismatch) as match,
+                  self.assertRaises(MatchConflict)):
+                trials.leg(key, permit, tapes["follower"])
+            match.assert_called_once()
+            with connect() as db:
+                state = shadow_store.read(db, key)[1]
+                self.assertTrue(state["paused"] and state["pending"])
+                self.assertGreater(Decimal(state["reserved"]), 0)
+            with patch.object(shadow_match_worker, "match") as retry, self.assertRaises(MatchConflict):
+                trials.leg(key, permit, tapes["follower"])
+            retry.assert_not_called()
+
     def test_oversized_trial_keeps_one_qualified_sample(self):
         self.batch = window(size=2)
         capture = trials.capture
