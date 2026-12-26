@@ -157,11 +157,14 @@ def read_batch(cutoff, *, debit):
                 raise ValueError()
         if size > MAX_INPUT:
             raise ValueError()
+    except OSError, ValueError:
+        return None, "invalid", size
+    try:
         batch = Batch.model_validate(decode(raw.decode("utf-8")))
         if not batch.start_ms < batch.end_ms <= batch.known_ms <= cutoff:
             return None, "clock", size
         return batch, "observed", size
-    except OSError, ValueError, WorkspaceError:
+    except ValueError, WorkspaceError:
         return None, "invalid", size
 
 

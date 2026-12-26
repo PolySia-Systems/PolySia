@@ -324,7 +324,7 @@ class TrialPermit:
             db.execute("SELECT singleton FROM read_policy WHERE singleton FOR SHARE")
             db.execute("SELECT id FROM discovery_searches WHERE id=%s FOR SHARE", (self.identity["search"],))
         row = db.execute(
-            f"""SELECT s.scope->'trial'
+            f"""SELECT s.scope->'trial',s.cycles
             FROM discovery_searches s CROSS JOIN schema_metadata m CROSS JOIN read_policy p
             WHERE s.id=%s AND s.lifetime=m.instance_id AND p.singleton AND NOT p.held
               AND s.generation=%s AND s.phase='running' AND s.created_ms<={NOW}
@@ -335,6 +335,7 @@ class TrialPermit:
         remaining()
         if not row or row[0] != self.trial.model_dump():
             raise conflict()
+        return row[1] + 1
 
 
 def reserve_trial(search, generation, trial, address, start, tapes):
@@ -744,6 +745,7 @@ def complete_sample(search,generation,page,work=None):
             discovery_trials.capture(
                 search, terms, [*tracked, *page.get("automatic", {})], page, prior, datetime_ms(page),
                 reserve=partial(reserve_trial, search, generation, terms), work=work, deadline=deadline,
+                permit=TrialPermit(dict(search=str(search)), generation, terms),
             )
         return page
 

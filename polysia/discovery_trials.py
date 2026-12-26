@@ -18,6 +18,14 @@ class UnconfirmedHold(MatchInterrupted):
     """The input debit stays open until the disputed journal can be reconciled."""
 
 
+def hold(db, key, state):
+    if not state["paused"]:
+        state["paused"] = True
+        shadow_store.save(db, key, state)
+        shadow_store.append(db, key, "pause", state["cursor_ms"],
+                            dict(reason="reconciliation required", floor_ms=state["floor_ms"]))
+
+
 def leg(key, permit, tape):
     shadow_match_worker.remaining()
     try:
@@ -28,13 +36,9 @@ def leg(key, permit, tape):
             with (shadow_match_worker.recording_deadline(monotonic() + 0.5),
                   shadow_cycle.observation_transaction(permit) as db):
                 _, state = shadow_store.read(db, key, locked=True, permit=permit)
-                if not state["paused"]:
-                    state["paused"] = True
-                    shadow_store.save(db, key, state)
-                    shadow_store.append(db, key, "pause", state["cursor_ms"],
-                                        dict(reason="reconciliation required", floor_ms=state["floor_ms"]))
+                hold(db, key, state)
         except (MatchDeadline, psycopg.Error) as error:
-            raise UnconfirmedHold("Hold not acknowledged. Reconcile this recording before retry.") from error
+            raise UnconfirmedHold(str(key)) from error
         raise
 
 
@@ -124,10 +128,32 @@ def publish_panels(page, inputs, replaced, family):
         page["automatic"][address]["panel"] = mapping.get(address)
 
 
-def account(db, search, ticket, size, elapsed=None, *, close=True):
+def reconcile_inputs(db, search, pending, cycle):
+    """Only a genuinely later authorized cycle can consume fresh input.
+    Keep the charge and unknown time for an orphan. Quarantine uncertain arms first.
+    """
+    if any(item["cycle"] >= cycle for item in pending.values()):
+        raise MatchInterrupted("This recording cycle already has an unresolved debit.")
+    for item in pending.values():
+        if item.get("reconciled"):
+            continue
+        disputed = item.get("hold")
+        rows = db.execute("""SELECT id,state FROM shadow_runs WHERE config#>>'{research,search}'=%s
+            AND (state->>'pending' IS NOT NULL OR id=%s) FOR UPDATE NOWAIT""",
+            (str(search), disputed)).fetchall()
+        if disputed and not any(str(key) == disputed for key, _ in rows):
+            raise MatchInterrupted("Missing disputed recording.")
+        for key, state in rows:
+            hold(db, key, state)
+        item["reconciled"] = True
+
+
+def account(db, search, ticket, size, elapsed=None, *, permit=None, disputed=None):
     """Commit a debit before reading. An unresolved ticket bars another read."""
     for attempt in range(2):
         try:
+            if elapsed is None:
+                cycle = permit.check(db, final=True)
             db.execute("SET LOCAL statement_timeout = '200ms'")
             usage, pending = db.execute("""SELECT request->'usage', request->'open_inputs'
                 FROM discovery_requests WHERE reference=%s FOR UPDATE NOWAIT""", (search,)).fetchone()
@@ -137,22 +163,26 @@ def account(db, search, ticket, size, elapsed=None, *, close=True):
                 if ticket in pending:
                     db.commit()
                     return
-                if pending or usage["pending"]:
-                    raise MatchInterrupted("Reconcile pending recording usage before another read.")
-                shadow_match_worker.remaining()
-                pending[ticket] = size
+                if pending:
+                    reconcile_inputs(db, search, pending, cycle)
+                pending[ticket] = dict(bytes=size, cycle=cycle)
                 usage["bytes"] += size
                 usage["pending"] += 1
             else:
-                if ticket not in pending:
+                if ticket not in pending or "hold" in pending[ticket]:
                     db.commit()
                     return
                 usage["compute_ms"] += elapsed
-                if close:
-                    usage["bytes"] += size - pending.pop(ticket)
+                usage["bytes"] += size - pending[ticket]["bytes"]
+                if disputed:
+                    pending[ticket]["hold"] = disputed
+                else:
+                    pending.pop(ticket)
                     usage["pending"] -= 1
             db.execute("""UPDATE discovery_requests SET request=request || %s
                 WHERE reference=%s""", (Jsonb(dict(usage=usage, open_inputs=pending)), search))
+            if elapsed is None:
+                permit.check(db)
             db.commit()
             return
         except psycopg.OperationalError:
@@ -161,12 +191,12 @@ def account(db, search, ticket, size, elapsed=None, *, close=True):
             db.rollback()
 
 
-def capture(search, trial, targets, page, previous, cutoff, *, reserve, work=None, deadline=None):
+def capture(search, trial, targets, page, previous, cutoff, *, reserve, permit, work=None, deadline=None):
     """Only a granted check consumes the file. Views read the dated publication."""
     with shadow_match_worker.recording_deadline(deadline):
         try:
             shadow_match_worker.remaining()
-            _capture(search, trial, targets, page, previous, cutoff, reserve, work)
+            _capture(search, trial, targets, page, previous, cutoff, reserve, work, permit)
         except (MatchDeadline, MatchInterrupted, psycopg.Error) as error:
             if work and work.public_base is not None:
                 page.clear()
@@ -179,32 +209,32 @@ def capture(search, trial, targets, page, previous, cutoff, *, reserve, work=Non
                 a: dict(status=reason) for a in page.get("automatic", {})})
 
 
-def _capture(search, trial, targets, page, previous, cutoff, reserve, work):
+def _capture(search, trial, targets, page, previous, cutoff, reserve, work, permit):
     started = monotonic_ns()
     ticket = str(uuid4())
     charged = False
     with connect() as db:
         def debit(size):
             nonlocal charged
-            account(db, search, ticket, size)
+            account(db, search, ticket, size, permit=permit)
             charged = True
 
         batch, status, size = raw.read_batch(cutoff, debit=debit)
         page["recording"] = dict(status=status, wallets={})
         if not charged:
             return
-        close = True
+        disputed = None
         try:
             shadow_match_worker.remaining()
             if batch:
                 process(trial, targets, page, previous, batch, reserve=reserve, search=str(search))
                 if work and page["recording"]["status"] == "complete":
                     work.timing = batch.timing
-        except UnconfirmedHold:
-            close = False
+        except UnconfirmedHold as error:
+            disputed = str(error)
             raise
         finally:
-            account(db, search, ticket, size, (monotonic_ns() - started + 999999) // 1_000_000, close=close)
+            account(db, search, ticket, size, (monotonic_ns() - started + 999999) // 1_000_000, disputed=disputed)
 
 
 def recording_proof(page):
