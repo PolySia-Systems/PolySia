@@ -110,7 +110,11 @@ def matched_by():
     return {"matched_by": revision} if revision else {}
 
 
-def initialize_child(expected):
+def initialize_child(expected, lifetime):
+    # The spawned child alone retains this pipe end after startup. Its exit
+    # signals EOF even if the executor has not noticed the loss yet.
+    global _child_lifetime
+    _child_lifetime = lifetime
     if runtime() != expected:
         retire()
 
@@ -378,6 +382,7 @@ def process(slots, sample=None, *, probe=True):
         if sample is not None:
             sample.result("capacity")
         raise MatchCapacity("No matching slot available. Check the original reservation.") from error
+    sender = None
     try:
         identity = runtime()
         if not available():
@@ -386,16 +391,24 @@ def process(slots, sample=None, *, probe=True):
             pool.kill_workers()
             pool = None
         if pool is None:
+            receiver, sender = Pipe(duplex=False)
             pool = ProcessPoolExecutor(max_workers=1, mp_context=get_context("spawn"),
-                                       initializer=initialize_child, initargs=(identity,))
+                                       initializer=initialize_child, initargs=(identity, sender))
             pool.identity = identity
-            pool.qualified = False
-        if probe and not pool.qualified:
-            remaining()
-            if pool.submit(_probe).result(timeout=remaining()) != identity or identity != runtime() or not available():
-                raise EngineUnavailable("Matching identity changed during child qualification.")
+            pool.exited = receiver.poll
+            if probe:
+                remaining()
+                if pool.submit(_probe).result(timeout=remaining()) != identity or identity != runtime() or not available():
+                    raise EngineUnavailable("Matching identity changed during child qualification.")
+                sender.close()
+                sender = None
+        if pool.exited():
+            raise EngineUnavailable("Matching process exited. Restart and reconcile before continuing.")
         yield pool
-        pool.qualified = True
+        if sender is not None:
+            # A direct calculation qualified the child as part of its first job.
+            sender.close()
+            sender = None
         if identity != runtime() or not available():
             raise EngineUnavailable("Matching runtime changed. Reconcile the reservation.")
     except IncompatibleMatch:
@@ -412,4 +425,9 @@ def process(slots, sample=None, *, probe=True):
             remaining()
         raise MatchInterrupted("Shadow matching interrupted. Reconcile the saved reservation.") from error
     finally:
+        if sender is not None:
+            sender.close()
+            if pool is not None:
+                pool.kill_workers()
+                pool = None
         destination.put_nowait(pool)

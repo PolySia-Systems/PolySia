@@ -60,6 +60,53 @@ class RollingPolling(unittest.TestCase):
             pool.return_value.kill_workers.assert_called_once()
             self.assertIsNone(slots.get_nowait())
 
+    def test_idle_child_exit_invalidates_admission_before_another_submission(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from multiprocessing import active_children
+        from multiprocessing.connection import wait
+        from queue import LifoQueue
+        from polysia import shadow_match_worker as worker
+        from polysia.errors import EngineUnavailable
+
+        cfg = {"mode": "shadow", "source": "public"}
+        cfg["matching"] = worker.binding(cfg)
+        slots = LifoQueue(1)
+        slots.put(None)
+        sent = []
+        submit = worker.ProcessPoolExecutor.submit
+
+        def record(pool, fn, *args, **kwargs):
+            sent.append(fn)
+            return submit(pool, fn, *args, **kwargs)
+
+        def prepare():
+            with worker.poll_slot():
+                worker.prepare(cfg)
+                worker.prepare(cfg)
+
+        with (patch.object(worker, "_slots", slots), patch.object(worker.ProcessPoolExecutor, "submit", record),
+              ThreadPoolExecutor(1) as thread):
+            before = set(active_children())
+            with patch.object(worker, "_failed", False):
+                thread.submit(prepare).result()
+                child, = set(active_children()) - before
+                self.assertEqual(sent, [worker._probe])
+                # The executor owns join. Wait for the OS exit signal without
+                # racing its manager thread to reap the same child.
+                child.kill()
+                self.assertEqual(wait([child.sentinel], 5), [child.sentinel])
+                for _ in range(2):
+                    with self.assertRaises(EngineUnavailable):
+                        thread.submit(prepare).result()
+                self.assertEqual(sent, [worker._probe])
+                self.assertFalse(worker.available())
+            # Simulate the clean parent after operator recovery.
+            thread.submit(prepare).result()
+            replacement = slots.get_nowait()
+            self.addCleanup(replacement.shutdown)
+            self.assertEqual(sent, [worker._probe, worker._probe])
+            self.assertFalse(replacement.exited())
+
     def test_competing_poll_cannot_take_the_admitted_process(self):
         from concurrent.futures import ThreadPoolExecutor
         from queue import LifoQueue
@@ -71,6 +118,7 @@ class RollingPolling(unittest.TestCase):
         slots = LifoQueue(2)
         slots.put(None)
         warm = Mock(identity=worker.runtime())
+        warm.exited.return_value = False
         warm.submit.return_value.result.return_value = {"matched": True}
         slots.put(warm)
         admitted, competing, done = Event(), Event(), Event()
@@ -89,7 +137,10 @@ class RollingPolling(unittest.TestCase):
                 self.assertTrue(done.wait(5))
             return {}
 
-        with (patch.object(worker, "_slots", slots), patch.object(shadow_worker, "poll", poll),
+        reader = Mock()
+        reader.poll.return_value = False
+        with (patch.object(worker, "Pipe", return_value=(reader, Mock())),
+              patch.object(worker, "_slots", slots), patch.object(shadow_worker, "poll", poll),
               patch.object(worker, "ProcessPoolExecutor") as cold, ThreadPoolExecutor(2) as threads):
             def receive(fn, *args):
                 task = Mock()
@@ -127,6 +178,7 @@ class RollingPolling(unittest.TestCase):
                     thread.submit(worker.match, history, "20", research=research).result()
                 project.assert_not_called()
                 pool = Mock(identity=worker.runtime())
+                pool.exited.return_value = False
                 slots.put(pool)
                 for sample in (None, Mock()):
                     result = object()

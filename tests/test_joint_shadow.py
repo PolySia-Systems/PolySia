@@ -440,6 +440,7 @@ class JointReplay(unittest.TestCase):
             posting = dict(request, version=version, step_id=str(uuid4()))
             slot = LifoQueue(1)
             pool = Mock(identity=worker.runtime())
+            pool.exited.return_value = False
             slot.put(pool)
             with (patch.object(worker, "_replay", slot), patch.object(worker, "_failed", False)):
                 pool.submit.return_value.result.side_effect = worker.BrokenProcessPool("private text")
