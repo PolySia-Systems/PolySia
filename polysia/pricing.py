@@ -56,6 +56,16 @@ def fee(notional):
     return (notional * FEE_RATE).quantize(MICRO, rounding=ROUND_CEILING)
 
 
+def fill_totals(fills):
+    """Ordinary Shadow journals charge once on total gross for this order."""
+    shares = gross = D(0)
+    for fill in fills:
+        size = D(fill["size"])
+        shares += size
+        gross += size * D(fill["price"])
+    return shares, gross, fee(gross)
+
+
 def number(value, *, maximum=MAX_AMOUNT, places=TRADE_PLACES, zero=False):
     if isinstance(value, str) and len(value) <= 80 and re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", value):
         value = decimal_text(value)

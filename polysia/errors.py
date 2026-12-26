@@ -40,6 +40,26 @@ def decode(text):
         raise WorkspaceError(Failure.INVALID, "Invalid JSON input.") from exc
 
 
+class EngineUnavailable(RuntimeError):
+    """Matching cannot continue on this runtime. Preserve original terms."""
+
+
+class MatchConflict(RuntimeError):
+    """Attribution or accounting requires reconciliation."""
+
+
+class MatchCapacity(RuntimeError):
+    """No slot or optional time remains."""
+
+
+class MatchDeadline(MatchCapacity):
+    """Preserve time for the public checkpoint."""
+
+
+class MatchInterrupted(RuntimeError):
+    """A child did not acknowledge a result."""
+
+
 class RunMissing(ValueError):
     pass
 

@@ -90,6 +90,19 @@ class Api(unittest.TestCase):
             db.assert_not_called()
             provider.assert_not_called()
 
+    def test_matching_disabled_refuses_release_health_with_usable_core(self):
+        from polysia import foundation
+
+        state = dict(application="polysia", environment="polysia-qa", mode="shadow", live_enabled=False,
+                     ready=True, core_ready=True, release=foundation.installed_release(), database="19",
+                     schema=14, python="3")
+        with patch.object(foundation, "status", return_value=state), patch.dict("os.environ", POLYSIA_MATCHING_DISABLED="1"):
+            reply = self.client.get("/health")
+            self.assertEqual(reply.status_code, 503)
+            self.assertTrue(reply.json()["core_ready"])
+            self.assertEqual(reply.json()["matching"], "unavailable")
+            self.assertEqual(reply.json()["diagnostic"]["reason"], "matching_unavailable")
+
     def test_readiness_requires_the_installed_schema(self):
         from unittest.mock import Mock
         from polysia.foundation import storage_status

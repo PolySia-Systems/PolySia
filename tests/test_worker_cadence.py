@@ -11,6 +11,65 @@ from polysia import shadow_worker
 
 
 class RollingPolling(unittest.TestCase):
+    def test_one_process_qualification_and_invalidation(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from polysia import shadow_match_worker as worker, pricing
+        from polysia.errors import EngineUnavailable
+
+        with (patch.object(worker, "_qualified", None), patch.object(worker, "_failed", False),
+              patch.object(worker, "_qualify", wraps=worker._qualify) as qualify):
+            with ThreadPoolExecutor(4) as threads:
+                matchers = list(threads.map(lambda _: worker.capability(), range(16)))
+            self.assertEqual(len(set(matchers)), 1)
+            self.assertEqual(qualify.call_count, 1)
+            with patch.object(pricing, "BOOK_PLACES", 3):
+                worker.capability()
+                self.assertEqual(qualify.call_count, 2)
+            worker.capability()
+            self.assertEqual(qualify.call_count, 3)
+            worker.retire()
+            for _ in range(3):
+                with self.assertRaises(EngineUnavailable):
+                    worker.capability()
+            self.assertEqual(qualify.call_count, 3)
+
+    def test_independent_worker_arguments_and_empty_slot(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from queue import LifoQueue
+        from unittest.mock import Mock
+        from polysia import shadow_match_worker as worker
+        from polysia.errors import MatchCapacity
+
+        history = [dict(id=str(n), side="BUY", asset="A", size="1", limit="0.4",
+                        book=dict(received_ms=100), reserve="1", condition="C", received_ms=101,
+                        source_id=str(n), source_entry_ms=90, outcome_index=0, book_model="L1_MBP")
+                   for n in range(2)]
+        with self.assertRaisesRegex(ValueError, "historical"):
+            worker.project(history)
+        history[0]["result"] = dict(fills=[], events=["OrderCanceled"], status="CANCELED")
+        for research in (False, True):
+            slots = LifoQueue(maxsize=1)
+            with (patch.object(worker, "_research" if research else "_slots", slots),
+                  patch.object(worker, "project", wraps=worker.project) as project, ThreadPoolExecutor(1) as thread):
+                with self.assertRaises(MatchCapacity):
+                    thread.submit(worker.match, history, "20", research=research).result()
+                project.assert_not_called()
+                pool = Mock(identity=worker.runtime())
+                slots.put(pool)
+                for sample in (None, Mock()):
+                    result = object()
+                    pool.submit.return_value.result.return_value = (result, 1, 2) if sample else result
+                    actual = thread.submit(worker._match, history, "20", sample, slots).result()
+                    self.assertIs(actual, result)
+                    _, sent, amount = pool.submit.call_args.args
+                    self.assertEqual(amount, "20")
+                    self.assertEqual(set(sent[1]), {"id","side","asset","size","limit","book","book_model"})
+                    self.assertEqual(set(sent[0]), set(sent[1]) | {"result"})
+                    self.assertIs(sent[0]["result"], history[0]["result"])
+                    self.assertIs(sent[1]["book"], history[1]["book"])
+                    self.assertEqual([row["id"] for row in sent], ["0", "1"])
+                self.assertEqual(project.call_count, 2)
+
     def test_poll_links_only_bounded_failures_and_propagates_invariants(self):
         with patch.object(shadow_worker, "poll", side_effect=[
             RuntimeError("private upstream detail"), {"ok": True}, AssertionError("invalid state")

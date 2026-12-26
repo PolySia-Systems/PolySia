@@ -74,6 +74,7 @@
             "slippage": {"type": "string", "minLength": 1},
             "allocation": {"type": "string", "minLength": 1},
             "risk": {"type": "string", "minLength": 1},
+            "matching": {"$ref": "shadow-evidence.schema.json#/$defs/Digest"},
             "engine_version": {"type": "string", "minLength": 1},
             "sdk_version": {"type": "string", "minLength": 1}
           },

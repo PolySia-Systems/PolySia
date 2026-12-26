@@ -16,7 +16,7 @@ from pydantic import Field
 from starlette.requests import ClientDisconnect
 
 from polysia import diagnostics
-from polysia.errors import Failure, WorkspaceError, decode, unique_pairs
+from polysia.errors import EngineUnavailable, MatchConflict, MatchInterrupted, MatchCapacity, Failure, WorkspaceError, decode, unique_pairs
 from polysia.value_types import Strict
 from polysia.errors import RunMissing
 from polysia.errors import SharedAccountMissing
@@ -74,7 +74,14 @@ async def unmatched(request, error):
         return finish(problem(error.status_code, HTTPStatus(error.status_code).phrase), monotonic())
 
 
-async def guard(request, limit):
+class CheckedRequest(Request):
+    """Give the framework the same object admitted by the bounded wire check."""
+
+    async def json(self):
+        return self.document
+
+
+async def guard(request: CheckedRequest, limit):
     headers = request.headers
     hosts = headers.getlist("host")
     host = hosts[0].lower() if len(hosts) == 1 else ""
@@ -133,6 +140,7 @@ async def guard(request, limit):
         obj = decode(body.decode("utf-8"))
         if not isinstance(obj, dict):
             raise ValueError
+        request.document = obj
     except ValueError, RecursionError, ClientDisconnect:
         raise HTTPException(400) from None
     return {}
@@ -162,7 +170,7 @@ class Operation(APIRoute):
                     except TimeoutError:
                         raise HTTPException(408) from None
 
-                bounded = Request(request.scope, receive)
+                bounded = CheckedRequest(request.scope, receive)
                 try:
                     query = await guard(bounded, self.limit)
                     if query and not self.dependant.query_params:
@@ -177,6 +185,10 @@ class Operation(APIRoute):
                     response = problem(400, "Check the request fields and values.")
                 except RunMissing, SharedAccountMissing:
                     response = problem(404, "The selected run or account was not found.")
+                except EngineUnavailable as error:
+                    response = problem(503, str(error), "matching_unavailable", unknown=True)
+                except (MatchConflict, MatchInterrupted, MatchCapacity):
+                    response = problem(503, "Simulation held. Read back the original reservation and reconcile.", unknown=True)
                 except WorkspaceError as error:
                     response = problem(
                         STATUS[error.kind], str(error), error.reason, unknown=error.kind is Failure.UNCERTAIN

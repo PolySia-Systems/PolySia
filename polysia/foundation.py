@@ -10,6 +10,7 @@ import re
 
 import psycopg
 
+from polysia.errors import EngineUnavailable
 from polysia.lifetime import instance_stamp
 from polysia.storage_schema import CATALOG_ISSUES, CONTROLS, SCHEMA_VERSION
 
@@ -82,7 +83,7 @@ def installed_release():
 def required_package_version(package):
     installed_version = installed_release()["packages"][package]
     if not installed_version:
-        raise RuntimeError(f"Missing installed package identity for {package}. Rebuild the locked application image.")
+        raise EngineUnavailable(f"Missing installed package identity for {package}. Rebuild the locked application image.")
     return installed_version
 
 
@@ -110,12 +111,14 @@ def status():
              "mode": "shadow", "live_enabled": False, "python": platform.python_version(),
              "release": installed_release()}
     missing = [name for name, installed in state["release"]["packages"].items() if not installed]
-    if missing:
-        return dict(state, ready=False, error="runtime_package_missing", components=missing)
     try:
         with database() as db:
             db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
             state["database"] = db.info.parameter_status("server_version")
-            return dict(state, **storage_status(db))
+            storage = storage_status(db)
+            state["core_ready"] = storage["ready"] and "polymarket-client" not in missing
+            if missing:
+                return dict(state, ready=False, error="runtime_package_missing", components=missing)
+            return dict(state, **storage)
     except psycopg.Error:
         return dict(state, ready=False, error="database_unavailable")

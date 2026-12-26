@@ -373,15 +373,36 @@ class JointReplay(unittest.TestCase):
         revisions = self.drafts()
         earlier = uuid4()
         event = observation()
-        with patch("polysia.foundation.installed_release", return_value={"packages": {"nautilus-trader": "fixture-engine"}}):
-            reviewed(joint.create, earlier, revisions, "4.04", START, [event])
+        args = earlier, revisions, "4.04", START, [event, observation("second", received=200)]
+        with patch.object(joint, "schedule", wraps=joint.schedule) as build:
+            preview = joint.create(*args, review=joint.PREVIEW)
+            self.assertEqual(build.call_count, 1)
+        with patch("polysia.foundation.installed_release", return_value={"packages": {}}):
+            disabled = joint.create(*args, review=joint.PREVIEW)
+            self.assertFalse(disabled["activation_available"])
+            self.assertEqual(preview["review"], disabled["review"])
+            with self.assertRaisesRegex(RuntimeError, "Matching unavailable"):
+                joint.create(*args, review=preview["review"])
+        schedule = joint.schedule(*build.call_args.args)
+        for changed in (schedule[::-1], schedule[:2] + schedule[2:][::-1]):
+            with patch.object(joint, "schedule", return_value=changed):
+                with self.assertRaisesRegex(ValueError, "Shared terms changed"):
+                    joint.create(*args, review=preview["review"])
+            with self.assertRaises(SharedAccountMissing):
+                joint.report(earlier)
+        with patch.object(joint, "schedule", wraps=joint.schedule) as build:
+            joint.create(*args, review=preview["review"])
+            self.assertEqual(build.call_count, 1)
         snapshot = joint.report(earlier)
-        self.assertEqual(snapshot["config"]["engine"], "NautilusTrader fixture-engine")
+        self.assertEqual(snapshot["config"]["schedule"], schedule)
+        with (patch.object(joint, "schedule", side_effect=AssertionError),
+              patch("polysia.foundation.installed_release", return_value={"packages": {}})):
+            self.assertEqual(joint.create(*args, review=preview["review"]), earlier)
 
         current = reviewed(joint.create, uuid4(), revisions, "4.04", START, [event])
         current_engine = version("nautilus-trader")
         self.assertEqual(joint.report(current)["config"]["engine"], f"NautilusTrader {current_engine}")
-        self.assertEqual(reviewed(joint.create, earlier, revisions, "4.04", START, [event]), earlier)
+        self.assertEqual(reviewed(joint.create, *args), earlier)
         self.assertEqual(joint.report(earlier), snapshot)
 
     def complete(self, run):
@@ -415,19 +436,31 @@ class JointReplay(unittest.TestCase):
             version = reservation["version"]
             self.assertEqual(post(dict(request,version=version)).status_code,409)
             posting = dict(request, version=version, step_id=str(uuid4()))
-            with patch.object(joint_workspace,"match_pool") as pool:
+            with (patch.object(joint_workspace,"match_pool") as pool,
+                  patch.object(joint_workspace.shadow_match_worker, "_failed", False)):
+                pool.identity = joint_workspace.shadow_match_worker.runtime()
                 pool.submit.return_value.result.side_effect = joint_workspace.BrokenProcessPool("private text")
                 reply = post(posting)
                 self.assertEqual(reply.json()["outcome"],"unknown")
                 self.assertNotIn("private text",reply.text)
                 pool.kill_workers.assert_called_once()
             self.assertEqual(joint.report(run),reservation)
-            with patch.object(joint_workspace,"match_pool") as pool:
-                def lose_reply(*,timeout):
-                    self.assertEqual(timeout,45)
-                    joint.advance(run,expected=version,intent_id=posting["step_id"])
+            # Exercise the actual spawned child. Discard its reply after SQL commit.
+            pool = joint_workspace.ProcessPoolExecutor(max_workers=1, mp_context=joint_workspace.get_context("spawn"))
+            pool.identity = joint_workspace.shadow_match_worker.runtime()
+            self.addCleanup(pool.shutdown)
+            submit = pool.submit
+            def lose_reply(*args, **kwargs):
+                future = submit(*args, **kwargs)
+                result = future.result
+                def interrupted(*, timeout):
+                    self.assertEqual(timeout, 45)
+                    result(timeout=timeout)
                     raise TimeoutError
-                pool.submit.return_value.result.side_effect = lose_reply
+                future.result = interrupted
+                return future
+            with (patch.object(joint_workspace, "match_pool", pool),
+                  patch.object(pool, "submit", side_effect=lose_reply)):
                 self.assertEqual(post(posting).json()["outcome"], "unknown")
             committed = joint.report(run)
             self.assertEqual(committed["state"]["cursor"],1)

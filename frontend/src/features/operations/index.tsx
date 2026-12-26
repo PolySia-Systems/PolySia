@@ -41,7 +41,7 @@ export default function Operations({
       : !health
         ? "Checking readiness"
         : !health.ready
-          ? "Workspace unavailable"
+          ? health.core_ready ? "Matching unavailable" : "Workspace unavailable"
           : s.notice.error
             ? "Release status unknown"
             : incident
@@ -119,6 +119,7 @@ export default function Operations({
       )}
       {health && !health.ready && (
         <Alert>
+          {health.core_ready && "Public research remains available. "}
           {health.error.replaceAll("_", " ")} · {nextAction(health.diagnostic)} Inspect the service
           before making changes.
         </Alert>
@@ -148,6 +149,8 @@ export default function Operations({
                       {health.release.packages["nautilus-trader"] ?? "unknown"} · Polymarket SDK{" "}
                       {health.release.packages["polymarket-client"] ?? "unknown"}
                     </p>
+                    <p>Native matching · {health.matching ?? "unverified"}</p>
+                    <p>Provider freshness depends on the last successful read.</p>
                     <p>Installed versions do not confirm execution.</p>
                   </CollapsibleContent>
                 </Collapsible>

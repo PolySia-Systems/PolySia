@@ -11,8 +11,8 @@ from psycopg.types.json import Jsonb
 from polysia import joint_shadow as ledger
 from polysia.strategy_policy import EXIT_ON_LATER_SALE
 from polysia.joint_coverage import retain_receipt
-from polysia import shadow_public
-from polysia.foundation import connect, required_package_version, validate_mode
+from polysia import shadow_public, shadow_match_worker
+from polysia.foundation import connect, validate_mode
 from polysia.joint_tape import SALE_PRIORITY, canonical_revisions, schedule
 from polysia.public_identity import condition_key, same_condition, public_trade_key, same_source_facts
 from polysia.shadow_capacity import omitted_sale, quarantined_future_sale, remember_omitted_sale
@@ -53,17 +53,19 @@ def create(run, drafts, cash, asset_cap, *, review, receipt=False):
             raise ValueError("Public activity does not prove complete leader shares. Use supplied Replay.")
         if any(m["policy"] != EXIT_ON_LATER_SALE or Decimal(m["entry_usd"]) > cap for m in members.values()):
             raise ValueError("Choose two later-sale drafts with fixed entries within the shared outcome limit.")
-        view = ledger.check_start(db, run, "joint_shadow_forward", request, members, review)
-        if view:
-            return view
-        start = now_ms()
-        request["start_ms"] = start
         config = dict(mode="joint_shadow_forward", evidence_model=ledger.DEPTH_EVIDENCE, source="public",
-                      members=members, priority=SALE_PRIORITY, engine=f"NautilusTrader {required_package_version('nautilus-trader')}",
+                      members=members, priority=SALE_PRIORITY, engine=shadow_match_worker.engine_label(),
                       reader_slots=len({m["leader"] for m in members.values()}),
                       fee_model="Assumed 1% of gross, rounded up to 0.000001 simulated USD",
                       settlement_model=f"Modeled return after {SETTLEMENT_SECONDS} seconds at the next polling receipt.",
                       valuation="Open shares are unmarked. Cash alone is not portfolio return.")
+        config["matching"] = shadow_match_worker.binding(config)
+        view = ledger.check_start(db, run, "joint_shadow_forward", request, members, review, config=config)
+        if view:
+            return view
+        shadow_match_worker.compatible(config)
+        start = now_ms()
+        request["start_ms"] = start
         config["snapshot_sha256"] = snapshot_digest(request, config)
         state = ledger.initial_state(start, request["starting_cash_usd"], members)
         for member in state["members"].values():
@@ -104,6 +106,7 @@ def subscribe(run, enabled, expected=None, *, receipt=False):
         if enabled:
             if state["restore_hold"]:
                 raise ValueError("Release the inspected restore hold before starting observation.")
+            shadow_match_worker.compatible(cfg)
             reserve_subscription_slots(db, cfg["reader_slots"])
         when = now_ms()
         for member in state["members"].values():
@@ -500,6 +503,7 @@ def step(db, run, request, cfg, state, rows_by_wallet, issues, owner, result=Non
         else:
             try:
                 number(event["shares"])
+                shadow_match_worker.compatible(cfg)
                 decision = ledger._claim(run, cfg, state, key, event, event.get("book"),
                                          dict(request, recorded={"source":"public"}, events=state["observations"]),
                                          checked_ms=when)
@@ -613,7 +617,7 @@ def dispatch_steps(db, run, owner, batches, waiting, issues, stop):
                 ledger._settle(state, min(when, state["observations"][index]["received_ms"]), booked_ms=when)
             needs_match = step(db, run, request, cfg, state, rows_by_wallet, issues, owner)
         if needs_match:
-            result = ledger._match_pending(state, forward=True)
+            result = ledger._match_pending(state, config=cfg, forward=True)
             intent = state["pending"]
             with db.transaction():
                 request, cfg, state = ledger._read(db, run, lock=True)

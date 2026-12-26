@@ -146,6 +146,8 @@
     "Terms": {
       "type": "object",
       "properties": {
+        "matching": {"$ref": "shadow-evidence.schema.json#/$defs/Digest"},
+        "start_review": {"$ref": "shadow-evidence.schema.json#/$defs/Digest"},
         "priority": {"type": "string", "minLength": 1},
         "engine": {"type": "string", "minLength": 1},
         "fee_model": {"type": "string", "minLength": 1},

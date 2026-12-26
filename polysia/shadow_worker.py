@@ -12,6 +12,7 @@ import psycopg
 from polysia.foundation import MaintenanceActive, connect, validate_mode
 from polysia import diagnostics, joint_forward
 from polysia.shadow_public import poll
+from polysia.errors import EngineUnavailable, MatchConflict, MatchInterrupted
 from polysia.operating import POLL_INTERVAL_MS, READER_LIMIT, ObsoletePoll
 
 
@@ -25,6 +26,8 @@ def poll_one(row):
             result = joint_forward.poll(run_id, generation) if shared else poll(run_id, generation=generation)
         except ObsoletePoll:
             result = dict(deferred="subscription or worker ownership changed")
+        except (EngineUnavailable, MatchConflict, MatchInterrupted) as exc:
+            result = dict(error=type(exc).__name__, next_action="inspect the locked engine and reconcile pending work")
         except (RuntimeError, ValueError, psycopg.Error) as exc:
             # Keep independent runs eligible. A failed operation retains its durable commitments.
             result = dict(error=type(exc).__name__, next_action="inspect run status, gap and pending intent")
@@ -64,6 +67,11 @@ def serve(cycles, enable_monitoring, *, discretionary=None):
     stopping = Event()
     previous = signal.signal(signal.SIGTERM, lambda *_: stopping.set())
     try:
+        # App startup owns schema initialization. Never scan an uninitialized database.
+        from polysia.foundation import status
+        while not status().get("core_ready"):
+            if stopping.wait(2):
+                return
         providers = enable_monitoring("polysia-shadow-worker")
         try:
             return run(cycles, stopping=stopping, discretionary=discretionary)

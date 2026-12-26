@@ -55,7 +55,8 @@ services:
     restart: on-failure:3
     depends_on:
       app:
-        condition: service_healthy
+        # Full /health still gates qualification. Research needs only initialized storage.
+        condition: service_started
     environment: *runtime_environment
     volumes:
       - socket:/var/run/postgresql:ro

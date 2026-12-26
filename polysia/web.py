@@ -23,7 +23,8 @@ from polysia import (
     release_request,
 )
 from polysia.api import accounts, models, read_controls, research, runs, shared, wallets
-from polysia import joint_workspace
+from polysia import joint_workspace, shadow_match_worker
+from polysia.errors import EngineUnavailable
 from polysia.api.boundary import Diagnostic, ERRORS, Operation, operation, unmatched
 from polysia.initialize import initialize_schema
 from polysia.value_types import Strict
@@ -47,6 +48,8 @@ class Health(Strict):
     python: str
     release: Release
     diagnostic: Diagnostic
+    core_ready: bool = False
+    matching: Literal["available", "unavailable"] = "unavailable"
 
 
 class Ready(Health):
@@ -60,7 +63,7 @@ class Unready(Health):
     database: str | None = None
     schema_version: Annotated[int | None, Field(alias="schema")] = None
     error: Literal[
-        "runtime_package_missing", "schema_missing", "schema_incompatible",
+        "runtime_package_missing", "matching_unavailable", "schema_missing", "schema_incompatible",
         "schema_mismatch", "schema_uninitialized", "database_unavailable",
     ]
     components: list[str] = None
@@ -95,8 +98,15 @@ assets = APIRouter(route_class=Operation, include_in_schema=False)
 @operations.get(
     "/health", **operation("health", responses={200: {"model": Ready}, 503: {"model": Unready}})
 )
-def health(response: Response):
-    state = foundation.status()
+async def health(response: Response):
+    state = await asyncio.to_thread(foundation.status)
+    try:
+        shadow_match_worker.capability()
+        state["matching"] = "available"
+    except EngineUnavailable:
+        state["matching"] = "unavailable"
+        if state["ready"]:
+            state.update(ready=False, error="matching_unavailable")
     details = dict(state, diagnostic=diagnostics.health_observation(state))
     if not state["ready"]:
         response.status_code = 503

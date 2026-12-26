@@ -198,6 +198,32 @@ class LaterSale(unittest.TestCase):
         self.assertEqual(Decimal(snap["period"]["closing_cash_usd"]), Decimal("19.821"))
         self.assertEqual(snap["period"]["closing"]["pending_intents"], 0)
 
+    def test_matching_outage_stops_supervision_without_discarding_approval(self):
+        from polysia.errors import EngineUnavailable
+        from polysia.shadow_store import subscribe
+        from polysia import shadow_worker
+
+        run = self.new("public")
+        buy = trade(1, "BUY")
+        when = buy["received_ms"]
+        with (patch("polysia.clock.now_ms", return_value=START),
+              patch("polysia.shadow_cycle.now_ms", return_value=when),
+              patch("polysia.shadow_public.now_ms", return_value=when),
+              patch("polysia.shadow_public.fetch", return_value=([buy], False, when, {})),
+              patch("polysia.shadow_match_worker.match", side_effect=EngineUnavailable("lost")) as native):
+            generation = subscribe(run, True)["generation"]
+            row = (run, generation, False)
+            self.assertEqual(shadow_worker.poll_one(row)["error"], "EngineUnavailable")
+            self.assertIn("deferred", shadow_worker.poll_one(row))
+            native.assert_called_once()
+        snapshot = report(run, export=True)
+        self.assertFalse(snapshot["state"]["supervised"])
+        self.assertTrue(snapshot["state"]["paused"])
+        self.assertIsNotNone(snapshot["state"]["pending"])
+        self.assertIsNone(snapshot["intents"][0]["result"])
+        self.assertEqual(Decimal(snapshot["state"]["cash"]), 20)
+        self.assertGreater(Decimal(snapshot["state"]["reserved"]), 0)
+
     def test_interrupted_public_buy_waits_for_current_poll(self):
         run = self.new("public")
         buy = trade(1, "BUY")

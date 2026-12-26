@@ -133,6 +133,30 @@ test("unready is a verified status during a Workspace outage, unrelated errors s
   await expect(preview).toContainText("schema_mismatch")
   await button(page, "Service details").click()
   await expect(page.getByText("Database unknown · Schema 999")).toBeVisible()
+  await page.route(
+    "**/health",
+    (route) =>
+      route.fulfill({
+        status: 503,
+        headers: header,
+        json: {
+          ...health,
+          ready: false,
+          core_ready: true,
+          matching: "unavailable",
+          error: "matching_unavailable",
+          diagnostic: {
+            ...health.diagnostic,
+            reason: "matching_unavailable",
+            next_action: "Check the locked engine and reconcile pending simulations.",
+          },
+        },
+      }),
+    { times: 1 }
+  )
+  await button(page, "Refresh status").click()
+  await expect(page.getByRole("heading", { name: "Matching unavailable" })).toBeVisible()
+  await expect(page.getByText(/Public research remains available/)).toBeVisible()
   bad = true
   await button(page, "Refresh status").click()
   await expect(page.getByRole("heading", { name: "Readiness unknown" })).toBeVisible()

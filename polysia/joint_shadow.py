@@ -8,16 +8,16 @@ from psycopg.types.json import Jsonb
 
 from polysia import joint_coverage, joint_exposure, strategy_policy as policy_rules
 from polysia.shadow_evidence import require_sale_terms
-from polysia import clock
+from polysia import clock, shadow_match_worker
 from polysia.draft_records import locked_draft
 from polysia.errors import SharedAccountMissing
 from polysia.joint_identity import snapshot_digest
 from polysia.public_identity import compatible_outcome, same_condition, outcome_key
 from polysia.strategy_policy import EXIT_ON_LATER_SALE, EXIT_POLICIES, HOLD_TO_RESOLUTION
-from polysia.foundation import connect, control_stamp, database_instance, required_package_version, validate_mode
+from polysia.foundation import connect, control_stamp, database_instance, validate_mode
 from polysia.lifetime import instance_stamp
 from polysia.joint_tape import PRIORITY, SALE_PRIORITY, canonical_request, current_book, schedule
-from polysia.pricing import SETTLEMENT_SECONDS, SETTLEMENT_MS, resolution_value, open_cost, MAX_DELAY_MS, executable_price, fee, entry_target
+from polysia.pricing import SETTLEMENT_SECONDS, SETTLEMENT_MS, resolution_value, open_cost, MAX_DELAY_MS, executable_price, fill_totals, entry_target
 from polysia.public_identity import sale_policy_identity, ambiguous_sale
 
 
@@ -53,21 +53,34 @@ def initial_state(start_ms, cash, members):
 PREVIEW = object()
 
 
-def check_start(db, run, mode, request, members, review, *, existing=None):
+def check_start(db, run, mode, request, members, review, *, existing=None, config=None):
     """Use locked member terms for creation, frozen terms for an idempotent retry."""
-    from polysia.strategy_terms import terms_id
-    meaning = {key: terms_id(dict(member, address=member["leader"])) for key, member in members.items()}
-    stamp = control_stamp(db, mode, run, [request, members, meaning])
+    from polysia.strategy_terms import terms_digest, terms_id
+
+    if existing:
+        original, config, state = existing
+        if config["mode"] != mode or config.get("snapshot_sha256") != snapshot_digest(original, config):
+            raise ValueError("Frozen account changed. Inspect the original snapshot.")
+    if existing and "start_review" in config:
+        # The current database lifetime still fences even a frozen retry.
+        payload = config["start_review"]
+    else:
+        meaning = {key: terms_id(dict(member, address=member["leader"])) for key, member in members.items()}
+        payload = [request, members, meaning]
+        if not existing:
+            # One schedule, constructed from this transaction's locked inputs.
+            payload = terms_digest([*payload, config])
+            config["start_review"] = payload
+    stamp = control_stamp(db, mode, run, payload)
     if review is PREVIEW:
-        if existing:
-            _, config, state = existing
-        else:
-            config = dict(members=members, schedule=schedule(request, members) if "events" in request else [])
+        if not existing:
             state = initial_state(request.get("start_ms", 0), request["starting_cash_usd"], members)
         return dict(shared_account_id=str(run), mode=mode, members=members, review=stamp,
-                    existing=bool(existing), exposure=joint_exposure.exposure(request, config, state),
+                    existing=bool(existing), activation_available=shadow_match_worker.available(),
+                    exposure=joint_exposure.exposure(request, config, state),
                     cash=request["starting_cash_usd"], asset_cap_usd=request.get("asset_cap_usd"),
                     replay=(dict(start_ms=request["start_ms"], events=request["events"],
+                                 schedule=list(map(tuple, config["schedule"])),
                                  first_claim=tuple(config["schedule"][0]) if config["schedule"] else None,
                                  source="recorded" if "recorded" in request else "supplied")
                             if "events" in request else None),
@@ -141,13 +154,16 @@ def create(run, drafts, cash, start_ms, events, *, review, recorded=None, receip
                       evidence_model=DEPTH_EVIDENCE if depth else QUOTE_EVIDENCE,
                       sale_notices_allowed=any(m["leader"] not in sale_leaders for m in members.values()),
                       members=members, priority=SALE_PRIORITY if sale_leaders else PRIORITY,
-                      schedule=schedule(request, members), engine=f"NautilusTrader {required_package_version('nautilus-trader')}",
+                      schedule=schedule(request, members),
                       fee_model="1% of gross, rounded up to 0.000001 simulated USD",
                       settlement_model=f"Payout becomes spendable at the first event at least {SETTLEMENT_SECONDS} seconds after receipt.",
                       valuation="Open shares are unmarked. Outcomes apply only to this replay.")
-        view = check_start(db, run, config["mode"], request, members, review)
+        config["engine"] = shadow_match_worker.engine_label()
+        config["matching"] = shadow_match_worker.binding(config)
+        view = check_start(db, run, config["mode"], request, members, review, config=config)
         if view:
             return view
+        shadow_match_worker.compatible(config)
         config["snapshot_sha256"] = snapshot_digest(request, config)
         state = initial_state(start_ms, request["starting_cash_usd"], members)
         if depth:
@@ -449,12 +465,7 @@ def _claim(run, cfg, state, member_id, event, book, request, *, checked_ms=None)
     return "approved"
 
 
-def _match_pending(state, *, forward=False):
-    if forward:
-        from polysia.shadow_match_worker import match
-    else:
-        from polysia.shadow_match import match_history as match
-
+def _match_pending(state, *, config, forward=False):
     intent = state["pending"]
     order = intent["order"]
     # Rebuild the same per-member instrument history for additions and exits.
@@ -462,6 +473,13 @@ def _match_pending(state, *, forward=False):
                and j["order"]["asset"] == order["asset"]]
     orders = [dict(j["order"], result=j["result"]) for j in history]
     starting_cash = history[0]["cash_before_usd"] if history else intent["cash_before_usd"]
+    terms = config["members"][intent["member"]]
+    depth = terms["policy"] == EXIT_ON_LATER_SALE or bool(terms.get("rules"))
+    if order.get("book_model") != ("L2_MBP" if depth else "L1_MBP"):
+        from polysia.errors import MatchConflict
+        raise MatchConflict("Pending order differs from the frozen member terms")
+    shadow_match_worker.compatible(config)
+    match = shadow_match_worker.match if forward else shadow_match_worker.calculate
     return match([*orders, order], starting_cash)
 
 
@@ -472,9 +490,7 @@ def _post(state, result, *, booked_ms=None):
     order = intent["order"]
     member = state["members"][intent["member"]]
     sale = order["side"] == "SELL"
-    shares = sum((D(f["size"]) for f in result["fills"]), D(0))
-    gross = sum((D(f["size"]) * D(f["price"]) for f in result["fills"]), D(0))
-    cost = fee(gross)
+    shares, gross, cost = fill_totals(result["fills"])
     field = "bid" if sale else "ask"
     depth = D(intent[field + "_before"])
     cash = D(state["cash_usd"])
@@ -561,7 +577,7 @@ def advance(run, *, expected=None, intent_id=None, receipt=False):
         if state["restore_hold"]:
             raise ValueError("Restored joint replay is held. Inspect the snapshot and release it explicitly.")
         if state["pending"]:
-            _post(state, _match_pending(state))
+            _post(state, _match_pending(state, config=config))
             return finish("matched")
         if state["cursor"] == len(config["schedule"]):
             return finish("finished")
@@ -576,6 +592,7 @@ def advance(run, *, expected=None, intent_id=None, receipt=False):
             decision = "outside replay window"
         elif member_id and event["side"] in ("BUY", "SELL", "TICK"):
             book = current_book(request["events"], event["asset"], when)
+            shadow_match_worker.compatible(config)
             decision = _claim(run, config, state, member_id, event, book, request)
         elif event["side"] == "RESOLVE":
             decision = _resolve(state, event)
@@ -618,6 +635,7 @@ def control(run, action, member_id=None, *, expected=None):
                     state.update(pending=None, cursor=state["cursor"] + 1)
             elif member["paused"]:
                 changed = True
+                shadow_match_worker.compatible(cfg)
                 if reason := resume_blocker(cfg, state):
                     raise ValueError(reason)
                 state["controls"].append(dict(action=action, member=key, cursor=state["cursor"],

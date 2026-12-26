@@ -451,10 +451,14 @@ class ShadowCycle(unittest.TestCase):
     def test_creation_records_installed_packages_and_preserves_earlier_receipt(self):
         earlier_versions = {"nautilus-trader": "fixture-engine", "polymarket-client": "fixture-sdk"}
         with patch("polysia.foundation.installed_release", return_value={"packages": earlier_versions}):
-            earlier = self.run_id()
+            with self.assertRaisesRegex(RuntimeError, "Matching terms changed"):
+                self.run_id()
+        earlier = self.run_id()
         receipt = report(earlier, export=True)
-        self.assertEqual(receipt["config"]["engine_version"], earlier_versions["nautilus-trader"])
-        self.assertEqual(receipt["config"]["sdk_version"], earlier_versions["polymarket-client"])
+        with patch("polysia.foundation.installed_release", return_value={"packages": earlier_versions}):
+            self.assertEqual(report(earlier, export=True), receipt)
+            with self.assertRaisesRegex(RuntimeError, "Matching unavailable"):
+                observe(earlier, event("denied"))
 
         current = report(self.run_id(), export=True)
         self.assertEqual(current["config"]["engine_version"], version("nautilus-trader"))
@@ -1129,6 +1133,22 @@ class ShadowCycle(unittest.TestCase):
             results = list(pool.map(lambda _: recover(run), range(2)))
         self.assertEqual(results.count("idle"), 1)
         self.assertEqual(Decimal(report(run)["state"]["cash"]), Decimal("15.96"))
+
+    def test_matching_rules_change_holds_committed_reservation_until_reconciliation(self):
+        run = self.run_id()
+        observe(run, event("approved"))
+        before = report(run, export=True)
+        with (patch("polysia.strategy_terms.RULE_VERSION", "different"),
+              patch("polysia.shadow_match_worker.match") as submit):
+            with self.assertRaisesRegex(RuntimeError, "Matching terms changed"):
+                recover(run)
+            submit.assert_not_called()
+            self.assertEqual(report(run, export=True), before)
+        recover(run)
+        posted = report(run, export=True)
+        self.assertIsNone(posted["state"]["pending"])
+        self.assertEqual(recover(run), "idle")
+        self.assertEqual(report(run, export=True), posted)
 
     def test_missing_book_model_preserves_unmatched_reservation(self):
         run = self.run_id()

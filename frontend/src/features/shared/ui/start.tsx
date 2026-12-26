@@ -380,6 +380,9 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
               />
             </>
           )}
+          {!reviewed.review.activation_available && !reviewed.review.existing && (
+            <Alert>Matching unavailable. Check Operations before reviewing again.</Alert>
+          )}
           {stale && <Alert>Saved drafts changed. Review the current revisions.</Alert>}
           <div className="flex gap-2 flex-wrap">
             {reviewed.review.existing ? (
@@ -393,7 +396,10 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
                 disabled={
                   offline ||
                   s.commit.isPending ||
-                  (!s.pending && (!!stale || !sameAmount(cash, reviewed.review.cash)))
+                  (!s.pending &&
+                    (!reviewed.review.activation_available ||
+                      !!stale ||
+                      !sameAmount(cash, reviewed.review.cash)))
                 }
                 onClick={() => s.commit.run({ intent: reviewed, dispatch: !s.pending })}
               >

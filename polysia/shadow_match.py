@@ -2,6 +2,9 @@
 
 from decimal import Decimal
 
+from polysia.errors import EngineUnavailable, MatchConflict
+from polysia.pricing import BOOK_PLACES, CENT, SIZE_PLACES
+
 from nautilus_trader.adapters.polymarket import PolymarketFeeModel
 from nautilus_trader.backtest import BacktestEngine, BacktestEngineConfig
 from nautilus_trader.execution import MakerTakerFeeModel
@@ -14,11 +17,11 @@ from nautilus_trader.trading import Strategy
 
 
 def price(value):
-    return Price.from_decimal_dp(Decimal(value), 4)
+    return Price.from_decimal_dp(Decimal(value), BOOK_PLACES)
 
 
 def quantity(value):
-    return Quantity.from_decimal_dp(Decimal(value), 2)
+    return Quantity.from_decimal_dp(Decimal(value), SIZE_PLACES)
 
 
 class QuoteOrders(Strategy):
@@ -50,7 +53,7 @@ class QuoteOrders(Strategy):
             intent["asset"] + ".SHADOW", intent["id"], side,
             Decimal(intent["limit"]), Decimal(intent["size"]), TimeInForce.IOC
         ):
-            raise RuntimeError("Normalized IOC differs from approved intent")
+            raise MatchConflict("Normalized IOC differs from approved intent")
         if self.final is not None and "result" not in intent:
             if not self.final.authorize(intent, str(order.client_order_id), str(order.quantity), str(order.price)):
                 return
@@ -76,6 +79,13 @@ def depth_snapshot(instrument_id, book, ns, sequence):
     return OrderBookDeltas(instrument_id, deltas)
 
 
+def new_engine():
+    try:
+        return BacktestEngine(BacktestEngineConfig(bypass_logging=True, run_analysis=False))
+    except (ImportError, OSError, RuntimeError, ValueError) as error:
+        raise EngineUnavailable("Native initialization failed. Repair the locked image.") from error
+
+
 def match_history(intents, budget, *, final=None):
     """Match one outcome. Historical fills must still agree before accounting for new ones."""
     if not intents or len({i["asset"] for i in intents}) != 1:
@@ -93,12 +103,12 @@ def match_history(intents, budget, *, final=None):
     instrument = BinaryOption(
         instrument_id=InstrumentId(symbol, venue), raw_symbol=symbol,
         asset_class=AssetClass.ALTERNATIVE, currency=usd,
-        price_precision=4, price_increment=price("0.0001"),
-        size_precision=2, size_increment=quantity("0.01"),
+        price_precision=BOOK_PLACES, price_increment=price(Decimal(1).scaleb(-BOOK_PLACES)),
+        size_precision=SIZE_PLACES, size_increment=quantity(CENT),
         activation_ns=1, expiration_ns=4_000_000_000_000_000_000,
         outcome="Selected outcome", ts_event=0, ts_init=0, info=info,
     )
-    engine = BacktestEngine(BacktestEngineConfig(bypass_logging=True, run_analysis=False))
+    engine = new_engine()
     try:
         # Fees are modeled once in the product journal. The matching venue uses a cash
         # account so a sale above its reconstructed long inventory cannot succeed.
@@ -131,12 +141,12 @@ def match_history(intents, budget, *, final=None):
         if final is not None and final.refusal and intents[-1]["id"] not in by_id:
             return None
         if len(by_id) != len(intents):
-            raise RuntimeError("Incomplete or duplicated simulated order history")
+            raise MatchConflict("Incomplete or duplicated simulated order history")
         for intent in intents:
             order = by_id[intent["id"]]
             events = order.events()
             if order.status not in (OrderStatus.FILLED, OrderStatus.CANCELED):
-                raise RuntimeError(f"Unresolved simulated IOC state {order.status}")
+                raise MatchConflict(f"Unresolved simulated IOC state {order.status}")
             fills = [f for f in events if isinstance(f, OrderFilled)]
             approved_side = OrderSide.BUY if intent["side"] == "BUY" else OrderSide.SELL
             if any(str(f.client_order_id) != intent["id"] or f.instrument_id != instrument.id
@@ -144,7 +154,7 @@ def match_history(intents, budget, *, final=None):
                    or (approved_side == OrderSide.BUY and Decimal(str(f.last_px)) > Decimal(intent["limit"]))
                    or (approved_side == OrderSide.SELL and Decimal(str(f.last_px)) < Decimal(intent["limit"]))
                    for f in fills):
-                raise RuntimeError("Engine fill cannot be attributed to the approved IOC")
+                raise MatchConflict("Engine fill cannot be attributed to the approved IOC")
             result = {
                 "status": str(order.status),
                 "fills": [{"size": str(f.last_qty), "price": str(f.last_px),
@@ -154,10 +164,10 @@ def match_history(intents, budget, *, final=None):
             if final is not None:
                 for evidence, fill in zip(result["fills"], fills, strict=True):
                     if str(fill.liquidity_side) != "TAKER" or fill.commission.currency != usd:
-                        raise RuntimeError("Unverified taker or fee currency")
+                        raise MatchConflict("Unverified taker or fee currency")
                     evidence["fee"] = format(fill.commission.as_decimal(), "f")
             if "result" in intent and intent["result"] != result:
-                raise RuntimeError("Historical fill changed on replay; reconciliation required")
+                raise MatchConflict("Historical fill changed on replay; reconciliation required")
         return result
     finally:
         engine.dispose()

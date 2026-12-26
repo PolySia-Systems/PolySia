@@ -8,9 +8,9 @@ from uuid import UUID, uuid4
 
 from psycopg.types.json import Jsonb
 
-from polysia import clock
+from polysia import clock, shadow_match_worker
 from polysia.draft_records import locked_draft
-from polysia.errors import RunMissing
+from polysia.errors import EngineUnavailable, MatchConflict, MatchInterrupted, RunMissing
 from polysia.operating import PollOwner, READER_LIMIT
 from polysia.strategy_policy import EXIT_ON_LATER_SALE, EXIT_POLICIES, affordable
 from polysia.foundation import connect, control_stamp, database_instance, required_package_version, validate_mode
@@ -72,6 +72,8 @@ def replay_terms(db, run_id):
 
 
 def read(db, run_id, *, locked=False, permit=None):
+    if locked and permit is not None:
+        permit.bound_wait(db)
     row = db.execute("SELECT config,state FROM shadow_runs WHERE id=%s" + (" FOR UPDATE" if locked else ""),
                      (run_id,)).fetchone()
     if not row:
@@ -132,6 +134,8 @@ def create(db, *, leader, budget, entry, policy, source, start_ms, draft=None, s
                  pending=None, last_poll_ms=None, supervised=False, generation=0, last_attempt_ms=None)
     if policy == EXIT_ON_LATER_SALE:
         state["admission"] = dict(window=0, observations=0, bytes=0, entries=0, omitted_deliveries=0)
+    config["matching"] = shadow_match_worker.binding(config)
+    shadow_match_worker.compatible(config)
     db.execute("INSERT INTO shadow_runs VALUES (%s,%s,%s)", (run_id, Jsonb(config), Jsonb(state)))
     append(db, run_id, "activated", start_ms, config)
     return run_id
@@ -156,6 +160,27 @@ class PollLedger(Enum):
     def holding(self, run, owner):
         try:
             yield
+        except (EngineUnavailable, MatchConflict, MatchInterrupted):
+            # A restart must not silently resume an uncertain supervised match.
+            # Unlike an operator stop, preserve the original reservation for inspection.
+            with connect() as db:
+                row = db.execute(f"SELECT state FROM {self.value} WHERE id=%s AND state->>'poll_token'=%s "
+                                 "AND state->>'supervised'='true' FOR UPDATE", (run, owner.token)).fetchone()
+                if row:
+                    state, = row
+                    when = clock.now_ms()
+                    state.update(supervised=False, generation=state["generation"] + 1,
+                                 last_attempt_ms=None, poll_token=None)
+                    if self is PollLedger.INDEPENDENT:
+                        state.update(paused=True, floor_ms=max(state["floor_ms"], when))
+                        append(db, run, "subscription_stopped", when,
+                               dict(generation=state["generation"], paused=True))
+                    else:
+                        for member in state["members"].values():
+                            member.update(paused=True, floor_ms=max(member["floor_ms"], when))
+                        state["controls"].append(dict(action="unsupervise", clock_ms=when))
+                    db.execute(f"UPDATE {self.value} SET state=%s WHERE id=%s", (Jsonb(state), run))
+            raise
         finally:
             with connect() as db:
                 db.execute(f"UPDATE {self.value} SET state=jsonb_set(state,'{{poll_token}}','null'::jsonb) "
@@ -230,6 +255,7 @@ def set_subscription(db, run_id, enabled, *, expected=None):
     if bool(state.get("supervised")) == enabled:
         return state
     if enabled:
+        shadow_match_worker.compatible(cfg)
         reserve_subscription_slots(db, 1)
     when = clock.now_ms()
     if not enabled:
