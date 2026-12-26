@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Query
 from pydantic import Field, model_validator
 
-from polysia import watch_accounts as watch
+from polysia import wallet_bookmarks as bookmarks, watch_accounts as watch
 from polysia.api.boundary import ERRORS, Operation, external, operation
 from polysia.api.query_types import AddressQuery
 from polysia.value_types import Identifier, Strict
@@ -52,7 +52,7 @@ def resolve(query: Annotated[AddressQuery, Query()]):
 def directory(query: Annotated[Directory, Query()]):
     if query.overview:
         return watch.overview(int(query.page or "1"))
-    return {"wallets": watch.list_wallets()}
+    return {"wallets": bookmarks.list_wallets()}
 
 
 @router.get("/watch-view", **operation("watchView", responses=external(WALLETS + "View")))
@@ -71,10 +71,10 @@ def positions(query: Annotated[Positions, Query()]):
 @router.post("/watch", **operation("watch", "save", response_model=SavedBookmark))
 def save(body: CreateBookmark | RenameBookmark):
     if isinstance(body, RenameBookmark):
-        return watch.rename_wallet(body)
-    return watch.create_wallet(body)
+        return bookmarks.rename_wallet(body)
+    return bookmarks.create_wallet(body)
 
 
 @router.post("/unwatch", **operation("unwatch", "remove", response_model=Removal))
 def remove(body: RemoveBookmark):
-    return watch.remove_wallet(body)
+    return bookmarks.remove_wallet(body)

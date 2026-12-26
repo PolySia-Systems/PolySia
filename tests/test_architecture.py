@@ -17,7 +17,7 @@ PURE = {"clock", "operating", "api.query_types", "joint_identity", "search_contr
         "strategy_policy", "strategy_terms", "shadow_capacity", "shadow_evidence", "joint_exposure"}
 FINANCIAL = {"account_access", "execution", "strategy_policy", "pricing", "strategy_terms"}
 PRESENTATION = {"server", "web", "api", "graphical", "backup_web", "monitoring", "shadow", "joint_cli", "preview"}
-RESEARCH = {"drafts", "explore", "selection_review", "watch_accounts", "wallet_positions", "wallet_models", "perps"}
+RESEARCH = {"drafts", "explore", "selection_review", "watch_accounts", "wallet_positions", "wallet_models", "wallet_bookmarks", "perps"}
 INFRASTRUCTURE = {"", "draft_records", "foundation", "storage_schema", "initialize", "release_request", "projections",
                   "backup", "backup_capacity", "backup_contract", "diagnostics", "read_limits", "read_recovery",
                   "read_operator", "public_books", "public_http", "public_sdk", "public_transport"}

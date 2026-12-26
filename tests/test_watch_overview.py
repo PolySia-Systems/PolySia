@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from polymarket.errors import UnexpectedResponseError
-from polysia import discovery_data as data, watch_accounts as watch
+from polysia import discovery_data as data, wallet_bookmarks as bookmarks, watch_accounts as watch
 from polysia.errors import Failure, WorkspaceError
 
 
@@ -189,24 +189,24 @@ class Overview(unittest.TestCase):
         from polysia.wallet_models import CreateBookmark, RenameBookmark, RemoveBookmark
         from concurrent.futures import ThreadPoolExecutor
         create = CreateBookmark(id=str(uuid4()), address=address, label="Temporary overview")
-        a = watch.create_wallet(create)
+        a = bookmarks.create_wallet(create)
         change = RenameBookmark(**dict(a, address="0x"+address[2:].upper(), label="Renamed overview"))
         with ThreadPoolExecutor(2) as pool:
-            futures = [pool.submit(watch.rename_wallet, change) for _ in range(2)]
+            futures = [pool.submit(bookmarks.rename_wallet, change) for _ in range(2)]
         self.assertEqual(sum(isinstance(f.exception(), WorkspaceError) for f in futures), 1)
         b = next(f.result() for f in futures if not f.exception())
-        c = watch.rename_wallet(RenameBookmark(**dict(b, label=a["label"])))
+        c = bookmarks.rename_wallet(RenameBookmark(**dict(b, label=a["label"])))
         self.assertEqual(c["revision"], 3)
         def removal(row):
             return RemoveBookmark(**{k:row[k] for k in ("id", "address", "revision")})
         with self.assertRaises(WorkspaceError):
-            watch.remove_wallet(removal(a))
-        self.assertTrue(watch.remove_wallet(removal(c))["removed"])
+            bookmarks.remove_wallet(removal(a))
+        self.assertTrue(bookmarks.remove_wallet(removal(c))["removed"])
         with self.assertRaises(WorkspaceError):
-            watch.create_wallet(create)
-        new = watch.create_wallet(create.model_copy(update={"id":str(uuid4())}))
-        self.assertFalse(watch.remove_wallet(removal(c))["removed"])
+            bookmarks.create_wallet(create)
+        new = bookmarks.create_wallet(create.model_copy(update={"id":str(uuid4())}))
+        self.assertFalse(bookmarks.remove_wallet(removal(c))["removed"])
         with self.assertRaises(WorkspaceError):
-            watch.rename_wallet(change)
-        self.assertIn(new, watch.list_wallets())
-        self.assertTrue(watch.remove_wallet(removal(new))["removed"])
+            bookmarks.rename_wallet(change)
+        self.assertIn(new, bookmarks.list_wallets())
+        self.assertTrue(bookmarks.remove_wallet(removal(new))["removed"])

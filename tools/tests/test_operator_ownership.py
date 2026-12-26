@@ -160,8 +160,18 @@ class OperatorOwnership(unittest.TestCase):
                 for operation in (ops.install, ops.start):
                     with self.assertRaisesRegex(ops.InstallError, "hold"):
                         operation(PROJECT, "18765", None)
+                with self.assertRaisesRegex(ops.InstallError, "hold"):
+                    ops.setup(PROJECT)
                 self.effects.assert_not_called()
                 self.monitor.assert_not_called()
+        self.image = ""
+        del self.services["app"], self.services["shadow-worker"]
+        with patch("workspace.docker", side_effect=lambda *args:
+                   "held" if args[0] == "run" else self.docker(*args)) as probe:
+            with self.assertRaisesRegex(ops.InstallError, "hold"):
+                ops.setup(PROJECT)
+            self.assertIn(DB_IMAGE, probe.call_args.args)
+        self.effects.assert_not_called()
 
     def test_cross_major_and_stopped_service_marker(self):
         self.services["db"]["Config"]["Image"] = DB_REF.replace(f":{MAJOR}.", f":{INCOMPATIBLE_MAJOR}.")
@@ -450,16 +460,26 @@ class UpdaterOwnership(unittest.TestCase):
         install.state, install.inbox = install.root / "update-state", install.root / "update-inbox"
         install.state.mkdir()
         install.inbox.mkdir()
-        install.manifest = install.root / "approved.json"
+        install.control = install.root / "maintenance"
+        self.agent_dir = install.control / "agent"
+        self.agent_dir.mkdir(parents=True)
+        install.manifest = install.control / "approved.json"
         # The installed agent runs as root. The test runner owns its temporary
         # directory, so model just the privileged owner and retain real link metadata.
         self.lock_owner = 0
         lstat = Path.lstat
         def file_info(path):
             info = lstat(path)
+            if path == self.agent_dir or path.parent in (self.agent_dir, self.units):
+                return Mock(st_uid=0, st_mode=info.st_mode & ~0o077, st_nlink=info.st_nlink)
             if path == install.state / "offer.lock":
                 return Mock(st_uid=self.lock_owner, st_mode=info.st_mode, st_nlink=info.st_nlink)
             return info
+        self.units = root / "units"
+        self.units.mkdir()
+        self.enterContext(patch.object(agent, "UNIT_DIRECTORY", self.units))
+        for path, content in install.units(self.agent_dir):
+            path.write_bytes(content)
         self.enterContext(patch.object(Path, "lstat", file_info))
         self.old = install.root / "releases" / REVISION
         self.new = install.root / "releases" / self.target
@@ -469,7 +489,11 @@ class UpdaterOwnership(unittest.TestCase):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes((ops.ROOT / name).read_bytes())
             (directory / "polysia/release.txt").write_text(directory.name)
-            (directory / "polysia/update-contract.txt").write_text("1")
+            (directory / "polysia/update-contract.txt").write_bytes((ops.ROOT / "polysia/update-contract.txt").read_bytes())
+        for name in agent.AGENT_FILES:
+            (self.agent_dir / name).write_bytes((ops.ROOT / "tools" / name).read_bytes())
+        for module in (agent, workspace, ops):
+            self.enterContext(patch.object(module, "__file__", str(self.agent_dir / Path(module.__file__).name)))
         # No Windows symlink privilege is needed for this fixture.
         self.selected = self.old
         resolve = Path.resolve
@@ -493,7 +517,11 @@ class UpdaterOwnership(unittest.TestCase):
             IMAGE: REVISION, self.candidate: self.target}.__getitem__))
         self.healthy = self.enterContext(patch.object(agent, "status", return_value={
             "ready": True, "live_enabled": False, "mode": "shadow", "release": {"source_revision": REVISION}}))
-        self.host = self.enterContext(patch.object(agent, "command"))
+        self.loaded = "\n\n".join(
+            f"Id={path.name}\nLoadState=loaded\nActiveState=active\nFragmentPath={path}\n"
+            "DropInPaths=\nNeedDaemonReload=no"
+            for path in sorted(self.units.iterdir()))
+        self.host = self.enterContext(patch.object(agent, "command", return_value=self.loaded))
         self.publish = self.enterContext(patch.object(install, "publish"))
         self.hold = self.enterContext(patch.object(agent, "write_json"))
         self.chown = self.enterContext(patch.object(os, "chown", create=True))
@@ -529,10 +557,25 @@ class UpdaterOwnership(unittest.TestCase):
 
     def test_protected_comparison_precedes_runtime_and_offer(self):
         self.assertEqual(set(workspace.COMPATIBLE), {
-            "compose.yaml","deploy/001-owner.sql",
-            *("polysia/"+name+".py" for name in (
-                "foundation","initialize","research","projections","pricing","public_identity","discovery_schema",
-                "shadow_store","joint_shadow","shadow_evidence","watch_accounts","storage_schema","strategy_policy","backup_contract")),
+            "compose.yaml", "deploy/001-owner.sql", "deploy/monitoring/compose.yaml",
+            ".dockerignore", "Dockerfile", "pyproject.toml", "uv.lock", "tools/sync.py",
+            "tools/ops.py", "tools/maintenance.py", "tools/monitor.py", "tools/release_update.py", "tools/workspace.py",
+            *("polysia/" + name + ".py" for name in (
+                "__init__", "initialize", "foundation", "storage_schema", "projections", "errors",
+                "value_types", "lifetime", "operating", "clock", "search_contract", "wallet_models", "strategy_models",
+                "draft_records", "drafts", "strategy_terms", "joint_identity", "joint_workspace", "discovery_models",
+                "discovery_workspace", "explore", "discovery_data", "execution_report", "execution_operator",
+                "public_sdk", "web", "backup_web", "api/accounts", "api/boundary", "api/models", "api/research",
+                "api/read_controls", "api/runs", "api/shared",
+                "wallet_bookmarks", "api/wallets", "api/__init__", "api/query_types", "discovery_schema", "discovery_search", "discovery_recording", "discovery_trials",
+                "discovery_capture", "discovery_detail", "perps", "shadow_period", "discovery_copy", "discovery_cost", "discovery_history", "discovery_measures",
+                "discovery_peers", "discovery_review", "discovery_sample",
+                "public_identity", "public_books", "public_http", "public_transport", "pricing", "strategy_policy",
+                "shadow_store", "shadow_evidence", "shadow_capacity", "shadow_cycle", "shadow_match",
+                "shadow_match_worker", "shadow_public", "shadow_worker", "joint_shadow", "joint_tape",
+                "joint_source", "joint_exposure", "joint_coverage", "joint_forward", "account_access", "execution",
+                "read_limits", "read_operator", "release_request", "backup", "backup_contract", "backup_capacity",
+                "read_recovery", "execution_recovery")),
         })
         self.server = INCOMPATIBLE_MAJOR + "|" + PGDATA
         for name in workspace.COMPATIBLE:
@@ -545,13 +588,95 @@ class UpdaterOwnership(unittest.TestCase):
         self.compose.assert_not_called()
         self.no_effect()
 
-    def test_preview_wording_is_independent_of_storage(self):
-        path = "polysia/preview.py"
-        content = b"message = 'Use this draft.'\n"
+    def test_wallet_view_change_does_not_change_storage_under_the_installed_agent(self):
+        path = "polysia/watch_accounts.py"
+        content = (ops.ROOT / path).read_bytes()
+        revised = content.replace(b"A wallet overview is being read.", b"A wallet overview is already loading.")
+        self.assertNotEqual(content, revised)
         (self.old / path).write_bytes(content)
-        revised = b"message = 'Use the draft.'\n"
         (self.new / path).write_bytes(revised)
         self.stage()
+
+    def test_preview_wording_is_independent_of_storage(self):
+        path = "polysia/preview.py"
+        content = (ops.ROOT / path).read_bytes()
+        revised = content.replace(b"Hold eligible positions", b"Keep eligible positions")
+        self.assertNotEqual(content, revised)
+        (self.old / path).write_bytes(content)
+        (self.new / path).write_bytes(revised)
+        self.stage()
+
+    def test_generation_is_checked_even_when_both_archives_agree(self):
+        for release in (self.new, self.old):
+            (release / "polysia/update-contract.txt").write_bytes(b"1\n")
+            with self.assertRaisesRegex(self.agent.UpdateError, "matching deployment"):
+                self.stage()
+            self.assertFalse(workspace.same_storage(self.old, self.new))
+            self.no_effect()
+
+    def test_repeated_enable_cannot_overwrite_a_different_agent_or_unit(self):
+        for module in (self.agent, workspace, ops):
+            self.enterContext(patch.object(module, "__file__", str(self.old / "tools" / Path(module.__file__).name)))
+        self.install.enable()
+        self.install.enable()
+        self.assertEqual(self.host.call_count, 8)
+        self.host.reset_mock()
+        for path in (self.agent_dir / "workspace.py", self.units / (PROJECT + "-update.service")):
+            original = path.read_bytes()
+            path.write_bytes(b"other generation")
+            with self.subTest(path=path), self.assertRaisesRegex(self.agent.UpdateError, "installed"):
+                self.install.enable()
+            self.assertEqual(path.read_bytes(), b"other generation")
+            path.write_bytes(original)
+            self.host.assert_not_called()
+            self.no_effect()
+
+    def test_stage_refuses_foreign_stale_or_inactive_systemd_units(self):
+        for changed in (self.loaded.replace("DropInPaths=", "DropInPaths=/etc/override"),
+                        self.loaded.replace("NeedDaemonReload=no", "NeedDaemonReload=yes"),
+                        self.loaded.replace("ActiveState=active", "ActiveState=inactive"),
+                        self.loaded.replace("FragmentPath=", "FragmentPath=/other"),
+                        self.loaded.split("\n\n")[0], self.loaded + "\n\n" + self.loaded):
+            self.host.return_value = changed
+            with self.assertRaisesRegex(self.agent.UpdateError, "installed update units"):
+                self.stage()
+            self.no_effect()
+
+    def test_installed_tooling_mismatch_blocks_staging_and_held_recovery(self):
+        for name in self.agent.AGENT_FILES:
+            installed = self.agent_dir / name
+            original = installed.read_bytes()
+            installed.write_bytes(original + b"# changed")
+            with self.subTest(name=name), self.assertRaisesRegex(self.agent.UpdateError, "installed"):
+                self.stage()
+            self.no_effect()
+            installed.write_bytes(original)
+        with patch.object(self.agent, "__file__", str(self.old / "tools/release_update.py")), \
+                self.assertRaisesRegex(self.agent.UpdateError, "installed"):
+            self.stage()
+        self.no_effect()
+        job = dict(self.stage(), phase="applying")
+        self.install.manifest.write_text(json.dumps(job))
+        hold = self.install.state / "workspace-hold.json"
+        hold.write_text(json.dumps({"id": job["id"]}))
+        marker = self.install.inbox / job["id"]
+        marker.mkdir()
+        (self.agent_dir / "workspace.py").write_bytes(b"# stale agent")
+        with self.assertRaisesRegex(self.agent.UpdateError, "installed"):
+            self.install.process("process")
+        self.no_effect()
+        self.assertTrue(marker.exists() and hold.exists())
+
+    def test_transitive_recovery_change_is_incompatible_even_with_unchanged_importer(self):
+        path = self.new / "polysia/execution_recovery.py"
+        original = path.read_bytes()
+        altered = original.replace(b"route[\"blocked\"]", b"False")
+        self.assertNotEqual(original, altered)
+        path.write_bytes(altered)
+        self.assertFalse(workspace.same_storage(self.old, self.new))
+        with self.assertRaisesRegex(self.agent.UpdateError, "matching deployment"):
+            self.stage()
+        self.no_effect()
 
     def test_stage_rejects_mismatched_runtime_before_tags_or_offer(self):
         self.server = INCOMPATIBLE_MAJOR + "|" + PGDATA
@@ -754,9 +879,12 @@ class UpdaterOwnership(unittest.TestCase):
         notice = self.install.state / "notice.json"
         visible = {key: job[key] for key in ("id", "target", "phase", "detail")}
         marker = self.install.inbox / job["id"]
-        for wrong in (dict(visible, target=REVISION), dict(visible, detail="stale"), [], None):
+        for wrong in (dict(visible, target=REVISION), dict(visible, detail="stale"), [], None, "lost"):
             with self.subTest(wrong=wrong), patch.object(self.install, "apply") as apply:
-                notice.write_text(json.dumps(wrong))
+                if wrong == "lost":
+                    notice.unlink()
+                else:
+                    notice.write_text(json.dumps(wrong))
                 marker.mkdir()
                 with self.assertRaises(self.agent.UpdateError):
                     self.install.process("process")

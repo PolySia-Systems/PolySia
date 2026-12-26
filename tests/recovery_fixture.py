@@ -18,7 +18,7 @@ from polysia.shadow_cycle import control, observe
 from polysia.operating import ObsoletePoll
 from polysia.shadow_store import activate_draft, create, subscribe
 from polysia.storage_schema import TABLES
-from polysia.watch_accounts import list_wallets, create_wallet
+from polysia.wallet_bookmarks import list_wallets, create_wallet
 from polysia.wallet_models import CreateBookmark
 from tests.qa_database import database_enabled, runtime_matches
 
