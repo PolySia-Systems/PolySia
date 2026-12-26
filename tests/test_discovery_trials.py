@@ -428,6 +428,39 @@ class Inputs(TestCase):
             self.assertEqual(current["automatic"][B]["panel"], "manual")
             previous = current
 
+    def test_complete_recording_reuse_requires_all_original_derivatives(self):
+        from polysia.errors import MatchDeadline
+
+        batch = raw.Batch.model_validate(window(size=2))
+        trial = ResearchTrial(max_runs=6, policy="hold_to_resolution", entry_usd="5.00", budget_usd="50.00")
+        def attempt(previous=None, search="scope"):
+            page = dict(automatic={A: {}, B: {"panel": None}}, rows=[], recording=dict(wallets={}))
+            trials.process(trial, [A, B], page, previous, batch, reserve=self.fail, search=search)
+            return page
+
+        def result():
+            return dict(wallet_inventory={"source": "sealed"}, copy_result={"run": "one"}), {"interrupted": True}, "tested"
+
+        with patch.object(trials, "execute", side_effect=[result(), result()]) as execute:
+            original = attempt()
+            self.assertEqual(attempt(original), original)
+            self.assertEqual(execute.call_count, 2)
+        for part in ("wallets", "inventory", "peers", "scope"):
+            altered = deepcopy(original)
+            if part == "wallets":
+                del altered["recording"]["wallets"][B]
+            if part == "inventory":
+                altered["automatic"][A]["wallet_inventory"]["source"] = "other"
+            if part == "peers":
+                del altered["peer_inputs"]
+            with patch.object(trials, "execute", side_effect=[result(), MatchDeadline()]) as execute:
+                out = attempt(altered, "another" if part == "scope" else "scope")
+                self.assertEqual(execute.call_count, 2)
+                self.assertEqual(out["recording"]["status"], "incomplete")
+                self.assertEqual(out["recording"]["wallets"][B]["status"], "deadline")
+                self.assertEqual(out["automatic"][A], original["automatic"][A])
+                self.assertNotIn("copy_result", out["automatic"][B])
+
     def test_receipt_identity_and_clocks(self):
         batch = window(size=4)
         one = batch["wallets"][0]["markets"][0]["trades"][0]
@@ -814,6 +847,68 @@ class AutomaticResearch(TestCase):
                 return stamp(owner.now).astimezone(tz)
 
         return patch.object(data, "datetime", Clock)
+
+    def test_optional_failure_preserves_the_public_checkpoint_and_spent_legs(self):
+        from polysia.errors import MatchCapacity, MatchConflict, MatchInterrupted, EngineUnavailable
+        self.batch = window(size=2)
+        for error, reason in ((MatchCapacity, "capacity"), (MatchConflict, "reconcile"),
+                              (MatchInterrupted, "interrupted"), (EngineUnavailable, "engine")):
+            with self.subTest(reason=reason):
+                self.remove_grant(self.search)
+                self.search = str(uuid4())
+                self.calls.clear()
+                self.addCleanup(self.remove_grant, self.search)
+                with (TemporaryDirectory() as folder, data.sdk_factory.set(self.provider()), self.clock(),
+                      patch.object(jobs, "NOW", f"{self.now}::bigint"),
+                      patch.dict(os.environ, POLYSIA_DISCOVERY_RECORDING=str(Path(folder) / "input.json")),
+                      patch.object(shadow_match_worker, "match", side_effect=error("fixture")) as match):
+                    Path(folder, "input.json").write_text(json.dumps(self.batch), encoding="utf-8")
+                    search, _ = jobs.submit(StartSearch.model_validate(self.grant()))
+                    jobs.execute(search)
+                    jobs.execute(search)
+                    self.assertGreater(match.call_count, 0)
+                    self.assertEqual(len(self.calls), 6)
+                    status = SearchHistory.model_validate(jobs.inspect(self.search))
+                    self.assertEqual(status.record.recording.status, "incomplete")
+                    self.assertEqual(status.record.recording.tested, 0)
+                    with jobs.locked() as (cur, _):
+                        row = jobs.load(cur, search)
+                        self.assertEqual((row["cycles"], row["attempts"], row["checkpoint"]), (1, 6, []))
+                        publication = jobs.pages(cur, row["published"])[2]
+                        self.assertTrue(publication["rows"])
+                        self.assertEqual({x["status"] for x in publication["recording"]["wallets"].values()},
+                                         {reason})
+                        self.assertGreater(jobs.run_count(cur, search), 0)
+                        usage = jobs.resources(cur, search)["usage"]
+                        self.assertEqual((usage["bytes"], usage["pending"]), (len(json.dumps(self.batch)), 0))
+
+    def test_oversized_trial_keeps_one_qualified_sample(self):
+        self.batch = window(size=2)
+        capture = trials.capture
+
+        def large(*args, **kwargs):
+            capture(*args, **kwargs)
+            page = args[3]
+            self.assertEqual(page["recording"]["status"], "complete")
+            page["recording"]["padding"] = "x" * jobs.PAGE_BYTES
+
+        with (TemporaryDirectory() as folder, data.sdk_factory.set(self.provider()), self.clock(),
+              patch.object(jobs, "NOW", f"{self.now}::bigint"),
+              patch.dict(os.environ, POLYSIA_DISCOVERY_RECORDING=str(Path(folder) / "input.json")),
+              patch.object(trials, "capture", side_effect=large)):
+            Path(folder, "input.json").write_text(json.dumps(self.batch), encoding="utf-8")
+            search, _ = jobs.submit(StartSearch.model_validate(self.grant()))
+            jobs.execute(search)
+            self.assertEqual(len(self.calls), 6)
+            self.assertEqual(SearchHistory.model_validate(jobs.inspect(search)).record.recording.status, "incomplete")
+            with jobs.locked() as (cur, _):
+                row = jobs.load(cur, search)
+                self.assertEqual(row["cycles"], 1)
+                page = jobs.pages(cur, row["published"])[2]
+                self.assertTrue(page["rows"])
+                self.assertEqual({m["status"] for m in page["recording"]["wallets"].values()}, {"storage"})
+                self.assertNotIn("stamp", page["recording"])
+                self.assertGreater(jobs.run_count(cur, search), 0)
 
     def test_configured_input_does_not_authorize_an_ordinary_search(self):
         grant = self.grant()

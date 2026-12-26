@@ -30,6 +30,7 @@ class Work:
     reads: list = field(default_factory=list)
     unpriced: set[str] = field(default_factory=set)
     timing: Timing | None = None
+    public_base: dict | None = None
     processing_start: int | None = None
     charged: int = 0
 

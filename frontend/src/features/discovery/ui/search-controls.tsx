@@ -318,6 +318,7 @@ function DatedResult({
                 input.limited +
                 " over capacity."
               : {
+                  incomplete: "Trial incomplete. Check individual wallet evidence before comparing results.",
                   missing: "No recording. Connect a local source before the next check.",
                   clock: "Check the recording period and receipt times.",
                   outside: "No recorded wallets matched this search.",

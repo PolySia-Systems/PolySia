@@ -632,7 +632,7 @@ def qualify(page, previous, sealed, now, cycle):
             item["qualification"] = verdict
             continue
         # A revised selection window cannot supply its own holdout, even after an empty check.
-        if (anchor and wallet and run.get("start_ms")==anchor["start"]
+        if (anchor and wallet.get("status") == "tested" and run.get("start_ms")==anchor["start"]
                 and wallet.get("basis")!=anchor["basis"]):
             del anchors[address]
             anchor = None
