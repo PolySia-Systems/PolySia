@@ -123,7 +123,7 @@ def observed_difference(left, right):
 
 def index_reference(request, config, state):
     """Verify one optional simulation and retain ambiguity for each journal key."""
-    from polysia.joint_shadow import snapshot_digest
+    from polysia.joint_identity import snapshot_digest
 
     try:
         if snapshot_digest(request, config) != config.get("snapshot_sha256"):

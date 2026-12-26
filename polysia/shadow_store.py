@@ -2,7 +2,9 @@
 
 import re
 from decimal import Decimal
-from time import time_ns
+from polysia.clock import now_ms
+from polysia.errors import RunMissing
+from polysia.operating import READER_LIMIT
 from typing import NamedTuple
 from uuid import UUID, uuid4
 
@@ -11,22 +13,11 @@ from polysia.strategy_policy import EXIT_ON_LATER_SALE, EXIT_POLICIES, affordabl
 from polysia.foundation import connect, control_stamp, database_instance, required_package_version, validate_mode
 from polysia.strategy_terms import review_stamp, terms_id
 from polysia.shadow_capacity import sale_capacity
-from polysia.pricing import MAX_DELAY_MS, MAX_INTENTS
+from polysia.pricing import SETTLEMENT_MS, MAX_DELAY_MS, MAX_INTENTS
 
 
-POLL_INTERVAL_MS = 10_000
 FEE_MODEL = "assumed 1% of gross notional in simulated USD, rounded up to 0.000001"
-SETTLEMENT_MODEL = "modeled cash return after 60 seconds"
-SETTLEMENT_MS = 60_000
-
-
-def now_ms():
-    return time_ns() // 1_000_000
-
-
-def remaining_poll_ms(state, started):
-    previous = state.get("last_attempt_ms")
-    return 0 if previous is None else max(0, previous + POLL_INTERVAL_MS - started)
+SETTLEMENT_MODEL = f"modeled cash return after {SETTLEMENT_MS // 1000} seconds"
 
 
 def create_schema(db):
@@ -66,10 +57,6 @@ def append(db, run_id, kind, when, details):
 
 def save(db, run_id, state):
     db.execute("UPDATE shadow_runs SET state=%s WHERE id=%s", (Jsonb(state), run_id))
-
-
-class RunMissing(ValueError):
-    pass
 
 
 def read(db, run_id, *, locked=False, permit=None):
@@ -158,9 +145,6 @@ def check_generation(state, generation):
 
 class ReaderLimit(ValueError):
     """The locked workspace cannot admit this subscription."""
-
-
-READER_LIMIT = 2
 
 
 def reader_snapshot(db):

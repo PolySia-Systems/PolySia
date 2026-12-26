@@ -24,6 +24,16 @@ def window(a,b):
 
 
 class Strategy(TestCase):
+    def test_explicit_windows_and_normalized_limits(self):
+        self.assertFalse(policy.has_entry_window({}))
+        for invalid in (dict(windows=[]), dict(first_seconds=0), dict(last_seconds=None)):
+            self.assertTrue(policy.has_entry_window(invalid))
+            with self.assertRaises(ValueError):
+                CopyRules(**(RULE | invalid))
+        values = ("0.01", "0.02", "0.10", "0.50", "1.00", "1.01", "9.99", "10.00", "1000000.00")
+        for entry, budget in product(values, repeat=2):
+            self.assertEqual(policy.affordable(entry, budget), int(entry.replace(".", "")) <= int(budget.replace(".", "")))
+
     def test_retained_timing_preserves_the_economic_denominator(self):
         from polysia.discovery_timing import counts
         leaders = ["0x" + str(i)*40 for i in range(10)]
@@ -260,7 +270,7 @@ class Strategy(TestCase):
 
     def test_proportional_cost_cannot_round_a_cap_down(self):
         from fractions import Fraction
-        from polysia.joint_exposure import open_cost
+        from polysia.pricing import open_cost
         third = open_cost(dict(cost_basis_usd="1.00",acquired_shares="3",shares="1"))
         self.assertEqual(third,Fraction(1,3))
         for residue in (Fraction(0),Fraction(1,10**30)):

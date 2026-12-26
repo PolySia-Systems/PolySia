@@ -7,7 +7,7 @@ from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
-from polysia import foundation, joint_forward, joint_workspace, shadow, shadow_cycle, shadow_store, web
+from polysia import foundation, joint_forward, joint_workspace, clock, shadow_cycle, shadow_store, web
 from tests.research_fixture import post_reviewed, save_draft, save_selection, trade
 from tests.qa_database import database_enabled
 from tests.test_joint_shadow import START, observation
@@ -25,7 +25,7 @@ def examples(client):
             policy="hold_to_resolution", source="replay", start_ms=START,
         )
     entry = observation(leader=leader)
-    shadow.replay(run, [entry, observation("second", leader, 200)])
+    shadow_cycle.replay(run, [entry, observation("second", leader, 200)])
     shadow_cycle.observe(run, observation("cancel", leader, 300, asset="NO02"))
     shadow_cycle.control(run, "pause")
     shadow_cycle.control(run, "resume")
@@ -33,7 +33,7 @@ def examples(client):
     tiny["book"].update(ask_size="0.01", minimum="0.01")
     resolved = dict(id="terminal", side="RESOLVE", asset="YES04", leader=leader, payout="0.000001",
                     source_ms=START + 490, received_ms=START + 500)
-    shadow.replay(run, [tiny, resolved])
+    shadow_cycle.replay(run, [tiny, resolved])
     shadow_cycle.observe(run, observation("pending", leader, 600, asset="YES03"))
     key = {"run": str(run)}
     yield "snapshot", client.get("/api/run", params=key)
@@ -83,7 +83,7 @@ def examples(client):
             reply = client.post("/api/joint-resume", json=dict(forward, member=member, version=current["version"]))
             reply.raise_for_status()
             current = reply.json()["current"]
-        when = shadow_store.now_ms() + 1000
+        when = clock.now_ms() + 1000
         batch = [trade(2, "BUY", leader, when, "5")]
         with patch("polysia.shadow_public.fetch", return_value=(batch, False, when, {})), \
                 patch("polysia.joint_forward.now_ms", return_value=when):
@@ -103,7 +103,7 @@ def examples(client):
             policy="exit_on_later_sale", source="replay", start_ms=START,
         )
     sale = trade(4, "SELL", leader, START + 200, "15")
-    shadow.replay(maximum, [buy, sale])
+    shadow_cycle.replay(maximum, [buy, sale])
     yield "oneSided", client.get("/api/run-export", params={"run": str(maximum)})
     yield "salePeriod", client.get("/api/run-export", params={"run": str(maximum)} | DATES)
 

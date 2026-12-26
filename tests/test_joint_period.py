@@ -141,7 +141,7 @@ class JointCalendar(unittest.TestCase):
                 elif step == "dispute":
                     metadata = {source["condition"]:{"status":"challenged"}}
             return rows,False,clock,metadata
-        with patch.object(forward,"now_ms",side_effect=lambda:clock), patch("polysia.shadow_store.now_ms",side_effect=lambda:clock), patch("polysia.shadow_public.fetch",side_effect=feed):
+        with patch.object(forward,"now_ms",side_effect=lambda:clock), patch("polysia.clock.now_ms",side_effect=lambda:clock), patch("polysia.shadow_public.fetch",side_effect=feed):
             reviewed(forward.create, self.run_id,self.drafts,"4.04","4.04")
             gen = forward.subscribe(self.run_id,True)["generation"]
             try:

@@ -6,7 +6,8 @@ from decimal import Decimal
 from unittest.mock import patch
 
 from polysia import foundation
-from polysia.shadow import replay, report
+from polysia.shadow_cycle import replay
+from polysia.shadow_report import report
 from polysia.shadow_cycle import control, observe, recover
 from polysia.shadow_public import poll
 from polysia.shadow_store import create

@@ -18,7 +18,7 @@ from polysia.errors import Failure, WorkspaceError
 from polysia.foundation import connect, database_instance, validate_mode
 from polysia.lifetime import instance_stamp
 from polysia.execution_report import ShadowReference, DecisionTrace, PriceBasis, price_basis, traces
-from polysia.joint_exposure import open_cost
+from polysia.pricing import open_cost
 from polysia.public_identity import outcome_key, condition_key, compatible_outcome, market_facts, same_condition, token_id
 from polysia.public_http import RESTRICTION_SECONDS
 from polysia.strategy_terms import terms_id

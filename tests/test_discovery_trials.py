@@ -25,7 +25,7 @@ from polysia.errors import WorkspaceError
 from polysia.foundation import connect
 from polysia.initialize import initialize_schema
 from polysia.discovery_models import ResearchTrial
-from polysia.shadow_period import DAY
+from polysia.clock import DAY
 from tests.qa_database import database_enabled
 from tests.research_fixture import Page, PublicObservations
 

@@ -13,7 +13,7 @@ import grimp
 
 PACKAGE = Path(__file__).resolve().parents[1] / "polysia"
 # Package prefixes are roles. A new top-level family needs an explicit decision.
-PURE = {"search_contract", "errors", "lifetime", "value_types", "public_identity", "pricing", "strategy_models",
+PURE = {"clock", "operating", "api.query_types", "joint_identity", "search_contract", "errors", "lifetime", "value_types", "public_identity", "pricing", "strategy_models",
         "strategy_policy", "strategy_terms", "shadow_capacity", "shadow_evidence", "joint_exposure"}
 FINANCIAL = {"account_access", "execution", "strategy_policy", "pricing", "strategy_terms"}
 PRESENTATION = {"server", "web", "api", "graphical", "backup_web", "monitoring", "shadow", "joint_cli", "preview"}
@@ -78,11 +78,11 @@ def violations(package):
             issues.append(f"{name}: unclassified production module")
         if category == "pure":
             pure.add(module)
-        elif name:
+        elif name and name != "api":
             impure.add(module)
         if category == "financial" or role in FINANCIAL:
             roots.add(module)
-        if category in ("research", "presentation"):
+        if name != "api" and category in ("research", "presentation"):
             targets.add(module)
         path = package.joinpath(*name.split("."))
         source = path / "__init__.py" if path.is_dir() else path.with_suffix(".py")
@@ -165,7 +165,8 @@ import sys
 for name in ("psycopg", "polysia.storage_schema", "polysia.preview"):
     sys.modules[name] = None
 from polysia import strategy_terms, value_types
-assert not any(m.startswith(("polysia.api", "polysia.discovery_", "polysia.execution")) for m in sys.modules)
+from polysia.api import query_types
+assert not any(m.startswith(("polysia.api.models", "polysia.api.runs", "fastapi", "polysia.discovery_", "polysia.execution")) for m in sys.modules)
 """], check=True)
 
     def test_discovery_modules_stay_out_of_the_financial_graph(self):

@@ -1,6 +1,7 @@
 """Supervised public observations for two strategies sharing one simulated cash ledger."""
 
 import asyncio
+from polysia.joint_identity import snapshot_digest
 from polysia.public_sdk import protected_read
 import json
 from decimal import Decimal
@@ -17,9 +18,11 @@ from polysia.joint_tape import SALE_PRIORITY, canonical_revisions, schedule
 from polysia.public_identity import condition_key, same_condition, public_trade_key, same_source_facts
 from polysia.shadow_capacity import omitted_sale, quarantined_future_sale, remember_omitted_sale
 from polysia.pricing import MAX_DELAY_MS, fresh_evidence, number
-from polysia.shadow_cycle import resolution_conflict
+from polysia.shadow_evidence import resolution_conflict
 from polysia.shadow_evidence import validate_observation
-from polysia.shadow_store import ObsoletePoll, PollOwner, check_generation, now_ms, remaining_poll_ms, reserve_subscription_slots
+from polysia.clock import now_ms
+from polysia.operating import remaining_poll_ms
+from polysia.shadow_store import ObsoletePoll, PollOwner, check_generation, reserve_subscription_slots
 
 
 OBSERVATION_LIMIT = 512
@@ -63,7 +66,7 @@ def create(run, drafts, cash, asset_cap, *, review, receipt=False):
                       fee_model="Assumed 1% of gross, rounded up to 0.000001 simulated USD",
                       settlement_model="Modeled return after 60 seconds at the next polling receipt.",
                       valuation="Open shares are unmarked. Cash alone is not portfolio return.")
-        config["snapshot_sha256"] = ledger.snapshot_digest(request, config)
+        config["snapshot_sha256"] = snapshot_digest(request, config)
         state = ledger.initial_state(start, request["starting_cash_usd"], members)
         for member in state["members"].values():
             member.update(paused=True, gap=False)

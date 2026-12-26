@@ -5,6 +5,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, StringConstraints, field_validator
 
+from polysia.api.query_types import AddressQuery
 from polysia.discovery_measures import Evidence, Measures
 from polysia.discovery_capture import Automatic, ComparisonPanel
 from polysia.discovery_review import DecisionLink, Later, Publication, Suggestion
@@ -37,10 +38,6 @@ TableSpacing = Literal["auto", "standard", "compact"]
 Sort = Literal["pnl", "volume"]
 Panel = Literal["activity", "positions", "closed", "history", "statistics"]
 Status = Literal["observed_fit", "no_match", "insufficient_evidence"]
-
-
-class AddressQuery(Strict):
-    address: Address
 
 
 class RankingQuery(Strict):

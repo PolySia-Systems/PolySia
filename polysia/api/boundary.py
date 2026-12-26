@@ -18,8 +18,8 @@ from starlette.requests import ClientDisconnect
 from polysia import diagnostics
 from polysia.errors import Failure, WorkspaceError, decode, unique_pairs
 from polysia.value_types import Strict
-from polysia.shadow_store import RunMissing
-from polysia.joint_shadow import SharedAccountMissing
+from polysia.errors import RunMissing
+from polysia.errors import SharedAccountMissing
 
 
 class Diagnostic(Strict):

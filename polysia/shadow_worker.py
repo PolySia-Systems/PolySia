@@ -12,7 +12,8 @@ import psycopg
 from polysia.foundation import MaintenanceActive, connect, validate_mode
 from polysia import diagnostics, joint_forward
 from polysia.shadow_public import poll
-from polysia.shadow_store import ObsoletePoll, POLL_INTERVAL_MS, READER_LIMIT
+from polysia.operating import POLL_INTERVAL_MS, READER_LIMIT
+from polysia.shadow_store import ObsoletePoll
 
 
 CADENCE = POLL_INTERVAL_MS / 1000

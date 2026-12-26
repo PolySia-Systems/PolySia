@@ -18,7 +18,8 @@ from uuid import uuid4
 from polysia import foundation, joint_forward as forward, joint_shadow as joint, shadow_worker
 from tests.research_fixture import A, B, listed_run, reviewed, save_draft, save_selection, trade
 from polysia.shadow_public import fetch as sdk_fetch
-from polysia.shadow_store import ObsoletePoll, create, now_ms, subscribe
+from polysia.clock import now_ms
+from polysia.shadow_store import ObsoletePoll, create, subscribe
 
 
 class Exposure(unittest.TestCase):
@@ -94,7 +95,7 @@ class Forward(unittest.TestCase):
         self.reads = []
         self.runs = []
         self.start_patch("polysia.joint_forward.now_ms", side_effect=lambda:self.clock)
-        self.start_patch("polysia.shadow_store.now_ms", side_effect=lambda:self.clock)
+        self.start_patch("polysia.clock.now_ms", side_effect=lambda:self.clock)
         self.start_patch("polysia.shadow_public.fetch", side_effect=self.fetch)
 
     def start_patch(self, name, **kwargs):

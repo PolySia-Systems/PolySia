@@ -2,32 +2,26 @@
 
 from decimal import Decimal as D
 from fractions import Fraction
-from hashlib import sha256
-import json
 from uuid import uuid5
 
 from psycopg.types.json import Jsonb
 
 from polysia import joint_coverage, joint_exposure, strategy_policy as policy_rules
 from polysia.shadow_evidence import require_sale_terms
-from polysia import shadow_store
+from polysia import clock, shadow_store
+from polysia.errors import SharedAccountMissing
+from polysia.joint_identity import snapshot_digest
 from polysia.public_identity import compatible_outcome, same_condition, outcome_key
 from polysia.strategy_policy import EXIT_ON_LATER_SALE, EXIT_POLICIES, HOLD_TO_RESOLUTION
 from polysia.foundation import connect, control_stamp, database_instance, required_package_version, validate_mode
 from polysia.lifetime import instance_stamp
 from polysia.joint_tape import PRIORITY, SALE_PRIORITY, canonical_request, current_book, schedule
-from polysia.pricing import MAX_DELAY_MS, executable_price, fee, entry_target
-from polysia.shadow_cycle import sale_policy_identity
+from polysia.pricing import SETTLEMENT_MS, resolution_value, open_cost, MAX_DELAY_MS, executable_price, fee, entry_target
+from polysia.public_identity import sale_policy_identity, ambiguous_sale
 
 
 QUOTE_EVIDENCE = "two_sided_quote"
 DEPTH_EVIDENCE = "observed_book_depth"
-
-
-def snapshot_digest(request, config):
-    material = [request, {k:v for k, v in config.items() if k != "snapshot_sha256"}]
-    wire = json.dumps(material, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
-    return sha256(wire).hexdigest()
 
 
 def create_schema(db):
@@ -134,7 +128,7 @@ def create(run, drafts, cash, start_ms, events, *, review, recorded=None, receip
         sale_leaders = {m["leader"] for m in members.values() if m["policy"] == EXIT_ON_LATER_SALE or policy_rules.protective(m.get("rules"))}
         for member in members.values():
             rules = member.get("rules",{})
-            if any(k in rules for k in ("windows","first_seconds","last_seconds")):
+            if policy_rules.has_entry_window(rules):
                 if not any(e["leader"] == member["leader"] and e.get("market",{}).get("verified")
                            and e["market"]["basis"] == "fixed" and e.get("clock") == rules["clock"]
                            and same_condition(e["market"]["condition"],e.get("condition"))
@@ -164,10 +158,6 @@ def create(run, drafts, cash, start_ms, events, *, review, recorded=None, receip
         db.execute("INSERT INTO shadow_shared_accounts VALUES (%s,%s,%s,%s)",
                    (run, Jsonb(request), Jsonb(config), Jsonb(state)))
     return {"outcome":"committed"} if receipt else run
-
-
-class SharedAccountMissing(ValueError):
-    """The requested simulated account has no committed row."""
 
 
 def _read(db, run, lock=False):
@@ -290,9 +280,9 @@ def _resolve(state, event):
     for member in state["members"].values():
         lot = member["lots"].get(asset)
         if lot is not None:
-            value = D(lot["shares"]) * payout
+            value = resolution_value(lot["shares"], payout)
             lot.update(settlement_shares=lot["shares"], shares="0", receivable_usd=format(value, "f"), payout=str(payout),
-                       return_due_ms=event["received_ms"] + 60000)
+                       return_due_ms=event["received_ms"] + SETTLEMENT_MS)
     return "modeled resolution"
 
 
@@ -334,7 +324,7 @@ def _claim(run, cfg, state, member_id, event, book, request, *, checked_ms=None)
     if sale:
         if asset in state["terminal"] or not lot or D(lot["shares"]) == 0:
             return "no unresolved copied exposure"
-        if event["source_ms"] <= lot["source_entry_ms"]:
+        if ambiguous_sale(event, lot):
             return "sale precedes copied entry or source ordering is ambiguous"
         if outcome_key(event) != outcome_key(lot):
             return "sale outcome identity differs from copied holding"
@@ -427,7 +417,7 @@ def _claim(run, cfg, state, member_id, event, book, request, *, checked_ms=None)
             return "rounded IOC below market minimum" if reason == "rounded size below market minimum" else reason
         if check_capacity:
             spent = sum((D(j["gross_usd"])+D(j["fee_usd"]) for j in buys),D(0))
-            exposure = [(l.get("condition"),a,joint_exposure.open_cost(l))
+            exposure = [(l.get("condition"),a,open_cost(l))
                         for m in state["members"].values() for a,l in m["lots"].items()]
             ceiling = policy_rules.account_ceiling(cfg["members"].values())
             effective = dict(rules, account_usd=str(ceiling)) if ceiling is not None else rules
@@ -440,7 +430,7 @@ def _claim(run, cfg, state, member_id, event, book, request, *, checked_ms=None)
         if "asset_cap_usd" in request:
             if joint_exposure.held(state, asset) + Fraction(cap if fixed else reserve) > D(request["asset_cap_usd"]):
                 return "fixed entry exceeds shared outcome exposure limit" if fixed else "shared outcome exposure limit"
-    if size < D(book["minimum"]):
+    if sale and size < D(book["minimum"]):
         return "rounded IOC below market minimum"
     intent_id = str(uuid5(run, str(state["cursor"])))
     order = dict(id=intent_id, side=event["side"], asset=asset, size=str(size), limit=str(limit),
@@ -619,7 +609,7 @@ def control(run, action, member_id=None, *, expected=None):
                 member["paused"] = True
                 pending = state["pending"]
                 if pending and pending["member"] == key and pending["order"]["side"] == "BUY":
-                    booked_ms = shadow_store.now_ms() if cfg["mode"] == "joint_shadow_forward" else state["clock_ms"]
+                    booked_ms = clock.now_ms() if cfg["mode"] == "joint_shadow_forward" else state["clock_ms"]
                     state["journal"].append(dict(pending, kind="unsent_entry_suppressed", financial_effect="cancel", booked_ms=booked_ms))
                     state.update(pending=None, cursor=state["cursor"] + 1)
             elif member["paused"]:
@@ -629,7 +619,7 @@ def control(run, action, member_id=None, *, expected=None):
                                               clock_ms=state["clock_ms"]))
                 floor = state["clock_ms"]
                 if cfg["mode"] == "joint_shadow_forward":
-                    floor = max(floor, shadow_store.now_ms())
+                    floor = max(floor, clock.now_ms())
                 member.update(paused=False, floor_ms=floor)
                 if cfg["mode"] == "joint_shadow_forward":
                     member["gap"] = False

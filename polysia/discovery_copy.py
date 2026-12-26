@@ -13,13 +13,8 @@ from polysia.discovery_sample import digest
 from polysia.pricing import fee, MAX_DELAY_MS
 from polysia.public_identity import condition_key, outcome_key, valid_event_id
 from polysia.value_types import Address, Strict
-from polysia.shadow_period import (
-    DAY,
-    NON_POSTINGS,
-    Ledger,
-    check_cash_receipts,
-    equity_boundaries,
-)
+from polysia.clock import DAY
+from polysia.shadow_period import NON_POSTINGS, Ledger, check_cash_receipts, equity_boundaries
 
 
 class Ratio(Strict):

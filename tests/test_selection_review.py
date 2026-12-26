@@ -90,7 +90,7 @@ class SelectionReview(unittest.TestCase):
 
     @unittest.skipUnless(database_enabled("POLYSIA_TEST_DATABASE"),"requires isolated PostgreSQL")
     def test_immutable_selection_draft_and_run_survive_reread_and_retry(self):
-        from polysia.shadow import report
+        from polysia.shadow_report import report
         from polysia.shadow_store import activate_draft
         address = "0x" + uuid4().hex + "00abcdef"
         save_selection(saved(address=address))

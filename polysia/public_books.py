@@ -9,7 +9,7 @@ from polymarket import PolymarketError
 
 from polysia.pricing import BOOK_PLACES, CENT, MAX_AMOUNT, SIZE_PLACES, milliseconds, number
 from polysia.public_identity import decimal_text, same_condition, valid_event_id
-from polysia.shadow_store import now_ms
+from polysia.clock import now_ms
 
 
 _in_flight = {}

@@ -38,3 +38,11 @@ def decode(text):
         return json.loads(text, object_pairs_hook=unique_pairs, parse_constant=reject_number)
     except (ValueError, RecursionError) as exc:
         raise WorkspaceError(Failure.INVALID, "Invalid JSON input.") from exc
+
+
+class RunMissing(ValueError):
+    pass
+
+
+class SharedAccountMissing(ValueError):
+    """The requested simulated account has no committed row."""

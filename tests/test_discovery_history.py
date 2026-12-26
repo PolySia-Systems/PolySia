@@ -560,9 +560,9 @@ class Scheduled(TestCase):
         from decimal import Decimal
         from types import SimpleNamespace
 
-        from polysia import discovery_copy, discovery_peers, shadow
+        from polysia import discovery_copy, discovery_peers, shadow, shadow_cycle
         from polysia.shadow_evidence import validate_replay
-        from polysia.shadow_period import DAY
+        from polysia.clock import DAY
         from tests.research_fixture import Page, PublicObservations
 
         leaders = ["0x" + uuid4().hex + "00112233" for _ in range(2)]
@@ -739,7 +739,7 @@ class Scheduled(TestCase):
                 shadow.main(args)
             run = json.loads(output.getvalue())["run"]
             runs.append(run)
-            shadow.replay(run, tape(j, mirror))
+            shadow_cycle.replay(run, tape(j, mirror))
 
         create(0, True)
         create(0, False)

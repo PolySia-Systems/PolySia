@@ -1,7 +1,7 @@
 """Seed only a fresh, explicitly selected nontrading decision exercise."""
 from unittest.mock import patch
 
-from polysia import foundation, shadow, shadow_cycle, shadow_store
+from polysia import foundation, shadow_report, shadow_cycle, shadow_store
 from tests.research_fixture import PublicObservations, review, reviewed, save_draft, save_selection, trade
 from tests.qa_database import database_enabled
 from tests.test_joint_shadow import observation, START
@@ -38,7 +38,7 @@ def seed():
         if decision == "recorded":
             with patch.object(shadow_cycle, "now_ms", return_value=CLOCK + offset + 10):
                 shadow_cycle.recover(run)
-    report = shadow.report(run, export=True)
+    report = shadow_report.report(run, export=True)
     assert report["spendable_usd"] == "2.000400"
     assert report["latest_decision"]["evidence"]["required_entry_usd"] == "4.00"
     save_draft(dict(draft, id=SECOND, budget_usd="25.00"))
@@ -73,7 +73,7 @@ def capacity_evidence():
             assert decision == "recorded", decision
             with patch.object(shadow_cycle, "now_ms", return_value=when + (31000 if expired else 10)):
                 shadow_cycle.recover(run)
-        report = shadow.report(run)
+        report = shadow_report.report(run)
         assert report["spendable_usd"] == cash, report["spendable_usd"]
         assert report["entry_capacity"]["remaining_approvals"] == (0 if expired else MAX_INTENTS - 1)
 
@@ -124,7 +124,7 @@ def settlement_evidence():
             poll(event["received_ms"], event)
         poll(before_midnight + 6100, trade(5, "RESOLVE", payout="1", **disputed),
              trade(6, "RESOLVE", payout="0", **disputed), clipped=True)
-    actual = shadow.report(run, export=True)
+    actual = shadow_report.report(run, export=True)
     assert actual["spendable_usd"] == "0" and actual["state"]["paused"]
     assert Decimal(actual["state"]["lots"]["11"]["size"]) == 8
     assert actual["settlement_scenarios"]["11"]["status"] == "previous_sale"
@@ -179,7 +179,7 @@ def shared_evidence():
     for _ in range(4):
         joint_shadow.advance(replay)
     for account in (forward, replay):
-        report = joint_shadow.report(account)
+        report = joint_shadow_report.report(account)
         group, = report["exposure"]["events"]
         assert group["event_id"] == "47008" and len(group["outcomes"]) == 2
         from decimal import Decimal
@@ -225,7 +225,7 @@ def partial_evidence():
             joint_forward.poll(account, generation)
         finally:
             joint_forward.subscribe(account, False)
-    state = joint_shadow.report(account)["state"]
+    state = joint_shadow_report.report(account)["state"]
     buy, = (r for r in state["journal"] if r["financial_effect"] == "match")
     assert buy["order"]["size"] == "12.69" and buy["result"]["status"] == "CANCELED"
     assert Decimal(state["cash_usd"]) == Decimal("8.030500")
@@ -238,7 +238,7 @@ def partial_evidence():
     reviewed(joint_shadow.create, comparison, members, "10.00", CLOCK, [event])
     for step in ("approved", "matched", "approved", "matched"):
         assert joint_shadow.advance(comparison) == step
-    result = joint_shadow.report(comparison)
+    result = joint_shadow_report.report(comparison)
     assert [Decimal(result["state"]["members"][key]["lots"]["8090"]["shares"])
             for key, _ in members] == [Decimal("9.90"), Decimal("2.10")]
 
@@ -260,7 +260,7 @@ def fractional_exposure():
     reviewed(joint_shadow.create, account, members, "10.00", CLOCK, [buy, sale])
     for step in ("approved", "matched", "approved", "matched"):
         assert joint_shadow.advance(account) == step
-    result = joint_shadow.report(account)
+    result = joint_shadow_report.report(account)
     assert result["exposure"]["events"][0]["held_usd"] == "0.3366332225913621262458471761"
 
 
@@ -299,7 +299,7 @@ def terminal_history(members):
                 joint_forward.poll(account, generation)
         finally:
             joint_forward.subscribe(account, False)
-    rows = joint_shadow.report(account)["state"]["journal"]
+    rows = joint_shadow_report.report(account)["state"]["journal"]
     assert [r["financial_effect"] for r in rows if r["financial_effect"] != "none"] == [
         "reserve", "match", "reserve", "match", "resolve", "return", "return", "dispute"]
 

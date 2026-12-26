@@ -6,14 +6,15 @@ from uuid import UUID
 from fastapi import APIRouter, Query
 from pydantic import BeforeValidator, Field, Json, WithJsonSchema, model_validator
 
+from polysia.errors import SharedAccountMissing
 from polysia import joint_forward, joint_period, joint_shadow, joint_source, joint_workspace
 from polysia.api.boundary import ERRORS, Operation, external, operation
-from polysia.api.runs import Cursor, Day, Page, Run
+from polysia.api.query_types import Cursor, Day, Page, Run
 from polysia.errors import Failure, WorkspaceError, decode
 from polysia.strategy_models import CopySize, CopyRules, Policy
 from polysia.value_types import choice, Address, Identifier, Money, ObservationId, SavedRevision, Strict
 from polysia.shadow_evidence import MAX_TAPE_BYTES, ReplayTape
-from polysia.shadow_period import bounds
+from polysia.clock import bounds
 from polysia.shadow_store import ReaderLimit
 
 router = APIRouter(prefix="/api", route_class=Operation, responses=ERRORS, tags=["Shared","Browser"])
@@ -178,7 +179,7 @@ def receipt(account_id, result, *, compact=False):
 def commit(command, *args, **kwargs):
     try:
         return command(*args, **kwargs)
-    except joint_shadow.SharedAccountMissing:
+    except SharedAccountMissing:
         raise
     except ReaderLimit as exc:
         raise WorkspaceError(Failure.CONFLICT, str(exc), 'reader_limit') from exc

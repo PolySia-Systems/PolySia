@@ -3,6 +3,7 @@
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, ROUND_CEILING, ROUND_DOWN
 from enum import Enum
+from fractions import Fraction
 import re
 
 from polysia.strategy_policy import price_bound
@@ -18,6 +19,18 @@ CENT = D(1).scaleb(-SIZE_PLACES)
 MICRO = D("0.000001")
 MAX_DELAY_MS = 30_000
 MAX_INTENTS = 64
+SETTLEMENT_MS = 60_000
+
+
+def open_cost(lot):
+    if not lot or Decimal(lot["shares"]) <= 0:
+        return Fraction(0)
+    return Fraction(lot["cost_basis_usd"]) * Fraction(lot["shares"]) / Fraction(lot["acquired_shares"])
+
+
+def resolution_value(shares, payout):
+    """Simulated USD receivable for this holding at a stated payout per share."""
+    return D(shares) * payout
 
 
 class PriceIssue(str, Enum):

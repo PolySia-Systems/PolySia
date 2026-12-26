@@ -7,7 +7,7 @@ from pydantic import Field, model_validator
 
 from polysia import watch_accounts as watch
 from polysia.api.boundary import ERRORS, Operation, external, operation
-from polysia.api.models import AddressQuery
+from polysia.api.query_types import AddressQuery
 from polysia.value_types import Identifier, Strict
 from polysia.wallet_models import CreateBookmark, RemoveBookmark, RenameBookmark, SavedBookmark
 

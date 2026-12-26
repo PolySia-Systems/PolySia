@@ -18,9 +18,11 @@ from uuid import uuid4
 import psycopg
 
 from polysia import foundation, shadow_worker
-from polysia.shadow import replay, report
+from polysia.shadow_cycle import replay
+from polysia.shadow_report import report
 from polysia.shadow_cycle import control, observe, recover
-from polysia.shadow_store import activate_draft, create, now_ms, read, subscribe
+from polysia.clock import now_ms
+from polysia.shadow_store import activate_draft, create, read, subscribe
 
 
 START = 1_800_000_000_000
@@ -716,7 +718,7 @@ class ShadowCycle(unittest.TestCase):
             report(run, export=True, dates=(tomorrow.isoformat(),day.isoformat()))
 
     def test_daily_boundaries_reuse_the_existing_journal_and_preserve_missing_marks(self):
-        from polysia.shadow_period import DAY,bounds
+        from polysia.clock import DAY, bounds
         from polysia import shadow_match
         start = bounds("2026-12-16","2026-12-16")[0]
         with foundation.connect() as db:
@@ -879,7 +881,8 @@ class ShadowCycle(unittest.TestCase):
         self.assertIsNone(unknown["decision_summary"]["follower_result_usd"])
 
     def test_period_separates_posting_prefix_economic_boundaries_and_cash_at_export(self):
-        from polysia.shadow_period import bounds, period_evidence
+        from polysia.clock import bounds
+        from polysia.shadow_period import period_evidence
         from psycopg.types.json import Jsonb
 
         first = "2027-01-15"

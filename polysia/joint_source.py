@@ -5,7 +5,7 @@ import json
 
 from polysia.foundation import connect
 from polysia.shadow_evidence import MAX_TAPE_BYTES, MAX_EVENTS
-from polysia.shadow_store import RunMissing
+from polysia.errors import RunMissing
 
 
 def material(value):

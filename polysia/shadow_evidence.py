@@ -260,3 +260,23 @@ def validate_replay(events):
         return _REPLAY.validate_python(events, strict=True)
     except ValidationError:
         raise ValueError("Invalid replay. Check batch size, identities, clocks and decimal evidence.") from None
+
+
+def resolution_conflict(details, payouts, outcome_index):
+    """Compare affirmative lifecycle and binary payout evidence from all readers."""
+    values = set(payouts)
+    claims = [claim for detail in details for claim in detail.get("claims", [detail])]
+    for claim in claims:
+        pair = claim.get("payouts")
+        if claim.get("status") == "resolved" and pair and outcome_index in (0, 1):
+            values.add(Decimal(pair[outcome_index]))
+    if len(values) > 1:
+        return "conflicting terminal payouts"
+    for claim in claims:
+        status = claim.get("status", "unavailable")
+        if status in ("challenged", "disputed", "arbitration"):
+            return "conflicting provider resolution metadata"
+        if values and (status not in ("resolved", "unavailable") or
+                       (status == "resolved" and claim.get("payouts_valid", claim.get("payouts_available")) is False)):
+            return "conflicting provider resolution metadata"
+    return None

@@ -7,7 +7,7 @@ from polysia import discovery_measures as metrics
 from polysia.public_identity import condition_key, outcome_key, public_trade_key, same_condition, valid_event_id
 from polysia.discovery_sample import digest
 from polysia.pricing import MAX_DELAY_MS, book_prices
-from polysia.shadow_period import DAY
+from polysia.clock import DAY
 
 
 def decisions(events):

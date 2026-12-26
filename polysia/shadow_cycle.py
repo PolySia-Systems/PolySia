@@ -4,17 +4,26 @@ from contextlib import contextmanager
 from decimal import Decimal
 from typing import NamedTuple
 from uuid import UUID, uuid4
-import re
 
 from psycopg.types.json import Jsonb
 
 from polysia.strategy_policy import EXIT_ON_LATER_SALE
 from polysia.foundation import connect, validate_mode
-from polysia.public_identity import condition_key, outcome_key, token_id, public_trade_key, same_source_facts
+from polysia.public_identity import condition_key, outcome_key, sale_policy_identity, ambiguous_sale, public_trade_key, same_source_facts
 from polysia.shadow_capacity import omitted_sale, ordinary_room, quarantined_future_sale, remember_omitted_sale
-from polysia.shadow_evidence import MAX_EVENTS, require_sale_terms, validate_observation
-from polysia.shadow_store import SETTLEMENT_MS
-from polysia.shadow_store import PollOwner, append, cancel_unsent, check_control, check_generation, control_version, now_ms, read, save
+from polysia.shadow_evidence import MAX_EVENTS, resolution_conflict, require_sale_terms, validate_observation
+from polysia.pricing import SETTLEMENT_MS, resolution_value
+from polysia.clock import now_ms
+from polysia.shadow_store import (
+    PollOwner,
+    append,
+    cancel_unsent,
+    check_control,
+    check_generation,
+    control_version,
+    read,
+    save,
+)
 
 from polysia.pricing import TARGET_SHORTFALL, SIZE_PLACES, MAX_DELAY_MS, MAX_INTENTS, fresh_evidence, executable_price, fee, entry_target, number, timestamp
 
@@ -96,26 +105,6 @@ def control(run_id, action, replay_ms=None, reason=None, *, generation=None, pub
         save(db, run_id, state)
         append(db, run_id, action, when, dict(reason=reason, floor_ms=state["floor_ms"]))
         return control_version(db, run_id, state) if receipt else state
-
-
-def resolution_conflict(details, payouts, outcome_index):
-    """Compare affirmative lifecycle and binary payout evidence from all readers."""
-    values = set(payouts)
-    claims = [claim for detail in details for claim in detail.get("claims", [detail])]
-    for claim in claims:
-        pair = claim.get("payouts")
-        if claim.get("status") == "resolved" and pair and outcome_index in (0, 1):
-            values.add(D(pair[outcome_index]))
-    if len(values) > 1:
-        return "conflicting terminal payouts"
-    for claim in claims:
-        status = claim.get("status", "unavailable")
-        if status in ("challenged", "disputed", "arbitration"):
-            return "conflicting provider resolution metadata"
-        if values and (status not in ("resolved", "unavailable") or
-                       (status == "resolved" and claim.get("payouts_valid", claim.get("payouts_available")) is False)):
-            return "conflicting provider resolution metadata"
-    return None
 
 
 def terminal_identity_issue(event, lot):
@@ -332,11 +321,6 @@ def replay(run_id, events, *, permit=None):
     return dict(decisions=decisions, run=str(run_id))
 
 
-def resolution_value(shares, payout):
-    """Simulated USD receivable for this holding at a stated payout per share."""
-    return D(shares) * payout
-
-
 def settlement_scenarios(state):
     """Illustrate an identified, unsold binary fill at the two terminal endpoints."""
     scenarios = {}
@@ -360,15 +344,6 @@ def settlement_scenarios(state):
                                 win_gross_usd=format(win, "f"), win_net_usd=format(win - cost, "f"),
                                 loss_gross_usd=format(loss, "f"), loss_net_usd=format(loss - cost, "f"))
     return scenarios
-
-
-def sale_policy_identity(event, *, public):
-    if not outcome_key(event):
-        return "missing or invalid trade outcome identity"
-    if public and (not token_id(event["asset"])
-                   or not re.fullmatch(r"0x[0-9a-fA-F]{64}", str(event.get("transaction") or ""))):
-        return "missing or invalid public trade identity"
-    return None
 
 
 def decide(db, run_id, cfg, state, event, superseded):
@@ -437,7 +412,7 @@ def decide(db, run_id, cfg, state, event, superseded):
         if lot:
             if outcome_key(event) != outcome_key(lot):
                 return "sale outcome identity differs from copied holding"
-            if event["source_ms"] <= lot["source_entry_ms"]:
+            if ambiguous_sale(event, lot):
                 return "sale precedes copied entry or source ordering is ambiguous"
             if quarantined_future_sale(lot, event):
                 reason = observation_gap(db, run_id, state, event, "ambiguous sale identity after future source evidence")
@@ -484,9 +459,8 @@ def decide(db, run_id, cfg, state, event, superseded):
     else:
         size = D(lot["size"])
         reserve = D(0)
-
-    if size < minimum:
-        return "rounded size below market minimum"
+        if size < minimum:
+            return "rounded size below market minimum"
     if cfg["policy"] == EXIT_ON_LATER_SALE:
         limits = cfg["capacity"]
         if side == "BUY":

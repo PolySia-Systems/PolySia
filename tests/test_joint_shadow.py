@@ -14,6 +14,7 @@ from uuid import uuid4
 
 import psycopg
 
+from polysia.errors import RunMissing, SharedAccountMissing
 from polysia import foundation, joint_cli, joint_shadow as joint
 from tests.research_fixture import save_selection
 from tests.research_fixture import save_draft, reviewed, post_reviewed
@@ -224,7 +225,7 @@ class JointReplay(unittest.TestCase):
                 blocked = uuid4()
                 with self.assertRaises(ValueError):
                     reviewed(joint.create, blocked, mixed, "4.04", START, [event])
-                with self.assertRaises(joint.SharedAccountMissing):
+                with self.assertRaises(SharedAccountMissing):
                     joint.report(blocked)
 
     def test_identical_snapshots_have_distinct_control_authority(self):
@@ -346,7 +347,7 @@ class JointReplay(unittest.TestCase):
         with foundation.connect() as db:
             _, preview_blocks = joint_source.windows(db, source, include_events=False)
             self.assertEqual(preview_blocks, [(origin, None)])
-            with self.assertRaisesRegex(shadow_store.RunMissing, "Shadow run not found"):
+            with self.assertRaisesRegex(RunMissing, "Shadow run not found"):
                 joint_source.windows(db, uuid4(), include_events=False)
         self.assertEqual(origin["source"], "replay")
         self.assertEqual(origin["coverage"]["observations"], 1)

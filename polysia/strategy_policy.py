@@ -40,6 +40,10 @@ def supplied_only(terms):
             or bool(terms.get("rules")))
 
 
+def has_entry_window(rules):
+    return any(key in rules for key in ("windows", "first_seconds", "last_seconds"))
+
+
 def intervals(rules, duration):
     """Selected spans relative to verified start in hundredths of a millisecond."""
     for lo, hi in ranges(rules.get("windows", [{"lower":"0","upper":"100"}])):
@@ -79,7 +83,7 @@ def _selected_window(rules, event, earliest, latest, schedule):
     facts = event.get("market", {})
     source = event["source_ms"]
     end_source = event.get("source_until_ms", source)
-    if not any(k in rules for k in ("windows", "first_seconds", "last_seconds")):
+    if not has_entry_window(rules):
         return None, None
     basis = rules["clock"]
     if event.get("clock") != basis:

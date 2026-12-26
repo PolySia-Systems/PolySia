@@ -11,7 +11,8 @@ from polysia import discovery_data, explore, joint_forward, joint_shadow
 from tests.research_fixture import PublicObservations, review as stamp, reviewed, save_draft, save_selection
 from polysia.discovery_schema import observation_identity, save_budget_review, update_settings, workspace
 from polysia.foundation import connect, validate_mode
-from polysia.shadow import replay, report
+from polysia.shadow_cycle import replay
+from polysia.shadow_report import report
 from polysia.shadow_cycle import control, observe
 from polysia.shadow_store import ObsoletePoll, activate_draft, create, subscribe
 from polysia.storage_schema import TABLES

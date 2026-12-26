@@ -5,7 +5,8 @@ import unittest
 from decimal import Decimal
 
 from polysia import foundation
-from polysia.shadow import replay, report
+from polysia.shadow_cycle import replay
+from polysia.shadow_report import report
 from polysia.shadow_cycle import control, observe, recover
 from polysia.shadow_store import create
 from test_shadow_sale import LEADER, START, trade

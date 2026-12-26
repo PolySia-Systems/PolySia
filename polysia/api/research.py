@@ -15,6 +15,7 @@ from polysia import (
     selection_review,
     wallet_positions,
 )
+from polysia.api.query_types import AddressQuery
 from polysia.api import models as m
 from polysia.api.boundary import ERRORS, Operation, operation
 from polysia.errors import Failure, WorkspaceError
@@ -199,5 +200,5 @@ def rules(query: Annotated[m.Market, Query()]):
         },
     ),
 )
-def review(query: Annotated[m.AddressQuery, Query()]):
+def review(query: Annotated[AddressQuery, Query()]):
     return selection_review.review(query.address)

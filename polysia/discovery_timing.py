@@ -60,7 +60,7 @@ def retained(db, draft, terms_id, *, selection=None):
     a supplied tape, merge overlapping runs, or replay to answer a preview.
     """
     rules = draft.get("rules") or {}
-    if not any(k in rules for k in ("windows", "first_seconds", "last_seconds")):
+    if not policy.has_entry_window(rules):
         return
     address = draft["address"]
     pin = None
