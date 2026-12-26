@@ -27,7 +27,7 @@ def seed():
     draft = dict(id=FIRST, revision=0, address=LEADER, name="Harbor",
                  budget_usd="6.00", entry_usd="4.00", policy="hold_to_resolution")
     saved = save_draft(draft)
-    with patch.object(shadow_store, "now_ms", return_value=CLOCK):
+    with patch("polysia.clock.now_ms", return_value=CLOCK):
         run = shadow_store.activate_draft(FIRST, 1, review=review(saved, "activate_supervised"), supervised=True)
     for n, offset in enumerate((200005, 387000), 1):
         event = observation("fill-" + str(n), LEADER, CLOCK - START + offset,
@@ -163,7 +163,7 @@ def shared_evidence():
         return [feed[cfg["leader"]]], False, CLOCK + 10_001, {}
 
     with patch.object(joint_forward, "now_ms", return_value=CLOCK) as clock, \
-            patch.object(shadow_store, "now_ms", return_value=CLOCK), \
+            patch("polysia.clock.now_ms", return_value=CLOCK), \
             patch("polysia.shadow_public.fetch", side_effect=read):
         reviewed(joint_forward.create, forward, members, "10.00", "6.00")
         generation = joint_forward.subscribe(forward, True)["generation"]
@@ -179,7 +179,7 @@ def shared_evidence():
     for _ in range(4):
         joint_shadow.advance(replay)
     for account in (forward, replay):
-        report = joint_shadow_report.report(account)
+        report = joint_shadow.report(account)
         group, = report["exposure"]["events"]
         assert group["event_id"] == "47008" and len(group["outcomes"]) == 2
         from decimal import Decimal
@@ -214,7 +214,7 @@ def partial_evidence():
         return [event], False, event["received_ms"], {}
 
     with patch.object(joint_forward, "now_ms", return_value=CLOCK) as clock, \
-            patch.object(shadow_store, "now_ms", return_value=CLOCK), \
+            patch("polysia.clock.now_ms", return_value=CLOCK), \
             patch("polysia.shadow_public.fetch", side_effect=read):
         reviewed(joint_forward.create, account, members, "10.00", "10.00")
         generation = joint_forward.subscribe(account, True)["generation"]
@@ -225,7 +225,7 @@ def partial_evidence():
             joint_forward.poll(account, generation)
         finally:
             joint_forward.subscribe(account, False)
-    state = joint_shadow_report.report(account)["state"]
+    state = joint_shadow.report(account)["state"]
     buy, = (r for r in state["journal"] if r["financial_effect"] == "match")
     assert buy["order"]["size"] == "12.69" and buy["result"]["status"] == "CANCELED"
     assert Decimal(state["cash_usd"]) == Decimal("8.030500")
@@ -238,7 +238,7 @@ def partial_evidence():
     reviewed(joint_shadow.create, comparison, members, "10.00", CLOCK, [event])
     for step in ("approved", "matched", "approved", "matched"):
         assert joint_shadow.advance(comparison) == step
-    result = joint_shadow_report.report(comparison)
+    result = joint_shadow.report(comparison)
     assert [Decimal(result["state"]["members"][key]["lots"]["8090"]["shares"])
             for key, _ in members] == [Decimal("9.90"), Decimal("2.10")]
 
@@ -260,7 +260,7 @@ def fractional_exposure():
     reviewed(joint_shadow.create, account, members, "10.00", CLOCK, [buy, sale])
     for step in ("approved", "matched", "approved", "matched"):
         assert joint_shadow.advance(account) == step
-    result = joint_shadow_report.report(account)
+    result = joint_shadow.report(account)
     assert result["exposure"]["events"][0]["held_usd"] == "0.3366332225913621262458471761"
 
 
@@ -279,7 +279,7 @@ def terminal_history(members):
         return feed.get(cfg["leader"], []), False, clock.return_value, {}
 
     with patch.object(joint_forward, "now_ms", return_value=CLOCK) as clock, \
-            patch.object(shadow_store, "now_ms", return_value=CLOCK), \
+            patch("polysia.clock.now_ms", return_value=CLOCK), \
             patch("polysia.shadow_public.fetch", side_effect=read):
         reviewed(joint_forward.create, account, members, "10.00", "10.00")
         generation = joint_forward.subscribe(account, True)["generation"]
@@ -299,7 +299,7 @@ def terminal_history(members):
                 joint_forward.poll(account, generation)
         finally:
             joint_forward.subscribe(account, False)
-    rows = joint_shadow_report.report(account)["state"]["journal"]
+    rows = joint_shadow.report(account)["state"]["journal"]
     assert [r["financial_effect"] for r in rows if r["financial_effect"] != "none"] == [
         "reserve", "match", "reserve", "match", "resolve", "return", "return", "dispute"]
 
