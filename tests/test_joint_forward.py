@@ -135,6 +135,26 @@ class Forward(unittest.TestCase):
             self.feed[A] = [trade(self.clock, side, A, self.clock, depth)]
         return forward.poll(run, generation)
 
+    def test_idle_poll_writes_only_its_receipt_and_repeated_controls_do_not_rewrite_state(self):
+        run, generation = self.new()
+        member = next(iter(joint.report(run)["state"]["members"]))
+        with patch.object(joint, "_save", wraps=joint._save) as save:
+            self.assertEqual(self.round(run, generation)["observed"], 0)
+            self.assertEqual(save.call_count, 1)
+            state = joint.report(run)["state"]
+            self.assertEqual(state["last_poll_ms"], self.clock)
+            self.assertEqual(state["receipts"][-1]["new"], 0)
+            for action, key in (("release", None), ("resume", member)):
+                self.assertEqual(joint.control(run, action, key)["outcome"], "unchanged")
+            self.assertEqual(save.call_count, 1)
+            pause = joint.control(run, "pause", member)
+            self.assertEqual(pause["outcome"], "committed")
+            repeat = joint.control(run, "pause", member, expected=pause["version"])
+            self.assertEqual(repeat["outcome"], "unchanged")
+            self.assertEqual(repeat["version"], pause["version"])
+            self.assertEqual(save.call_count, 2)
+            self.assertTrue(joint.report(run)["state"]["members"][member]["paused"])
+
     def test_partial_and_complete_readers_enforce_the_same_source_contract(self):
         from polysia.shadow_public import ActivityUnavailable
 

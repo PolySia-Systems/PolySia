@@ -611,8 +611,8 @@ def dispatch_steps(db, run, owner, batches, waiting, issues, stop):
             if state["cursor"] >= stop:
                 if not waiting:
                     when = now_ms()
-                    ledger._settle(state, when, booked_ms=when)
-                    ledger._save(db, run, state)
+                    if ledger._settle(state, when, booked_ms=when):
+                        ledger._save(db, run, state)
                 return
             if not waiting and not state["pending"]:
                 index, _ = state["queue"][state["cursor"]]

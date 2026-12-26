@@ -308,6 +308,20 @@ class ShadowCycle(unittest.TestCase):
         self.assertEqual(recover(run), "idle")
         self.assertEqual(Decimal(report(run)["state"]["cash"]), Decimal("15.96"))
 
+    def test_repeated_control_retains_a_new_receipt_without_rewriting_identical_state(self):
+        run = self.run_id()
+        def row():
+            with foundation.connect() as db:
+                return db.execute("SELECT ctid,state FROM shadow_runs WHERE id=%s", (run,)).fetchone()
+        first = control(run, "pause", receipt=True)
+        paused = row()
+        self.assertTrue(paused[1]["paused"])
+        again = control(run, "pause", expected=first, receipt=True)
+        self.assertNotEqual(first, again)
+        self.assertEqual(row(), paused)
+        control(run, "pause", replay_ms=START + 1, expected=again)
+        self.assertEqual(row()[1]["cursor_ms"], START + 1)
+
     def test_workspace_controls_check_source_under_lock_before_reporting(self):
         from fastapi.testclient import TestClient
         from polysia.web import application

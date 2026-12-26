@@ -244,6 +244,7 @@ def record_decision(state, decision, event, index, member, booked_ms):
 
 
 def _settle(state, when, *, booked_ms=None):
+    posted = False
     for member_id, member in state["members"].items():
         for asset, lot in member["lots"].items():
             due = lot.get("return_due_ms")
@@ -253,9 +254,11 @@ def _settle(state, when, *, booked_ms=None):
             state["cash_usd"] = format(D(state["cash_usd"]) + value, "f")
             member["available_usd"] = format(D(member["available_usd"]) + value, "f")
             lot.update(returned_ms=when, receivable_usd="0")
+            posted = True
             state["journal"].append(dict(kind="capital_return", financial_effect="return", member=member_id, asset=asset,
                                          received_ms=when, booked_ms=when if booked_ms is None else booked_ms,
                                          returned_usd=format(value, "f")))
+    return posted
 
 
 def _resolve(state, event):
@@ -590,8 +593,10 @@ def control(run, action, member_id=None, *, expected=None):
         _, cfg, state = _read(db, run, lock=True)
         before = state_version(db, run, state)
         check_view(before, expected)
+        changed = False
         if action == "release":
             if state["restore_hold"]:
+                changed = True
                 state["last_released_cursor"] = state["cursor"]
                 state["restore_hold"] = False
         else:
@@ -601,15 +606,18 @@ def control(run, action, member_id=None, *, expected=None):
             member = state["members"][key]
             if action == "pause":
                 if not member["paused"]:
+                    changed = True
                     state["controls"].append(dict(action=action, member=key, cursor=state["cursor"],
                                                   clock_ms=state["clock_ms"]))
                 member["paused"] = True
                 pending = state["pending"]
                 if pending and pending["member"] == key and pending["order"]["side"] == "BUY":
+                    changed = True
                     booked_ms = clock.now_ms() if cfg["mode"] == "joint_shadow_forward" else state["clock_ms"]
                     state["journal"].append(dict(pending, kind="unsent_entry_suppressed", financial_effect="cancel", booked_ms=booked_ms))
                     state.update(pending=None, cursor=state["cursor"] + 1)
             elif member["paused"]:
+                changed = True
                 if reason := resume_blocker(cfg, state):
                     raise ValueError(reason)
                 state["controls"].append(dict(action=action, member=key, cursor=state["cursor"],
@@ -620,7 +628,8 @@ def control(run, action, member_id=None, *, expected=None):
                 member.update(paused=False, floor_ms=floor)
                 if cfg["mode"] == "joint_shadow_forward":
                     member["gap"] = False
-        _save(db, run, state)
+        if changed:
+            _save(db, run, state)
         return control_receipt(db, run, state, before, action, member_id)
 
 

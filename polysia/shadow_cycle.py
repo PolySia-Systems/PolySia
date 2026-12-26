@@ -83,18 +83,22 @@ def control(run_id, action, replay_ms=None, reason=None, *, generation=None, pub
             raise ValueError("Public runs use the receiver clock")
         when = max(state["cursor_ms"], timestamp(replay_ms) if replay_ms is not None else
                    (now_ms() if cfg["source"] == "public" else state["cursor_ms"]))
+        pending = state["pending"]
+        changes = {"cursor_ms": when}
         if action in ("gap", "pause"):
             cancel_unsent(db, run_id, state, action, when)
-            state["gap" if action == "gap" else "paused"] = True
+            changes["gap" if action == "gap" else "paused"] = True
         elif action == "resume":
             # Never trade observations collected before this new cutoff.
             if blocker := resume_blocker(state):
                 raise ValueError(blocker)
-            state.update(paused=False, gap=False, floor_ms=when)
+            changes.update(paused=False, gap=False, floor_ms=when)
         else:
             raise ValueError("Unknown run control")
-        state["cursor_ms"] = when
-        save(db, run_id, state)
+        # Every accepted command has a new journal receipt, even at the same clock.
+        if pending != state["pending"] or any(state[key] != value for key, value in changes.items()):
+            state.update(changes)
+            save(db, run_id, state)
         append(db, run_id, action, when, dict(reason=reason, floor_ms=state["floor_ms"]))
         return control_version(db, run_id, state) if receipt else state
 
