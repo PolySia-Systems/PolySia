@@ -126,18 +126,30 @@ def run(identity, response, path):
         builder = builder.with_timeout_disconnection_secs(1).with_reconciliation(False)
         node = builder.add_exec_client("POLYMARKET",p.PolymarketExecutionClientFactory(),cfg).build()
 
-        class SyntheticAdmission:
-            def authorize(self, order, client_id, size, price):
-                with connect() as db:
-                    execution.commit_dispatch(db,approval,order,client_id,size,price,
-                                              dict(client_id=client_id,signed=order["signed"]))
-                return True
+        # Reopen the same synthetic account, grant and peer snapshot in a fresh process.
+        from tests.test_execution import SpendReceiver
+        from polysia import account_access as access
+        subject = access.Subject.model_validate(approval["subject"])
+        account = SpendReceiver()
+        with connect() as db:
+            actor, mandate, proof = db.execute("""SELECT a.owner_ref, a.policy, g.evidence
+                FROM execution_accounts a JOIN account_access g ON g.wallet=a.wallet AND g.actor=a.owner_ref
+                WHERE a.wallet=%s AND g.operation=%s""", (subject.wallet,approval["grant_revision"])).fetchone()
+        account.actor = actor
+        account.accounts[0] = access.Identity(**{k:proof[k] for k in access.Identity.model_fields})
+        account.results[proof["operation"]] = proof
+        account.grant = execution.ImmediateMandate.model_validate(mandate)
+        account.venue = execution.ImmediateQuote.model_validate(approval["venue"])
+        account.cash, account.held = "12.00", "3.00"
+        account.open_buy = dict(original_size="8",size_matched="2",price="0.50")
+        instruction = execution.ManualBuy.model_validate(approval["instruction"])
+        gate = execution.ImmediateAdmission(account,subject,instruction,approval)
 
         class OneInstruction(ImmediateOrders):
             def on_start(self):
                 self.submit_approved()
 
-        node.add_strategy(OneInstruction(SimpleNamespace(id=instrument),[intent],SyntheticAdmission()))
+        node.add_strategy(OneInstruction(SimpleNamespace(id=instrument),[intent],gate))
         stop = Timer(5,node.handle().stop)
         stop.start()
         unresolved = False

@@ -128,6 +128,44 @@ def observation(peer,leader,**changes):
     return run.Venue.model_validate(fields | changes)
 
 
+class SpendReceiver(Receiver):
+    """Independent synthetic wallet and market for the provider-size branch."""
+    qualified = True
+
+    def ready_for_dispatch(self, subject, grant, release):
+        return (self.qualified and self.controls(subject) and self.owns(grant)
+                and release["source_revision"] == grant.revision)
+
+    def offer(self, drafts, *, maximum="12.00", weights=None, asset="8090"):
+        with connect() as db:
+            lifetime = database_instance(db)
+        row = self.accounts[0]
+        subject = access.Subject(wallet=row.wallet,lifetime=lifetime,session=row.session,revision=0)
+        linked = access.decide(self, access.Decision(**subject.model_dump(),action="connect",operation=ref()))
+        subject.revision = linked.revision
+        now = START+240000
+        self.grant = run.ImmediateMandate(environment="provider",wallet=row.wallet,network="Polygon",
+            session=row.session,signer=row.signer,reference=ref(),expires_ms=now+60000,generation=1,route=ref(),
+            entries=4,per_order="6.00",maximum=maximum,fees="0.50",turnover=maximum,
+            loss=maximum,assets=[asset],actions=["increase","reconcile"],weights=weights or {},
+            strategies={d["id"]:d["terms_id"] for d in drafts},activation_ms=now-30000,
+            manual=True,run=ref(),revision=run.installed_release()["source_revision"])
+        self.venue = run.ImmediateQuote(environment="provider",route=self.grant.route,generation=1,
+            restriction=route_check(self,now),status="open",fee_rate="0.01",cash_min="1.00",
+            earliest_ms=now+100,latest_ms=now+105,expires_ms=now+5000,route_expires_ms=now+60000,
+            quantity_bound=False,asset=asset,outcome_index=0,condition="0x"+"1"*64,neg_risk=False,protocol="v2",
+            book=dict(ask="0.50",ask_size="20",bid="0.49",bid_size="20",minimum="1",tick="0.01",
+                      source_ms=now+20,received_ms=now+30))
+        self.cash, self.held = "12.00", "3.00"
+        self.open_buy = dict(original_size="8",size_matched="2",price="0.50")
+        run.provision(self,subject)
+        return subject
+
+    def manual(self, nominal="10.00"):
+        return run.ManualBuy(id=ref(),wallet=self.grant.wallet,asset=self.grant.assets[0],
+                             limit="0.50",nominal=nominal,maximum="6.00")
+
+
 class SignedOrder(TestCase):
     def test_receipt_uses_the_reviewed_unit_and_preserves_the_isolated_cap(self):
         order = dict(side="BUY", size="10", limit="0.50", book={"tick":"0.01"})
@@ -225,33 +263,87 @@ class Execution(TestCase):
             for draft in (self.drafts[0], member)]])
         self.assertFalse(self.peer.admissions)
 
+    def test_manual_and_copy_share_one_wallet_ceiling_after_waiting(self):
+        peer = SpendReceiver()
+        self.addCleanup(self.cleanup, peer)
+        draft = save_draft(dict(id=ref(),revision=0,name="Fixed amount",address=self.leader,
+            budget_usd="12.00",entry_usd="6.00",policy="hold_to_resolution"))
+        subject = peer.offer([draft],weights={draft["id"]:"100"})
+        peer.venue.fee_rate = "0"
+        event = action(START+240000,id=ref(),leader=self.leader,asset="8090",price="0.50",
+                       complete=True,outcome_index=0)
+        copy = run.CopyBuy(draft=draft["id"],signal=event)
+        manual = peer.manual("12.00")
+        barrier = Barrier(2)
+        def reserve(instruction):
+            identity = ref()
+            a, proof = run.review_immediate(peer,subject,instruction,identity)
+            self.assertEqual(D(a["available"]),D("9"))
+            self.assertEqual(D(a["reserve"]),D("6.00"))
+            barrier.wait(4)
+            try:
+                run.review_immediate(peer,subject,instruction,identity,review=proof)
+                return a
+            except run.Withheld:
+                return None
+        with ThreadPoolExecutor(2) as pool:
+            outcomes = list(pool.map(reserve,[manual,copy]))
+        winner, = [a for a in outcomes if a]
+        self.assertIn(winner["origin"],["manual","copy"])
+        with connect() as db:
+            entries, _ = run.usage(db,subject.wallet)
+        self.assertEqual([(i,r) for i,_,_,r,_ in entries],[(winner["order"]["id"],D("6.00"))])
+        with self.assertRaises(run.Withheld):
+            run.review_immediate(peer,subject,manual,ref())
+        self.assertEqual(peer.admissions,[])
+
+    def test_leader_keys_weights_activation_and_final_qualification(self):
+        peer = SpendReceiver()
+        self.addCleanup(self.cleanup,peer)
+        other = "0x77888888"+uuid4().hex
+        save_selection(dict(address=other,name="Different"))
+        drafts = [save_draft(dict(id=ref(),revision=0,name="Weighted",address=leader,
+                    budget_usd="10.01",entry_usd="3.00",policy="hold_to_resolution"))
+                  for leader in (self.leader,other)]
+        subject = peer.offer(drafts, maximum="10.01", weights={drafts[0]["id"]:"60", drafts[1]["id"]:"40"})
+        occurrence = ref()
+        def signal(draft, when=START+240000):
+            return run.CopyBuy(draft=draft["id"],signal=action(when,id=occurrence,leader=draft["address"],
+                               asset="8090",price="0.50",complete=True,outcome_index=0))
+        with self.assertRaisesRegex(run.Withheld,"historical"):
+            run.review_immediate(peer,subject,signal(drafts[0],peer.grant.activation_ms),ref())
+        for draft,allocation in zip(drafts,("6.00","4.00"),strict=True):
+            instruction, identity = signal(draft),ref()
+            approval, proof = run.review_immediate(peer,subject,instruction,identity)
+            self.assertEqual(approval["allocation"],allocation)
+            run.review_immediate(peer,subject,instruction,identity,review=proof)
+            with self.assertRaisesRegex(run.Withheld,"claimed"):
+                run.review_immediate(peer,subject,instruction,ref())
+        peer.qualified = False
+        gate = run.ImmediateAdmission(peer,subject,instruction,approval)
+        with self.assertRaisesRegex(run.Withheld,"Unqualified"):
+            gate.authorize(approval["order"],identity,approval["order"]["size"],"0.50")
+        self.assertFalse(peer.admissions)
+        with connect() as db:
+            self.assertEqual(run.original(db,subject,identity)[0],"reserved")
+            self.assertEqual(len(run.usage(db,subject.wallet)[0]),2)
+
     def test_native_signed_ioc_one_post_after_425_429_server_error_or_disconnect(self):
         import json
         from pathlib import Path
         import subprocess
         import sys
         from tempfile import TemporaryDirectory
-        from psycopg.types.json import Jsonb
-        from tests.native_receiver import CONDITION
-
-        wallet = self.subject.wallet
         for reply in ("425", "429", "503", "lost"):
             with self.subTest(reply=reply), TemporaryDirectory() as folder:
-                # Each fault uses a distinct synthetic instruction on the same test wallet.
-                # No prior intent is retried. The HTTP peer reads the committed state.
-                intent, instruction = ref(), ref()
-                order = dict(id=intent,asset="8090",side="BUY",size="10.00",limit="0.50",
-                             minimum="1",neg_risk=False,tick="0.01",protocol="v2",condition=CONDITION,
-                             time_in_force="IOC",signed=dict(unit="pUSD",amount="5.00"))
-                approved = dict(environment="provider",subject=self.subject.model_dump(),wallet=wallet,
-                                order=order,source_action=instruction,reserve="5.05",max_fee="0.05",
-                                grant_revision=ref(),generation=1,origin="manual",
-                                instruction=dict(id=instruction,wallet=wallet),
-                                venue=dict(environment="provider",quantity_bound=False,cash_min="1.00"))
-                with connect() as db:
-                    db.execute("""INSERT INTO execution_intents(id,wallet,draft,source_action,status,reserve,approved)
-                                  VALUES (%s,%s,NULL,%s,'reserved',5.05,%s)""",
-                               (intent,wallet,instruction,Jsonb(approved)))
+                # The unresolved wallet stays blocked. Each fault therefore needs its own permission.
+                peer = SpendReceiver()
+                self.addCleanup(self.cleanup, peer)
+                subject = peer.offer([])
+                wallet, intent, instruction = subject.wallet, ref(), peer.manual()
+                approved, proof = run.review_immediate(peer,subject,instruction,intent)
+                run.review_immediate(peer,subject,instruction,intent,review=proof)
+                order = approved["order"]
                 output = Path(folder)/"receipt"
                 subprocess.run([sys.executable,"-m","tests.native_receiver",intent,reply,str(output)],
                                stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=22,check=True)
@@ -266,7 +358,9 @@ class Execution(TestCase):
                     row = db.execute("""SELECT status,reserve,count(e.seq) FROM execution_intents i
                         JOIN execution_events e ON i.id=e.intent WHERE i.id=%s GROUP BY status,reserve""",
                         (intent,)).fetchone()
-                    self.assertEqual(row,("uncertain", D("5.05"),1))
+                    self.assertEqual(row,("uncertain", D("5.05"),2))
+                with self.assertRaisesRegex(run.Withheld, "Unresolved"):
+                    run.review_immediate(peer,subject,peer.manual(),ref())
 
     def test_statement_joins_only_the_exact_confirmed_leg_and_original_installation(self):
         from psycopg.types.json import Jsonb

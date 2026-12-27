@@ -1,4 +1,4 @@
-"""Isolated Live qualification. All order effects stay inside the Nautilus backtest venue.
+"""Isolated Live qualification, including a network-disabled provider IOC exercise.
 
 There is no signer, remote execution transport, permission upgrade or funded entry point.
 The trusted peer provides synthetic observations, a distinct test mandate and an
@@ -18,7 +18,7 @@ from polysia.draft_records import reviewed_draft
 from polysia.errors import Failure, WorkspaceError
 from polysia import shadow_match_worker
 from polysia.errors import EngineUnavailable
-from polysia.foundation import connect, database_instance, validate_mode
+from polysia.foundation import connect, database_instance, installed_release, validate_mode
 from polysia.lifetime import instance_stamp
 from polysia.execution_report import (
     DecisionTrace, ExecutionProgress, PriceBasis, ShadowReference, price_basis, progress, traces,
@@ -211,7 +211,11 @@ def provision(peer,subject):
     validate_mode()
     supplied = peer.mandate(subject)
     # A peer may return a previously validated model with a mutated asset list.
-    grant = Mandate.model_validate(supplied.model_dump() if isinstance(supplied, Mandate) else supplied)
+    if isinstance(supplied, ImmediateMandate):
+        grant = ImmediateMandate.model_validate(supplied.model_dump())
+        require(peer.ready_for_dispatch(subject, grant, installed_release()), "Writer qualification required")
+    else:
+        grant = Mandate.model_validate(supplied.model_dump() if isinstance(supplied, Mandate) else supplied)
     require(all(map(token_id, grant.assets)), "Invalid asset in isolated mandate")
     with connect() as db:
         row = authority(db,peer,subject,lock=True)
@@ -226,6 +230,8 @@ def provision(peer,subject):
         effective = policy.account_ceiling(terms, D(grant.account_usd) if grant.account_usd is not None else None)
         if effective is not None:
             grant = grant.model_copy(update={"account_usd":stamp(effective)})
+        if isinstance(grant, ImmediateMandate):
+            immediate_terms(db, grant)
         # Provider and chain are fixed. A new session cannot reset this wallet.
         created = db.execute("""INSERT INTO execution_accounts
             VALUES (%s,%s,%s,1,%s,false,%s,false) ON CONFLICT(wallet) DO NOTHING""",
@@ -233,6 +239,8 @@ def provision(peer,subject):
         if created.rowcount:
             record(db,row.wallet,grant.reference,dict(kind="provision",revision=1,grant_revision=row.operation,
                                                        maximum=grant.maximum,account_usd=grant.account_usd))
+        elif isinstance(grant, ImmediateMandate):
+            require(position(db,peer,subject)[1] == grant.model_dump(), "Resolve the existing allowance first")
         else:
             require(authorized_position(db,peer,subject)[2]==grant, "Resolve the existing allowance first")
 
@@ -737,8 +745,241 @@ def calculate(db, peer, subject, draft_id, venue, private, *, prior=None, identi
                 window=window)
 
 
+class ImmediateMandate(Mandate):
+    """Separate permission for spend-limited buys, never derived from account read access."""
+    environment: Literal["provider"]
+    revision: Annotated[str, Field(pattern="^[0-9a-f]{40}$")]
+    run: Identifier
+    manual: bool
+    activation_ms: int
+    weights: dict[Identifier, access.Money]
+
+
+class ManualBuy(Strict):
+    id: Identifier
+    wallet: Address
+    asset: Asset
+    limit: access.Money
+    nominal: access.Money
+    maximum: access.Money
+
+
+class CopyBuy(Strict):
+    draft: Identifier
+    signal: SourceTrade
+
+
+class ImmediateQuote(Strict):
+    environment: Literal["provider"]
+    route: Identifier
+    generation: int
+    restriction: RouteCheck
+    route_expires_ms: int
+    expires_ms: int
+    earliest_ms: int
+    latest_ms: int
+    status: Literal["open"]
+    book: TwoSidedBook
+    fee_rate: access.Money
+    cash_min: access.Money
+    condition: str
+    asset: Asset
+    outcome_index: Literal[0, 1]
+    protocol: Literal["v2"]
+    neg_risk: bool
+    quantity_bound: Literal[False]
+
+
+def immediate_terms(db, grant):
+    terms = {}
+    for key, digest in sorted(grant.strategies.items()):
+        draft, current = draft_terms(db, key)
+        require(current == digest, "Saved strategy changed")
+        terms[key] = draft
+    if not terms:
+        require(grant.manual and not grant.weights, "A manual instruction requires separate authority")
+        return terms, {}
+    shares = policy.weighted_budgets(grant.maximum, {k:dict(leader=r["address"]) for k,r in terms.items()},
+                                     grant.weights)
+    require(all(0 < shares[k] <= D(r["budget_usd"]) for k,r in terms.items()), "Invalid member allocation")
+    return terms, shares
+
+
+def immediate_approval(db, peer, subject, instruction, identity, private, *, prior=None):
+    """Rebuild the reviewed facts after the wallet lock. Only local attestations inside this lock."""
+    intervention_lock(db)
+    revision, config, paused, generation, stopped = position(db, peer, subject, lock=True)
+    owner = authority(db, peer, subject)
+    grant = ImmediateMandate.model_validate(config)
+    check_order_permission(peer, subject, grant, None, paused, stopped)
+    require(peer.owns(grant) and grant.generation == generation == peer.generation
+            and (owner.wallet, owner.signer, owner.session) == (grant.wallet, grant.signer, grant.session)
+            and db.execute("""SELECT evidence->>'grant_revision' FROM execution_events
+                WHERE wallet=%s AND reference=%s AND evidence->>'kind'='provision'""",
+                (subject.wallet,grant.reference)).fetchone() == (owner.operation,),
+            "Changed wallet, permission or writer")
+    release = installed_release()
+    require(grant.revision == release["source_revision"] and all(release["packages"].values())
+            and peer.ready_for_dispatch(subject, grant, release), "Unqualified route or artifact")
+    quote = ImmediateQuote.model_validate(peer.admission_snapshot(identity))
+    venue = quote.model_dump(exclude_unset=True)
+    book = venue["book"]
+    asset, condition = quote.asset, condition_key(quote.condition)
+    require(asset in grant.assets and token_id(asset) and condition and quote.route == grant.route
+            and quote.generation == generation and 0 < grant.activation_ms <= quote.earliest_ms
+            and 0 < quote.restriction.observed_ms <= quote.earliest_ms <= quote.latest_ms < grant.expires_ms
+            and 0 <= D(quote.fee_rate) <= 1 and D(quote.cash_min) > 0,
+            "Unverified venue, time or fee")
+    check_dispatch(venue, quote.earliest_ms, quote.latest_ms, quote.restriction)
+    require(book["source_ms"] <= book["received_ms"] <= quote.earliest_ms
+            and quote.latest_ms - book["source_ms"] <= pricing.MAX_DELAY_MS, "Stale book")
+    prices, issue = pricing.book_prices(book, one_sided=False)
+    require(not issue, str(issue))
+    check_private(peer, subject, private)
+    funds, positions, _, snapshot = private
+    entries, fills = usage(db, subject.wallet)
+    others = [r for r in entries if not prior or r[0] != identity]
+    require(len(others) < grant.entries and all(s in ("closed","reserved") and
+            a.get("mandate") == grant.reference and a.get("grant_revision") == owner.operation
+            and a.get("environment") == "provider" and a["order"]["side"] == "BUY"
+            for _,_,s,_,a in others), "Unresolved or exhausted wallet allowance")
+    require(compatible_outcome(venue, [(a["order"]["asset"],a["venue"]) for *_,a in others]),
+            "Ambiguous market identity")
+    # Leave unrelated positions alone. Never infer ownership of matching outside inventory.
+    owned = sum((D(f["quantity"]) for i,_,_,_,a in others if a["order"]["asset"] == asset
+                 for f in fills.get(i,{}).values() if f["kind"] == "settled"), D(0))
+    observed = sum((D(h.shares) for h in positions.holdings if h.asset == asset), D(0))
+    require(owned == observed and not D(funds.sell_commitments.get(asset, "0")), "Unverified position")
+    exposure = [(a["condition"],a["order"]["asset"],commitment(i,r,fills)) for i,_,_,r,a in others]
+    used = sum((amount for _,_,amount in exposure), D(0))
+    available = D(funds.available) - used + reflected(private, others, fills)
+    terms, allocations = immediate_terms(db, grant)
+    fields, rules, spent, count = {}, {}, D(0), 0
+    if isinstance(instruction, ManualBuy):
+        require(grant.manual and instruction.wallet == subject.wallet and instruction.asset == asset,
+                "Manual action outside permission")
+        size = pricing.number(instruction.nominal, places=2)
+        limit = pricing.number(instruction.limit, places=4)
+        cap = D(instruction.maximum)
+        fields.update(origin="manual", instruction=instruction.model_dump(), source_action=instruction.id)
+    else:
+        require(isinstance(instruction, CopyBuy) and instruction.draft in terms, "Unapproved member")
+        key = instruction.draft
+        draft = terms[key]
+        rules = draft.get("rules", {})
+        signal = instruction.signal.model_dump(exclude_unset=True)
+        require(signal.get("complete") is True and signal["leader"] == draft["address"]
+                and signal["side"] == "BUY" and signal["asset"] == asset and outcome_key(signal) == outcome_key(venue)
+                and grant.activation_ms < signal["source_ms"] <= signal["received_ms"] <= quote.earliest_ms,
+                "Missing, historical or mismatched leader action")
+        claim = policy.action_keys(signal)
+        for _,_,_,_,a in others:
+            if a["origin"] == "copy":
+                require(claim.isdisjoint(policy.action_keys(a["venue"]["signal"])), "Leader action already claimed")
+        issue = policy.entry_issue(rules or {"age_seconds":30}, signal, quote.earliest_ms, quote.latest_ms)
+        require(not issue, issue)
+        limit, issue = pricing.executable_price(dict(signal,received_ms=quote.latest_ms),book,
+                                                one_sided=False,rules=rules)
+        require(not issue, str(issue))
+        member = [(i,r,a) for i,d,_,r,a in others if d == key]
+        count = len(member)
+        spent = sum((commitment(i,r,fills) for i,r,_ in member),D(0))
+        require(rules.get("repeat") or all(a["order"]["asset"] != asset for _,_,a in member),
+                "First entry already consumed")
+        # A quote-limited route cannot guarantee any fixed number of shares.
+        require(not draft.get("sizing") or draft["sizing"]["mode"] == "fixed",
+                "This copy size requires a hard quantity bound")
+        require(not policy.protective(rules), "Protective exits require a qualified reduction route")
+        cap = D(draft["entry_usd"])
+        require(cap <= allocations[key] - spent, "Member allowance exhausted")
+        size, _ = pricing.fixed_entry(cap, limit, rate=D(quote.fee_rate))
+        venue["signal"] = signal
+        fields.update(origin="copy", draft=key, revision=draft["revision"], terms=draft,
+                      terms_id=grant.strategies[key], source_action=signal["id"], allocation=stamp(allocations[key]))
+    require(prices["ask"] <= limit < 1 and limit % D(book["tick"]) == 0
+            and size >= D(book["minimum"]), "Invalid reviewed price, increment or minimum")
+    principal = pricing.immediate_spend(size, limit)
+    # With a better price a larger quantity may fill. Bound fees by principal × rate.
+    fee = (principal * D(quote.fee_rate)).quantize(pricing.MICRO, rounding="ROUND_CEILING")
+    debit = principal + fee
+    require(debit <= min(cap, available), "Insufficient verified spendable cash or instruction ceiling")
+    check_limits(grant, False, debit, fee, used=used, traded=turnover(others,fills),
+                 fees=sum(D(r[-1]["max_fee"]) for r in others))
+    if grant.account_usd is not None:
+        rules = dict(rules,account_usd=grant.account_usd)
+    issue = policy.capacity_issue(rules,condition,asset,debit,count,exposure,spent=spent)
+    require(not issue,issue)
+    order = dict(id=identity,asset=asset,side="BUY",size=stamp(size),limit=stamp(limit),book=book,
+                 condition=condition,tick=book["tick"],minimum=book["minimum"],neg_risk=quote.neg_risk,
+                 protocol=quote.protocol,time_in_force="IOC",signed=dict(unit="pUSD",amount=stamp(principal)))
+    approved = dict(fields, mode="live", environment="provider", subject=subject.model_dump(), wallet=subject.wallet,
+                    run=grant.run, grant_revision=owner.operation, mandate=grant.reference, control=revision,
+                    generation=generation, release=release, venue=venue, condition=condition, order=order,
+                    available=stamp(available), account_version=snapshot.revision, reserve=stamp(debit),
+                    max_fee=stamp(fee), currency="pUSD")
+    signed_quantity(approved)
+    return approved
+
+
+def review_immediate(peer, subject, instruction, identity, *, review=None):
+    """Only a separately provisioned execution peer can request or accept a review."""
+    validate_mode()
+    require(canonical_id(identity), "Invalid client order identity")
+    private = facts(peer, subject)
+    with connect() as db:
+        approval = immediate_approval(db, peer, subject, instruction, identity, private)
+        proof = approval_stamp(subject.lifetime, approval)
+        if review is not None:
+            require(review == proof, "Review expired. Check current costs and permission.")
+            store_reservation(db, approval, proof)
+        return approval, proof
+
+
+class ImmediateAdmission:
+    """Final admission for the provider IOC writer, including controlled transport qualification."""
+    def __init__(self, peer, subject, instruction, approved):
+        self.peer, self.subject, self.instruction = peer, subject, instruction
+        self.approved, self.accepted = approved, False
+
+    def authorize(self, intent, client_id, size, price):
+        def receive():
+            private = facts(self.peer, self.subject)
+            with connect() as db:
+                fresh = immediate_approval(db, self.peer, self.subject, self.instruction,
+                                           client_id, private, prior=self.approved)
+                status, stored = original(db, self.subject, client_id)
+                require(status == "reserved" and stored == fresh == self.approved,
+                        "Final evidence differs from the reserved intent")
+                expected = approval_stamp(self.subject.lifetime, stored)
+                require(db.execute("""SELECT evidence->>'review' FROM execution_events
+                         WHERE wallet=%s AND intent=%s AND reference=%s""",
+                         (self.subject.wallet,client_id,"approved:"+client_id)).fetchone() == (expected,),
+                        "Missing approval receipt")
+                commit_dispatch(db, stored, intent, client_id, size, price,
+                    dict(client_id=client_id, signed=intent["signed"], session=self.subject.session,
+                         grant_revision=stored["grant_revision"], at=stored["venue"]["latest_ms"],
+                         route_check=stored["venue"]["restriction"]))
+            self.accepted = True
+        require(not self.accepted, "Dispatch already consumed")
+        self.peer.accepts(self.subject,client_id,self.approved["generation"],receive)
+        require(self.accepted, "Receiver rejected the expired writer")
+        return True
+
+
 def approval_stamp(lifetime, approval):
-    return instance_stamp(lifetime, "isolated-entry-v1", approval["wallet"], approval)
+    domain = "provider-entry-v1" if approval.get("environment") == "provider" else "isolated-entry-v1"
+    return instance_stamp(lifetime, domain, approval["wallet"], approval)
+
+
+def store_reservation(db, approval, proof):
+    identity, wallet = approval["order"]["id"], approval["wallet"]
+    inserted = db.execute("""INSERT INTO execution_intents
+        (id, wallet, draft, source_action, status, reserve, approved)
+        VALUES (%s,%s,%s,%s,'reserved',%s,%s)
+        ON CONFLICT(wallet,claim_scope,source_action) DO NOTHING""",
+        (identity,wallet,approval.get("draft"),approval["source_action"],approval["reserve"],Jsonb(approval)))
+    require(inserted.rowcount==1, "Original economic action already recorded")
+    record(db,wallet,"approved:"+identity,dict(kind="approved",control=approval["control"],review=proof),identity)
 
 
 def reserve(peer,subject,draft_id,venue,*,review=None):
@@ -756,18 +997,13 @@ def reserve(peer,subject,draft_id,venue,*,review=None):
         identity = approval["order"]["id"]
         check_matching(approval)
         shadow_match_worker.prepare(dict(mode="live", book_model="L2_MBP", matching=approval["matching"]))
-        inserted = db.execute("""INSERT INTO execution_intents VALUES (%s,%s,%s,%s,'reserved',%s,%s)
-                              ON CONFLICT(wallet,claim_scope,source_action) DO NOTHING""",
-                              (identity,subject.wallet,draft_id,approval["source_action"],approval["reserve"],Jsonb(approval)))
-        require(inserted.rowcount==1, "Original economic action already recorded")
-        record(db,subject.wallet,"approved:"+identity,dict(
-            kind="approved",control=approval["control"],review=stamp_id),identity)
+        store_reservation(db, approval, stamp_id)
     return identity
 
 
 def original(db,subject,identity,*,authorization=None):
     row = db.execute("""SELECT status,approved FROM execution_intents WHERE wallet=%s AND id=%s
-                     AND draft::text=approved->>'draft' AND source_action=approved->>'source_action'
+                     AND draft::text IS NOT DISTINCT FROM approved->>'draft' AND source_action=approved->>'source_action'
                      AND id::text=approved->'order'->>'id' FOR UPDATE""",(subject.wallet,identity)).fetchone()
     require(row,"Missing original order")
     if authorization:
