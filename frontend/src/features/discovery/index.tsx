@@ -962,7 +962,7 @@ export function Discovery({
                   <EmptyHeader>
                     <EmptyTitle>No matching traders on this page</EmptyTitle>
                     <EmptyDescription>
-                      Check the name or address, or use Find a wallet to search public profiles.
+                      Check the name or address, or use Find a trader to search public profiles.
                     </EmptyDescription>
                   </EmptyHeader>
                   <Button
