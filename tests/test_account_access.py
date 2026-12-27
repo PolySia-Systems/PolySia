@@ -340,6 +340,29 @@ class InstalledOwner(TestCase):
     def change(self, row, action):
         return self.client.post("/api/connection", json=dict(self.subject(row), operation=row["operation"], action=action))
 
+    def test_older_archive_never_revives_replaced_removed_or_later_accounts(self):
+        from tests.account_peer import B
+        from tests.recovery_fixture import recover_account_snapshot
+        for change in ("revocation","addition","replacement","removal"):
+            with self.subTest(change=change), connect() as db:
+                first = self.add(A)
+                db.execute("""CREATE TEMP TABLE saved_account ON COMMIT DROP AS
+                              SELECT * FROM public.account_access WHERE actor=%s""",(self.peer.actor,))
+                reason = None
+                if change=="addition":
+                    self.assertEqual(self.change(self.add(B),"disconnect").status_code,200)
+                if change=="replacement":
+                    first = self.add(A,replace=self.subject(first))
+                if change in ("addition","replacement"):
+                    reason = "absent from archive"
+                stopped = self.change(first,"disconnect")
+                self.assertEqual(stopped.status_code,200)
+                if change=="removal":
+                    self.assertEqual(self.change(stopped.json(),"remove").status_code,200)
+                    reason = "absent from final evidence"
+                recover_account_snapshot(db,self.peer.actor,self.lifetime,reason)
+                self.cleanup_actor()
+
     def test_independent_wallet_replacement_disconnect_readd_and_stale_subject(self):
         from tests.account_peer import B
 
@@ -565,6 +588,41 @@ class InstalledOwner(TestCase):
                 with connect() as db:
                     self.assertFalse(db.execute("SELECT 1 FROM account_history WHERE origin=%s",
                                                 (row["operation"],)).fetchone())
+
+        for burst,steps,expected in ((100,(1,),13),(101,(1,),18),(101,(1,3,5),25)):
+            with self.subTest(burst=burst,steps=steps), patch.object(httpx,"AsyncClient",side_effect=fake), \
+                    patch.object(sdk,"Metered",side_effect=lambda transport,*_:transport):
+                wallet = "0xaa111111"+uuid4().hex
+                row = self.add(wallet)
+                data = [movement(i+1,clock-10-i) for i in range(450)]
+                prior,trace = None,[]
+                for step in range(10):
+                    if step in steps:
+                        data[:0] = [movement(1000+500*step+i,clock+120*step-11-i) for i in range(burst)]
+                    calls.clear()
+                    batch = asyncio.run(visit(prior,clock+step*120))
+                    self.assertLessEqual(len(calls),4)
+                    trace.extend(calls)
+                    with connect() as db:
+                        ledger.apply_batch(db,batch)
+                        head = {}
+                        ledger.history_page(db,batch.state,head)
+                    prior = ledger.Checkpoint.model_validate_json(batch.state.model_dump_json())
+                    self.assertEqual(head["movements"][0].transaction,data[0]["transaction_hash"])
+                    if prior.reason=="terminal":
+                        break
+                    self.assertNotEqual(head.get("coverage"),"complete")
+                self.assertEqual((prior.reason,prior.records,prior.corrections),("terminal",len(data),0))
+                self.assertEqual([offset for offset,end in trace if end==clock],[0,100,200,300,400]*2)
+                self.assertEqual(len(trace),expected,trace)
+                with connect() as db:
+                    identities = []
+                    for index in range((len(data)+99)//100):
+                        result = {}
+                        ledger.history_page(db,prior,result,index)
+                        identities.extend(r.transaction for r in result["movements"])
+                self.assertEqual(identities,[r["transaction_hash"] for r in data])
+                self.assertEqual(self.change(row,"remove").status_code,200)
 
         for scenario in ("missing","shift","corrected"):
             with self.subTest(scenario=scenario), patch.object(httpx,"AsyncClient",side_effect=fake), \

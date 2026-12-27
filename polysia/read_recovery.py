@@ -135,7 +135,10 @@ def recover(record, target, trusted_digest, authorize):
         for actor, value in record["access"]:
             entry = Access.model_validate(value)
             previous = prior.pop(entry.operation, None)
-            if not previous or actor != previous[0] or terminal(value, record["sealed"]) != value:
+            if not previous:
+                raise ValueError("Final account connection absent from archive. Keep held and obtain a verified "
+                                 "archive after the addition or replacement with its matching final record.")
+            if actor != previous[0] or terminal(value, record["sealed"]) != value:
                 raise ValueError("Unresolved access. Keep the installation held.")
             original = previous[1]
             if value != original:
@@ -148,9 +151,12 @@ def recover(record, target, trusted_digest, authorize):
                 db.execute("UPDATE account_access SET evidence=%s WHERE operation=%s",
                            (Jsonb(value), entry.operation))
             grants[entry.operation] = actor, value
+        if prior:
+            raise ValueError("Archived connection absent from final evidence. Keep held and verify removal "
+                             "against a later archive with its matching final record.")
         execution_recovery.restore(db, origin, len(lineage), grants, record.get("execution"))
-        if prior or not authorize(target, trusted_digest):
-            raise ValueError("Incomplete access history or ownership changed.")
+        if not authorize(target, trusted_digest):
+            raise ValueError("Recovery ownership changed. Keep the installation held.")
         # Charge a full fresh window for any units outstanding at the seal.
         # An interrupted handoff can never increase the available amount.
         _, _, charges = limits.current(traffic, record["sealed"])

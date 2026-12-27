@@ -102,6 +102,18 @@ class Batch:
     recent: list[Movement]
     resumed: bool
     paginated: bool = False
+    head_cursor: str | None = None
+
+
+def page_key(cursor):
+    if cursor and len(cursor) <= 4096 and cursor.isprintable():
+        return sha256(cursor.encode()).hexdigest()
+
+
+def extend_fingerprint(digest, rows):
+    for row in rows:
+        digest = sha256((digest + row.reference).encode()).hexdigest()
+    return digest
 
 
 def epoch(value):
@@ -156,6 +168,8 @@ async def catch_up(client, wallet, previous, observed, check, operation):
                 batch.recent = rows or []
                 head = (rows is not None and not page.limit_reached
                         and not page.has_more and page.next_cursor is None)
+                if rows is not None and not page.limit_reached and page.has_more and page_key(page.next_cursor):
+                    batch.head_cursor = page.next_cursor
                 break
         except RequestRejectedError as error:
             if error.status in (401,403):
@@ -181,11 +195,8 @@ async def catch_up(client, wallet, previous, observed, check, operation):
                 state.cursor, state.visited = None, []
                 state.reason = "terminal" if head else "continuing"
                 break
-            if not cursor or len(cursor) > 4096 or not cursor.isprintable():
-                state.reason = "ambiguous"
-                break
-            key = sha256(cursor.encode()).hexdigest()
-            if key in state.visited:
+            key = page_key(cursor)
+            if not key or key in state.visited:
                 state.reason = "ambiguous"
                 break
             batch.rows.extend(rows)
@@ -255,10 +266,11 @@ def apply_batch(db, batch):
         state.corrections += len(superseded)
     # Cursors need not describe an immutable snapshot. Compare the ordered
     # identities across two bounded passes when collection spans pages.
-    for row in batch.rows:
-        state.fingerprint = sha256((state.fingerprint + row.reference).encode()).hexdigest()
-    if state.reason == "terminal":
-        through = epoch(state.observed)
+    state.fingerprint = extend_fingerprint(state.fingerprint, batch.rows)
+    if not state.cursor and state.reason in ("terminal","continuing"):
+        # A multi-page head must not invalidate an independent archive pass.
+        # Only a complete head may extend the archive's coverage in this transaction.
+        through = epoch(state.observed) if state.reason == "terminal" else state.end
         if db.execute("""SELECT 1 FROM account_history WHERE origin=%s AND current AND
                 occurred BETWEEN %s AND %s AND (occurred>%s OR scan IS DISTINCT FROM %s)
                 AND reference<>ALL(%s) LIMIT 1""",
@@ -266,6 +278,18 @@ def apply_batch(db, batch):
             state.reason = "ambiguous"
         elif (batch.paginated or batch.resumed or state.witness) and state.witness != state.fingerprint:
             state.witness, state.reason = state.fingerprint, "continuing"
+        elif state.reason == "continuing":
+            # The archive is verified. Pin the next disjoint interval and reuse
+            # its first page, including its identities for the independent pass.
+            state.start, state.end = state.end+1, epoch(state.observed)
+            state.scan, state.witness = str(uuid4()), None
+            state.cursor = batch.head_cursor
+            state.fingerprint = ""
+            if state.cursor:
+                state.visited = [page_key(state.cursor)]
+                state.fingerprint = extend_fingerprint("", batch.recent)
+                db.execute("""UPDATE account_history SET scan=%s WHERE origin=%s AND current
+                              AND reference=ANY(%s)""",(state.scan,state.origin,[r.reference for r in batch.recent]))
         else:
             state.end, state.witness = through, None
     elif not state.cursor:
@@ -554,7 +578,13 @@ async def collect(pages, check, project, identity, limit, prior=None):
 
 async def wallet_pages(pages, check, wallet, *, state=None, prior=None):
     def checked(item):
-        if not item.wallet or item.wallet.lower() != wallet or (state and item.status!=state):
+        if not item.wallet or item.wallet.lower() != wallet:
+            reject()
+        # OPEN is a superset. Its redeemable rows belong to their own
+        # independently paged view and cannot count again as open inventory.
+        if state == "OPEN" and item.status == "REDEEMABLE":
+            return
+        if state and item.status != state:
             reject()
         yield position(item) if state else movement(item)
 
