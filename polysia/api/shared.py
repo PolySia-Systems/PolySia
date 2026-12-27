@@ -79,7 +79,11 @@ class Start(Account):
     cash: Money = choice("simulated USD", owner="Shared")
 
 
-class Forward(Start):
+class Allocated(Start):
+    weights: dict[Identifier, Annotated[str, Field(pattern=r"^[0-9]{1,2}(?:\.[0-9]{1,6})?$")]] = choice("percent of shared cash", "Shared pool", owner="Shared")
+
+
+class Forward(Allocated):
     asset_cap_usd: Money = choice("simulated USD per outcome", owner="Shared")
 
 
@@ -94,8 +98,7 @@ def read_tape(value):
     return decode(value)
 
 
-class Replay(Start):
-    weights: dict[Identifier, Annotated[str, Field(pattern=r"^[0-9]{1,2}(?:\.[0-9]{1,6})?$")]] = choice("percent of shared cash", "Shared pool", owner="Shared")
+class Replay(Allocated):
     start_ms: Annotated[int, Field(gt=0, lt=3_900_000_000_000)] = choice("Unix milliseconds", owner="Shared")
     tape: Annotated[
         ReplayTape,
@@ -278,7 +281,7 @@ def prepare(body, proof):
     key = UUID(body.shared_account_id)
     args = (key, body.drafts, body.cash)
     if isinstance(body, Forward):
-        return commit(joint_forward.create, *args, body.asset_cap_usd, review=proof, receipt=True)
+        return commit(joint_forward.create, *args, body.asset_cap_usd, review=proof, receipt=True, weights=body.weights)
     if isinstance(body, Recording):
         return commit(joint_shadow.create, *args, None, None, recorded=(UUID(body.source), body.window),
                       review=proof, receipt=True)

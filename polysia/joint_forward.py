@@ -32,7 +32,7 @@ MAX_EXIT_EVENT_BYTES = 4096
 SOURCE_FACTS = ("side", "source_ms", "asset", "condition", "outcome_index", "price", "shares", "payout", "transaction")
 
 
-def create(run, drafts, cash, asset_cap, *, review, receipt=False):
+def create(run, drafts, cash, asset_cap, *, review, receipt=False, weights=None):
     validate_mode()
     revisions = canonical_revisions(drafts)
     budget = number(cash, maximum=Decimal(1000000), places=2)
@@ -41,14 +41,18 @@ def create(run, drafts, cash, asset_cap, *, review, receipt=False):
         db.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,7311))", (str(run),))
         existing = db.execute("SELECT request,config,state FROM shadow_shared_accounts WHERE id=%s FOR SHARE", (run,)).fetchone()
         request = dict(revisions=revisions, starting_cash_usd=f"{budget:.2f}", asset_cap_usd=f"{cap:.2f}")
+        if weights is not None:
+            request["weights"] = weights
         if existing:
-            if existing[1]["mode"] != "joint_shadow_forward" or any(existing[0].get(k) != v for k,v in request.items()):
+            if (existing[1]["mode"] != "joint_shadow_forward" or existing[0].get("weights") != weights
+                    or any(existing[0].get(k) != v for k,v in request.items())):
                 raise ValueError("This run ID already belongs to a different configuration")
             view = ledger.check_start(db, run, "joint_shadow_forward", request, existing[1]["members"], review, existing=existing)
             if view:
                 return view
             return {"outcome":"unchanged"} if receipt else run
         members = ledger.load_members(db, revisions)
+        ledger.allocate(cash, members, weights)
         from polysia.strategy_policy import supplied_only
         if any(map(supplied_only,members.values())):
             raise ValueError("Public activity does not prove complete leader shares. Use supplied Replay.")

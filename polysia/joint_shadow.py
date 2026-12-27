@@ -43,6 +43,16 @@ def load_members(db, revisions):
     return members
 
 
+def allocate(cash, members, weights):
+    if weights is None:
+        return
+    amounts = policy_rules.weighted_budgets(cash, members, weights)
+    if any(value <= 0 or value > D(members[key]["budget_usd"]) for key, value in amounts.items()):
+        raise ValueError("Each positive slice must fit its reviewed strategy budget.")
+    for key, amount in amounts.items():
+        members[key].update(weight=weights[key], allocation_usd=str(amount))
+
+
 def initial_state(start_ms, cash, members):
     return dict(cursor=0, clock_ms=start_ms, cash_usd=cash, fees_usd="0", pending=None,
                 remaining_asks={}, last_fills={}, terminal={}, journal=[], controls=[], restore_hold=False,
@@ -125,12 +135,7 @@ def create(run, drafts, cash, start_ms, events, *, review, recorded=None, receip
                 return view
             return {"outcome":"unchanged"} if receipt else run
         members = load_members(db, request["revisions"])
-        if weights is not None:
-            slices = policy_rules.weighted_budgets(cash, members, weights)
-            for key, amount in slices.items():
-                if amount <= 0 or amount > D(members[key]["budget_usd"]):
-                    raise ValueError("Each positive slice must fit its reviewed strategy budget.")
-                members[key].update(weight=weights[key], allocation_usd=str(amount))
+        allocate(cash, members, weights)
         if recorded and any(map(policy_rules.supplied_only, members.values())):
             raise ValueError("Recorded activity cannot verify a complete purchase. Use supplied Replay.")
         if recorded and any(member["leader"] != origin["leader"] for member in members.values()):

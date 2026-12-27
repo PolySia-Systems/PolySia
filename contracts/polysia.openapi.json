@@ -5120,6 +5120,26 @@
             "format": "uuid",
             "title": "Shared Account Id",
             "type": "string"
+          },
+          "weights": {
+            "additionalProperties": {
+              "pattern": "^[0-9]{1,2}(?:\\.[0-9]{1,6})?$",
+              "type": "string"
+            },
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "title": "Weights",
+            "type": "object",
+            "x-setting": {
+              "category": "financial",
+              "default": "Shared pool",
+              "operation": "review and confirm",
+              "owner": "Shared",
+              "scope": "shared simulation",
+              "timing": "At shared start",
+              "unit": "percent of shared cash"
+            }
           }
         },
         "required": [
@@ -10795,6 +10815,26 @@
             "format": "uuid",
             "title": "Shared Account Id",
             "type": "string"
+          },
+          "weights": {
+            "additionalProperties": {
+              "pattern": "^[0-9]{1,2}(?:\\.[0-9]{1,6})?$",
+              "type": "string"
+            },
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "title": "Weights",
+            "type": "object",
+            "x-setting": {
+              "category": "financial",
+              "default": "Shared pool",
+              "operation": "review and confirm",
+              "owner": "Shared",
+              "scope": "shared simulation",
+              "timing": "At shared start",
+              "unit": "percent of shared cash"
+            }
           }
         },
         "required": [
