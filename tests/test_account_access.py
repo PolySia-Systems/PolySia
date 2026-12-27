@@ -343,3 +343,44 @@ class InstalledOwner(TestCase):
             self.add(A, 500)
         self.assertEqual(self.directory()["accounts"], [])
         self.assertEqual(self.peer._grants, {})
+
+    def test_existing_permission_uses_get_only_through_the_installed_operation(self):
+        import httpx
+        from eth_account import Account
+        from polymarket._internal.wallet import derive_beacon_deposit_wallet_address
+        from polysia.public_sdk import PRODUCTION_CONFIG
+
+        signer = Account.create()
+        wallet = derive_beacon_deposit_wallet_address(signer.address, PRODUCTION_CONFIG.wallet_derivation)
+        key = signer.key.hex()
+        calls = []
+
+        def read(request):
+            calls.append((request.method, request.url.path))
+            self.assertNotIn(key, str(request.url) + str(request.headers))
+            self.assertFalse(request.content)
+            if request.url.path == "/public-profile":
+                self.assertEqual(request.url.host, "gamma-api.polymarket.com")
+                return httpx.Response(200, json={"proxyWallet": wallet})
+            self.assertEqual(request.url.host, "clob.polymarket.com")
+            return httpx.Response(200, json={
+                "/auth/derive-api-key": dict(apiKey="fixture", passphrase="fixture", secret="dGVzdA=="),
+                "/auth/api-keys": dict(apiKeys=["fixture"]),
+                "/balance-allowance": dict(balance="1234567", allowances={}),
+            }[request.url.path])
+
+        factory = httpx.AsyncClient
+        body = dict(lifetime=self.lifetime, operation=str(uuid4()), key=key)
+        with patch.object(httpx, "AsyncClient", side_effect=lambda **options:
+                          factory(**options, transport=httpx.MockTransport(read), trust_env=False)):
+            response = self.client.post("/api/connect-account", json=body)
+        self.assertEqual(calls, [("GET", path) for path in (
+            "/public-profile", "/auth/derive-api-key", "/auth/api-keys", "/balance-allowance")])
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn(key, response.text)
+        self.assertEqual(response.json()["cash"], "1.234567")
+        account = response.json()["account"]
+        self.assertEqual(account["wallet"], wallet.lower())
+        self.assertEqual(self.change(account, "remove").status_code, 200)
+        self.assertFalse(self.directory()["accounts"])
+        self.assertFalse(self.peer._grants)
