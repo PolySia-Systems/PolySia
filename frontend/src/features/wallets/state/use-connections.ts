@@ -192,7 +192,8 @@ function useSection(
   row: api.Access,
   section: api.Query["section"],
   enabled: boolean,
-  page?: api.Query["page"]
+  page?: api.Query["page"],
+  more?: api.Query["more"]
 ) {
   const query = {
     lifetime: scope,
@@ -201,6 +202,7 @@ function useSection(
     wallet: row.wallet,
     section,
     ...(page ? { page } : {}),
+    ...(more ? { more } : {}),
   }
   return useQuery({
     enabled,
@@ -208,7 +210,8 @@ function useSection(
     queryFn: ({ signal }) => api.section(query, signal, row.expires),
     gcTime: 0,
     retry: false,
-    refetchInterval: 15000,
+    refetchInterval: more ? false : 15000,
+    refetchOnWindowFocus: !more,
   })
 }
 export function useAccount(lifetime: string, row: api.Access, enabled: boolean, exercise = false) {
@@ -220,6 +223,15 @@ export function useAccount(lifetime: string, row: api.Access, enabled: boolean, 
   const snapshot = history.data?.activity_window?.snapshot
   const page = selected && selected.snapshot === snapshot ? selected : undefined
   const archive = useSection(lifetime, row, "history", enabled && !!page, page ?? null)
+  const [more, readMore] = useState<api.Query["more"]>()
+  const continuation = useSection(
+    lifetime,
+    row,
+    more?.feed === "trades" ? "history" : "positions",
+    enabled && !!more,
+    undefined,
+    more
+  )
   const activity = useActivityRead(
     { wallet: row.wallet, session: row.session, lifetime, revision: row.revision },
     enabled && exercise
@@ -229,6 +241,7 @@ export function useAccount(lifetime: string, row: api.Access, enabled: boolean, 
     positions,
     history,
     ...(page ? [archive] : []),
+    ...(more ? [continuation] : []),
     ...(exercise ? [activity] : []),
   ].some((r) => api.scopeLost(r.error))
   useEffect(() => {
@@ -241,6 +254,7 @@ export function useAccount(lifetime: string, row: api.Access, enabled: boolean, 
   const freshPositions = useCurrent(positions.data?.validUntil)
   const freshHistory = useCurrent(history.data?.validUntil)
   const freshArchive = useCurrent(archive.data?.validUntil)
+  const freshContinuation = useCurrent(continuation.data?.validUntil)
   function latest(query: typeof funds, current: boolean) {
     if (enabled && current && !query.error && !blocked) return query.data
   }
@@ -249,6 +263,11 @@ export function useAccount(lifetime: string, row: api.Access, enabled: boolean, 
     blocked: enabled && blocked,
     cash: latest(funds, freshFunds),
     held: latest(positions, freshPositions),
+    more,
+    readMore,
+    continued: more ? latest(continuation, freshContinuation) : undefined,
+    continuationFailed:
+      !!more && !continuation.isPending && (!!continuation.error || !freshContinuation),
     past: enabled && freshHistory && !blocked ? history.data : undefined,
     pageIndex: page?.index ?? 0,
     older: page && freshHistory ? latest(archive, freshArchive) : undefined,

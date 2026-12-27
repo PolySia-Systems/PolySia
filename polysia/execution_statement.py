@@ -457,39 +457,79 @@ def legs(item, grant):
                        fee_rate_bps=exact(rate) if rate is not None else None)
 
 
-async def collect(pages, check, project, identity, limit):
-    rows, seen, gaps = {}, set(), False
-    try:
-        async for page in pages:
-            check()
-            if page.limit_reached:
-                return list(rows.values()), False
-            for item in page.items:
-                for line in project(item):
-                    if line is None or identity(line) in rows:
-                        gaps = True
-                        continue
-                    if len(rows) == limit:
-                        return list(rows.values()), False
-                    rows[identity(line)] = line
-            if not page.has_more:
-                return list(rows.values()), not gaps and page.next_cursor is None
-            if not page.next_cursor or page.next_cursor in seen or len(seen) >= 7:
-                break
-            seen.add(page.next_cursor)
-    except RequestRejectedError as error:
-        if error.status in (401, 403):
-            raise
-    except (TimeoutError, ConnectionError, PolymarketError):
-        pass
-    return list(rows.values()), False
+Feed = Literal["OPEN","REDEEMABLE","CLOSED","trades"]
 
 
-async def wallet_pages(pages, check, wallet, *, positions=False):
+class Continuation(Strict):
+    feed: Feed
+    token: Identifier
+    index: Annotated[int, Field(ge=1)]
+
+
+@dataclass(frozen=True)
+class Window:
+    """No client credentials or SDK objects. Resume after an entire physical page."""
+    cursor: str | None = None
+    cursors: frozenset = frozenset()
+    seen: frozenset = frozenset()
+    remainder: tuple = ()
+    gaps: bool = False
+
+
+async def collect(pages, check, project, identity, limit, prior=None):
+    """Bound each visit, including when a single maker trade spans the display boundary."""
+    window = prior or Window()
+    rows = list(window.remainder)
+    seen, cursors = set(window.seen), set(window.cursors)
+    gaps, cursor = window.gaps, window.cursor
+    if len(rows)<limit and (cursor or not prior):
+        try:
+            async for page in pages:
+                check()
+                if page.limit_reached:
+                    return rows[:limit], False, None
+                for item in page.items:
+                    for line in project(item):
+                        if line is None or identity(line) in seen:
+                            gaps = True
+                            continue
+                        seen.add(identity(line))
+                        rows.append(line)
+                cursor = page.next_cursor
+                if not page.has_more:
+                    gaps |= cursor is not None
+                    cursor = None
+                    break
+                if not cursor or cursor in cursors:
+                    gaps, cursor = True, None
+                    break
+                cursors.add(cursor)
+                if len(rows)>=limit or len(cursors)-len(window.cursors)>=8:
+                    break
+            else:
+                gaps, cursor = True, None
+        except RequestRejectedError as error:
+            if error.status in (401,403):
+                raise
+            if prior and not rows:
+                raise
+            gaps = True
+        except (TimeoutError,ConnectionError,PolymarketError):
+            if prior and not rows:
+                raise
+            gaps = True
+    follow = None
+    if cursor or len(rows)>limit:
+        follow = Window(cursor,frozenset(cursors),frozenset(seen),tuple(rows[limit:]),gaps)
+    return rows[:limit], not gaps and not follow, follow
+
+
+async def wallet_pages(pages, check, wallet, *, state=None, prior=None):
     def checked(item):
-        if not item.wallet or item.wallet.lower() != wallet:
+        if not item.wallet or item.wallet.lower() != wallet or (state and item.status!=state):
             reject()
-        yield position(item) if positions else movement(item)
+        yield position(item) if state else movement(item)
 
-    return await collect(pages, check, checked,
-                         lambda row: row.asset if positions else row.reference, 100 if positions else 800)
+    rows, complete, follow = await collect(pages, check, checked,
+        lambda row: row.asset if state else row.reference, 100 if state else 800, prior)
+    return (rows,complete,follow) if state else (rows,complete)

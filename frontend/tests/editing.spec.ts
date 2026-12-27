@@ -910,6 +910,106 @@ test("a verified changed preview preserves typed inputs and requires review agai
   expect(writes).toMatchObject([{ entry_usd: "7.50", review: "c".repeat(64) }])
 })
 
+test("statement continues position and signer pages independently", async ({ page }) => {
+  await setup(page)
+  const { scope } = await accountFixture(page)
+  scope.mode = "provider"
+  const links = {
+    history: { token: crypto.randomUUID(), feed: "trades", index: 1 },
+    positions: { token: crypto.randomUUID(), feed: "OPEN", index: 1 },
+  }
+  const continued: string[] = []
+  await page.route("**/api/account-section", async (route) => {
+    const { more, ...subject } = route.request().postDataJSON()
+    if (subject.section === "funds") return route.fallback()
+    const history = subject.section === "history"
+    const link = history ? links.history : links.positions
+    if (more) {
+      expect(more).toEqual(link)
+      continued.push(more.feed)
+    }
+    const observed = scope.verified_at
+    const base = {
+      ...subject,
+      observed,
+      verified_at: observed,
+      coverage: "partial",
+      source: null,
+      balance: null,
+      available: null,
+      orders: null,
+      sell_commitments: null,
+      holdings: [],
+      history_count: null,
+      ...(more ? { resumed: more, reached_end: true } : { next_pages: [link] }),
+    }
+    const line = history
+      ? {
+          movements: [],
+          signer_covered: false,
+          trades: [
+            {
+              trade: more ? "Signer final" : "Signer first",
+              order: "order",
+              transaction: null,
+              role: "MAKER",
+              state: "MATCHED",
+              asset: "2",
+              side: "SELL",
+              price: "0.5",
+              shares: "1",
+              matched: observed,
+              updated: observed,
+              fee_rate_bps: null,
+              receipt: null,
+            },
+          ],
+        }
+      : {
+          closed_covered: true,
+          redeemable_covered: true,
+          positions: [
+            {
+              asset: more ? "101" : "1",
+              condition: "condition",
+              market: more ? "Position final" : "Position first",
+              outcome: "Yes",
+              state: "OPEN",
+              shares: "1",
+              average: "0.5",
+              entry_cost: "0.5",
+              entry_fees: "0.00",
+              current_value: "0.7",
+              mark: "0.7",
+              realized: "0",
+              unrealized: "0.2",
+              archived: false,
+            },
+          ],
+        }
+    await route.fulfill({ json: { ...base, ...line } })
+  })
+  await page.goto("/?tool=wallets")
+  await button(page, "Check account access").click()
+  await button(page, "Harbor").click()
+  const statement = page.getByRole("region", { name: "Account statement" })
+  for (const [name, kind] of [
+    ["Open positions", "Position"],
+    ["Signer trades", "Signer"],
+  ] as const) {
+    await statement.getByRole("combobox", { name: "Statement section" }).click()
+    await page.getByRole("option", { name, exact: true }).click()
+    await expect(statement).toContainText(kind + " first")
+    await statement.getByRole("button", { name: "Next page" }).click()
+    await expect(statement).toContainText(kind + " final")
+    await expect(statement).toContainText("End of this feed")
+    await expect(statement).not.toContainText(kind + " first")
+    await statement.getByRole("button", { name: "First page" }).click()
+    await expect(statement).toContainText(kind + " first")
+  }
+  expect(continued).toEqual(["OPEN", "trades"])
+})
+
 test("manual order review is invalid after edits on either side of the response", async ({
   page,
 }) => {

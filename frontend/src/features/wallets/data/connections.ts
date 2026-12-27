@@ -104,6 +104,33 @@ export async function section(query: Query, signal: AbortSignal, expires: string
       data.section === query.section
   )
   const { source, balance, available, coverage } = data
+  const next = data.next_pages ?? []
+  verify(new Set(next.map((link) => link.feed)).size === next.length)
+  verify(
+    next.every(
+      (link) =>
+        link.index === (query.more?.index ?? 0) + 1 &&
+        (query.more
+          ? link.feed === query.more.feed && link.token !== query.more.token
+          : link.feed === "trades"
+            ? query.section === "history"
+            : query.section === "positions")
+    )
+  )
+  if (query.more) {
+    const { feed, token, index } = query.more
+    verify(
+      data.resumed?.token === token &&
+        data.resumed.index === index &&
+        data.resumed.feed === feed &&
+        coverage === "partial" &&
+        data.reached_end !== undefined &&
+        (!data.reached_end || !next.length) &&
+        (feed === "trades"
+          ? data.trades && data.movements?.length === 0
+          : data.positions?.every((row) => row.state === feed))
+    )
+  } else verify(!data.resumed && data.reached_end === undefined)
   // Age and permission come from one server clock. Charge the entire round trip.
   const observed = instant(data.observed),
     verified = instant(data.verified_at),

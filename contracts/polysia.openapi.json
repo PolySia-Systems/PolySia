@@ -456,6 +456,14 @@
             "title": "Movements",
             "type": "array"
           },
+          "next_pages": {
+            "items": {
+              "$ref": "#/components/schemas/Continuation"
+            },
+            "maxItems": 3,
+            "title": "Next Pages",
+            "type": "array"
+          },
           "observed": {
             "format": "date-time",
             "title": "Observed",
@@ -496,9 +504,16 @@
             "title": "Positions",
             "type": "array"
           },
+          "reached_end": {
+            "title": "Reached End",
+            "type": "boolean"
+          },
           "redeemable_covered": {
             "title": "Redeemable Covered",
             "type": "boolean"
+          },
+          "resumed": {
+            "$ref": "#/components/schemas/Continuation"
           },
           "revision": {
             "exclusiveMaximum": 2147483647.0,
@@ -2187,6 +2202,38 @@
           "observed"
         ],
         "title": "ConnectionReceipt",
+        "type": "object"
+      },
+      "Continuation": {
+        "additionalProperties": false,
+        "properties": {
+          "feed": {
+            "enum": [
+              "OPEN",
+              "REDEEMABLE",
+              "CLOSED",
+              "trades"
+            ],
+            "title": "Feed",
+            "type": "string"
+          },
+          "index": {
+            "minimum": 1.0,
+            "title": "Index",
+            "type": "integer"
+          },
+          "token": {
+            "format": "uuid",
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "feed",
+          "token",
+          "index"
+        ],
+        "title": "Continuation",
         "type": "object"
       },
       "Control": {
@@ -8566,6 +8613,16 @@
             "format": "uuid",
             "title": "Lifetime",
             "type": "string"
+          },
+          "more": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Continuation"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "page": {
             "anyOf": [

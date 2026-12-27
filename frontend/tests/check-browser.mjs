@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url"
 // Review additions, removals and replacements against the previous inventory
 // before updating these digests. Each covers sorted, complete Playwright title paths.
 export const reviewed = {
-  controlled: "e795fb311af8e590cdf099d1222c14cded408c7fd8de4c4e05accd5a922295ea",
+  controlled: "217a39d6273cbd8feb3d983b55b2efb0addd94cf2624ce327b39e3a2b68a888f",
   research: "7ff19b4e8d34db634562f32ecce419705b394431cccc436b41a53d73eb98a561",
   shadow: "75a5851ef1e5e6d80da4ec94cc19b204b92f564ebc6779eff550606587066b72",
   execution: "0bd8910fa918ba077a9528973c3e3c9f6cb1ee809e77ff381f469de118168562",

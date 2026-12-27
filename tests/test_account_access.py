@@ -321,7 +321,7 @@ class InstalledOwner(TestCase):
 
         async def verify(_, check):
             check()
-            return ReadGrant(C, wallet, object()), SimpleNamespace(balance=1000001)
+            return ReadGrant(C, wallet, SimpleNamespace(key='fixture')), SimpleNamespace(balance=1000001)
 
         body = dict(lifetime=self.lifetime, operation=str(uuid4()), key="1" * 64, replace=replace)
         with patch("polysia.public_sdk.existing_owner", verify):
@@ -533,6 +533,94 @@ class InstalledOwner(TestCase):
                 with connect() as db:
                     self.assertFalse(db.execute("SELECT 1 FROM account_history WHERE origin=%s",
                                                 (row["operation"],)).fetchone())
+
+    def test_positions_and_signer_trades_continue_without_replaying_the_first_page(self):
+        from contextlib import asynccontextmanager
+        from decimal import Decimal as D
+        from types import SimpleNamespace as Record
+        from polysia import public_sdk
+        from tests.account_peer import B
+
+        row, other = self.add(A), self.add(B)
+        calls = []
+        when = datetime.now(UTC)
+        def page(items, cursor=None):
+            return Record(items=items,has_more=bool(cursor),next_cursor=cursor,limit_reached=False)
+
+        class Positions:
+            def __init__(self,status,**query):
+                self.status, self.cursor = status,None
+            def from_cursor(self,cursor):
+                self.cursor = cursor
+                return self
+            async def __aiter__(self):
+                calls.append((self.status,self.cursor))
+                def item(i):
+                    return Record(wallet=A,status=self.status,asset_id=str(i+1),condition_id="condition",
+                        title="Market",outcome="Yes",current_size=D(2),avg_price=D(".5"),current_price=D(".6"),
+                        entry_cost_usdc=D(1),entry_fees_usdc=D(0),current_value=D("1.2"),
+                        realized_pnl=D(0),unrealized_pnl=D(".2"),archived=False)
+                if self.status!="OPEN":
+                    yield page([])
+                elif not self.cursor:
+                    yield page([item(i) for i in range(100)],"p100" if extra else None)
+                elif self.cursor=="p100":
+                    yield page([item(100)])
+                else:
+                    raise AssertionError
+
+        async def activity(**query):
+            yield page([])
+        async def portfolio(**kwargs):
+            return Record(wallet=A,value=D(1))
+        async def trades(service,cursor=None):
+            calls.append(("trades",cursor))
+            def leg(i):
+                return Record(order_id=str(i),maker_address=A,owner="fixture",side="SELL",
+                    price=D(".4"),asset_id="12",matched_amount=D("2"),fee_rate_bps=None)
+            count = 513 if extra else 512
+            yield page([Record(id="trade",trader_side="MAKER",transaction_hash=None,matched_at=when,
+                status="MATCHED",updated_at=when,maker_orders=[leg(i) for i in range(count)])])
+
+        @asynccontextmanager
+        async def service(*args):
+            yield Record(list_positions=Positions,list_activity=activity,get_portfolio_value=portfolio)
+
+        def read(section,account=row,**extra):
+            return self.client.post("/api/account-section",json=dict(self.subject(account),section=section,**extra))
+
+        with patch.object(public_sdk,"public_client",service),patch.object(public_sdk,"account_reader",service), \
+                patch.object(public_sdk,"trade_pages",trades):
+            for extra in (False,True):
+                for section,feed,field,count in (("positions","OPEN","positions",100),("history","trades","trades",512)):
+                    first = read(section)
+                    self.assertEqual(first.status_code,200)
+                    data = first.json()
+                    self.assertEqual(len(data[field]),count)
+                    self.assertEqual(data["signer_covered"] if section=="history" else data["coverage"]=="complete",not extra)
+                    if not extra:
+                        self.assertFalse(data.get("next_pages"))
+                        continue
+                    link, = data["next_pages"]
+                    self.assertEqual((link["feed"],link["index"]),(feed,1))
+                    self.assertEqual(read(section,other,more=link).status_code,409)
+                    self.assertEqual(read(section,more=dict(link,index=2)).status_code,409)
+                    calls.clear()
+                    reply = read(section,more=link)
+                    self.assertEqual(reply.status_code,200)
+                    tail = reply.json()
+                    self.assertEqual(tail["resumed"],link)
+                    self.assertTrue(tail["reached_end"])
+                    self.assertFalse(tail.get("next_pages"))
+                    self.assertEqual((tail["coverage"],tail["holdings"]),("partial",[]))
+                    key = "order" if feed=="trades" else "asset"
+                    all_rows = data[field]+tail[field]
+                    self.assertEqual(len(all_rows),count+1)
+                    self.assertEqual(len({r[key] for r in all_rows}),count+1)
+                    self.assertEqual(calls,[] if feed=="trades" else [("OPEN","p100")])
+            self.change(row,"remove")
+            self.assertNotIn(row["session"],self.peer._windows)
+            self.assertEqual(read("history",self.add(A),more=link).status_code,409)
 
     def test_wallet_checkpoint_survives_reentry_but_never_removal(self):
         from contextlib import asynccontextmanager

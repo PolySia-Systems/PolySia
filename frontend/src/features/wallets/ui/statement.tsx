@@ -26,7 +26,9 @@ const views = {
 export function Statement({ facts }: { facts: Facts }) {
   const { cash, held, historyRetained, pageIndex, older, pageFailed, readPage } = facts
   const [view, choose] = useState<keyof typeof views>("activity")
-  const past = view === "activity" && pageIndex ? older : facts.past
+  const feed = view === "trades" ? "trades" : view.toUpperCase()
+  const cursor = facts.more?.feed === feed ? facts.more : undefined
+  const past = view === "activity" && pageIndex ? older : cursor ? facts.continued : facts.past
   const summary = facts.past?.activity_window
   const total = summary ? Math.ceil(Math.max(summary.records, summary.corrections) / 100) : 0
   const [query, filter] = useState("")
@@ -37,9 +39,11 @@ export function Statement({ facts }: { facts: Facts }) {
     return !search || fields.some((value) => value?.toLowerCase().includes(search))
   }
   const positions = view === "open" || view === "closed" || view === "redeemable"
-  const section = positions ? held : past
-  const complete =
-    view === "trades"
+  const section = positions ? (cursor ? facts.continued : held) : past
+  const next = section?.next_pages?.find((link) => link.feed === feed)
+  const complete = cursor
+    ? section?.reached_end
+    : view === "trades"
       ? past?.signer_covered
       : view === "redeemable"
         ? held?.redeemable_covered
@@ -143,7 +147,7 @@ export function Statement({ facts }: { facts: Facts }) {
                 )}
               </li>
             ))
-        : held?.positions
+        : section?.positions
             ?.filter(
               (r) =>
                 r.state === view.toUpperCase() &&
@@ -238,6 +242,7 @@ export function Statement({ facts }: { facts: Facts }) {
           value={view}
           onChange={(v) => {
             choose(v)
+            facts.readMore(undefined)
             more(8)
             filter("")
           }}
@@ -253,6 +258,36 @@ export function Statement({ facts }: { facts: Facts }) {
           }}
         />
       </div>
+      {(cursor || next) && (
+        <div className="flex flex-wrap gap-2 items-center">
+          <p>Page {(cursor?.index ?? 0) + 1} · Filter applies to this page</p>
+          {cursor && (
+            <Button
+              variant="outline"
+              onClick={() => {
+                facts.readMore(undefined)
+                more(8)
+              }}
+            >
+              First page
+            </Button>
+          )}
+          {next && (
+            <Button
+              variant="outline"
+              onClick={() => {
+                facts.readMore(next)
+                more(8)
+              }}
+            >
+              Next page
+            </Button>
+          )}
+          {cursor && facts.continuationFailed && (
+            <p role="alert">Page unavailable. Return to the first page for current records.</p>
+          )}
+        </div>
+      )}
       <div className="text-caption text-muted-foreground grid gap-1">
         <p>
           {view === "trades"
@@ -305,11 +340,13 @@ export function Statement({ facts }: { facts: Facts }) {
             (view === "activity" && total > 1
               ? " matching records on this page · "
               : " matching records · ") +
-            (complete
-              ? view === "activity" && pageIndex + 1 < total
-                ? "More pages available"
-                : "End of this feed"
-              : "Partial coverage. Additional or ambiguous events may be missing.")}
+            (next
+              ? "More pages available"
+              : complete
+                ? view === "activity" && pageIndex + 1 < total
+                  ? "More pages available"
+                  : "End of this feed"
+                : "Partial coverage. Additional or ambiguous events may be missing.")}
       </p>
       <ul className="divide-y [&>li]:py-3 wrap-anywhere tabular-nums [&_code]:select-all">
         {results?.slice(0, size)}

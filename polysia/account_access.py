@@ -160,6 +160,9 @@ class AccountSection(Subject):
     activity_window: ledger.Coverage = None
     trades: Annotated[list[ledger.TradeLeg], Field(max_length=512)] = None
     signer_covered: bool = None
+    next_pages: Annotated[list[ledger.Continuation], Field(max_length=3)] = None
+    resumed: ledger.Continuation = None
+    reached_end: bool = None
     closed_only: bool | None = None
 
 
@@ -419,12 +422,14 @@ class Provider:
     def __init__(self, *, fence=None):
         self.fence = fence
         self._grants = {}
+        self._windows = {}
         self._timers = {}
         self._lock = RLock()
 
     def discard(self, session):
         with self._lock:
             self._grants.pop(session, None)
+            self._windows.pop(session, None)
             timer = self._timers.pop(session, None)
             if timer:
                 timer.cancel()
@@ -607,7 +612,34 @@ class Provider:
                         AND e.evidence->>'kind'='provision' AND e.evidence->>'grant_revision'=a.operation::text)""", scope)
             return entry
 
-    def read(self, subject, section, active, *, page=None):
+    def _resume(self, row, more):
+        with self._lock:
+            saved = self._windows.get(row.session, {}).get(more.token)
+            if not saved or saved[:2] != (row.revision, more) or not fresh(saved[2]):
+                conflict()
+            return saved[2:]
+
+    def _publish(self, row, result, more):
+        windows = result.pop("_windows", {})
+        if not windows:
+            return
+        with self._lock:
+            if not self._grant(row):
+                conflict()
+            store = self._windows.setdefault(row.session, {})
+            for key in list(store):
+                if not fresh(store[key][2]) or row.revision!=store[key][0]:
+                    del store[key]
+            result["next_pages"] = []
+            for feed, window in windows.items():
+                # Keep the preceding cursor briefly so a dropped reply can be retried.
+                while len(store)>=12:
+                    del store[next(iter(store))]
+                link = ledger.Continuation(feed=feed, token=str(uuid4()), index=more.index+1 if more else 1)
+                store[link.token] = row.revision, link, result["observed"], window
+                result["next_pages"].append(link)
+
+    def read(self, subject, section, active, *, page=None, more=None):
         def check():
             if not active():
                 conflict()
@@ -626,7 +658,7 @@ class Provider:
                       coverage="partial", source=None, balance=None, available=None, orders=None,
                       sell_commitments=None, holdings=[], history_count=None)
         previous = None
-        if section == "history":
+        if section == "history" and not more:
             with connect() as db:
                 record = db.execute("""SELECT activity FROM account_access a
                     WHERE actor=%s AND lifetime=%s AND wallet=%s AND operation=%s
@@ -639,7 +671,13 @@ class Provider:
                 if record[0]:
                     previous = ledger.Checkpoint.model_validate(record[0])
         try:
-            if page:
+            if more:
+                observed, prior = self._resume(row,more)
+                if prior.remainder:
+                    result["observed"] = observed
+                public_sdk.protected_read(continue_statement(grant,check,result,more,prior))
+                batch = None
+            elif page:
                 if not previous or previous.snapshot != page.snapshot or not fresh(previous.observed):
                     conflict()
                 public_sdk.protected_read(public_sdk.revalidate(grant, check))
@@ -666,6 +704,7 @@ class Provider:
                 ledger.trace(db, row.wallet, subject.lifetime, result["trades"])
             if check() != row or not fresh(result["observed"]):
                 conflict()
+        self._publish(row,result,more)
         if section == "history" and (batch or page):
             with connect() as db:
                 current = selected(self, db, subject, locked=True)
@@ -717,31 +756,20 @@ async def statement(grant, section, row, check, result, previous):
         return
     async with public_sdk.public_client() as client:
         if section == "positions":
-            current, complete = await ledger.wallet_pages(
-                client.list_positions(user=wallet, status="OPEN", full_history=True, page_size=100),
-                check, wallet, positions=True)
-            if any(line.state != "OPEN" for line in current):
-                conflict()
-            if complete:
+            groups, coverage = {}, {}
+            for state in ("OPEN","REDEEMABLE","CLOSED"):
+                check()
+                groups[state], coverage[state] = await position_window(client,wallet,state,check,result)
+            current = groups["OPEN"]
+            if coverage["OPEN"]:
                 result.update(coverage="complete", holdings=[
                     Holding(asset=line.asset, shares=line.shares) for line in current])
-            check()
-            redeemable, redeemed_scope = await ledger.wallet_pages(
-                client.list_positions(user=wallet, status="REDEEMABLE", full_history=True, page_size=100),
-                check, wallet, positions=True)
-            if any(line.state != "REDEEMABLE" for line in redeemable):
-                conflict()
-            check()
-            closed, covered = await ledger.wallet_pages(
-                client.list_positions(user=wallet, status="CLOSED", full_history=True, include_archived=True, page_size=100),
-                check, wallet, positions=True)
-            if any(line.state != "CLOSED" for line in closed):
-                conflict()
-            positions = current + redeemable + closed
+            positions = [line for group in groups.values() for line in group]
             if len({r.asset for r in positions}) != len(positions):
-                covered = redeemed_scope = False
+                coverage["CLOSED"] = coverage["REDEEMABLE"] = False
                 result.update(coverage="partial", holdings=[])
-            result.update(positions=positions, closed_covered=covered, redeemable_covered=redeemed_scope)
+            result.update(positions=positions, closed_covered=coverage["CLOSED"],
+                          redeemable_covered=coverage["REDEEMABLE"])
             check()
             try:
                 value = await client.get_portfolio_value(user=wallet)
@@ -753,9 +781,42 @@ async def statement(grant, section, row, check, result, previous):
         else:
             checkpoint = await ledger.catch_up(client, wallet, previous, result["observed"], check, row.operation)
             check()
-            async with public_sdk.account_reader(check, grant) as service:
-                trades, covered = await ledger.collect(
-                    public_sdk.trade_pages(service), check, lambda item: ledger.legs(item, grant),
-                    lambda leg: (leg.trade, leg.order), 512)
-            result.update(trades=trades, signer_covered=covered)
+            await signer_window(grant,check,result)
             return checkpoint
+
+
+async def position_window(client,wallet,state,check,result,prior=None):
+    options = dict(include_archived=True) if state=="CLOSED" else {}
+    pages = client.list_positions(user=wallet,status=state,full_history=True,page_size=100,**options)
+    if prior and prior.cursor:
+        pages = pages.from_cursor(prior.cursor)
+    rows, complete, follow = await ledger.wallet_pages(pages,check,wallet,state=state,prior=prior)
+    if follow:
+        result.setdefault("_windows",{})[state] = follow
+    return rows,complete
+
+
+async def signer_window(grant,check,result,prior=None):
+    async with public_sdk.account_reader(check,grant) as service:
+        pages = public_sdk.trade_pages(service,prior.cursor) if prior and prior.cursor else public_sdk.trade_pages(service)
+        rows,complete,follow = await ledger.collect(pages,check,lambda item:ledger.legs(item,grant),
+                                                  lambda leg:(leg.trade,leg.order),512,prior)
+    if follow:
+        result.setdefault("_windows",{})["trades"] = follow
+    result.update(trades=rows,signer_covered=complete and not prior)
+    return complete
+
+
+async def continue_statement(grant,check,result,more,prior):
+    await public_sdk.revalidate(grant,check)
+    check()
+    if more.feed=="trades":
+        complete = await signer_window(grant,check,result,prior)
+        result.update(movements=[])
+    else:
+        async with public_sdk.public_client() as client:
+            rows,complete = await position_window(client,grant.wallet,more.feed,check,result,prior)
+        result.update(positions=rows,closed_covered=False,redeemable_covered=False)
+    # A terminal continuation is history for display, never a complete holding or trade summary.
+    result.update(resumed=more,reached_end=complete)
+    await public_sdk.revalidate(grant,check)
