@@ -327,6 +327,30 @@ class Execution(TestCase):
         with connect() as db:
             self.assertEqual(run.original(db,subject,identity)[0],"reserved")
             self.assertEqual(len(run.usage(db,subject.wallet)[0]),2)
+        peer.qualified = True
+        operation = ref()
+        def pause(member):
+            return run.hold_copy(peer,subject,operation,peer.grant.run,member=member["id"])
+        held = pause(drafts[0])
+        self.assertEqual(len(held["withheld"]),1)
+        self.assertEqual(held, pause(drafts[0]))
+        with self.assertRaisesRegex(run.Withheld,"Different control"):
+            pause(drafts[1])
+        with self.assertRaisesRegex(run.Withheld,"held for this member"):
+            run.review_immediate(peer,subject,signal(drafts[0]),ref())
+        with connect() as db:
+            self.assertEqual(run.original(db,subject,identity)[0],"reserved")
+        # A run stop leaves the independently approved manual instruction intact.
+        manual, key = peer.manual("4"), ref()
+        _, proof = run.review_immediate(peer,subject,manual,key)
+        run.review_immediate(peer,subject,manual,key,review=proof)
+        self.assertEqual(run.hold_copy(peer,subject,ref(),peer.grant.run,stop=True)["withheld"],[identity])
+        with connect() as db:
+            self.assertEqual(run.original(db,subject,key)[0],"reserved")
+            run.restrict_connection(db,peer,subject,"pause",lambda:True)
+        with connect() as db:
+            self.assertEqual(run.original(db,subject,key)[0],"withheld")
+            self.assertEqual(run.usage(db,subject.wallet)[0],[])
 
     def test_native_signed_ioc_one_post_after_425_429_server_error_or_disconnect(self):
         import json
@@ -334,7 +358,7 @@ class Execution(TestCase):
         import subprocess
         import sys
         from tempfile import TemporaryDirectory
-        for reply in ("425", "429", "503", "lost"):
+        for reply in ("425", "429", "503", "lost", "fee"):
             with self.subTest(reply=reply), TemporaryDirectory() as folder:
                 # The unresolved wallet stays blocked. Each fault therefore needs its own permission.
                 peer = SpendReceiver()
@@ -348,6 +372,12 @@ class Execution(TestCase):
                 subprocess.run([sys.executable,"-m","tests.native_receiver",intent,reply,str(output)],
                                stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=22,check=True)
                 data = json.loads(output.read_text())
+                if reply == "fee":
+                    self.assertTrue(data["refused"])
+                    self.assertEqual(data["attempts"], [])
+                    with connect() as db:
+                        self.assertEqual(run.original(db, subject, intent)[0], "reserved")
+                    continue
                 self.assertEqual(data["attempts"], [dict(status="uncertain",reserve="5.050000",tif="FAK",
                     maker="5000000",taker="10000000",token="8090",side="BUY",wallet=wallet,signature=3)])
                 self.assertGreater(data["readbacks"], 0)

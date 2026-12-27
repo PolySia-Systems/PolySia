@@ -45,7 +45,8 @@ class Venue(BaseHTTPRequestHandler):
                           positionIds=["8090","8091"],outcomes='["Yes","No"]',active=True,closed=False,
                           acceptingOrders=True,question="Synthetic?",startDate="2026-01-01T00:00:00Z",
                           endDate="2035-01-01T00:00:00Z",orderPriceMinTickSize=0.01,orderMinSize=1,
-                          feesEnabled=True,feeSchedule=dict(exponent=1,rate=0.02,takerOnly=True,rebateRate=0),
+                          feesEnabled=True,feeSchedule=dict(exponent=1,rate=0.02 if self.server.response=="fee" else 0.01,
+                                                            takerOnly=True,rebateRate=0),
                           negRisk=False,enableOrderBook=True)
             data = dict(markets=[market],next_cursor=None)
         elif path == "/version":
@@ -145,9 +146,16 @@ def run(identity, response, path):
         instruction = execution.ManualBuy.model_validate(approval["instruction"])
         gate = execution.ImmediateAdmission(account,subject,instruction,approval)
 
+        from polysia.errors import MatchConflict
+        peer.refused = False
         class OneInstruction(ImmediateOrders):
             def on_start(self):
-                self.submit_approved()
+                try:
+                    self.submit_approved()
+                except MatchConflict as error:
+                    if response != "fee" or "fee schedule" not in str(error):
+                        raise
+                    peer.refused = True
 
         node.add_strategy(OneInstruction(SimpleNamespace(id=instrument),[intent],gate))
         stop = Timer(5,node.handle().stop)
@@ -164,7 +172,7 @@ def run(identity, response, path):
             peer.closed.set()
             peer.shutdown()
         Path(path).write_text(json.dumps(dict(attempts=peer.attempts,readbacks=peer.readbacks,
-                                              unresolved=unresolved)))
+                                              unresolved=unresolved, refused=peer.refused)))
 
 
 if __name__ == "__main__":

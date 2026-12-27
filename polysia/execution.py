@@ -795,6 +795,11 @@ def immediate_terms(db, grant):
     for key, digest in sorted(grant.strategies.items()):
         draft, current = draft_terms(db, key)
         require(current == digest, "Saved strategy changed")
+        require(draft["address"] not in (grant.signer, grant.wallet), "Cannot follow your own account")
+        require(draft["policy"] == policy.HOLD_TO_RESOLUTION and not policy.protective(draft.get("rules", {})),
+                "Exits require a qualified reduction route")
+        require(not draft.get("sizing") or draft["sizing"]["mode"] == "fixed",
+                "This copy size requires a hard quantity bound")
         terms[key] = draft
     if not terms:
         require(grant.manual and not grant.weights, "A manual instruction requires separate authority")
@@ -805,19 +810,49 @@ def immediate_terms(db, grant):
     return terms, shares
 
 
-def immediate_approval(db, peer, subject, instruction, identity, private, *, prior=None):
-    """Rebuild the reviewed facts after the wallet lock. Only local attestations inside this lock."""
+def immediate_state(db, peer, subject):
     intervention_lock(db)
-    revision, config, paused, generation, stopped = position(db, peer, subject, lock=True)
+    state = position(db, peer, subject, lock=True)
     owner = authority(db, peer, subject)
-    grant = ImmediateMandate.model_validate(config)
-    check_order_permission(peer, subject, grant, None, paused, stopped)
-    require(peer.owns(grant) and grant.generation == generation == peer.generation
+    grant = ImmediateMandate.model_validate(state[1])
+    require(peer.owns(grant)
             and (owner.wallet, owner.signer, owner.session) == (grant.wallet, grant.signer, grant.session)
             and db.execute("""SELECT evidence->>'grant_revision' FROM execution_events
                 WHERE wallet=%s AND reference=%s AND evidence->>'kind'='provision'""",
                 (subject.wallet,grant.reference)).fetchone() == (owner.operation,),
-            "Changed wallet, permission or writer")
+            "Changed wallet or permission")
+    return state, owner, grant
+
+
+def hold_copy(peer, subject, reference, run, *, member=None, stop=False):
+    """Monotonic intervention. A new review is required to resume any held member."""
+    with connect() as db:
+        _, _, grant = immediate_state(db, peer, subject)
+        require(peer.controls(subject) and canonical_id(reference) and grant.run == run
+                and grant.strategies and (member is None or member in grant.strategies),
+                "Unknown run, member or permission")
+        request = dict(kind="hold_copy", mandate=grant.reference, run=run, member=member,
+                       action="stop" if stop else "pause")
+        prior = db.execute("SELECT evidence FROM execution_events WHERE wallet=%s AND reference=%s",
+                           (subject.wallet, reference)).fetchone()
+        if prior:
+            require(all(prior[0].get(k)==v for k,v in request.items()), "Different control at this reference")
+            return prior[0]
+        rows = db.execute("""UPDATE execution_intents SET status='withheld',reserve=0
+            WHERE wallet=%s AND approved->>'mandate'=%s AND approved->>'run'=%s
+            AND approved->>'origin'='copy' AND (%s::uuid IS NULL OR draft=%s)
+            AND status='reserved' RETURNING id::text""", (subject.wallet, grant.reference, run, member, member))
+        receipt = dict(request, withheld=sorted(row[0] for row in rows))
+        require(peer.controls(subject), "Operator access expired")
+        record(db, subject.wallet, reference, receipt)
+        return receipt
+
+
+def immediate_approval(db, peer, subject, instruction, identity, private, *, prior=None):
+    """Rebuild the reviewed facts after the wallet lock. Only local attestations inside this lock."""
+    (revision, _, paused, generation, stopped), owner, grant = immediate_state(db,peer,subject)
+    check_order_permission(peer, subject, grant, None, paused, stopped)
+    require(grant.generation == generation == peer.generation, "Changed writer")
     release = installed_release()
     require(grant.revision == release["source_revision"] and all(release["packages"].values())
             and peer.ready_for_dispatch(subject, grant, release), "Unqualified route or artifact")
@@ -865,6 +900,10 @@ def immediate_approval(db, peer, subject, instruction, identity, private, *, pri
     else:
         require(isinstance(instruction, CopyBuy) and instruction.draft in terms, "Unapproved member")
         key = instruction.draft
+        require(not db.execute("""SELECT 1 FROM execution_events WHERE wallet=%s AND evidence->>'kind'='hold_copy'
+            AND evidence->>'mandate'=%s AND evidence->>'run'=%s AND
+            (evidence->>'member' IS NULL OR evidence->>'member'=%s) LIMIT 1""",
+            (subject.wallet,grant.reference,grant.run,key)).fetchone(), "Copy decisions held for this member")
         draft = terms[key]
         rules = draft.get("rules", {})
         signal = instruction.signal.model_dump(exclude_unset=True)
@@ -886,10 +925,6 @@ def immediate_approval(db, peer, subject, instruction, identity, private, *, pri
         spent = sum((commitment(i,r,fills) for i,r,_ in member),D(0))
         require(rules.get("repeat") or all(a["order"]["asset"] != asset for _,_,a in member),
                 "First entry already consumed")
-        # A quote-limited route cannot guarantee any fixed number of shares.
-        require(not draft.get("sizing") or draft["sizing"]["mode"] == "fixed",
-                "This copy size requires a hard quantity bound")
-        require(not policy.protective(rules), "Protective exits require a qualified reduction route")
         cap = D(draft["entry_usd"])
         require(cap <= allocations[key] - spent, "Member allowance exhausted")
         size, _ = pricing.fixed_entry(cap, limit, rate=D(quote.fee_rate))
@@ -911,7 +946,8 @@ def immediate_approval(db, peer, subject, instruction, identity, private, *, pri
     require(not issue,issue)
     order = dict(id=identity,asset=asset,side="BUY",size=stamp(size),limit=stamp(limit),book=book,
                  condition=condition,tick=book["tick"],minimum=book["minimum"],neg_risk=quote.neg_risk,
-                 protocol=quote.protocol,time_in_force="IOC",signed=dict(unit="pUSD",amount=stamp(principal)))
+                 protocol=quote.protocol,fee_rate=quote.fee_rate,time_in_force="IOC",
+                 signed=dict(unit="pUSD",amount=stamp(principal)))
     approved = dict(fields, mode="live", environment="provider", subject=subject.model_dump(), wallet=subject.wallet,
                     run=grant.run, grant_revision=owner.operation, mandate=grant.reference, control=revision,
                     generation=generation, release=release, venue=venue, condition=condition, order=order,

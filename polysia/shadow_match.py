@@ -82,6 +82,11 @@ class ImmediateOrders(QuoteOrders):
         expected = intent["condition"] + "-" + intent["asset"] + ".POLYMARKET"
         verified = self.cache.instrument(self.instrument.id)
         info = (verified.info or {}) if verified else {}
+        fees = info.get("fee_schedule") or {}
+        if (info.get("closed") is not False or fees.get("takerOnly") is not True
+                or fees.get("exponent") != "1" or fees.get("rebateRate") != "0"
+                or Decimal(str(fees.get("rate", "-1"))) != Decimal(intent["fee_rate"])):
+            raise MatchConflict("Market closed or fee schedule changed")
         minimum = Decimal(str(info.get("min_order_size", "0")))
         if (not verified or str(verified.id) != expected or str(verified.currency) != "pUSD"
                 or info.get("condition_id") != intent["condition"]
