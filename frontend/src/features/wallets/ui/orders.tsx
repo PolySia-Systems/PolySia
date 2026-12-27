@@ -50,7 +50,7 @@ export function Orders({ subject }: { subject: Subject }) {
     asset,
     setAsset,
     proposal,
-    setProposal,
+    discard,
     unknown,
     book,
     review,
@@ -113,8 +113,8 @@ export function Orders({ subject }: { subject: Subject }) {
         Fee limit {book.fee_limit}
       </p>
       <p>
-        Permission expires {time(book.expires_ms)}. Stopping prevents new decisions. Submitted
-        orders may still fill. No automatic close or restart.
+        Controlled clock · Permission expires {time(book.expires_ms)}. Stopping prevents new
+        decisions. Submitted orders may still fill. No automatic close or restart.
       </p>
       <div className="flex gap-2 flex-wrap">
         <Button
@@ -184,14 +184,14 @@ export function Orders({ subject }: { subject: Subject }) {
       {book.manual && (
         <div className="grid gap-2">
           <h3>Manual buy · Immediate or cancel</h3>
-          <div className="flex gap-3 flex-wrap items-end">
+          <div className="grid gap-3 items-end @min-[42rem]:grid-cols-2 @min-[56rem]:grid-cols-4">
             <ChoiceMenu
               label="Outcome asset"
               value={selected}
               options={Object.fromEntries(book.assets.map((a) => [a, a]))}
               onChange={(v) => {
                 setAsset(v)
-                setProposal(undefined)
+                discard()
               }}
             />
             <InputField
@@ -201,7 +201,7 @@ export function Orders({ subject }: { subject: Subject }) {
               value={size}
               onChange={(e) => {
                 setSize(e.target.value)
-                setProposal(undefined)
+                discard()
               }}
             />
             <InputField
@@ -211,7 +211,7 @@ export function Orders({ subject }: { subject: Subject }) {
               value={price}
               onChange={(e) => {
                 setPrice(e.target.value)
-                setProposal(undefined)
+                discard()
               }}
             />
             <InputField
@@ -221,7 +221,7 @@ export function Orders({ subject }: { subject: Subject }) {
               value={maximum}
               onChange={(e) => {
                 setMaximum(e.target.value)
-                setProposal(undefined)
+                discard()
               }}
             />
             <Button
@@ -266,7 +266,7 @@ export function Orders({ subject }: { subject: Subject }) {
             >
               Approve controlled order
             </Button>
-            <Button variant="outline" onClick={() => setProposal(undefined)}>
+            <Button variant="outline" onClick={() => discard()}>
               Discard review
             </Button>
           </div>

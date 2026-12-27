@@ -910,6 +910,128 @@ test("a verified changed preview preserves typed inputs and requires review agai
   expect(writes).toMatchObject([{ entry_usd: "7.50", review: "c".repeat(64) }])
 })
 
+test("manual order review is invalid after edits on either side of the response", async ({
+  page,
+}) => {
+  await setup(page)
+  const { scope, account, state } = await accountFixture(page)
+  state.restored = true
+  state.book = "empty"
+  Object.assign(scope, { order_reviews: [account.wallet] })
+  const subject = {
+    lifetime: scope.lifetime,
+    wallet: account.wallet,
+    revision: account.revision,
+    session: account.session,
+  }
+  const book = {
+    subject,
+    mandate: crypto.randomUUID(),
+    run: crypto.randomUUID(),
+    revision: 1,
+    controlled: true,
+    ready: true,
+    paused: false,
+    stopped: false,
+    manual: true,
+    expires_ms: 1797206600000,
+    maximum: "12",
+    per_order: "6",
+    fee_limit: "1",
+    committed: "0",
+    allocation_residue: null,
+    assets: ["8090"],
+    members: [],
+    records: [] as unknown[],
+  }
+  const quote = (intent: string, action: string) => ({
+    intent,
+    origin: "manual",
+    action,
+    member: null,
+    leader: null,
+    source_ms: null,
+    asset: "8090",
+    condition: "0x" + "1".repeat(64),
+    outcome: 0,
+    nominal: "10",
+    limit: "0.5",
+    signed: "5",
+    unit: "pUSD",
+    fee: "0.05",
+    maximum: "5.05",
+    available: "9",
+    quote_ms: 1797206500000,
+    expires_ms: 1797206505000,
+  })
+  const entered = Promise.withResolvers<void>(),
+    finish = Promise.withResolvers<void>()
+  const approvals: string[] = []
+  await page.route("**/api/orders", (r) => r.fulfill({ json: book }))
+  await page.route("**/api/order-review", async (r) => {
+    const { intent, instruction } = r.request().postDataJSON()
+    entered.resolve()
+    await finish.promise
+    await r.fulfill({
+      json: {
+        ...quote(intent, instruction.id),
+        mandate: book.mandate,
+        subject,
+        review: "b".repeat(64),
+      },
+    })
+  })
+  await page.route("**/api/order-approve", async (r) => {
+    const { intent, instruction } = r.request().postDataJSON()
+    approvals.push(instruction.maximum)
+    book.committed = "5.05"
+    book.records = [
+      {
+        ...quote(intent, instruction.id),
+        status: "closed",
+        reserve: "0",
+        fills: [
+          {
+            trade: "improved",
+            venue_order: "0x" + "a".repeat(64),
+            side: "BUY",
+            kind: "settled",
+            price: "0.40",
+            quantity: "12.50",
+            fee: "0.05",
+            cost: "5.05",
+          },
+        ],
+      },
+    ]
+    await r.fulfill({ json: book })
+  })
+  await page.goto("/?tool=wallets")
+  await button(page, "Check account access").click()
+  const cap = page.getByLabel("Maximum debit in pUSD", { exact: true })
+  const review = button(page, "Review manual buy"),
+    approve = button(page, "Approve controlled order")
+  await page.getByLabel("Nominal shares").fill("10")
+  await page.getByLabel("Limit per share").fill("0.50")
+  await cap.fill("6")
+  await review.click()
+  await entered.promise
+  await cap.fill("2")
+  finish.resolve()
+  await expect(review).toBeEnabled()
+  await expect(approve).toHaveCount(0)
+  await cap.fill("6")
+  await expect(approve).toHaveCount(0)
+  await review.click()
+  await expect(approve).toBeEnabled()
+  await cap.fill("5.05")
+  await expect(approve).toHaveCount(0)
+  await review.click()
+  await approve.click()
+  await expect(page.getByText(/settled · 12.50 shares/)).toBeVisible()
+  expect(approvals).toEqual(["5.05"])
+})
+
 test("local removal preserves the original unresolved order while a second wallet stays usable", async ({
   page,
 }) => {
