@@ -1,6 +1,7 @@
 """Synthetic grant lifecycle and SDK wallet coverage through installed HTTP operations."""
 import json
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from unittest import TestCase, skipUnless
 from unittest.mock import patch
 from uuid import uuid4
@@ -385,6 +386,11 @@ class InstalledOwner(TestCase):
         first = self.add(A)
         other = self.add(B)
         refused = self.add(A, 409)
+        rename = dict(self.subject(first),operation=first["operation"],action="rename",label="North")
+        named = self.client.post("/api/connection",json=rename).json()
+        self.assertEqual(named,first|dict(nickname="North",revision=first["revision"]+1))
+        self.assertEqual(self.client.post("/api/connection",json=rename).status_code,409)
+        first = named
         self.assertEqual(refused["outcome"], "refused")
         self.assertEqual(refused["existing_connection"], first["operation"])
         self.assertNotIn(A, str(refused))
@@ -392,6 +398,7 @@ class InstalledOwner(TestCase):
         self.assertCountEqual(self.directory()["accounts"], [first, other])
         replacement = self.add(A, replace=self.subject(first))
         self.assertNotEqual(first["session"], replacement["session"])
+        self.assertEqual(replacement["nickname"],"North")
         self.assertEqual(self.change(first, "disconnect").status_code, 409)
         self.assertEqual(self.change(replacement, "revoke").status_code, 409)
         disconnected = self.change(replacement, "disconnect").json()
@@ -524,16 +531,25 @@ class InstalledOwner(TestCase):
         address = "0x77888888" + uuid4().hex
         save_selection(dict(address=address,name="Tide"))
         draft = save_draft(dict(id=ref(),revision=0,name="Tide",address=address,
-                                budget_usd="10.01",entry_usd="3.00",policy="hold_to_resolution"))
+                                budget_usd="10.01",entry_usd="3.00",policy="hold_to_resolution",
+                                rules=dict(version=1,scope="all",clock="recorded",account_usd="10.00")))
         member = dict(draft=draft["id"],revision=draft["revision"],terms=draft["terms_id"],weight="100",leader=address)
-        plan = dict(subject=self.subject(row),maximum="10.01",fees="0.10",members=[member])
+        plan = dict(subject=self.subject(row),maximum="10.00",fees="0.10",members=[member])
+        self.assertEqual(self.client.post("/api/allocation-review",json=plan|dict(maximum="10.01")).status_code,409)
         def review():
             return self.client.post("/api/allocation-review",json=plan).json()
         self.assertNotIn("controlled",review())
         venue.publish("offer")
         receipt = review()
+        from concurrent.futures import ThreadPoolExecutor
+        different = plan|dict(fees="0.20")
+        alternate = self.client.post("/api/allocation-review",json=different).json()
+        self.assertEqual(receipt["controlled"]["mandate"],alternate["controlled"]["mandate"])
+        self.assertNotEqual(receipt["reference"],alternate["reference"])
         self.assertEqual(self.directory()["order_reviews"],[])
-        confirmation = dict(plan=plan,reference=receipt["reference"],mandate=receipt["controlled"]["mandate"])
+        confirmation = dict(plan=plan,reference=receipt["reference"],mandate=receipt["controlled"]["mandate"],request=ref())
+        def result():
+            return self.client.post("/api/allocation-result",json=plan["subject"])
         def confirm(**changes):
             return self.client.post("/api/allocation-confirm",json=confirmation|changes)
         funds = SimpleNamespace(source=True,closed_only=True,observed=datetime.now(UTC).isoformat())
@@ -545,13 +561,70 @@ class InstalledOwner(TestCase):
             with patch.object(venue.ControlledPeer,"writer_session",return_value=ref()):
                 self.assertEqual(confirm().status_code,409)
             self.assertFalse(self.directory()["order_reviews"])
-            self.assertEqual(confirm().status_code,200)
-            self.assertEqual(confirm().status_code,409)
+            self.assertIsNone(result().json()["accepted"])
+            with ThreadPoolExecutor(2) as pool:
+                responses = list(pool.map(lambda _:confirm(),range(2)))
+            self.assertEqual([r.status_code for r in responses],[200,200])
+            self.assertEqual(responses[0].json(),responses[1].json())
+        with patch.object(self.peer,"read",side_effect=AssertionError("Cannot provision twice")):
+            self.assertEqual(confirm().json(),responses[0].json())
+            self.assertEqual(confirm(plan=different,reference=alternate["reference"]).status_code,409)
+            self.assertEqual(confirm(plan=different).status_code,409)
+            self.assertEqual(confirm(mandate=ref()).status_code,409)
+        accepted = result().json()
+        self.assertEqual(accepted["accepted"],dict(review=receipt,request=confirmation["request"]))
+        self.assertEqual(accepted["control"],"check_orders")
+        with connect() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM execution_accounts WHERE wallet=%s",(A,)).fetchone(),(1,))
+            self.assertEqual(db.execute("SELECT count(*) FROM execution_events WHERE wallet=%s",(A,)).fetchone(),(1,))
+            self.assertEqual(db.execute("SELECT count(*) FROM execution_intents WHERE wallet=%s",(A,)).fetchone(),(0,))
         self.assertEqual(self.directory()["order_reviews"],[A])
         book = self.client.post("/api/orders",json=plan["subject"]).json()
         self.assertEqual((book["mandate"],book["records"]),(confirmation["mandate"],[]))
         self.assertEqual(book["members"][0]["leader"],address)
         self.assertEqual(desk.pending(writer=writer),[])
+        subject = account_access.Subject(**plan["subject"])
+        receiver = self.app.state.controlled.receiver(subject)
+        observation = account_access.read(receiver,subject,"funds")
+        observation.closed_only = False
+        def statement(facts):
+            with patch.object(self.peer,"read",return_value=facts.model_copy(deep=True)):
+                return self.client.post("/api/account-section",json=dict(plan["subject"],section="funds"))
+        matched = statement(observation)
+        self.assertEqual(matched.status_code,200)
+        capacity = matched.json()["controlled_funds"]
+        self.assertEqual(capacity["mandate"],confirmation["mandate"])
+        # Six unfilled shares at 0.50 consume 3 of 12. The two sale assets
+        # independently retain 2 - 1.25 and 0.75 - 0.25 uncommitted shares.
+        self.assertEqual(Decimal(capacity["available"]),Decimal(9))
+        self.assertEqual({r["asset"]:Decimal(r["shares"]) for r in capacity["uncommitted_shares"]},
+                         {"12":Decimal("0.75"),"45":Decimal("0.5")})
+        for change in (dict(orders=None),dict(closed_only=True),dict(closed_only=None)):
+            self.assertNotIn("controlled_funds",statement(observation.model_copy(update=change)).json())
+        changed = observation.model_copy(deep=True)
+        changed.orders[0].order_id = "other"
+        self.assertNotIn("controlled_funds",statement(changed).json())
+        self.assertEqual(statement(observation.model_copy(update={"observed":"2025-01-01T00:00:00Z"})).status_code,409)
+        self.assertEqual(statement(observation).json()["controlled_funds"],capacity)
+        with patch.object(desk,"time_ns",return_value=receipt["controlled"]["expires_ms"]*1_000_000):
+            self.assertEqual(result().json()["control"],"expired")
+            self.assertNotIn("controlled_funds",statement(observation).json())
+        from polysia import execution, execution_recovery
+        self.peer.fence = execution.restrict_connection
+        disconnected = self.client.post("/api/connection",json=dict(plan["subject"],operation=row["operation"],
+                                                                    action="disconnect"))
+        self.assertEqual(disconnected.status_code,200)
+        self.assertEqual(result().status_code,409)
+        self.assertNotIn(receipt["reference"],result().text)
+        with connect() as db:
+            grants = {row["operation"]:(self.peer.actor,disconnected.json())}
+            ledger = execution_recovery.ledger(db)
+            for group in ledger.values():
+                group[:] = [item for item in group if item["wallet"]==A]
+            execution_recovery.verify(db,ledger,self.lifetime,0,grants)
+            ledger["events"][0]["evidence"]["allocation"]["review"]["plan"]["fees"] = "0.20"
+            with self.assertRaisesRegex(ValueError,"Allocation"):
+                execution_recovery.verify(db,ledger,self.lifetime,0,grants)
 
     def test_order_report_failure_after_commit_requires_original_intent_readback(self):
         from polysia import execution_orders as desk
@@ -1135,6 +1208,76 @@ class InstalledOwner(TestCase):
             self.assertEqual(calls[-1],permission)
             self.assertEqual(result.status_code,409)
             assert_private_amount_absent(self, result, "10.21")
+
+    def test_position_feeds_survive_optional_value_outage_only_with_current_authority(self):
+        from contextlib import asynccontextmanager
+        import httpx
+        from polysia import public_sdk, read_limits
+
+        row = self.add(A)
+        query = dict(self.subject(row), section="positions")
+        calls = []
+        revoked = False
+
+        @asynccontextmanager
+        async def service(*args):
+            yield object()
+
+        async def permission(_):
+            calls.append("permission")
+            return [] if revoked else ["fixture"]
+
+        def position(state, asset):
+            return dict(proxy_wallet=A, token_id=asset, condition_id="0x"+"1"*64,
+                        title="Example market", outcome="Yes", current_size="2", avg_price="0.5",
+                        entry_cost_usdc="1", entry_fees_usdc="0.01", total_cost_usdc="1.01",
+                        current_price="0.6", current_value="1.2", total_size="2", realized_pnl="0",
+                        unrealized_pnl="0.2", total_pnl="0.2", percent_pnl="20",
+                        percent_realized_pnl="0", status=state, redeemable=state=="REDEEMABLE",
+                        mergeable=False, negative_risk=False, archived=False, verified=True)
+
+        def wire(request):
+            nonlocal revoked
+            self.assertEqual(request.method, "GET")
+            feed = request.url.params.get("status", "value")
+            calls.append(feed)
+            if feed == failed:
+                revoked = revoke_during_read
+                return httpx.Response(status, json={"error":"outage"}, headers={"Retry-After":"0"})
+            if feed == "value":
+                self.assertEqual(request.url.path, "/v2/value")
+                return httpx.Response(200, json=dict(data=dict(proxy_wallet=A, value="2.4")))
+            self.assertEqual(request.url.path, "/v2/positions")
+            due = position("REDEEMABLE", "19")
+            items = {"OPEN":[position("OPEN", "17"), due], "REDEEMABLE":[due], "CLOSED":[]}
+            return httpx.Response(200, json=dict(data=items[feed], pagination=dict(has_more=False, next_cursor=None)))
+
+        factory = httpx.AsyncClient
+        with patch.object(httpx, "AsyncClient", side_effect=lambda **opts:
+                          factory(**opts, transport=httpx.MockTransport(wire), trust_env=False)), \
+                patch.object(public_sdk, "account_reader", service), \
+                patch.object(public_sdk.auth, "fetch_api_keys", permission):
+            for failed, status, revoke_during_read in (
+                (None, 200, False), ("value", 429, False), ("value", 503, False),
+                ("CLOSED", 429, False), (None, 200, False), ("value", 503, True),
+            ):
+                calls.clear()
+                response = self.client.post("/api/account-section", json=query)
+                self.assertEqual(calls, [key for key in ("OPEN","REDEEMABLE","CLOSED","value")
+                                         for _ in range(read_limits.ATTEMPTS if key == failed else 1)] + ["permission"])
+                if revoke_during_read:
+                    self.assertEqual(response.status_code, 409)
+                    assert_private_amount_absent(self, response, "Example market")
+                    continue
+                self.assertEqual(response.status_code, 200)
+                body = response.json()
+                self.assertTrue(account_access.fresh(body["observed"]))
+                self.assertEqual(body["coverage"], "complete")
+                self.assertTrue(body["redeemable_covered"])
+                self.assertEqual(body["closed_covered"], failed != "CLOSED")
+                self.assertEqual([(r["asset"], r["state"]) for r in body["positions"]],
+                                 [("17","OPEN"), ("19","REDEEMABLE")])
+                self.assertEqual(body.get("portfolio_usdc"), None if failed == "value" else "2.4")
 
     def test_existing_permission_uses_get_only_through_the_installed_operation(self):
         import httpx

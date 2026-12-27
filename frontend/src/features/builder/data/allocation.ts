@@ -1,16 +1,16 @@
-import { allocationReview, confirmAllocation } from "@/generated/api/sdk.gen"
+import { allocationReview, allocationResult, confirmAllocation } from "@/generated/api/sdk.gen"
 import type { AllocationRequest, AllocationReview } from "@/generated/api/types.gen"
 import { policy, ReadError } from "@/platform/transport/client"
 import { identical } from "@/platform/transport/values"
 import { exact, unit } from "@/domain/amounts"
 
 export type { AllocationRequest, AllocationReview }
-export async function activate(receipt: AllocationReview) {
+export async function activate(receipt: AllocationReview, request: string) {
   const { controlled, plan, reference } = receipt
   if (!controlled) throw new ReadError("No current controlled offer.")
   const { data } = await confirmAllocation({
     ...policy(),
-    body: { plan, reference, mandate: controlled.mandate },
+    body: { plan, reference, mandate: controlled.mandate, request },
   })
   if (
     !identical(plan.subject, data.subject) ||
@@ -24,6 +24,32 @@ export async function activate(receipt: AllocationReview) {
 
 export async function allocation(body: AllocationRequest, signal: AbortSignal) {
   const { data } = await allocationReview({ ...policy(signal), body })
+  return checked(body, data)
+}
+
+export async function decision(subject: AllocationRequest["subject"], signal: AbortSignal) {
+  const { data } = await allocationResult({ ...policy(signal), body: subject })
+  const review = data.accepted?.review
+  if (
+    !identical(subject, data.subject) ||
+    !!review !== (data.control !== "unverified") ||
+    (review &&
+      (!review.controlled ||
+        review.plan.subject.revision > subject.revision ||
+        !identical({ ...review.plan.subject, revision: subject.revision }, subject)))
+  ) {
+    throw new ReadError("Check the original mandate and account.")
+  }
+  if (review) checked(review.plan, review)
+  const scope = JSON.stringify([subject.lifetime, subject.wallet, subject.session])
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(scope))
+  const key =
+    "polysia.mandate." +
+    Array.from(new Uint8Array(digest), (n) => n.toString(16).padStart(2, "0")).join("")
+  return { data, key }
+}
+
+function checked(body: AllocationRequest, data: AllocationReview) {
   const cent = unit / 100n
   const cap = exact(body.maximum)
   let used = 0n

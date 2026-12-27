@@ -10,9 +10,9 @@ Use the [requirement criteria](../POLYSIA_MASTER_PLAN.md#11-acceptance-and-evide
 | --- | --- | --- |
 | Gate R1 | Partial | Protected sign-in, wrong-target refusal and revocation exercised on separate installations. Require CI, exact installation identity and independent review for the release. |
 | Gate R2 | Partial | Controlled later-page selection and exact transfer through a reopened draft. Newcomer assessment on current data remains open. |
-| Gate R3 | Blocked | One authorized installed existing-grant read with matching cash, incomplete history and verified local removal. A second device and human exercise remain open. |
+| Gate R3 | Blocked | One authorized installed account returned fresh cash, inventory and all four wallet pages on 0.2.6. Local removal and owner revocation verified. A second device and human exercise remain open. |
 | Gate R4 | Blocked | Independent second account and approved grant lifecycle. Synthetic subjects only on QA. |
-| Gate R5 | Partial | Controlled page boundaries, correction history and scoped receipt matching. The private history read failed. Populated real orders, fees and mixed attribution remain unverified. |
+| Gate R5 | Partial | Controlled page boundaries, correction history, scoped receipt matching and a subsequent complete installed wallet feed. The earlier failed request remains unexplained. Populated real orders, exact fees, spendable funds and mixed attribution remain unverified. |
 | Gate R6 | Partial | Isolated installed manual and copied buys, shared caps, worker loss, late receipt and scoped stops. No production receiver or funded qualification. |
 | Gate R7 | Blocked | No spending mandate or qualified route. No financial effects on QA. |
 | Gate R8 | Partial | A scheduled public check completed 12 cycles with 36 attempts. No signal-bearing execution lifecycle was verified. |
@@ -22,6 +22,8 @@ Use the [requirement criteria](../POLYSIA_MASTER_PLAN.md#11-acceptance-and-evide
 ### Reproduce the controlled decisions
 
 Start with the [isolated check procedure](../POLYSIA_EXECUTION_SETUP.md) and the pinned runtime. Preserve normal test selection for qualification. The following cases identify specific obligations in the integrated run.
+
+- [Statement and decision recovery](../tests/test_account_access.py) covers unavailable valuation, loss of authority, different fees under the same offer, concurrent confirmation, closed grants and archive replay. Check one provision, zero unintended orders, the exact approved terms and separate current status. A conflicting or incomplete wallet snapshot must withhold controlled debit capacity. Confirm the [statement and retry focus](../frontend/tests/editing.spec.ts) in the browser.
 
 - [Account checks](../tests/test_account_access.py) exercise the installed HTTP boundary. Retain all 799, 800 and 801 original records across refresh. Add a new event while revising 32, 33 and 115 prior rows. Follow the wallet checkpoint, signer continuation and separate position cursors. Reject another account or a removed grant. The 101st position and 513th signer leg must each appear once.
 - [Order controls](../tests/test_execution.py) reserve two instructions before stopping the first member. The remaining member and manual variants must each pass one final admission when available cash rises. A decrease below the requirement must refuse. [Native receiver](../tests/native_receiver.py) runs on loopback with the external network disabled. Each of 425, 429, server error and reply loss must produce one physical order attempt with a previously committed reserve. The independent database read must retain uncertainty.

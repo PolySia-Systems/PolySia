@@ -1,3 +1,5 @@
+export { ApprovalReference } from "../workspace/use-directory"
+
 // Only a random client correlation ID can survive a reload. Never retain the
 // subject, order, review proof or any server response in browser storage.
 const listeners = new Set<() => void>()

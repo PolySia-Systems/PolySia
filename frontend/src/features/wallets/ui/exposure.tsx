@@ -24,6 +24,8 @@ import { formatDecimal } from "@/financial/decimal"
 import { utc } from "@/platform/format/time"
 import { useAccountPage, type useAccount } from "../state/use-connections"
 
+import type { Inventory } from "./statement"
+
 type Facts = ReturnType<typeof useAccount>
 
 // Both tables share one set of exact IDs, including assets seen on only one side.
@@ -86,32 +88,68 @@ export function Exposure({
   open,
   orderId,
   toggle,
+  inspect,
 }: {
   facts: Facts
   open: boolean
   orderId: string
   toggle: (open: boolean) => void
+  inspect?: (view: Inventory) => void
 }) {
-  const positions = held?.coverage === "complete" ? held : undefined
-  const holdings = new Map(positions?.holdings.map((h) => [h.asset, h.shares]))
+  const complete = held?.coverage === "complete" && (!inspect || held.redeemable_covered)
+  const inventory = held?.positions ?? []
+  const holdings = new Map(
+    (held?.positions
+      ? inventory.filter((row) => row.state === "OPEN")
+      : (held?.holdings ?? [])
+    ).map((h) => [h.asset, h.shares])
+  )
+  const due = new Map(
+    inventory.filter((row) => row.state === "REDEEMABLE").map((h) => [h.asset, h.shares])
+  )
+  const ambiguous = new Set(inventory.map((r) => r.asset)).size !== inventory.length
   const sells = cash?.sell_commitments
-  const ids = new Set([...holdings.keys(), ...Object.keys(sells ?? {})])
+  const ids = new Set([...holdings.keys(), ...due.keys(), ...Object.keys(sells ?? {})])
   const orders = cash?.orders
   const labels = assetLabels(new Set([...ids, ...(orders ?? []).map((o) => o.asset)]))
-  const shares = useAccountPage([...ids])
+  const shares = useAccountPage([...ids], inspect && orders?.length ? 2 : 8)
   const activity = useAccountPage(orders ?? [])
   const shareId = useId()
   return (
     <section className="@container grid gap-2 min-w-0 content-start border-t p-4 @min-[42rem]:px-7 @min-[56rem]:border-t-0 @min-[56rem]:border-s">
-      <h3 className="text-base" id={shareId} tabIndex={-1}>
-        Shares by asset
-      </h3>
+      <div className="flex flex-wrap gap-x-3 items-center">
+        <h3 className="text-base me-auto" id={shareId} tabIndex={-1}>
+          Shares by asset
+        </h3>
+        {inspect &&
+          held &&
+          (["open", "redeemable"] as const).map((view) => (
+            <Button
+              key={view}
+              variant="plain"
+              size="plain"
+              className="text-primary underline underline-offset-2"
+              onClick={() => inspect(view)}
+            >
+              {view === "open" ? "Open positions" : "Redeemable positions"}
+            </Button>
+          ))}
+      </div>
       {reading ? (
         <Skeleton className="h-9" role="status" aria-label="Checking positions" />
-      ) : !positions ? (
-        <p>Positions unknown</p>
+      ) : !complete ? (
+        <p role="status">
+          {ambiguous
+            ? "Conflicting positions. Check the asset at Polymarket."
+            : !held
+              ? "Positions unknown"
+              : "Incomplete positions. Check missing shares in the statement."}
+        </p>
       ) : (
-        !holdings.size && <p>No positions</p>
+        !holdings.size &&
+        !due.size && (
+          <p>{inspect ? "No positions in the open or redeemable feeds." : "No positions"}</p>
+        )
       )}
       {!!ids.size && (
         <>
@@ -119,7 +157,8 @@ export function Exposure({
             <TableHeader>
               <TableRow>
                 <TableHead>Asset</TableHead>
-                <TableHead>Held</TableHead>
+                <TableHead>{inspect ? "Open" : "Held"}</TableHead>
+                {inspect && <TableHead>Redeemable</TableHead>}
                 <TableHead>Committed to sell</TableHead>
               </TableRow>
             </TableHeader>
@@ -129,9 +168,22 @@ export function Exposure({
                   <TableCell className="font-semibold">
                     <Asset id={id} labels={labels} />
                   </TableCell>
-                  <TableCell data-label="Held">
-                    {holdings.has(id) ? formatDecimal(holdings.get(id)!) : "Unknown"}
+                  <TableCell data-label={inspect ? "Open" : "Held"}>
+                    {holdings.has(id)
+                      ? formatDecimal(holdings.get(id)!)
+                      : inspect && held?.coverage === "complete"
+                        ? "None listed"
+                        : "Unknown"}
                   </TableCell>
+                  {inspect && (
+                    <TableCell data-label="Redeemable">
+                      {due.has(id)
+                        ? formatDecimal(due.get(id)!)
+                        : held?.redeemable_covered
+                          ? "None listed"
+                          : "Unknown"}
+                    </TableCell>
+                  )}
                   <TableCell data-label="Committed to sell">
                     {sells?.[id] != null
                       ? formatDecimal(sells[id])
@@ -152,10 +204,10 @@ export function Exposure({
         </>
       )}
       <p className="text-caption text-muted-foreground flex flex-wrap gap-x-1.5">
-        {positions && <span>Held {utc(positions.observed)}</span>}
+        {held && <span>Held {utc(held.observed)}</span>}
         {orders && (
           <span>
-            {positions && "· "}Orders {utc(cash.observed)}
+            {held && "· "}Orders {utc(cash.observed)}
           </span>
         )}
       </p>
@@ -174,7 +226,9 @@ export function Exposure({
             <Table density="records" aria-label="Open orders" className={columns}>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Order</TableHead>
+                  <TableHead>
+                    {orders.some((o) => o.terms) ? "Order · Origin unknown" : "Order"}
+                  </TableHead>
                   <TableHead>Shares filled</TableHead>
                   <TableHead>pUSD / share</TableHead>
                 </TableRow>
@@ -193,7 +247,7 @@ export function Exposure({
                     ].join(":")}
                   >
                     <TableCell>
-                      {o.order_id && (
+                      {o.order_id && !o.terms && (
                         <p className="text-caption wrap-anywhere select-all">
                           {o.order_id} · Origin unknown
                         </p>
@@ -210,33 +264,56 @@ export function Exposure({
                         <span className="text-muted-foreground">
                           <Asset id={o.asset} labels={labels} />
                         </span>
+                        {o.terms && (
+                          <Sheet>
+                            <SheetTrigger
+                              render={
+                                <Button
+                                  variant="plain"
+                                  size="plain"
+                                  className="text-primary underline underline-offset-2"
+                                />
+                              }
+                            >
+                              Order details <span className="sr-only">{o.order_id}</span>
+                            </SheetTrigger>
+                            <SheetContent
+                              side="bottom"
+                              className="wrap-anywhere overflow-y-auto max-h-dvh"
+                            >
+                              <SheetHeader>
+                                <SheetTitle>
+                                  Live · {o.side} · {o.terms.kind} · {o.terms.outcome}
+                                </SheetTitle>
+                                <SheetDescription>
+                                  Order <code>{o.order_id}</code> · Origin unknown
+                                </SheetDescription>
+                              </SheetHeader>
+                              <p>
+                                Asset <code>{o.asset}</code> · Condition{" "}
+                                <code>{o.terms.market}</code>
+                              </p>
+                              <p>
+                                {o.matched} of {o.original} shares filled at a limit of {o.price}{" "}
+                                pUSD/share
+                              </p>
+                              <p>
+                                {o.terms.remaining} shares remaining · {o.terms.committed}{" "}
+                                {o.terms.unit} committed before fees
+                              </p>
+                              <p>Opened {utc(o.terms.created)}</p>
+                              <p>
+                                {o.terms.expires
+                                  ? "Expires " + utc(o.terms.expires)
+                                  : "No expiry reported"}
+                              </p>
+                            </SheetContent>
+                          </Sheet>
+                        )}
                       </div>
                     </TableCell>
                     <TableCell data-label="Shares filled">
                       {formatDecimal(o.matched)} of {formatDecimal(o.original)}
-                      {o.terms && (
-                        <Collapsible>
-                          <CollapsibleTrigger>Order details</CollapsibleTrigger>
-                          <CollapsibleContent className="whitespace-normal wrap-anywhere">
-                            <p>
-                              Live · {o.terms.kind} · {o.terms.outcome}
-                            </p>
-                            <p>
-                              Condition <code>{o.terms.market}</code>
-                            </p>
-                            <p>
-                              {o.terms.remaining} shares remaining · {o.terms.committed}{" "}
-                              {o.terms.unit} committed before fees
-                            </p>
-                            <p>Opened {utc(o.terms.created)}</p>
-                            <p>
-                              {o.terms.expires
-                                ? "Expires " + utc(o.terms.expires)
-                                : "No expiry reported"}
-                            </p>
-                          </CollapsibleContent>
-                        </Collapsible>
-                      )}
                     </TableCell>
                     <TableCell data-label="pUSD / share">{formatDecimal(o.price)}</TableCell>
                   </TableRow>

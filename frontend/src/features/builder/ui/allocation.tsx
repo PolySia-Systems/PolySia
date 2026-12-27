@@ -38,6 +38,8 @@ function Plan({ saved, drafts, reviewAccount }: Props) {
   const s = useAllocation(saved, drafts)
   const { directory, choices, row, picks, evidence } = s
   const offer = evidence?.receipt.controlled
+  const accepted = s.receipt?.accepted?.review
+  const original = accepted?.controlled
   const others = drafts.filter((d) => !picks.some((pick) => pick.saved.id === d.id))
   if (directory.isPending && !directory.isPaused) return <p role="status">Checking access…</p>
   if (!choices.length)
@@ -180,7 +182,7 @@ function Plan({ saved, drafts, reviewAccount }: Props) {
                 {evidence.cash.available ?? "unknown"} pUSD · {utc(evidence.cash.observed)}
               </p>
               {evidence.cash.closed_only && <p>Account limited to closing positions.</p>}
-              {!offer && !s.activated && (
+              {!offer && !s.book && !accepted && !s.unresolved && (
                 <p>
                   No allocation reserved. No mandate or order created. Switching to independent
                   Shadow uses the first saved draft and its simulated cash only.
@@ -191,13 +193,64 @@ function Plan({ saved, drafts, reviewAccount }: Props) {
               </p>
             </div>
           )}
-          {s.activated ? (
-            <div className="grid gap-2 justify-items-start">
-              <strong>Controlled mandate on this wallet · Live off</strong>
+          {accepted && original && (
+            <section aria-label="Accepted mandate" className="grid gap-2 wrap-anywhere">
+              <strong>Controlled mandate accepted · Live off</strong>
               <WalletAddress address={row.wallet} />
-              <Button onClick={() => reviewAccount(row.wallet)}>Inspect controlled orders</Button>
+              <p>
+                Original decision · {accepted.plan.maximum} pUSD total · {accepted.plan.fees} pUSD
+                maximum fees · {original.per_order} pUSD per order · {original.entries} entries
+              </p>
+              <p>
+                Asset {original.asset} · {original.manual ? "Manual and copy" : "Copy only"} ·
+                Expires {observationTime(original.expires_ms, "UTC", true)}
+              </p>
+              {accepted.plan.members.map((m) => (
+                <p key={m.draft}>
+                  {m.leader} · r{m.revision} · {m.weight}% · {accepted.budgets[m.draft]} pUSD
+                </p>
+              ))}
+              <p>
+                Plan reference <code>{accepted.reference}</code>
+              </p>
+              <p>
+                Mandate <code>{original.mandate}</code> · Run <code>{original.run}</code>
+              </p>
+              <p role="status">
+                {s.receipt?.control === "stopped"
+                  ? "Stopped."
+                  : s.receipt?.control === "paused"
+                    ? "Paused."
+                    : s.receipt?.control === "expired"
+                      ? "Expired."
+                      : "Check current authority in Accounts."}{" "}
+                This receipt cannot start or resume orders.
+              </p>
+              {evidence && evidence.receipt.reference !== accepted.reference && (
+                <p>This proposal differs from the accepted decision. Changes need a new review.</p>
+              )}
+            </section>
+          )}
+          {s.book && (
+            <Button onClick={() => reviewAccount(row.wallet)}>Inspect controlled orders</Button>
+          )}
+          {(s.unresolved || (s.book && !accepted) || s.result.isError) && (
+            <div className="grid gap-2 justify-items-start">
+              <Alert>
+                {s.confirm.isPending && s.attempted
+                  ? "Checking mandate…"
+                  : "Mandate outcome unknown. Check the original decision before confirming again."}
+              </Alert>
+              <Button
+                variant="outline"
+                disabled={s.result.isFetching}
+                onClick={() => void s.result.refetch()}
+              >
+                Check original mandate
+              </Button>
             </div>
-          ) : offer && evidence ? (
+          )}
+          {!s.book && !accepted && !s.unresolved && offer && evidence ? (
             <section
               aria-label="Controlled mandate"
               className="grid gap-2 border-l-2 pl-3 wrap-anywhere"
@@ -230,7 +283,7 @@ function Plan({ saved, drafts, reviewAccount }: Props) {
               ) : evidence.cash.closed_only === false && evidence.cash.source ? (
                 <Button
                   className="w-fit"
-                  disabled={s.confirm.isPending}
+                  disabled={s.confirm.isPending || !s.canConfirm}
                   onClick={() => void s.confirm.run(evidence.receipt)}
                 >
                   Confirm controlled mandate

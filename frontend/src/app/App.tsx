@@ -108,6 +108,8 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
   // A review can outlive its destination. Back may reopen it during a reconnect.
   const restoring = useWorkspaceReturn(visited.builder || visited.wallets)
   const shield = restoring.state !== "ready"
+  const accountVisible = wallets && restoring.state !== "checking"
+  const researchReady = !!settings.data && !settings.isError && !shield
   if (!visited[route]) setVisited({ ...visited, [route]: true })
   useLayoutEffect(() => {
     document.title = (destinations.find((d) => d.id === route)?.label ?? "Workspace") + " · PolySia"
@@ -199,6 +201,7 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
       {shield &&
         !independent &&
         !operations &&
+        !accountVisible &&
         !shared &&
         (restoring.state instanceof Error ? (
           <ReadFailure error={restoring.state} retry={restoring.check} />
@@ -227,6 +230,7 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
       {!settings.data &&
         !operations &&
         !independent &&
+        !wallets &&
         (settings.isPending ? (
           <Opening />
         ) : (
@@ -261,25 +265,36 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
           />
         </Surface>
       )}
+      {(visited.wallets || wallets) && (
+        <Surface active={accountVisible}>
+          <Wallets
+            active={accountVisible}
+            accountEntry={previousVisit?.anchor === "connect-account"}
+            reviewWallet={previousVisit?.anchor === "controlled-orders" ? reviewWallet : undefined}
+            resume={() => navigate("wallets")}
+            build={researchReady ? open : undefined}
+            visit={key}
+            anchor={current.anchor}
+            directory={current.directory}
+            remember={saveDirectory}
+          />
+        </Surface>
+      )}
+      {accountVisible && !researchReady && !settings.isPending && (
+        <div className="mt-4">
+          <p>Research is unavailable. Account access is checked separately.</p>
+          <ReadFailure
+            error={
+              restoring.state instanceof Error
+                ? restoring.state
+                : (settings.error ?? new Error("Check saved research again."))
+            }
+            retry={shield ? restoring.check : () => settings.refetch()}
+          />
+        </div>
+      )}
       {settings.data && (
         <>
-          {(visited.wallets || wallets) && (
-            <Surface active={wallets && !shield}>
-              <Wallets
-                active={wallets && !shield}
-                accountEntry={previousVisit?.anchor === "connect-account"}
-                reviewWallet={
-                  previousVisit?.anchor === "controlled-orders" ? reviewWallet : undefined
-                }
-                resume={() => navigate("wallets")}
-                build={open}
-                visit={key}
-                anchor={current.anchor}
-                directory={current.directory}
-                remember={saveDirectory}
-              />
-            </Surface>
-          )}
           {(visited.settings || preferences) && (
             <Surface active={preferences && !shield}>
               <Settings

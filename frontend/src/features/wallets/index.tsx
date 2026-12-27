@@ -1,6 +1,4 @@
 import { ActivityRequests, useActivityRequests } from "./state/use-activity"
-import { ApprovalReference } from "./state/use-orders"
-import { approvalReference } from "@/workspace/page-tools"
 import { Connections } from "./ui/connections"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { isWalletAddress } from "@/domain/wallet"
@@ -29,7 +27,7 @@ type Props = ReturnToWatch & {
   accountEntry?: boolean
   reviewWallet?: string
   resume: () => void
-  build: (p: Target) => void
+  build?: (p: Target) => void
 }
 function Holdings({
   wallet,
@@ -37,7 +35,7 @@ function Holdings({
   browse,
 }: {
   wallet: Wallet
-  choose: (market: NamedMarket) => void
+  choose?: (market: NamedMarket) => void
   browse: ReturnToWatch
 }) {
   const { view, page, paging, current, priorPositions, priorValue } = useView(
@@ -217,9 +215,9 @@ function Detail({
   const conflict =
     edit && (edit.original.revision !== w.revision || edit.original.address !== w.address)
   const [confirm, remove] = useState(false)
-  const match = s.research.data?.find(
-    (r) => r.visible && r.address === w.address && r.family === "predictions"
-  )
+  const match =
+    !s.research.isError &&
+    s.research.data?.find((r) => r.visible && r.address === w.address && r.family === "predictions")
   const busy = s.blocked(w.address)
   return (
     <section className="grid gap-4 min-w-0 content-start text-sm">
@@ -281,7 +279,9 @@ function Detail({
           </Button>
         </Alert>
       )}
-      {match ? (
+      {!build ? (
+        <p>Saved research is unavailable. Check again before opening Builder.</p>
+      ) : match ? (
         <Button
           id={"assess-wallet-" + w.id}
           variant="outline"
@@ -295,12 +295,14 @@ function Detail({
       <Holdings
         wallet={w}
         browse={browse}
-        choose={(market) =>
-          build({
-            origin: "Public position",
-            picks: match ? savedTarget(match).picks : [],
-            market,
-          })
+        choose={
+          build &&
+          ((market) =>
+            build({
+              origin: "Public position",
+              picks: match ? savedTarget(match).picks : [],
+              market,
+            }))
         }
       />
     </section>
@@ -391,9 +393,7 @@ export default function Wallets({
       </div>
       {connecting && (
         <ActivityRequests value={requests}>
-          <ApprovalReference value={approvalReference}>
-            <Connections wallet={tradingWallet} select={chooseWallet} adding={adding} />
-          </ApprovalReference>
+          <Connections wallet={tradingWallet} select={chooseWallet} adding={adding} />
         </ActivityRequests>
       )}
       <h2 id="public-wallets" tabIndex={-1}>

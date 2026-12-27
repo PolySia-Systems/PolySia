@@ -1,5 +1,5 @@
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
-import { useId, useState } from "react"
+import { useEffect, useId, useImperativeHandle, useState, type Ref } from "react"
 import { Button } from "@/components/ui/button"
 import { InputField } from "@/components/ui/field"
 import { ChoiceMenu } from "@/components/controls"
@@ -54,7 +54,8 @@ const views = {
   closed: "Closed positions",
 }
 
-export function Statement({ facts }: { facts: Facts }) {
+export type Inventory = "open" | "redeemable"
+export function Statement({ facts, ref }: { facts: Facts; ref: Ref<(view: Inventory) => void> }) {
   const { cash, held, historyRetained, pageIndex, older, pageFailed, readPage } = facts
   const [view, choose] = useState<keyof typeof views>("activity")
   const feed = view === "trades" ? "trades" : view.toUpperCase()
@@ -63,9 +64,27 @@ export function Statement({ facts }: { facts: Facts }) {
   const summary = facts.past?.activity_window
   const total = summary ? Math.ceil(Math.max(summary.records, summary.corrections) / 100) : 0
   const [query, filter] = useState("")
+  const [scan, setScan] = useState<{ snapshot: string; first: number; end: number }>()
   const [size, more] = useState(8)
   const id = useId()
+  function select(v: keyof typeof views) {
+    if (scan) readPage(0)
+    setScan(undefined)
+    choose(v)
+    facts.readMore(undefined)
+    more(8)
+    filter("")
+  }
+  useImperativeHandle(ref, () => (v) => {
+    select(v)
+    document.getElementById(id)?.focus()
+  })
   const search = query.trim().toLowerCase()
+  function page(index: number) {
+    setScan(undefined)
+    readPage(index)
+    more(8)
+  }
   function includes(...fields: (string | null | undefined)[]) {
     return !search || fields.some((value) => value?.toLowerCase().includes(search))
   }
@@ -209,12 +228,28 @@ export function Statement({ facts }: { facts: Facts }) {
                 </p>
               </li>
             ))
+  // Only walk one bounded window per explicit search. Existing account-page
+  // reads own cancellation, expiry, authorization and snapshot validation.
+  const searching =
+    scan &&
+    scan.snapshot === summary?.snapshot &&
+    pageIndex > 0 &&
+    pageIndex >= scan.first &&
+    pageIndex <= scan.end &&
+    !pageFailed &&
+    !historyRetained
+  const walking = !!searching && (!results || (results.length === 0 && pageIndex < scan.end))
+  useEffect(() => {
+    if (walking && results) readPage(pageIndex + 1)
+  }, [walking, results, pageIndex, readPage])
   return (
     <section
       className="grid gap-3 p-4 border-t @min-[56rem]:col-span-2 min-w-0"
       aria-labelledby={id}
     >
-      <h2 id={id}>Account statement</h2>
+      <h2 id={id} tabIndex={-1}>
+        Account statement
+      </h2>
       {positions && (
         <p>
           Polymarket can exclude inactive markets. Redeemable shares appear separately from open
@@ -226,14 +261,7 @@ export function Statement({ facts }: { facts: Facts }) {
       )}
       {view === "activity" && summary && total > 1 && (
         <div className="flex items-center flex-wrap gap-2">
-          <Button
-            variant="outline"
-            disabled={!pageIndex}
-            onClick={() => {
-              readPage(pageIndex - 1)
-              more(8)
-            }}
-          >
+          <Button variant="outline" disabled={!pageIndex} onClick={() => page(pageIndex - 1)}>
             Newer
           </Button>
           <p>
@@ -243,21 +271,12 @@ export function Statement({ facts }: { facts: Facts }) {
           <Button
             variant="outline"
             disabled={pageIndex + 1 >= total}
-            onClick={() => {
-              readPage(pageIndex + 1)
-              more(8)
-            }}
+            onClick={() => page(pageIndex + 1)}
           >
             Older
           </Button>
           {!!pageIndex && (
-            <Button
-              variant="ghost"
-              onClick={() => {
-                readPage(0)
-                more(8)
-              }}
-            >
+            <Button variant="ghost" onClick={() => page(0)}>
               Latest activity
             </Button>
           )}
@@ -278,29 +297,82 @@ export function Statement({ facts }: { facts: Facts }) {
           settlement.
         </p>
       )}
+      {cash?.controlled_funds && (
+        <section aria-label="Controlled funds" className="grid gap-1">
+          <h3>Controlled venue · No real funds</h3>
+          <p>
+            Available for debits including fees {cash.controlled_funds.available} pUSD · Local
+            commitments still to post {cash.controlled_funds.unposted} pUSD · {utc(cash.observed)}
+          </p>
+          <p>
+            Wallet funds only. Each order needs a fresh review of price, fees and remaining limits.
+          </p>
+          {cash.controlled_funds.uncommitted_shares.map(({ asset, shares }) => (
+            <p key={asset}>
+              Asset {asset} · {shares} shares after open sells. Sale permission unverified.
+            </p>
+          ))}
+        </section>
+      )}
       <div className="flex flex-wrap gap-3 items-end">
-        <ChoiceMenu
-          label="Statement section"
-          options={views}
-          value={view}
-          onChange={(v) => {
-            choose(v)
-            facts.readMore(undefined)
-            more(8)
-            filter("")
-          }}
-        />
+        <ChoiceMenu label="Statement section" options={views} value={view} onChange={select} />
         <InputField
           name="statement-filter"
           label="Filter these records"
           autoComplete="off"
           value={query}
           onChange={(e) => {
+            if (walking) readPage(0)
+            setScan(undefined)
             filter(e.target.value)
             more(8)
           }}
         />
+        {view === "activity" &&
+          search &&
+          summary &&
+          total > 1 &&
+          (walking ? (
+            <Button variant="outline" onClick={() => page(0)}>
+              Cancel search
+            </Button>
+          ) : (
+            <Button
+              variant="outline"
+              disabled={!results || historyRetained || pageFailed || pageIndex + 1 >= total}
+              onClick={() => {
+                const step = pageIndex + 1
+                setScan({
+                  snapshot: summary.snapshot,
+                  first: results?.length ? step : searching ? scan.first : pageIndex,
+                  end: Math.min(pageIndex + 5, total - 1),
+                })
+                more(8)
+                readPage(step)
+              }}
+            >
+              Search older records
+            </Button>
+          ))}
       </div>
+      {view === "activity" && !!search && summary && (
+        <p role="status">
+          {walking
+            ? "Searching older activity, up to five pages…"
+            : !results || historyRetained || pageFailed
+              ? "Search incomplete. Check the latest activity."
+              : results.length
+                ? "Matches on page " +
+                  (pageIndex + 1) +
+                  ". Earlier or later pages may contain more."
+                : complete &&
+                    pageIndex + 1 === total &&
+                    (total === 1 || (searching && scan.first === 0))
+                  ? "No matching activity in this complete wallet feed."
+                  : "Search incomplete. No match on this page."}{" "}
+          Search covers current activity. Review corrections separately.
+        </p>
+      )}
       {(cursor || next) && (
         <div className="flex flex-wrap gap-2 items-center">
           <p>Page {(cursor?.index ?? 0) + 1} · Filter applies to this page</p>

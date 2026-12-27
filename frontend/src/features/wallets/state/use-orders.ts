@@ -1,25 +1,13 @@
-import {
-  createContext,
-  useContext,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react"
-import { useQuery } from "@tanstack/react-query"
+import { useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { refused, useAction } from "@/platform/workspace/action"
+import { ApprovalReference } from "@/platform/workspace/use-directory"
 import * as api from "../data/orders"
 export type { Subject, OrderTerms } from "../data/orders"
 const id = () => crypto.randomUUID()
-export const ApprovalReference = createContext<{
-  subscribe: (listener: () => void) => () => void
-  current: (key: string) => string | null
-  begin: (key: string, intent: string) => boolean
-  resolve: (key: string, intent: string) => void
-} | null>(null)
 
 export function useOrders(subject: api.Subject) {
+  const client = useQueryClient()
   const reference = useContext(ApprovalReference)!
   const read = useQuery({
     queryKey: ["account-section", "orders", subject],
@@ -121,7 +109,10 @@ export function useOrders(subject: api.Subject) {
       if (key && intent && refused(error)) reference.resolve(key, intent)
       throw error
     } finally {
-      await read.refetch()
+      await Promise.all([
+        read.refetch(),
+        client.resetQueries({ queryKey: ["account-section", { ...subject, section: "funds" }] }),
+      ])
     }
   })
   return {

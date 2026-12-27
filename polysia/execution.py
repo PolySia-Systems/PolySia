@@ -113,7 +113,7 @@ class CashSnapshot(Strict):
     debited: Annotated[list[PostedDebit],Field(max_length=8192)]
 
 
-def facts(peer, subject):
+def facts(peer, subject, *, corroboration=None):
     """The peer publishes immutable local versions. Only the reads can perform I/O."""
     before = CashSnapshot.model_validate(peer.account_snapshot(subject))
     require(before.complete and before.subject==subject, "Account coverage unavailable")
@@ -122,8 +122,23 @@ def facts(peer, subject):
     positions = access.read(peer,subject,"positions")
     require(funds.coverage == positions.coverage == "complete" and funds.available is not None,
             "Incomplete funds, orders or positions")
+    if corroboration is not None:
+        def obligations(rows):
+            return sorted((o.order_id, o.asset, o.side, D(o.original), D(o.matched), D(o.price))
+                          for o in rows)
+        require(corroboration.source and corroboration.closed_only is False
+                and corroboration.orders is not None and fresh_provider_cash(corroboration, subject)
+                and D(corroboration.source.cash)==D(funds.source.cash)
+                and D(corroboration.source.reserved)==D(funds.source.reserved)
+                and obligations(corroboration.orders)==obligations(funds.orders),
+                "Provider and receiver commitments differ")
     require(peer.permitted(), "Account scope changed")
     return funds,positions,opened,before
+
+
+def fresh_provider_cash(funds, subject):
+    return (funds.section=="funds" and access.fresh(funds.observed)
+            and all(getattr(funds,k)==v for k,v in subject.model_dump().items()))
 
 
 def check_private(peer,subject,private):
@@ -240,14 +255,18 @@ def provision(peer,subject,*,verify=None):
             VALUES (%s,%s,%s,1,%s,false,%s,false) ON CONFLICT(wallet) DO NOTHING""",
             (row.wallet,subject.lifetime,peer.actor,Jsonb(grant.model_dump()),grant.generation))
         if created.rowcount:
-            record(db,row.wallet,grant.reference,dict(kind="provision",revision=1,grant_revision=row.operation,
-                                                       maximum=grant.maximum,account_usd=grant.account_usd))
+            evidence = dict(kind="provision",revision=1,grant_revision=row.operation,
+                            maximum=grant.maximum,account_usd=grant.account_usd)
+            if verify:
+                evidence["allocation"] = verify(db, row, grant)
+            record(db,row.wallet,grant.reference,evidence)
         elif isinstance(grant, ImmediateMandate):
-            require(position(db,peer,subject)[1] == grant.model_dump(), "Resolve the existing allowance first")
+            # Confirmations must match the committed review even if two distinct
+            # proposals happen to produce identical policy fields.
+            require(not verify and position(db,peer,subject)[1] == grant.model_dump(),
+                    "Resolve the existing allowance first")
         else:
             require(authorized_position(db,peer,subject)[2]==grant, "Resolve the existing allowance first")
-        if verify:
-            verify(db, row, grant)
 
 
 def draft_terms(db, key):
@@ -285,6 +304,14 @@ def postings(db, wallet, intent=None):
 def commitment(intent,reserve,fills):
     return reserve + sum((D(f["cost"]) for f in fills.get(intent, {}).values()
                           if f["kind"] != "void" and f["side"] == "BUY"), D(0))
+
+
+def uncommitted_cash(private, entries, fills):
+    """Debit headroom. Wallet orders and posted debits already reduce the external cash."""
+    used = sum((commitment(i,r,fills) for i,_,_,r,_ in entries),D(0))
+    included = reflected(private,entries,fills)
+    require(0 <= included <= used, "Unreconciled account postings")
+    return used, included, D(private[0].available) - (used - included)
 
 
 @dataclass
@@ -736,9 +763,7 @@ def calculate(db, peer, subject, draft_id, venue, private, *, prior=None, identi
                          signals,trigger)
     require(grant.strategies.get(draft_id)==digest and event["leader"]==draft["address"]
             and event["side"]=="BUY", "Strategy or source identity changed")
-    used = sum((commitment(i,r,fills) for i,_,_,r,_ in others),D(0))
-    included = reflected(private,others,fills)
-    uncommitted = D(funds.available)-(used-included)
+    used, included, uncommitted = uncommitted_cash(private,others,fills)
     size, limit, debit, charge, window = entry_cost(grant, draft, venue, others, fills, lots, uncommitted, used, prior)
     opening_id, basis = entry_opening(lots, asset, draft, digest, retained)
     check_opening(others, opening_id, venue)
@@ -945,8 +970,7 @@ def immediate_approval(db, peer, subject, instruction, identity, private, *, pri
     observed = sum((D(h.shares) for h in positions.holdings if h.asset == asset), D(0))
     require(owned == observed and not D(funds.sell_commitments.get(asset, "0")), "Unverified position")
     exposure = [(a["condition"],a["order"]["asset"],commitment(i,r,fills)) for i,_,_,r,a in others]
-    used = sum((amount for _,_,amount in exposure), D(0))
-    available = D(funds.available) - used + reflected(private, others, fills)
+    used, _, available = uncommitted_cash(private,others,fills)
     terms, allocations = immediate_terms(db, grant)
     fields, rules, spent, count = {}, {}, D(0), 0
     if isinstance(instruction, ManualBuy):
@@ -1020,13 +1044,14 @@ def immediate_approval(db, peer, subject, instruction, identity, private, *, pri
 
 
 def review_immediate(peer, subject, instruction, identity, *, review=None, clock=None, active=None, mandate=None,
-                     observed_orders=None):
+                     observed_orders=None, corroboration=None):
     """Only a separately provisioned execution peer can request or accept a review."""
     validate_mode()
     require(canonical_id(identity), "Invalid client order identity")
-    private = facts(peer, subject)
+    private = facts(peer, subject, corroboration=corroboration)
     with connect() as db:
         approval = immediate_approval(db, peer, subject, instruction, identity, private)
+        require(corroboration is None or fresh_provider_cash(corroboration,subject), "Stale account check")
         require(mandate is None or approval["mandate"] == mandate, "Permission changed")
         # A browser decision must include every previous intent, even a closed
         # one. Count the append-only wallet history under the admission lock.

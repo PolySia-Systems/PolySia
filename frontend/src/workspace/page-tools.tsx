@@ -12,7 +12,6 @@ import {
 import { flushSync } from "react-dom"
 import { Moon, Search, Sun, X } from "lucide-react"
 import { useTabMarks } from "@/platform/preferences/tab-marks"
-export { approvalReference } from "@/platform/preferences/approval-reference"
 import { isWalletAddress } from "@/domain/wallet"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"

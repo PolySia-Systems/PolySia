@@ -84,7 +84,10 @@ def section(request: Request, body: Panel):
         if body.section != "history" or not isinstance(peer, access.Provider):
             raise HTTPException(400)
         return peer.read(subject, body.section, active, page=body.page)
-    return access.read(peer, subject, body.section, active=active)
+    facts = access.read(peer, subject, body.section, active=active)
+    if body.section=="funds" and isinstance(peer,access.Provider) and (venue:=getattr(request.app.state,"controlled",None)):
+        return orders.controlled_funds(peer,venue,subject,facts,active)
+    return facts
 
 
 def isolated(request, operation, body):
@@ -123,6 +126,17 @@ def allocation_review(request: Request, body: orders.AllocationRequest):
         return orders.allocation_review(peer, body, getattr(request.app.state,"controlled",None))
     except ValueError:
         return problem(409, "Check account access, distinct leaders, limits and current saved terms.")
+
+
+@router.post("/allocation-result", **operation("allocationResult","private-read",response_model=orders.AllocationResult))
+def allocation_result(request: Request, body: access.Subject):
+    provider = authorized(request)
+    if not request.app.state.installed or not isinstance(provider,access.Provider):
+        raise HTTPException(403)
+    try:
+        return orders.allocation_result(provider,body,request.state.owner_active)
+    except ValueError:
+        return problem(409,"Cannot verify the original decision. Check this account again.")
 
 
 @router.post("/allocation-confirm", **operation("confirmAllocation","save",response_model=orders.Activated,limit=8192))
@@ -184,7 +198,8 @@ def controlled(request, body, operation):
             raise HTTPException(403)
         if isinstance(provider, access.Provider) and isinstance(body,orders.OrderRequest):
             if not isinstance(body,orders.OrderApproval) or not orders.saved_approval(body):
-                orders.verified_funds(provider,subject,request.state.owner_active)
+                funds = orders.verified_funds(provider,subject,request.state.owner_active)
+                return operation(peer,body,request.state.owner_active,corroboration=funds)
         if operation is orders.report:
             return operation(peer,subject)
         return operation(peer,body,request.state.owner_active)

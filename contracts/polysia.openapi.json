@@ -274,6 +274,19 @@
             "title": "Network",
             "type": "string"
           },
+          "nickname": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nickname"
+          },
           "operation": {
             "anyOf": [
               {
@@ -416,6 +429,9 @@
               }
             ],
             "title": "Closed Only"
+          },
+          "controlled_funds": {
+            "$ref": "#/components/schemas/ControlledFunds"
           },
           "coverage": {
             "enum": [
@@ -972,6 +988,32 @@
         "title": "Allocation",
         "type": "object"
       },
+      "AllocationReceipt": {
+        "additionalProperties": false,
+        "properties": {
+          "request": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request"
+          },
+          "review": {
+            "$ref": "#/components/schemas/AllocationReview"
+          }
+        },
+        "required": [
+          "review",
+          "request"
+        ],
+        "title": "AllocationReceipt",
+        "type": "object"
+      },
       "AllocationRequest": {
         "additionalProperties": false,
         "properties": {
@@ -1005,6 +1047,42 @@
           "members"
         ],
         "title": "AllocationRequest",
+        "type": "object"
+      },
+      "AllocationResult": {
+        "additionalProperties": false,
+        "properties": {
+          "accepted": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AllocationReceipt"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "control": {
+            "enum": [
+              "unverified",
+              "stopped",
+              "paused",
+              "expired",
+              "check_orders"
+            ],
+            "title": "Control",
+            "type": "string"
+          },
+          "subject": {
+            "$ref": "#/components/schemas/Subject"
+          }
+        },
+        "required": [
+          "subject",
+          "accepted",
+          "control"
+        ],
+        "title": "AllocationResult",
         "type": "object"
       },
       "AllocationReview": {
@@ -2326,6 +2404,18 @@
             "pattern": "^[a-f0-9]{64}$",
             "title": "Reference",
             "type": "string"
+          },
+          "request": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request"
           }
         },
         "required": [
@@ -2583,6 +2673,48 @@
           "restore_hold"
         ],
         "title": "ControlReceipt",
+        "type": "object"
+      },
+      "ControlledFunds": {
+        "additionalProperties": false,
+        "description": "The isolated receiver attests cash, postings and inventory at a single version.",
+        "properties": {
+          "available": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Available",
+            "type": "string"
+          },
+          "mandate": {
+            "format": "uuid",
+            "title": "Mandate",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "uncommitted_shares": {
+            "items": {
+              "$ref": "#/components/schemas/Holding"
+            },
+            "maxItems": 100,
+            "title": "Uncommitted Shares",
+            "type": "array"
+          },
+          "unposted": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Unposted",
+            "type": "string"
+          }
+        },
+        "required": [
+          "mandate",
+          "revision",
+          "available",
+          "unposted",
+          "uncommitted_shares"
+        ],
+        "title": "ControlledFunds",
         "type": "object"
       },
       "ControlledLimit": {
@@ -3617,10 +3749,24 @@
               "resume",
               "revoke",
               "disconnect",
-              "remove"
+              "remove",
+              "rename"
             ],
             "title": "Action",
             "type": "string"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
           },
           "lifetime": {
             "format": "uuid",
@@ -17565,6 +17711,81 @@
         "x-access": "same-origin",
         "x-body-limit": 8192,
         "x-effect": "save"
+      }
+    },
+    "/api/allocation-result": {
+      "post": {
+        "operationId": "allocationResult",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Subject"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AllocationResult"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-PolySia-Reference": {
+                "$ref": "#/components/headers/Reference"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "414": {
+            "$ref": "#/components/responses/Problem414"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Problem502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "Allocation Result",
+        "tags": [
+          "Accounts",
+          "Browser"
+        ],
+        "x-access": "same-origin",
+        "x-effect": "private-read"
       }
     },
     "/api/allocation-review": {

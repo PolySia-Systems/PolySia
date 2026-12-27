@@ -373,6 +373,11 @@ def verify_account(account, events, intents, receipts, grants, depth):
             "Invalid provision evidence")
     owner = Access.model_validate(access)
     subject = Subject(wallet=wallet, session=grant.session, lifetime=account["lifetime"], revision=owner.revision)
+    if "allocation" in provision:
+        require(provider, "Unexpected controlled allocation")
+        receipt = desk.checked_receipt(provision,subject,owner,grant)
+        require(all(receipts.get((m.draft,m.revision))==m.terms for m in receipt.review.plan.members),
+                "Missing allocation draft receipt")
     revision, generation, maximum = 1, grant.generation, provision["maximum"]
     stopped = paused = False
     pending = set()
@@ -544,7 +549,7 @@ def verify(db, evidence, origin, depth, grants):
         require(row["wallet"] in accounts and row["seq"] > previous, "Unattributed or unordered event.")
         events[row["wallet"]].append(row)
         previous = row["seq"]
-    drafts = set()
+    drafts = {key for account in accounts.values() for key in account["policy"]["strategies"]}
     for row in evidence["intents"]:
         require(row["wallet"] in accounts and row["id"] not in intents[row["wallet"]], "Unattributed intent.")
         intents[row["wallet"]][row["id"]] = row

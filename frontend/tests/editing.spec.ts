@@ -1042,6 +1042,26 @@ test("statement continues position and signer pages independently", async ({ pag
               unrealized: "0.2",
               archived: false,
             },
+            ...(!more && subject.wallet === account.wallet
+              ? [
+                  {
+                    asset: "19",
+                    condition: "condition",
+                    market: "Redeemable holding",
+                    outcome: "Yes",
+                    state: "REDEEMABLE",
+                    shares: "12",
+                    average: "0.5",
+                    entry_cost: "6",
+                    entry_fees: "0",
+                    current_value: "12",
+                    mark: "1",
+                    realized: "0",
+                    unrealized: "6",
+                    archived: false,
+                  },
+                ]
+              : []),
           ],
         }
     await route.fulfill({ json: { ...base, ...line } })
@@ -1050,6 +1070,16 @@ test("statement continues position and signer pages independently", async ({ pag
   await button(page, "Check account access").click()
   await button(page, "Harbor").click()
   const statement = page.getByRole("region", { name: "Account statement" })
+  const inventory = page.getByRole("table", { name: "Shares by asset" })
+  await expect(inventory).toContainText("#19")
+  await expect(page.getByText(/Incomplete positions/)).toBeVisible()
+  await expect(page.getByText(/^No positions/)).toHaveCount(0)
+  await expect(statement).toContainText("Wallet activity")
+  const readsAtSummary = firstReads
+  await button(page, "Redeemable positions").click()
+  await expect(statement).toContainText("REDEEMABLE · 12 shares")
+  await expect(statement.getByRole("heading", { name: "Account statement" })).toBeFocused()
+  expect(firstReads).toBe(readsAtSummary)
   for (const [name, kind] of [
     ["Open positions", "Position"],
     ["Signer trades", "Signer"],
@@ -1429,8 +1459,10 @@ test("private readings expire independently through clock changes and late recov
   await expect(history).toHaveCount(0)
   await expect(cash).toHaveText("126.20 pUSD")
   state.historyAge = 0
-  await retry.click()
+  await retry.focus()
+  await retry.press("Enter")
   await expect(history).toBeVisible()
+  await expect(history).toBeFocused()
   expect([...reads].sort()).toEqual(["funds", "history", "history", "history", "positions"])
   expect(commands).toHaveLength(0)
 

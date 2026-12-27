@@ -86,7 +86,11 @@ export async function offers(signal: AbortSignal) {
     }
     if (account.status === "readable")
       verify(account.operation && account.revision > 0 && end > verified)
-    return { ...account, deadline: displayDeadline(started, verified, end) }
+    return {
+      ...account,
+      label: account.nickname ?? account.label,
+      deadline: displayDeadline(started, verified, end),
+    }
   })
   return { ...data, accounts }
 }
@@ -97,7 +101,8 @@ export async function decide(body: Decision) {
     data.operation === body.operation &&
       data.wallet === body.wallet &&
       data.session === body.session &&
-      data.revision > body.revision
+      data.revision > body.revision &&
+      (body.action !== "rename" || data.nickname === body.label)
   )
   return data
 }
@@ -209,11 +214,29 @@ export async function section(query: Query, signal: AbortSignal, expires: string
       verify(scaled(leg.shares) > 0n && scaled(leg.price) > 0n && scaled(leg.price) < sourceUnit)
     }
   }
-  if (data.positions || data.closed_covered !== undefined || data.portfolio_usdc !== undefined) {
+  if (
+    data.positions ||
+    data.closed_covered !== undefined ||
+    data.redeemable_covered !== undefined ||
+    data.portfolio_usdc !== undefined
+  ) {
     const { positions } = data
     verify(data.section === "positions" && positions && data.closed_covered !== undefined)
     verify(new Set(positions.map((r) => r.state + "/" + r.asset)).size === positions.length)
-    verify(positions.every((p) => p.state !== "OPEN" || scaled(p.shares) >= 0n))
+    verify(positions.every((p) => p.state === "CLOSED" || scaled(p.shares) >= 0n))
+    if (!query.more) {
+      verify(
+        !next.some((link) =>
+          link.feed === "OPEN"
+            ? coverage === "complete"
+            : link.feed === "REDEEMABLE"
+              ? data.redeemable_covered
+              : data.closed_covered
+        )
+      )
+      if (coverage === "complete" || data.redeemable_covered)
+        verify(new Set(positions.map((r) => r.asset)).size === positions.length)
+    }
     if (coverage === "complete") {
       const open = positions.filter((r) => r.state === "OPEN")
       verify(
@@ -223,6 +246,21 @@ export async function section(query: Query, signal: AbortSignal, expires: string
           )
       )
     }
+  }
+  const capacity = data.controlled_funds
+  if (capacity) {
+    verify(
+      data.section === "funds" &&
+        data.closed_only === false &&
+        source &&
+        data.orders &&
+        coverage !== "missing" &&
+        scaled(capacity.available) + scaled(capacity.unposted) + scaled(source.reserved) ===
+          scaled(source.cash) &&
+        new Set(capacity.uncommitted_shares.map((r) => r.asset)).size ===
+          capacity.uncommitted_shares.length &&
+        capacity.uncommitted_shares.every((r) => scaled(r.shares) >= 0n)
+    )
   }
   if (query.section === "funds" && coverage !== "missing" && source) {
     verify(

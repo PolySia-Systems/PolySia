@@ -1,6 +1,13 @@
-import { useSyncExternalStore } from "react"
+import { createContext, useSyncExternalStore } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { offers, unsupported } from "./connections"
+
+export const ApprovalReference = createContext<{
+  subscribe: (listener: () => void) => () => void
+  current: (key: string) => string | null
+  begin: (key: string, intent: string) => boolean
+  resolve: (key: string, intent: string) => void
+} | null>(null)
 
 // Read the deadline synchronously on cache hits. Timers only wake the view, never renew evidence.
 export function useCurrent(deadline?: number) {

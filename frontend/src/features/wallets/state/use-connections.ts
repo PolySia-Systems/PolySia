@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useContext, useState, useEffect, useLayoutEffect, useRef } from "react"
 import { usePage } from "@/platform/workspace/paging"
 import { useAction } from "@/platform/workspace/action"
+export { usePublicText as useLocalName } from "@/platform/workspace/action"
 import { ActivityRequests, useActivityRead } from "./use-activity"
 import { useCurrent, useDirectory } from "@/platform/workspace/use-directory"
 import * as api from "@/platform/workspace/connections"
@@ -130,7 +131,7 @@ export function useConnections(id: string | null, select: (id: string | null) =>
       setChecking(false)
     }
   }
-  async function change(kind: api.Decision["action"]) {
+  async function change(kind: api.Decision["action"], label?: string) {
     if (!row || !scope || busy) return
     const operation = kind === "connect" ? crypto.randomUUID() : row.operation
     if (!operation) return
@@ -145,6 +146,7 @@ export function useConnections(id: string | null, select: (id: string | null) =>
         wallet: row.wallet,
         revision: row.revision,
         action: kind,
+        ...(label ? { label } : {}),
       })
       await records.refetch()
     } finally {
@@ -323,7 +325,7 @@ export function useAccount(lifetime: string, row: api.Access, enabled: boolean, 
     past: enabled && freshHistory && !blocked ? history.data : undefined,
     pageIndex: page?.index ?? 0,
     older: page && freshHistory ? latest(archive, freshArchive) : undefined,
-    pageFailed: !!page && !!archive.error,
+    pageFailed: !!page && !archive.isPending && (!!archive.error || !freshArchive),
     readPage: (index: number) => setPage(snapshot && index ? { snapshot, index } : undefined),
     historyRetained: !!history.error && freshHistory && !blocked,
     waiting: funds.isPending,
@@ -331,12 +333,13 @@ export function useAccount(lifetime: string, row: api.Access, enabled: boolean, 
     checking: history.isPending,
     refreshingFunds: funds.isFetching,
     retryFunds: () => enabled && !blocked && funds.refetch({ cancelRefetch: false }),
+    refreshingPositions: positions.isFetching,
+    retryPositions: () => enabled && !blocked && positions.refetch({ cancelRefetch: false }),
     refreshingHistory: history.isFetching,
     retryHistory: () => enabled && !blocked && history.refetch({ cancelRefetch: false }),
   }
 }
-export function useAccountPage<T>(items: T[]) {
-  const size = 8
+export function useAccountPage<T>(items: T[], size = 8) {
   const paging = usePage(undefined, String(items.length))
   const end = paging.page * size
   return {

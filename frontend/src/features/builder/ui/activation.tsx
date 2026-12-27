@@ -134,14 +134,12 @@ export function ActivationReview({
             Try in Shadow
           </Button>
         </div>
-        {!controlledWallet && (
-          <FundingReview
-            key={saved.id + saved.terms_id}
-            saved={saved}
-            drafts={editor.drafts}
-            reviewAccount={reviewAccount}
-          />
-        )}
+        <FundingReview
+          key={saved.id + saved.terms_id}
+          saved={saved}
+          drafts={editor.drafts}
+          reviewAccount={reviewAccount}
+        />
         <Collapsible>
           <CollapsibleTrigger>Saved simulation assumptions</CollapsibleTrigger>
           <CollapsibleContent>

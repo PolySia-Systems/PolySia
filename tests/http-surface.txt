@@ -30,6 +30,7 @@ POST /api/account-proposal
 POST /api/account-section
 POST /api/activate
 POST /api/allocation-confirm
+POST /api/allocation-result
 POST /api/allocation-review
 POST /api/connect-account
 POST /api/connection

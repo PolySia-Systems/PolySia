@@ -164,7 +164,7 @@ export default function Operations({
                 Account controls require separate access. Check open commitments before stopping a
                 service.
               </p>
-              <a {...wallets}>Review controls in Accounts</a>
+              {!s.moved && <a {...wallets}>Review controls in Accounts</a>}
             </div>
           </Card>
           <section className="grid gap-3">

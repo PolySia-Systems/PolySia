@@ -33,6 +33,7 @@ class Identity(Strict):
 
 
 class Access(Identity):
+    nickname: Name | None = Field(default=None, exclude_if=is_none)
     delegation: Literal["CLOB", "ALL"] | None = Field(default=None, exclude_if=is_none)
     upstream_expiry: Time | None = Field(default=None, exclude_if=is_none)
     operation: Identifier | None
@@ -68,7 +69,8 @@ class Subject(Strict):
 
 class Decision(Subject):
     operation: Identifier
-    action: Literal["connect", "reconcile", "pause", "resume", "revoke", "disconnect", "remove"]
+    action: Literal["connect", "reconcile", "pause", "resume", "revoke", "disconnect", "remove", "rename"]
+    label: Name | None = Field(default=None, exclude_if=is_none)
 
 
 class ExistingAccount(Strict):
@@ -145,6 +147,15 @@ class Allowances(Strict):
     covering_cash: Annotated[int, Field(ge=0, le=4)]
 
 
+class ControlledFunds(Strict):
+    """The isolated receiver attests cash, postings and inventory at a single version."""
+    mandate: Identifier
+    revision: int
+    available: Money
+    unposted: Money
+    uncommitted_shares: Annotated[list[Holding], Field(max_length=100)]
+
+
 class AccountSection(Subject):
     verified_at: Time
     section: Section
@@ -170,6 +181,7 @@ class AccountSection(Subject):
     reached_end: bool = None
     closed_only: bool | None = None
     allowances: Allowances = None
+    controlled_funds: ControlledFunds = None
 
 
 class ExistingConnection(Exception):
@@ -253,6 +265,9 @@ def store(db, peer, subject, entry, status):
 
 
 def decide(peer, subject, *, active=None):
+    if (subject.action=="rename") != (subject.label is not None) or (
+            subject.action=="rename" and not isinstance(peer,Provider)):
+        conflict()
     if isinstance(peer, Provider):
         return peer.change(subject, active)
     action = subject.action
@@ -569,6 +584,7 @@ class Provider:
                     conflict()
                 entry = Access(
                     label=previous.label if previous else "Deposit Wallet …" + grant.wallet[-6:],
+                    nickname=previous.nickname if previous else None,
                     wallet=grant.wallet, signer=grant.address.lower(), network="Polygon", permission="read",
                     delegation=grant.scope,
                     upstream_expiry=grant.valid_until.isoformat() if grant.valid_until else None,
@@ -603,6 +619,12 @@ class Provider:
             entry = selected(self, db, subject, locked=True)
             if not active or not active() or subject.operation != entry.operation:
                 conflict()
+            if subject.action=="rename":
+                if entry.status!="readable" or not subject.label or not subject.label.strip():
+                    conflict()
+                entry.nickname = subject.label.strip()
+                store(db, self, subject, entry, entry.status)
+                return entry
             if subject.action in ("pause", "resume"):
                 if entry.status != "readable" or entry.paused == (subject.action == "pause"):
                     conflict()
@@ -820,14 +842,14 @@ async def statement(grant, section, row, check, result, previous):
                 result.update(coverage="partial", holdings=[])
             result.update(positions=positions, closed_covered=coverage["CLOSED"],
                           redeemable_covered=coverage["REDEEMABLE"])
-            check()
             try:
-                value = await client.get_portfolio_value(user=wallet)
+                value = await optional_fact(lambda api: api.get_portfolio_value(user=wallet), client, check)
+            except UnexpectedResponseError:
+                value = None
+            if value is not None:
                 if value.wallet.lower() != wallet:
                     conflict()
                 result["portfolio_usdc"] = exact(value.value)
-            except (TimeoutError, TransportError, RateLimitError, UnexpectedResponseError):
-                pass
         else:
             checkpoint = await ledger.catch_up(client, wallet, previous, result["observed"], check, row.operation)
             check()

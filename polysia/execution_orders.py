@@ -61,6 +61,78 @@ class ConfirmAllocation(Strict):
     plan: AllocationRequest
     reference: ObservationId
     mandate: Identifier
+    request: Identifier | None = None
+
+
+class AllocationReceipt(Strict):
+    review: AllocationReview
+    request: Identifier | None
+
+
+class AllocationResult(Strict):
+    subject: Subject
+    accepted: AllocationReceipt | None
+    control: Literal["unverified", "stopped", "paused", "expired", "check_orders"]
+
+
+def checked_receipt(evidence, subject, owner, grant):
+    """Reconstruct the original decision independently of today's drafts or available offer."""
+    receipt = AllocationReceipt.model_validate(evidence["allocation"])
+    review = receipt.review
+    plan, limit = review.plan, review.controlled
+    members = {m.draft: dict(leader=m.leader) for m in plan.members}
+    require(limit and len(plan.members)==len(members)
+            and plan.subject.model_copy(update={"revision":subject.revision})==subject
+            and 0<plan.subject.revision<=subject.revision
+            and (owner.operation,owner.wallet,owner.session,owner.signer)==
+                (evidence["grant_revision"],grant.wallet,grant.session,grant.signer)
+            and grant.wallet==subject.wallet and grant.session==subject.session
+            and (plan.maximum,plan.fees)==(evidence["maximum"],grant.fees)
+            and grant.account_usd==evidence["account_usd"]
+            and (grant.account_usd is None or D(plan.maximum)<=D(grant.account_usd))
+            and {m.draft:m.terms for m in plan.members}==grant.strategies
+            and {m.draft:m.weight for m in plan.members}==grant.weights
+            and limit.mandate==grant.reference and limit.run==grant.run
+            and limit.route==grant.route and limit.generation==grant.generation
+            and limit.entries==grant.entries and limit.per_order==grant.per_order
+            and [limit.asset]==grant.assets and limit.manual==grant.manual
+            and limit.host_intervention==grant.host_intervention and limit.expires_ms==grant.expires_ms,
+            "Allocation does not match the original permission")
+    shares = orders.policy.weighted_budgets(plan.maximum, members, grant.weights)
+    require(review.budgets=={k:stamp(v) for k,v in shares.items()}
+            and review.residue==stamp(D(plan.maximum)-sum(shares.values()))
+            and review.reference==allocation_reference(owner,plan,limit),
+            "Allocation evidence changed")
+    return receipt
+
+
+def allocation_reference(owner, plan, limit):
+    facts = plan.model_dump()
+    if limit:
+        facts["controlled"] = limit.model_dump()
+    return instance_stamp(plan.subject.lifetime, "allocation-review-v1", owner.operation, facts)
+
+
+def allocation_result(provider, subject, active):
+    with connect() as db:
+        owner = access.selected(provider, db, subject, locked=True)
+        if owner.status!="readable" or owner.paused or not active():
+            access.conflict()
+        result = AllocationResult(subject=subject, accepted=None, control="unverified")
+        previous = db.execute("""SELECT a.policy,a.paused,a.stopped,e.evidence
+            FROM execution_accounts a JOIN execution_events e USING(wallet)
+            WHERE a.wallet=%s AND a.owner_ref=%s AND a.lifetime=%s AND e.evidence->>'kind'='provision'
+            AND e.evidence->>'grant_revision'=%s AND e.reference=a.policy->>'reference'""",
+            (subject.wallet,provider.actor,subject.lifetime,owner.operation)).fetchone()
+        if previous and "allocation" in previous[3]:
+            policy, paused, stopped, evidence = previous
+            grant = orders.ImmediateMandate.model_validate(policy)
+            result.accepted = checked_receipt(evidence,subject,owner,grant)
+            result.control = ("stopped" if stopped else "paused" if paused else
+                              "expired" if time_ns()//1_000_000>=grant.expires_ms else "check_orders")
+        if not active() or owner!=access.selected(provider,db,subject):
+            access.conflict()
+        return result
 
 
 class Activated(Strict):
@@ -81,6 +153,8 @@ def allocation_review(peer, body, venue=None):
             access.conflict()
         terms, shares = orders.copy_allocation(db, strategies=strategies, wallet=owner.wallet,
             signer=owner.signer, maximum=body.maximum, weights={m.draft: m.weight for m in body.members})
+        ceiling = orders.policy.account_ceiling(terms.values())
+        require(ceiling is None or D(body.maximum)<=ceiling, "Shared limit exceeds a saved account limit")
         require(all((m.revision, m.leader) == (terms[m.draft]["revision"], terms[m.draft]["address"])
                     for m in body.members), "Member identity or revision changed")
         if access.selected(peer, db, body.subject) != owner:
@@ -89,12 +163,9 @@ def allocation_review(peer, body, venue=None):
         if venue and not db.execute("SELECT FROM execution_accounts WHERE wallet=%s",(owner.wallet,)).fetchone():
             if proposed := venue.offer(owner,body):
                 offer = ControlledLimit.model_validate(proposed)
-        facts = body.model_dump()
-        if offer:
-            facts["controlled"] = offer.model_dump()
         return AllocationReview(plan=body, budgets={key: stamp(value) for key,value in shares.items()},
             residue=stamp(D(body.maximum)-sum(shares.values())), decision="disabled",
-            reference=instance_stamp(body.subject.lifetime, "allocation-review-v1", owner.operation, facts),
+            reference=allocation_reference(owner,body,offer),
             **({"controlled":offer} if offer else {}))
 
 
@@ -105,9 +176,73 @@ def verified_funds(provider, subject, active):
     return funds
 
 
+def controlled_funds(provider, venue, subject, funds, active):
+    """Report only a matched, versioned receiver snapshot. This does not authorize an order."""
+    if not funds.source or funds.closed_only is not False:
+        return funds
+    with connect() as db:
+        owner = access.selected(provider,db,subject)
+        if not venue.bound(db,owner):
+            return funds
+    try:
+        peer = venue.receiver(subject)
+        require(peer.actor==provider.actor, "Wrong account scope")
+        private = orders.facts(peer,subject,corroboration=funds)
+        with connect() as db:
+            (revision,_,paused,generation,stopped), row, grant = orders.immediate_state(db,peer,subject)
+            orders.check_order_permission(peer, subject, grant, None, paused, stopped)
+            writer = peer.writer_session()
+            require(row.operation==owner.operation and grant.generation==generation==peer.generation
+                    and orders.canonical_id(writer) and peer.ready_for_dispatch(subject,grant,installed_release())
+                    and grant.activation_ms <= time_ns()//1_000_000 < grant.expires_ms, "Inactive mandate")
+            entries, fills = orders.usage(db,subject.wallet)
+            require(all((state=="closed" or state=="reserved" and a.get("writer")==writer)
+                        and a["mandate"]==grant.reference and a["grant_revision"]==owner.operation
+                        and a["order"]["side"]=="BUY" for _,_,state,_,a in entries), "Pending reconciliation")
+            orders.check_private(peer,subject,private)
+            _, _, available = orders.uncommitted_cash(private,entries,fills)
+            holdings = {h.asset:D(h.shares) for h in private[1].holdings}
+            for asset, shares in private[0].sell_commitments.items():
+                require(holdings.get(asset,D(0)) >= D(shares), "Unverified sale commitments")
+                holdings[asset] -= D(shares)
+            funds.controlled_funds = access.ControlledFunds(mandate=grant.reference, revision=revision,
+                available=stamp(available), unposted=stamp(D(private[0].available)-available),
+                uncommitted_shares=[access.Holding(asset=k,shares=stamp(v)) for k,v in holdings.items()])
+    except (ValueError,TimeoutError,ConnectionError):
+        # A partial receiver must not conceal independently verified provider cash.
+        pass
+    with connect() as db:
+        current = access.selected(provider,db,subject)
+        if (current!=owner or current.status!="readable" or current.paused or not active()
+                or not orders.fresh_provider_cash(funds,subject)):
+            access.conflict()
+    return funds
+
+
 def activate(provider, venue, confirmation, active):
-    """Bind the host offer to a fresh owner decision. No credential reaches the writer."""
+    """An identical retry returns the prior receipt without reopening the grant."""
     validate_mode()
+    def previous():
+        old = allocation_result(provider,confirmation.plan.subject,active).accepted
+        if not old:
+            return None
+        review, limit = old.review, old.review.controlled
+        require(review.plan==confirmation.plan and review.reference==confirmation.reference
+                and limit.mandate==confirmation.mandate, "Another allocation was accepted")
+        return Activated(subject=review.plan.subject,reference=review.reference,mandate=limit.mandate,run=limit.run)
+
+    if saved := previous():
+        return saved
+    try:
+        return provision_allocation(provider,venue,confirmation,active)
+    except ValueError:
+        # Another confirmation could commit while this one awaited provider evidence.
+        if saved := previous():
+            return saved
+        raise
+
+
+def provision_allocation(provider, venue, confirmation, active):
     plan = confirmation.plan
     subject = plan.subject
     funds = verified_funds(provider, subject, active)
@@ -130,10 +265,15 @@ def activate(provider, venue, confirmation, active):
     def verify(db, row, accepted):
         require(provider.actor==receiver.actor and owner==row==access.selected(provider,db,subject)
                 and row.status=="readable" and not row.paused and active() and access.fresh(funds.observed)
-                and accepted==grant and receiver.writer_session()==limit.writer
+                # Provision derives the strictest account ceiling from the same
+                # locked draft digests. It may only further restrict this grant.
+                and accepted==grant.model_copy(update={"account_usd":accepted.account_usd})
+                and (accepted.account_usd is None or D(accepted.maximum)<=D(accepted.account_usd))
+                and receiver.writer_session()==limit.writer
                 and 0<D(accepted.per_order)<=D(accepted.maximum)
                 and accepted.activation_ms<=time_ns()//1_000_000<accepted.expires_ms
                 <=int(datetime.fromisoformat(row.expires).timestamp()*1000), "Controlled permission changed")
+        return AllocationReceipt(review=review,request=confirmation.request).model_dump()
 
     orders.provision(receiver,subject,verify=verify)
     return Activated(subject=subject,reference=review.reference,mandate=grant.reference,run=grant.run)
@@ -334,7 +474,7 @@ def check_mandate(db,peer,body):
     return state, owner, grant
 
 
-def proposal(peer, body, active):
+def proposal(peer, body, active, *, corroboration=None):
     validate_mode()
     with connect() as db:
         _, _, grant = check_mandate(db,peer,body)
@@ -347,7 +487,7 @@ def proposal(peer, body, active):
     approved, proof = orders.review_immediate(peer,body.subject,instruction,body.intent,
         clock=body.clock if isinstance(body,OrderApproval) else None,
         review=body.review if isinstance(body,OrderApproval) else None,active=active,mandate=body.mandate,
-        observed_orders=body.observed_orders)
+        observed_orders=body.observed_orders,corroboration=corroboration)
     return OrderReview(**describe(approved),subject=body.subject,mandate=body.mandate,review=proof,
                        clock=orders.ReviewTime.from_venue(approved["venue"]))
 
@@ -451,13 +591,13 @@ def retire_approval(peer, body, active):
         return body.intent
 
 
-def command(peer, body, active):
+def command(peer, body, active, *, corroboration=None):
     validate_mode()
     refused = None
     if isinstance(body, OrderApproval):
         if not saved_approval(body):
             try:
-                proposal(peer,body,active)
+                proposal(peer,body,active,corroboration=corroboration)
             except ValueError:
                 # Another request may have won the same intent while this
                 # request was collecting its private evidence.

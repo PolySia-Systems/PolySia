@@ -1,12 +1,13 @@
-import { useState, useEffect } from "react"
+import { useState, useEffect, useContext, useSyncExternalStore } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { dollars, exact, unit } from "@/domain/amounts"
 import { section } from "@/platform/workspace/connections"
-import { useDirectory, useCurrent } from "@/platform/workspace/use-directory"
+import { ApprovalReference, useDirectory, useCurrent } from "@/platform/workspace/use-directory"
 import { refused, useAction } from "@/platform/workspace/action"
 import {
   activate,
   allocation,
+  decision,
   type AllocationRequest,
   type AllocationReview,
 } from "../data/allocation"
@@ -35,6 +36,15 @@ function assess(
   )
     return "Enter a positive weight for each leader totaling 100%."
   for (const { saved, weight } of picks) {
+    if (saved.rules?.account_usd && exact(cap) > exact(saved.rules.account_usd)) {
+      return (
+        "Lower the joint cap to " +
+        saved.rules.account_usd +
+        " pUSD or less for " +
+        saved.name +
+        "."
+      )
+    }
     if (saved.policy !== "hold_to_resolution" || saved.rules?.stop_loss || saved.rules?.take_profit)
       return (
         saved.name +
@@ -78,6 +88,31 @@ export function useAllocation(saved: Saved, drafts: Saved[]) {
   const selected = choices.find((a) => a.wallet === wallet)
   const current = useCurrent(selected?.deadline)
   const row = current ? selected : undefined
+  const subject =
+    row && scope
+      ? {
+          wallet: row.wallet,
+          session: row.session,
+          revision: row.revision,
+          lifetime: scope.lifetime,
+        }
+      : undefined
+  const journal = useContext(ApprovalReference)!
+  const book = !!row && !!scope?.order_reviews?.includes(row.wallet)
+  const result = useQuery({
+    queryKey: ["account-section", "allocation-result", subject, book],
+    queryFn: ({ signal }) => decision(subject!, signal),
+    enabled: !!subject && !!scope?.order_reviews,
+    gcTime: 0,
+    retry: false,
+  })
+  const record = subject && !result.isError && !result.isPaused ? result.data : undefined
+  const key = record?.key
+  const pending = useSyncExternalStore(journal.subscribe, () => (key ? journal.current(key) : null))
+  const accepted = record?.data.accepted
+  useEffect(() => {
+    if (key && pending && accepted?.request === pending) journal.resolve(key, pending)
+  }, [accepted, key, pending, journal])
   const changed = picks.some(
     ({ saved: s }) =>
       !drafts.some(
@@ -94,14 +129,9 @@ export function useAllocation(saved: Saved, drafts: Saved[]) {
       ? assess(picks, row, cap, fees)
       : undefined
   const plan =
-    row && scope && !reason
+    subject && !reason
       ? {
-          subject: {
-            wallet: row.wallet,
-            session: row.session,
-            revision: row.revision,
-            lifetime: scope.lifetime,
-          },
+          subject,
           maximum: dollars(cap)!.value,
           fees,
           members: picks.map(({ saved: d, weight }) => ({
@@ -134,13 +164,27 @@ export function useAllocation(saved: Saved, drafts: Saved[]) {
   const fresh = useCurrent(review.data?.cash.validUntil)
   const [submitted, mark] = useState<AllocationReview>()
   const confirm = useAction(async (receipt: AllocationReview) => {
-    if (!fresh || !frozen || receipt !== review.data?.receipt || submitted === receipt)
+    if (
+      !fresh ||
+      !frozen ||
+      receipt !== review.data?.receipt ||
+      submitted === receipt ||
+      !key ||
+      accepted ||
+      book ||
+      result.isFetching
+    )
       throw new Error("Review this account again.")
+    const request = crypto.randomUUID()
+    if (!journal.begin(key, request)) throw new Error("Check the original mandate.")
     mark(receipt)
     try {
-      await activate(receipt)
+      await activate(receipt, request)
+    } catch (error) {
+      if (refused(error)) journal.resolve(key, request)
+      throw error
     } finally {
-      await directory.refetch()
+      await Promise.all([result.refetch(), directory.refetch()])
     }
   })
   function edit(update: () => void) {
@@ -152,7 +196,11 @@ export function useAllocation(saved: Saved, drafts: Saved[]) {
     confirm,
     attempted: submitted && submitted === review.data?.receipt,
     rejected: refused(confirm.error),
-    activated: !!row && scope?.order_reviews?.includes(row.wallet),
+    book,
+    result,
+    receipt: record?.data,
+    unresolved: !!pending && pending !== accepted?.request,
+    canConfirm: !!key && pending === "" && !result.isFetching && !book && !accepted,
     choices,
     row,
     wallet,

@@ -20,11 +20,11 @@ import { MetricValue } from "@/financial/values"
 import { formatDecimal } from "@/financial/decimal"
 import { scaled } from "@/domain/amounts"
 import { utc, observationTime } from "@/platform/format/time"
-import { useConnections, useAccount, type Access } from "../state/use-connections"
+import { useConnections, useAccount, useLocalName, type Access } from "../state/use-connections"
 import { PermissionLayout } from "./permission-layout"
 import { Activity } from "./activity"
 import { Exposure } from "./exposure"
-import { Statement } from "./statement"
+import { Statement, type Inventory } from "./statement"
 import { Orders } from "./orders"
 
 type Connection = ReturnType<typeof useConnections>
@@ -34,7 +34,7 @@ function ExistingAccount({ connection, adding }: { connection: Connection; addin
   const [form, show] = useState<"add" | "replace" | "session" | null>(adding ? "add" : null)
   const [remove, confirm] = useState(false)
   return (
-    <section className="grid gap-3 p-4 border-b">
+    <section className="grid gap-3 px-4 py-2 border-b">
       <div className="flex flex-wrap gap-2">
         <Button disabled={busy} onClick={() => show("add")}>
           Add Polymarket account
@@ -312,7 +312,16 @@ function Cash({
     [cash.source.cash, cash.source.reserved].some((v) => formatDecimal(v).length > 12)
   const missing = !waiting && available == null
   const historyMissing = !checking && past?.history_count == null
-  const positionsMissing = !reading && held?.coverage !== "complete"
+  const positionsMissing = !reading && !held
+  const valuationMissing = held?.positions && held.portfolio_usdc == null
+  const summary = useRef<HTMLParagraphElement>(null)
+  const retryFocus = useRef(false)
+  useLayoutEffect(() => {
+    if (!historyMissing && retryFocus.current) {
+      retryFocus.current = false
+      if (document.activeElement === document.body) summary.current?.focus()
+    }
+  }, [historyMissing])
   return (
     <>
       <div className="flex flex-wrap gap-1 items-baseline justify-between">
@@ -346,20 +355,10 @@ function Cash({
       {held?.portfolio_usdc != null && <p>Portfolio value · {held.portfolio_usdc} USDC</p>}
       {cash?.closed_only === null && <p>Trading restrictions unavailable. Trading is off.</p>}
       {cash?.closed_only != null && (
-        <p>
+        <p className="text-caption">
           {cash.closed_only
             ? "Account limited to closing positions."
-            : "No close-only restriction reported. Fees, settlement and outcome-token permissions still need verification."}{" "}
-          Trading is off.
-        </p>
-      )}
-      {cash?.allowances && (
-        <p>
-          Polymarket reported {cash.allowances.reported} of 4 pUSD allowances.
-          {cash.balance !== null && scaled(cash.balance) > 0n && (
-            <> {cash.allowances.covering_cash} cover the full cash balance.</>
-          )}{" "}
-          An allowance alone cannot establish buying power.
+            : "No close-only restriction reported."}
         </p>
       )}
       {cash && !cash.source && cash.balance !== null && (
@@ -408,7 +407,7 @@ function Cash({
           Review open orders
         </Button>
       )}
-      {(missing || historyMissing || positionsMissing) && (
+      {(missing || historyMissing || positionsMissing || valuationMissing) && (
         <Alert role="group" className="mt-1 mb-0 items-center flex-wrap px-3 py-2 gap-2">
           <CircleAlert aria-hidden />
           <div role="status" className="grid gap-1 flex-1 min-w-[min(100%,8rem)]">
@@ -416,37 +415,92 @@ function Cash({
             {missing && (
               <p>
                 {cash?.source && cash.closed_only !== undefined
-                  ? "Cash and reported orders cannot establish the remaining amount after all commitments and fees."
+                  ? "Fees and commitments need verification."
                   : "Funds or wallet-wide orders are unverified. A reported reserve cannot establish availability."}
               </p>
             )}
             {positionsMissing && <p>Positions unknown.</p>}
+            {valuationMissing && <p>Portfolio value unavailable.</p>}
             {historyMissing && <p>History missing. {missing && "Equity unknown."}</p>}
           </div>
-          {missing && (
-            <Button variant="outline" disabled={facts.refreshingFunds} onClick={facts.retryFunds}>
-              {facts.refreshingFunds ? "Checking funds…" : "Check funds"}
-            </Button>
-          )}
-          {historyMissing && (
-            <Button
-              variant="outline"
-              type="button"
-              disabled={facts.refreshingHistory}
-              focusableWhenDisabled
-              onClick={() => facts.retryHistory()}
-            >
-              {facts.refreshingHistory ? "Checking history…" : "Retry history"}
-            </Button>
-          )}
+          <div className="grid gap-1">
+            {missing && (
+              <Button variant="outline" disabled={facts.refreshingFunds} onClick={facts.retryFunds}>
+                {facts.refreshingFunds ? "Checking funds…" : "Check funds"}
+              </Button>
+            )}
+            {(positionsMissing || valuationMissing) && (
+              <Button
+                variant="outline"
+                disabled={facts.refreshingPositions}
+                onClick={facts.retryPositions}
+              >
+                Check positions
+              </Button>
+            )}
+            {historyMissing && (
+              <Button
+                variant="outline"
+                type="button"
+                disabled={facts.refreshingHistory}
+                focusableWhenDisabled
+                onClick={() => {
+                  retryFocus.current = true
+                  void facts.retryHistory()
+                }}
+                onBlur={(e) => {
+                  if (e.relatedTarget) retryFocus.current = false
+                }}
+              >
+                {facts.refreshingHistory ? "Checking history…" : "Retry history"}
+              </Button>
+            )}
+          </div>
         </Alert>
       )}
-      {checking ? (
-        <p>Checking history…</p>
-      ) : (
-        past?.history_count != null && <p>{past.history_count} history records</p>
-      )}
+      <p
+        role="status"
+        tabIndex={-1}
+        ref={summary}
+        className="empty:hidden focus-visible:outline-2 focus-visible:outline-ring"
+      >
+        {checking
+          ? "Checking history…"
+          : past?.history_count != null && past.history_count + " history records"}
+      </p>
     </>
+  )
+}
+
+function LocalName({ row, connection }: { row: Access; connection: Connection }) {
+  const [name, edit] = useState(row.label)
+  const text = useLocalName()
+  return (
+    <div className="grid gap-1">
+      <InputField
+        name="account-name"
+        label="Local account name"
+        value={name}
+        autoComplete="off"
+        disabled={connection.busy}
+        {...text.field(edit)}
+      />
+      {text.warning && <p role="alert">{text.warning}</p>}
+      <Button
+        variant="outline"
+        disabled={
+          connection.busy ||
+          !!text.warning ||
+          !name.trim() ||
+          name.trim().length > 80 ||
+          name.trim() === row.label
+        }
+        onClick={() => void connection.change("rename", name.trim())}
+      >
+        Save local name
+      </Button>
+      <p>Only this installation uses the name. Check the full wallet before acting.</p>
+    </div>
   )
 }
 
@@ -462,6 +516,7 @@ function Account({
   const { busy, change } = connection
   const [expanded, toggle] = useState(true)
   const orderId = useId()
+  const inspect = useRef<(view: Inventory) => void>(null)
   const active = !busy && !row.paused
   const exercise = !!connection.scope?.exercises?.includes(row.wallet)
   const provider = connection.scope?.mode === "provider"
@@ -470,7 +525,7 @@ function Account({
   return (
     <PermissionLayout
       cash={
-        <div className="grid content-start gap-1.5 min-w-0 p-4 @min-[42rem]:px-7 @min-[42rem]:py-5">
+        <div className="grid content-start gap-1 min-w-0 p-3 @min-[42rem]:px-5">
           {show ? (
             <Cash
               facts={facts}
@@ -493,11 +548,11 @@ function Account({
               </Button>
             </Alert>
           )}
-          <div className="border-t mt-2 pt-2 grid gap-1.5">
+          <div className="border-t mt-1 pt-1 grid gap-1">
             <p className="flex gap-2 text-caption text-muted-foreground">
               <ShieldCheck aria-hidden className="size-4 shrink-0 mt-0.5" />
               {provider
-                ? "Disconnecting ends local reads. Orders may still fill. Manage permissions and orders at Polymarket."
+                ? "Pausing or disconnecting leaves orders open."
                 : "Pausing or revoking does not cancel open orders."}
             </p>
             <div className="flex flex-wrap gap-2">
@@ -535,7 +590,18 @@ function Account({
                       : "Existing owner access. Local expiry does not revoke the provider grant."
                     : "Simulated reads only, at no cost. No trading, cancellation or withdrawals."}
                 </p>
+                {show && facts.cash?.allowances && (
+                  <p>
+                    Polymarket reported {facts.cash.allowances.reported} of 4 pUSD allowances.{" "}
+                    {facts.cash.balance !== null && scaled(facts.cash.balance) > 0n && (
+                      <>{facts.cash.allowances.covering_cash} cover the full cash balance. </>
+                    )}
+                    An allowance alone cannot establish buying power. Verify fees, settlement and
+                    outcome-token permissions at Polymarket.
+                  </p>
+                )}
                 <Details row={row} facts={show ? facts : undefined} />
+                {provider && <LocalName key={row.revision} row={row} connection={connection} />}
               </CollapsibleContent>
             </Collapsible>
             <p className="text-caption text-muted-foreground">
@@ -545,11 +611,19 @@ function Account({
         </div>
       }
       exposure={
-        show && <Exposure facts={facts} orderId={orderId} open={expanded} toggle={toggle} />
+        show && (
+          <Exposure
+            inspect={provider ? (v) => inspect.current?.(v) : undefined}
+            facts={facts}
+            orderId={orderId}
+            open={expanded}
+            toggle={toggle}
+          />
+        )
       }
       decisions={
         <>
-          {show && provider && <Statement facts={facts} />}
+          {show && provider && <Statement facts={facts} ref={inspect} />}
           {show && connection.scope?.order_reviews?.includes(row.wallet) && (
             <Orders
               key={row.wallet + row.session + row.revision}
