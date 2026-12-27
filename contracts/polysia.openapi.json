@@ -4123,6 +4123,51 @@
         "title": "DispatchWindow",
         "type": "object"
       },
+      "DisputedReport": {
+        "additionalProperties": false,
+        "properties": {
+          "authoritative": {
+            "title": "Authoritative",
+            "type": "boolean"
+          },
+          "complete": {
+            "title": "Complete",
+            "type": "boolean"
+          },
+          "fills": {
+            "items": {
+              "$ref": "#/components/schemas/Fill"
+            },
+            "maxItems": 128,
+            "title": "Fills",
+            "type": "array"
+          },
+          "reference": {
+            "format": "uuid",
+            "title": "Reference",
+            "type": "string"
+          },
+          "terminal": {
+            "title": "Terminal",
+            "type": "boolean"
+          },
+          "venue_order": {
+            "pattern": "^0x[0-9a-f]{64}$",
+            "title": "Venue Order",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reference",
+          "venue_order",
+          "authoritative",
+          "terminal",
+          "complete",
+          "fills"
+        ],
+        "title": "DisputedReport",
+        "type": "object"
+      },
       "DraftCreate": {
         "additionalProperties": false,
         "properties": {
@@ -5354,6 +5399,57 @@
           "key"
         ],
         "title": "ExistingAccount",
+        "type": "object"
+      },
+      "Fill": {
+        "additionalProperties": false,
+        "properties": {
+          "balance_verified": {
+            "title": "Balance Verified",
+            "type": "boolean"
+          },
+          "fee": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Fee",
+            "type": "string"
+          },
+          "price": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Price",
+            "type": "string"
+          },
+          "size": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Size",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "pre_broadcast",
+              "matched",
+              "mined",
+              "retrying",
+              "confirmed",
+              "failed"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "trade": {
+            "pattern": "^[a-zA-Z0-9._:-]{1,120}$",
+            "title": "Trade",
+            "type": "string"
+          }
+        },
+        "required": [
+          "trade",
+          "size",
+          "price",
+          "fee",
+          "state",
+          "balance_verified"
+        ],
+        "title": "Fill",
         "type": "object"
       },
       "FillComparison": {
@@ -7628,6 +7724,9 @@
           "condition": {
             "title": "Condition",
             "type": "string"
+          },
+          "disputed_report": {
+            "$ref": "#/components/schemas/DisputedReport"
           },
           "expires_ms": {
             "title": "Expires Ms",

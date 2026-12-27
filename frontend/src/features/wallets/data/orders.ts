@@ -80,6 +80,7 @@ export function checkedOrders(subject: Subject, data: OrderBook) {
     owners = new Map<string, string>()
   for (const order of data.records) {
     terms(data, order)
+    if (order.disputed_report) verify(order.status === "disputed")
     let principal = 0n,
       fees = 0n
     const reserve = exact(order.reserve)

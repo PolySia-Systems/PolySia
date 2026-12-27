@@ -5,6 +5,7 @@ import { ChoiceMenu } from "@/components/controls"
 import { useOrders, type Subject, type OrderTerms } from "../state/use-orders"
 
 import { observationTime } from "@/platform/format/time"
+import { download } from "@/platform/format/download"
 
 const time = (ms: number) => observationTime(ms, "UTC", true)
 const id = () => crypto.randomUUID()
@@ -112,6 +113,33 @@ export function Orders({ subject }: { subject: Subject }) {
         Account cap {book.maximum} pUSD · Committed {book.committed} · Per order {book.per_order} ·
         Fee limit {book.fee_limit}
       </p>
+      {book.records.length > 0 && (
+        <Button
+          variant="outline"
+          className="w-fit"
+          onClick={() => {
+            const report = {
+              environment: "controlled",
+              currency: "pUSD",
+              wallet: subject.wallet,
+              installation: subject.lifetime,
+              mandate: book.mandate,
+              run: book.run,
+              revision: book.revision,
+              maximum: book.maximum,
+              committed: book.committed,
+              members: book.members,
+              records: book.records,
+            }
+            download(
+              new Blob([JSON.stringify(report, null, 2)], { type: "application/json" }),
+              "polysia-controlled-orders.json"
+            )
+          }}
+        >
+          Download controlled orders
+        </Button>
+      )}
       <p>
         Controlled clock · Permission expires {time(book.expires_ms)}. Stopping prevents new
         decisions. Submitted orders may still fill. No automatic close or restart.
@@ -287,6 +315,28 @@ export function Orders({ subject }: { subject: Subject }) {
             Reserved {r.reserve} pUSD
           </h3>
           <Terms order={r} />
+          {r.status === "disputed" && (
+            <Alert>
+              <p>
+                Unresolved report. Increases are held. Committed funds exclude unverified changes.
+                Check the original order before acting.
+              </p>
+              {r.disputed_report && (
+                <>
+                  <p>
+                    Reported order {r.disputed_report.venue_order} · Dispute{" "}
+                    {r.disputed_report.reference}
+                  </p>
+                  {r.disputed_report.fills.map((fill, i) => (
+                    <p key={i}>
+                      Reported {fill.size} shares at {fill.price} pUSD · Fee {fill.fee} pUSD · Trade{" "}
+                      {fill.trade} · {fill.state}
+                    </p>
+                  ))}
+                </>
+              )}
+            </Alert>
+          )}
           <p>
             Intent <code>{r.intent}</code>
           </p>

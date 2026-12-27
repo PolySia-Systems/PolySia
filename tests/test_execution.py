@@ -166,7 +166,7 @@ class SpendReceiver(Receiver):
                              limit="0.50",nominal=nominal,maximum="6.00")
 
 
-def stopped_provider(mixed, settled=False):
+def stopped_provider(mixed, settled=False, inspect_receipt=None):
     peer = SpendReceiver()
     leader = "0x77777777"+uuid4().hex
     drafts = []
@@ -203,6 +203,8 @@ def stopped_provider(mixed, settled=False):
                 fills=[dict(trade=trade,price="0.4",size=size,fee=fee,state="confirmed",balance_verified=True)])
             desk.recover(peer,desk.ReconcileOrder(subject=subject,intent=key,operation=ref(),
                                                 action="reconcile",mandate=peer.grant.reference))
+            if inspect_receipt:
+                inspect_receipt(peer,subject,key)
         run.hold_copy(peer,subject,ref(),peer.grant.run,member=copied.draft)
     with connect() as db:
         owner = access.selected(peer,db,subject)
@@ -263,6 +265,29 @@ class Execution(TestCase):
     def reserve(self):
         self.peer.venue = observation(self.peer,self.leader)
         return run.reserve(self.peer,self.subject,self.key,self.peer.venue)
+
+    def test_conflicting_excess_report_remains_visible_without_credit_or_retry(self):
+        from polysia import execution_orders as desk
+        def unexpected(peer,subject,key):
+            before = desk.report(peer,subject)
+            changed = peer.readback(subject,key)
+            changed["fills"][0]["size"] = changed["cumulative"] = "12.60"
+            peer.readback = lambda *_:changed
+            for _ in range(2):
+                with self.assertRaises(run.Withheld):
+                    desk.recover(peer,desk.ReconcileOrder(subject=subject,intent=key,operation=ref(),
+                        action="reconcile",mandate=peer.grant.reference))
+            after = desk.report(peer,subject)
+            self.assertEqual(after.committed,before.committed)
+            disputed, = [r for r in after.records if r.status=="disputed"]
+            self.assertEqual(disputed.disputed_report.fills[0].size,"12.60")
+            self.assertNotEqual(disputed.fills[0].quantity,"12.60")
+            self.assertNotIn(key,desk.pending())
+            with connect() as db:
+                self.assertEqual(db.execute("""SELECT count(*) FROM execution_events
+                                WHERE intent=%s AND evidence->>'kind'='conflict'""",(key,)).fetchone(),(1,))
+        peer,_ = stopped_provider(True,True,unexpected)
+        self.addCleanup(self.cleanup,peer)
 
     def test_provider_recovery_keeps_manual_and_member_identity_without_authority(self):
         from contextlib import nullcontext

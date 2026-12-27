@@ -91,10 +91,20 @@ class ExecutionLeg(Strict):
     side: Literal["BUY"]
 
 
+class DisputedReport(Strict):
+    reference: Identifier
+    venue_order: orders.VenueHash
+    authoritative: bool
+    terminal: bool
+    complete: bool
+    fills: Annotated[list[orders.Fill],Field(max_length=128)]
+
+
 class OrderRecord(OrderTerms):
     status: Literal["reserved","uncertain","partial","settling","disputed","closed","withheld"]
     reserve: Money
     fills: list[ExecutionLeg]
+    disputed_report: DisputedReport = None
 
 
 class OrderBook(Strict):
@@ -131,6 +141,19 @@ def describe(approved):
                 quote_ms=order["book"]["source_ms"], expires_ms=approved["venue"]["expires_ms"])
 
 
+def disputed_report(db,key,approved):
+    """Keep actual reported effects separate from the verified journal and its reserve."""
+    hold = orders.conflict(db,key)
+    orders.check_conflict(hold,approved)
+    if not hold["reported"]:
+        return {}
+    reply = orders.ProviderReadback.model_validate(hold["reported"])
+    if not orders.same_condition(reply.condition,approved["condition"]) or reply.asset!=approved["order"]["asset"]:
+        return {}
+    return dict(disputed_report=DisputedReport(reference=hold["reference"],venue_order=reply.venue_order,
+        authoritative=reply.authoritative,terminal=reply.terminal,complete=reply.complete,fills=reply.fills))
+
+
 def report(peer, subject):
     with connect() as db:
         state, owner, grant = orders.immediate_state(db,peer,subject)
@@ -159,7 +182,8 @@ def report(peer, subject):
             require(approved["subject"]["lifetime"]==subject.lifetime and approved["grant_revision"]==owner.operation
                     and approved["mandate"]==grant.reference, "Account history requires separate recovery")
             records.append(OrderRecord(**describe(approved), status=status,reserve=stamp(reserve),
-                                       fills=list(fills.get(key,{}).values())))
+                                       fills=list(fills.get(key,{}).values()),
+                                       **(disputed_report(db,key,approved) if status=="disputed" else {})))
             used += orders.commitment(key,reserve,fills)
         return OrderBook(subject=subject,mandate=grant.reference,run=grant.run,revision=revision,
             controlled=True,ready=ready,paused=paused,stopped=stopped,manual=grant.manual,

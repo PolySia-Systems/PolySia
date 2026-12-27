@@ -1129,6 +1129,25 @@ test("manual order review is invalid after edits on either side of the response"
   await review.click()
   await approve.click()
   await expect(page.getByText(/settled · 12.50 shares/)).toBeVisible()
+  const file = page.waitForEvent("download")
+  await button(page, "Download controlled orders").click()
+  const exportText = await (await (await file).createReadStream()).toArray()
+  const report = JSON.parse(Buffer.concat(exportText).toString())
+  expect(report).toMatchObject({
+    currency: "pUSD",
+    environment: "controlled",
+    records: [
+      {
+        nominal: "10",
+        signed: "5",
+        unit: "pUSD",
+        fee: "0.05",
+        maximum: "5.05",
+        fills: [{ quantity: "12.50", price: "0.40", fee: "0.05", cost: "5.05" }],
+      },
+    ],
+  })
+  expect(JSON.stringify(report)).not.toContain(account.session)
   expect(approvals).toEqual(["5.05"])
 })
 
