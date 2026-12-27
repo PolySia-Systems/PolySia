@@ -1,7 +1,9 @@
 import { execFileSync } from "node:child_process"
 import { request, test as base, type Page, type APIRequestContext } from "@playwright/test"
 import { sample } from "./observations.ts"
-import { verifyOrigin } from "./target.mjs"
+import { mkdirSync, rmdirSync } from "node:fs"
+import { join } from "node:path"
+import { setTimeout as delay } from "node:timers/promises"
 
 export { expect, type Locator, type Page, type TestInfo, type Request } from "@playwright/test"
 
@@ -10,8 +12,28 @@ export { expect, type Locator, type Page, type TestInfo, type Request } from "@p
 type Headers = Record<string, string>
 let access: Promise<Headers> | undefined
 async function authenticate(url: string): Promise<Headers> {
+  const directory = process.env.POLYSIA_TEST_ENTRY
+  if (!directory) throw Error("Missing verified installation")
+  const lock = join(directory, "sign-in")
+  const until = performance.now() + 15000
+  for (;;) {
+    try {
+      mkdirSync(lock)
+      break
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST" || performance.now() >= until)
+        throw error
+      await delay(50)
+    }
+  }
+  try {
+    return await openSession(url)
+  } finally {
+    rmdirSync(lock)
+  }
+}
+async function openSession(url: string): Promise<Headers> {
   const origin = new URL(url).origin
-  await verifyOrigin(origin)
   const project = process.env.POLYSIA_TEST_PROJECT!
   const command = ["exec", project + "-app-1", "python", "-m", "polysia.api.owner", "issue"]
   const raw = execFileSync("docker", command, {
@@ -20,7 +42,17 @@ async function authenticate(url: string): Promise<Headers> {
   })
   const [installation, code] = raw.trim().split(" ")
   const health = await fetch(origin + "/health", { redirect: "error" })
-  if (health.status !== 200 || health.headers.get("X-PolySia-Installation") !== installation)
+  const target = await health.json()
+  if (
+    health.status !== 200 ||
+    health.headers.get("X-PolySia-Installation") !== installation ||
+    target.application !== "polysia" ||
+    !target.ready ||
+    target.environment !== project ||
+    target.mode !== "shadow" ||
+    target.live_enabled !== false ||
+    target.release?.source_revision !== process.env.POLYSIA_TEST_REVISION
+  )
     throw Error("QA console and HTTP installation differ")
   const signIn = await fetch(origin + "/api/sign-in", {
     method: "POST",
