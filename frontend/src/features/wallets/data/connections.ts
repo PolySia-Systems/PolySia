@@ -98,7 +98,7 @@ export async function section(query: Query, signal: AbortSignal, expires: string
   verify(new Set(data.holdings.map((h) => h.asset)).size === data.holdings.length)
   verify((data.section === "positions" && coverage === "complete") || data.holdings.length === 0)
   verify((data.section === "history" && coverage === "complete") === (data.history_count !== null))
-  if (query.section === "funds" && coverage !== "missing") {
+  if (query.section === "funds" && coverage !== "missing" && source) {
     verify(
       source &&
         source.wallet === query.wallet &&
@@ -144,6 +144,7 @@ export async function section(query: Query, signal: AbortSignal, expires: string
     verify(
       data.sell_commitments === null &&
         data.orders === null &&
+        (query.section !== "funds" || coverage === "missing") &&
         source === null &&
         balance === null &&
         available === null

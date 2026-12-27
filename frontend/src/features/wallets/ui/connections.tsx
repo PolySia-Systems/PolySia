@@ -311,6 +311,12 @@ function Cash({
           Trading is off.
         </p>
       )}
+      {cash && !cash.source && cash.balance !== null && (
+        <p>
+          Cash <MetricValue kind="amount" value={cash.balance} /> pUSD · {utc(cash.observed)}.
+          Commitments unknown. Trading is off.
+        </p>
+      )}
       {cash?.source && (
         <dl
           className={
