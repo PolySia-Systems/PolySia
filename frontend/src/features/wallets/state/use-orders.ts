@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react"
+import { useMemo, useRef, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { useAction } from "@/platform/workspace/action"
 import * as api from "../data/orders"
@@ -17,7 +17,10 @@ export function useOrders(subject: api.Subject) {
   const [maximum, setMaximum] = useState("")
   const [asset, setAsset] = useState("")
   const generation = useRef(0)
-  const [approved, show] = useState<Awaited<ReturnType<typeof api.prepare>>>()
+  const [reviewed, show] = useState<{
+    context: { scope: string }
+    result: Awaited<ReturnType<typeof api.prepare>>
+  }>()
   function discard() {
     generation.current++
     show(undefined)
@@ -40,12 +43,9 @@ export function useOrders(subject: api.Subject) {
     book?.assets,
     !!read.error,
   ])
-  useLayoutEffect(() => {
-    discard()
-    return () => {
-      generation.current++
-    }
-  }, [scope])
+  // A return to identical wallet and mandate values still starts a new review.
+  const context = useMemo(() => ({ scope }), [scope])
+  const approved = reviewed?.context === context ? reviewed.result : undefined
   const input = approved?.body.instruction
   const proposal =
     input &&
@@ -69,7 +69,7 @@ export function useOrders(subject: api.Subject) {
       intent: id(),
       instruction,
     })
-    if (pending === generation.current) show(result)
+    if (pending === generation.current) show({ context, result })
   })
   const commit = useAction(async (command: Parameters<typeof api.commit>[0]) => {
     if ("body" in command && command !== proposal) throw new Error("Review changed.")
