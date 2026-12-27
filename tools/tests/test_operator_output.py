@@ -57,9 +57,13 @@ class OperatorContract(unittest.TestCase):
         health = dict(application="polysia", environment="polysia-qa", ready=True,
                       mode="shadow", live_enabled=False)
 
+        target = "a" * 32
+        token = "b" * 64
+
         def reply(data, status=200):
             response = BytesIO(json.dumps(data).encode())
             response.status = status
+            response.getheader = lambda name: target
             return response
 
         def directory(*rows):
@@ -80,10 +84,12 @@ class OperatorContract(unittest.TestCase):
                 ("bad revision", [directory(), reply(dict(saved, revision=True)), directory()], None),
             ):
                 with (self.subTest(name=name), patch.object(sys, "argv", argv),
+                      patch.object(import_watch, "getpass", return_value="1" * 16),
+                      patch.object(sys.stdin, "isatty", return_value=True),
                       patch.object(import_watch, "uuid4", return_value=command["id"]),
                       patch.object(import_watch, "HTTPConnection") as factory, redirect_stdout(StringIO()) as out):
                     client = factory.return_value
-                    client.getresponse.side_effect = [reply(health), *responses]
+                    client.getresponse.side_effect = [reply(health), reply(dict(installation=target, bearer=token)), *responses]
                     if message:
                         import_watch.main()
                         self.assertIn(message, out.getvalue())
@@ -92,9 +98,14 @@ class OperatorContract(unittest.TestCase):
                             import_watch.main()
                         self.assertEqual(out.getvalue(), "")
                     writes = [(url, json.loads(body)) for method, url, body, _ in
-                              (call.args for call in client.request.call_args_list) if method == "POST"]
+                              (call.args for call in client.request.call_args_list[2:]) if method == "POST"]
+                    self.assertEqual(client.request.call_args_list[1].args[1], "/api/sign-in")
+                    for call in client.request.call_args_list[2:]:
+                        self.assertEqual(call.args[3]["Authorization"], "Bearer " + token)
+                        self.assertEqual(call.args[3]["X-PolySia-Installation"], target)
+                    self.assertNotIn(token, out.getvalue())
                     self.assertEqual(writes, [] if name == "existing" else [("/api/watch", command)])
-                    self.assertEqual(client.request.call_count, 1 + len(responses))
+                    self.assertEqual(client.request.call_count, 2 + len(responses))
                     self.assertNotIn(address, out.getvalue())
 
     def test_real_loopback_status_and_json(self):

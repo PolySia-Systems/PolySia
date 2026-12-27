@@ -48,10 +48,12 @@ Builds the locked runtime, initializes PostgreSQL and starts the app, worker and
 In the authorized laptop PowerShell checkout:
 
 ```powershell
-.\tools\connect.ps1 -Server YOUR_SSH_ALIAS
+.\tools\connect.ps1 -Server YOUR_SSH_ALIAS -CreateShortcut
 ```
 
-Keep the terminal open to forward the workspace and monitoring; Ctrl+C disconnects. For workspace only: `ssh -NT -L 127.0.0.1:18765:127.0.0.1:18765 YOUR_SSH_ALIAS`.
+Use an SSH host you have independently verified. Match the workspace suffix in the private window before entering the two-minute owner code. The desktop shortcut remembers the installation and opens a new connection without storing credentials. Keep the connection window open. Choose Retry for another sign-in or sign out in the browser and choose Cancel to disconnect. Use `-Monitoring` to also forward the next port for private monitoring. A busy port or changed installation requires verification before you continue.
+
+On the protected installation console, `python3 tools/ops.py owner issue` gives one sign-in code. Use `python3 tools/ops.py owner revoke` to invalidate outstanding codes and workspace sessions. These commands do not change provider permissions or stop background work. Browser access ends on reload or after an hour. Use a fresh code before connecting an account.
 
 1. Verify [health](http://127.0.0.1:18765/health): expected project, revision, readiness, Shadow mode and disabled Live. [Check both running images](docs/project-state.md#verify-an-authorized-installation) if uncertain.
 2. Open the [workspace](http://127.0.0.1:18765/). Discovery compares public standings; Library retains evidence and notes; Settings owns preferences; Wallets watches public addresses; Builder manages drafts and Independent runs; Forward & Replay shares simulated budgets.
@@ -59,7 +61,8 @@ Keep the terminal open to forward the workspace and monitoring; Ctrl+C disconnec
 
 ## Find and revisit a trader
 
-- In Discovery, choose scope, sorting and comparison picks (up to three Predictions wallets). **/** filters locally; Escape clears. **Find a wallet** is a distinct provider lookup. **Return to ranking** restores compatible saved picks.
+- In Discovery, choose scope, sorting and comparison picks (up to three Predictions wallets). **/** filters locally. Escape clears. **Find a trader** searches public profiles and addresses. **Return to ranking** restores compatible saved picks.
+- **Start with a budget** checks up to three new Predictions wallets with reported volume per page, across at most four pages. Confirm a total, an entry allowance and a holding preference. Review the original observation in Builder before refreshing. A sampled fit does not guarantee a fill.
 - **Buyer research**: Standard, Advanced, All 17, Customize, Focus table, starred subset, original order and Data notes expose the observed sample and its limits. A dash means unavailable. Compare dates and terms; **Without best day** excludes each trader’s own best day from compatible 14 completed UTC days; not a new simulation. **Inspect matching days** aligns compatible dates.
 - Review **Scope and limits** before a search; initial check covers up to 100 all-time and 100 weekly Predictions entries and 500 public trade records. “Outside” means absent from both observed lists, not the population. Search once or use bounded cycles, including optional outcomes/history. Inspect an interrupted search receipt; cap changes pause future work, resume is explicit, and retirement retains saved decisions and journals. Open existing checks without starting another search. For a local copy test, connect the [authorized recording source](docs/acceptance.md#automatic-copy-checks), choose ≥3 checks with spare attempts, select **Simulate copying with local recordings**, review per-run budget/entry/run limit and start. Outcomes and history also use public attempts; the worker continues after you leave.
 - Use **Save research**, then **Check budget in Builder** and **Save budget evidence** to retain dated observations. Public samples alone cannot prove copy viability. [Selection and source semantics](docs/api/selection-review.md) · [Interaction requirements](docs/product-interaction-requirements.md).
@@ -93,7 +96,7 @@ python3 tools/ops.py status --json
 
 `python3 tools/ops.py stop` retains data. Diagnose with `docker compose ps`, `docker compose logs --tail 60 app` or `python3 tools/ops.py --help`. Set `NO_COLOR=1` for plain output. Verify the embedded revision and service identity; a working-copy build is unversioned. For monitoring see [diagnostics](docs/operations/monitoring.md).
 
-Optional public wallet bookmarks: on the authorized tunnel run `python3 tools/import_watch.py --file PATH` with a local JSON object containing only `trading_wallet` and `label`. Verify the exact bookmark before retrying an unconfirmed write; the importer never retries a write.
+For public wallet bookmarks, run `python3 tools/import_watch.py --file PATH` on the authorized tunnel with a local JSON object containing only `trading_wallet` and `label`. Match the suffix and use a new one-time owner code at the masked prompt. Verify the exact bookmark before retrying an unconfirmed write. The importer never retries a write.
 
 ## Shadow operator commands
 

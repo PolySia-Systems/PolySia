@@ -10,7 +10,9 @@ param(
     [int] $Port = 18765,
     [ValidatePattern('^[0-9a-f]{32}$')]
     [string] $Installation,
-    [switch] $CreateShortcut
+    [switch] $CreateShortcut,
+    [switch] $Monitoring,
+    [switch] $VerifyOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -53,7 +55,12 @@ try {
     $occupied = Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue
     if ($occupied) { throw 'Close the previous connection or choose an unused port.' }
     $forward = "127.0.0.1:" + $Port + ":127.0.0.1:" + $Port
-    $argsList = $common + @('-NT','-o','ExitOnForwardFailure=yes','-L',$forward,$Server)
+    $argsList = $common + @('-NT','-o','ExitOnForwardFailure=yes','-L',$forward)
+    if ($Monitoring) {
+        $monitorPort = $Port + 1
+        $argsList += @('-L',"127.0.0.1:${monitorPort}:127.0.0.1:${monitorPort}")
+    }
+    $argsList += $Server
     $tunnel = Start-Process -FilePath $ssh -ArgumentList $argsList -PassThru -WindowStyle Hidden
     for ($i=0; $i -lt 40 -and !$tunnel.HasExited; $i++) {
         $listener = Get-NetTCPConnection -LocalAddress '127.0.0.1' -LocalPort $Port -State Listen -ErrorAction SilentlyContinue
@@ -67,11 +74,10 @@ try {
     if ($target -cnotmatch '^[a-f0-9]{32}$' -or ($Installation -and $target -cne $Installation)) {
         throw 'The installation changed. Verify the destination before reconnecting.'
     }
-    $issued = & $ssh @common -o ClearAllForwardings=yes $Server docker exec "$Project-app-1" python -m polysia.api.owner issue
-    if ($LASTEXITCODE -ne 0 -or $issued -isnot [string] -or $issued -cnotmatch "^$target ([0-9a-f]{16})$") {
-        throw 'Owner access could not be confirmed on the SSH target.'
+    if ($VerifyOnly) {
+        Write-Output "Verified private workspace $($target.Substring(24)). No owner code issued."
+        return
     }
-    $code = $Matches[1]
     if ($CreateShortcut) {
         $desktop = [Environment]::GetFolderPath('DesktopDirectory')
         $path = Join-Path $desktop "PolySia $Project $($target.Substring(24)).lnk"
@@ -80,22 +86,33 @@ try {
             $shortcut.TargetPath = (Get-Process -Id $PID).Path
             $shortcut.Arguments = '-NoProfile -WindowStyle Hidden -File "' + $PSCommandPath +
                 '" -Server ' + $Server + ' -Project ' + $Project + ' -Port ' + $Port + ' -Installation ' + $target
+            if ($Monitoring) { $shortcut.Arguments += ' -Monitoring' }
             $shortcut.Save()
         }
     }
-    Start-Process -FilePath "$origin/"
-    $answer = [Windows.Forms.MessageBox]::Show(
+    do {
+        if ($tunnel.HasExited -or (Get-WorkspaceIdentity) -cne $target) {
+            throw 'The verified tunnel ended. Reopen the original private connection.'
+        }
+        $issued = & $ssh @common -o ClearAllForwardings=yes $Server docker exec "$Project-app-1" python -m polysia.api.owner issue
+        if ($LASTEXITCODE -ne 0 -or $issued -isnot [string] -or $issued -cnotmatch "^$target ([0-9a-f]{16})$") {
+            throw 'Owner access could not be confirmed on the SSH target.'
+        }
+        $code = $Matches[1]
+        Start-Process -FilePath "$origin/"
+        $answer = [Windows.Forms.MessageBox]::Show(
         "Workspace $($target.Substring(24)). Match this number before signing in." + [Environment]::NewLine +
         "One-time owner code (two minutes)  $code" + [Environment]::NewLine +
         'Choose OK after signing in. Close this connection from the next window.',
         'PolySia private connection', 'OKCancel')
-    $issued = $code = $Matches = $null
-    if ($answer -eq 'OK') {
-        [void][Windows.Forms.MessageBox]::Show(
-            'Keep this window open while using PolySia. Sign out in your browser before disconnecting. Server work may continue.',
-            'PolySia · OK to disconnect')
-    }
+        $issued = $code = $Matches = $null
+        if ($answer -ne 'OK') { break }
+        $answer = [Windows.Forms.MessageBox]::Show(
+            'Keep this window open while using PolySia. Retry opens a new sign-in. Sign out before choosing Cancel to disconnect. Server work may continue.',
+            'PolySia private connection', 'RetryCancel')
+    } while ($answer -eq 'Retry')
 } catch {
+    if ($VerifyOnly) { throw 'Private workspace verification failed.' }
     [void][Windows.Forms.MessageBox]::Show(
         'Could not verify this private workspace. Check the SSH host, local port and installation. Reopen the original shortcut.',
         'PolySia connection unavailable')
