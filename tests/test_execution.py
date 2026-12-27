@@ -352,6 +352,44 @@ class Execution(TestCase):
             self.assertEqual(run.original(db,subject,key)[0],"withheld")
             self.assertEqual(run.usage(db,subject.wallet)[0],[])
 
+    def test_dispatch_after_unrelated_claim_released_preserves_the_original_limit(self):
+        from polysia import execution_orders as desk
+        other = "0x77888888"+uuid4().hex
+        save_selection(dict(address=other,name="Different"))
+        drafts = [save_draft(dict(id=ref(),revision=0,name="Weighted",address=leader,
+                  budget_usd="10.01",entry_usd="3.00",policy="hold_to_resolution"))
+                  for leader in (self.leader,other)]
+        for manual in (False,True):
+            with self.subTest(manual=manual):
+                peer = SpendReceiver()
+                self.addCleanup(self.cleanup,peer)
+                subject = peer.offer(drafts,maximum="10.01",weights={drafts[0]["id"]:"60",drafts[1]["id"]:"40"})
+                keys = [ref(),ref()]
+                for index, draft in enumerate(drafts):
+                    instruction = peer.manual("4") if manual and index else run.CopyBuy(draft=draft["id"],
+                        signal=action(START+240000,id="paired",leader=draft["address"],asset="8090",
+                                      price="0.50",complete=True,outcome_index=0))
+                    a,proof = run.review_immediate(peer,subject,instruction,keys[index])
+                    run.review_immediate(peer,subject,instruction,keys[index],review=proof)
+                self.assertEqual(D(a["available"]),D("6.000300"))
+                run.hold_copy(peer,subject,ref(),peer.grant.run,member=None if manual else drafts[0]["id"],stop=manual)
+                def send(order, gate):
+                    return gate.authorize(order,order["id"],order["size"],order["limit"])
+                peer.cash = "4.00"
+                with self.assertRaisesRegex(run.Withheld,"Insufficient"):
+                    desk.deliver(peer,keys[1],send)
+                peer.cash = "12.00"
+                self.assertTrue(desk.deliver(peer,keys[1],send))
+                with self.assertRaises(run.Withheld):
+                    desk.deliver(peer,keys[1],send)
+                self.assertEqual(peer.admissions,[keys[1]])
+                self.assertNotIn(keys[1],desk.pending())
+                with connect() as db:
+                    self.assertEqual(run.original(db,subject,keys[0])[0],"withheld")
+                    self.assertEqual(run.original(db,subject,keys[1]),("uncertain",a))
+                    self.assertEqual(db.execute("""SELECT evidence->>'available' FROM execution_events
+                        WHERE intent=%s AND evidence->>'kind'='dispatch'""",(keys[1],)).fetchall(),[("9.00",)])
+
     def test_native_signed_ioc_one_post_after_425_429_server_error_or_disconnect(self):
         import json
         from pathlib import Path

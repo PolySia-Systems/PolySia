@@ -993,7 +993,12 @@ class ImmediateAdmission:
                 fresh = immediate_approval(db, self.peer, self.subject, self.instruction,
                                            client_id, private, prior=self.approved)
                 status, stored = original(db, self.subject, client_id)
-                require(status == "reserved" and stored == fresh == self.approved,
+                # The original observation stays in the review. Unlike the signed limits,
+                # spendable headroom can grow when a different queued claim is withheld.
+                # immediate_approval has already enforced all current limits under the lock.
+                require(status == "reserved" and stored == self.approved
+                        and D(fresh["available"]) >= D(stored["available"])
+                        and dict(fresh,available=stored["available"]) == stored,
                         "Final evidence differs from the reserved intent")
                 expected = approval_stamp(self.subject.lifetime, stored)
                 require(db.execute("""SELECT evidence->>'review' FROM execution_events
@@ -1002,6 +1007,7 @@ class ImmediateAdmission:
                         "Missing approval receipt")
                 commit_dispatch(db, stored, intent, client_id, size, price,
                     dict(client_id=client_id, signed=intent["signed"], session=self.subject.session,
+                         available=fresh["available"],
                          grant_revision=stored["grant_revision"], at=stored["venue"]["latest_ms"],
                          route_check=stored["venue"]["restriction"]))
             self.accepted = True
