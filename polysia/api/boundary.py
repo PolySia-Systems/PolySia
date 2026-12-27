@@ -178,14 +178,13 @@ class Operation(APIRoute):
                     access = request.app.state.owner
                     protected = self.include_in_schema and scope not in ("health", "signIn")
                     if request.app.state.installed and protected:
-                        if not access or not access.verify(
-                            request.headers, fresh=scope in ("prepareBackup", "requestRelease", "connectAccount")
-                        ):
+                        fresh = scope in ("prepareBackup", "requestRelease", "connectAccount")
+                        if not access or not access.verify(request.headers, fresh=fresh):
                             response = problem(403, "Sign in to the intended workspace with a new owner code.")
                             if access:
                                 response.headers["X-PolySia-Installation"] = access.installation
                             return finish(response, started)
-                        request.state.owner_active = lambda: access.verify(request.headers)
+                        request.state.owner_active = lambda: access.verify(request.headers, fresh=fresh)
                     response = await handle(bounded)
                     if request.app.state.installed and protected and scope != "signOut" and not request.state.owner_active():
                         if scope == "prepareBackup" and hasattr(response, "resources"):

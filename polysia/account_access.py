@@ -2,7 +2,8 @@
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from operator import is_none
-from threading import RLock
+from threading import RLock, Timer
+from time import monotonic
 from uuid import uuid4
 from typing import Annotated, Literal
 
@@ -210,9 +211,9 @@ def store(db, peer, subject, entry, status):
                    values)
 
 
-def decide(peer, subject):
+def decide(peer, subject, *, active=None):
     if isinstance(peer, Provider):
-        return peer.change(subject)
+        return peer.change(subject, active)
     action = subject.action
     with connect() as db:
         entry = selected(peer, db, subject, locked=True)
@@ -384,7 +385,32 @@ class Provider:
 
     def __init__(self):
         self._grants = {}
+        self._timers = {}
         self._lock = RLock()
+
+    def discard(self, session):
+        with self._lock:
+            self._grants.pop(session, None)
+            timer = self._timers.pop(session, None)
+            if timer:
+                timer.cancel()
+
+    def close(self):
+        with self._lock:
+            for session in tuple(self._grants):
+                self.discard(session)
+
+    def remember(self, session, expires, grant):
+        # Erase idle credentials even when no browser returns. Use both elapsed and wall time.
+        delay = min(3600, (expires - datetime.now(UTC)).total_seconds())
+        if delay <= 0:
+            conflict()
+        with self._lock:
+            timer = Timer(delay, self.discard, (session,))
+            timer.daemon = True
+            self._grants[session] = (expires, grant, monotonic()+delay)
+            self._timers[session] = timer
+            timer.start()
 
     def permitted(self):
         return True
@@ -392,8 +418,8 @@ class Provider:
     def _grant(self, row):
         with self._lock:
             pair = self._grants.get(row.session)
-            if pair and pair[0] <= datetime.now(UTC):
-                self._grants.pop(row.session)
+            if pair and (pair[0] <= datetime.now(UTC) or monotonic() >= pair[2]):
+                self.discard(row.session)
                 return None
             if pair and (pair[1].wallet, pair[1].address.lower()) == (row.wallet, row.signer):
                 return pair[1]
@@ -478,21 +504,18 @@ class Provider:
                 receipt = ConnectionReceipt(account=entry, cash=exact(Decimal(balance.balance).scaleb(-6)),
                                             currency="pUSD", observed=now.isoformat())
                 check()
-                with self._lock:
-                    self._grants[session] = (expires, grant)
+                self.remember(session, expires, grant)
         except BaseException:
-            with self._lock:
-                self._grants.pop(session, None)
+            self.discard(session)
             raise
         if previous:
-            with self._lock:
-                self._grants.pop(previous.session, None)
+            self.discard(previous.session)
         return receipt
 
-    def change(self, subject):
+    def change(self, subject, active):
         with connect() as db:
             entry = selected(self, db, subject, locked=True)
-            if subject.operation != entry.operation:
+            if not active or not active() or subject.operation != entry.operation:
                 conflict()
             if subject.action in ("pause", "resume"):
                 if entry.status != "readable" or entry.paused == (subject.action == "pause"):
@@ -502,8 +525,7 @@ class Provider:
                 return entry
             if subject.action not in ("remove", "disconnect"):
                 conflict()
-            with self._lock:
-                self._grants.pop(entry.session, None)
+            self.discard(entry.session)
             store(db, self, subject, entry, "revoked")
             if subject.action == "remove":
                 db.execute("DELETE FROM account_access WHERE actor=%s AND lifetime=%s AND wallet=%s",
@@ -531,13 +553,11 @@ class Provider:
         try:
             public_sdk.protected_read(verified_statement(grant, section, row, check, result))
         except public_sdk.AccountRefused:
-            with self._lock:
-                self._grants.pop(row.session, None)
+            self.discard(row.session)
             conflict()
         except RequestRejectedError as error:
             if error.status in (401, 403):
-                with self._lock:
-                    self._grants.pop(row.session, None)
+                self.discard(row.session)
                 conflict()
             raise private_failure() from None
         except WorkspaceError:

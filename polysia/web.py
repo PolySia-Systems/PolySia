@@ -281,6 +281,9 @@ def application(*, installed=False, provider=None, assets_root=graphical.ROOT, s
         try:
             yield
         finally:
+            account_peer = getattr(app.state, "account_peer", None)
+            if isinstance(account_peer, accounts.access.Provider):
+                account_peer.close()
             if app.state.public:
                 await app.state.public[1].close()
             if app.state.perps:

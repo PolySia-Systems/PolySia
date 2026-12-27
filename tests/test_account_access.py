@@ -14,6 +14,18 @@ from tests.qa_database import database_enabled
 
 
 class Coverage(TestCase):
+    def test_idle_credential_erasure_without_a_request(self):
+        peer = account_access.Provider()
+        self.addCleanup(peer.close)
+        peer.remember("short", datetime.now(UTC) + timedelta(milliseconds=250), object())
+        peer.remember("long", datetime.now(UTC) + timedelta(hours=1), object())
+        peer._timers["short"].join(3)
+        self.assertEqual(list(peer._grants), ["long"])
+        self.assertEqual(list(peer._timers), ["long"])
+        peer.close()
+        self.assertFalse(peer._grants)
+        self.assertFalse(peer._timers)
+
     def test_second_session_and_empty_continuation(self):
         peer = Peer()
         def check():
@@ -337,6 +349,17 @@ class InstalledOwner(TestCase):
         restarted.actor = self.peer.actor
         self.app.state.account_peer = restarted
         self.assertEqual([row["status"] for row in self.directory()["accounts"]], ["expired", "expired"])
+
+    def test_pause_stays_available_but_reopening_or_removing_requires_recent_login(self):
+        from polysia.api import owner
+        row = self.add(A)
+        with patch.object(owner, "monotonic", return_value=owner.monotonic() + 301):
+            paused = self.change(row, "pause").json()
+            self.assertTrue(paused["paused"])
+            for action in ("resume", "disconnect", "remove"):
+                self.assertEqual(self.change(paused, action).status_code, 403)
+            self.assertEqual(self.directory()["accounts"], [paused])
+        self.assertEqual(self.change(paused, "resume").status_code, 200)
 
     def test_failed_grant_storage_leaves_no_identity_or_secret(self):
         with patch("polysia.account_access.store", side_effect=OSError):

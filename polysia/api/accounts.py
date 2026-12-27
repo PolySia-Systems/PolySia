@@ -40,7 +40,20 @@ def enroll(request: Request, body: access.ExistingAccount):
 
 @router.post("/connection", **operation("changeConnection", "save", response_model=access.Access))
 def change(request: Request, body: access.Decision):
-    return access.decide(authorized(request), body)
+    peer = authorized(request)
+    active = None
+    if request.app.state.installed:
+        owner = request.app.state.owner
+        fresh = body.action != "pause"
+
+        def active():
+            return owner.verify(request.headers, fresh=fresh)
+
+        if not active():
+            denial = problem(403, "Sign in to the intended workspace with a new owner code.")
+            denial.headers["X-PolySia-Installation"] = owner.installation
+            return denial
+    return access.decide(peer, body, active=active)
 
 
 class Panel(access.Subject):
