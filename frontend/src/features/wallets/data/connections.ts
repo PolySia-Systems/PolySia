@@ -118,6 +118,9 @@ export async function section(query: Query, signal: AbortSignal, expires: string
     verify(data.history_count === null || movements.length === data.history_count)
     verify(movements.every((m) => instant(m.occurred) !== undefined))
     for (const leg of trades) {
+      if (leg.receipt) {
+        verify(leg.state === "CONFIRMED" && scaled(leg.receipt.fee) >= 0n)
+      }
       const start = instant(leg.matched),
         finish = instant(leg.updated)
       verify(start !== undefined && finish !== undefined && start <= finish)

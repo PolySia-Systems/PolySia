@@ -1,6 +1,7 @@
 """Nontrading account evidence. Only a separately verified peer can attest an identity."""
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from operator import is_none
 from threading import RLock
 from uuid import uuid4
 from typing import Annotated, Literal
@@ -31,8 +32,8 @@ class Identity(Strict):
 
 
 class Access(Identity):
-    delegation: Literal["CLOB", "ALL"] | None = None
-    upstream_expiry: Time | None = None
+    delegation: Literal["CLOB", "ALL"] | None = Field(default=None, exclude_if=is_none)
+    upstream_expiry: Time | None = Field(default=None, exclude_if=is_none)
     operation: Identifier | None
     status: Literal["available", "pending", "rejected", "readable", "revoking", "revoked", "expired", "changed"]
     paused: bool
@@ -545,6 +546,11 @@ class Provider:
             raise private_failure() from None
         if check() != row or not fresh(result["observed"]):
             conflict()
+        if result.get("trades"):
+            with connect() as db:
+                ledger.trace(db, row.wallet, subject.lifetime, result["trades"])
+            if check() != row or not fresh(result["observed"]):
+                conflict()
         return AccountSection(**result, verified_at=datetime.now(UTC).isoformat())
 
 

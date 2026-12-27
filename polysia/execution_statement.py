@@ -1,15 +1,18 @@
 """Bounded read-side projections. Never infer a submission channel from a wallet event."""
+from collections import defaultdict
 from datetime import UTC
 from decimal import Decimal
 from hashlib import sha256
 import json
 from typing import Annotated, Literal
 
-from pydantic import Field
+from pydantic import Field, ValidationError
 
 from polysia.errors import Failure, WorkspaceError
 from polysia.public_sdk import PolymarketError, RequestRejectedError
-from polysia.value_types import Asset, Strict
+from polysia.lifetime import instance_stamp
+from polysia.strategy_terms import terms_id
+from polysia.value_types import Address, Asset, Identifier, SavedRevision, Strict
 
 Text = Annotated[str, Field(min_length=1, max_length=512)]
 Instant = Annotated[str, Field(json_schema_extra={"format": "date-time"})]
@@ -45,6 +48,24 @@ class Movement(Strict):
     price: Exact | None
 
 
+class CopyLink(Strict):
+    origin: Literal["copy"]
+    intent: Identifier
+    draft: Identifier
+    revision: SavedRevision
+    leader: Address
+    occurrence: Text
+    run: Identifier
+    fee: Exact
+
+
+class ManualLink(Strict):
+    origin: Literal["manual"]
+    intent: Identifier
+    instruction: Identifier
+    fee: Exact
+
+
 class TradeLeg(Strict):
     trade: Text
     order: Text
@@ -58,6 +79,78 @@ class TradeLeg(Strict):
     matched: Instant
     updated: Instant
     fee_rate_bps: Exact
+    receipt: CopyLink | ManualLink | None = None
+
+
+def receipt_for(leg, wallet, lifetime, evidence):
+    """Only a unique settled posting and a matching original submission can name an origin."""
+    if leg.state != "CONFIRMED" or len(evidence) != 1:
+        return None
+    identity, approved, events = evidence[0]
+    try:
+        subject, order = approved["subject"], approved["order"]
+        if (approved["environment"] != "provider" or approved["wallet"] != wallet
+                or subject["lifetime"] != lifetime or subject["wallet"] != wallet
+                or order["id"] != identity or order["asset"] != leg.asset or order["side"] != leg.side):
+            return None
+        review, dispatch, settlement = events
+        if (review["review"] != instance_stamp(lifetime, "provider-entry-v1", wallet, approved)
+                or dispatch["client_id"] != identity or dispatch["generation"] != approved["generation"]
+                or dispatch["grant_revision"] != approved["grant_revision"]
+                or dispatch["signed"] != order["signed"] or dispatch["session"] != subject["session"]
+                or settlement["kind"] != "settled" or settlement["side"] != leg.side
+                or settlement["venue_order"] != leg.order or settlement["trade"] != leg.trade
+                or Decimal(settlement["quantity"]) != Decimal(leg.shares)
+                or Decimal(settlement["price"]) != Decimal(leg.price)):
+            return None
+        fee = Decimal(settlement["fee"])
+        gross = Decimal(leg.shares)*Decimal(leg.price)
+        if fee < 0 or Decimal(settlement["cost"]) != (gross+fee if leg.side == "BUY" else gross-fee):
+            return None
+        action = approved["source_action"]
+        if approved["origin"] == "manual":
+            instruction = approved["instruction"]
+            if (instruction["id"] == action and instruction["wallet"] == wallet
+                    and "draft" not in approved and "signal" not in approved["venue"]):
+                return ManualLink(origin="manual", intent=identity, instruction=action, fee=exact(fee))
+        elif approved["origin"] == "copy":
+            draft, signal = approved["terms"], approved["venue"]["signal"]
+            if (signal["id"] == action and signal["leader"] == draft["address"]
+                    and draft["id"] == approved["draft"] and draft["revision"] == approved["revision"]
+                    and terms_id(draft) == approved["terms_id"]):
+                return CopyLink(origin="copy", intent=identity, draft=draft["id"], revision=draft["revision"],
+                                leader=draft["address"], occurrence=action, run=approved["run"], fee=exact(fee))
+    except (KeyError, TypeError, ValueError, ArithmeticError, ValidationError, WorkspaceError):
+        return None
+
+
+def trace(db, wallet, lifetime, trades):
+    if not trades:
+        return
+    keys = list({line.order for line in trades})
+    # One snapshot. Ignore ambiguous, disputed or superseded legs, including a later void.
+    rows = db.execute("""
+        SELECT i.id::text, i.approved, a.evidence, d.evidence, f.evidence
+        FROM execution_intents i
+        JOIN execution_events a ON a.intent=i.id AND a.wallet=i.wallet AND a.reference='approved:'||i.id::text
+        JOIN execution_events d ON d.intent=i.id AND d.wallet=i.wallet AND d.reference='dispatch:'||i.id::text
+        JOIN execution_events f ON f.intent=i.id AND f.wallet=i.wallet AND f.evidence->>'kind'='settled'
+        WHERE i.wallet=%s AND i.approved#>>'{subject,lifetime}'=%s AND i.status='closed'
+          AND i.approved->>'environment'='provider' AND f.evidence->>'venue_order'=ANY(%s)
+          AND a.seq<d.seq AND d.seq<f.seq
+          AND EXISTS (SELECT FROM execution_events o WHERE o.intent=i.id AND o.wallet=i.wallet
+            AND o.seq>d.seq AND o.evidence->>'kind'='order' AND o.evidence->>'terminal'='true'
+            AND o.evidence->>'venue_order'=f.evidence->>'venue_order')
+          AND NOT EXISTS (SELECT FROM execution_events n WHERE n.intent=i.id AND n.seq>f.seq
+            AND n.evidence->>'trade'=f.evidence->>'trade'
+            AND n.evidence->>'kind' IN ('void','fill','settled'))
+    """, (wallet, lifetime, keys))
+    indexed = defaultdict(list)
+    for identity, approved, review, dispatch, settlement in rows:
+        indexed[settlement["venue_order"], settlement["trade"]].append(
+            (identity, approved, [review, dispatch, settlement]))
+    for line in trades:
+        line.receipt = receipt_for(line, wallet, lifetime, indexed[line.order, line.trade])
 
 
 def reject():

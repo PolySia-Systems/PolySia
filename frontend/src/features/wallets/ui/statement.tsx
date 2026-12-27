@@ -1,3 +1,4 @@
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { useId, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { InputField } from "@/components/ui/field"
@@ -79,6 +80,33 @@ export function Statement({ facts: { cash, held, past, historyRetained } }: { fa
                 <strong>
                   {t.side} · {t.role} · {t.state}
                 </strong>
+                {t.receipt ? (
+                  <Collapsible>
+                    <CollapsibleTrigger>
+                      PolySia · {t.receipt.origin === "copy" ? "Copy" : "Manual"} · See receipt
+                    </CollapsibleTrigger>
+                    <CollapsibleContent>
+                      <p>
+                        Intent <code>{t.receipt.intent}</code> · Settled fee {t.receipt.fee} pUSD
+                      </p>
+                      {t.receipt.origin === "copy" ? (
+                        <>
+                          <p>
+                            Strategy {t.receipt.draft} · revision {t.receipt.revision} · run{" "}
+                            {t.receipt.run}
+                          </p>
+                          <p>
+                            Leader {t.receipt.leader} · action {t.receipt.occurrence}
+                          </p>
+                        </>
+                      ) : (
+                        <p>Manual instruction {t.receipt.instruction}</p>
+                      )}
+                    </CollapsibleContent>
+                  </Collapsible>
+                ) : (
+                  <p>Origin unknown · No unique settled receipt for this leg.</p>
+                )}
                 <p>
                   {t.shares} shares at {t.price} pUSD/share · rate {t.fee_rate_bps} bps
                 </p>
@@ -170,8 +198,8 @@ export function Statement({ facts: { cash, held, past, historyRetained } }: { fa
           {section && "· Read " + utc(section.observed)}
         </p>
         <p>
-          Origin unknown. Wallet activity and signer trades can describe the same transaction. Do
-          not add them together. Actual fees are unverified.
+          Wallet activity and signer trades can describe the same transaction. Do not add them
+          together. Origin and actual fees remain unverified without a settled receipt.
         </p>
         {historyRetained && !positions && <p>Refresh failed. Showing the last verified report.</p>}
       </div>

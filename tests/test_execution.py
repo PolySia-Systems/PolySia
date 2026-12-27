@@ -225,6 +225,55 @@ class Execution(TestCase):
             for draft in (self.drafts[0], member)]])
         self.assertFalse(self.peer.admissions)
 
+    def test_statement_joins_only_the_exact_confirmed_leg_and_original_installation(self):
+        from psycopg.types.json import Jsonb
+        from polysia import execution_statement as ledger
+        wallet, lifetime = self.subject.wallet, self.subject.lifetime
+        when = "2026-01-03T11:00:00+00:00"
+        def leg(order, trade="leg-1"):
+            return ledger.TradeLeg(trade=trade,order=order,transaction="same-transaction",
+                role="TAKER",state="CONFIRMED",asset="77",side="BUY",price="0.5",
+                shares="2",matched=when,updated=when,fee_rate_bps="50")
+        venue, manual, outside = ref(),ref(),ref()
+        lines = [leg(venue),leg(venue,"leg-2"),leg(manual),leg(outside)]
+        draft = self.drafts[0]
+        with connect() as db, db.transaction(force_rollback=True):
+            for copy,order in ((True,venue),(False,manual)):
+                intent,action = ref(),ref()
+                signed = dict(amount="2.00" if copy else "1.00",unit="pUSD")
+                approved = dict(environment="provider",subject=self.subject.model_dump(),wallet=wallet,
+                    order=dict(id=intent,side="BUY",asset="77",signed=signed),source_action=action,
+                    grant_revision=ref(),generation=1,venue={})
+                if copy:
+                    approved.update(origin="copy",draft=draft["id"],terms=draft,run=ref(),
+                        terms_id=run.terms_id(draft),revision=draft["revision"],
+                        venue=dict(signal=dict(leader=draft["address"],id=action)))
+                else:
+                    approved.update(origin="manual",instruction=dict(wallet=wallet,id=action))
+                db.execute("""INSERT INTO execution_intents(id,wallet,draft,source_action,status,reserve,approved)
+                            VALUES (%s,%s,%s,%s,'closed',0,%s)""",
+                           (intent,wallet,draft["id"] if copy else None,action,Jsonb(approved)))
+                run.record(db,wallet,"approved:"+intent,dict(kind="approved",
+                    review=run.instance_stamp(lifetime,"provider-entry-v1",wallet,approved)),intent)
+                run.record(db,wallet,"dispatch:"+intent,dict(kind="dispatch",client_id=intent,
+                    generation=1,grant_revision=approved["grant_revision"],session=self.subject.session,
+                    signed=signed),intent)
+                for line in (l for l in lines if l.order==order):
+                    posting = dict(kind="settled",side=line.side,trade=line.trade,cost="1.005",
+                        quantity="2",price="0.50",fee="0.005",venue_order=order)
+                    run.record(db,wallet,run.posting_reference(posting),posting,intent)
+                ledger.trace(db,wallet,lifetime,lines)
+                self.assertIsNone(next(l for l in lines if l.order==order).receipt)
+                run.record(db,wallet,"order:"+ref(),dict(kind="order",terminal=True,venue_order=order),intent)
+            for install in (lifetime,ref(),lifetime):
+                ledger.trace(db,wallet,install,lines)
+                self.assertEqual([l.receipt and l.receipt.origin for l in lines],
+                    ["copy","copy","manual",None] if install==lifetime else [None]*4)
+            lines[1].price = "0.499"
+            run.record(db,wallet,"void:"+ref(),dict(kind="void",trade="leg-1"),intent)
+            ledger.trace(db,wallet,lifetime,lines)
+            self.assertEqual([bool(l.receipt) for l in lines],[True,False,False,False])
+
     def test_unusable_asset_cannot_enter_a_mandate(self):
         from unittest.mock import patch
 
