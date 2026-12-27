@@ -255,6 +255,7 @@ def provider_claim(a, intent, key, grant, subject, owner, receipts, control, gen
             and a["environment"]=="provider" and a["mode"]=="live" and a["currency"]=="pUSD"
             and a["grant_revision"]==owner.operation and a["mandate"]==grant.reference and a["run"]==grant.run
             and a.get("mandate_expires_ms",grant.expires_ms)==grant.expires_ms
+            and ("writer" not in a or orders.canonical_id(a["writer"]))
             and a["control"]==entry["control"]==control and a["generation"]==generation==quote.generation
             and a["source_action"]==intent["source_action"] and order["id"]==key
             and a["release"]["source_revision"]==grant.revision
@@ -454,6 +455,7 @@ def verify_account(account, events, intents, receipts, grants, depth):
                 original = intents[key]["approved"]
                 if provider:
                     require(entry["client_id"]==key and entry["signed"]==original["order"]["signed"]
+                            and entry.get("writer")==original.get("writer")
                             and entry["session"]==grant.session and entry["grant_revision"]==owner.operation
                             and D(entry["available"])>=D(original["available"]),
                             "Invalid provider dispatch")

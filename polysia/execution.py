@@ -860,8 +860,11 @@ def immediate_approval(db, peer, subject, instruction, identity, private, *, pri
     check_order_permission(peer, subject, grant, None, paused, stopped)
     require(grant.generation == generation == peer.generation, "Changed writer")
     release = installed_release()
+    writer = peer.writer_session()
     require(grant.revision == release["source_revision"] and all(release["packages"].values())
-            and peer.ready_for_dispatch(subject, grant, release), "Unqualified route or artifact")
+            and canonical_id(writer) and peer.ready_for_dispatch(subject, grant, release),
+            "Unqualified route or artifact")
+    require(not prior or prior.get("writer")==writer, "Previous writer requires reconciliation")
     quote = ImmediateQuote.model_validate(peer.admission_snapshot(identity))
     venue = quote.model_dump(exclude_unset=True)
     book = venue["book"]
@@ -880,7 +883,7 @@ def immediate_approval(db, peer, subject, instruction, identity, private, *, pri
     funds, positions, _, snapshot = private
     entries, fills = usage(db, subject.wallet)
     others = [r for r in entries if not prior or r[0] != identity]
-    require(len(others) < grant.entries and all(s in ("closed","reserved") and
+    require(len(others) < grant.entries and all((s=="closed" or s=="reserved" and a.get("writer")==writer) and
             a.get("mandate") == grant.reference and a.get("grant_revision") == owner.operation
             and a.get("environment") == "provider" and a["order"]["side"] == "BUY"
             for _,_,s,_,a in others), "Unresolved or exhausted wallet allowance")
@@ -956,7 +959,7 @@ def immediate_approval(db, peer, subject, instruction, identity, private, *, pri
                  signed=dict(unit="pUSD",amount=stamp(principal)))
     approved = dict(fields, mode="live", environment="provider", subject=subject.model_dump(), wallet=subject.wallet,
                     run=grant.run, grant_revision=owner.operation, mandate=grant.reference, control=revision,
-                    mandate_expires_ms=grant.expires_ms,
+                    mandate_expires_ms=grant.expires_ms, writer=writer,
                     generation=generation, release=release, venue=venue, condition=condition, order=order,
                     available=stamp(available), account_version=snapshot.revision, reserve=stamp(debit),
                     max_fee=stamp(fee), currency="pUSD")
@@ -977,6 +980,7 @@ def review_immediate(peer, subject, instruction, identity, *, review=None, activ
             require(review == proof, "Review expired. Check current costs and permission.")
             if active is not None:
                 require(active(), "Owner access expired")
+            require(peer.writer_session()==approval["writer"], "Writer no longer qualified")
             store_reservation(db, approval, proof)
         return approval, proof
 
@@ -1012,9 +1016,10 @@ class ImmediateAdmission:
                     stale = True
                 else:
                     stale = False
+                    require(self.peer.writer_session()==stored["writer"], "Writer no longer qualified")
                     commit_dispatch(db, stored, intent, client_id, size, price,
                         dict(client_id=client_id, signed=intent["signed"], session=self.subject.session,
-                             available=fresh["available"],
+                             available=fresh["available"],writer=stored["writer"],
                              grant_revision=stored["grant_revision"], at=stored["venue"]["latest_ms"],
                              route_check=stored["venue"]["restriction"]))
             require(not stale, "Final evidence differs from the reserved intent")

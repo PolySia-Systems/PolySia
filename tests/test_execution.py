@@ -132,6 +132,9 @@ class SpendReceiver(Receiver):
     """Independent synthetic wallet and market for the provider-size branch."""
     qualified = True
 
+    def writer_session(self):
+        return self.grant.route if self.qualified else None
+
     def ready_for_dispatch(self, subject, grant, release):
         return (self.qualified and self.controls(subject) and self.owns(grant)
                 and release["source_revision"] == grant.revision)
@@ -240,6 +243,86 @@ class SignedOrder(TestCase):
             with self.assertRaises(run.Withheld):
                 run.native_fills(checked | changed, improved)
         self.assertEqual(run.pricing.immediate_spend(D("10.01"),D("0.509")),D("5.09"))
+
+
+@skipUnless(database_enabled("POLYSIA_TEST_DATABASE"),"isolated account and order records")
+class InstalledWriter(TestCase):
+    def test_idle_exit_fences_approval_and_replacement_only_sends_its_own_work(self):
+        import json
+        import os
+        from pathlib import Path
+        import signal
+        import subprocess
+        import sys
+        from tempfile import TemporaryDirectory
+        import time
+        from unittest.mock import patch
+        from tests import installed_orders as venue
+        from polysia import execution_orders as desk
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        self.enterContext(patch.object(venue,"ROOT",root))
+        venue.seed()
+        owner = venue.Controlled()
+        with connect() as db:
+            directory = access.directory(owner,db)
+        a,b = [access.Subject(lifetime=directory.lifetime,session=r.session,wallet=r.wallet,revision=r.revision)
+               for r in sorted(directory.accounts,key=lambda row:row.wallet)]
+        for s in (a,b):
+            self.addCleanup(Execution.cleanup,owner.receiver(s))
+
+        def finish(process):
+            if process.poll() is None:
+                os.killpg(process.pid,signal.SIGKILL)
+            process.wait(timeout=8)
+
+        def wait_until(process,condition):
+            end = time.monotonic()+35
+            while not condition():
+                self.assertIsNone(process.poll())
+                self.assertLess(time.monotonic(),end)
+                time.sleep(.05)
+
+        def start():
+            process = subprocess.Popen([sys.executable,"-m","tests.installed_orders","worker"],
+                start_new_session=True, env=dict(os.environ,POLYSIA_TEST_VENUE=str(root)))
+            self.addCleanup(finish,process)
+            wait_until(process,lambda:owner.receiver(a).writer_session())
+            return process
+
+        idle = start()
+        peer = owner.receiver(a)
+        self.assertTrue(desk.report(peer,a).ready)
+        first = peer.writer_session()
+        key,cmd = ref(),peer.manual("4")
+        _,proof = run.review_immediate(peer,a,cmd,key)
+        idle.kill()
+        self.assertEqual(idle.wait(timeout=8),-signal.SIGKILL)
+        self.assertLess(time.time()-(root/"heartbeat").stat().st_mtime,5)
+        self.assertFalse(desk.report(peer,a).ready)
+        with self.assertRaises(run.Withheld):
+            run.review_immediate(peer,a,peer.manual("4"),ref())
+        with self.assertRaises(run.Withheld):
+            run.review_immediate(peer,a,cmd,key,review=proof)
+        self.assertEqual(desk.report(peer,a).records,[])
+        self.assertNotIn(key,desk.pending())
+
+        replacement = start()
+        self.assertNotEqual(peer.writer_session(),first)
+        with self.assertRaisesRegex(run.Withheld,"Review expired"):
+            run.review_immediate(peer,a,cmd,key,review=proof)
+        self.assertEqual(list(root.glob("*.venue")),[])
+        fresh = owner.receiver(b)
+        new,cmd = ref(),fresh.manual("4")
+        _,proof = run.review_immediate(fresh,b,cmd,new)
+        run.review_immediate(fresh,b,cmd,new,review=proof)
+        output = root/(new+".done")
+        wait_until(replacement,output.exists)
+        self.assertEqual(len(json.loads(output.read_text())["attempts"]),1)
+        self.assertEqual(list(root.glob("*.venue")),[root/(new+".venue")])
+        self.assertEqual(desk.report(peer,a).records,[])
+        self.assertEqual(desk.report(fresh,b).records[0].status,"uncertain")
+        self.assertNotIn(new,desk.pending())
 
 
 @skipUnless(database_enabled("POLYSIA_TEST_DATABASE"),"isolated account and order records")
@@ -634,6 +717,29 @@ class Execution(TestCase):
                     self.assertEqual(run.original(db,subject,keys[1]),("uncertain",a))
                     self.assertEqual(db.execute("""SELECT evidence->>'available' FROM execution_events
                         WHERE intent=%s AND evidence->>'kind'='dispatch'""",(keys[1],)).fetchall(),[("9.00",)])
+
+    def test_replacement_preserves_prior_reservation_until_owner_intervention(self):
+        from unittest.mock import patch
+        from polysia import execution_orders as desk
+        peer = SpendReceiver()
+        self.addCleanup(self.cleanup,peer)
+        s = peer.offer([])
+        key,cmd = ref(),peer.manual("4")
+        _,proof = run.review_immediate(peer,s,cmd,key)
+        run.review_immediate(peer,s,cmd,key,review=proof)
+        replacement = ref()
+        with patch.object(peer,"writer_session",return_value=replacement):
+            self.assertNotIn(key,desk.pending(writer=replacement))
+            with self.assertRaisesRegex(run.Withheld,"Previous writer"):
+                desk.deliver(peer,key,lambda o,g:g.authorize(o,o["id"],o["size"],o["limit"]))
+            with self.assertRaisesRegex(run.Withheld,"Unresolved"):
+                run.review_immediate(peer,s,peer.manual("4"),ref())
+            row, = desk.report(peer,s).records
+            self.assertEqual((row.status,D(row.reserve),peer.admissions),("reserved",D("2.02"),[]))
+            with connect() as db:
+                run.restrict_connection(db,peer,s,"stop",lambda:True)
+            row, = desk.report(peer,s).records
+            self.assertEqual((row.status,D(row.reserve)),("withheld",D(0)))
 
     def test_overlapping_unsent_claim_is_withheld_before_next_dispatch(self):
         from polysia import execution_orders as desk

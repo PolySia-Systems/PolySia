@@ -2,6 +2,7 @@
 from datetime import datetime, UTC
 from decimal import Decimal as D
 import json
+import os
 from pathlib import Path
 import secrets
 import sys
@@ -16,7 +17,7 @@ from tests.research_fixture import save_draft, save_selection
 from tests.test_execution import SpendReceiver, action, ref, START
 
 
-ROOT = Path("/venue")
+ROOT = Path(os.environ.get("POLYSIA_TEST_VENUE","/venue"))
 ACTOR = "controlled-qa"
 CUT = "0x"+"1"*40
 
@@ -107,10 +108,26 @@ class ControlledPeer(SpendReceiver):
         if owned:
             self.owned = str(owned)
 
+    def writer_session(self):
+        # A fresh timestamp alone survives SIGKILL. Only the qualified supervisor
+        # holds an exclusive lock. Concurrent probes use shared locks, so one
+        # probe can never make a dead writer appear alive to another.
+        import fcntl
+        try:
+            with (ROOT/"heartbeat").open("r") as clock:
+                token = clock.read(37)
+                if not execution.canonical_id(token) or not 0 <= time.time()-os.fstat(clock.fileno()).st_mtime < 5:
+                    return None
+                try:
+                    fcntl.flock(clock,fcntl.LOCK_SH | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    return token
+        except (OSError,UnicodeError):
+            pass
+        return None
+
     def ready_for_dispatch(self,subject,grant,release):
-        clock = ROOT/"heartbeat"
-        return (super().ready_for_dispatch(subject,grant,release) and clock.exists()
-                and 0 <= time.time()-clock.stat().st_mtime < 5)
+        return super().ready_for_dispatch(subject,grant,release) and self.writer_session() is not None
 
     def readable(self,record):
         return record["response"]=="accept" or (ROOT/"restore").exists()
@@ -166,21 +183,35 @@ def installed():
 
 
 def supervise():
+    import fcntl
+    isolated()
+    with (ROOT/"supervisor").open("a") as leader:
+        fcntl.flock(leader,fcntl.LOCK_EX | fcntl.LOCK_NB)
+        from nautilus_trader.adapters import polymarket
+        if not polymarket.PolymarketExecutionClientFactory or not Controlled().accounts:
+            raise RuntimeError("Qualification failed")
+        # Qualify before publishing a new identity. No child inherits either lock.
+        with (ROOT/"heartbeat").open("w") as clock:
+            fcntl.flock(clock,fcntl.LOCK_EX | fcntl.LOCK_NB)
+            writer = ref()
+            clock.write(writer)
+            clock.flush()
+            run_queue(clock,writer)
+
+
+def run_queue(clock,writer):
     import subprocess
     from threading import Event, Thread
-    isolated()
-    # Establish the current worker capability before advertising the heartbeat.
-    from nautilus_trader.adapters import polymarket
-    assert polymarket.PolymarketExecutionClientFactory and Controlled().accounts
     done = Event()
     def beat():
         while not done.is_set():
-            (ROOT/"heartbeat").touch()
+            os.utime(clock.fileno())
             done.wait(1)
-    Thread(target=beat,daemon=True).start()
+    pulse = Thread(target=beat,daemon=True)
+    pulse.start()
     try:
         while True:
-            for identity in orders.pending():
+            for identity in orders.pending(writer=writer):
                 with connect() as db:
                     wallet,origin = db.execute("SELECT wallet,approved->>'origin' FROM execution_intents WHERE id=%s",
                                                (identity,)).fetchone()
@@ -191,7 +222,7 @@ def supervise():
             time.sleep(.5)
     finally:
         done.set()
-        (ROOT/"heartbeat").unlink(missing_ok=True)
+        pulse.join()
 
 
 if __name__=="__main__":

@@ -321,13 +321,14 @@ def command(peer, body, active):
         raise UnknownOutcome from error
 
 
-def pending():
-    """Only undelivered instructions are eligible. An uncertain dispatch is readback-only."""
+def pending(*, writer=None):
+    """Supervisors may only claim work approved in their own qualified lifetime."""
     with connect() as db:
         return [key for key, in db.execute("""SELECT i.id::text FROM execution_intents i
             JOIN execution_accounts a USING(wallet) JOIN execution_events e ON i.id=e.intent
             WHERE i.status='reserved' AND NOT a.paused AND NOT a.stopped AND e.evidence->>'kind'='approved'
-            AND i.approved->>'environment'='provider' ORDER BY e.seq LIMIT 16""")]
+            AND i.approved->>'environment'='provider' AND (%s::text IS NULL OR i.approved->>'writer'=%s)
+            ORDER BY e.seq LIMIT 16""",(writer,writer))]
 
 
 def deliver(peer, identity, send):
