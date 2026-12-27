@@ -135,13 +135,18 @@ class Host:
             pass
         return None
 
-    def receiver(self,subject,*,grant=None):
+    def receiver(self,subject,*,grant=None,original_grant=None):
         with connect() as db:
             record = db.execute("""SELECT evidence FROM account_access WHERE actor=%s AND lifetime=%s
                 AND wallet=%s AND evidence->>'session'=%s AND NOT archived""",
                 (self.actor,subject.lifetime,subject.wallet,subject.session)).fetchone()
             require(record, "Original connection unavailable")
             row = access.Access.model_validate(record[0])
+            if original_grant is not None:
+                # Only recovery of existing work may follow a local revision change.
+                require(grant is None and original_grant==row.operation and 0<subject.revision<=row.revision
+                        and (subject.wallet,subject.session)==(row.wallet,row.session), "Connection changed")
+                subject = subject.model_copy(update={"revision":row.revision})
             require(row.status=="readable" and row.revision==subject.revision and not row.paused,
                     "Connection changed")
             if grant is None:

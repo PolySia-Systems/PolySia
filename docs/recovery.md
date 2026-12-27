@@ -20,6 +20,8 @@ App, worker and PostgreSQL use two rotating JSON log files (2 MB each) per servi
 
 ## Create and keep a recoverable copy
 
+Before stopping the application, disconnect each local read connection and verify that outstanding orders are resolved. An expired display after a restart can still have an open durable receipt. In a fresh authenticated owner session, read `/api/connections` and use the exact current operation, session, wallet, revision and lifetime to request `disconnect` at `POST /api/connection`. Verify `revoked` and retained history before sealing. This closes local access only. Never edit the receipt or suppress a backup refusal.
+
 ```sh
 umask 077
 mkdir -p -m 700 "$HOME/polysia-backups"

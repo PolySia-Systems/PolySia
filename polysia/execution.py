@@ -209,8 +209,16 @@ def verify_ownership(a,identity,subject,owner,grant):
     require(recorded.model_copy(update={"revision":subject.revision})==subject
             and 0<recorded.revision<=subject.revision and a["wallet"]==subject.wallet
             and a["grant_revision"]==owner.operation and a["mandate"]==grant.reference
-            and a["order"]["id"]==identity and a["order"]["asset"] in grant.assets
-            and a["terms"]["id"]==a["draft"] and a["terms"]["revision"]==a["revision"]
+            and a["order"]["id"]==identity and a["order"]["asset"] in grant.assets,
+            "Different account or grant")
+    if isinstance(grant,ImmediateMandate):
+        require(a.get("environment")=="provider" and a.get("run")==grant.run
+                and a["generation"]==grant.generation, "Different account or grant")
+        if a["origin"]=="manual":
+            require(grant.manual and "draft" not in a, "Different account or grant")
+            return
+        require(a["origin"]=="copy", "Different account or grant")
+    require(a["terms"]["id"]==a["draft"] and a["terms"]["revision"]==a["revision"]
             and terms_id(a["terms"])==a["terms_id"]==grant.strategies.get(a["draft"]),
             "Different account or grant")
 
@@ -1183,8 +1191,8 @@ class ImmediateAdmission:
         return True
 
 
-def verified_reservation(db,peer,subject,identity,approved):
-    status, stored = original(db,subject,identity)
+def verified_reservation(db,peer,subject,identity,approved,*,authorization=None):
+    status, stored = original(db,subject,identity,authorization=authorization)
     require(status=="reserved" and stored==approved,"Final evidence differs from the reserved intent")
     expected = approval_stamp(subject.lifetime,stored)
     require(db.execute("""SELECT evidence->>'review' FROM execution_events

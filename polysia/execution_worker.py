@@ -138,8 +138,9 @@ def readback(after=None):
             ORDER BY i.id LIMIT 16""",(host.Host.actor,after,after)).fetchall()
     for identity,approval in rows:
         try:
-            subject = execution.access.Subject.model_validate(approval["subject"])
-            peer = host.Host().receiver(subject)
+            recorded = execution.access.Subject.model_validate(approval["subject"])
+            peer = host.Host().receiver(recorded,original_grant=approval["grant_revision"])
+            subject = peer.subject
             reply = execution.ProviderReadback.model_validate(peer.readback(subject,identity))
             native = orders.NativeLink.model_validate(peer.native_receipt(subject,identity))
             proof = execution.instance_stamp(subject.lifetime,"readback",identity,
@@ -188,9 +189,10 @@ def dispatch(identity):
         execution.require(row, "No reservation in this writer lifetime")
     approval, = row
     subject = execution.access.Subject.model_validate(approval["subject"])
-    peer = host.Host().receiver(subject)
-    if expire_unsent(peer,subject,identity,approval):
+    peer = host.Host().receiver(subject,original_grant=approval["grant_revision"])
+    if expire_unsent(peer,peer.subject,identity,approval):
         return
+    execution.require(subject==peer.subject,"Connection changed before dispatch")
     node,instrument = local_node(approval,18434)
     return orders.deliver(peer,identity,lambda order,gate:invoke(node,instrument,order,gate))
 
@@ -202,7 +204,7 @@ def expire_unsent(peer,subject,identity,approval):
         return False
     with connect() as db:
         state, owner, grant = execution.immediate_state(db,peer,subject)
-        execution.verified_reservation(db,peer,subject,identity,approval)
+        execution.verified_reservation(db,peer,subject,identity,approval,authorization=(owner,grant))
         execution.require(grant.reference==approval["mandate"] and grant.expires_ms==approval["mandate_expires_ms"]
             and state[3]==approval["generation"]==grant.generation and owner.operation==approval["grant_revision"]
             and time.time_ns()//1_000_000 >= deadline, "Not a provably expired local reservation")

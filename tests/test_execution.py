@@ -361,7 +361,7 @@ class Execution(TestCase):
         run.review_immediate(peer,subject,instruction,key,review=proof)
         desk.deliver(peer,key,lambda o,g:g.authorize(o,o["id"],o["size"],o["limit"]))
 
-        def reconcile(size="5", *, fee="0.01", state="confirmed", resolves=None, foreign=False):
+        def reconcile(size="5", *, fee="0.01", state="confirmed", resolves=None, foreign=False, terminal=True):
             empty = size=="0"
             cancelled = D(size)*D("0.4") < D(approved["order"]["signed"]["amount"])
             events = ["OrderSubmitted","OrderAccepted"]
@@ -376,13 +376,79 @@ class Execution(TestCase):
                     fills=[] if empty else [dict(trade_id=trade,**facts)]))
             peer.readback = lambda *_: dict(wallet=self.subject.wallet if foreign else subject.wallet,
                 session=subject.session,identity=key,venue_order=venue,asset="8090",
-                condition=approved["condition"],currency="pUSD",terminal=True,complete=True,
+                condition=approved["condition"],currency="pUSD",terminal=terminal,complete=True,
                 authoritative=True,cumulative=size,resolves=resolves,fills=[] if empty else [
                     dict(trade=trade,state=state,balance_verified=state=="confirmed",**facts)])
             desk.recover(peer,desk.ReconcileOrder(subject=subject,intent=key,operation=ref(),
                 action="reconcile",mandate=peer.grant.reference))
 
         return peer,subject,key,reconcile
+
+    def test_partial_provider_receipt_after_rename_stays_with_original_grant(self):
+        import json
+        from datetime import datetime
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from polysia import execution_host as host, execution_orders as desk, execution_worker as worker
+        from polysia.public_sdk import ReadGrant
+
+        peer,s,key,reconcile = self.dispatched_buy()
+        reconcile("2.5",state="matched",terminal=False)
+        with connect() as db:
+            row = access.selected(peer,db,s)
+            status, approval = run.original(db,s,key)
+        self.assertEqual(status,"partial")
+        # Use the installed owner transitions and worker, scoped to this test's actor.
+        provider = access.Provider(fence=run.restrict_connection)
+        provider.actor = peer.actor
+        self.addCleanup(provider.close)
+        grant = ReadGrant(row.signer,s.wallet,SimpleNamespace(key="fixture"))
+        provider.remember(s.session,datetime.fromisoformat(row.expires),grant)
+        self.enterContext(patch.object(host.Host,"actor",peer.actor))
+        self.enterContext(patch.object(host.Receiver,"actor",peer.actor))
+        root = Path(self.enterContext(TemporaryDirectory()))
+        self.enterContext(patch.object(host,"PROOFS",root))
+        current = provider.change(access.Decision(**s.model_dump(),operation=row.operation,
+                                  action="rename",label="North"),lambda:True)
+        now = s.model_copy(update={"revision":current.revision})
+        self.assertEqual(now.revision,s.revision+1)
+        with self.assertRaises(run.Withheld):
+            host.Host().receiver(s)
+        report = peer.readback(s,key)
+        report.update(terminal=True)
+        report["fills"][0].update(state="confirmed",balance_verified=True)
+        (root/(key+".report")).write_text(json.dumps(report))
+        (root/(key+".native")).write_text(json.dumps(peer.native_receipt(s,key)))
+        def control(subject):
+            return desk.ReconcileOrder(subject=subject,mandate=peer.grant.reference,
+                                       intent=key,operation=ref(),action="reconcile")
+        def verify():
+            with connect() as db:
+                self.assertEqual(run.original(db,s,key),("closed",approval))
+                self.assertEqual(db.execute("""SELECT count(*) FROM execution_events
+                    WHERE intent=%s AND evidence->>'kind'='settled'""",(key,)).fetchone(),(1,))
+                self.assertEqual(db.execute("SELECT reserve FROM execution_intents WHERE id=%s",
+                                            (key,)).fetchone(),(0,))
+        worker.readback()
+        worker.readback()
+        verify()
+        desk.recover(host.Host().receiver(now),control(now))
+        verify()
+
+        async def replacement(_,check):
+            check()
+            return grant,SimpleNamespace(balance=1000001)
+        request = access.ExistingAccount(operation=ref(),lifetime=s.lifetime,key="1"*64,replace=now)
+        with patch("polysia.public_sdk.existing_owner",replacement):
+            changed = provider.enroll(request,lambda:True).account
+        other = now.model_copy(update={"session":changed.session,"revision":changed.revision})
+        with patch.object(host.Receiver,"readback",side_effect=AssertionError("Different grant")):
+            worker.readback()
+            with self.assertRaises(run.Withheld):
+                desk.recover(host.Host().receiver(other),control(other))
+        verify()
 
     def test_same_order_receipt_change_holds_until_verified_resolution(self):
         from polysia import execution_orders as desk, execution_recovery as recovery

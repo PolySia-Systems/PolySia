@@ -555,9 +555,8 @@ def recover(peer, body, *, evidence=None):
 
     def load(db):
         _, owner, grant = check_mandate(db,peer,body)
-        status, original = orders.original(db,subject,identity)
-        require("reconcile" in grant.actions and original["mandate"]==grant.reference
-                and original["grant_revision"]==owner.operation and status not in ("reserved","withheld"),
+        status, original = orders.original(db,subject,identity,authorization=(owner,grant))
+        require("reconcile" in grant.actions and status not in ("reserved","withheld"),
                 "No matching dispatch or reconciliation right")
         return original
 
@@ -586,7 +585,10 @@ def recover(peer, body, *, evidence=None):
                 and reply.scope==(subject.wallet,subject.session,identity), "Unverified venue linkage")
         require(orders.same_condition(reply.condition,approved["condition"]) and
                 reply.asset==approved["order"]["asset"], "Different market or outcome")
-        result = orders.post_readback(db,subject,identity,approved,reply,body.operation,
+        # A local edit advances the read revision. Post against the immutable approval
+        # only after validating the current grant again under the wallet lock.
+        recorded = Subject.model_validate(approved["subject"])
+        result = orders.post_readback(db,recorded,identity,approved,reply,body.operation,
                                       native=native.model_dump())
     if isinstance(result,orders.Withheld):
         raise result

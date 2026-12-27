@@ -130,6 +130,8 @@ Position ledger folds settled activity by original grant/wallet/reviewed revisio
 
 [Decision trace](../polysia/execution_report.py) links exact simulated action; ask for buys/bid for sales; book may differ with equal numeric depth (format separate). Finite producer `difference_codes`, wire permits syntactically valid future codes; view verifies identity/authority/arithmetic on read/reply first. Unknown/inconsistent comparison suppresses only that reference; missing link != broken; labels view-only; cannot prove delivery, permission, predictive error.
 
+Account labels may change while a receipt is outstanding. Reconciliation checks the current readable connection against the original wallet, lifetime, session, operation and mandate under the wallet lock. A later local revision on that grant may read the result. Post against the original approval. New dispatch still requires the reviewed revision. Only a proven expired, unsent reservation in the same writer generation can retire through this check.
+
 [Stopped recovery](recovery.md): old authority inert; verify original grant/control sequence/route/clock and applicable ceiling at approval/dispatch, later tightening preserves obligations, small settlement doesn't excuse excess reservation. Only delegated host pause, blocks increases not permitted reductions/reconciliation; verify original postings/prior restores, preserve holds and isolate siblings. Supplied release no signing/funded path.
 
 ## Decision rights
