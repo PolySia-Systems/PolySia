@@ -193,6 +193,11 @@ export function Exposure({
                     ].join(":")}
                   >
                     <TableCell>
+                      {o.order_id && (
+                        <p className="text-caption wrap-anywhere select-all">
+                          {o.order_id} · Origin unknown
+                        </p>
+                      )}
                       <div className="flex items-center flex-wrap gap-x-1.5">
                         <span className="inline-flex items-center gap-1 font-semibold">
                           {o.side === "BUY" ? (

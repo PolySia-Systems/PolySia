@@ -1,4 +1,9 @@
-import { accountSection, connections, changeConnection } from "@/generated/api/sdk.gen"
+import {
+  accountSection,
+  connections,
+  changeConnection,
+  connectAccount,
+} from "@/generated/api/sdk.gen"
 import type { AccountSectionData, Decision, Access } from "@/generated/api/types.gen"
 import { policy, ReadError, UnverifiedScope } from "@/platform/transport/client"
 import { instant, displayDeadline } from "@/domain/instant"
@@ -6,6 +11,35 @@ import { scaled, sourceUnit } from "@/domain/amounts"
 
 export type { Access, Decision }
 export type Query = AccountSectionData["body"]
+
+export async function connect(lifetime: string, operation: string, key: string, replace?: Access) {
+  const { data } = await connectAccount({
+    ...policy(),
+    body: {
+      lifetime,
+      operation,
+      key,
+      ...(replace
+        ? {
+            replace: {
+              lifetime,
+              session: replace.session,
+              wallet: replace.wallet,
+              revision: replace.revision,
+            },
+          }
+        : {}),
+    },
+  })
+  verify(
+    data.account.operation === operation &&
+      data.account.status === "readable" &&
+      (!replace ||
+        (data.account.wallet === replace.wallet && data.account.revision > replace.revision)) &&
+      instant(data.observed) !== undefined
+  )
+  return data.account
+}
 
 export function scopeLost(error: unknown) {
   return (
@@ -72,7 +106,7 @@ export async function section(query: Query, signal: AbortSignal, expires: string
         source.observed === data.observed &&
         source.cash === balance
     )
-    if (coverage === "complete") {
+    if (coverage === "complete" || (data.closed_only !== undefined && data.orders !== null)) {
       verify(data.orders !== null && data.sell_commitments !== null)
       const sells = new Map<string, bigint>()
       let total = 0n
@@ -88,8 +122,24 @@ export async function section(query: Query, signal: AbortSignal, expires: string
         verify(sells.get(asset) === scaled(value))
       const reserved = scaled(source.reserved)
       verify(total === reserved * sourceUnit)
-      verify(available !== null && scaled(available) + reserved === scaled(source.cash))
+      if (data.closed_only !== undefined) {
+        verify(
+          available === null ||
+            (scaled(available) === 0n && (data.closed_only || scaled(source.cash) === 0n))
+        )
+        verify(
+          data.orders.every((order) => order.order_id) &&
+            new Set(data.orders.map((o) => o.order_id)).size === data.orders.length
+        )
+      } else verify(available !== null && scaled(available) + reserved === scaled(source.cash))
     } else verify(available === null && data.orders === null && data.sell_commitments === null)
+  } else if (data.section === "funds" && !source && data.balance !== null) {
+    verify(
+      coverage === "partial" &&
+        data.available === null &&
+        data.orders === null &&
+        data.sell_commitments === null
+    )
   } else
     verify(
       data.sell_commitments === null &&

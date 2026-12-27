@@ -30,6 +30,14 @@ def connections(request: Request):
         return directory
 
 
+@router.post("/connect-account", **operation("connectAccount", "save", response_model=access.ConnectionReceipt, limit=1024))
+def enroll(request: Request, body: access.ExistingAccount):
+    peer = authorized(request)
+    if not isinstance(peer, access.Provider) or not request.app.state.installed:
+        raise HTTPException(403)
+    return peer.enroll(body, request.state.owner_active)
+
+
 @router.post("/connection", **operation("changeConnection", "save", response_model=access.Access))
 def change(request: Request, body: access.Decision):
     return access.decide(authorized(request), body)
@@ -42,7 +50,7 @@ class Panel(access.Subject):
 @router.post("/account-section", **operation("accountSection", "private-read", response_model=access.AccountSection))
 def section(request: Request, body: Panel):
     subject = access.Subject(**body.model_dump(exclude={"section"}))
-    return access.read(authorized(request), subject, body.section)
+    return access.read(authorized(request), subject, body.section, active=getattr(request.state, "owner_active", None))
 
 
 def isolated(request, operation, body):

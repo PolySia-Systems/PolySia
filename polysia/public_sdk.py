@@ -203,6 +203,11 @@ async def existing_owner(secret, check):
     return grant, balance
 
 
+async def closed_only(service):
+    path, params = account.build_closed_only_mode_request()
+    return account.parse_closed_only_mode(await service.get_json(path, params=params))
+
+
 async def wallet_orders(service):
     """Require the wallet route's explicit empty terminal cursor, including on empty pages."""
     cursor, seen, pages = None, set(), []

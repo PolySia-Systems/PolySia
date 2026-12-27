@@ -1,5 +1,12 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { useContext, useState, useEffect, useLayoutEffect, useSyncExternalStore } from "react"
+import {
+  useContext,
+  useState,
+  useEffect,
+  useLayoutEffect,
+  useSyncExternalStore,
+  useRef,
+} from "react"
 import { usePage } from "@/platform/workspace/paging"
 import { useAction } from "@/platform/workspace/action"
 import { ActivityRequests, useActivityRead } from "./use-activity"
@@ -72,7 +79,10 @@ export function useConnections(id: string | null, select: (id: string | null) =>
   }, [scope, records.error, updateRequests])
   // Only the very first verified directory may offer a default. Once removed,
   // even a returning wallet needs an explicit choice before private reads.
-  const selected = id === "" ? scope?.accounts[0] : scope?.accounts.find((a) => a.wallet === id)
+  const selected =
+    id === "" && scope?.mode === "isolated"
+      ? scope.accounts[0]
+      : scope?.accounts.find((a) => a.wallet === id)
   useLayoutEffect(() => {
     if (!scope) return
     if (id === "" && selected) select(selected.wallet)
@@ -85,7 +95,50 @@ export function useConnections(id: string | null, select: (id: string | null) =>
       : selected
   const action = useAction(api.decide)
   const [checking, setChecking] = useState(false)
+  const [issue, setIssue] = useState("")
+  const attempt = useRef<string | null>(null)
+  useLayoutEffect(
+    () => () => {
+      attempt.current = null
+    },
+    [id]
+  )
   const busy = checking || action.isPending
+  async function enroll(key: string, replacing: boolean) {
+    if (busy || attempt.current || scope?.mode !== "provider" || (replacing && !row)) return
+    const operation = crypto.randomUUID()
+    attempt.current = operation
+    setChecking(true)
+    setIssue("")
+    try {
+      const saved = await api
+        .connect(scope.lifetime, operation, key, replacing ? row : undefined)
+        .catch(() => undefined)
+      if (attempt.current !== operation) return
+      await client.cancelQueries({ queryKey: ["account-section"] })
+      client.removeQueries({ queryKey: ["account-section"] })
+      const readback = await records.refetch()
+      if (attempt.current !== operation) return
+      const current = readback.data?.accounts.find(
+        (a) => a.operation === operation && a.status === "readable"
+      )
+      if (
+        readback.isError ||
+        readback.data?.lifetime !== scope.lifetime ||
+        !current ||
+        (saved && (current.session !== saved.session || current.wallet !== saved.wallet))
+      ) {
+        setIssue(
+          "Connection unconfirmed. Verify the signer and existing access at Polymarket. Check the account list before retrying."
+        )
+        return
+      }
+      select(current.wallet)
+    } finally {
+      attempt.current = null
+      setChecking(false)
+    }
+  }
   async function change(kind: api.Decision["action"]) {
     if (!row || !scope || busy) return
     const operation = kind === "connect" ? crypto.randomUUID() : row.operation
@@ -112,6 +165,8 @@ export function useConnections(id: string | null, select: (id: string | null) =>
     present,
     row,
     busy,
+    enroll,
+    issue,
     change,
     failed: action.error,
     clear: action.clear,

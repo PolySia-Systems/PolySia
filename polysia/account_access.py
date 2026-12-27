@@ -1,6 +1,8 @@
 """Nontrading account evidence. Only a separately verified peer can attest an identity."""
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from threading import RLock
+from uuid import uuid4
 from typing import Annotated, Literal
 
 from polymarket.errors import RateLimitError, RequestRejectedError, TransportError, UnexpectedResponseError
@@ -8,6 +10,7 @@ from psycopg.types.json import Jsonb
 from pydantic import Field, ValidationError
 
 from polysia.errors import Failure, WorkspaceError
+from polysia import public_sdk
 from polysia.foundation import connect, database_instance
 from polysia.value_types import Address, Asset, Identifier, Name, Revision, Strict
 
@@ -37,7 +40,7 @@ class Directory(Strict):
     verified_at: Time
     exercises: Annotated[list[Address], Field(max_length=16)] = None
     lifetime: Identifier
-    mode: Literal["isolated"]
+    mode: Literal["isolated", "provider"]
     accounts: Annotated[list[Access], Field(max_length=16)]
 
 
@@ -50,7 +53,21 @@ class Subject(Strict):
 
 class Decision(Subject):
     operation: Identifier
-    action: Literal["connect", "reconcile", "pause", "resume", "revoke"]
+    action: Literal["connect", "reconcile", "pause", "resume", "revoke", "disconnect", "remove"]
+
+
+class ExistingAccount(Strict):
+    lifetime: Identifier
+    operation: Identifier
+    key: Annotated[str, Field(min_length=64, max_length=66, repr=False, json_schema_extra={"writeOnly": True})]
+    replace: Subject | None = None
+
+
+class ConnectionReceipt(Strict):
+    account: Access
+    cash: Money
+    currency: Literal["pUSD"]
+    observed: Time
 
 
 class Funds(Strict):
@@ -87,6 +104,7 @@ class History(SectionEvidence):
 
 
 class OpenOrder(Strict):
+    order_id: Annotated[str, Field(min_length=1, max_length=256)] = None
     side: Literal["BUY","SELL"]
     asset: Asset
     price: Money
@@ -106,6 +124,8 @@ class AccountSection(Subject):
     orders: Annotated[list[OpenOrder], Field(max_length=512)] | None
     holdings: Annotated[list[Holding], Field(max_length=100)]
     history_count: Annotated[int, Field(ge=0)] | None
+    portfolio_usdc: Money | None = None
+    closed_only: bool | None = None
 
 
 def conflict():
@@ -127,6 +147,8 @@ def directory(peer, db, *, locked=False):
         if operation != evidence.get("operation"):
             conflict()
         prior[wallet] = evidence
+    if isinstance(peer, Provider):
+        return peer.directory(instance, prior)
     accounts = {}
     for offer in peer.identities():
         identity = Identity.model_validate(offer)
@@ -179,6 +201,8 @@ def store(db, peer, subject, entry, status):
 
 
 def decide(peer, subject):
+    if isinstance(peer, Provider):
+        return peer.change(subject)
     action = subject.action
     with connect() as db:
         entry = selected(peer, db, subject, locked=True)
@@ -218,11 +242,16 @@ def decide(peer, subject):
 
 def commitments(client, wallet, check, *, identified=None):
     """Use the SDK wallet paginator unfiltered. A session page is never sufficient."""
+    check()
+    return page_commitments(client.list_wallet_open_orders(), wallet, check, identified=identified)
+
+
+def page_commitments(pages, wallet, check, *, identified=None):
     seen = set()
     orders, sells = [], {}
     reserved = Decimal(0)
     check()
-    pages = iter(client.list_wallet_open_orders())
+    pages = iter(pages)
     for _ in range(16):
         check()
         page = next(pages, None)
@@ -239,7 +268,7 @@ def commitments(client, wallet, check, *, identified=None):
                 return None
             seen.add(order.id)
             asset = str(order.asset_id)
-            orders.append(OpenOrder(asset=asset, side=str(order.side), price=format(order.price, "f"),
+            orders.append(OpenOrder(order_id=order.id, asset=asset, side=str(order.side), price=format(order.price, "f"),
                                   original=format(order.original_size, "f"), matched=format(order.size_matched, "f")))
             if identified is not None:
                 identified[order.id] = orders[-1]
@@ -260,7 +289,9 @@ def fresh(observed, at=None):
     return when.tzinfo is not None and 0 <= ((at or datetime.now(UTC))-when).total_seconds() < 30
 
 
-def read(peer, subject, section, *, identified=None):
+def read(peer, subject, section, *, identified=None, active=None):
+    if isinstance(peer, Provider):
+        return peer.read(subject, section, active)
     def authorized():
         with connect() as db:
             row = selected(peer, db, subject)
@@ -330,3 +361,217 @@ def read(peer, subject, section, *, identified=None):
     if section=="funds" and identified is not None and result.coverage=="complete":
         identified.update(references)
     return result
+
+
+def private_failure():
+    return WorkspaceError(Failure.UNAVAILABLE, "Private evidence unavailable. Verify access at Polymarket.")
+
+
+def exact(value):
+    if not value.is_finite() or abs(value) >= 10**20 or value.as_tuple().exponent < -18:
+        raise private_failure()
+    return format(value, "f")
+
+
+class Provider:
+    """Installed account directory. Discard local secrets on expiry, disconnect or process loss."""
+
+    actor = "workspace-owner"
+
+    def __init__(self):
+        self._grants = {}
+        self._lock = RLock()
+
+    def permitted(self):
+        return True
+
+    def _grant(self, row):
+        with self._lock:
+            pair = self._grants.get(row.session)
+            if pair and pair[0] <= datetime.now(UTC):
+                self._grants.pop(row.session)
+                return None
+            if pair and (pair[1].wallet, pair[1].address.lower()) == (row.wallet, row.signer):
+                return pair[1]
+        return None
+
+    def directory(self, instance, prior):
+        now = datetime.now(UTC)
+        accounts = []
+        for wallet, raw in prior.items():
+            entry = Access.model_validate(raw)
+            if entry.wallet != wallet:
+                conflict()
+            if entry.status == "readable" and not self._grant(entry):
+                entry.status = "expired"
+            accounts.append(entry)
+        return Directory(verified_at=now.isoformat(), lifetime=instance, mode="provider", accounts=accounts)
+
+    def enroll(self, body, active):
+        def check():
+            if not active():
+                conflict()
+
+        check()
+        with connect() as db:
+            if directory(self, db).lifetime != body.lifetime:
+                conflict()
+        try:
+            grant, balance = public_sdk.protected_read(public_sdk.existing_owner(body.key, check))
+        except public_sdk.AccountRefused as error:
+            raise WorkspaceError(Failure.INVALID, str(error)) from None
+        except WorkspaceError:
+            raise
+        except Exception:
+            raise private_failure() from None
+        now = datetime.now(UTC)
+        expires = now + timedelta(hours=1)
+        session = str(uuid4())
+        previous = None
+        try:
+            with connect() as db:
+                scope = directory(self, db, locked=True)
+                check()
+                if scope.lifetime != body.lifetime or db.execute(
+                    "SELECT 1 FROM account_access WHERE operation=%s", (body.operation,)
+                ).fetchone():
+                    conflict()
+                previous = next((row for row in scope.accounts if row.wallet == grant.wallet), None)
+                if previous:
+                    if not body.replace or selected(self, db, body.replace) != previous:
+                        conflict()
+                elif body.replace or len(scope.accounts) >= 16:
+                    conflict()
+                entry = Access(
+                    label=previous.label if previous else "Deposit Wallet …" + grant.wallet[-6:],
+                    wallet=grant.wallet, signer=grant.address.lower(), network="Polygon", permission="read",
+                    expires=expires.isoformat(), session=session, operation=body.operation, status="readable",
+                    paused=previous.paused if previous else False, revision=previous.revision if previous else 0,
+                )
+                store(db, self, body, entry, "readable")
+                receipt = ConnectionReceipt(account=entry, cash=exact(Decimal(balance.balance).scaleb(-6)),
+                                            currency="pUSD", observed=now.isoformat())
+                check()
+                with self._lock:
+                    self._grants[session] = (expires, grant)
+        except BaseException:
+            with self._lock:
+                self._grants.pop(session, None)
+            raise
+        if previous:
+            with self._lock:
+                self._grants.pop(previous.session, None)
+        return receipt
+
+    def change(self, subject):
+        with connect() as db:
+            entry = selected(self, db, subject, locked=True)
+            if subject.operation != entry.operation:
+                conflict()
+            if subject.action in ("pause", "resume"):
+                if entry.status != "readable" or entry.paused == (subject.action == "pause"):
+                    conflict()
+                entry.paused = not entry.paused
+                store(db, self, subject, entry, entry.status)
+                return entry
+            if subject.action not in ("remove", "disconnect"):
+                conflict()
+            with self._lock:
+                self._grants.pop(entry.session, None)
+            store(db, self, subject, entry, "revoked")
+            if subject.action == "remove":
+                db.execute("DELETE FROM account_access WHERE actor=%s AND lifetime=%s AND wallet=%s",
+                           (self.actor, subject.lifetime, entry.wallet))
+            return entry
+
+    def read(self, subject, section, active):
+        def check():
+            if not active():
+                conflict()
+            with connect() as db:
+                current = selected(self, db, subject)
+            if current.status != "readable" or current.paused or not self._grant(current):
+                conflict()
+            return current
+
+        row = check()
+        grant = self._grant(row)
+        if not grant:
+            conflict()
+        now = datetime.now(UTC)
+        result = dict(**subject.model_dump(), section=section, observed=now.isoformat(),
+                      coverage="partial", source=None, balance=None, available=None, orders=None,
+                      sell_commitments=None, holdings=[], history_count=None)
+        try:
+            public_sdk.protected_read(statement(grant, section, row, check, result))
+        except RequestRejectedError as error:
+            if error.status in (401, 403):
+                with self._lock:
+                    self._grants.pop(row.session, None)
+                conflict()
+            raise private_failure() from None
+        except WorkspaceError:
+            raise
+        except Exception:
+            raise private_failure() from None
+        if check() != row or not fresh(result["observed"]):
+            conflict()
+        return AccountSection(**result, verified_at=datetime.now(UTC).isoformat())
+
+
+async def data_pages(paginator, wallet, check, limit):
+    rows, seen = [], set()
+    async for page in paginator:
+        check()
+        if page.limit_reached or len(rows) + len(page.items) > limit:
+            return rows, False
+        for item in page.items:
+            if item.wallet.lower() != wallet:
+                conflict()
+            rows.append(item)
+        if not page.has_more:
+            return rows, page.next_cursor is None
+        if not page.next_cursor or page.next_cursor in seen or len(seen) >= 7:
+            return rows, False
+        seen.add(page.next_cursor)
+    return rows, False
+
+
+async def statement(grant, section, row, check, result):
+    wallet = grant.wallet
+    if section == "funds":
+        async with public_sdk.account_reader(check, grant) as service:
+            balance = await public_sdk.collateral(service)
+            result["balance"] = exact(Decimal(balance.balance).scaleb(-6))
+            pages = await public_sdk.wallet_orders(service)
+            closed = await public_sdk.closed_only(service)
+        result["closed_only"] = closed
+        matched = page_commitments(pages, wallet, check)
+        if matched is not None:
+            reserved, sells, orders = matched
+            if reserved.as_tuple().exponent < -6:
+                return
+            result.update(source=Funds(wallet=wallet, session=row.session, observed=result["observed"],
+                                       cash=result["balance"], reserved=exact(reserved), currency="pUSD"),
+                          orders=orders, sell_commitments={key: exact(amount) for key, amount in sells.items()})
+            # Open orders establish commitments. They cannot establish allowance or fee headroom.
+            if closed or not balance.balance:
+                result["available"] = "0"
+        return
+    async with public_sdk.public_client() as client:
+        if section == "positions":
+            rows, complete = await data_pages(client.list_positions(user=wallet, status="OPEN", page_size=100),
+                                               wallet, check, 100)
+            if complete and len({item.asset_id for item in rows}) == len(rows):
+                result.update(coverage="complete", holdings=[
+                    Holding(asset=str(item.asset_id), shares=exact(item.current_size)) for item in rows])
+            check()
+            value = await client.get_portfolio_value(user=wallet)
+            if value.wallet.lower() != wallet:
+                conflict()
+            result["portfolio_usdc"] = exact(value.value)
+        else:
+            rows, complete = await data_pages(client.list_activity(user=wallet, full_history=True, page_size=100),
+                                               wallet, check, 800)
+            if complete:
+                result.update(coverage="complete", history_count=len(rows))

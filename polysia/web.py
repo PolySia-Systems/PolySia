@@ -259,6 +259,9 @@ def application(*, installed=False, provider=None, assets_root=graphical.ROOT, s
             sinks = enable("polysia-app")
             await asyncio.to_thread(initialize_schema)
             app.state.owner = owner.Owner(await asyncio.to_thread(installation))
+            project = os.environ["POLYSIA_ENVIRONMENT_NAME"]
+            if project != "polysia-ci" and "qa" not in project.split("-"):
+                app.state.account_peer = accounts.access.Provider()
         app.state.public = (asyncio.get_running_loop(), public_sdk.public_client()) if installed else None
         app.state.perps = perps.PublicPerps() if provider is None and not sample else None
         try:

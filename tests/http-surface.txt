@@ -29,6 +29,7 @@ POST /api/account-command
 POST /api/account-proposal
 POST /api/account-section
 POST /api/activate
+POST /api/connect-account
 POST /api/connection
 POST /api/draft
 POST /api/entry-example

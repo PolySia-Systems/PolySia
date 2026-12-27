@@ -357,6 +357,17 @@
             ],
             "title": "Balance"
           },
+          "closed_only": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closed Only"
+          },
           "coverage": {
             "enum": [
               "complete",
@@ -410,6 +421,18 @@
               }
             ],
             "title": "Orders"
+          },
+          "portfolio_usdc": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Portfolio Usdc"
           },
           "revision": {
             "exclusiveMaximum": 2147483647.0,
@@ -1959,6 +1982,37 @@
         "title": "ComparisonPanel",
         "type": "object"
       },
+      "ConnectionReceipt": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/Access"
+          },
+          "cash": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Cash",
+            "type": "string"
+          },
+          "currency": {
+            "const": "pUSD",
+            "title": "Currency",
+            "type": "string"
+          },
+          "observed": {
+            "format": "date-time",
+            "title": "Observed",
+            "type": "string"
+          }
+        },
+        "required": [
+          "account",
+          "cash",
+          "currency",
+          "observed"
+        ],
+        "title": "ConnectionReceipt",
+        "type": "object"
+      },
       "Control": {
         "additionalProperties": false,
         "properties": {
@@ -2960,7 +3014,9 @@
               "reconcile",
               "pause",
               "resume",
-              "revoke"
+              "revoke",
+              "disconnect",
+              "remove"
             ],
             "title": "Action",
             "type": "string"
@@ -3535,7 +3591,10 @@
             "type": "string"
           },
           "mode": {
-            "const": "isolated",
+            "enum": [
+              "isolated",
+              "provider"
+            ],
             "title": "Mode",
             "type": "string"
           },
@@ -4805,6 +4864,45 @@
           "operation"
         ],
         "title": "Exercise",
+        "type": "object"
+      },
+      "ExistingAccount": {
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "maxLength": 66,
+            "minLength": 64,
+            "title": "Key",
+            "type": "string",
+            "writeOnly": true
+          },
+          "lifetime": {
+            "format": "uuid",
+            "title": "Lifetime",
+            "type": "string"
+          },
+          "operation": {
+            "format": "uuid",
+            "title": "Operation",
+            "type": "string"
+          },
+          "replace": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Subject"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "lifetime",
+          "operation",
+          "key"
+        ],
+        "title": "ExistingAccount",
         "type": "object"
       },
       "FillComparison": {
@@ -6555,6 +6653,12 @@
           "matched": {
             "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
             "title": "Matched",
+            "type": "string"
+          },
+          "order_id": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Order Id",
             "type": "string"
           },
           "original": {
@@ -15111,6 +15215,82 @@
         ],
         "x-access": "same-origin",
         "x-effect": "activate"
+      }
+    },
+    "/api/connect-account": {
+      "post": {
+        "operationId": "connectAccount",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExistingAccount"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionReceipt"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-PolySia-Reference": {
+                "$ref": "#/components/headers/Reference"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "414": {
+            "$ref": "#/components/responses/Problem414"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Problem502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "Enroll",
+        "tags": [
+          "Accounts",
+          "Browser"
+        ],
+        "x-access": "same-origin",
+        "x-body-limit": 1024,
+        "x-effect": "save"
       }
     },
     "/api/connection": {

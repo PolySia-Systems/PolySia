@@ -11,6 +11,7 @@ import {
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
+import { InputField } from "@/components/ui/field"
 import { Alert } from "@/components/ui/alert"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ChoiceMenu, ReadFailure, Segments } from "@/components/controls"
@@ -24,6 +25,111 @@ import { Exposure } from "./exposure"
 
 type Connection = ReturnType<typeof useConnections>
 type Facts = ReturnType<typeof useAccount>
+function ExistingAccount({ connection }: { connection: Connection }) {
+  const { row, busy, enroll, issue } = connection
+  const [form, show] = useState<"add" | "replace" | null>(null)
+  const [remove, confirm] = useState(false)
+  return (
+    <section className="grid gap-3 p-4 border-b">
+      <div className="flex flex-wrap gap-2">
+        <Button disabled={busy} onClick={() => show("add")}>
+          Add Polymarket account
+        </Button>
+        {row && (
+          <>
+            <Button variant="outline" disabled={busy} onClick={() => show("replace")}>
+              {row.status === "readable" ? "Replace access" : "Reconnect"} · {row.label}
+            </Button>
+            <Button variant="ghost" disabled={busy} onClick={() => confirm(true)}>
+              Remove from PolySia
+            </Button>
+          </>
+        )}
+      </div>
+      {row && remove && (
+        <div className="grid gap-2">
+          <p>
+            Remove {row.label} and local access? This clears private readings. Financial records
+            stay for recovery. Open orders may still fill. Your Polymarket account, upstream
+            permissions and other installations are unchanged.
+          </p>
+          <div className="flex gap-2">
+            <Button variant="outline" onClick={() => confirm(false)}>
+              Keep account
+            </Button>
+            <Button
+              disabled={busy}
+              onClick={() => {
+                confirm(false)
+                void connection.change("remove")
+              }}
+            >
+              Confirm removal
+            </Button>
+          </div>
+        </div>
+      )}
+      {form && (
+        <form
+          className="grid gap-3 max-w-xl"
+          onSubmit={(event) => {
+            event.preventDefault()
+            const input = event.currentTarget.elements.namedItem("signer") as HTMLInputElement
+            const key = input.value.trim()
+            input.value = ""
+            show(null)
+            void enroll(key, form === "replace")
+          }}
+        >
+          <h3>
+            {form === "replace"
+              ? "Verify new access for " + row?.label
+              : "Connect an existing Deposit Wallet"}
+          </h3>
+          <p>
+            This key controls funds. Use only your private installation. PolySia derives existing
+            API credentials and reads your account. It cannot place orders here. The original key is
+            discarded. Local access ends within one hour or when the app restarts.
+          </p>
+          <Collapsible>
+            <CollapsibleTrigger>Which key do I need?</CollapsibleTrigger>
+            <CollapsibleContent>
+              Use the owner signer for the intended wallet. A public address, API key or session key
+              cannot prove ownership. The{" "}
+              <a
+                className="underline"
+                target="_blank"
+                rel="noreferrer"
+                href="https://help.polymarket.com/en/articles/13364258-how-do-i-export-my-key"
+              >
+                Polymarket export guide
+              </a>{" "}
+              covers email sign-in. Verify the signer before use. Never share it in chat or support.
+            </CollapsibleContent>
+          </Collapsible>
+          <InputField
+            name="signer"
+            type="password"
+            autoComplete="off"
+            spellCheck={false}
+            required
+            pattern="(0x)?[0-9a-fA-F]{64}"
+            label="Polymarket account private key"
+          />
+          <div className="flex gap-2">
+            <Button type="submit" disabled={busy}>
+              {form === "replace" ? "Verify and replace access" : "Connect account"}
+            </Button>
+            <Button type="button" variant="outline" onClick={() => show(null)}>
+              Cancel
+            </Button>
+          </div>
+        </form>
+      )}
+      {issue && <Alert>{issue}</Alert>}
+    </section>
+  )
+}
 const states = {
   available: "Awaiting permission",
   pending: "Permission unconfirmed",
@@ -169,7 +275,9 @@ function Cash({
   return (
     <>
       <div className="flex flex-wrap gap-1 items-baseline justify-between">
-        <h3 className="text-base">Available cash</h3>
+        <h3 className="text-base">
+          {cash?.closed_only !== undefined ? "Available to trade" : "Available cash"}
+        </h3>
         {cash?.source && (
           <span className="text-caption text-muted-foreground">Observed {utc(cash.observed)}</span>
         )}
@@ -193,6 +301,15 @@ function Cash({
           </span>{" "}
           <span className="text-lg font-medium text-muted-foreground">pUSD</span>
         </div>
+      )}
+      {held?.portfolio_usdc != null && <p>Portfolio value · {held.portfolio_usdc} USDC</p>}
+      {cash?.closed_only !== undefined && (
+        <p>
+          {cash.closed_only
+            ? "Account limited to closing positions."
+            : "Allowance and fee headroom are unverified."}{" "}
+          Trading is off.
+        </p>
       )}
       {cash?.source && (
         <dl
@@ -284,6 +401,7 @@ function Account({
   const orderId = useId()
   const active = !busy && !row.paused
   const exercise = !!connection.scope?.exercises?.includes(row.wallet)
+  const provider = connection.scope?.mode === "provider"
   const facts = useAccount(lifetime, row, active, exercise)
   const show = active && !facts.blocked
   return (
@@ -311,7 +429,9 @@ function Account({
         <div className="border-t mt-2 pt-2 grid gap-1.5">
           <p className="flex gap-2 text-caption text-muted-foreground">
             <ShieldCheck aria-hidden className="size-4 shrink-0 mt-0.5" />
-            Pausing or revoking does not cancel open orders.
+            {provider
+              ? "Disconnecting ends local reads. Orders may still fill. Manage permissions and orders at Polymarket."
+              : "Pausing or revoking does not cancel open orders."}
           </p>
           <div className="flex flex-wrap gap-2">
             <Button
@@ -331,9 +451,9 @@ function Account({
               variant="ghost"
               disabled={busy}
               focusableWhenDisabled
-              onClick={() => change("revoke")}
+              onClick={() => change(provider ? "disconnect" : "revoke")}
             >
-              Revoke read access
+              {provider ? "Disconnect" : "Revoke read access"}
             </Button>
           </div>
         </div>
@@ -341,7 +461,11 @@ function Account({
           <Collapsible className="min-w-0">
             <CollapsibleTrigger>Access details</CollapsibleTrigger>
             <CollapsibleContent className="grid gap-1">
-              <p>Simulated reads only, at no cost. No trading, cancellation or withdrawals.</p>
+              <p>
+                {provider
+                  ? "Existing owner access. Local expiry does not revoke the provider grant."
+                  : "Simulated reads only, at no cost. No trading, cancellation or withdrawals."}
+              </p>
               <Details row={row} facts={show ? facts : undefined} />
             </CollapsibleContent>
           </Collapsible>
@@ -430,10 +554,14 @@ export function Connections({
         <Skeleton className="h-24" role="status" aria-label="Checking connection options" />
       ) : (
         <Card>
+          {scope.mode === "provider" && (
+            <ExistingAccount key={row?.session ?? "add"} connection={connection} />
+          )}
           <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2 bg-background/50 border-b px-4 py-2 @min-[42rem]:px-7">
             <div className="flex flex-wrap max-w-full gap-x-2 @min-[49rem]:gap-x-6 gap-y-2 items-center justify-between @max-[49rem]:w-full @min-[49rem]:order-last">
               <span className="inline-flex items-center gap-1.5 text-caption font-medium">
-                <FlaskConical aria-hidden className="size-4 text-primary" /> Simulation · Live off
+                <FlaskConical aria-hidden className="size-4 text-primary" />{" "}
+                {scope.mode === "provider" ? "Polymarket · Trading off" : "Simulation · Live off"}
               </span>
               {!!scope.accounts.length && (
                 <Picker
@@ -467,9 +595,13 @@ export function Connections({
           </p>
           {!row ? (
             <Alert className="m-4">
-              {wallet === ""
-                ? "No eligible trading wallet."
-                : "Selected wallet no longer listed. Private readings hidden. Choose a wallet to continue."}
+              {scope.mode === "provider"
+                ? scope.accounts.length
+                  ? "Choose an account to see its private readings."
+                  : "No connected accounts. Public research is available."
+                : wallet === ""
+                  ? "No eligible trading wallet."
+                  : "Selected wallet no longer listed. Private readings hidden. Choose a wallet to continue."}
             </Alert>
           ) : row.status === "readable" ? (
             <Account
@@ -478,6 +610,10 @@ export function Connections({
               lifetime={scope.lifetime}
               connection={connection}
             />
+          ) : scope.mode === "provider" ? (
+            <Alert>
+              Local access ended. Orders may still fill. Reconnect to verify the current account.
+            </Alert>
           ) : (
             <Permission row={row} connection={connection} />
           )}

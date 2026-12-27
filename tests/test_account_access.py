@@ -255,3 +255,91 @@ class Lifecycle(TestCase):
         self.assertEqual(self.change("revoke").json()["status"], "revoked")
         self.peer.accounts[0].expires = (datetime.now(UTC)-timedelta(seconds=1)).isoformat()
         self.assertEqual(self.client.get("/api/connections").json()["accounts"][0]["status"], "expired")
+
+
+@skipUnless(database_enabled("POLYSIA_TEST_DATABASE"), "requires isolated account storage")
+class InstalledOwner(TestCase):
+    def setUp(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from polysia.api import owner
+
+        directory = Path(self.enterContext(TemporaryDirectory())) / "access"
+        self.peer = account_access.Provider()
+        self.peer.actor = str(uuid4())
+        self.app = web.application()
+        self.app.state.installed = True
+        self.app.state.account_peer = self.peer
+        self.app.state.owner = owner.Owner("1" * 32, directory)
+        self.client = self.enterContext(TestClient(self.app, base_url="http://localhost", headers={"origin": "http://localhost"}))
+        target, code = owner.issue(directory)
+        signed = self.client.post("/api/sign-in", json=dict(installation=target, code=code)).json()
+        self.client.headers["Authorization"] = "Bearer " + signed["bearer"]
+        self.client.headers["X-PolySia-Installation"] = target
+        self.addCleanup(self.cleanup_actor)
+        self.lifetime = self.directory()["lifetime"]
+
+    def cleanup_actor(self):
+        with connect() as db:
+            db.execute("DELETE FROM account_access WHERE actor=%s", (self.peer.actor,))
+
+    def directory(self):
+        response = self.client.get("/api/connections")
+        self.assertEqual(response.status_code, 200)
+        return response.json()
+
+    def add(self, wallet, expected=200, replace=None):
+        from types import SimpleNamespace
+        from polysia.public_sdk import ReadGrant
+
+        async def verify(_, check):
+            check()
+            return ReadGrant(C, wallet, object()), SimpleNamespace(balance=1000001)
+
+        body = dict(lifetime=self.lifetime, operation=str(uuid4()), key="1" * 64, replace=replace)
+        with patch("polysia.public_sdk.existing_owner", verify):
+            response = self.client.post("/api/connect-account", json=body)
+        self.assertEqual(response.status_code, expected)
+        self.assertNotIn(body["key"], response.text)
+        if expected == 200:
+            self.assertEqual(response.json()["cash"], "1.000001")
+            account = response.json()["account"]
+            self.assertIn(account, self.directory()["accounts"])
+            return account
+
+    def subject(self, row):
+        return dict(lifetime=self.lifetime, wallet=row["wallet"], revision=row["revision"], session=row["session"])
+
+    def change(self, row, action):
+        return self.client.post("/api/connection", json=dict(self.subject(row), operation=row["operation"], action=action))
+
+    def test_independent_wallet_replacement_disconnect_readd_and_stale_subject(self):
+        from tests.account_peer import B
+
+        first = self.add(A)
+        other = self.add(B)
+        self.add(A, 409)
+        self.add(B, 409, self.subject(first))
+        self.assertCountEqual(self.directory()["accounts"], [first, other])
+        replacement = self.add(A, replace=self.subject(first))
+        self.assertNotEqual(first["session"], replacement["session"])
+        self.assertEqual(self.change(first, "disconnect").status_code, 409)
+        self.assertEqual(self.change(replacement, "revoke").status_code, 409)
+        disconnected = self.change(replacement, "disconnect").json()
+        self.assertEqual(disconnected["status"], "revoked")
+        self.assertEqual(self.change(disconnected, "remove").status_code, 200)
+        self.assertEqual(self.directory()["accounts"], [other])
+        returned = self.add(A)
+        self.assertEqual(self.change(replacement, "remove").status_code, 409)
+        self.assertCountEqual(self.directory()["accounts"], [other, returned])
+        self.assertEqual(len(self.peer._grants), 2)
+        restarted = account_access.Provider()
+        restarted.actor = self.peer.actor
+        self.app.state.account_peer = restarted
+        self.assertEqual([row["status"] for row in self.directory()["accounts"]], ["expired", "expired"])
+
+    def test_failed_grant_storage_leaves_no_identity_or_secret(self):
+        with patch("polysia.account_access.store", side_effect=OSError):
+            self.add(A, 500)
+        self.assertEqual(self.directory()["accounts"], [])
+        self.assertEqual(self.peer._grants, {})
