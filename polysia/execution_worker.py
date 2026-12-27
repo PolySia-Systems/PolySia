@@ -154,8 +154,11 @@ def launch(identity):
 def readback(after=None):
     """Scan bounded pages, including corrections to earlier settlements. Never requeue a send."""
     with connect() as db:
-        rows = db.execute("""SELECT i.id::text,i.approved FROM execution_intents i
+        rows = db.execute("""SELECT i.id::text,i.approved,d.evidence->'native_client',n.evidence-'kind'
+            FROM execution_intents i
             JOIN execution_accounts a USING(wallet)
+            JOIN execution_events d ON d.wallet=i.wallet AND d.intent=i.id AND d.reference='dispatch:'||i.id::text
+            LEFT JOIN execution_events n ON n.wallet=i.wallet AND n.intent=i.id AND n.reference='native:'||i.id::text
             JOIN account_access c ON (c.wallet,c.lifetime,c.actor)=(a.wallet,a.lifetime,a.owner_ref)
               AND NOT c.archived AND c.operation::text=i.approved->>'grant_revision'
               AND c.evidence->>'session'=i.approved#>>'{subject,session}'
@@ -167,11 +170,11 @@ def readback(after=None):
     # Inspect *both* independent observations, even after settlement. Check the
     # resulting references in one read before acquiring any wallet locks.
     pending = {}
-    for identity,approval in rows:
+    for identity,approval,native_client,captured in rows:
         try:
             recorded = execution.access.Subject.model_validate(approval["subject"])
             reply = execution.ProviderReadback.model_validate(host.read(identity,".report"))
-            native = orders.NativeLink.model_validate(host.read(identity,".native"))
+            native = orders.NativeLink.model_validate(captured if native_client else host.read(identity,".native"))
             proof = execution.instance_stamp(recorded.lifetime,"readback",identity,
                                              [reply.model_dump(),native.model_dump()])
             operation = str(UUID(proof[:32],version=4))

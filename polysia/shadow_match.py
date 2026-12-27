@@ -61,9 +61,12 @@ class QuoteOrders(Strategy):
         ):
             raise MatchConflict("Normalized IOC differs from approved intent")
         if self.final is not None and "result" not in intent:
-            if not self.final.authorize(intent, str(order.client_order_id), str(order.quantity), str(order.price)):
+            if not self.admit(intent, str(order.client_order_id), str(order.quantity), str(order.price)):
                 return
         self.submit_order(order)
+
+    def admit(self, *args):
+        return self.final.authorize(*args)
 
 
 class ImmediateOrders(QuoteOrders):
@@ -77,6 +80,41 @@ class ImmediateOrders(QuoteOrders):
     def on_quote(self, quote):
         # A quote is evidence for review, never a dispatch command.
         pass
+
+    def admit(self, *args):
+        return self.final.authorize(*args, native_client=True)
+
+    def on_order_accepted(self, event):
+        self.final.acknowledge(str(event.client_order_id), str(event.instrument_id), str(event.venue_order_id))
+
+    def on_order_filled(self, event):
+        self.capture(event)
+
+    def on_order_canceled(self, event):
+        self.capture(event)
+
+    def capture(self, event):
+        """Snapshot the native IOC before node shutdown. Accounting still needs independent readback."""
+        order = self.cache.order(event.client_order_id)
+        if not order or order.status not in (OrderStatus.FILLED, OrderStatus.CANCELED):
+            return
+        venue = order.venue_order_id
+        events = order.events()
+        if (order.instrument_id != self.instrument.id or not venue or any(
+                item.client_order_id != order.client_order_id or item.instrument_id != self.instrument.id
+                or getattr(item, "venue_order_id", None) not in (None, venue) for item in events)):
+            raise MatchConflict("The native events do not describe one instruction")
+        fills = []
+        for item in events:
+            if isinstance(item, OrderFilled):
+                if (item.order_side != order.side or item.venue_order_id != venue or item.commission is None
+                        or str(item.liquidity_side) != "TAKER" or str(item.commission.currency) != "pUSD"):
+                    raise MatchConflict("Unverified native side, order or commission")
+                fills.append(dict(size=str(item.last_qty), price=str(item.last_px), trade_id=str(item.trade_id),
+                                  fee=format(item.commission.as_decimal(), "f")))
+        self.final.capture(str(order.client_order_id), str(order.instrument_id), str(venue),
+                           dict(status=str(order.status), events=[type(item).__name__ for item in events],
+                                fills=fills))
 
     def normalized_market(self, intent):
         if self.final is None or "result" in intent or intent.get("time_in_force") != "IOC":

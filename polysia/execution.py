@@ -1303,7 +1303,7 @@ class ImmediateAdmission:
         self.peer, self.subject, self.instruction = peer, subject, instruction
         self.approved, self.accepted = approved, False
 
-    def authorize(self, intent, client_id, size, price):
+    def authorize(self, intent, client_id, size, price, *, native_client=False):
         def receive():
             private = facts(self.peer, self.subject)
             with connect() as db:
@@ -1326,6 +1326,7 @@ class ImmediateAdmission:
                 else:
                     commit_dispatch(db, stored, intent, client_id, size, price,
                         dict(client_id=client_id, signed=intent["signed"], session=self.subject.session,
+                             native_client=native_client,
                              available=fresh["available"],writer=stored["writer"],
                              grant_revision=stored["grant_revision"], at=fresh["venue"]["latest_ms"],
                              earliest=fresh["venue"]["earliest_ms"], route_check=fresh["venue"]["restriction"]))
@@ -1638,6 +1639,24 @@ def check_native_link(native, approved, venue):
             "Unverified native order link")
 
 
+def acknowledgment(db, subject, identity):
+    row = db.execute("""SELECT evidence-'kind' FROM execution_events
+        WHERE wallet=%s AND intent=%s AND reference=%s""",
+        (subject.wallet,identity,"acknowledged:"+identity)).fetchone()
+    return row[0] if row else None
+
+
+def captured_link(db, subject, identity):
+    dispatch = db.execute("""SELECT evidence->'native_client' FROM execution_events
+        WHERE wallet=%s AND intent=%s AND reference=%s""",
+        (subject.wallet,identity,"dispatch:"+identity)).fetchone()
+    if dispatch and dispatch[0]:
+        ack = acknowledgment(db,subject,identity)
+        link = latest_link(db,subject,identity)
+        require(ack and link and all(link.get(k)==v for k,v in ack.items()), "Native result still pending")
+        return link
+
+
 def latest_link(db, subject, identity):
     prior = db.execute("""SELECT evidence FROM execution_events WHERE wallet=%s AND intent=%s
         AND evidence->>'kind' IN ('native','native_correction') ORDER BY seq DESC LIMIT 1""",
@@ -1649,6 +1668,8 @@ def latest_link(db, subject, identity):
 def receive_link(db, subject, identity, approved, reply, native, hold, previous):
     """Keep the original immutable. Only a scoped, final resolution can supersede it."""
     check_native_link(native, approved, reply.venue_order)
+    captured = captured_link(db,subject,identity)
+    require(not captured or native==captured, "Native receipt does not match the admitted writer")
     if hold and "native" in hold:
         require(hold["native"]["venue_order"] == reply.venue_order,"Different physical order")
     if previous is None:

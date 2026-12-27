@@ -11,6 +11,8 @@ from pathlib import Path
 import socket
 import sys
 from threading import Event, Thread
+import time
+from uuid import uuid4
 
 from tests.qa_database import database_enabled
 
@@ -53,12 +55,28 @@ class Venue(BaseHTTPRequestHandler):
             data = {"data":[],"pagination":{"hasMore":False,"nextCursor":None}}
         elif path == "/balance-allowance":
             data = {"balance":"12000000","allowances":{}}
+        elif path == "/data/trades" and getattr(self.server, "accepted", None):
+            now = str(int(time.time()))
+            s = self.server
+            fill = dict(id=s.trade,taker_order_id=s.accepted,asset_id="8090",market=CONDITION,
+                        owner=s.owner,side="BUY",size="10.00",fee_rate_bps="100",price="0.50",
+                        status="CONFIRMED",match_time=now,last_update=now,outcome="Yes",
+                        bucket_index=0,maker_address=s.wallet,transaction_hash="0x"+"6"*64,
+                        maker_orders=[],trader_side="TAKER")
+            data = dict(data=[fill],count=1,limit=100,next_cursor="LTE=")
         elif path in ("/data/orders","/data/trades"):
             data = dict(data=[],count=0,limit=100,next_cursor="LTE=")
         elif path.startswith("/data/order/"):
             self.server.readbacks += 1
-            self.send_error(503)
-            return
+            if self.server.response != "recovered":
+                self.send_error(503)
+                return
+            s = self.server
+            s.accepted = path.split("/")[-1]
+            data = dict(id=s.accepted,status="MATCHED",owner=s.owner,original_size="10",size_matched="10",
+                        side="BUY",maker_address=s.wallet,price="0.5",asset_id="8090",expiration="0",
+                        market=CONDITION,created_at=int(time.time()),order_type="FAK",
+                        associate_trades=[s.trade],outcome="Yes")
         else:
             data = []
         encoded = json.dumps(data).encode()
@@ -95,7 +113,9 @@ class Venue(BaseHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(encoded)
                 return
-        if server.response in ("lost","cut"):
+        if server.response == "recovered":
+            server.owner,server.wallet,server.trade = body["owner"],order["maker"].lower(),str(uuid4())
+        if server.response in ("lost","cut","recovered"):
             self.connection.shutdown(socket.SHUT_RDWR)
         else:
             self.send_error(int(server.response))
@@ -160,6 +180,7 @@ def run(identity, response, path):
         completed = Path(path)
         pending = completed.with_suffix(".writing")
         pending.write_text(json.dumps(dict(attempts=peer.attempts,readbacks=peer.readbacks,
+                                          venue=getattr(peer,"accepted",None),trade=getattr(peer,"trade",None),
                                           unresolved=unresolved, refused=peer.refused)))
         pending.replace(completed)
 

@@ -673,15 +673,56 @@ class NativeResult(Strict):
     fills: Annotated[list[orders.NativeFill],Field(max_length=128)]
 
 
-class NativeLink(Strict):
-    """Independent receiver's binding. A statement leg or a browser claim is never a substitute."""
+class NativeAcknowledgment(Strict):
+    """The first venue identity issued to the admitted native client order."""
     intent: Identifier
     review: ObservationId
     wallet: Address
     grant_revision: Identifier
     venue_order: orders.VenueHash
+
+
+class NativeLink(NativeAcknowledgment):
+    """The native lifecycle is separate from the provider's report of settlement."""
     result: NativeResult
     cancelled: bool
+
+
+class NativeAdmission(orders.ImmediateAdmission):
+    def acknowledge(self, identity, instrument, venue):
+        self._persist(identity, instrument, venue, None)
+
+    def capture(self, identity, instrument, venue, result):
+        self._persist(identity, instrument, venue, result)
+
+    def _persist(self, identity, instrument, venue, result):
+        approved, subject = self.approved, self.subject
+        order = approved["order"]
+        require(self.accepted and identity==order["id"]
+                and instrument==order["condition"]+"-"+order["asset"]+".POLYMARKET",
+                "Unrelated native instruction")
+        ack = NativeAcknowledgment(intent=identity,review=orders.approval_stamp(subject.lifetime,approved),
+            wallet=subject.wallet,grant_revision=approved["grant_revision"],venue_order=venue).model_dump()
+        with connect() as db:
+            _, original = orders.original(db,subject,identity)
+            require(original==approved and db.execute("""SELECT 1 FROM execution_events
+                WHERE wallet=%s AND intent=%s AND reference=%s AND evidence->>'client_id'=%s
+                AND evidence->'native_client'='true'::jsonb""",
+                (subject.wallet,identity,"dispatch:"+identity,identity)).fetchone(),
+                "Missing durable dispatch")
+            prior = orders.acknowledgment(db,subject,identity)
+            if prior is None:
+                orders.record(db,subject.wallet,"acknowledged:"+identity,dict(kind="acknowledged",**ack),identity)
+            else:
+                require(prior==ack,"Native order identity changed")
+            if result is not None:
+                link = NativeLink(**ack,result=result,cancelled=result["status"]=="CANCELED").model_dump()
+                orders.native_fills(approved,link)
+                previous = orders.latest_link(db,subject,identity)
+                if previous is None:
+                    orders.record(db,subject.wallet,"native:"+identity,dict(kind="native",**link),identity)
+                else:
+                    require(previous==link,"Native terminal receipt changed")
 
 
 def recover(peer, body, *, evidence=None):
@@ -702,8 +743,9 @@ def recover(peer, body, *, evidence=None):
         approved = load(db)
         if orders.rechecked(db,subject,identity,body.operation):
             return
+        captured = orders.captured_link(db,subject,identity)
     if evidence is None:
-        native = NativeLink.model_validate(peer.native_receipt(subject,identity))
+        native = NativeLink.model_validate(captured or peer.native_receipt(subject,identity))
         reply = orders.ProviderReadback.model_validate(peer.readback(subject,identity))
     else:
         native,reply = evidence
@@ -884,5 +926,5 @@ def deliver(peer, identity, send):
             orders.immediate_state(db,peer,subject)
         instruction = (orders.ManualBuy.model_validate(approved["instruction"]) if approved["origin"]=="manual"
             else orders.CopyBuy(draft=approved["draft"],signal=approved["venue"]["signal"]))
-        gate = orders.ImmediateAdmission(peer,subject,instruction,approved)
+        gate = NativeAdmission(peer,subject,instruction,approved)
         return send(approved["order"],gate)

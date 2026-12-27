@@ -27,7 +27,7 @@ def commitment(row, events, venues):
     order = approval["order"]
     key = row["id"]
     provider = approval.get("environment")=="provider"
-    binding = None
+    binding = ack = None
     dispatched = native = latest = conflict = None
     correcting = corrected_native = False
     fills, posted = {}, {}
@@ -44,7 +44,12 @@ def commitment(row, events, venues):
         require(dispatched, "Missing dispatch.")
         if conflict and kind in ("fill", "settled", "void", "order"):
             correcting = True
-        if kind in ("native","native_correction"):
+        if kind == "acknowledged":
+            require(provider and dispatched.get("native_client") is True and ack is None and native is None,
+                    "Duplicate or late native identity")
+            ack = desk.NativeAcknowledgment.model_validate({k:v for k,v in entry.items() if k!="kind"})
+            orders.check_native_link(entry,approval,ack.venue_order)
+        elif kind in ("native","native_correction"):
             if kind == "native_correction":
                 require(provider and binding and conflict and not corrected_native
                         and entry["conflict"]==conflict["reference"] and binding.venue_order==entry["venue_order"],
@@ -55,6 +60,8 @@ def commitment(row, events, venues):
             if provider:
                 binding = desk.NativeLink.model_validate({k:v for k,v in entry.items() if k not in ("kind","conflict")})
                 orders.check_native_link(entry,approval,binding.venue_order)
+                require(not dispatched.get("native_client") or ack and ack.venue_order==binding.venue_order,
+                        "Native order identity missing or changed")
             native = orders.native_fills(approval, entry)
         elif kind in ("fill", "settled", "void"):
             trade = entry["trade"]
@@ -601,7 +608,7 @@ def verify_account(account, events, intents, receipts, grants, depth):
                             "Invalid receiver refusal.")
                 continue
             reference = row["reference"]
-            if kind in ("dispatch", "native"):
+            if kind in ("dispatch", "acknowledged", "native"):
                 require(reference == kind + ":" + key, "Misattributed execution receipt.")
             elif kind == "native_correction":
                 require(provider and reference=="native-correction:"+entry["conflict"], "Invalid correction reference")

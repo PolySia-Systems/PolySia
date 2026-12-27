@@ -1020,6 +1020,51 @@ class Execution(TestCase):
             self.assertEqual(peer.admissions,[key] if racing and sent else [])
             self.assertNotIn(key,desk.pending())
 
+    def test_native_recovered_after_lost_reply_keeps_original_binding_across_restart(self):
+        import json
+        from pathlib import Path
+        import subprocess
+        import sys
+        from tempfile import TemporaryDirectory
+        from polysia import execution_orders as desk
+        peer = SpendReceiver()
+        self.addCleanup(self.cleanup, peer)
+        subject, intent = peer.offer([]), ref()
+        instruction = peer.manual()
+        approved, proof = run.review_immediate(peer,subject,instruction,intent)
+        run.review_immediate(peer,subject,instruction,intent,review=proof)
+        with TemporaryDirectory() as folder:
+            output = Path(folder)/"receipt"
+            subprocess.run([sys.executable,"-m","tests.native_receiver",intent,"recovered",str(output)],
+                           stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=22,check=True)
+            data = json.loads(output.read_text())
+        self.assertEqual((len(data["attempts"]),data["readbacks"],data["unresolved"]),(1,1,False))
+        with connect() as db:
+            native = run.latest_link(db,subject,intent)
+            self.assertIsNotNone(native)
+            self.assertEqual((native["review"],native["venue_order"]),(proof,data["venue"]))
+            self.assertEqual(run.native_fills(approved,native),{data["trade"]:(D(10),D(".50"),D(".025"))})
+            self.assertEqual(run.original(db,subject,intent)[0],"uncertain")
+        # A native fee and fill are not proof of settlement. No second send on restart.
+        with self.assertRaisesRegex(run.Withheld,"Unresolved"):
+            run.review_immediate(peer,subject,peer.manual(),ref())
+        self.assertNotIn(intent,desk.pending())
+        peer.readback = lambda *_: dict(wallet=subject.wallet,session=subject.session,identity=intent,
+            venue_order=data["venue"],asset="8090",condition=approved["condition"],currency="pUSD",
+            terminal=True,complete=True,authoritative=True,cumulative="10",fills=[dict(
+                trade=data["trade"],size="10",price="0.50",fee="0.025",state="confirmed",balance_verified=True)])
+        desk.recover(peer,desk.ReconcileOrder(subject=subject,intent=intent,operation=ref(),
+                     action="reconcile",mandate=peer.grant.reference))
+        with connect() as db:
+            self.assertEqual(run.original(db,subject,intent)[0],"closed")
+            self.assertEqual(run.postings(db,subject.wallet)[intent][data["trade"]]["kind"],"settled")
+        with self.assertRaisesRegex(run.Withheld,"Unverified position"):
+            run.review_immediate(peer,subject,peer.manual("2"),ref())
+        peer.cash,peer.owned,peer.serial = "6.975","10",2
+        peer.debits = [dict(venue_order=data["venue"],trade=data["trade"],amount="5.025")]
+        next_order, _ = run.review_immediate(peer,subject,peer.manual("2"),ref())
+        self.assertEqual(D(next_order["available"]),D("3.975"))
+
     def test_native_signed_ioc_one_post_after_425_429_server_error_or_disconnect(self):
         import json
         from pathlib import Path
@@ -1057,6 +1102,8 @@ class Execution(TestCase):
                         JOIN execution_events e ON i.id=e.intent WHERE i.id=%s GROUP BY status,reserve""",
                         (intent,)).fetchone()
                     self.assertEqual(row,("uncertain", D("5.05"),2))
+                    with self.assertRaisesRegex(run.Withheld, "Native result still pending"):
+                        run.captured_link(db,subject,intent)
                 with self.assertRaisesRegex(run.Withheld, "Unresolved"):
                     run.review_immediate(peer,subject,peer.manual(),ref())
 
