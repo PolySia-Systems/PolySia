@@ -28,7 +28,7 @@ type Connection = ReturnType<typeof useConnections>
 type Facts = ReturnType<typeof useAccount>
 function ExistingAccount({ connection }: { connection: Connection }) {
   const { row, busy, enroll, issue } = connection
-  const [form, show] = useState<"add" | "replace" | null>(null)
+  const [form, show] = useState<"add" | "replace" | "session" | null>(null)
   const [remove, confirm] = useState(false)
   return (
     <section className="grid gap-3 p-4 border-b">
@@ -38,6 +38,11 @@ function ExistingAccount({ connection }: { connection: Connection }) {
         </Button>
         {row && (
           <>
+            {row.status === "readable" && !row.delegation && !row.paused && (
+              <Button variant="outline" disabled={busy} onClick={() => show("session")}>
+                Use an existing session key
+              </Button>
+            )}
             <Button variant="outline" disabled={busy} onClick={() => show("replace")}>
               {row.status === "readable" ? "Replace access" : "Reconnect"} · {row.label}
             </Button>
@@ -72,6 +77,7 @@ function ExistingAccount({ connection }: { connection: Connection }) {
       )}
       {form && (
         <form
+          key={form}
           className="grid gap-3 max-w-xl"
           onSubmit={(event) => {
             event.preventDefault()
@@ -79,14 +85,29 @@ function ExistingAccount({ connection }: { connection: Connection }) {
             const key = input.value.trim()
             input.value = ""
             show(null)
-            void enroll(key, form === "replace")
+            void enroll(key, form !== "add", form === "session")
           }}
         >
           <h3>
-            {form === "replace"
-              ? "Verify new access for " + row?.label
-              : "Connect an existing Deposit Wallet"}
+            {form === "session"
+              ? "Use a session for " + row?.label
+              : form === "replace"
+                ? "Verify new access for " + row?.label
+                : "Connect an existing Deposit Wallet"}
           </h3>
+          {form === "session" ? (
+            <p>
+              A session key can trade. Only use an existing CLOB or ALL session for this wallet.
+              This replaces local account reads. Owner API credentials remain in memory solely to
+              verify the session registry before and after each read. Disconnect clears both.
+              Earlier provider access stays in effect. Trade history may be limited to this signer.
+            </p>
+          ) : (
+            <p>
+              A delegated key requires a verified owner connection first. For owner access, use the
+              original signer for this Deposit Wallet.
+            </p>
+          )}
           <p>
             This key controls funds. Use only your private installation. PolySia derives existing
             API credentials and reads your account. It cannot place orders here. The original key is
@@ -115,11 +136,15 @@ function ExistingAccount({ connection }: { connection: Connection }) {
             spellCheck={false}
             required
             pattern="(0x)?[0-9a-fA-F]{64}"
-            label="Polymarket account private key"
+            label={
+              form === "session"
+                ? "Polymarket session private key"
+                : "Polymarket account private key"
+            }
           />
           <div className="flex gap-2">
             <Button type="submit" disabled={busy}>
-              {form === "replace" ? "Verify and replace access" : "Connect account"}
+              {form === "add" ? "Connect account" : "Verify and replace access"}
             </Button>
             <Button type="button" variant="outline" onClick={() => show(null)}>
               Cancel
@@ -177,7 +202,13 @@ function Details({ row, facts }: { row: Access; facts?: Facts }) {
       <p>
         Session · <bdi>{row.session}</bdi>
       </p>
-      <p>Expires · {utc(row.expires)}</p>
+      <p>Local access · Expires · {utc(row.expires)}</p>
+      {row.delegation && row.upstream_expiry && (
+        <p>
+          Provider session · {row.delegation} · expires {utc(row.upstream_expiry)}. No local trading
+          mandate. A pause leaves this grant in place.
+        </p>
+      )}
       {row.operation && (
         <p>
           Request <bdi>{row.operation}</bdi> · revision {row.revision}
@@ -470,7 +501,9 @@ function Account({
             <CollapsibleContent className="grid gap-1">
               <p>
                 {provider
-                  ? "Existing owner access. Local expiry does not revoke the provider grant."
+                  ? row.delegation
+                    ? "Existing session access. Verify revocation, open orders and completion at Polymarket."
+                    : "Existing owner access. Local expiry does not revoke the provider grant."
                   : "Simulated reads only, at no cost. No trading, cancellation or withdrawals."}
               </p>
               <Details row={row} facts={show ? facts : undefined} />

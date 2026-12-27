@@ -231,6 +231,21 @@
       "Access": {
         "additionalProperties": false,
         "properties": {
+          "delegation": {
+            "anyOf": [
+              {
+                "enum": [
+                  "CLOB",
+                  "ALL"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delegation"
+          },
           "expires": {
             "format": "date-time",
             "title": "Expires",
@@ -297,6 +312,18 @@
             ],
             "title": "Status",
             "type": "string"
+          },
+          "upstream_expiry": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Upstream Expiry"
           },
           "wallet": {
             "pattern": "^0x[0-9a-fA-F]{40}$",
@@ -4901,6 +4928,11 @@
       "ExistingAccount": {
         "additionalProperties": false,
         "properties": {
+          "delegated": {
+            "default": false,
+            "title": "Delegated",
+            "type": "boolean"
+          },
           "key": {
             "maxLength": 66,
             "minLength": 64,

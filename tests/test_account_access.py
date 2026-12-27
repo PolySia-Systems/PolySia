@@ -344,6 +344,41 @@ class InstalledOwner(TestCase):
         self.assertEqual(self.directory()["accounts"], [])
         self.assertEqual(self.peer._grants, {})
 
+    def test_delegation_requires_current_owner_and_fences_revocation_during_read(self):
+        from types import SimpleNamespace
+        from polysia.public_sdk import ReadGrant, AccountRefused
+        from tests.account_peer import B
+
+        owner = self.add(A)
+        other = self.add(B)
+        original = self.peer._grants[owner["session"]][1]
+        body = dict(lifetime=self.lifetime, operation=str(uuid4()), key="1"*64, delegated=True)
+        async def verify(_, grant, check):
+            check()
+            self.assertIs(grant, original)
+            session = ReadGrant(B, A, object(), grant, datetime.fromisoformat(owner["expires"]), "CLOB")
+            return session, SimpleNamespace(balance=0)
+
+        with patch("polysia.public_sdk.existing_session", verify):
+            self.assertEqual(self.client.post("/api/connect-account", json=body).status_code, 409)
+            body["replace"] = self.subject(owner)
+            reply = self.client.post("/api/connect-account", json=body)
+            self.assertEqual(reply.status_code, 200)
+            linked = reply.json()["account"]
+            self.assertEqual(linked["delegation"], "CLOB")
+            self.assertEqual(linked["expires"], owner["expires"])
+            self.assertNotIn(owner["session"], self.peer._grants)
+            self.assertEqual(self.change(owner, "remove").status_code, 409)
+        with patch("polysia.public_sdk.revalidate", side_effect=[None, AccountRefused()]), \
+                patch("polysia.account_access.statement") as read:
+            response = self.client.post("/api/account-section", json=dict(self.subject(linked), section="history"))
+            self.assertEqual(response.status_code, 409)
+            read.assert_awaited_once()
+        self.assertNotIn(linked["session"], self.peer._grants)
+        self.assertIn(other, self.directory()["accounts"])
+        self.assertEqual(self.change(linked, "remove").status_code, 200)
+        self.assertEqual(self.directory()["accounts"], [other])
+
     def test_existing_permission_uses_get_only_through_the_installed_operation(self):
         import httpx
         from eth_account import Account

@@ -31,6 +31,8 @@ class Identity(Strict):
 
 
 class Access(Identity):
+    delegation: Literal["CLOB", "ALL"] | None = None
+    upstream_expiry: Time | None = None
     operation: Identifier | None
     status: Literal["available", "pending", "rejected", "readable", "revoking", "revoked", "expired", "changed"]
     paused: bool
@@ -62,6 +64,7 @@ class ExistingAccount(Strict):
     operation: Identifier
     key: Annotated[str, Field(min_length=64, max_length=66, repr=False, json_schema_extra={"writeOnly": True})]
     replace: Subject | None = None
+    delegated: bool = False
 
 
 class ConnectionReceipt(Strict):
@@ -408,16 +411,32 @@ class Provider:
         return Directory(verified_at=now.isoformat(), lifetime=instance, mode="provider", accounts=accounts)
 
     def enroll(self, body, active):
+        verifier = None
         def check():
             if not active():
                 conflict()
+            if verifier:
+                with connect() as db:
+                    current = selected(self, db, body.replace)
+                if current.paused or self._grant(current) is not verifier:
+                    conflict()
 
         check()
         with connect() as db:
             if directory(self, db).lifetime != body.lifetime:
                 conflict()
+            if body.delegated:
+                if not body.replace:
+                    conflict()
+                owner = selected(self, db, body.replace)
+                verifier = self._grant(owner)
+                if (owner.status != "readable" or owner.paused or verifier is None
+                        or verifier.owner is not None):
+                    conflict()
         try:
-            grant, balance = public_sdk.protected_read(public_sdk.existing_owner(body.key, check))
+            grant, balance = public_sdk.protected_read(
+                public_sdk.existing_session(body.key, verifier, check) if verifier
+                else public_sdk.existing_owner(body.key, check))
         except public_sdk.AccountRefused as error:
             raise WorkspaceError(Failure.INVALID, str(error)) from None
         except WorkspaceError:
@@ -426,6 +445,10 @@ class Provider:
             raise private_failure() from None
         now = datetime.now(UTC)
         expires = now + timedelta(hours=1)
+        if verifier:
+            expires = min(expires, grant.valid_until, datetime.fromisoformat(owner.expires))
+            if expires <= now or grant.owner is not verifier:
+                conflict()
         session = str(uuid4())
         previous = None
         try:
@@ -445,6 +468,8 @@ class Provider:
                 entry = Access(
                     label=previous.label if previous else "Deposit Wallet …" + grant.wallet[-6:],
                     wallet=grant.wallet, signer=grant.address.lower(), network="Polygon", permission="read",
+                    delegation=grant.scope,
+                    upstream_expiry=grant.valid_until.isoformat() if grant.valid_until else None,
                     expires=expires.isoformat(), session=session, operation=body.operation, status="readable",
                     paused=previous.paused if previous else False, revision=previous.revision if previous else 0,
                 )
@@ -503,7 +528,11 @@ class Provider:
                       coverage="partial", source=None, balance=None, available=None, orders=None,
                       sell_commitments=None, holdings=[], history_count=None)
         try:
-            public_sdk.protected_read(statement(grant, section, row, check, result))
+            public_sdk.protected_read(verified_statement(grant, section, row, check, result))
+        except public_sdk.AccountRefused:
+            with self._lock:
+                self._grants.pop(row.session, None)
+            conflict()
         except RequestRejectedError as error:
             if error.status in (401, 403):
                 with self._lock:
@@ -517,6 +546,12 @@ class Provider:
         if check() != row or not fresh(result["observed"]):
             conflict()
         return AccountSection(**result, verified_at=datetime.now(UTC).isoformat())
+
+
+async def verified_statement(grant, section, row, check, result):
+    await public_sdk.revalidate(grant, check)
+    await statement(grant, section, row, check, result)
+    await public_sdk.revalidate(grant, check)
 
 
 async def statement(grant, section, row, check, result):

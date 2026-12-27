@@ -12,13 +12,20 @@ import { scaled, sourceUnit } from "@/domain/amounts"
 export type { Access, Decision }
 export type Query = AccountSectionData["body"]
 
-export async function connect(lifetime: string, operation: string, key: string, replace?: Access) {
+export async function connect(
+  lifetime: string,
+  operation: string,
+  key: string,
+  replace?: Access,
+  delegated = false
+) {
   const { data } = await connectAccount({
     ...policy(),
     body: {
       lifetime,
       operation,
       key,
+      delegated,
       ...(replace
         ? {
             replace: {
@@ -33,6 +40,7 @@ export async function connect(lifetime: string, operation: string, key: string, 
   })
   verify(
     data.account.operation === operation &&
+      !!data.account.delegation === delegated &&
       data.account.status === "readable" &&
       (!replace ||
         (data.account.wallet === replace.wallet && data.account.revision > replace.revision)) &&
@@ -59,6 +67,10 @@ export async function offers(signal: AbortSignal) {
   const accounts = data.accounts.map((account) => {
     const end = instant(account.expires)
     verify(end !== undefined)
+    if (account.delegation || account.upstream_expiry) {
+      const deadline = account.upstream_expiry && instant(account.upstream_expiry)
+      verify(account.delegation && deadline && deadline >= end)
+    }
     if (account.status === "readable")
       verify(account.operation && account.revision > 0 && end > verified)
     return { ...account, deadline: displayDeadline(started, verified, end) }

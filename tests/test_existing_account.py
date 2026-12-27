@@ -18,6 +18,9 @@ class ExistingAccount(IsolatedAsyncioTestCase):
         self.paths = []
         self.listed = ["synthetic"]
         self.status = 200
+        self.delegate = Account.create()
+        self.registry = []
+        self.registry_wallet = self.wallet
 
         def read(request):
             self.assertEqual(request.method, "GET")
@@ -28,7 +31,12 @@ class ExistingAccount(IsolatedAsyncioTestCase):
                 self.assertEqual(request.url.params["address"].lower(), signer.address.lower())
                 return httpx.Response(200, json={"proxyWallet": self.wallet})
             self.assertEqual(request.url.host, "clob.polymarket.com")
-            self.assertEqual(request.headers["POLY_ADDRESS"].lower(), signer.address.lower())
+            expected = signer
+            if self.registry and path != "/v1/user/session-signers":
+                expected = self.delegate
+            self.assertEqual(request.headers["POLY_ADDRESS"].lower(), expected.address.lower())
+            if path == "/v1/user/session-signers":
+                return httpx.Response(200, json=dict(wallet=self.registry_wallet, signers=self.registry))
             if path == "/auth/derive-api-key":
                 return httpx.Response(200, json=dict(apiKey="synthetic", passphrase="fixture", secret="dGVzdA=="))
             self.assertEqual(request.headers["POLY_API_KEY"], "synthetic")
@@ -73,3 +81,32 @@ class ExistingAccount(IsolatedAsyncioTestCase):
             with self.assertRaises(sdk.AccountRefused):
                 await sdk.existing_owner(key, lambda: None)
         self.assertEqual(self.paths, ["/public-profile"])
+
+    async def test_only_the_owner_can_prove_the_exact_active_session(self):
+        from time import time
+        owner, _ = await sdk.existing_owner(self.secret, lambda: None)
+        key = self.delegate.key.hex()
+        active = dict(address=self.delegate.address, scopes=["CLOB"], valid_until=int(time())+3600)
+        for rows in ([], [dict(active, valid_until=1)], [dict(active, scopes=["COMBOSRFQ"])],
+                     [dict(active, address=owner.address)], [active, active]):
+            self.paths.clear()
+            self.registry = rows
+            with self.assertRaises(sdk.AccountRefused):
+                await sdk.existing_session(key, owner, lambda: None)
+            self.assertEqual(self.paths, ["/v1/user/session-signers"])
+        self.registry = [active]
+        self.registry_wallet = Account.create().address
+        with self.assertRaises(sdk.UnexpectedResponseError):
+            await sdk.existing_session(key, owner, lambda: None)
+        self.registry_wallet = self.wallet
+        self.paths.clear()
+        grant, balance = await sdk.existing_session(key, owner, lambda: None)
+        self.assertEqual((grant.scope, grant.wallet, balance.balance), ("CLOB", owner.wallet, 0))
+        self.assertEqual(self.paths, ["/v1/user/session-signers", "/auth/derive-api-key",
+                                      "/auth/api-keys", "/balance-allowance", "/v1/user/session-signers"])
+        self.registry = [dict(active, scopes=["ALL"])]
+        with self.assertRaises(sdk.AccountRefused):
+            await sdk.revalidate(grant, lambda: None)
+        self.registry = []
+        with self.assertRaises(sdk.AccountRefused):
+            await sdk.revalidate(grant, lambda: None)

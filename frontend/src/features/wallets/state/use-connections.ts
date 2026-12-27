@@ -104,7 +104,7 @@ export function useConnections(id: string | null, select: (id: string | null) =>
     [id]
   )
   const busy = checking || action.isPending
-  async function enroll(key: string, replacing: boolean) {
+  async function enroll(key: string, replacing: boolean, delegated: boolean) {
     if (busy || attempt.current || scope?.mode !== "provider" || (replacing && !row)) return
     const operation = crypto.randomUUID()
     attempt.current = operation
@@ -112,7 +112,7 @@ export function useConnections(id: string | null, select: (id: string | null) =>
     setIssue("")
     try {
       const saved = await api
-        .connect(scope.lifetime, operation, key, replacing ? row : undefined)
+        .connect(scope.lifetime, operation, key, replacing ? row : undefined, delegated)
         .catch(() => undefined)
       if (attempt.current !== operation) return
       await client.cancelQueries({ queryKey: ["account-section"] })
@@ -129,7 +129,9 @@ export function useConnections(id: string | null, select: (id: string | null) =>
         (saved && (current.session !== saved.session || current.wallet !== saved.wallet))
       ) {
         setIssue(
-          "Connection unconfirmed. Verify the signer and existing access at Polymarket. Check the account list before retrying."
+          delegated
+            ? "Session unconfirmed. Check the owner connection, CLOB scope and expiry at Polymarket. Check this wallet before retrying."
+            : "Connection unconfirmed. Check existing wallets for a duplicate and use Replace access for the same wallet. Verify the signer and existing access at Polymarket."
         )
         return
       }

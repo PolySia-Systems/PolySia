@@ -3,6 +3,7 @@
 import asyncio
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
+from datetime import UTC, datetime
 from decimal import Decimal
 import re
 from time import time
@@ -16,7 +17,7 @@ from polymarket import AsyncPublicClient
 from polymarket.errors import PolymarketError, RequestRejectedError, UnexpectedResponseError
 from polymarket._internal.environment import PRODUCTION_CONFIG
 from polymarket._internal.wallet import try_classify_wallet_type
-from polymarket._internal.actions import auth, account
+from polymarket._internal.actions import auth, account, session_keys
 from polymarket._internal.l1_auth import sign_api_key_auth
 from polymarket.clients._transport import AsyncTransport
 from polymarket.clients.async_secure import _make_l2_header_resolver
@@ -134,18 +135,54 @@ class ReadGrant:
     address: str
     wallet: str
     credentials: object = field(repr=False)
+    owner: "ReadGrant | None" = field(default=None, repr=False)
+    valid_until: datetime | None = None
+    scope: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class OwnerRegistry:
+    """Only owner-authenticated registry reads enter the SDK's owner context."""
+    secure_clob: AsyncTransport
+    wallet: str
+    wallet_type = "DEPOSIT_WALLET"
+    signer_type = "OWNER"
+
+
+async def delegation(owner, address, check):
+    if (owner.owner is not None or owner.address.lower() == address.lower()
+            or wallet_kind(owner.address, owner.wallet) != "DEPOSIT_WALLET"):
+        raise AccountRefused("Verify the Deposit Wallet owner first.")
+    async with account_reader(check, owner, registry=True) as service:
+        rows = await session_keys.fetch_session_keys(OwnerRegistry(service, owner.wallet))
+    matches = [key for key in rows if key.address.lower() == address.lower()]
+    if (len(matches) != 1 or matches[0].valid_until <= datetime.now(UTC)
+            or matches[0].scopes not in (("CLOB",), ("ALL",))):
+        raise AccountRefused("No active CLOB session was verified for this wallet.")
+    return matches[0].valid_until, str(matches[0].scopes[0])
+
+
+async def revalidate(grant, check):
+    if grant.owner:
+        current = await delegation(grant.owner, grant.address, check)
+        if current != (grant.valid_until, grant.scope):
+            raise AccountRefused("The upstream session changed. Verify access again.")
 
 
 @asynccontextmanager
-async def account_reader(check, grant=None):
+async def account_reader(check, grant=None, *, registry=False):
     """Never bootstrap, deploy, refresh allowance or follow a redirect on a read."""
     origin = PRODUCTION_CONFIG.clob_url
     if origin != "https://clob.polymarket.com" or PRODUCTION_CONFIG.chain_id != 137:
         raise AccountRefused("The installed network could not be verified.")
     permitted = {"/auth/derive-api-key"} if grant is None else {
         "/auth/api-keys", "/balance-allowance", "/auth/ban-status/closed-only",
-        "/data/wallet-open-orders", "/data/trades", "/v1/user/session-signers",
+        "/data/wallet-open-orders", "/data/trades",
     }
+    if registry:
+        if not grant or grant.owner:
+            raise AccountRefused("Verify the wallet owner first.")
+        permitted = {"/v1/user/session-signers"}
 
     async def verify(request):
         if (request.method != "GET" or request.url.path not in permitted
@@ -177,28 +214,43 @@ async def collateral(service):
     return balance
 
 
-async def existing_owner(secret, check):
-    """Resolve the existing Polygon Deposit Wallet without creating any permission."""
+def local_signer(secret):
     if not re.fullmatch(r"(?:0x)?[0-9a-fA-F]{64}", secret):
         raise AccountRefused("Check the signing key format.")
     try:
-        signer = Account.from_key(secret)
+        return Account.from_key(secret)
     except (ValueError, TypeError, OverflowError):
         raise AccountRefused("Check the signing key format.") from None
+
+
+async def existing_owner(secret, check):
+    """Resolve the existing Polygon Deposit Wallet without creating any permission."""
+    signer = local_signer(secret)
     check()
     async with public_client() as client:
         profile = await client.get_public_profile(signer.address)
     wallet = profile and profile.wallet
     if not wallet or wallet_kind(signer.address, wallet) != "DEPOSIT_WALLET":
         raise AccountRefused("No existing owner Deposit Wallet was verified. Check the account and signer.")
+    return await existing_read(signer, wallet.lower(), check)
+
+
+async def existing_session(secret, owner, check):
+    signer = local_signer(secret)
+    expiry, scope = await delegation(owner, signer.address, check)
+    return await existing_read(signer, owner.wallet, check, owner, expiry, scope)
+
+
+async def existing_read(signer, wallet, check, owner=None, expiry=None, scope=None):
     async with account_reader(check) as transport:
         signature = sign_api_key_auth(signer, chain_id=137, timestamp=int(time()), nonce=0)
         credentials = await auth.derive_api_key(transport, signature)
-    grant = ReadGrant(signer.address, wallet.lower(), credentials)
+    grant = ReadGrant(signer.address, wallet, credentials, owner, expiry, scope)
     async with account_reader(check, grant) as service:
         if credentials.key not in await auth.fetch_api_keys(service):
             raise AccountRefused("The existing API permission is inactive. Check access at Polymarket.")
         balance = await collateral(service)
+    await revalidate(grant, check)
     check()
     return grant, balance
 
