@@ -561,6 +561,12 @@ test("a missing browser zone keeps public reads and saved settings accessible", 
     reads++
     return r.fulfill({ json: { wallets: [] } })
   })
+  let attention = 0
+  await page.route("**/api/order-attention", (route) => {
+    expect(route.request().method()).toBe("GET")
+    attention++
+    return route.fulfill({ json: { pending: false } })
+  })
   await page.goto("/?tool=wallets")
   await expect(page.getByText(/Showing times in UTC.*Asia/)).toBeVisible()
   await expect(page.getByRole("heading", { name: "Watching · 0" })).toBeVisible()
@@ -569,6 +575,7 @@ test("a missing browser zone keeps public reads and saved settings accessible", 
   await expect(zone).toHaveValue("Asia/Tehran")
   await zone.fill("Europe/Helsinki")
   await expect(zone).not.toHaveAttribute("aria-invalid", "true")
+  expect(attention).toBe(1)
   expect(reads).toBe(1)
   expect(writes).toBe(0)
 })
