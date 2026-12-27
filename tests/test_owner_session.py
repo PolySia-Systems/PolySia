@@ -10,7 +10,9 @@ from fastapi.testclient import TestClient
 
 from polysia import diagnostics, web
 from polysia.api import owner, research
-from tests.discovery_preview import SETTINGS
+from polysia.storage_schema import DEFAULT_PREFERENCES
+
+SETTINGS = dict(period="week", revision=0, selections=[], drafts=[], linked_runs=[], preferences=DEFAULT_PREFERENCES)
 
 ORIGIN = "http://127.0.0.1:19090"
 

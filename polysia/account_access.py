@@ -10,8 +10,8 @@ from psycopg.types.json import Jsonb
 from pydantic import Field, ValidationError
 
 from polysia.errors import Failure, WorkspaceError
-from polysia import public_sdk, account_statement as ledger
-from polysia.account_statement import exact
+from polysia import public_sdk, execution_statement as ledger
+from polysia.execution_statement import exact
 from polysia.foundation import connect, database_instance
 from polysia.value_types import Address, Asset, Identifier, Name, Revision, Strict
 

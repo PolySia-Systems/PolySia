@@ -5,10 +5,10 @@ from hashlib import sha256
 import json
 from typing import Annotated, Literal
 
-from polymarket.errors import PolymarketError, RequestRejectedError
 from pydantic import Field
 
 from polysia.errors import Failure, WorkspaceError
+from polysia.public_sdk import PolymarketError, RequestRejectedError
 from polysia.value_types import Asset, Strict
 
 Text = Annotated[str, Field(min_length=1, max_length=512)]

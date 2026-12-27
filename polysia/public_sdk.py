@@ -13,7 +13,7 @@ from polysia.public_transport import Metered, urgent
 from functools import partial
 
 from polymarket import AsyncPublicClient
-from polymarket.errors import PolymarketError, UnexpectedResponseError
+from polymarket.errors import PolymarketError, RequestRejectedError, UnexpectedResponseError
 from polymarket._internal.environment import PRODUCTION_CONFIG
 from polymarket._internal.wallet import try_classify_wallet_type
 from polymarket._internal.actions import auth, account

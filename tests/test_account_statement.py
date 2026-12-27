@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import httpx
 
-from polysia import public_sdk as sdk, account_statement as statement
+from polysia import public_sdk as sdk, execution_statement as statement
 from polysia.errors import WorkspaceError
 
 WALLET = "0x" + "1" * 40
