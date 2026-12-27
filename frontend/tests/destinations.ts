@@ -1,5 +1,6 @@
+import { sampleRead } from "./owner.ts"
 import { sample } from "./observations.ts"
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Page } from "./owner.ts"
 import { destinations, type Destination } from "../src/app/destinations.js"
 
 type Exercise = (page: Page) => Promise<void>
@@ -8,7 +9,7 @@ type Task = { title: string; exercise: Exercise }
 export async function sampleBoard(page: Page) {
   await page.route("**/api/explore-board?*", async (route) => {
     const url = new URL(route.request().url())
-    const response = await page.request.get(sample + url.pathname + url.search)
+    const response = await sampleRead(page, sample + url.pathname + url.search)
     await route.fulfill({ response })
   })
 }

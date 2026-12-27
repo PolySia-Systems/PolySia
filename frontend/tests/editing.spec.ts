@@ -1,3 +1,4 @@
+import { sampleRead } from "./owner.ts"
 import { accountFixture, interruptedHistory } from "./destinations.ts"
 import { researchPick, savedTarget } from "../src/domain/target.ts"
 import rules from "../src/generated/entry.json" with { type: "json" }
@@ -10,16 +11,17 @@ import {
   rejection,
 } from "./observations.ts"
 import { exerciseWorkbench } from "./substitution.ts"
-import { test, expect, type Page } from "@playwright/test"
+import { test, expect, type Page } from "./owner.ts"
 import { AxeBuilder } from "@axe-core/playwright"
 import type { WorkspaceResponse as Workspace } from "../src/generated/api/types.gen.ts"
 import type { ExploreBoardResponse as Board } from "../src/generated/api/types.gen.ts"
 import type { DraftData as Draft } from "../src/generated/api/types.gen.ts"
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true })
 async function setup(page: Page) {
-  const data: Workspace = await (await page.request.get(sample + "/api/workspace")).json()
+  const data: Workspace = await (await sampleRead(page, sample + "/api/workspace")).json()
   const board: Board = await (
-    await page.request.get(
+    await sampleRead(
+      page,
       sample + "/api/explore-board?family=predictions&period=week&sort=pnl&category=overall"
     )
   ).json()

@@ -1,6 +1,6 @@
 import { shortlist } from "./shortlist.ts"
 import { budgetFacts } from "./observations.ts"
-import { test, expect } from "@playwright/test"
+import { test, expect } from "./owner.ts"
 import { resolve } from "node:path"
 import type { WorkspaceResponse as Workspace } from "../src/generated/api/types.gen.ts"
 declare global {

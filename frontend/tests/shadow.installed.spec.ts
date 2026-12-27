@@ -1,5 +1,5 @@
 import { writeFileSync } from "node:fs"
-import { test, expect, type Locator, type Page, type Request } from "@playwright/test"
+import { test, expect, type Locator, type Page, type Request } from "./owner.ts"
 import type { AccountBalance } from "../src/generated/api/types.gen.ts"
 import { status200 as periodSchema } from "../src/generated/checks/jointPeriod.validator.js"
 import { substitute } from "./substitution.ts"

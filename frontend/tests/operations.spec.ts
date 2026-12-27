@@ -1,5 +1,5 @@
 import { checkDestinations, sampleBoard, shadowTasks } from "./destinations.ts"
-import { test, expect, type Page } from "@playwright/test"
+import { test, expect, type Page } from "./owner.ts"
 import { coverage, inScope } from "../src/features/wallets/data/coverage.js"
 import type { WalletOverview, WalletOverviewRow } from "../src/generated/api/types.gen.ts"
 import { destinations } from "../src/app/destinations.js"
