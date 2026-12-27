@@ -10,9 +10,10 @@ import type { useAccount } from "../state/use-connections"
 type Facts = ReturnType<typeof useAccount>
 const coverage = {
   terminal: "Reached the end of the wallet feed.",
-  continuing: "More pages remain. The next refresh continues this window.",
+  continuing: "Coverage incomplete. The next refresh continues checking this window.",
   interrupted: "Refresh interrupted. Earlier activity may be missing.",
-  ambiguous: "Overlapping or conflicting records need review at Polymarket.",
+  ambiguous:
+    "Missing, overlapping or conflicting records. Check the retained history at Polymarket.",
   capacity: "The provider limited this window. Check missing records at Polymarket.",
 }
 const views = {
@@ -181,6 +182,9 @@ export function Statement({ facts }: { facts: Facts }) {
       aria-labelledby={id}
     >
       <h2 id={id}>Account statement</h2>
+      {facts.returned && (
+        <p role="status">Page expired. Access checked again. Showing the first page.</p>
+      )}
       {view === "activity" && summary && total > 1 && (
         <div className="flex items-center flex-wrap gap-2">
           <Button

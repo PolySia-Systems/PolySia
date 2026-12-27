@@ -29,7 +29,7 @@ def commitment(row, events, venues):
     provider = approval.get("environment")=="provider"
     binding = None
     dispatched = native = latest = conflict = None
-    correcting = False
+    correcting = corrected_native = False
     fills, posted = {}, {}
     for entry in events:
         kind = entry["kind"]
@@ -44,14 +44,17 @@ def commitment(row, events, venues):
         require(dispatched, "Missing dispatch.")
         if conflict and kind in ("fill", "settled", "void", "order"):
             correcting = True
-        if kind == "native":
-            require(native is None, "Duplicate native receipt.")
+        if kind in ("native","native_correction"):
+            if kind == "native_correction":
+                require(provider and binding and conflict and not corrected_native
+                        and entry["conflict"]==conflict["reference"] and binding.venue_order==entry["venue_order"],
+                        "Unverified native correction")
+                correcting = corrected_native = True
+            else:
+                require(native is None, "Duplicate native receipt.")
             if provider:
-                binding = desk.NativeLink.model_validate({k:v for k,v in entry.items() if k!="kind"})
-                require(binding.intent==key and binding.wallet==approval["wallet"]
-                        and binding.grant_revision==approval["grant_revision"]
-                        and binding.review==orders.approval_stamp(approval["subject"]["lifetime"],approval),
-                        "Unverified native order link")
+                binding = desk.NativeLink.model_validate({k:v for k,v in entry.items() if k not in ("kind","conflict")})
+                orders.check_native_link(entry,approval,binding.venue_order)
             native = orders.native_fills(approval, entry)
         elif kind in ("fill", "settled", "void"):
             trade = entry["trade"]
@@ -70,7 +73,7 @@ def commitment(row, events, venues):
                     "Invalid venue order")
             require(venues.setdefault(venue, key) == key and type(entry["terminal"]) is bool
                     and (not latest or latest["venue_order"] == venue and (not latest["terminal"]
-                        or entry["terminal"] and D(latest["cumulative"]) == D(entry["cumulative"])))
+                        or entry["terminal"] and (corrected_native or D(latest["cumulative"]) == D(entry["cumulative"]))))
                     and D(entry["cumulative"]) == sum(D(f["quantity"]) for f in fills.values()),
                     "Inconsistent absolute order coverage.")
             orders.verify_coverage(native, posted, entry["terminal"])
@@ -79,12 +82,32 @@ def commitment(row, events, venues):
         elif kind == "conflict":
             require(not correcting and not (conflict and conflict["requires_resolution"]),
                     "Cannot replace unresolved conflict")
+            if provider and "native" in entry:
+                require(entry.get("changed_link",False) == bool(binding and binding.model_dump()!=entry["native"]),
+                        "Misclassified native contradiction")
             conflict = entry
         elif kind == "resolution":
             require(latest and conflict and conflict["reference"] == entry["conflict"],
                     "Unknown dispute resolution.")
+            if provider and ("native" in conflict or corrected_native):
+                reply = orders.ProviderReadback.model_validate(entry["reported"])
+                require(reply.scope==(approval["wallet"],approval["subject"]["session"],key)
+                        and reply.conclusive and reply.asset==order["asset"]
+                        and orders.same_condition(reply.condition,approval["condition"])
+                        and reply.venue_order==binding.venue_order==conflict["native"]["venue_order"]
+                        and (not conflict["requires_resolution"] or reply.resolves==entry["conflict"])
+                        and reply.terminal==latest["terminal"] and D(reply.cumulative)==D(latest["cumulative"])
+                        and len(reply.fills)==len(posted)
+                        and {f.trade:(D(f.size),D(f.price),D(f.fee)) for f in reply.fills}==posted,
+                        "Resolution differs from the original order")
+                if corrected_native:
+                    require(reply.terminal and reply.resolves==entry["conflict"] and all(
+                        (f.state=="confirmed" and f.balance_verified and fills[f.trade]["kind"]=="settled")
+                        or (f.state=="failed" and fills[f.trade]["kind"]=="void") for f in reply.fills),
+                        "Correction missing settlement evidence")
+                orders.verify_coverage(native, posted, reply.terminal)
             conflict = None
-            correcting = False
+            correcting = corrected_native = False
         else:
             require(kind in ("leader_sale", "reconcile"), "Unexpected execution evidence.")
     require(not correcting, "Missing dispute resolution.")
@@ -231,6 +254,7 @@ def provider_claim(a, intent, key, grant, subject, owner, receipts, control, gen
             and 0<recorded.revision<subject.revision and a["wallet"]==grant.wallet
             and a["environment"]=="provider" and a["mode"]=="live" and a["currency"]=="pUSD"
             and a["grant_revision"]==owner.operation and a["mandate"]==grant.reference and a["run"]==grant.run
+            and a.get("mandate_expires_ms",grant.expires_ms)==grant.expires_ms
             and a["control"]==entry["control"]==control and a["generation"]==generation==quote.generation
             and a["source_action"]==intent["source_action"] and order["id"]==key
             and a["release"]["source_revision"]==grant.revision
@@ -282,19 +306,33 @@ def provider_claim(a, intent, key, grant, subject, owner, receipts, control, gen
 
 
 def verify_provider_limits(events,intents,grant):
-    active, settled = {}, {}
+    # Match the operational ledger at each decision, including matched but
+    # unsettled fills. A terminal order releases only its unused remainder.
+    reserves, fills = {}, defaultdict(dict)
+    dispatched, terminal, disputes = set(), set(), set()
     for row in events:
         key, entry = row["intent"],row["evidence"]
+        if entry["kind"] in ("approved","dispatch"):
+            require(not disputes and dispatched==terminal and
+                    not any(f["kind"]=="fill" for group in fills.values() for f in group.values()),
+                    "Unresolved provider order at admission")
         if entry["kind"] in ("hold_copy","control"):
             for removed in entry["withheld"]:
-                active.pop(removed)
+                reserves.pop(removed)
             if entry["kind"]=="control" and entry["request"]["action"]=="tighten":
                 grant = grant.model_copy(update={"maximum":entry["request"]["maximum"]})
         elif entry["kind"]=="withheld":
-            active.pop(key)
+            reserves.pop(key)
+        elif entry["kind"]=="dispatch":
+            dispatched.add(key)
+        elif entry["kind"]=="conflict":
+            disputes.add(key)
+        elif entry["kind"]=="resolution":
+            disputes.remove(key)
         elif entry["kind"]=="approved":
             approved = intents[key]["approved"]
             amount = D(approved["reserve"])
+            active = {i:orders.commitment(i, reserve, fills) for i,reserve in reserves.items()}
             used = sum(active.values())
             require(len(active)<grant.entries,"Provider order count exceeded")
             orders.check_limits(grant, False, amount, D(approved["max_fee"]),used=used,traded=used,
@@ -304,13 +342,16 @@ def verify_provider_limits(events,intents,grant):
             if approved["origin"]=="copy":
                 spent = sum(v for i,v in active.items() if intents[i]["draft"]==intents[key]["draft"])
                 require(spent+amount<=D(approved["allocation"]),"Member exposure exceeded")
-            active[key] = amount
-        elif entry["kind"] in ("settled","void"):
-            if entry["kind"]=="settled":
-                settled[key] = settled.get(key,D(0))+D(entry["cost"])
-        elif entry["kind"]=="order" and entry["terminal"]:
-            # Never grant capacity based on a later receipt during replay.
-            active[key] = settled.get(key,D(0))
+            reserves[key] = amount
+        elif entry["kind"] in ("fill","settled","void"):
+            fills[key][entry["trade"]] = entry
+        elif entry["kind"]=="order":
+            if entry["terminal"]:
+                terminal.add(key)
+            approved = intents[key]["approved"]
+            matched = fills[key].values()
+            _, reserves[key] = orders.readback_balance(approved, sum(D(f["cost"]) for f in matched),
+                entry["terminal"], matched, any(f["kind"]=="fill" for f in matched))
 
 
 def verify_account(account, events, intents, receipts, grants, depth):
@@ -436,10 +477,14 @@ def verify_account(account, events, intents, receipts, grants, depth):
             reference = row["reference"]
             if kind in ("dispatch", "native"):
                 require(reference == kind + ":" + key, "Misattributed execution receipt.")
+            elif kind == "native_correction":
+                require(provider and reference=="native-correction:"+entry["conflict"], "Invalid correction reference")
             elif kind in ("fill", "settled", "void"):
                 require(reference == orders.posting_reference(entry,provider=provider), "Invalid posting reference")
             elif kind == "conflict":
                 require(reference == "conflict:" + entry["reference"], "Invalid conflict reference")
+                if "native" in entry:
+                    desk.NativeLink.model_validate(entry["native"])
                 orders.check_conflict(entry, intents[key]["approved"])
             elif kind == "resolution":
                 require(reference == "resolved:" + entry["conflict"], "Invalid resolution reference")

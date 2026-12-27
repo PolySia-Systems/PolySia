@@ -88,6 +88,8 @@ class Checkpoint(Strict):
     observed: Instant
     cursor: Annotated[str, Field(min_length=1, max_length=4096)] | None
     visited: Annotated[list[str], Field(max_length=128)]
+    fingerprint: str = ""
+    witness: str | None = None
     reason: Reason
     records: int
     corrections: int
@@ -99,6 +101,7 @@ class Batch:
     rows: list[Movement]
     recent: list[Movement]
     resumed: bool
+    paginated: bool = False
 
 
 def epoch(value):
@@ -132,7 +135,9 @@ async def catch_up(client, wallet, previous, observed, check, operation):
         state = previous.model_copy(deep=True)
         if not state.cursor:
             state.start = max(1, state.end - 86400) if state.reason == "terminal" else state.start
-            state.end, state.visited, state.scan = now, [], str(uuid4())
+            if not state.witness:
+                state.end = now
+            state.visited, state.scan, state.fingerprint = [], str(uuid4()), ""
         state.observed = observed
     else:
         state = Checkpoint(wallet=wallet, origin=operation, snapshot=str(uuid4()), scan=str(uuid4()),
@@ -188,6 +193,7 @@ async def catch_up(client, wallet, previous, observed, check, operation):
             # rows are still checked against the scan by their durable reference.
             state.visited = [*state.visited[-127:], key]
             state.cursor = cursor
+            batch.paginated = True
             budget -= 1
             if not budget:
                 state.reason = "continuing"
@@ -247,17 +253,26 @@ def apply_batch(db, batch):
         state.snapshot = str(uuid4())
         state.records += len(additions)-len(superseded)
         state.corrections += len(superseded)
+    # Cursors need not describe an immutable snapshot. Compare the ordered
+    # identities across two bounded passes when collection spans pages.
+    for row in batch.rows:
+        state.fingerprint = sha256((state.fingerprint + row.reference).encode()).hexdigest()
     if state.reason == "terminal":
+        through = epoch(state.observed)
         if db.execute("""SELECT 1 FROM account_history WHERE origin=%s AND current AND
-                occurred BETWEEN %s AND %s AND scan IS DISTINCT FROM %s
+                occurred BETWEEN %s AND %s AND (occurred>%s OR scan IS DISTINCT FROM %s)
                 AND reference<>ALL(%s) LIMIT 1""",
-                (state.origin,state.start,state.end,state.scan,list(old))).fetchone():
+                (state.origin,state.start,through,state.end,state.scan,list(incoming))).fetchone():
             state.reason = "ambiguous"
+        elif (batch.paginated or batch.resumed or state.witness) and state.witness != state.fingerprint:
+            state.witness, state.reason = state.fingerprint, "continuing"
         else:
-            state.end = epoch(state.observed)
+            state.end, state.witness = through, None
+    elif not state.cursor:
+        state.witness = None
     if state.reason in ("ambiguous","capacity"):
         # Never silently step across an unverified interval.
-        state.cursor, state.visited = None, []
+        state.cursor, state.visited, state.witness = None, [], None
 
 
 def history_page(db, state, result, index=0):
@@ -328,6 +343,19 @@ def receipt_for(leg, wallet, lifetime, evidence):
                 or order["id"] != identity or order["asset"] != leg.asset or order["side"] != leg.side):
             return None
         review, dispatch, settlement = events
+        # A second-resolution match can overlap the dispatch millisecond.
+        # A later settlement update cannot move the actual match into the window.
+        venue = approved["venue"]
+        match = datetime.fromisoformat(leg.matched)
+        updated = datetime.fromisoformat(leg.updated)
+        if match.tzinfo is None or updated.tzinfo is None or updated < match:
+            return None
+        matched_ms = epoch(leg.matched)*1000 + match.microsecond//1000
+        last_ms = matched_ms if match.microsecond else matched_ms+999
+        if (order["time_in_force"]!="IOC" or leg.role!="TAKER"
+                or not venue["earliest_ms"] <= dispatch["at"] == venue["latest_ms"] <= last_ms
+                or matched_ms >= min(venue["expires_ms"],venue["route_expires_ms"],approved["mandate_expires_ms"])):
+            return None
         if (review["review"] != instance_stamp(lifetime, "provider-entry-v1", wallet, approved)
                 or dispatch["client_id"] != identity or dispatch["generation"] != approved["generation"]
                 or dispatch["grant_revision"] != approved["grant_revision"]
@@ -354,7 +382,7 @@ def receipt_for(leg, wallet, lifetime, evidence):
                     and terms_id(draft) == approved["terms_id"]):
                 return CopyLink(origin="copy", intent=identity, draft=draft["id"], revision=draft["revision"],
                                 leader=draft["address"], occurrence=action, run=approved["run"], fee=exact(fee))
-    except (KeyError, TypeError, ValueError, ArithmeticError, ValidationError, WorkspaceError):
+    except (KeyError, TypeError, ValueError, ArithmeticError, OSError, ValidationError, WorkspaceError):
         return None
 
 

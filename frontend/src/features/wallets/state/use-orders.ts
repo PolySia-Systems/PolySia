@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
-import { useAction } from "@/platform/workspace/action"
+import { refused, useAction } from "@/platform/workspace/action"
 import * as api from "../data/orders"
 export type { Subject, OrderTerms } from "../data/orders"
 const id = () => crypto.randomUUID()
@@ -78,7 +78,10 @@ export function useOrders(subject: api.Subject) {
     if (intent) setUnknown(intent)
     try {
       await api.commit(command)
-      setUnknown("")
+      if (intent) setUnknown("")
+    } catch (error) {
+      if (intent && refused(error)) setUnknown("")
+      throw error
     } finally {
       await read.refetch()
     }
@@ -96,6 +99,7 @@ export function useOrders(subject: api.Subject) {
     proposal,
     discard,
     unknown,
+    denied: refused(commit.error),
     book,
     review,
     commit,

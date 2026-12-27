@@ -419,6 +419,38 @@ class InstalledOwner(TestCase):
             self.assertEqual(db.execute("SELECT status,reserve FROM execution_intents WHERE id=%s",
                                         (keys["reserved"],)).fetchone(), ("withheld",0))
 
+    def test_order_report_failure_after_commit_requires_original_intent_readback(self):
+        from polysia import execution_orders as desk
+        from tests.test_execution import SpendReceiver, Execution, ref
+
+        peer = SpendReceiver()
+        self.addCleanup(Execution.cleanup,peer)
+        subject = peer.offer([])
+        peer.bound = lambda wallet: wallet==subject.wallet
+        peer.receiver = lambda _: peer
+        self.app.state.account_peer = self.app.state.controlled = peer
+        body = dict(subject=subject.model_dump(),mandate=peer.grant.reference,
+                    intent=ref(),instruction=peer.manual("4").model_dump())
+        review = self.client.post("/api/order-review",json=body)
+        self.assertEqual(review.status_code,200)
+        body["review"] = review.json()["review"]
+        peer.qualified = False
+        denial = self.client.post("/api/order-approve",json=body)
+        self.assertEqual((denial.status_code,denial.json()["outcome"]),(409,"refused"))
+        self.assertNotIn(body["intent"],desk.pending())
+        peer.qualified = True
+        with patch.object(desk,"report",side_effect=ValueError("interrupted")):
+            response = self.client.post("/api/order-approve",json=body)
+        self.assertEqual((response.status_code,response.json()["outcome"]),(503,"unknown"))
+        self.assertIn(body["intent"],desk.pending())
+        read = self.client.post("/api/orders",json=body["subject"])
+        repeated = self.client.post("/api/order-approve",json=body)
+        self.assertEqual(repeated.status_code,200)
+        self.assertEqual(read.json(),repeated.json())
+        record, = read.json()["records"]
+        self.assertEqual((record["intent"],record["status"]),(body["intent"],"reserved"))
+        self.assertEqual(desk.pending().count(body["intent"]),1)
+
     def test_failed_grant_storage_leaves_no_identity_or_secret(self):
         with patch("polysia.account_access.store", side_effect=OSError):
             self.add(A, 500)
@@ -533,6 +565,48 @@ class InstalledOwner(TestCase):
                 with connect() as db:
                     self.assertFalse(db.execute("SELECT 1 FROM account_history WHERE origin=%s",
                                                 (row["operation"],)).fetchone())
+
+        for scenario in ("missing","shift","corrected"):
+            with self.subTest(scenario=scenario), patch.object(httpx,"AsyncClient",side_effect=fake), \
+                    patch.object(sdk,"Metered",side_effect=lambda transport,*_:transport):
+                wallet = "0xaa111111"+uuid4().hex
+                row = self.add(wallet)
+                data = [movement(i+1,clock-10-i) for i in range(801)]
+                recent = movement(899,clock+5)
+                prior = None
+                for step in range(9):
+                    if step == 1:
+                        data.insert(0,recent)
+                    if step == 2:
+                        if scenario == "missing":
+                            data.remove(recent)
+                        elif scenario == "shift":
+                            displaced = data.pop(230)
+                        else:
+                            recent["usdc_size"] = "4.01"
+                    if step == 3 and scenario != "corrected":
+                        if scenario == "missing":
+                            data.insert(0,recent)
+                        else:
+                            data.insert(230,displaced)
+                    calls.clear()
+                    batch = asyncio.run(visit(prior,clock+step*10))
+                    self.assertLessEqual(len(calls),4)
+                    with connect() as db:
+                        ledger.apply_batch(db,batch)
+                        result = {}
+                        ledger.history_page(db,batch.state,result)
+                    prior = ledger.Checkpoint.model_validate_json(batch.state.model_dump_json())
+                    if step == 2:
+                        self.assertNotEqual(result.get("coverage"),"complete")
+                        self.assertEqual(result["movements"][0].transaction,recent["transaction_hash"])
+                        if scenario == "missing":
+                            self.assertEqual((prior.reason,prior.records),("ambiguous",802))
+                    if step >= 3 and prior.reason == "terminal":
+                        break
+                self.assertEqual((prior.reason,prior.records,prior.corrections),
+                                 ("terminal",802,int(scenario=="corrected")))
+                self.assertEqual(self.change(row,"remove").status_code,200)
 
     def test_positions_and_signer_trades_continue_without_replaying_the_first_page(self):
         from contextlib import asynccontextmanager

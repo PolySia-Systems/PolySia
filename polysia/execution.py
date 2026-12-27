@@ -956,6 +956,7 @@ def immediate_approval(db, peer, subject, instruction, identity, private, *, pri
                  signed=dict(unit="pUSD",amount=stamp(principal)))
     approved = dict(fields, mode="live", environment="provider", subject=subject.model_dump(), wallet=subject.wallet,
                     run=grant.run, grant_revision=owner.operation, mandate=grant.reference, control=revision,
+                    mandate_expires_ms=grant.expires_ms,
                     generation=generation, release=release, venue=venue, condition=condition, order=order,
                     available=stamp(available), account_version=snapshot.revision, reserve=stamp(debit),
                     max_fee=stamp(fee), currency="pUSD")
@@ -996,25 +997,39 @@ class ImmediateAdmission:
                 # The original observation stays in the review. Unlike the signed limits,
                 # spendable headroom can grow when a different queued claim is withheld.
                 # immediate_approval has already enforced all current limits under the lock.
-                require(status == "reserved" and stored == self.approved
-                        and D(fresh["available"]) >= D(stored["available"])
-                        and dict(fresh,available=stored["available"]) == stored,
+                require(status == "reserved" and stored == self.approved,
                         "Final evidence differs from the reserved intent")
                 expected = approval_stamp(self.subject.lifetime, stored)
                 require(db.execute("""SELECT evidence->>'review' FROM execution_events
                          WHERE wallet=%s AND intent=%s AND reference=%s""",
                          (self.subject.wallet,client_id,"approved:"+client_id)).fetchone() == (expected,),
                         "Missing approval receipt")
-                commit_dispatch(db, stored, intent, client_id, size, price,
-                    dict(client_id=client_id, signed=intent["signed"], session=self.subject.session,
-                         available=fresh["available"],
-                         grant_revision=stored["grant_revision"], at=stored["venue"]["latest_ms"],
-                         route_check=stored["venue"]["restriction"]))
+                if (D(fresh["available"]) < D(stored["available"]) or
+                        dict(fresh,available=stored["available"]) != stored):
+                    # The locked row is still unsent. Commit this refusal before
+                    # returning to the receiver. An uncertain dispatch never enters here.
+                    withhold_unsent(db, self.subject, client_id, "Final evidence differs from the reserved intent")
+                    stale = True
+                else:
+                    stale = False
+                    commit_dispatch(db, stored, intent, client_id, size, price,
+                        dict(client_id=client_id, signed=intent["signed"], session=self.subject.session,
+                             available=fresh["available"],
+                             grant_revision=stored["grant_revision"], at=stored["venue"]["latest_ms"],
+                             route_check=stored["venue"]["restriction"]))
+            require(not stale, "Final evidence differs from the reserved intent")
             self.accepted = True
         require(not self.accepted, "Dispatch already consumed")
         self.peer.accepts(self.subject,client_id,self.approved["generation"],receive)
         require(self.accepted, "Receiver rejected the expired writer")
         return True
+
+
+def withhold_unsent(db, subject, identity, reason):
+    changed = db.execute("""UPDATE execution_intents SET status='withheld',reserve=0
+        WHERE wallet=%s AND id=%s AND status='reserved'""",(subject.wallet,identity))
+    require(changed.rowcount == 1, "Order already claimed")
+    record(db,subject.wallet,"withheld:"+identity,dict(kind="withheld",reason=reason),identity)
 
 
 def approval_stamp(lifetime, approval):
@@ -1155,8 +1170,7 @@ def dispatch(peer,subject,identity):
         with connect() as db:
             status,_ = original(db,subject,identity)
             if status=="reserved":
-                db.execute("UPDATE execution_intents SET status='withheld',reserve=0 WHERE id=%s",(identity,))
-                record(db,subject.wallet,"withheld:"+identity,dict(kind="withheld",reason=gate.refusal),identity)
+                withhold_unsent(db,subject,identity,gate.refusal)
         raise Withheld(gate.refusal)
     with connect() as db:
         record(db,subject.wallet,"native:"+identity,dict(kind="native",result=result,
@@ -1252,7 +1266,12 @@ def check_conflict(entry, approval):
         report = model.model_validate(entry["reported"])
         require(report.scope == (approval["wallet"], approval["subject"]["session"], approval["order"]["id"])
                 and "coverage" not in entry, "Wrong conflict subject")
-        hard = report.conclusive
+        if "native" in entry:
+            require(isinstance(report,ProviderReadback), "Wrong conflict channel")
+            check_native_link(entry["native"],approval,report.venue_order)
+        changed = entry.get("changed_link", False)
+        require(type(changed) is bool and (not changed or "native" in entry), "Missing changed receipt")
+        hard = report.conclusive or changed
     require(entry["requires_resolution"] is hard, "Contradictory conflict classification")
     return hard
 
@@ -1285,7 +1304,42 @@ def rechecked(db,subject,identity,operation):
     return bool(seen)
 
 
-def post_readback(db,subject,identity,original_order,reply,operation=None):
+def check_native_link(native, approved, venue):
+    require(native["intent"] == approved["order"]["id"] and native["wallet"] == approved["wallet"]
+            and native["grant_revision"] == approved["grant_revision"] and native["venue_order"] == venue
+            and native["review"] == approval_stamp(approved["subject"]["lifetime"], approved),
+            "Unverified native order link")
+
+
+def latest_link(db, subject, identity):
+    prior = db.execute("""SELECT evidence FROM execution_events WHERE wallet=%s AND intent=%s
+        AND evidence->>'kind' IN ('native','native_correction') ORDER BY seq DESC LIMIT 1""",
+        (subject.wallet,identity)).fetchone()
+    if prior:
+        return {k:v for k,v in prior[0].items() if k not in ("kind","conflict")}
+
+
+def receive_link(db, subject, identity, approved, reply, native, hold, previous):
+    """Keep the original immutable. Only a scoped, final resolution can supersede it."""
+    check_native_link(native, approved, reply.venue_order)
+    if hold and "native" in hold:
+        require(hold["native"]["venue_order"] == reply.venue_order,"Different physical order")
+    if previous is None:
+        native_fills(approved,native)
+        record(db,subject.wallet,"native:"+identity,dict(kind="native",**native),identity)
+        return False
+    if previous == native:
+        return False
+    require(hold and reply.resolves==hold["reference"] and reply.conclusive and reply.terminal
+            and previous["venue_order"]==reply.venue_order
+            and all(f.state=="failed" or f.state=="confirmed" and f.balance_verified for f in reply.fills),
+            "Inconsistent native linkage")
+    record(db,subject.wallet,"native-correction:"+reply.resolves,
+           dict(kind="native_correction",conflict=reply.resolves,**native),identity)
+    return True
+
+
+def post_readback(db,subject,identity,original_order,reply,operation=None,*,native=None):
     """The wallet lock serializes first venue ownership and postings, including after restore.
 
     Return refusal as data until the outer transaction commits the hold.
@@ -1298,12 +1352,18 @@ def post_readback(db,subject,identity,original_order,reply,operation=None):
     hard = hold and check_conflict(hold, approved)
     if hold and (hard or reply.resolves) and reply.resolves!=hold["reference"]:
         return Withheld("An authoritative resolution of the original conflict is required")
+    previous = latest_link(db,subject,identity) if native is not None else None
+    changed = previous is not None and previous!=native
     try:
         with db.transaction():
-            result = apply_readback(db,subject,identity,approved,reply, resolving=bool(hold))
+            corrected = native is not None and receive_link(db,subject,identity,approved,reply,native,hold,previous)
+            result = apply_readback(db,subject,identity,approved,reply, resolving=bool(hold),corrected=corrected)
             if hold:
+                resolution = dict(kind="resolution",conflict=hold["reference"])
+                if native is not None:
+                    resolution["reported"] = reply.model_dump()
                 record(db,subject.wallet,"resolved:"+hold["reference"],
-                       dict(kind="resolution",conflict=hold["reference"]),identity)
+                       resolution,identity)
             if operation:
                 record(db,subject.wallet,"reconcile:"+operation,
                        dict(kind="reconcile",operation=operation),identity)
@@ -1313,10 +1373,15 @@ def post_readback(db,subject,identity,original_order,reply,operation=None):
         if hard:
             return error
         scoped = reply.scope == (subject.wallet, subject.session, identity)
-        evidence = dict(kind="conflict", reason=str(error), requires_resolution=reply.conclusive,
+        evidence = dict(kind="conflict", reason=str(error),
+                        requires_resolution=reply.conclusive or changed,
                         reported=reply.model_dump() if scoped else None)
         if not scoped:
             evidence["coverage"] = [reply.authoritative, reply.complete]
+        elif native is not None:
+            evidence["native"] = native
+            if changed:
+                evidence["changed_link"] = True
         if not hold or any(hold.get(k) != v for k, v in evidence.items()):
             evidence["reference"] = str(uuid4())
             record(db,subject.wallet,"conflict:"+evidence["reference"],evidence,identity)
@@ -1444,7 +1509,7 @@ def readback_balance(approved, cost, terminal, matched, awaiting):
     return next_status, reserve_left
 
 
-def apply_readback(db,subject,identity,approved,reply,*,resolving=False):
+def apply_readback(db,subject,identity,approved,reply,*,resolving=False,corrected=False):
     order = approved["order"]
     provider = approved.get("environment") == "provider"
     require(provider == isinstance(reply,ProviderReadback), "Wrong venue scope")
@@ -1466,12 +1531,17 @@ def apply_readback(db,subject,identity,approved,reply,*,resolving=False):
     known = native = None
     for reference, event in db.execute("""
             SELECT reference,evidence FROM execution_events
-            WHERE wallet=%s AND intent=%s AND (evidence->>'kind' IN ('native','order')
+            WHERE wallet=%s AND intent=%s AND (evidence->>'kind' IN ('native','native_correction','order')
                 OR reference=%s) ORDER BY seq""", (subject.wallet, identity, prior_resolution)):
         if event["kind"] == "native":
             require(native is None and reference == "native:"+identity, "Conflicting native receipt")
             if provider:
                 require(event.get("venue_order")==reply.venue_order, "Different physical order")
+            native = native_fills(approved, event)
+        elif event["kind"] == "native_correction":
+            require(provider and native is not None and reference=="native-correction:"+event["conflict"],
+                    "Unverified correction")
+            check_native_link(event,approved,reply.venue_order)
             native = native_fills(approved, event)
         elif event["kind"] == "order":
             known = event
@@ -1480,7 +1550,7 @@ def apply_readback(db,subject,identity,approved,reply,*,resolving=False):
     require(prior_resolution is None, "Unknown dispute resolution")
     if known:
         require(known["venue_order"]==reply.venue_order,"Order identity changed")
-        require(not known["terminal"] or (reply.terminal and
+        require(corrected or not known["terminal"] or (reply.terminal and
                 D(known["cumulative"])==D(reply.cumulative)), "Terminal order evidence changed")
     posted = {f.trade: (D(f.size), D(f.price), D(f.fee)) for f in reply.fills}
     remaining_signed(approved, posted)

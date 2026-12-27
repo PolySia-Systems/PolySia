@@ -53,6 +53,7 @@ export function Orders({ subject }: { subject: Subject }) {
     proposal,
     discard,
     unknown,
+    denied,
     book,
     review,
     commit,
@@ -303,10 +304,15 @@ export function Orders({ subject }: { subject: Subject }) {
       {waiting && !busy && (
         <Alert>Approval outcome unknown. Check intent {unknown} before another decision.</Alert>
       )}
-      {commit.error && (
-        <Alert>
-          Command not confirmed. Check this account and the original instruction before retrying.
-        </Alert>
+      {denied ? (
+        <Alert>Command refused. Check current limits and review again.</Alert>
+      ) : (
+        commit.error &&
+        !unknown && (
+          <Alert>
+            Command not confirmed. Check this account and the original instruction before retrying.
+          </Alert>
+        )
       )}
       {book.records.map((r) => (
         <article key={r.intent} className="border-t pt-3 grid gap-2">
@@ -346,7 +352,7 @@ export function Orders({ subject }: { subject: Subject }) {
               Order {f.venue_order} · Trade {f.trade}
             </p>
           ))}
-          {!["reserved", "withheld", "closed"].includes(r.status) && (
+          {!["reserved", "withheld"].includes(r.status) && (
             <Button
               variant="outline"
               disabled={busy}

@@ -912,8 +912,21 @@ test("a verified changed preview preserves typed inputs and requires review agai
 
 test("statement continues position and signer pages independently", async ({ page }) => {
   await setup(page)
-  const { scope } = await accountFixture(page)
+  const { scope, account } = await accountFixture(page)
   scope.mode = "provider"
+  const second = {
+    ...account,
+    label: "Bay",
+    wallet: "0x" + "9".repeat(40),
+    session: crypto.randomUUID(),
+    operation: crypto.randomUUID(),
+  }
+  scope.accounts.push(second)
+  let expired = false,
+    firstReads = 0,
+    revoked = false
+  const delayed = Promise.withResolvers<void>(),
+    finish = Promise.withResolvers<void>()
   const links = {
     history: { token: crypto.randomUUID(), feed: "trades", index: 1 },
     positions: { token: crypto.randomUUID(), feed: "OPEN", index: 1 },
@@ -927,7 +940,16 @@ test("statement continues position and signer pages independently", async ({ pag
     if (more) {
       expect(more).toEqual(link)
       continued.push(more.feed)
-    }
+      if (expired) {
+        if (continued.length === 4) {
+          delayed.resolve()
+          await finish.promise
+        }
+        return route.fulfill({ status: 409, json: {} })
+      }
+    } else firstReads++
+    if (revoked && subject.wallet === account.wallet)
+      return route.fulfill({ status: 403, json: {} })
     const observed = scope.verified_at
     const base = {
       ...subject,
@@ -972,7 +994,12 @@ test("statement continues position and signer pages independently", async ({ pag
             {
               asset: more ? "101" : "1",
               condition: "condition",
-              market: more ? "Position final" : "Position first",
+              market:
+                subject.wallet === second.wallet
+                  ? "Bay holding"
+                  : more
+                    ? "Position final"
+                    : "Position first",
               outcome: "Yes",
               state: "OPEN",
               shares: "1",
@@ -1008,6 +1035,25 @@ test("statement continues position and signer pages independently", async ({ pag
     await expect(statement).toContainText(kind + " first")
   }
   expect(continued).toEqual(["OPEN", "trades"])
+  const before = firstReads
+  expired = true
+  await statement.getByRole("button", { name: "Next page" }).click()
+  await expect(statement).toContainText("Page expired. Access checked again.")
+  expect(firstReads).toBeGreaterThan(before)
+  await statement.getByRole("combobox").click()
+  await page.getByRole("option", { name: "Open positions", exact: true }).click()
+  await statement.getByRole("button", { name: "Next page" }).click()
+  await delayed.promise
+  await button(page, "Bay").click()
+  finish.resolve()
+  await statement.getByRole("combobox").click()
+  await page.getByRole("option", { name: "Open positions", exact: true }).click()
+  await expect(statement).toContainText("Bay holding")
+  await expect(statement).not.toContainText("Position first")
+  revoked = true
+  await button(page, "Harbor").click()
+  await expect(page.getByText(/Private readings unavailable/)).toBeVisible()
+  await expect(statement).toHaveCount(0)
 })
 
 test("manual order review is invalid after edits on either side of the response", async ({
@@ -1067,6 +1113,7 @@ test("manual order review is invalid after edits on either side of the response"
   const entered = Promise.withResolvers<void>(),
     finish = Promise.withResolvers<void>()
   const approvals: string[] = []
+  let outcome: "refused" | "uncertain" | "normal" = "refused"
   await page.route("**/api/orders", (r) => r.fulfill({ json: book }))
   await page.route("**/api/order-review", async (r) => {
     const { intent, instruction } = r.request().postDataJSON()
@@ -1083,6 +1130,15 @@ test("manual order review is invalid after edits on either side of the response"
   })
   await page.route("**/api/order-approve", async (r) => {
     const { intent, instruction } = r.request().postDataJSON()
+    if (outcome === "refused") {
+      const json = rejection("orderApprove", "Review changed")
+      return r.fulfill({
+        status: 409,
+        headers: { "X-PolySia-Reference": json.diagnostic.reference },
+        json,
+      })
+    }
+    if (outcome === "uncertain") return r.abort("timedout")
     approvals.push(instruction.maximum)
     book.committed = "5.05"
     book.records = [
@@ -1128,6 +1184,12 @@ test("manual order review is invalid after edits on either side of the response"
   await expect(approve).toHaveCount(0)
   await review.click()
   await approve.click()
+  await expect(page.getByText(/Command refused/)).toBeVisible()
+  await expect(page.getByText(/Approval outcome unknown/)).toHaveCount(0)
+  await expect(review).toBeEnabled()
+  outcome = "normal"
+  await review.click()
+  await approve.click()
   await expect(page.getByText(/settled · 12.50 shares/)).toBeVisible()
   const file = page.waitForEvent("download")
   await button(page, "Download controlled orders").click()
@@ -1148,6 +1210,12 @@ test("manual order review is invalid after edits on either side of the response"
     ],
   })
   expect(JSON.stringify(report)).not.toContain(account.session)
+  expect(approvals).toEqual(["5.05"])
+  outcome = "uncertain"
+  await review.click()
+  await approve.click()
+  await expect(page.getByText(/Approval outcome unknown/)).toBeVisible()
+  await expect(review).toBeDisabled()
   expect(approvals).toEqual(["5.05"])
 })
 

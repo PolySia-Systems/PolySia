@@ -49,6 +49,10 @@ export async function connect(
   return data.account
 }
 
+export function pageConflict(error: unknown) {
+  return error instanceof ReadError && error.status === 409
+}
+
 export function scopeLost(error: unknown) {
   return (
     error instanceof UnverifiedScope ||
@@ -181,7 +185,7 @@ export async function section(query: Query, signal: AbortSignal, expires: string
     }
     for (const leg of trades) {
       if (leg.receipt) {
-        verify(leg.state === "CONFIRMED" && scaled(leg.receipt.fee) >= 0n)
+        verify(leg.state === "CONFIRMED" && leg.role === "TAKER" && scaled(leg.receipt.fee) >= 0n)
       }
       const start = instant(leg.matched),
         finish = instant(leg.updated)

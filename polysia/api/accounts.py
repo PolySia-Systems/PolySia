@@ -154,6 +154,8 @@ def controlled(request, body, operation):
         if operation is orders.report:
             return operation(peer,subject)
         return operation(peer,body,request.state.owner_active)
+    except orders.UnknownOutcome:
+        return problem(503,"Command outcome unknown. Check the original instruction.",unknown=True)
     except (ValueError,WorkspaceError):
         return problem(409,"The order, limits or account changed. Read the original account before retrying.")
     except (ConnectionError,TimeoutError):

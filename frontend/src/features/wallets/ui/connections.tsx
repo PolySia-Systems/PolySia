@@ -465,6 +465,9 @@ function Account({
           ) : (
             <Alert className="mb-0">
               Private readings unavailable. Checking current access. No trade can start.
+              <Button variant="outline" onClick={facts.retryAccess}>
+                Check access again
+              </Button>
             </Alert>
           )}
           <div className="border-t mt-2 pt-2 grid gap-1.5">

@@ -244,12 +244,65 @@ export function useAccount(lifetime: string, row: api.Access, enabled: boolean, 
     ...(more ? [continuation] : []),
     ...(exercise ? [activity] : []),
   ].some((r) => api.scopeLost(r.error))
+  const [attempt, retry] = useState(0)
+  const [returned, setReturned] = useState(false)
+  const stalePage =
+    (page && api.pageConflict(archive.error)) || (more && api.pageConflict(continuation.error))
+  const first = more?.feed === "trades" || page ? history.refetch : positions.refetch
   useEffect(() => {
-    if (enabled && blocked) {
-      void client.cancelQueries({ queryKey: ["account-section"] })
-      void client.invalidateQueries({ queryKey: ["connections"] })
+    if (!enabled || !blocked) return
+    let active = true
+    async function check() {
+      const directory = { queryKey: ["connections"] }
+      const subject = { lifetime, wallet: row.wallet, session: row.session, revision: row.revision }
+      await client.cancelQueries({ queryKey: ["account-section", subject] })
+      if (!active) return
+      await client.cancelQueries(directory)
+      if (!active) return
+      await client.refetchQueries(directory, { throwOnError: true })
+      if (!active || !stalePage) return
+      const state = client.getQueryState<Awaited<ReturnType<typeof api.offers>>>(directory.queryKey)
+      const access = state?.data?.accounts.find((a) => a.wallet === row.wallet)
+      if (
+        state?.status !== "success" ||
+        state.fetchStatus !== "idle" ||
+        state.data?.lifetime !== lifetime ||
+        access?.status !== "readable" ||
+        access.session !== row.session ||
+        access.revision !== row.revision ||
+        access.operation !== row.operation ||
+        access.signer !== row.signer ||
+        access.deadline <= performance.now()
+      )
+        return
+      // The old token keeps private fields hidden until fresh, scoped evidence
+      // has arrived. A delayed response cannot select a page on another account.
+      const result = await first({ throwOnError: true })
+      if (!active || !result.isSuccess || result.fetchStatus !== "idle") return
+      setPage(undefined)
+      readMore(undefined)
+      setReturned(true)
     }
-  }, [blocked, client, enabled])
+    void check().catch(() => {
+      // Remain blocked until the owner retries or the directory changes.
+    })
+    return () => {
+      active = false
+    }
+  }, [
+    blocked,
+    client,
+    enabled,
+    stalePage,
+    first,
+    lifetime,
+    row.wallet,
+    row.session,
+    row.revision,
+    row.operation,
+    row.signer,
+    attempt,
+  ])
   const freshFunds = useCurrent(funds.data?.validUntil)
   const freshPositions = useCurrent(positions.data?.validUntil)
   const freshHistory = useCurrent(history.data?.validUntil)
@@ -261,10 +314,15 @@ export function useAccount(lifetime: string, row: api.Access, enabled: boolean, 
   return {
     activity,
     blocked: enabled && blocked,
+    retryAccess: () => retry((n) => n + 1),
+    returned,
     cash: latest(funds, freshFunds),
     held: latest(positions, freshPositions),
     more,
-    readMore,
+    readMore: (next: api.Query["more"]) => {
+      setReturned(false)
+      readMore(next)
+    },
     continued: more ? latest(continuation, freshContinuation) : undefined,
     continuationFailed:
       !!more && !continuation.isPending && (!!continuation.error || !freshContinuation),

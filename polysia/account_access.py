@@ -712,7 +712,7 @@ class Provider:
                     conflict()
                 if not db.execute("""SELECT 1 FROM account_access WHERE operation=%s
                         AND activity IS NOT DISTINCT FROM %s FOR UPDATE""",
-                        (row.operation,Jsonb(previous.model_dump()) if previous else None)).fetchone():
+                        (row.operation,Jsonb(record[0]) if previous else None)).fetchone():
                     raise private_failure()
                 if batch:
                     ledger.apply_batch(db,batch)

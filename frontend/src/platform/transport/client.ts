@@ -156,7 +156,7 @@ export function policy(cancel?: AbortSignal, deadline = 18000) {
     if (reference && /^[a-f0-9]{32}$/.test(reference)) hint = " Support reference " + reference
     if (privateRead && [401, 403, 409].includes(response.status)) {
       void response.body?.cancel()
-      throw new UnverifiedScope("Account access must be checked again." + hint)
+      throw new UnverifiedScope("Account access must be checked again." + hint, response.status)
     }
     if (operation === "prepareBackup" && response.status === 200) {
       if (response.headers.get("content-type") !== "application/octet-stream") {

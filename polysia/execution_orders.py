@@ -261,22 +261,46 @@ def recover(peer, body):
                 and record[1]["grant_revision"]==native.grant_revision==approved["grant_revision"]
                 and record[1]["generation"]==approved["generation"] and native.venue_order==reply.venue_order
                 and reply.scope==(subject.wallet,subject.session,identity), "Unverified venue linkage")
-        prior = db.execute("SELECT evidence FROM execution_events WHERE wallet=%s AND reference=%s",
-                           (subject.wallet,"native:"+identity)).fetchone()
-        evidence = dict(kind="native",**native.model_dump())
-        if not prior:
-            orders.record(db,subject.wallet,"native:"+identity,evidence,identity)
-        else:
-            require(prior[0]==evidence, "Inconsistent native linkage")
-        result = orders.post_readback(db,subject,identity,approved,reply,body.operation)
+        require(orders.same_condition(reply.condition,approved["condition"]) and
+                reply.asset==approved["order"]["asset"], "Different market or outcome")
+        result = orders.post_readback(db,subject,identity,approved,reply,body.operation,
+                                      native=native.model_dump())
     if isinstance(result,orders.Withheld):
         raise result
+
+
+class UnknownOutcome(Exception):
+    """A fresh read of the original intent is required before deciding again."""
+
+
+def saved_approval(body):
+    with connect() as db:
+        orders.intervention_lock(db)
+        item = db.execute("""SELECT approved FROM execution_intents WHERE wallet=%s AND id=%s""",
+                          (body.subject.wallet,body.intent)).fetchone()
+        if not item:
+            return False
+        approved = item[0]
+        instruction = body.instruction
+        matches = (approved.get("draft")==instruction.draft and approved.get("terms_id")==instruction.terms
+                   if isinstance(instruction,CopySelection) else approved.get("instruction")==instruction.model_dump())
+        require(matches and approved["subject"]==body.subject.model_dump() and approved["mandate"]==body.mandate
+                and orders.approval_stamp(body.subject.lifetime,approved)==body.review,
+                "Different instruction at this reference")
+        return True
 
 
 def command(peer, body, active):
     validate_mode()
     if isinstance(body, OrderApproval):
-        proposal(peer,body,active)
+        if not saved_approval(body):
+            try:
+                proposal(peer,body,active)
+            except ValueError:
+                # Another request may have won the same intent while this
+                # request was collecting its private evidence.
+                if not saved_approval(body):
+                    raise
     elif isinstance(body, ReconcileOrder):
         recover(peer,body)
     else:
@@ -290,7 +314,11 @@ def command(peer, body, active):
             require(active(), "Owner access ended")
             orders.hold_copy(peer,body.subject,body.operation,grant.run,member=body.member,
                              stop=body.action=="stop", mandate=body.mandate)
-    return report(peer,body.subject)
+    try:
+        return report(peer,body.subject)
+    except Exception as error:
+        # Reporting runs after the transaction. It cannot prove a refusal.
+        raise UnknownOutcome from error
 
 
 def pending():
