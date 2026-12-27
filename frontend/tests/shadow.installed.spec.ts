@@ -3773,7 +3773,7 @@ test("a named outcome keeps one edited draft and the current server verdict thro
   }
   await responded.promise
   await expect(verdict).toContainText("Trader price 0.50 exceeds 0.40")
-  await page.getByRole("link", { name: "Wallets", exact: true }).click()
+  await page.getByRole("link", { name: "Accounts", exact: true }).click()
   await page.getByText("Public scope", { exact: true }).click()
   const inspect = button("Inspect market rules")
   await expect(inspect).toHaveCount(2)
@@ -3786,7 +3786,7 @@ test("a named outcome keeps one edited draft and the current server verdict thro
   await button("Use this market").click()
   await expect(name).toHaveValue("Morning trades")
   await expect(verdict).toContainText("Trader price 0.50 exceeds 0.40")
-  // Returning from Wallets preserves both disclosures. The correction must
+  // Returning from Accounts preserves both disclosures. The correction must
   // reach the same field without toggling the open group closed.
   await expect(button("Which buys to copy")).toHaveAttribute("aria-expanded", "true")
   await button("Edit price ceiling").press("Enter")
@@ -3834,7 +3834,7 @@ test("a named outcome keeps one edited draft and the current server verdict thro
   })
   await expect(preview.getByText(/Selected outcome ·/)).toBeInViewport({ ratio: 1 })
   await page.screenshot({ path: info.outputPath("market-review.png"), animations: "disabled" })
-  await button("Back to Wallets").click()
+  await button("Back to Accounts").click()
   await expect(inspect.last()).toBeFocused()
   await expect(inspect.last()).toBeInViewport()
   expect(rules).toBe(2)

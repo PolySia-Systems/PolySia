@@ -400,7 +400,7 @@ const sampleTasks = {
     },
   },
   wallets: {
-    title: "Wallets",
+    title: "Accounts",
     async exercise(page: Page) {
       const wallets = watches(1)
       let reads = 0
@@ -1131,7 +1131,7 @@ test("application readiness leaves old polls and diagnostic loss visible", async
   await button(page, "Refresh status").click()
   await expect(holder).not.toContainText("Check the gap")
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Application ready")
-  const controls = page.getByRole("link", { name: "Review controls in Wallets" })
+  const controls = page.getByRole("link", { name: "Review controls in Accounts" })
   await expect(controls).toHaveAttribute("href", "/?tool=wallets")
   await controls.click()
   await expect(button(page, "Check account access")).toBeVisible()
@@ -1326,13 +1326,13 @@ test("position continuation keeps the selected watch, page and focus through Bui
   const inspect = button(page, "Inspect market rules")
   await expect(page.getByText("Token 76", { exact: true })).toBeVisible()
   await expect(button(page, "Next positions")).toBeDisabled()
-  const other = button(page, "Watch another wallet")
+  const other = button(page, "Watch a public address")
   async function returnToPositions(interact = false) {
     await inspect.press("Enter")
     await button(page, "Use this market").click()
     const reply = Promise.withResolvers<void>()
     refresh = reply.promise
-    await button(page, "Back to Wallets").click()
+    await button(page, "Back to Accounts").click()
     await expect(page.getByText("Reading positions…")).toBeVisible()
     await page.clock.fastForward(5000)
     if (interact) await other.press("Escape")

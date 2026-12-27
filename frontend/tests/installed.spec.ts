@@ -992,7 +992,7 @@ test("scoped account sections reject swapped balances and recover without a new 
   await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "light" })
   await page.goto("/")
   await expect(page.getByRole("button", { name: /^Compare/ }).first()).toBeVisible()
-  await page.getByRole("link", { name: "Wallets", exact: true }).click()
+  await page.getByRole("link", { name: "Accounts", exact: true }).click()
   const cash = page.getByRole("group", { name: "Available cash in pUSD" })
   const holdings = page.getByRole("table", { name: "Shares by asset" })
   const orders = page.getByRole("table", { name: "Open orders" })

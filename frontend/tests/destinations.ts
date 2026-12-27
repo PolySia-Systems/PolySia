@@ -22,7 +22,9 @@ export function checkDestinations<T extends Partial<Record<Destination, Task>>>(
   for (const { id, label } of destinations) {
     const task = tasks[id]
     if (!task) continue
-    test(label + " · populated decision and recovery", async ({ page }) => {
+    // Keep the wallet exercise's reviewed identity as its destination becomes Accounts.
+    const subject = id === "wallets" ? "Wallets" : label
+    test(subject + " · populated decision and recovery", async ({ page }) => {
       await page.setViewportSize({ width: 1280, height: 720 })
       const effects: string[] = []
       page.on("request", (r) => {
@@ -373,7 +375,7 @@ export async function accountFixture(page: Page) {
 export async function interruptedHistory(page: Page, name: string) {
   const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true })
   const { scope, account, commands, protection, state, reads } = await accountFixture(page)
-  await page.getByRole("link", { name: "Wallets", exact: true }).click()
+  await page.getByRole("link", { name: "Accounts", exact: true }).click()
   await button(page, "Check account access").click()
   const cash = page.getByRole("group", { name: "Available cash in pUSD" })
   await expect(cash).toHaveText("126.20 pUSD")

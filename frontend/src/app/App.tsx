@@ -65,7 +65,7 @@ function Opening() {
   )
   return loading
 }
-export function App() {
+export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
   const settings = usePreferences()
   const appearance = useTabAppearance(settings.data)
   const { entry, push, back } = useLocation()
@@ -266,6 +266,7 @@ export function App() {
             <Surface active={wallets && !shield}>
               <Wallets
                 active={wallets && !shield}
+                accountEntry={previousVisit?.anchor === "connect-account"}
                 resume={() => navigate("wallets")}
                 build={open}
                 visit={key}
@@ -288,6 +289,9 @@ export function App() {
           {(visited.discovery || discovering) && (
             <Surface active={discovering && !shield}>
               <Discovery
+                connectAccount={
+                  signedIn ? () => navigate("wallets", undefined, "connect-account") : undefined
+                }
                 startBudget={() => navigate("builder")}
                 startWallet={() => navigate("wallets")}
                 resume={() => navigate(home)}

@@ -22,7 +22,12 @@ import { useView, useWallets, type Wallet } from "./state/use-wallets"
 
 type State = ReturnType<typeof useWallets>
 type ReturnToWatch = Browse & { visit: string; anchor?: string }
-type Props = ReturnToWatch & { active: boolean; resume: () => void; build: (p: Target) => void }
+type Props = ReturnToWatch & {
+  active: boolean
+  accountEntry?: boolean
+  resume: () => void
+  build: (p: Target) => void
+}
 function Holdings({
   wallet,
   choose,
@@ -301,6 +306,7 @@ function Detail({
 
 export default function Wallets({
   active,
+  accountEntry,
   resume,
   build,
   visit,
@@ -311,6 +317,11 @@ export default function Wallets({
   const s = useWallets(active)
   const requests = useActivityRequests()
   const [connecting, connect] = useState(false)
+  const [opened, markOpened] = useState<string>()
+  if (active && accountEntry && opened !== visit) {
+    markOpened(visit)
+    connect(true)
+  }
   const [tradingWallet, chooseWallet] = useState<string | null>("")
   const restored = directory?.watch
   const [choice, setChoice] = useState({ visit, watch: restored })
@@ -346,7 +357,7 @@ export default function Wallets({
   return (
     <div className="grid gap-4 wrap-anywhere">
       <div className="flex flex-wrap gap-3 items-center justify-between">
-        <h1>Wallets</h1>
+        <h1>Accounts</h1>
         <Button variant="outline" aria-expanded={connecting} onClick={() => connect(!connecting)}>
           {connecting ? "Hide account details" : "Check account access"}
         </Button>
@@ -533,7 +544,7 @@ export default function Wallets({
           )}
           {item && (
             <Button variant="outline" onClick={() => select("")}>
-              Watch another wallet
+              Watch a public address
             </Button>
           )}
         </div>

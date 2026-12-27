@@ -155,6 +155,7 @@ export function Discovery({
   savedPeriod,
   startBudget,
   startWallet,
+  connectAccount,
   zone,
   visible,
   resume,
@@ -165,6 +166,7 @@ export function Discovery({
 }: {
   startBudget?: () => void
   startWallet?: () => void
+  connectAccount?: () => void
   savedPeriod: Period
   zone: string
   visible: boolean
@@ -639,6 +641,11 @@ export function Discovery({
             >
               Start with a budget
             </Button>
+            {connectAccount && (
+              <Button id="connect-account" className="ms-auto" onClick={connectAccount}>
+                Connect account
+              </Button>
+            )}
           </div>
           {budgetOpen &&
             (!buyerSource && family === "predictions" ? (

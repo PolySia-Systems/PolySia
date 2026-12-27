@@ -24,7 +24,11 @@ function Entry() {
       document.title = "Sign in · PolySia"
     }
   }, [session])
-  return session.target && !session.active ? <SignIn target={session.target} /> : <App />
+  return session.target && !session.active ? (
+    <SignIn target={session.target} />
+  ) : (
+    <App signedIn={session.active} />
+  )
 }
 
 createRoot(document.getElementById("root")!).render(
