@@ -398,6 +398,8 @@ def main():
         if name == "status":
             command.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
     monitoring = sub.add_parser("monitoring", help="Operate the private Grafana companion.")
+    owner = sub.add_parser("owner", help="Issue a one-time sign-in code or revoke workspace sessions.")
+    owner.add_argument("operation", choices=("issue", "revoke"))
     monitoring.add_argument("operation", choices=("start", "stop"))
     sub.add_parser("execution", add_help=False, help="Inspect or pause a delegated isolated exercise.")
     sub.add_parser("reads", add_help=False, help="Inspect and manage public read limits. Use reads --help.")
@@ -457,6 +459,21 @@ def dispatch(args, project, port):
                     for label, value in evidence:
                         print(f"{label}  {value}")
             return int(not state["ready"])
+        case "owner":
+            from workspace import preflight
+            preflight(project, "owner", port)
+            if args.operation == "issue" and not sys.stdout.isatty():
+                raise InstallError("Open the protected installation console to issue an owner code.")
+            result = compose(project, "exec", "-T", "app", "python", "-m", "polysia.api.owner",
+                             args.operation, capture=True, timeout=15).strip()
+            if args.operation == "issue":
+                if not re.fullmatch(r"[a-f0-9]{32} [a-f0-9]{16}", result):
+                    raise InstallError("Workspace identity unavailable. Inspect the selected installation.")
+                target, code = result.split()
+                present("Workspace", target[-8:])
+                present("Owner code", code + "  Expires in two minutes. Keep this window private.")
+            else:
+                present("OK", result)
         case "reads":
             from workspace import preflight
             preflight(project, "shadow", port)

@@ -1,5 +1,6 @@
 import { ThemeSwitch } from "./page-tools"
-import { buttonVariants } from "@/components/ui/button"
+import { Button, buttonVariants } from "@/components/ui/button"
+import { exitWorkspace, useSession } from "@/platform/preferences/session"
 import signal from "../../../brand/signal.svg"
 import type { LucideIcon } from "lucide-react"
 import { useLayoutEffect, type MouseEvent } from "react"
@@ -93,6 +94,7 @@ export function Navigation<T extends string>({
   navigate: (id: T) => void
 }) {
   const { mode, collapsed, setOpen } = useSidebar()
+  const session = useSession()
   const themeInHeader = !tabSettings && !hasTools
   const location = items.find((item) => item.id === route)!.label
   useLayoutEffect(() => setOpen(false), [route, setOpen])
@@ -155,6 +157,15 @@ export function Navigation<T extends string>({
         {group("Research")}
         {group("Simulations")}
         {group("Workspace")}
+        {session.active && (
+          <Button
+            variant="outline"
+            aria-label="Sign out of all workspace sessions"
+            onClick={() => void exitWorkspace()}
+          >
+            Sign out
+          </Button>
+        )}
       </SidebarContent>
     </Sidebar>
   )

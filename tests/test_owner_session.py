@@ -1,0 +1,86 @@
+"""Exercise the installed request gate including stale clients and interrupted responses."""
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Event
+from unittest import TestCase
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+
+from polysia import diagnostics, web
+from polysia.api import owner, research
+from tests.discovery_preview import SETTINGS
+
+ORIGIN = "http://127.0.0.1:19090"
+
+
+class OwnerAccess(TestCase):
+    def setUp(self):
+        self.enterContext(patch.object(diagnostics, "_enqueue"))
+        self.app = web.application()
+        self.app.state.installed = True
+        self.directory = Path(self.enterContext(TemporaryDirectory())) / "owner"
+        self.app.state.owner = owner.Owner("a" * 32, self.directory)
+        self.client = self.enterContext(TestClient(self.app, base_url=ORIGIN, headers={"origin": ORIGIN}))
+        self.app.dependency_overrides[research.snapshot] = lambda: lambda: SETTINGS
+
+    def sign_in(self):
+        target, code = owner.issue(self.directory)
+        data = dict(installation=target, code=code)
+        response = self.client.post("/api/sign-in", json=data)
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn(code, response.text)
+        self.assertEqual(self.client.post("/api/sign-in", json=data).status_code, 403)
+        self.client.headers["Authorization"] = "Bearer " + response.json()["bearer"]
+        self.client.headers["X-PolySia-Installation"] = target
+
+    def test_wrong_target_same_version_old_tab_and_fresh_entry(self):
+        self.assertEqual(self.client.get("/api/workspace").status_code, 403)
+        self.assertEqual(self.client.post("/operations/backup", content=b"").status_code, 403)
+        self.sign_in()
+        self.assertEqual(self.client.get("/api/workspace").status_code, 200)
+        original = self.app.state.owner
+        self.app.state.owner = owner.Owner("b" * 32, self.directory.parent / "other")
+        self.assertEqual(self.client.get("/api/workspace").status_code, 403)
+        self.assertEqual(self.client.post("/api/settings", json={}).status_code, 403)
+        self.app.state.owner = original
+        owner.issue(self.directory, reset=True)
+        self.assertEqual(self.client.get("/api/workspace").status_code, 403)
+        self.sign_in()
+        self.assertEqual(self.client.get("/api/workspace").status_code, 200)
+        self.assertEqual(self.client.post("/api/sign-out", content=b"").status_code, 200)
+        self.assertEqual(self.client.get("/api/workspace").status_code, 403)
+
+    def test_revoke_with_response_in_flight(self):
+        entered, release = Event(), Event()
+
+        def read():
+            entered.set()
+            release.wait(5)
+            return SETTINGS
+
+        self.app.dependency_overrides[research.snapshot] = lambda: read
+        self.sign_in()
+        with ThreadPoolExecutor(1) as pool:
+            result = pool.submit(self.client.get, "/api/workspace")
+            self.assertTrue(entered.wait(4))
+            owner.issue(self.directory, reset=True)
+            release.set()
+            response = result.result(4)
+        self.assertEqual(response.status_code, 403)
+        self.assertNotIn("preferences", response.text)
+        self.assertEqual(response.json()["outcome"], "unknown")
+
+    def test_expiry_duplicate_headers_and_restart(self):
+        self.sign_in()
+        self.assertEqual(self.client.get("/api/workspace", headers=[
+            ("Authorization", self.client.headers["Authorization"]), ("Authorization", "Bearer other")
+        ]).status_code, 403)
+        with patch.object(owner, "monotonic", return_value=owner.monotonic() + 301):
+            self.assertEqual(self.client.post("/operations/backup", content=b"").status_code, 403)
+            self.assertEqual(self.client.get("/api/workspace").status_code, 200)
+        with patch.object(owner, "monotonic", return_value=owner.monotonic() + 3601):
+            self.assertEqual(self.client.get("/api/workspace").status_code, 403)
+        self.app.state.owner = owner.Owner("a" * 32, self.directory)
+        self.assertEqual(self.client.get("/api/workspace").status_code, 403)

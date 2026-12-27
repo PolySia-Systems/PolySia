@@ -22,7 +22,7 @@ from polysia import (
     public_sdk,
     release_request,
 )
-from polysia.api import accounts, models, read_controls, research, runs, shared, wallets
+from polysia.api import accounts, models, owner, read_controls, research, runs, shared, wallets
 from polysia import shadow_match_worker
 from polysia.errors import EngineUnavailable
 from polysia.api.boundary import Diagnostic, ERRORS, Operation, operation, unmatched
@@ -93,6 +93,23 @@ class AcceptedRequest(ReleaseNotice):
 
 operations = APIRouter(route_class=Operation, responses=ERRORS, tags=["Browser"])
 assets = APIRouter(route_class=Operation, include_in_schema=False)
+
+
+@operations.post("/api/sign-in", **operation("signIn", "save", response_model=owner.SignedIn, limit=256))
+async def sign_in(request: Request, body: owner.SignIn):
+    access = request.app.state.owner
+    result = access and access.sign_in(body, request.headers["host"])
+    if not result:
+        raise Refusal(403)
+    return result
+
+
+@operations.post("/api/sign-out", **operation("signOut", "save", response_model=owner.SignedOut, limit=0))
+async def sign_out(request: Request):
+    if not request.app.state.owner:
+        raise Refusal(403)
+    request.app.state.owner.sign_out()
+    return owner.SignedOut(signed_out=True)
 
 
 @operations.get(
@@ -227,6 +244,11 @@ async def providers(request: Request, factory=Depends(public_provider)):
         discovery_data.sdk_factory.reset(sdk)
 
 
+def installation():
+    with foundation.connect() as db:
+        return foundation.database_instance(db).replace("-", "")
+
+
 def application(*, installed=False, provider=None, assets_root=graphical.ROOT, sample=False):
     @asynccontextmanager
     async def lifespan(app):
@@ -236,6 +258,7 @@ def application(*, installed=False, provider=None, assets_root=graphical.ROOT, s
 
             sinks = enable("polysia-app")
             await asyncio.to_thread(initialize_schema)
+            app.state.owner = owner.Owner(await asyncio.to_thread(installation))
         app.state.public = (asyncio.get_running_loop(), public_sdk.public_client()) if installed else None
         app.state.perps = perps.PublicPerps() if provider is None and not sample else None
         try:
@@ -260,6 +283,8 @@ def application(*, installed=False, provider=None, assets_root=graphical.ROOT, s
         exception_handlers={HTTPException: unmatched},
     )
     app.state.provider = provider
+    app.state.installed = installed
+    app.state.owner = None
     app.state.assets = assets_root
     bindings, identities = set(), set()
 

@@ -11994,9 +11994,72 @@
         "title": "Shortlist",
         "type": "object"
       },
+      "SignIn": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "pattern": "^[0-9a-f]{16}$",
+            "title": "Code",
+            "type": "string"
+          },
+          "installation": {
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Installation",
+            "type": "string"
+          }
+        },
+        "required": [
+          "installation",
+          "code"
+        ],
+        "title": "SignIn",
+        "type": "object"
+      },
       "Signed": {
         "pattern": "^-?[0-9]{1,28}$",
         "type": "string"
+      },
+      "SignedIn": {
+        "additionalProperties": false,
+        "properties": {
+          "bearer": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Bearer",
+            "type": "string"
+          },
+          "installation": {
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Installation",
+            "type": "string"
+          },
+          "lifetime": {
+            "const": 3600,
+            "title": "Lifetime",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "installation",
+          "bearer",
+          "lifetime"
+        ],
+        "title": "SignedIn",
+        "type": "object"
+      },
+      "SignedOut": {
+        "additionalProperties": false,
+        "properties": {
+          "signed_out": {
+            "const": true,
+            "title": "Signed Out",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "signed_out"
+        ],
+        "title": "SignedOut",
+        "type": "object"
       },
       "SkippedSale": {
         "additionalProperties": false,
@@ -18829,6 +18892,146 @@
           "Browser"
         ],
         "x-access": "same-origin",
+        "x-effect": "save"
+      }
+    },
+    "/api/sign-in": {
+      "post": {
+        "operationId": "signIn",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignedIn"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-PolySia-Reference": {
+                "$ref": "#/components/headers/Reference"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "414": {
+            "$ref": "#/components/responses/Problem414"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Problem502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "Sign In",
+        "tags": [
+          "Browser"
+        ],
+        "x-access": "same-origin",
+        "x-body-limit": 256,
+        "x-effect": "save"
+      }
+    },
+    "/api/sign-out": {
+      "post": {
+        "operationId": "signOut",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignedOut"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-PolySia-Reference": {
+                "$ref": "#/components/headers/Reference"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "414": {
+            "$ref": "#/components/responses/Problem414"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Problem502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "Sign Out",
+        "tags": [
+          "Browser"
+        ],
+        "x-access": "same-origin",
+        "x-body-limit": 0,
         "x-effect": "save"
       }
     },

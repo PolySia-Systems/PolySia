@@ -1,4 +1,5 @@
 import { createClient } from "@/generated/api/client"
+import { authorize, lock, sessionSignal } from "./session"
 import tape from "@/generated/tape.json"
 import errorMaps from "@/generated/errors.json"
 import operations from "@/generated/operations.json"
@@ -57,7 +58,7 @@ export function connected() {
 
 export function policy(cancel?: AbortSignal, deadline = 18000) {
   const timeout = AbortSignal.timeout(deadline)
-  const signal = cancel ? AbortSignal.any([cancel, timeout]) : timeout
+  const signal = AbortSignal.any([sessionSignal(), timeout, ...(cancel ? [cancel] : [])])
   const client = createClient({
     cache: "no-store",
     redirect: "error",
@@ -121,9 +122,18 @@ export function policy(cancel?: AbortSignal, deadline = 18000) {
       new TextEncoder().encode(serializedBody).length > spec.limit
     )
       throw new ReadError("This request is too large. Shorten the text. Nothing sent.", 0)
+    signal.throwIfAborted()
+    authorize(request)
     return request
   })
   client.interceptors.response.use((response) => {
+    signal.throwIfAborted()
+    const target = response.headers.get("X-PolySia-Installation")
+    if (response.status === 403 && target && /^[a-f0-9]{32}$/.test(target)) {
+      void response.body?.cancel()
+      lock(target)
+      throw new UnverifiedScope("Sign in to the intended workspace.")
+    }
     const reference = response.headers.get("X-PolySia-Reference")
     if (reference && /^[a-f0-9]{32}$/.test(reference)) hint = " Support reference " + reference
     if (privateRead && [401, 403, 409].includes(response.status)) {

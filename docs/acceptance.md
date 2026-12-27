@@ -2,6 +2,23 @@
 
 Use the [requirement criteria](../POLYSIA_MASTER_PLAN.md#11-acceptance-and-evidence-record), [current state and authority](project-state.md), and the affected [implementation owners](architecture.md). This index records applicable evidence, its scope and remaining gaps. It is not a running-installation report, an authorization or a substitute for the exact candidate's independent review and required CI. Historical observations apply only to their tested release/environment; never transfer an approval to changed behavior.
 
+## Installed product qualification
+
+**HOLD.** The accepted baseline is [bf3062a](https://github.com/PolySia-Systems/PolySia/commit/bf3062a76dd59bda606cd9f42029ef731cfdca36) with a successful [Repository check](https://github.com/PolySia-Systems/PolySia/actions/runs/52005591241). Retain the requirement map below. A baseline or isolated result cannot qualify a new installation.
+
+| Gate | Status | Missing decision or evidence |
+| --- | --- | --- |
+| R1 | Partial | Exact candidate, protected session, wrong target, revocation, required CI and independent review. |
+| R2 | Unverified | Beyond-page-one affordability through reopened draft and current provider comparison. |
+| R3 | Blocked | Protected installed read and reconciliation. Owner must supply a second device and human exercise. |
+| R4 | Blocked | Independent second account and approved grant lifecycle. Synthetic subjects only on QA. |
+| R5 | Unverified | Reconcile wallet-wide obligations, fees, corrections and provenance with independent receipts. |
+| R6 | Unverified | Installed manual and copy control, shared caps, worker failure, unknown acknowledgement and recovery. |
+| R7 | Blocked | No spending mandate or qualified route. No financial effects on QA. |
+| R8 | Unverified | Natural coverage through quiet and active periods, independent comparison, return and recovery. |
+| R9 | Blocked | Layout and replacement checks, owner approval, novice and assistive evidence. |
+| R10 | Unverified | Trusted installation, upgrade, partial switch, recovery, measured behavior and handoff. |
+
 ## Requirement map
 
 | ID | Due scope | Status | Demonstrated scope / remaining boundary |

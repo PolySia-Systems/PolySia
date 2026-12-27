@@ -228,7 +228,7 @@ test("wire identities, status variants and independently owned representations s
   assert.notEqual(digest(edited), actual)
   assert.equal(
     actual,
-    "d9410717505f7415533058b4f8d01f14da6eada67d2fc119686d7c9799c09774",
+    "a5ce6a75aa8aa42c14c18e4461cebb25f6304e2d9447c1bfd8b4147c9972b8e9",
     "Review changed fields with git diff <reviewed-revision> -- contracts/ before accepting a new fingerprint"
   )
 })

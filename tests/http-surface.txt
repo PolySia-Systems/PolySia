@@ -54,6 +54,8 @@ POST /api/selection
 POST /api/selection-budget
 POST /api/selection-edit
 POST /api/settings
+POST /api/sign-in
+POST /api/sign-out
 POST /api/supervise
 POST /api/unsupervise
 POST /api/unwatch

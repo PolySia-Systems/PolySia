@@ -175,7 +175,25 @@ class Operation(APIRoute):
                     query = await guard(bounded, self.limit)
                     if query and not self.dependant.query_params:
                         raise HTTPException(400)
+                    access = request.app.state.owner
+                    protected = self.include_in_schema and scope not in ("health", "signIn")
+                    if request.app.state.installed and protected:
+                        if not access or not access.verify(
+                            request.headers, fresh=scope in ("prepareBackup", "requestRelease", "connectAccount")
+                        ):
+                            response = problem(403, "Sign in to the intended workspace with a new owner code.")
+                            if access:
+                                response.headers["X-PolySia-Installation"] = access.installation
+                            return finish(response, started)
+                        request.state.owner_active = lambda: access.verify(request.headers)
                     response = await handle(bounded)
+                    if request.app.state.installed and protected and scope != "signOut" and not request.state.owner_active():
+                        if scope == "prepareBackup" and hasattr(response, "resources"):
+                            response.resources.close()
+                        response = problem(403, "Owner access ended. Check the original workspace.", unknown=True)
+                        response.headers["X-PolySia-Installation"] = access.installation
+                    if scope == "health" and access:
+                        response.headers["X-PolySia-Installation"] = access.installation
                 except HTTPException as error:
                     if error.status_code == 404 and not self.include_in_schema:
                         response = PlainTextResponse("Page not found.", 404)

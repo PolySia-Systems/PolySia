@@ -55,13 +55,26 @@ class InstalledSocket(unittest.TestCase):
                         self.assertTrue(3.7 < monotonic() - start < 5.2)
                         self.assertTrue(first.startswith(b"HTTP/1.1 408") if case == "body" else not first)
 
+                from polysia.api.owner import issue
+                target, code = issue()
+                origin = "http://127.0.0.1:" + str(address[1])
+                with_session = HTTPConnection(*address, timeout=8)
+                with_session.request("POST", "/api/sign-in", json.dumps(dict(installation=target, code=code)),
+                                     {"Origin": origin, "Content-Type": "application/json"})
+                signed = with_session.getresponse()
+                self.assertEqual(signed.status, 200)
+                bearer = json.load(signed)["bearer"]
+                with_session.close()
+                authorization = {"Origin": origin, "Authorization": "Bearer " + bearer,
+                                 "X-PolySia-Installation": target}
+
                 def download():
                     session = HTTPConnection(*address, timeout=8)
                     session.request(
                         "POST",
                         "/operations/backup",
                         body=b"",
-                        headers={"Origin": "http://127.0.0.1:" + str(address[1])},
+                        headers=authorization,
                     )
                     return session, session.getresponse()
 
@@ -113,7 +126,8 @@ class InstalledSocket(unittest.TestCase):
                     session.close()
                 with socket.create_connection(address, timeout=9) as peer:
                     peer.sendall(
-                        b"GET /api/workspace HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+                        (f"GET /api/workspace HTTP/1.1\r\nHost: {origin[7:]}\r\nConnection: close\r\n"
+                         f"Authorization: Bearer {bearer}\r\nX-PolySia-Installation: {target}\r\n\r\n").encode()
                     )
                     self.assertTrue(select([server.stdout], [], [], 6)[0])
                     self.assertEqual(server.stdout.readline().strip(), "reading")

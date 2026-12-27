@@ -2,6 +2,9 @@ import { createRoot } from "react-dom/client"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import "@/components/theme.css"
 import { App } from "./App"
+import { SignIn } from "./SignIn"
+import { useSession } from "@/platform/preferences/session"
+import { useLayoutEffect } from "react"
 
 const client = new QueryClient({
   defaultOptions: {
@@ -13,8 +16,19 @@ const client = new QueryClient({
     },
   },
 })
+function Entry() {
+  const session = useSession()
+  useLayoutEffect(() => {
+    if (session.target && !session.active) {
+      client.clear()
+      document.title = "Sign in · PolySia"
+    }
+  }, [session])
+  return session.target && !session.active ? <SignIn target={session.target} /> : <App />
+}
+
 createRoot(document.getElementById("root")!).render(
   <QueryClientProvider client={client}>
-    <App />
+    <Entry />
   </QueryClientProvider>
 )
