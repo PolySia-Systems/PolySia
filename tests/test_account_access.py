@@ -302,6 +302,21 @@ class Lifecycle(TestCase):
 
 @skipUnless(database_enabled("POLYSIA_TEST_DATABASE"), "requires isolated account storage")
 class InstalledOwner(TestCase):
+    def isolate_metered_reads(self):
+        # SDK outages reduce the installation-wide concurrency cap even after
+        # the retry delay expires. Keep that feedback for the entire scenario.
+        from psycopg.types.json import Jsonb
+
+        def restore():
+            with connect() as db:
+                db.execute("UPDATE read_policy SET traffic=%s", (Jsonb(saved),))
+
+        with connect() as db:
+            saved, held = db.execute("SELECT traffic,held FROM read_policy FOR UPDATE").fetchone()
+            self.assertFalse(held or saved.get("active") or saved.get("waiting"))
+            db.execute("UPDATE read_policy SET traffic='{}'")
+        self.addCleanup(restore)
+
     def setUp(self):
         from pathlib import Path
         from tempfile import TemporaryDirectory
@@ -1159,6 +1174,7 @@ class InstalledOwner(TestCase):
         from polymarket._internal.wallet import derive_beacon_deposit_wallet_address
         from polysia import public_sdk, read_limits
 
+        self.isolate_metered_reads()
         signer = Account.create()
         wallet = derive_beacon_deposit_wallet_address(signer.address, public_sdk.PRODUCTION_CONFIG.wallet_derivation)
         orders, restrictions, permission = "/data/wallet-open-orders","/auth/ban-status/closed-only","/auth/api-keys"
@@ -1214,6 +1230,7 @@ class InstalledOwner(TestCase):
         import httpx
         from polysia import public_sdk, read_limits
 
+        self.isolate_metered_reads()
         row = self.add(A)
         query = dict(self.subject(row), section="positions")
         calls = []
@@ -1285,6 +1302,7 @@ class InstalledOwner(TestCase):
         from polymarket._internal.wallet import derive_beacon_deposit_wallet_address
         from polysia.public_sdk import PRODUCTION_CONFIG
 
+        self.isolate_metered_reads()
         signer = Account.create()
         wallet = derive_beacon_deposit_wallet_address(signer.address, PRODUCTION_CONFIG.wallet_derivation)
         key = signer.key.hex()
