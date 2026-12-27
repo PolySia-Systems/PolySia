@@ -795,7 +795,8 @@ class InstalledOwner(TestCase):
             return self.client.post("/api/account-section",json=dict(self.subject(account),section=section,**extra))
 
         with patch.object(public_sdk,"public_client",service),patch.object(public_sdk,"account_reader",service), \
-                patch.object(public_sdk,"trade_pages",trades):
+                patch.object(public_sdk,"trade_pages",trades), \
+                patch.object(public_sdk.auth,"fetch_api_keys",return_value=["fixture"]) as keys:
             for extra in (False,True):
                 for section,feed,field,count in (("positions","OPEN","positions",100),("history","trades","trades",512)):
                     first = read(section)
@@ -811,8 +812,10 @@ class InstalledOwner(TestCase):
                     self.assertEqual(read(section,other,more=link).status_code,409)
                     self.assertEqual(read(section,more=dict(link,index=2)).status_code,409)
                     calls.clear()
+                    keys.reset_mock()
                     reply = read(section,more=link)
                     self.assertEqual(reply.status_code,200)
+                    keys.assert_awaited_once()
                     tail = reply.json()
                     self.assertEqual(tail["resumed"],link)
                     self.assertTrue(tail["reached_end"])
@@ -823,6 +826,12 @@ class InstalledOwner(TestCase):
                     self.assertEqual(len(all_rows),count+1)
                     self.assertEqual(len({r[key] for r in all_rows}),count+1)
                     self.assertEqual(calls,[] if feed=="trades" else [("OPEN","p100")])
+            fresh_link, = read("history").json()["next_pages"]
+            keys.return_value = []
+            revoked = read("history", more=fresh_link)
+            self.assertEqual(revoked.status_code,409)
+            self.assertNotIn("trades", revoked.json())
+            self.assertNotIn(row["session"],self.peer._grants)
             self.change(row,"remove")
             self.assertNotIn(row["session"],self.peer._windows)
             self.assertEqual(read("history",self.add(A),more=link).status_code,409)
@@ -875,10 +884,17 @@ class InstalledOwner(TestCase):
         self.assertEqual(second["activity_window"]["changes"][0]["prior"],first["movements"][0])
         request = dict(self.subject(replacement),section="history",
                        page=dict(snapshot=second["activity_window"]["snapshot"],index=0))
-        page = self.client.post("/api/account-section",json=request)
+        with patch.object(public_sdk.auth,"fetch_api_keys",return_value=["fixture"]) as keys:
+            page = self.client.post("/api/account-section",json=request)
+            keys.assert_awaited_once()
         self.assertEqual(page.status_code,200)
         self.assertEqual(page.json()["movements"],second["movements"])
         self.assertEqual(len(windows),2)
+        with patch.object(public_sdk.auth,"fetch_api_keys",return_value=[]):
+            revoked = self.client.post("/api/account-section",json=request)
+        self.assertEqual(revoked.status_code,409)
+        self.assertNotIn("movements",revoked.json())
+        self.assertNotIn(replacement["session"],self.peer._grants)
         request["page"]["snapshot"] = first["activity_window"]["snapshot"]
         self.assertEqual(self.client.post("/api/account-section",json=request).status_code,409)
         self.assertEqual(self.change(replacement,"remove").status_code,200)
@@ -1037,7 +1053,7 @@ class InstalledOwner(TestCase):
             self.assertEqual(request.url.host, "clob.polymarket.com")
             return httpx.Response(200, json={
                 "/auth/derive-api-key": dict(apiKey="fixture", passphrase="fixture", secret="dGVzdA=="),
-                "/auth/api-keys": dict(apiKeys=["fixture"]),
+                "/auth/api-keys": dict(apiKeys=active_keys),
                 "/balance-allowance": dict(balance="1234567", allowances={
                     PRODUCTION_CONFIG.exchange_v3: "1234567", PRODUCTION_CONFIG.standard_exchange: "1234566",
                     PRODUCTION_CONFIG.neg_risk_exchange.lower(): str(2**256 - 1), A: "9999999"}),
@@ -1046,6 +1062,7 @@ class InstalledOwner(TestCase):
             }[request.url.path])
 
         factory = httpx.AsyncClient
+        active_keys = ["fixture"]
         body = dict(lifetime=self.lifetime, operation=str(uuid4()), key=key)
         with patch.object(httpx, "AsyncClient", side_effect=lambda **options:
                           factory(**options, transport=httpx.MockTransport(read), trust_env=False)):
@@ -1071,7 +1088,7 @@ class InstalledOwner(TestCase):
                           factory(**options, transport=httpx.MockTransport(read), trust_env=False)):
             positions = self.client.post("/api/account-section", json=dict(self.subject(account), section="positions"))
         self.assertEqual(positions.status_code, 200)
-        self.assertEqual(calls[7:], [("GET","/v2/positions")]*3 + [("GET","/v2/value")])
+        self.assertEqual(calls[7:], [("GET","/v2/positions")]*3 + [("GET","/v2/value"),("GET","/auth/api-keys")])
         report = positions.json()
         self.assertTrue(report["closed_covered"] and report["redeemable_covered"])
         self.assertEqual(report["coverage"], "complete")
@@ -1079,6 +1096,13 @@ class InstalledOwner(TestCase):
         self.assertEqual(report["holdings"], [dict(asset="17", shares="2")])
         self.assertEqual([(p["state"],p["asset"]) for p in report["positions"]],
                          [("OPEN","17"),("REDEEMABLE","19")])
+        active_keys.clear()
+        with patch.object(httpx, "AsyncClient", side_effect=lambda **options:
+                          factory(**options, transport=httpx.MockTransport(read), trust_env=False)):
+            revoked = self.client.post("/api/account-section", json=dict(self.subject(account), section="positions"))
+        self.assertEqual(revoked.status_code, 409)
+        self.assertNotIn("positions",revoked.json())
+        self.assertNotIn(account["session"], self.peer._grants)
         self.assertEqual(self.change(account, "remove").status_code, 200)
         self.assertFalse(self.directory()["accounts"])
         self.assertFalse(self.peer._grants)

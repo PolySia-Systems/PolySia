@@ -162,11 +162,16 @@ async def delegation(owner, address, check):
     return matches[0].valid_until, str(matches[0].scopes[0])
 
 
-async def revalidate(grant, check):
+async def revalidate(grant, check, *, authenticated=False):
     if grant.owner:
         current = await delegation(grant.owner, grant.address, check)
         if current != (grant.valid_until, grant.scope):
             raise AccountRefused("The upstream session changed. Verify access again.")
+    if not authenticated:
+        # A public position feed or a local page cannot prove that the linked
+        # signer's API credential is still active.
+        async with account_reader(check, grant) as service:
+            await require_existing(service, grant)
 
 
 @asynccontextmanager
@@ -254,7 +259,7 @@ async def existing_read(signer, wallet, check, owner=None, expiry=None, scope=No
     async with account_reader(check, grant) as service:
         await require_existing(service, grant)
         balance = await collateral(service)
-    await revalidate(grant, check)
+    await revalidate(grant, check, authenticated=True)
     check()
     return grant, balance
 

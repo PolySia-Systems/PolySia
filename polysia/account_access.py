@@ -742,9 +742,12 @@ class Provider:
 
 
 async def verified_statement(grant, section, row, check, result, previous):
-    await public_sdk.revalidate(grant, check)
+    if grant.owner:
+        await public_sdk.revalidate(grant, check, authenticated=True)
     checkpoint = await statement(grant, section, row, check, result, previous)
-    await public_sdk.revalidate(grant, check)
+    # Funds and the initial signer page end with authenticated reads. A page
+    # served from a saved statement or a buffered remainder has no such proof.
+    await public_sdk.revalidate(grant, check, authenticated=section in ("funds", "history"))
     return checkpoint
 
 
@@ -857,7 +860,8 @@ async def signer_window(grant,check,result,prior=None):
 
 
 async def continue_statement(grant,check,result,more,prior):
-    await public_sdk.revalidate(grant,check)
+    if grant.owner:
+        await public_sdk.revalidate(grant, check, authenticated=True)
     check()
     if more.feed=="trades":
         complete = await signer_window(grant,check,result,prior)
