@@ -28,9 +28,7 @@ export function Maintenance({ state: s }: { state: OperationsState }) {
       {channel && !s.moved && !s.notice.error && (
         <p>
           Stable releases · {channel.status.replaceAll("_", " ")}
-          {channel.checked && (
-            <> · Last check {utc(new Date(channel.checked * 1000).toISOString())}</>
-          )}
+          {channel.checked && <> · Last check {utc(channel.checked * 1000)}</>}
           {channel.status === "unavailable" || channel.status === "stale"
             ? " · Host will retry. An earlier offer may have changed."
             : null}

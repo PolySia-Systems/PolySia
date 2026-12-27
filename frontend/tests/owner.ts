@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process"
 import { request, test as base, type Page, type APIRequestContext } from "@playwright/test"
 import { sample } from "./observations.ts"
-import { verifyOrigin } from "../../tests/host/verify-target.js"
+import { verifyOrigin } from "./target.mjs"
 
 export { expect, type Locator, type Page, type TestInfo, type Request } from "@playwright/test"
 

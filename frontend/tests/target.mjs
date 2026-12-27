@@ -1,6 +1,7 @@
 import { accessSync, constants, lstatSync, readFileSync } from "node:fs"
 import { dirname, isAbsolute } from "node:path"
 import { verifyOrigin } from "../../tests/host/verify-target.js"
+export { verifyOrigin }
 
 export function verifyReplay(env) {
   const file = env.POLYSIA_REPLAY_FILE

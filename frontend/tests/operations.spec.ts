@@ -1017,13 +1017,24 @@ test("staged approval is withdrawn on a different offer or running revision", as
   await signals(page)
   let target = "d".repeat(40)
   let holds = ["execution"]
+  let versioned = false
   const writes: string[] = []
   page.on("request", (r) => {
     if (r.method() === "POST") writes.push(r.url())
   })
   await page.route("**/api/release-status", (route) =>
     route.fulfill({
-      json: { id: "a".repeat(32), phase: "staged", target, holds, detail: "Isolated offer" },
+      json: {
+        id: "a".repeat(32),
+        phase: "staged",
+        target,
+        holds,
+        detail: "Isolated offer",
+        ...(versioned && {
+          version: "0.2.0",
+          channel: { status: "available", checked: 1800000000 },
+        }),
+      },
     })
   )
   await page.goto("/?tool=operations")
@@ -1046,6 +1057,14 @@ test("staged approval is withdrawn on a different offer or running revision", as
   await confirm.click()
   await expect(page.getByText(/Request refused/)).toBeVisible()
   await expect(confirm).toHaveCount(0)
+  versioned = true
+  await button(page, "Check release").click()
+  await expect(page.getByText(/Stable releases · available/)).toBeVisible()
+  await review.click()
+  await expect(button(page, "Update to v0.2.0")).toBeVisible()
+  versioned = false
+  await button(page, "Check release").click()
+  await expect(button(page, "Update to v0.2.0")).toHaveCount(0)
   await review.click()
   const changed = "2".repeat(40)
   await page.route("**/health", (route) =>
