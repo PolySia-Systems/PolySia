@@ -849,7 +849,7 @@ test("exact UTF-8 bytes and only verified failures establish refusal", async ({ 
     family: "predictions" as const,
     address,
     revision: 1,
-    label: "a".repeat(80),
+    label: "x".repeat(80),
     visible: true,
     note: "🌔".repeat(972),
   }
@@ -889,6 +889,8 @@ test("exact UTF-8 bytes and only verified failures establish refusal", async ({ 
     expect(bytes.toString()).toEqual(JSON.stringify(request))
     await route.fulfill(responses[sent++])
   })
+  expect(await send({ ...request, label: "a".repeat(80) })).toContain("Possible secret")
+  expect(await send({ ...request, note: "0x" + "1".repeat(64) })).toContain("Possible secret")
   expect(await send({ ...request, note: request.note + "🌔" })).toContain("too large")
   expect(sent).toBe(0)
   expect(await send()).toBe("committed")
