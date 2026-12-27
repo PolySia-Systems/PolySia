@@ -1,5 +1,6 @@
 """Exercise the installed request gate including stale clients and interrupted responses."""
 from concurrent.futures import ThreadPoolExecutor
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
@@ -73,6 +74,37 @@ class OwnerAccess(TestCase):
         self.assertEqual(response.status_code, 403)
         self.assertNotIn("preferences", response.text)
         self.assertEqual(response.json()["outcome"], "unknown")
+
+    def test_release_commits_only_under_current_fresh_authority(self):
+        root = self.directory.parent
+        (root / "state").mkdir()
+        (root / "state" / "offer.lock").touch()
+        inbox = root / "inbox"
+        inbox.mkdir()
+        body = {"id": "c" * 32}
+        (root / "state" / "notice.json").write_text(json.dumps(
+            dict(body, target="b" * 40, phase="staged", detail="")))
+        self.enterContext(patch.object(web.release_request, "ROOT", root))
+
+        def request():
+            return self.client.post("/api/release-request", json=body)
+
+        def revoke():
+            owner.issue(self.directory, reset=True)
+            return []
+
+        self.sign_in()
+        with patch.object(web, "maintenance_holds", revoke):
+            self.assertEqual(request().status_code, 403)
+        self.assertEqual(list(inbox.iterdir()), [])
+        self.sign_in()
+        with patch.object(web, "maintenance_holds", return_value=[]):
+            self.assertEqual(request().json()["phase"], "requested")
+        revoke()
+        self.assertEqual(request().status_code, 403)
+        self.sign_in()
+        self.assertEqual(request().json()["phase"], "requested")
+        self.assertEqual(list(inbox.iterdir()), [inbox / body["id"]])
 
     def test_expiry_duplicate_headers_and_restart(self):
         self.sign_in()

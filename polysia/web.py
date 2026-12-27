@@ -2,7 +2,7 @@
 
 import asyncio
 import os
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, FastAPI, Request, Response, HTTPException as Refusal
@@ -181,8 +181,19 @@ def release_status():
 
 
 @operations.post("/api/release-request", **operation("requestRelease", "save", response_model=AcceptedRequest))
-def request_release(body: ReleaseRequest):
-    return release_request.request(body.model_dump(),check=maintenance_holds)
+def request_release(body: ReleaseRequest, request: Request):
+    @contextmanager
+    def authorize():
+        if not request.app.state.installed:
+            yield
+            return
+        access = request.app.state.owner
+        with owner.locked(access.directory, write=False):
+            if not access.verify(request.headers, fresh=True):
+                raise Refusal(403)
+            yield
+
+    return release_request.request(body.model_dump(), check=maintenance_holds, authorize=authorize)
 
 
 @operations.post(

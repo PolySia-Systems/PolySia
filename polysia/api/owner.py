@@ -48,7 +48,7 @@ def digest(value):
 
 
 @contextmanager
-def locked(directory):
+def locked(directory, *, write=True):
     directory.mkdir(mode=0o700, exist_ok=True)
     metadata = directory.lstat()
     if (metadata.st_mode & 0o177777) != 0o40700 or metadata.st_uid != os.getuid():
@@ -58,6 +58,8 @@ def locked(directory):
         path = directory / "access"
         state = json.loads(path.read_bytes()) if path.exists() else {}
         yield state
+        if not write:
+            return
         with NamedTemporaryFile(dir=directory, delete=False) as file:
             file.write(json.dumps(state).encode())
         os.replace(file.name, path)

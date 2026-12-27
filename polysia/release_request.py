@@ -1,4 +1,5 @@
 """Read the host's public release notice and request exactly that staged update."""
+from contextlib import nullcontext
 import os
 from pathlib import Path
 import re
@@ -75,18 +76,18 @@ def maintenance_holds(db):
     return [reason for reason,held in (("shadow",shadow),("execution",orders)) if held]
 
 
-def request(fields, *, check):
+def request(fields, *, check, authorize=nullcontext):
     import fcntl
 
     try:
         with (ROOT / "state" / "offer.lock").open("rb") as lock:
             fcntl.flock(lock, fcntl.LOCK_SH)
-            return accept(fields,check)
+            return accept(fields, check, authorize)
     except FileNotFoundError:
         raise WorkspaceError(Failure.CONFLICT, "No release has been staged.")
 
 
-def accept(fields,check):
+def accept(fields, check, authorize):
     data = notice()
     if set(fields) != {"id"} or fields["id"] != data.get("id") or not data.get("id"):
         raise WorkspaceError(Failure.CONFLICT, "The staged release changed. Refresh before updating.")
@@ -98,9 +99,16 @@ def accept(fields,check):
         raise WorkspaceError(Failure.CONFLICT, "Have the operator resolve the recorded failure first.")
     if check():
         raise WorkspaceError(Failure.CONFLICT, "Resolve outstanding work before requesting maintenance.")
+    # Serialize the first host-visible effect with owner reset, after all slow checks.
+    with authorize():
+        commit(data["id"])
+    return dict(data, phase="requested")
+
+
+def commit(identifier):
     inbox = ROOT / "inbox"
     try:
-        (inbox / data["id"]).mkdir(mode=0o700, exist_ok=True)
+        (inbox / identifier).mkdir(mode=0o700, exist_ok=True)
         fd = os.open(inbox, os.O_RDONLY | os.O_DIRECTORY)
         try:
             os.fsync(fd)
@@ -108,4 +116,3 @@ def accept(fields,check):
             os.close(fd)
     except OSError:
         raise WorkspaceError(Failure.UNCERTAIN, "The release request could not be confirmed. Read back the current release status before retrying.")
-    return dict(data, phase="requested")
