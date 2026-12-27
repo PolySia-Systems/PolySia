@@ -6,12 +6,17 @@ import re
 import shutil
 import tarfile
 import tempfile
+from zipfile import ZipFile
 
 REPOSITORY = "PolySia-Systems/PolySia"
 ORIGIN = "github.com/" + REPOSITORY
 VERSION = r"(?:0|[1-9][0-9]{0,5})(?:\.(?:0|[1-9][0-9]{0,5})){2}"
 LIMIT = {"polysia.json": 16384, "source.tar": 128 << 20,
          "app.tar.zst": 2 << 30, "release-receipt.json": 2 << 20}
+INPUTS = ("polysia/release.txt", "pyproject.toml", "uv.lock", "frontend/package-lock.json",
+          "frontend/generator/package-lock.json", "contracts/polysia.openapi.json",
+          "frontend/tests/partitions.json", "Dockerfile", "tools/sync.py", "tests/Dockerfile",
+          "tests/host/package.json")
 
 
 class Incompatible(ValueError):
@@ -48,9 +53,14 @@ def latest(run):
     require(release["immutable"] is True and release["draft"] is False and release["prerelease"] is False)
     tag = release["tag_name"]
     require(tag.startswith("v") and version(tag[1:]) and re.fullmatch("[0-9a-f]{40}", release["target_commitish"]))
-    sizes = {a["name"]: a["size"] for a in release["assets"] if a["name"] in LIMIT}
-    require(len(sizes) == len(LIMIT) and all(0 < sizes[n] <= LIMIT[n] for n in LIMIT))
-    return dict(version=tag[1:], revision=release["target_commitish"], sizes=sizes)
+    assets = fields([(a["name"], a) for a in release["assets"] if a["name"] in LIMIT])
+    sizes = {key: a["size"] for key, a in assets.items()}
+    require(len(sizes) == len(LIMIT) and all(type(sizes[n]) is int and 0 < sizes[n] <= LIMIT[n] for n in LIMIT))
+    require(type(release["id"]) is int and release["id"] > 0
+            and all(a["state"] == "uploaded" and re.fullmatch(r"sha256:[0-9a-f]{64}", a["digest"])
+                    for a in assets.values()))
+    return dict(version=tag[1:], revision=release["target_commitish"], sizes=sizes,
+                release=release["id"], digests={key: a["digest"] for key,a in assets.items()})
 
 
 def fetch(run, head, directory, name):
@@ -61,6 +71,7 @@ def fetch(run, head, directory, name):
         timeout=200)
     require(not path.is_symlink() and path.is_file() and path.stat().st_size == head["sizes"][name])
     run("gh", "release", "verify-asset", tag, str(path), "--repo", ORIGIN, timeout=60)
+    require("sha256:" + digest(path)["sha256"] == head["digests"][name])
     return path
 
 
@@ -91,6 +102,7 @@ def validate(metadata, head, old):
             and metadata["protocol"] == 2 and metadata["schema"] == 15
             and metadata["impact"] == "application-only" and re.fullmatch(r"sha256:[0-9a-f]{64}", metadata["image"])
             and isinstance(metadata["from"], list) and old.name in metadata["from"]
+            and all(re.fullmatch("[0-9a-f]{40}", item) for item in metadata["from"])
             and version(head["version"]) > version((old/"polysia/version.txt").read_text().strip()))
     require(set(metadata["files"]) == LIMIT.keys() - {"polysia.json"})
     for name, info in metadata["files"].items():
@@ -104,9 +116,52 @@ def check_receipt(receipt, files, source):
             and set(receipt["browsers"]) == {"controlled", "research", "shadow", "execution"}
             and all(re.fullmatch("[0-9a-f]{64}", v) for v in receipt["browsers"].values())
             and re.fullmatch("[0-9a-f]{64}", receipt["assets"]))
-    for path in ("polysia/release.txt", "pyproject.toml", "uv.lock", "frontend/package-lock.json",
-                 "contracts/polysia.openapi.json", "Dockerfile", "tools/sync.py"):
+    candidate = receipt["candidate"]
+    require(re.fullmatch("[0-9]+-[0-9]+", receipt["run"])
+            and re.fullmatch("sha256:[0-9a-f]{64}", receipt["tests"])
+            and re.fullmatch("[0-9a-f]{40}", candidate["tree"])
+            and type(candidate["id"]) is int and candidate["id"] > 0
+            and re.fullmatch("sha256:[0-9a-f]{64}", candidate["digest"]))
+    for path in INPUTS:
         require(digest(source/path)["sha256"] == receipt["inputs"][path])
+
+
+def prepare(bundle, evidence, evidence_digest, old, destination):
+    """Prepare four offline assets from the original CI downloads. No upload or claim of trust."""
+    import workspace
+
+    require(not destination.exists() and not destination.is_symlink())
+    require("sha256:" + digest(evidence)["sha256"] == evidence_digest)
+    with tempfile.TemporaryDirectory(dir=destination.parent) as scratch:
+        temp = Path(scratch)
+        assets = temp / "assets"
+        assets.mkdir()
+        for archive, names in ((evidence, ("release-receipt.json",)), (bundle, ("source.tar", "app.tar.zst"))):
+            with ZipFile(archive) as source:
+                for name in names:
+                    entries = [item for item in source.infolist() if item.filename == name]
+                    require(len(entries) == 1 and 0 < entries[0].file_size <= LIMIT[name])
+                    with source.open(entries[0]) as stream, (assets/name).open("xb") as out:
+                        shutil.copyfileobj(stream, out)
+            if archive == evidence:
+                receipt = json.loads((assets/"release-receipt.json").read_bytes(), object_pairs_hook=fields)
+                require("sha256:" + digest(bundle)["sha256"] == receipt["candidate"]["digest"])
+        revision = temp / "source"
+        revision.mkdir()
+        unpack(assets/"source.tar", revision)
+        require(workspace.same_storage(old, revision)
+                and (old/"polysia/release.txt").read_text().strip() == old.name)
+        files = {path.name: digest(path) for path in assets.iterdir()}
+        meta = dict(repository=REPOSITORY, version=(revision/"polysia/version.txt").read_text().strip(),
+                    revision=(revision/"polysia/release.txt").read_text().strip(), image=receipt["image"],
+                    protocol=2, schema=15, impact="application-only", files=files)
+        meta["from"] = [old.name]
+        require(re.fullmatch("[0-9a-f]{40}", meta["revision"]) and meta["revision"] != old.name)
+        validate(meta, dict(meta, sizes={k: v["bytes"] for k, v in files.items()}), old)
+        check_receipt(receipt, meta, revision)
+        (assets/"polysia.json").write_text(json.dumps(meta, sort_keys=True, indent=2) + "\n")
+        assets.rename(destination)
+        return meta
 
 
 def acquire(install, run, head):
@@ -146,3 +201,15 @@ def acquire(install, run, head):
         run("docker", "image", "load", "--input", str(image), timeout=200)
         require(install.image_revision(data["image"]) == revision)
         install.stage(revision, data["image"], stable=head)
+
+
+if __name__ == "__main__":
+    import argparse
+    parser = argparse.ArgumentParser(description="Prepare local assets from a verified CI run. No publication.")
+    parser.add_argument("bundle", type=Path, help="Original candidate ZIP")
+    parser.add_argument("receipt", type=Path, help="Original release receipt ZIP")
+    parser.add_argument("digest", help="Receipt artifact sha256 digest from the trusted workflow")
+    parser.add_argument("previous", type=Path, help="Supported release directory named by revision")
+    parser.add_argument("output", type=Path, help="New directory for the four assets")
+    args = parser.parse_args()
+    print(json.dumps(prepare(args.bundle, args.receipt, args.digest, args.previous, args.output), sort_keys=True))

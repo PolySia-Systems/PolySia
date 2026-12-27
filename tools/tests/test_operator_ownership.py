@@ -610,8 +610,8 @@ class UpdaterOwnership(unittest.TestCase):
 
     def test_channel_is_bound_to_the_host_repository_and_immutable_stable_assets(self):
         supply = self.agent.supply
-        assets = [dict(name=name, size=1) for name in supply.LIMIT]
-        info = dict(immutable=True, draft=False, prerelease=False, tag_name="v0.2.0",
+        assets = [dict(name=name, size=1, state="uploaded", digest=self.candidate) for name in supply.LIMIT]
+        info = dict(id=19, immutable=True, draft=False, prerelease=False, tag_name="v0.2.0",
                     target_commitish=self.target, assets=assets)
         run = Mock(return_value=json.dumps(info))
         head = supply.latest(run)
@@ -619,7 +619,7 @@ class UpdaterOwnership(unittest.TestCase):
         self.assertIn("repos/PolySia-Systems/PolySia/releases/latest", run.call_args.args)
         for invalid in (dict(immutable=False),dict(draft=True),dict(prerelease=True),
                         dict(tag_name="v0.2.0-beta.1"),dict(target_commitish="main"),
-                        dict(assets=assets[:-1]),dict(tag_name="v0.02.0")):
+                        dict(assets=assets[:-1]),dict(assets=assets+assets[:1]),dict(tag_name="v0.02.0")):
             run.return_value=json.dumps(dict(info, **invalid))
             with self.assertRaises(supply.Incompatible):
                 supply.latest(run)
@@ -634,6 +634,76 @@ class UpdaterOwnership(unittest.TestCase):
             with self.assertRaises(supply.Incompatible):
                 supply.validate(dict(package,**invalid),head,self.old)
         self.no_effect()
+
+    def test_stable_assets_from_the_bound_candidate_reach_one_host_offer(self):
+        import shutil
+        import tarfile
+        from zipfile import ZipFile
+
+        supply = self.agent.supply
+        root = self.install.root
+        (self.old/"polysia/version.txt").write_text("0.1.0")
+        (self.new/"polysia/version.txt").write_text("0.2.0")
+        for name in supply.INPUTS:
+            path = self.new/name
+            if not path.exists():
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes((ops.ROOT/name).read_bytes())
+        with tarfile.open(root/"source.tar", "w") as archive:
+            for path in sorted(self.new.iterdir()):
+                archive.add(path, arcname=path.name)
+        bundle, proof = root/"bundle.zip", root/"receipt.zip"
+        with ZipFile(bundle,"w") as archive:
+            archive.write(root/"source.tar","source.tar")
+            archive.writestr("app.tar.zst", b"test image")
+        receipt = dict(revision=self.target, image=self.candidate, tests=IMAGE, run="189-1",
+                       inputs={path:supply.digest(self.new/path)["sha256"] for path in supply.INPUTS},
+                       assets="7"*64, cases={k:"verified 1 "+"2"*64 for k in ("host","backend","detached")},
+                       browsers={k:"9"*64 for k in ("controlled","research","shadow","execution")},
+                       candidate=dict(id=14,tree="8"*40,digest="sha256:"+supply.digest(bundle)["sha256"]))
+        with ZipFile(proof,"w") as archive:
+            archive.writestr("release-receipt.json",json.dumps(receipt))
+        assets = root/"stable"
+        with self.assertRaises(supply.Incompatible):
+            supply.prepare(bundle,proof,IMAGE,self.old,assets)
+        self.assertFalse(assets.exists())
+        supply.prepare(bundle,proof,"sha256:"+supply.digest(proof)["sha256"],self.old,assets)
+        info = dict(id=19, immutable=True, draft=False, prerelease=False, tag_name="v0.2.0",
+                    target_commitish=self.target, assets=[
+                        dict(name=p.name,state="uploaded",size=p.stat().st_size,
+                             digest="sha256:"+supply.digest(p)["sha256"]) for p in assets.iterdir()])
+        verified, loaded = [], []
+
+        def origin(*args, **kwargs):
+            if args[:2] == ("gh","api"):
+                return json.dumps(info)
+            if args[:3] == ("docker","image","load"):
+                self.assertEqual(set(verified),set(supply.LIMIT))
+                loaded.append(Path(args[-1]).read_bytes())
+                return
+            self.assertIn(supply.ORIGIN,args)
+            if args[2] == "download":
+                shutil.copyfile(assets/args[-3],Path(args[-1])/args[-3])
+            elif args[2] == "verify-asset":
+                verified.append(Path(args[4]).name)
+            else:
+                self.assertEqual(args[2],"verify")
+
+        head = supply.latest(origin)
+        image = assets/"app.tar.zst"
+        image.write_bytes(b"bad! image")
+        with self.assertRaises(supply.Incompatible):
+            supply.acquire(self.install,origin,head)
+        self.assertFalse(loaded)
+        self.no_effect()
+        verified.clear()
+        image.write_bytes(b"test image")
+        supply.acquire(self.install,origin,head)
+        self.assertEqual(loaded, [b"test image"])
+        self.publish.assert_called_once()
+        job = self.publish.call_args.args[0]
+        self.assertEqual((job["phase"],job["stable"],job["image"]),("staged",head,self.candidate))
+        self.assertEqual(list(self.install.inbox.iterdir()),[])
 
     def test_failed_release_attestation_never_reaches_docker_or_the_inbox(self):
         supply = self.agent.supply
