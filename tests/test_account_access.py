@@ -817,6 +817,49 @@ class InstalledOwner(TestCase):
                                  ("terminal",802,int(scenario=="corrected")))
                 self.assertEqual(self.change(row,"remove").status_code,200)
 
+    def test_redemption_upgrade_preserves_single_booking_corrections_and_ambiguity(self):
+        from decimal import Decimal
+        from types import SimpleNamespace
+        from polysia import execution_statement as ledger
+
+        row = self.add(A)
+        when = datetime.now(UTC)
+        instant = when.isoformat()
+        def redeem(index, outcome, amount):
+            return ledger.movement(SimpleNamespace(wallet=A, timestamp=when, transaction_hash="0x"+"7"*64,
+                type="REDEEM", condition_id="0x"+"2"*64, outcome_index=index, outcome=outcome,
+                amount=Decimal(amount)))
+
+        state = ledger.Checkpoint(wallet=A, origin=row["operation"], snapshot=str(uuid4()), scan=str(uuid4()),
+            start=1, end=ledger.epoch(instant), observed=instant, cursor=None, visited=[], reason="terminal",
+            records=0, corrections=0)
+        def publish(*items):
+            state.scan, state.reason = str(uuid4()), "terminal"
+            with connect() as db:
+                ledger.apply_batch(db, ledger.Batch(state, list(items), [], False))
+                result = {}
+                ledger.history_page(db, state, result)
+            return {r.reference:r.amount_usdc for r in result["movements"]}, result["activity_window"]
+
+        legacy = redeem(None, "No", "2")
+        publish(legacy)
+        yes = redeem(0, "Yes", "0")
+        both = {legacy.reference:"2", yes.reference:"0"}
+        self.assertEqual(publish(yes, redeem(1, "No", "2"))[0], both)
+        self.assertEqual(state.reason, "terminal")
+        lines, window = publish(redeem(1, "No", "2.01"), yes)
+        both[legacy.reference] = "2.01"
+        self.assertEqual(lines, both)
+        self.assertEqual((window.reason, window.records, window.corrections), ("terminal", 2, 1))
+        edit, = window.changes
+        self.assertEqual((edit.prior.reference, edit.prior.amount_usdc, edit.current.amount_usdc),
+                         (legacy.reference, "2", "2.01"))
+        for unclear in ([redeem(None, "Yes", "5")], [redeem(1, "Changed", "7")],
+                        [redeem(0, "No", "0"), redeem(1, "No", "2")],
+                        [redeem(1, "No", "7"), redeem(1, "No", "8")]):
+            self.assertEqual(publish(*unclear)[0], both)
+            self.assertEqual((state.reason, state.corrections), ("ambiguous", 1))
+
     def test_positions_and_signer_trades_continue_without_replaying_the_first_page(self):
         from contextlib import asynccontextmanager
         from decimal import Decimal as D

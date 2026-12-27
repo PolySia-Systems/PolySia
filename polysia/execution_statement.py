@@ -219,21 +219,61 @@ async def catch_up(client, wallet, previous, observed, check, operation):
     return batch
 
 
+def movement_key(wallet, transaction, kind, condition, asset, side, index=None):
+    identity = (wallet.lower(), transaction.lower(), kind, condition, asset, side)
+    if index is not None:
+        identity += (index,)
+    return sha256(json.dumps(identity, default=str).encode()).hexdigest()
+
+
+def journal_rows(db, state, rows):
+    """Keep earlier single-outcome references without booking an indexed copy."""
+    keys = {row.reference for row in rows}
+    families = defaultdict(list)
+    for row in rows:
+        if row.kind == "REDEEM":
+            refs = tuple(movement_key(state.wallet, row.transaction, row.kind, row.condition,
+                                      None, None, index) for index in (None, 0, 1))
+            keys.update(refs)
+            families[refs].append(row)
+    prior = {ref:(event, version, scan) for ref,event,version,scan in db.execute(
+        """SELECT reference,event,version,scan::text FROM account_history
+           WHERE origin=%s AND current AND reference=ANY(%s)""", (state.origin, list(keys)))}
+    blocked = set()
+    for (legacy, left, right), group in families.items():
+        incoming = {row.reference for row in group}
+        if len(incoming) != len(group):
+            blocked.update(incoming)
+        elif legacy in incoming:
+            # Losing an index cannot create another payment or overwrite a known leg.
+            if (len(incoming) > 1 or left in prior or right in prior
+                    or (legacy in prior and prior[legacy][0]["outcome"] != group[0].outcome)):
+                blocked.update(incoming)
+        elif legacy in prior:
+            # A pre-index journal has at most one payment for this transaction
+            # and condition. Only an unambiguous matching outcome can reuse it.
+            event = prior[legacy][0]
+            new = [row for row in group if row.reference not in prior]
+            matches = [row for row in group if row.outcome and row.outcome == event["outcome"]
+                       and row.occurred == event["occurred"]]
+            if len(matches) == 1 and matches[0].reference not in prior:
+                matches[0].reference = legacy
+            elif new:
+                blocked.update(incoming)
+    return prior, blocked
+
+
 def apply_batch(db, batch):
     """Publish a bounded batch and its cursor atomically under the account lock."""
     state = batch.state
-    old = set()
+    rows = batch.rows + batch.recent
+    prior, collisions = journal_rows(db, state, rows)
+    old = {row.reference for row in batch.rows}
     incoming = {}
-    collisions = set()
-    for row in batch.rows + batch.recent:
+    for row in rows:
         if row.reference in incoming:
             collisions.add(row.reference)
         incoming[row.reference] = row
-    if batch.rows:
-        old.update(r.reference for r in batch.rows)
-    prior = {ref:(event, version, scan) for ref,event,version,scan in db.execute(
-        """SELECT reference,event,version,scan::text FROM account_history
-           WHERE origin=%s AND current AND reference=ANY(%s)""", (state.origin, list(incoming)))}
     additions, unchanged, superseded = [], [], []
     for ref, row in incoming.items():
         event, version, scan = prior.get(ref, (None, 0, None))
@@ -480,8 +520,12 @@ def movement(item):
     asset = getattr(item, "asset_id", None)
     side = getattr(item, "side", None)
     condition = getattr(item, "condition_id", None)
-    identity = (item.wallet.lower(), item.transaction_hash.lower(), kind, condition, asset, side)
-    return Movement(reference=sha256(json.dumps(identity, default=str).encode()).hexdigest(),
+    # A single redemption can pay several outcomes of the same condition.
+    # The SDK exposes their indices, but no asset or order ID on these rows.
+    index = getattr(item, "outcome_index", None) if kind == "REDEEM" else None
+    if index not in (None, 0, 1):
+        return None
+    return Movement(reference=movement_key(item.wallet, item.transaction_hash, kind, condition, asset, side, index),
                     occurred=stamp(item.timestamp), transaction=item.transaction_hash, kind=kind,
                     market=getattr(item, "title", None), condition=condition,
                     asset=str(asset) if asset is not None else None, side=side,

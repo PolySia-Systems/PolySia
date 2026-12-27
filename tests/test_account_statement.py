@@ -16,6 +16,39 @@ WALLET = "0x" + "1" * 40
 
 
 class Statements(IsolatedAsyncioTestCase):
+    async def test_redemption_uses_outcome_index_not_amount_label_or_page_order(self):
+        end = 1797206500
+        common = dict(type="REDEEM", proxy_wallet=WALLET, timestamp=end-1,
+                      transaction_hash="0x"+"1"*64, condition_id="0x"+"2"*64)
+        first = dict(common, outcome="Yes", outcome_index=0, usdc_size="0")
+        second = dict(common, outcome="No", outcome_index=1, usdc_size="4.000001")
+        items = [first, second]
+
+        def read(request):
+            self.assertEqual((request.method, request.url.path), ("GET", "/v2/activity"))
+            return httpx.Response(200, json=dict(data=items, pagination=dict(has_more=False, next_cursor=None)))
+
+        factory = httpx.AsyncClient
+        with patch.object(httpx, "AsyncClient", side_effect=lambda **opts:
+                          factory(**opts, transport=httpx.MockTransport(read), trust_env=False)), \
+                patch.object(sdk, "Metered", side_effect=lambda transport, *_: transport):
+            async with sdk.public_client() as client:
+                async def visit():
+                    return await statement.catch_up(client, WALLET, None,
+                        datetime.fromtimestamp(end, UTC).isoformat(), lambda: None, str(uuid4()))
+                initial = await visit()
+                self.assertEqual(initial.state.reason, "terminal")
+                a, b = initial.rows
+                self.assertNotEqual(a.reference, b.reference)
+                self.assertEqual((a.amount_usdc, b.amount_usdc), ("0", "4.000001"))
+                items[:] = [dict(second, outcome="Renamed", usdc_size="4.000002"), first]
+                again = await visit()
+                self.assertEqual([r.reference for r in again.rows], [b.reference, a.reference])
+                items[:] = [second, dict(second, usdc_size="5")]
+                self.assertEqual((await visit()).state.reason, "ambiguous")
+                items[:] = [dict(first, outcome_index=999), dict(second, outcome_index=None)]
+                self.assertEqual((await visit()).state.reason, "ambiguous")
+
     async def test_checkpoint_resumes_exact_window_and_a_correction_keeps_both_amounts(self):
         requests = []
         corrected = False
