@@ -1152,7 +1152,23 @@ test("manual order review is invalid after edits on either side of the response"
     finish = Promise.withResolvers<void>()
   const approvals: string[] = []
   let outcome: "refused" | "uncertain" | "normal" = "refused"
-  await page.route("**/api/orders", (r) => r.fulfill({ json: book }))
+  const delayed: { intent: string; action: string }[] = []
+  const other = {
+    ...account,
+    label: "Bay",
+    wallet: "0x" + "9".repeat(40),
+    session: crypto.randomUUID(),
+    operation: crypto.randomUUID(),
+  }
+  const independent = {
+    ...book,
+    subject: { ...subject, wallet: other.wallet, session: other.session },
+    mandate: crypto.randomUUID(),
+    run: crypto.randomUUID(),
+  }
+  await page.route("**/api/orders", (r) =>
+    r.fulfill({ json: r.request().postDataJSON().wallet === other.wallet ? independent : book })
+  )
   await page.route("**/api/order-review", async (r) => {
     const { intent, instruction } = r.request().postDataJSON()
     entered.resolve()
@@ -1176,7 +1192,10 @@ test("manual order review is invalid after edits on either side of the response"
         json,
       })
     }
-    if (outcome === "uncertain") return r.abort("timedout")
+    if (outcome === "uncertain") {
+      delayed.push({ intent, action: instruction.id })
+      return r.abort("timedout")
+    }
     approvals.push(instruction.maximum)
     book.committed = "5.05"
     book.records = [
@@ -1257,6 +1276,54 @@ test("manual order review is invalid after edits on either side of the response"
   await expect(page.getByText(/Approval outcome unknown/)).toBeVisible()
   await expect(review).toBeDisabled()
   expect(approvals).toEqual(["5.05"])
+  const original = delayed[0]
+  expect(delayed).toHaveLength(1)
+  book.records = []
+  book.committed = "0"
+  scope.accounts.push(other)
+  Object.assign(scope, { order_reviews: [account.wallet, other.wallet] })
+  const stored = await page.evaluate(() => JSON.stringify(localStorage))
+  for (const field of [
+    account.wallet,
+    account.session,
+    scope.lifetime,
+    book.mandate,
+    original.action,
+    "5.05",
+    "b".repeat(64),
+  ])
+    expect(stored).not.toContain(field)
+  await page.reload()
+  await button(page, "Check account access").click()
+  const repeat = async () => {
+    await page.getByLabel("Nominal shares").fill("10")
+    await page.getByLabel("Limit per share").fill("0.50")
+    await cap.fill("5.05")
+  }
+  const warning = page.getByText(/Approval outcome unknown/)
+  await expect(warning).toContainText(original.intent)
+  await repeat()
+  await expect(review).toBeDisabled()
+  await button(page, "Bay").click()
+  await expect(warning).toHaveCount(0)
+  await repeat()
+  await expect(review).toBeEnabled()
+  await button(page, "Harbor").click()
+  await expect(warning).toContainText(original.intent)
+  await repeat()
+  await expect(review).toBeDisabled()
+  await expect(approve).toHaveCount(0)
+  book.committed = "5.05"
+  book.records = [
+    { ...quote(original.intent, original.action), status: "reserved", reserve: "5.05", fills: [] },
+  ]
+  await expect(page.getByText(/Awaiting dispatch/)).toBeVisible({ timeout: 8000 })
+  await expect(warning).toHaveCount(0)
+  await expect(review).toBeDisabled()
+  expect(delayed).toEqual([original])
+  await expect
+    .poll(() => page.evaluate(() => JSON.stringify(localStorage)))
+    .not.toContain(original.intent)
 })
 
 test("local removal preserves the original unresolved order while a second wallet stays usable", async ({

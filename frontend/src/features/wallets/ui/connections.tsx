@@ -552,7 +552,7 @@ function Account({
           {show && provider && <Statement facts={facts} />}
           {show && connection.scope?.order_reviews?.includes(row.wallet) && (
             <Orders
-              key={row.revision}
+              key={row.wallet + row.session + row.revision}
               subject={{
                 wallet: row.wallet,
                 session: row.session,

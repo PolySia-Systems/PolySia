@@ -64,6 +64,7 @@ class OrderRequest(Strict):
     subject: Subject
     mandate: Identifier
     intent: Identifier
+    observed_orders: Annotated[int, Field(ge=0)] = 0
     instruction: orders.ManualBuy | CopySelection
 
 
@@ -83,6 +84,13 @@ class RestrictOrders(Strict):
 
 class ReconcileOrder(orders.Recheck):
     mandate: Identifier
+
+
+class RetireApproval(Strict):
+    subject: Subject
+    mandate: Identifier
+    action: Literal["retire"]
+    intent: Identifier
 
 
 class Allocation(Strict):
@@ -158,6 +166,7 @@ class OrderBook(Strict):
     revision: int
     controlled: Literal[True]
     host_intervention: bool
+    refused_intent: Identifier = None
     ready: bool
     paused: bool
     stopped: bool
@@ -255,7 +264,8 @@ def proposal(peer, body, active):
         signal = peer.opportunity(body.subject,instruction.draft)
         instruction = orders.CopyBuy(draft=instruction.draft,signal=signal)
     approved, proof = orders.review_immediate(peer,body.subject,instruction,body.intent,
-        review=body.review if isinstance(body,OrderApproval) else None,active=active,mandate=body.mandate)
+        review=body.review if isinstance(body,OrderApproval) else None,active=active,mandate=body.mandate,
+        observed_orders=body.observed_orders)
     return OrderReview(**describe(approved),subject=body.subject,mandate=body.mandate,review=proof)
 
 
@@ -331,13 +341,36 @@ def saved_approval(body):
         matches = (approved.get("draft")==instruction.draft and approved.get("terms_id")==instruction.terms
                    if isinstance(instruction,CopySelection) else approved.get("instruction")==instruction.model_dump())
         require(matches and approved["subject"]==body.subject.model_dump() and approved["mandate"]==body.mandate
+                and approved.get("observed_orders",0)==body.observed_orders
                 and orders.approval_stamp(body.subject.lifetime,approved)==body.review,
                 "Different instruction at this reference")
         return True
 
 
+def retire_approval(peer, body, active):
+    """Resolve a missing reply without sending an order or cancelling a reservation."""
+    with connect() as db:
+        _, _, grant = check_mandate(db,peer,body)
+        require(active() and peer.controls(body.subject) and orders.canonical_id(body.intent),
+                "Operator access required")
+        if db.execute("SELECT 1 FROM execution_intents WHERE wallet=%s AND id=%s",
+                      (grant.wallet,body.intent)).fetchone():
+            return None
+        reference = "refused:"+body.intent
+        evidence = dict(kind="refused",mandate=grant.reference,intent=body.intent)
+        prior = db.execute("SELECT evidence FROM execution_events WHERE wallet=%s AND reference=%s",
+                           (grant.wallet,reference)).fetchone()
+        if prior:
+            require(prior[0]==evidence,"Conflicting refusal")
+        else:
+            orders.record(db,grant.wallet,reference,evidence)
+        require(active() and peer.controls(body.subject),"Operator access expired")
+        return body.intent
+
+
 def command(peer, body, active):
     validate_mode()
+    refused = None
     if isinstance(body, OrderApproval):
         if not saved_approval(body):
             try:
@@ -349,6 +382,8 @@ def command(peer, body, active):
                     raise
     elif isinstance(body, ReconcileOrder):
         recover(peer,body)
+    elif isinstance(body, RetireApproval):
+        refused = retire_approval(peer,body,active)
     else:
         require((body.scope=="member")==bool(body.member), "Invalid control scope")
         with connect() as db:
@@ -361,7 +396,10 @@ def command(peer, body, active):
             orders.hold_copy(peer,body.subject,body.operation,grant.run,member=body.member,
                              stop=body.action=="stop", mandate=body.mandate)
     try:
-        return report(peer,body.subject)
+        result = report(peer,body.subject)
+        if refused:
+            result.refused_intent = refused
+        return result
     except Exception as error:
         # Reporting runs after the transaction. It cannot prove a refusal.
         raise UnknownOutcome from error

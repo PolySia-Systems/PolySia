@@ -192,5 +192,5 @@ def approve_order(request: Request, body: orders.OrderApproval):
 
 
 @router.post("/order-control", **operation("orderControl","save",response_model=orders.OrderBook))
-def control_order(request: Request, body: orders.RestrictOrders | orders.ReconcileOrder):
+def control_order(request: Request, body: orders.RestrictOrders | orders.ReconcileOrder | orders.RetireApproval):
     return controlled(request,body,orders.command)

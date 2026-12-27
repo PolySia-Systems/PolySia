@@ -123,7 +123,13 @@ export function checkedOrders(subject: Subject, data: OrderBook) {
 }
 
 export async function inspect(subject: Subject, signal: AbortSignal) {
-  return checkedOrders(subject, (await orders({ ...policy(signal), body: subject })).data)
+  const book = checkedOrders(subject, (await orders({ ...policy(signal), body: subject })).data)
+  const scope = JSON.stringify([subject.lifetime, subject.wallet, book.mandate])
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(scope))
+  const key =
+    "polysia.approval." +
+    Array.from(new Uint8Array(digest), (n) => n.toString(16).padStart(2, "0")).join("")
+  return { book, key }
 }
 
 export async function prepare(book: OrderBook, body: OrderRequest) {
@@ -159,6 +165,12 @@ export async function commit(input: Awaited<ReturnType<typeof prepare>> | Contro
       : await orderControl({ ...policy(), body: input })
   const request = "result" in input ? input.body : input
   verify(data.mandate === request.mandate)
+  if ("action" in request && request.action === "retire")
+    verify(
+      data.refused_intent === request.intent
+        ? !data.records.some((r) => r.intent === request.intent)
+        : data.records.some((r) => r.intent === request.intent)
+    )
   if ("result" in input)
     verify(
       data.records.some((r) => r.intent === input.body.intent && r.action === input.result.action)

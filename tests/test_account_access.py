@@ -502,6 +502,29 @@ class InstalledOwner(TestCase):
         self.assertEqual((denial.status_code,denial.json()["outcome"]),(409,"refused"))
         self.assertNotIn(body["intent"],desk.pending())
         peer.qualified = True
+        # A read that happens before admission is empty. Only a locked refusal
+        # can fence the still-delayed request and let the owner decide again.
+        original = dict(body)
+        control = dict(subject=body["subject"],mandate=body["mandate"],intent=body["intent"],action="retire")
+        self.assertEqual(self.client.post("/api/orders",json=body["subject"]).json()["records"],[])
+        self.assertEqual(self.client.post("/api/order-control",json=control|dict(mandate=ref())).status_code,409)
+        for _ in range(2):
+            resolved = self.client.post("/api/order-control",json=control)
+            self.assertEqual(resolved.status_code,200)
+            self.assertEqual(resolved.json()["refused_intent"],original["intent"])
+            self.assertEqual(resolved.json()["records"],[])
+        self.assertEqual(self.client.post("/api/order-approve",json=original).status_code,409)
+        with connect() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM execution_events WHERE wallet=%s AND reference=%s",
+                             (subject.wallet,"refused:"+original["intent"])).fetchone(),(1,))
+        def renewed():
+            request = dict(subject=body["subject"],mandate=body["mandate"],intent=ref(),
+                           instruction=peer.manual("4").model_dump())
+            preview = self.client.post("/api/order-review",json=request)
+            self.assertEqual(preview.status_code,200)
+            return dict(request,review=preview.json()["review"])
+        stale = renewed()
+        body = renewed()
         with patch.object(desk,"report",side_effect=ValueError("interrupted")):
             response = self.client.post("/api/order-approve",json=body)
         self.assertEqual((response.status_code,response.json()["outcome"]),(503,"unknown"))
@@ -513,6 +536,16 @@ class InstalledOwner(TestCase):
         record, = read.json()["records"]
         self.assertEqual((record["intent"],record["status"]),(body["intent"],"reserved"))
         self.assertEqual(desk.pending().count(body["intent"]),1)
+        self.assertEqual(self.client.post("/api/order-approve",json=stale).status_code,409)
+        self.assertEqual(self.client.post("/api/order-approve",json=stale|dict(observed_orders=1)).status_code,409)
+        accepted = self.client.post("/api/order-control",json=control|dict(intent=body["intent"]))
+        self.assertEqual(accepted.json(),read.json())
+        self.assertEqual(desk.pending(writer=peer.writer_session()),[body["intent"]])
+        self.assertFalse(peer.admissions)
+        from polysia import execution as run
+        with connect() as db:
+            run.restrict_connection(db,peer,subject,"stop",lambda:True)
+        Execution.verify_stopped(self,peer,subject)
 
     def test_failed_grant_storage_leaves_no_identity_or_secret(self):
         with patch("polysia.account_access.store", side_effect=OSError):

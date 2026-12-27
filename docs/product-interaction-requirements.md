@@ -15,6 +15,8 @@
 
 ### Account review
 
+After a missing approval reply, keep the same reference and block duplicate decisions through reload, fresh sign-in and return from another wallet. A missing row is inconclusive. Only a verified original order or durable refusal can resolve the gap.
+
 Reject suspected credentials before forming a public search or retaining free text. Identify a verified duplicate connection by its existing record. Keep a fresh, independently verified cash reading when another fact times out. Show the missing fact, observation time and retry. Withhold spendable funds until proven. Recheck account identity on continuation expiry and mask records on access loss.
 
 Keep the account, saved revisions, weights, rounded member budgets and residue visible together. Invalidate the result on edits and account changes. Expose host recovery details only with delegated control. Distinguish an unsent refusal, an uncertain send and a settled receipt. Preserve original intent and observed units on return.

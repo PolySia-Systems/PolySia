@@ -7666,6 +7666,12 @@
             "title": "Mandate",
             "type": "string"
           },
+          "observed_orders": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Observed Orders",
+            "type": "integer"
+          },
           "review": {
             "pattern": "^[a-f0-9]{64}$",
             "title": "Review",
@@ -7771,6 +7777,11 @@
             },
             "title": "Records",
             "type": "array"
+          },
+          "refused_intent": {
+            "format": "uuid",
+            "title": "Refused Intent",
+            "type": "string"
           },
           "revision": {
             "title": "Revision",
@@ -8006,6 +8017,12 @@
             "format": "uuid",
             "title": "Mandate",
             "type": "string"
+          },
+          "observed_orders": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Observed Orders",
+            "type": "integer"
           },
           "subject": {
             "$ref": "#/components/schemas/Subject"
@@ -12091,6 +12108,37 @@
           "blocked"
         ],
         "title": "Restriction",
+        "type": "object"
+      },
+      "RetireApproval": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "retire",
+            "title": "Action",
+            "type": "string"
+          },
+          "intent": {
+            "format": "uuid",
+            "title": "Intent",
+            "type": "string"
+          },
+          "mandate": {
+            "format": "uuid",
+            "title": "Mandate",
+            "type": "string"
+          },
+          "subject": {
+            "$ref": "#/components/schemas/Subject"
+          }
+        },
+        "required": [
+          "subject",
+          "mandate",
+          "action",
+          "intent"
+        ],
+        "title": "RetireApproval",
         "type": "object"
       },
       "Review": {
@@ -19710,6 +19758,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/ReconcileOrder"
+                  },
+                  {
+                    "$ref": "#/components/schemas/RetireApproval"
                   }
                 ],
                 "title": "Body"

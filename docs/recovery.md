@@ -60,6 +60,8 @@ Even a verified revocation of the same connection permits only public recovery. 
 
 ### Lost intervention reply
 
+For an unknown controlled approval, sign back in to the same installation, reopen the account and check the original intent. Only the random client reference survives locally under a scoped digest. An empty list cannot establish refusal. **Resolve missing approval** returns any accepted record or permanently refuses that unaccepted intent under the account lock. It cannot cancel an order. If interrupted, use the same reference again. Resolve an accepted order through its own status check. Do not retry using a different intent.
+
 Keep the original operation and order. Recheck access for that trading wallet and reconcile before another command. With separate isolated delegation, retain the target, control revision and installation shown under **Pause from the host if this page is unavailable** or **Operator recovery**. Inspect the nonsecret target on the verified host.
 
 ```sh

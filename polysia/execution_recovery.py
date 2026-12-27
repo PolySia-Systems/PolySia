@@ -381,7 +381,13 @@ def verify_account(account, events, intents, receipts, grants, depth):
     for row in events[1:]:
         key, entry = row["intent"], row["evidence"]
         kind = entry["kind"]
-        if kind=="hold_copy" and provider:
+        if kind=="refused" and provider:
+            refused = entry["intent"]
+            require(key is None and orders.canonical_id(refused) and refused not in intents
+                    and row["reference"]=="refused:"+refused
+                    and entry==dict(kind="refused",intent=refused,mandate=grant.reference),
+                    "Refusal conflicts with a recorded order")
+        elif kind=="hold_copy" and provider:
             member = entry["member"]
             removed = {i for i in pending if intents[i]["draft"] and (not member or intents[i]["draft"]==member)}
             require(key is None and entry["mandate"]==grant.reference and entry["run"]==grant.run
@@ -416,6 +422,7 @@ def verify_account(account, events, intents, receipts, grants, depth):
             a, draft = intent["approved"], intent["draft"]
             if provider:
                 orders.check_action(grant,None,paused,stopped)
+                require(a.get("observed_orders",len(history))==len(history),"Incomplete review history")
                 at_review = grant.model_copy(update={"maximum":maximum})
                 source = provider_claim(a,intent,key,at_review,subject,owner,receipts,revision,generation,entry,held)
                 require(source not in recorded,"Original economic action already recorded")

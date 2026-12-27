@@ -54,6 +54,7 @@ export function Orders({ subject }: { subject: Subject }) {
     proposal,
     discard,
     unknown,
+    retired,
     denied,
     book,
     review,
@@ -72,6 +73,7 @@ export function Orders({ subject }: { subject: Subject }) {
   const waiting = unknown && !book.records.some((r) => r.intent === unknown)
   const blocked =
     busy ||
+    unknown === null ||
     !book.ready ||
     book.paused ||
     book.stopped ||
@@ -321,8 +323,32 @@ export function Orders({ subject }: { subject: Subject }) {
           </div>
         </section>
       )}
-      {waiting && !busy && (
-        <Alert>Approval outcome unknown. Check intent {unknown} before another decision.</Alert>
+      {unknown === null && (
+        <Alert>Order recovery storage is unavailable. New approvals are blocked.</Alert>
+      )}
+      {waiting && unknown && !busy && (
+        <div className="grid gap-2 justify-items-start">
+          <Alert>Approval outcome unknown. Check intent {unknown} before another decision.</Alert>
+          <p>
+            Recheck the original intent and block it if it never arrived. This leaves an existing
+            order unchanged.
+          </p>
+          <Button
+            variant="outline"
+            onClick={() =>
+              commit.run({ subject, mandate: book.mandate, action: "retire", intent: unknown })
+            }
+          >
+            Resolve missing approval
+          </Button>
+          {commit.error && <p>Keep this reference until the account confirms the result.</p>}
+        </div>
+      )}
+      {retired && (
+        <p role="status">
+          No order was accepted for {retired}. This approval is now blocked. Review a new decision
+          when ready.
+        </p>
       )}
       {denied ? (
         <Alert>Command refused. Check current limits and review again.</Alert>

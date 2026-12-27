@@ -1,4 +1,6 @@
 import { ActivityRequests, useActivityRequests } from "./state/use-activity"
+import { ApprovalReference } from "./state/use-orders"
+import { approvalReference } from "@/workspace/page-tools"
 import { Connections } from "./ui/connections"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { isWalletAddress } from "@/domain/wallet"
@@ -389,7 +391,9 @@ export default function Wallets({
       </div>
       {connecting && (
         <ActivityRequests value={requests}>
-          <Connections wallet={tradingWallet} select={chooseWallet} adding={adding} />
+          <ApprovalReference value={approvalReference}>
+            <Connections wallet={tradingWallet} select={chooseWallet} adding={adding} />
+          </ApprovalReference>
         </ActivityRequests>
       )}
       <h2 id="public-wallets" tabIndex={-1}>

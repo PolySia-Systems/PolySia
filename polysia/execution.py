@@ -986,10 +986,13 @@ def immediate_approval(db, peer, subject, instruction, identity, private, *, pri
                     available=stamp(available), account_version=snapshot.revision, reserve=stamp(debit),
                     max_fee=stamp(fee), currency="pUSD")
     signed_quantity(approved)
+    if prior and "observed_orders" in prior:
+        approved["observed_orders"] = prior["observed_orders"]
     return approved
 
 
-def review_immediate(peer, subject, instruction, identity, *, review=None, active=None, mandate=None):
+def review_immediate(peer, subject, instruction, identity, *, review=None, active=None, mandate=None,
+                     observed_orders=None):
     """Only a separately provisioned execution peer can request or accept a review."""
     validate_mode()
     require(canonical_id(identity), "Invalid client order identity")
@@ -997,6 +1000,14 @@ def review_immediate(peer, subject, instruction, identity, *, review=None, activ
     with connect() as db:
         approval = immediate_approval(db, peer, subject, instruction, identity, private)
         require(mandate is None or approval["mandate"] == mandate, "Permission changed")
+        # A browser decision must include every previous intent, even a closed
+        # one. Count the append-only wallet history under the admission lock.
+        if observed_orders is not None:
+            require(db.execute("SELECT count(*) FROM execution_intents WHERE wallet=%s",
+                               (subject.wallet,)).fetchone()==(observed_orders,), "Refresh original orders")
+            approval["observed_orders"] = observed_orders
+        require(not db.execute("SELECT 1 FROM execution_events WHERE wallet=%s AND reference=%s",
+                               (subject.wallet,"refused:"+identity)).fetchone(), "Original decision was refused")
         proof = approval_stamp(subject.lifetime, approval)
         if review is not None:
             require(review == proof, "Review expired. Check current costs and permission.")
