@@ -20,7 +20,11 @@ App, worker and PostgreSQL use two rotating JSON log files (2 MB each) per servi
 
 ## Create and keep a recoverable copy
 
-Before stopping the application, disconnect each local read connection and verify that outstanding orders are resolved. An expired display after a restart can still have an open durable receipt. In a fresh authenticated owner session, read `/api/connections` and use the exact current operation, session, wallet, revision and lifetime to request `disconnect` at `POST /api/connection`. Verify `revoked` and retained history before sealing. This closes local access only. Never edit the receipt or suppress a backup refusal.
+For an installation with provider connections or orders, complete these steps in order before backup.
+
+1. Stop new decisions and verify each execution account is stopped and paused. Keep the original read grant, application and reconciliation worker available. Do not disconnect, remove or replace the connection while any order remains unresolved.
+2. Reconcile every order against the original receipts and provider evidence. Verify terminal outcomes, zero reservations, no disputes and no outstanding work across all accounts. An empty page or a missing reply is insufficient. If access expires, evidence conflicts or reconciliation is incomplete, preserve the original grant and records, keep increases stopped and obtain independent operator reconciliation. Do not proceed to disconnection or backup.
+3. Only after these checks, disconnect each local provider read connection. In a fresh authenticated owner session, check `GET /api/connections` for the intended installation, complete coverage and no outstanding work. Use the exact current operation, session, wallet, revision and lifetime to request `disconnect` at `POST /api/connection`. An expired display after restart can still have an open durable receipt. Verify `revoked`, retained history, unchanged terminal order records and zero reservations in the local ledger before sealing. This closes local access only. Never edit the receipt or suppress a backup refusal.
 
 ```sh
 umask 077
