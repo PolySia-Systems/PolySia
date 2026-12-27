@@ -124,7 +124,7 @@ export function Orders({ subject }: { subject: Subject }) {
           {book.stopped
             ? "Account stopped"
             : book.paused
-              ? "Account paused"
+              ? "Account increases paused"
               : book.ready
                 ? "Live off · Controlled venue"
                 : "Writer unavailable · Increases held"}
@@ -192,9 +192,10 @@ export function Orders({ subject }: { subject: Subject }) {
         </Button>
       )}
       <p>
-        Controlled clock · Permission expires {time(book.expires_ms)}. Stopping prevents new
-        decisions. A pause also suspends monitored exits in its scope. Once dispatch is committed,
-        an order can still leave and fill after a stop. No automatic close or restart.
+        Controlled clock · Permission expires {time(book.expires_ms)}. Pausing account increases
+        blocks entries. Previously authorized exits can still run. Pausing a leader or strategy
+        also suspends its exits. A stop blocks all new decisions in scope. An order already committed
+        for dispatch can still fill. No automatic close or restart.
       </p>
       <div className="flex gap-2 flex-wrap">
         <Button
@@ -228,7 +229,7 @@ export function Orders({ subject }: { subject: Subject }) {
               closed.
             </p>
           )}
-          {book.automatic && !book.paused && !book.stopped && (
+          {book.automatic && !book.stopped && (!book.paused || book.observed) && (
             <p>
               {book.observed
                 ? "Last verified wallet and signal snapshot · " + book.observed
@@ -464,8 +465,11 @@ export function Orders({ subject }: { subject: Subject }) {
           <p>Available at review {r.available} pUSD. Check funds for a current reading.</p>
           {r.status === "reserved" && (
             <p>
-              Awaiting dispatch. A replacement writer cannot send an earlier reservation. Stop
-              account increases to withhold unsent work, then check this intent again.
+              Awaiting dispatch. A replacement writer cannot send an earlier reservation.{" "}
+              {r.unit === "shares"
+                ? "Stop the strategy or account to withhold an unsent sale."
+                : "Pause account increases to withhold unsent buys."}{" "}
+              Then check this intent again.
             </p>
           )}
           {r.status === "reserved" && r.unit === "pUSD" && (

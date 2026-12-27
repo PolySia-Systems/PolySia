@@ -728,6 +728,18 @@ class InstalledOwner(TestCase):
                 execution_recovery.verify(db,ledger,self.lifetime,0,grants)
 
     def test_automatic_decision_settles_once_and_a_successor_keeps_the_ledger(self):
+        self.automatic_run("successor")
+
+    def test_account_entry_pause_keeps_a_queued_protective_sale(self):
+        self.automatic_run("queued")
+
+    def test_account_entry_pause_allows_a_fresh_attributed_reduction(self):
+        self.automatic_run("fresh")
+
+    def test_connection_pause_after_entry_pause_withdraws_an_unsent_sale(self):
+        self.automatic_run("suspend")
+
+    def automatic_run(self, scenario):
         from pathlib import Path
         from tempfile import TemporaryDirectory
         from types import SimpleNamespace
@@ -754,8 +766,11 @@ class InstalledOwner(TestCase):
         subject = account_access.Subject(**self.subject(row))
         leader = "0x77888888"+uuid4().hex
         save_selection(dict(address=leader,name="Fjord"))
-        draft = save_draft(dict(id=ref(),revision=0,name="Fjord",address=leader,
-            budget_usd="10.01",entry_usd="1.52",policy="exit_on_later_sale"))
+        terms = dict(id=ref(),revision=0,name="Fjord",address=leader,
+            budget_usd="10.01",entry_usd="1.52",policy="exit_on_later_sale")
+        if scenario=="queued":
+            terms["rules"] = dict(version=1,scope="all",clock="recorded",stop_loss="10",sell_floor="0.35")
+        draft = save_draft(terms)
         member = dict(draft=draft["id"],revision=draft["revision"],terms=draft["terms_id"],
                       weight="100",leader=leader)
         plan = dict(subject=subject.model_dump(),maximum="10.00",fees="0.10",automatic=True,
@@ -801,26 +816,78 @@ class InstalledOwner(TestCase):
         worker.monitor()
         identity, = desk.pending(writer=writer)
         def dispatch(order,gate):
-            gate.authorize(order,identity,order["size"],order["limit"])
-            venue.accept(identity,dict(wallet=A,signature=3,side="BUY",token="8090",tif="FAK",
+            gate.authorize(order,order["id"],order["size"],order["limit"])
+            taker = Decimal(order["size"])
+            if order["side"]=="SELL":
+                taker *= Decimal(order["limit"])
+            venue.accept(order["id"],dict(wallet=A,signature=3,side=order["side"],token="8090",tif="FAK",
                 maker=int(Decimal(order["signed"]["amount"])*10**6),
-                taker=int(Decimal(order["size"])*10**6)),"accept",market_fees=True)
+                taker=int(taker*10**6)),"accept",market_fees=True)
+        def settle(key):
+            delivered = json.loads((root/(key+".venue")).read_text())
+            for kind in ("native","report"):
+                (root/(key+"."+kind)).write_text(json.dumps(delivered[kind]))
+            worker.readback()
+            return delivered["report"]
         desk.deliver(venue_host.receiver(subject),identity,dispatch)
-        pause(first,1)
-        self.assertNotIn("controlled",offer(2))
-        delivered = json.loads((root/(identity+".venue")).read_text())
-        for kind in ("native","report"):
-            (root/(identity+"."+kind)).write_text(json.dumps(delivered[kind]))
-        worker.readback()
-        second = confirm(offer(2))
-        self.assertNotEqual(first["mandate"],second["mandate"])
-        worker.monitor()
-        self.assertFalse(desk.pending(writer=writer))
-        current = desk.report(venue_host.receiver(subject),subject)
-        earlier, = current.records
-        self.assertEqual((earlier.status,earlier.mandate),("closed",first["mandate"]))
-        self.assertEqual(Decimal(current.committed),Decimal(earlier.fills[0].cost))
-        self.assertGreater(Decimal(earlier.fills[0].fee),0)
+        if scenario=="successor":
+            pause(first,1)
+            self.assertNotIn("controlled",offer(2))
+            settle(identity)
+            second = confirm(offer(2))
+            self.assertNotEqual(first["mandate"],second["mandate"])
+            worker.monitor()
+            self.assertFalse(desk.pending(writer=writer))
+            current = desk.report(venue_host.receiver(subject),subject)
+            earlier, = current.records
+            self.assertEqual((earlier.status,earlier.mandate),("closed",first["mandate"]))
+            self.assertEqual(Decimal(current.committed),Decimal(earlier.fills[0].cost))
+            self.assertGreater(Decimal(earlier.fills[0].fee),0)
+        else:
+            bought = settle(identity)
+            match, = bought["fills"]
+            venue.publish("market")
+            latest = json.loads((root/(row["session"]+".market")).read_text())
+            signal = latest["signals"][draft["id"]]
+            if scenario=="queued":
+                for field in ("price","shares","complete"):
+                    del signal[field]
+                signal["side"] = "TICK"
+                latest["venue"]["book"]["bid"] = "0.44"
+            else:
+                pause(first,1)
+                signal.update(side="SELL",price="0.49")
+            publish(".wallet",dict(observation,revision=2,cash="10.4925",usable="7.4925",
+                holdings=[dict(asset="8090",shares=match["size"])],
+                debited=[dict(venue_order=bought["venue_order"],trade=match["trade"],amount="1.5075")],
+                quote=latest["venue"],signals=latest["signals"]))
+            worker.monitor()
+            sale, = desk.pending(writer=writer)
+            if scenario=="queued":
+                pause(first,1)
+            self.assertEqual(desk.pending(writer=writer),[sale])
+            with patch.object(host,"writer_session",return_value=ref()):
+                with self.assertRaises(orders.Withheld):
+                    desk.deliver(venue_host.receiver(subject),sale,dispatch)
+            self.assertFalse((root/(sale+".venue")).exists())
+            if scenario=="suspend":
+                self.peer.fence = orders.restrict_connection
+                suspended = self.change(row,"pause")
+                self.assertEqual(suspended.status_code,200)
+                row = suspended.json()
+                worker.monitor()
+                self.assertFalse(desk.pending(writer=writer))
+                self.assertFalse((root/(sale+".venue")).exists())
+            else:
+                desk.deliver(venue_host.receiver(subject),sale,dispatch)
+                settle(sale)
+                worker.monitor()
+                current = desk.report(venue_host.receiver(subject),subject)
+                self.assertTrue(current.paused and not current.stopped)
+                self.assertEqual(len(current.records),2)
+                exit_order, = [r for r in current.records if r.opening]
+                self.assertEqual((exit_order.opening,exit_order.status,exit_order.exit_reason),
+                    (identity,"closed","stop loss" if scenario=="queued" else "later leader sale"))
         self.peer.fence = orders.restrict_connection
         disconnected = self.change(row,"disconnect")
         self.assertEqual(disconnected.status_code,200)
@@ -830,8 +897,12 @@ class InstalledOwner(TestCase):
                 group[:] = [item for item in group if item["wallet"]==A]
             grants = {row["operation"]:(self.peer.actor,disconnected.json())}
             execution_recovery.verify(db,ledger,self.lifetime,0,grants)
-            old = next(e["evidence"]["previous"] for e in ledger["events"] if "previous" in e["evidence"])
-            old["monitor"] = ref()
+            if scenario=="successor":
+                old = next(e["evidence"]["previous"] for e in ledger["events"] if "previous" in e["evidence"])
+                old["monitor"] = ref()
+            else:
+                hold = next(e["evidence"] for e in ledger["events"] if e["evidence"]["kind"]=="control")
+                hold["withheld"] = [sale]
             with self.assertRaises(ValueError):
                 execution_recovery.verify(db,ledger,self.lifetime,0,grants)
 

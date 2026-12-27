@@ -299,7 +299,7 @@ function Plan({ saved, drafts, reviewAccount }: Props) {
                 {s.receipt?.control === "stopped"
                   ? "Stopped."
                   : s.receipt?.control === "paused"
-                    ? "Paused."
+                    ? "Account increases paused. Authorized exits may still run."
                     : s.receipt?.control === "expired"
                       ? "Expired."
                       : "Check current authority in Accounts."}{" "}

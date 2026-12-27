@@ -588,7 +588,7 @@ def report(peer, subject):
         ready = peer.ready_for_dispatch(subject,grant,installed_release())
         observed = skipped = None
         if grant.monitor:
-            if ready and not (paused or stopped):
+            if ready and not stopped and (not paused or "reduce" in grant.actions):
                 try:
                     sample = peer.observe()
                     if sample.quote and time_ns()//1_000_000 < orders.dispatch_deadline(sample.quote.model_dump()):
@@ -863,7 +863,9 @@ def pending_window(*, writer, after):
     with connect() as db:
         return db.execute("""SELECT e.seq,i.id::text FROM execution_intents i
             JOIN execution_accounts a USING(wallet) JOIN execution_events e ON i.id=e.intent
-            WHERE i.status='reserved' AND NOT a.paused AND NOT a.stopped AND e.evidence->>'kind'='approved'
+            WHERE i.status='reserved' AND NOT a.stopped AND e.evidence->>'kind'='approved'
+            AND (NOT a.paused OR (a.policy->'actions' ? 'reduce' AND i.approved->>'opening' IS NOT NULL
+                 AND i.approved#>>'{order,side}'='SELL'))
             AND i.approved->>'environment'='provider' AND (%s::text IS NULL OR i.approved->>'writer'=%s)
             AND e.seq>%s ORDER BY e.seq LIMIT 16""",(writer,writer,after)).fetchall()
 

@@ -504,10 +504,15 @@ def verify_account(account, events, intents, receipts, grants, depth):
             replaceable = replaceable and operator==actor and request["action"]=="pause"
             require((grant.host_intervention and request["action"] == "pause") if operator == "host" else operator == actor,
                     "Unauthorized control operator")
+            # Legacy and access holds removed every pending order. Entry pauses retain reductions.
+            removed = pending.copy()
+            if "entry_only" in entry:
+                require(entry["entry_only"] is True and request["action"]=="pause", "Invalid pause scope")
+                removed = {i for i in pending if not intents[i]["approved"].get("opening")}
             require(key is None and request["revision"] == revision and entry["revision"] == revision + 1
-                    and request["session"] == grant.session and entry["withheld"] == sorted(pending),
+                    and request["session"] == grant.session and entry["withheld"] == sorted(removed),
                     "Financial control gap.")
-            pending.clear()
+            pending.difference_update(removed)
             revision += 1
             if request["action"] == "tighten":
                 maximum = request["maximum"]
@@ -523,7 +528,7 @@ def verify_account(account, events, intents, receipts, grants, depth):
             intent = intents[key]
             a, draft = intent["approved"], intent["draft"]
             if provider:
-                orders.check_action(grant,None,paused,stopped)
+                orders.check_action(grant,a.get("opening"),paused,stopped)
                 require(a.get("observed_orders",len(history))==len(history),"Incomplete review history")
                 at_review = grant.model_copy(update={"maximum":maximum})
                 source = provider_claim(a,intent,key,at_review,subject,owner,receipts,revision,generation,entry,held)
@@ -562,6 +567,7 @@ def verify_account(account, events, intents, receipts, grants, depth):
                     raise ValueError("Invalid dispatch evidence") from exc
                 require(type(entry["at"]) is int and entry["at"] < grant.expires_ms, "Expired dispatch evidence")
                 original = intents[key]["approved"]
+                orders.check_action(grant,original.get("opening"),paused,stopped)
                 if provider:
                     require(entry["client_id"]==key and entry["signed"]==original["order"]["signed"]
                             and entry.get("writer")==original.get("writer")

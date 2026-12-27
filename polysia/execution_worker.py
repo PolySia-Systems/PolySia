@@ -204,15 +204,16 @@ def monitor(after=""):
     if not writer:
         return ""
     with connect() as db:
-        targets = db.execute("""SELECT e.wallet,e.lifetime::text,a.evidence,e.policy
+        targets = db.execute("""SELECT e.wallet,e.lifetime::text,a.evidence,e.policy,e.paused
             FROM execution_accounts e JOIN account_access a
               ON (a.wallet,a.lifetime,a.actor)=(e.wallet,e.lifetime,e.owner_ref)
-            WHERE e.owner_ref=%s AND e.wallet>%s AND NOT e.stopped AND NOT e.paused
+            WHERE e.owner_ref=%s AND e.wallet>%s AND NOT e.stopped
+              AND (NOT e.paused OR e.policy->'actions' ? 'reduce')
               AND e.policy->>'monitor'=%s AND e.policy->>'environment'='provider'
               AND e.policy->>'session'=a.evidence->>'session' AND NOT a.archived
               AND a.evidence->>'status'='readable' AND a.evidence->>'paused'='false'
             ORDER BY e.wallet LIMIT 16""",(host.Host.actor,after,writer)).fetchall()
-    for wallet,lifetime,evidence,policy in targets:
+    for wallet,lifetime,evidence,policy,paused in targets:
         try:
             row = execution.access.Access.model_validate(evidence)
             grant = execution.ImmediateMandate.model_validate(policy)
@@ -224,7 +225,7 @@ def monitor(after=""):
             observed = peer.observe()
             candidates = {execution.copy_identity(subject,grant,k,s):(k,s)
                 for k,s in observed.signals.items() if k in grant.strategies and (s.side=="TICK" or s.complete)
-                and grant.activation_ms<s.source_ms<=s.received_ms}
+                and (not paused or s.side!="BUY") and grant.activation_ms<s.source_ms<=s.received_ms}
             if not candidates:
                 continue
             with connect() as db:

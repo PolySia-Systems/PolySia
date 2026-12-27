@@ -667,6 +667,25 @@ def check_order_permission(peer, subject, grant, opening, paused, stopped):
         require(peer.controls(subject), "Intervention permission required before new exposure")
 
 
+def reduction_control(db, wallet, revision, prior):
+    """Keep the original review only across an uninterrupted series of entry pauses."""
+    if not prior or prior["control"]==revision:
+        return revision
+    before = prior["control"]
+    require(prior.get("opening") and prior["order"]["side"]=="SELL" and before<revision,
+            "Changed reduction control")
+    changes = db.execute("""SELECT evidence FROM execution_events
+        WHERE wallet=%s AND evidence->>'kind'='control' AND (evidence->>'revision')::int>%s
+        ORDER BY seq""",(wallet,before)).fetchall()
+    require(len(changes)==revision-before and all(
+        e.get("entry_only") is True and e["request"]["action"]=="pause"
+        and e["request"]["revision"]==n and e["revision"]==n+1
+        and e["request"]["session"]==prior["subject"]["session"]
+        and e["paused"] and not e["stopped"] and prior["order"]["id"] not in e["withheld"]
+        for n,(e,) in enumerate(changes,before)), "Reduction control changed")
+    return before
+
+
 def opportunity(peer,request):
     # Check before asking the peer, then repeat against the locked financial state in calculate.
     subject = request.subject
@@ -817,6 +836,7 @@ def calculate(db, peer, subject, draft_id, venue, private, *, prior=None, identi
     lots = verified_inventory(others,fills,positions,funds,asset)
     if opening:
         check_opening(others, opening, venue)
+        revision = reduction_control(db,subject.wallet,revision,prior)
         return reduction(subject,grant,draft_id,opening,venue,private,event,book,others,fills,prior,identity,revision,owner,lots,
                          signals,trigger)
     require(grant.strategies.get(draft_id)==digest and event["leader"]==draft["address"]
@@ -1097,7 +1117,8 @@ def exit_terms(entries, fills, grant, key, signal, quote, prior=None):
 def immediate_approval(db, peer, subject, instruction, identity, private, *, prior=None, authorization=None):
     """Rebuild the reviewed facts after the wallet lock. Only local attestations inside this lock."""
     (revision, _, paused, generation, stopped), owner, grant = authorization or immediate_state(db,peer,subject)
-    check_order_permission(peer, subject, grant, None, paused, stopped)
+    sale = isinstance(instruction,CopyBuy) and instruction.signal.side!="BUY"
+    check_order_permission(peer, subject, grant, sale, paused, stopped)
     require(grant.generation == generation == peer.generation, "Changed writer")
     release = installed_release()
     writer = peer.writer_session()
@@ -1138,7 +1159,6 @@ def immediate_approval(db, peer, subject, instruction, identity, private, *, pri
     funds, positions, _, snapshot = private
     entries, fills = usage(db, subject.wallet)
     others = [r for r in entries if not prior or r[0] != identity]
-    sale = isinstance(instruction,CopyBuy) and instruction.signal.side!="BUY"
     require(len(others)<grant.entries,"Unresolved or exhausted wallet allowance")
     verify_ledger(db,subject,owner,grant,others,writer)
     require(compatible_outcome(venue, [(a["order"]["asset"],a["venue"]) for *_,a in others]),
@@ -1190,6 +1210,7 @@ def immediate_approval(db, peer, subject, instruction, identity, private, *, pri
                 require(claim.isdisjoint(policy.action_keys(a["venue"]["signal"])), "Leader action already claimed")
         if sale:
             size,limit,fee,exit_data = exit_terms(others,fills,grant,key,signal,quote,prior)
+            revision = reduction_control(db,subject.wallet,revision,prior)
             fields.update(exit_data)
         else:
             issue = policy.entry_issue(rules or {"age_seconds":30}, signal, quote.earliest_ms, quote.latest_ms)
@@ -1904,12 +1925,13 @@ def restrict_connection(db, peer, subject, action, active):
     if not db.execute("SELECT 1 FROM execution_accounts WHERE wallet=%s", (subject.wallet,)).fetchone():
         return
     state = position(db, peer, subject, lock=True)
-    revision, config, paused, _, stopped = state
-    if stopped or (paused and action == "pause"):
+    revision, config, _, _, stopped = state
+    if stopped:
         return
     if config["session"] != subject.session or config["environment"] != "provider":
         access.conflict()
-    intervene(db, subject.wallet, state, str(uuid4()), revision, action, None, peer.actor, active)
+    intervene(db, subject.wallet, state, str(uuid4()), revision, action, None, peer.actor, active,
+              suspend_access=True)
 
 
 def control(peer,subject,reference,revision,action,*,maximum=None):
@@ -1934,7 +1956,7 @@ def check_control(reference, action, maximum, previous):
         require(maximum is None, "Unexpected control limit")
 
 
-def intervene(db,wallet,state,reference,revision,action,maximum,operator,authorized):
+def intervene(db,wallet,state,reference,revision,action,maximum,operator,authorized,*,suspend_access=False):
     rev,config,paused,generation,stopped = state
     require(authorized(),"Operator permission required")
     request = dict(action=action,revision=revision,maximum=maximum,session=config["session"])
@@ -1955,10 +1977,16 @@ def intervene(db,wallet,state,reference,revision,action,maximum,operator,authori
             generation += 1
     db.execute("""UPDATE execution_accounts SET paused=%s,stopped=%s,generation=%s,revision=revision+1,policy=%s
                   WHERE wallet=%s""",(paused,stopped,generation,Jsonb(config),wallet))
+    # A connection hold suspends all authority. An entry pause preserves eligible exits only.
+    entry_only = action=="pause" and not suspend_access
     changed = db.execute("""UPDATE execution_intents SET status='withheld',reserve=0
-                            WHERE wallet=%s AND status='reserved' RETURNING id::text""",(wallet,))
+        WHERE wallet=%s AND status='reserved' AND
+        (NOT %s OR approved->>'opening' IS NULL OR approved#>>'{order,side}' IS DISTINCT FROM 'SELL')
+        RETURNING id::text""",(wallet,entry_only))
     result = dict(kind="control",request=request,operator=operator,revision=rev+1,paused=paused,stopped=stopped,
                   withheld=sorted(r[0] for r in changed))
+    if entry_only:
+        result["entry_only"] = True
     require(authorized(),"Operator access expired")
     record(db,wallet,reference,result)
     return result
