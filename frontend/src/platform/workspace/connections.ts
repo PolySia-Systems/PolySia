@@ -313,7 +313,13 @@ export async function section(query: Query, signal: AbortSignal, expires: string
           available === null ||
             (data.closed_only !== null &&
               scaled(available) === 0n &&
-              (data.closed_only || scaled(source.cash) === 0n))
+              (data.closed_only || scaled(source.cash) === 0n)) ||
+            (data.closed_only === false &&
+              data.coverage === "complete" &&
+              data.allowances?.reported === 4 &&
+              data.allowances.covering_cash === 4 &&
+              data.orders.every((order) => !!order.terms) &&
+              scaled(available) + reserved === scaled(source.cash))
         )
         verify(
           data.orders.every((order) => order.order_id) &&

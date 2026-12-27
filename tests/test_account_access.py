@@ -1447,6 +1447,71 @@ class InstalledOwner(TestCase):
                 assert_private_amount_absent(self, result, "10.21")
         self.assertEqual(observed, [A]*5)
 
+    def test_owner_buying_power_requires_complete_stable_obligations(self):
+        import httpx
+        from eth_account import Account
+        from polymarket._internal.wallet import derive_beacon_deposit_wallet_address
+        from polysia import public_sdk
+
+        self.isolate_metered_reads()
+        signer = Account.create()
+        config = public_sdk.PRODUCTION_CONFIG
+        wallet = derive_beacon_deposit_wallet_address(signer.address,config.wallet_derivation).lower()
+        spenders = [config.exchange_v3,config.standard_exchange,config.neg_risk_exchange,config.neg_risk_adapter]
+        market = "0x"+"1"*64
+        order = dict(id="order",market=market,asset_id="12",maker_address=wallet,
+            signer_address=signer.address,owner="fixture",side="BUY",price="0.50",original_size="6",
+            size_matched="0",outcome="Yes",order_type="GTC",status="LIVE",created_at=1780000000,expiration="0")
+        calls = []
+        def wire(request):
+            self.assertEqual(request.method,"GET")
+            path = request.url.path
+            calls.append(path)
+            if path=="/v1/user/session-signers" and mode=="outage":
+                return httpx.Response(200,json={"signers":None})
+            signers = [dict(address=A,scopes=["CLOB"],valid_until=2050000000)] if mode=="session" else []
+            updated = mode=="changed" and calls.count(path)>1
+            trade = dict(id="leg",market=market,asset_id="12",owner="fixture",maker_address=wallet,
+                taker_order_id="other",side="BUY",trader_side="TAKER",price="0.5",size="1",outcome="Yes",
+                status="MATCHED" if mode=="pending" else "CONFIRMED",fee_rate_bps="100",bucket_index=0,
+                transaction_hash="0x"+"2"*64,maker_orders=[],match_time="1780000000",last_update="1780000001")
+            return httpx.Response(200,json={
+                "/public-profile":dict(proxyWallet=wallet),
+                "/auth/derive-api-key":dict(apiKey="fixture",passphrase="fixture",secret="dGVzdA=="),
+                "/auth/api-keys":dict(apiKeys=[] if mode=="revoked" else ["fixture"]),
+                "/balance-allowance":dict(balance="12000000",allowances={s:"12000000" for s in spenders}),
+                "/data/wallet-open-orders":dict(data=[order|dict(id="changed" if updated else "order",
+                    signer_address=A if mode=="foreign" else signer.address)],next_cursor=""),
+                "/v1/user/session-signers":dict(wallet=wallet,signers=signers),
+                "/data/trades":dict(data=[trade],next_cursor="LTE=",limit=100,count=1),
+                "/auth/ban-status/closed-only":dict(closed_only=mode=="closed"),
+            }[path])
+        factory = httpx.AsyncClient
+        mode = "new"
+        with patch.object(httpx,"AsyncClient",side_effect=lambda **opts:
+                          factory(**opts,transport=httpx.MockTransport(wire),trust_env=False)):
+            result = self.client.post("/api/connect-account",json=dict(lifetime=self.lifetime,
+                operation=str(uuid4()),key=signer.key.hex()))
+            self.assertEqual(result.status_code,200)
+            body = dict(self.subject(result.json()["account"]),section="funds")
+            for mode in ("full","session","foreign","pending","changed","outage","closed","restored","revoked"):
+                with self.subTest(mode=mode):
+                    calls.clear()
+                    result = self.client.post("/api/account-section",json=body)
+                    if mode=="revoked":
+                        self.assertEqual(result.status_code,409)
+                        self.assertNotIn("balance",result.json())
+                        continue
+                    self.assertEqual(result.status_code,200)
+                    receipt = result.json()
+                    self.assertEqual(Decimal(receipt["balance"]),12)
+                    if mode in ("full","restored"):
+                        self.assertEqual(receipt["coverage"],"complete")
+                        self.assertEqual(Decimal(receipt["available"]),9)
+                        self.assertEqual(calls.count("/data/wallet-open-orders"),2)
+                    else:
+                        self.assertEqual(receipt["available"],"0" if mode=="closed" else None)
+
     def test_partial_cash_after_metered_sdk_rate_limits_requires_fresh_permission(self):
         import httpx
         from eth_account import Account

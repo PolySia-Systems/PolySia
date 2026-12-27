@@ -247,8 +247,19 @@ async def existing_session(secret, owner, check):
 
 
 async def require_existing(service, grant):
-    if grant.credentials.key not in await auth.fetch_api_keys(service):
+    keys = await auth.fetch_api_keys(service)
+    if grant.credentials.key not in keys:
         raise AccountRefused("The existing API permission is inactive. Check access at Polymarket.")
+    return keys
+
+
+async def owner_only(grant, check):
+    """Current signer coverage. A session's own trades cannot cover its siblings."""
+    if grant.owner or wallet_kind(grant.address,grant.wallet)!="DEPOSIT_WALLET":
+        return False
+    async with account_reader(check,grant,registry=True) as service:
+        signers = await session_keys.fetch_session_keys(OwnerRegistry(service,grant.wallet))
+    return not signers
 
 
 async def existing_read(signer, wallet, check, owner=None, expiry=None, scope=None):

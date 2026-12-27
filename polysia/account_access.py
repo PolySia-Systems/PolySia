@@ -761,6 +761,19 @@ class Provider:
             raise private_failure() from None
         if check() != row or not fresh(result["observed"]):
             conflict()
+        if section=="funds" and result.pop("_covered",False):
+            # A settled historical mandate is never a new spending permission.
+            # An unsettled local debit must not disappear between the two provider reads.
+            with connect() as db:
+                pending = db.execute("""SELECT 1 FROM execution_intents WHERE wallet=%s AND
+                    (status NOT IN ('closed','withheld') OR reserve<>0 OR
+                     (status='closed' AND EXISTS (SELECT FROM execution_events e
+                        WHERE e.intent=execution_intents.id AND e.booked_at>=%s AND
+                        e.evidence->>'kind' IN ('order','settled','void','resolution')))) LIMIT 1""",
+                    (row.wallet,datetime.fromisoformat(result["observed"]))).fetchone()
+            if not pending and check()==row and fresh(result["observed"]):
+                result.update(coverage="complete",available=exact(
+                    Decimal(result["balance"])-Decimal(result["source"].reserved)))
         if result.get("trades"):
             with connect() as db:
                 ledger.trace(db, row.wallet, subject.lifetime, result["trades"])
@@ -830,6 +843,23 @@ async def optional_fact(read, service, check):
     return None
 
 
+async def current_obligations(grant, service, check, balance, pages):
+    """Bound a read-only observation to one owner and a stable, terminal order window."""
+    if any(order.signer_address.lower()!=grant.address.lower() or order.owner!=grant.credentials.key
+           or order.order_type not in ("GTC","GTD") for page in pages for order in page.items):
+        return False
+    if not await public_sdk.owner_only(grant,check):
+        return False
+    legs,complete,_ = await ledger.collect(public_sdk.trade_pages(service),check,
+        lambda item:ledger.legs(item,grant),lambda leg:(leg.trade,leg.order),512)
+    if not complete or any(leg.state not in ("CONFIRMED","FAILED") or
+                           leg.state=="CONFIRMED" and not leg.transaction for leg in legs):
+        return False
+    if pages!=await public_sdk.wallet_orders(service) or balance!=await public_sdk.collateral(service):
+        return False
+    return await public_sdk.owner_only(grant,check) and not await public_sdk.closed_only(service)
+
+
 async def statement(grant, section, row, check, result, previous):
     wallet = grant.wallet
     if section == "funds":
@@ -839,14 +869,26 @@ async def statement(grant, section, row, check, result, previous):
             result["allowances"] = reported_allowances(balance)
             pages = await optional_fact(public_sdk.wallet_orders, service, check)
             closed = await optional_fact(public_sdk.closed_only, service, check)
-            if pages is None or closed is None:
+            if (not grant.owner and closed is False and pages and result["allowances"].covers
+                    and fresh(result["observed"])):
+                try:
+                    covered = await optional_fact(
+                        lambda reader:current_obligations(grant,reader,check,balance,pages),service,check)
+                except UnexpectedResponseError:
+                    covered = False
+                keys = await public_sdk.require_existing(service,grant)
+                result["_covered"] = bool(covered and len(keys)==1)
+            elif pages is None or closed is None:
                 # A failed ancillary read cannot confirm continuing private authority.
                 await public_sdk.require_existing(service, grant)
         result["closed_only"] = closed
         matched = page_commitments(pages or (), wallet, check, details=True)
+        if matched is None or matched[0] > Decimal(result["balance"]):
+            result.pop("_covered",None)
         if matched is not None:
             reserved, sells, orders = matched
             if reserved != reserved.quantize(Decimal("0.000001")):
+                result.pop("_covered",None)
                 return
             reserved = reserved.quantize(Decimal("0.000001"))
             result.update(source=Funds(wallet=wallet, session=row.session, observed=result["observed"],

@@ -331,6 +331,11 @@ function Cash({
         {cash?.source && (
           <span className="text-caption text-muted-foreground">Observed {utc(cash.observed)}</span>
         )}
+        {cash?.closed_only !== undefined && available != null && (
+          <Button variant="outline" disabled={facts.refreshingFunds} onClick={facts.retryFunds}>
+            {facts.refreshingFunds ? "Checking funds…" : "Check funds"}
+          </Button>
+        )}
       </div>
       {waiting ? (
         <Skeleton className="h-10 w-36 max-w-full" role="status" aria-label="Checking cash" />
@@ -354,6 +359,11 @@ function Cash({
       )}
       {held?.portfolio_usdc != null && <p>Portfolio value · {held.portfolio_usdc} USDC</p>}
       {cash?.closed_only === null && <p>Trading restrictions unavailable. Trading is off.</p>}
+      {cash?.closed_only === false && cash.coverage === "complete" && available != null && (
+        <p className="text-caption">
+          Owner balance after open buys, including room for fees. Each order needs separate approval.
+        </p>
+      )}
       {cash?.closed_only != null && (
         <p className="text-caption">
           {cash.closed_only

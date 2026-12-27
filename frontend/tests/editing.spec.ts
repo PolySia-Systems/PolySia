@@ -1616,14 +1616,15 @@ test("private readings expire independently through clock changes and late recov
     const body = route.request().postDataJSON()
     if (body.section !== "funds") return route.fallback()
     const observed = scope.verified_at
-    const balance = "10.210000"
     const orders = ++facts > 1
+    const complete = facts === 4
+    const balance = complete ? "12.000000" : "10.210000"
     return route.fulfill({
       json: {
         ...body,
         observed,
         verified_at: observed,
-        coverage: "partial",
+        coverage: complete ? "complete" : "partial",
         holdings: [],
         history_count: null,
         source: orders
@@ -1632,14 +1633,38 @@ test("private readings expire independently through clock changes and late recov
               session: body.session,
               currency: "pUSD",
               cash: balance,
-              reserved: "0",
+              reserved: complete ? "3.000000" : "0",
               observed,
             }
           : null,
         balance,
-        available: null,
+        available: complete ? "9.000000" : null,
+        ...(complete ? { allowances: { reported: 4, covering_cash: 4 } } : {}),
         closed_only: facts === 2 ? null : false,
-        orders: orders ? [] : null,
+        orders: complete
+          ? [
+              {
+                order_id: "outside",
+                asset: "12",
+                side: "BUY",
+                price: "0.5",
+                original: "6",
+                matched: "0",
+                terms: {
+                  market: "Orchard",
+                  outcome: "Yes",
+                  kind: "GTC",
+                  created: observed,
+                  expires: null,
+                  remaining: "6",
+                  committed: "3",
+                  unit: "pUSD",
+                },
+              },
+            ]
+          : orders
+            ? []
+            : null,
         sell_commitments: orders ? {} : null,
       },
     })
@@ -1655,6 +1680,13 @@ test("private readings expire independently through clock changes and late recov
   await expect(page.getByText(/No close-only restriction reported/)).toBeVisible()
   await expect(cash).toHaveCount(0)
   expect(facts).toBe(3)
+  await button(page, "Check funds").click()
+  await expect(cash).toHaveText("9.000000 pUSD")
+  await expect(page.getByText(/Owner balance after open buys/)).toBeVisible()
+  await button(page, "Check funds").click()
+  await expect(cash).toHaveCount(0)
+  await expect(page.getByText(/Owner balance after open buys/)).toHaveCount(0)
+  await expect(page.getByText("10.210000", { exact: true }).first()).toBeVisible()
   expect(commands).toHaveLength(0)
 })
 

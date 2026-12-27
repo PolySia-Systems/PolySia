@@ -321,6 +321,7 @@ export function Statement({ facts, ref }: { facts: Facts; ref: Ref<(view: Invent
         ? {
             currency: "pUSD",
             observed: cash.observed,
+            coverage: cash.coverage,
             balance: cash.balance,
             reserved: cash.source?.reserved ?? null,
             availableToTrade: cash.available,
