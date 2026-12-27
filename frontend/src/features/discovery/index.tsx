@@ -452,6 +452,7 @@ export function Discovery({
           hiddenBoard.category ?? undefined
         )
       : undefined
+  const detailsVisible = chartOnly || (narrow ? view === "chart" : !hidePanel)
   const preview =
     !narrow &&
     !chartOnly &&
@@ -1034,7 +1035,7 @@ export function Discovery({
             {!sample && (
               <aside
                 className={
-                  !chartOnly && (narrow ? view === "table" : hidePanel)
+                  !detailsVisible
                     ? "hidden"
                     : "grid min-w-0 gap-4 @min-[57rem]:sticky @min-[57rem]:top-4"
                 }
@@ -1074,7 +1075,7 @@ export function Discovery({
                         <PlotBoundary returnToList={showList}>
                           <Suspense fallback={<Skeleton className="h-80" />}>
                             <RankChart
-                              visible={!preview}
+                              visible={detailsVisible && !preview}
                               position={positionChart}
                               stale={!!isStale}
                               refreshing={query.isFetching}

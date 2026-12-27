@@ -818,6 +818,11 @@ async function visiblePlot(page: Page) {
 
 for (const appearance of ["Light", "Dark"]) {
   test("desktop " + appearance + " rankings and chart", async ({ page }, info) => {
+    const invalidSize: string[] = []
+    page.on("console", (message) => {
+      if (/width\(.*height\(.*chart should be greater than 0/i.test(message.text()))
+        invalidSize.push(message.text())
+    })
     await page.emulateMedia({ colorScheme: appearance === "Dark" ? "light" : "dark" })
     await page.goto("/")
     await expect(table(page)).toBeVisible()
@@ -843,6 +848,12 @@ for (const appearance of ["Light", "Dark"]) {
       .getByRole("button", { name: "Volume" })
       .click()
     await expect(page.getByText("Volume in shares · This page only")).toBeVisible()
+    await button(page, "Hide trader details").click()
+    await expect(bars).toHaveCount(0)
+    await button(page, "Show trader details").click()
+    await expect(bars).toHaveCount(12)
+    await expect(page.getByText("Volume in shares · This page only")).toBeVisible()
+    expect(invalidSize).toEqual([])
     await expect(page.getByText("Rank by PnL", { exact: true })).toBeVisible()
     const chart = page.getByRole("region", { name: "Rank profile" })
     const point = chart.getByRole("combobox", { name: "Inspect chart trader" })
