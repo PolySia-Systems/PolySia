@@ -15,15 +15,24 @@ function Terms({ order }: { order: OrderTerms }) {
   return (
     <div className="grid gap-1">
       <strong>
-        {order.origin === "copy" ? "Copy" : "Manual"} · Buy outcome {order.outcome + 1} · Asset{" "}
-        {order.asset}
+        {order.origin === "copy" ? "Copy" : "Manual"} · {order.unit === "shares" ? "Sell" : "Buy"}{" "}
+        outcome {order.outcome + 1} · Asset {order.asset}
       </strong>
       <p>
         {order.nominal} nominal shares · Limit {order.limit} pUSD per share
       </p>
       <p>
-        Signed spend {order.signed} pUSD · Fee up to {order.fee} · Maximum debit {order.maximum}{" "}
-        pUSD
+        {order.unit === "shares" ? (
+          <>
+            Signed sale {order.signed} shares · Fee up to {order.fee} pUSD · {order.exit_reason} ·
+            Opening {order.opening}
+          </>
+        ) : (
+          <>
+            Signed spend {order.signed} pUSD · Fee up to {order.fee} · Maximum debit {order.maximum}{" "}
+            pUSD
+          </>
+        )}
       </p>
       <p>
         {order.leader && (
@@ -90,7 +99,8 @@ export function Orders({ subject }: { subject: Subject }) {
   const stop = (
     scope: "account" | "strategy" | "member",
     action: "pause" | "stop",
-    member: string | null = null
+    member: string | null = null,
+    strategy?: string | null
   ) =>
     commit.run({
       subject,
@@ -100,6 +110,7 @@ export function Orders({ subject }: { subject: Subject }) {
       scope,
       action,
       member,
+      ...(strategy ? { strategy } : {}),
     })
   return (
     <section
@@ -160,6 +171,12 @@ export function Orders({ subject }: { subject: Subject }) {
               run: book.run,
               revision: book.revision,
               maximum: book.maximum,
+              feeLimit: book.fee_limit,
+              perOrder: book.per_order,
+              lastSkipped: book.skipped ?? null,
+              observed: book.observed ?? null,
+              paused: book.paused,
+              stopped: book.stopped,
               committed: incomplete ? null : book.committed,
               pendingApproval: waiting ? unknown : null,
               members: book.members,
@@ -176,8 +193,8 @@ export function Orders({ subject }: { subject: Subject }) {
       )}
       <p>
         Controlled clock · Permission expires {time(book.expires_ms)}. Stopping prevents new
-        decisions. Once dispatch is committed, an order can still leave and fill after a stop. No
-        automatic close or restart.
+        decisions. A pause also suspends monitored exits in its scope. Once dispatch is committed,
+        an order can still leave and fill after a stop. No automatic close or restart.
       </p>
       <div className="flex gap-2 flex-wrap">
         <Button
@@ -202,10 +219,35 @@ export function Orders({ subject }: { subject: Subject }) {
           </h3>
           <p>
             Fixed entries share the account cap. No unused allocation transfers.{" "}
-            {book.allocation_residue} pUSD unassigned by rounding. Hold to resolution.
+            {book.allocation_residue} pUSD unassigned by rounding. Check the original exit rules in
+            Builder.
           </p>
+          {book.automatic && (
+            <p>
+              Automatic copy approved for this worker only. New signals can run with the browser
+              closed.
+            </p>
+          )}
+          {book.automatic && !book.paused && !book.stopped && (
+            <p>
+              {book.observed
+                ? "Last verified wallet and signal snapshot · " + book.observed
+                : "Current signal coverage unavailable. Check the worker and feed."}
+            </p>
+          )}
+          {book.skipped && (
+            <p>
+              Last skip · {book.members.find((m) => m.draft === book.skipped?.member)?.name} ·{" "}
+              {time(book.skipped.source_ms)} · {book.skipped.reason}
+            </p>
+          )}
           {book.members.map((m) => (
             <div key={m.draft} className="grid gap-2 border-l-2 pl-3">
+              {m.strategy_run && (
+                <p>
+                  Strategy run · <bdi>{m.strategy_run}</bdi>
+                </p>
+              )}
               <p>
                 <strong>
                   {m.name} · r{m.revision}
@@ -215,7 +257,7 @@ export function Orders({ subject }: { subject: Subject }) {
               <p>{m.leader}</p>
               <div className="flex gap-2 flex-wrap">
                 <Button
-                  disabled={blocked || m.held}
+                  disabled={blocked || m.held || !!book.automatic}
                   onClick={() => review.run({ draft: m.draft, terms: m.terms })}
                 >
                   Review copy · {m.name}
@@ -227,6 +269,28 @@ export function Orders({ subject }: { subject: Subject }) {
                 >
                   {m.held ? "Leader held" : "Pause leader"} · {m.name}
                 </Button>
+                {m.strategy_run &&
+                  book.members.find((x) => x.strategy_run === m.strategy_run) === m && (
+                    <>
+                      <Button
+                        variant="outline"
+                        disabled={
+                          busy ||
+                          book.members.every((x) => x.strategy_run !== m.strategy_run || x.held)
+                        }
+                        onClick={() => stop("strategy", "pause", null, m.strategy_run)}
+                      >
+                        Pause strategy · {m.name}
+                      </Button>
+                      <Button
+                        variant="outline"
+                        disabled={busy}
+                        onClick={() => stop("strategy", "stop", null, m.strategy_run)}
+                      >
+                        Stop strategy · {m.name}
+                      </Button>
+                    </>
+                  )}
               </div>
             </div>
           ))}
@@ -236,10 +300,10 @@ export function Orders({ subject }: { subject: Subject }) {
               disabled={busy || book.members.every((m) => m.held)}
               onClick={() => stop("strategy", "pause")}
             >
-              Pause strategy
+              {book.members.some((m) => m.strategy_run) ? "Pause all strategies" : "Pause strategy"}
             </Button>
             <Button variant="outline" disabled={busy} onClick={() => stop("strategy", "stop")}>
-              Stop strategy
+              {book.members.some((m) => m.strategy_run) ? "Stop all strategies" : "Stop strategy"}
             </Button>
           </div>
         </>
@@ -387,12 +451,44 @@ export function Orders({ subject }: { subject: Subject }) {
             Reserved {r.reserve} pUSD
           </h3>
           <Terms order={r} />
+          {r.strategy_run && (
+            <p>
+              Strategy run · <bdi>{r.strategy_run}</bdi>
+            </p>
+          )}
+          {r.run !== book.run && (
+            <p>
+              Earlier run · <bdi>{r.run}</bdi> · Included in account limits
+            </p>
+          )}
           <p>Available at review {r.available} pUSD. Check funds for a current reading.</p>
           {r.status === "reserved" && (
             <p>
               Awaiting dispatch. A replacement writer cannot send an earlier reservation. Stop
               account increases to withhold unsent work, then check this intent again.
             </p>
+          )}
+          {r.status === "reserved" && r.unit === "pUSD" && (
+            <Button
+              className="w-fit"
+              variant="outline"
+              disabled={busy}
+              onClick={() =>
+                commit.run({
+                  action: "cancel",
+                  subject,
+                  mandate: book.mandate,
+                  intent: r.intent,
+                  control: book.revision,
+                  operation: id(),
+                })
+              }
+            >
+              Cancel unsent buy
+            </Button>
+          )}
+          {r.status === "withheld" && (
+            <p>Withheld before dispatch. No venue cancellation was needed.</p>
           )}
           {r.status === "disputed" && (
             <Alert>
@@ -421,8 +517,9 @@ export function Orders({ subject }: { subject: Subject }) {
           </p>
           {r.fills.map((f) => (
             <p key={f.trade}>
-              {f.kind} · {f.quantity} shares at {f.price} pUSD · Fee {f.fee} · Cost {f.cost} pUSD ·
-              Order {f.venue_order} · Trade {f.trade}
+              {f.kind} · {f.quantity} shares at {f.price} pUSD · Fee {f.fee} ·{" "}
+              {f.side === "SELL" ? "Net proceeds" : "Cost"} {f.cost} pUSD · Order {f.venue_order} ·
+              Trade {f.trade}
             </p>
           ))}
           {!["reserved", "withheld"].includes(r.status) && (

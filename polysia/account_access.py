@@ -33,6 +33,9 @@ class Identity(Strict):
 
 
 class Access(Identity):
+    # A connection may not yet have an execution account. Keep refusals with
+    # the original grant so a delayed first confirmation cannot create one.
+    withdrawn_allocations: list[Identifier] | None = Field(default=None, exclude_if=is_none, max_length=128)
     nickname: Name | None = Field(default=None, exclude_if=is_none)
     delegation: Literal["CLOB", "ALL"] | None = Field(default=None, exclude_if=is_none)
     upstream_expiry: Time | None = Field(default=None, exclude_if=is_none)
@@ -162,6 +165,9 @@ class ControlledFunds(Strict):
     revision: int
     available: Money
     unposted: Money
+    debit_limit: Money
+    fee_limit: Money
+    instructions_left: Annotated[int, Field(ge=0)]
     uncommitted_shares: Annotated[list[Holding], Field(max_length=100)]
 
 

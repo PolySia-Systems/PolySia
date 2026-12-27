@@ -570,7 +570,29 @@ class InstalledOwner(TestCase):
             return self.client.post("/api/allocation-result",json=plan["subject"])
         def confirm(**changes):
             return self.client.post("/api/allocation-confirm",json=confirmation|changes)
+        def resolve(request):
+            return self.client.post("/api/allocation-resolve",json=dict(subject=plan["subject"],request=request))
         funds = SimpleNamespace(source=True,closed_only=True,observed=datetime.now(UTC).isoformat())
+        from threading import Event
+        arrived, release = Event(), Event()
+        def delayed_confirmation(*args):
+            arrived.set()
+            self.assertTrue(release.wait(10))
+            return funds
+        missing = ref()
+        with patch.object(self.peer,"read",side_effect=delayed_confirmation),ThreadPoolExecutor(1) as pool:
+            funds.closed_only = False
+            late = pool.submit(confirm,request=missing)
+            self.assertTrue(arrived.wait(10))
+            try:
+                withdrawn = resolve(missing).json()
+                self.assertEqual(withdrawn["status"],"withdrawn")
+                self.assertEqual(withdrawn,resolve(missing).json())
+            finally:
+                release.set()
+            self.assertEqual(late.result().status_code,409)
+            self.assertIsNone(result().json()["accepted"])
+            funds.closed_only = True
         with patch.object(self.peer,"read",return_value=funds):
             self.assertEqual(confirm().status_code,409)
             funds.closed_only = False
@@ -590,6 +612,10 @@ class InstalledOwner(TestCase):
             self.assertEqual(confirm(plan=different).status_code,409)
             self.assertEqual(confirm(mandate=ref()).status_code,409)
         accepted = result().json()
+        self.assertEqual(resolve(confirmation["request"]).json()["accepted"],accepted["accepted"])
+        self.assertEqual(resolve(missing).json(),withdrawn)
+        self.assertEqual(confirm(request=missing).status_code,409)
+        self.assertEqual(confirm(request=ref()).status_code,409)
         self.assertEqual(accepted["accepted"],dict(review=receipt,request=confirmation["request"]))
         self.assertEqual(accepted["control"],"check_orders")
         with connect() as db:
@@ -615,6 +641,8 @@ class InstalledOwner(TestCase):
         # Six unfilled shares at 0.50 consume 3 of 12. The two sale assets
         # independently retain 2 - 1.25 and 0.75 - 0.25 uncommitted shares.
         self.assertEqual(Decimal(capacity["available"]),Decimal(9))
+        self.assertEqual((Decimal(capacity["debit_limit"]),Decimal(capacity["fee_limit"]),
+                          capacity["instructions_left"]),(6,Decimal("0.10"),4))
         self.assertEqual({r["asset"]:Decimal(r["shares"]) for r in capacity["uncommitted_shares"]},
                          {"12":Decimal("0.75"),"45":Decimal("0.5")})
         for change in (dict(orders=None),dict(closed_only=True),dict(closed_only=None)):
@@ -658,6 +686,7 @@ class InstalledOwner(TestCase):
         current = self.client.post("/api/orders",json=plan["subject"]).json()
         self.assertEqual((current["revision"],current["manual"],current["members"],current["records"]),(3,True,[],[]))
         self.assertEqual(result().json()["accepted"]["request"],replacement["request"])
+        self.assertEqual(resolve(confirmation["request"]).json()["accepted"],accepted["accepted"])
         paused = control|dict(operation=ref(),mandate=replacement["mandate"],revision=3)
         self.assertEqual(self.client.post("/api/order-control",json=paused).status_code,200)
         # A stop wins while both prospective successors are outside the account lock.
@@ -696,6 +725,114 @@ class InstalledOwner(TestCase):
             execution_recovery.verify(db,ledger,self.lifetime,0,grants)
             ledger["events"][0]["evidence"]["allocation"]["review"]["plan"]["fees"] = "0.20"
             with self.assertRaisesRegex(ValueError,"Allocation"):
+                execution_recovery.verify(db,ledger,self.lifetime,0,grants)
+
+    def test_automatic_decision_settles_once_and_a_successor_keeps_the_ledger(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from types import SimpleNamespace
+        from time import time_ns
+        from polysia import execution as orders, execution_host as host, execution_worker as worker
+        from polysia import execution_orders as desk, execution_recovery
+        from tests import installed_orders as venue
+        from tests.research_fixture import save_draft, save_selection
+        from tests.test_execution import ref
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        self.enterContext(patch.object(host,"PROOFS",root))
+        self.enterContext(patch.object(venue,"ROOT",root))
+        writer = ref()
+        self.enterContext(patch.object(host,"writer_session",return_value=writer))
+        self.app.state.controlled = venue_host = host.Host()
+        self.peer.actor = venue_host.actor
+        row = self.add(A)
+        def cleanup():
+            with connect() as db:
+                for table in ("execution_events","execution_intents","execution_accounts"):
+                    db.execute("DELETE FROM "+table+" WHERE wallet=%s",(A,))
+        self.addCleanup(cleanup)
+        subject = account_access.Subject(**self.subject(row))
+        leader = "0x77888888"+uuid4().hex
+        save_selection(dict(address=leader,name="Fjord"))
+        draft = save_draft(dict(id=ref(),revision=0,name="Fjord",address=leader,
+            budget_usd="10.01",entry_usd="1.52",policy="exit_on_later_sale"))
+        member = dict(draft=draft["id"],revision=draft["revision"],terms=draft["terms_id"],
+                      weight="100",leader=leader)
+        plan = dict(subject=subject.model_dump(),maximum="10.00",fees="0.10",automatic=True,
+                    reductions=True,members=[member])
+        def publish(suffix,body):
+            (root/(row["session"]+suffix)).write_text(json.dumps(body))
+        def offer(generation):
+            limit = dict(mandate=ref(),run=ref(),route=ref(),generation=generation,asset="8090",
+                manual=True,automatic=True,reductions=True,writer=writer,host_intervention=True,
+                expires_ms=time_ns()//1_000_000+900000,entries=4,per_order="6.00")
+            publish(".permission",dict(transport="disconnected",installation=self.lifetime,
+                release=orders.installed_release()["source_revision"],operation=row["operation"],signer=row["signer"],
+                wallet=A,session=row["session"],maximum="10.01",fees="0.10",limit=limit))
+            return self.client.post("/api/allocation-review",json=plan).json()
+        def confirm(review):
+            body = dict(request=ref(),reference=review["reference"],plan=plan,mandate=review["controlled"]["mandate"])
+            funds = SimpleNamespace(source=True,closed_only=False,observed=datetime.now(UTC).isoformat())
+            with patch.object(self.peer,"read",return_value=funds):
+                result = self.client.post("/api/allocation-confirm",json=body)
+                self.assertEqual(result.status_code,200)
+                self.assertEqual(self.client.post("/api/allocation-confirm",json=body).json(),result.json())
+            return body
+        def pause(approval,revision):
+            response = self.client.post("/api/order-control",json=dict(subject=plan["subject"],scope="account",
+                action="pause",operation=ref(),mandate=approval["mandate"],revision=revision,member=None))
+            self.assertEqual(response.status_code,200)
+
+        first = confirm(offer(1))
+        peer = venue_host.receiver(subject)
+        venue.publish("market")
+        observed = json.loads((root/(row["session"]+".market")).read_text())
+        observation = dict(mandate=peer.grant.reference,route=peer.grant.route,wallet=A,operation=row["operation"],
+            revision=1,observed=datetime.now(UTC).isoformat(),complete=True,permitted=True,closed_only=False,
+            cash="12",reserved="3",usable="9",orders=[dict(order_id="outside",asset="12",side="BUY",
+                price="0.50",original="8",matched="2")],holdings=[],debited=[],
+            quote=observed["venue"],signals=observed["signals"])
+        event = observed["signals"][draft["id"]]
+        publish(".wallet",observation|dict(signals={draft["id"]:event|dict(source_ms=peer.grant.activation_ms)}))
+        worker.monitor()
+        self.assertEqual(desk.pending(writer=writer),[])
+        publish(".wallet",observation)
+        worker.monitor()
+        worker.monitor()
+        identity, = desk.pending(writer=writer)
+        def dispatch(order,gate):
+            gate.authorize(order,identity,order["size"],order["limit"])
+            venue.accept(identity,dict(wallet=A,signature=3,side="BUY",token="8090",tif="FAK",
+                maker=int(Decimal(order["signed"]["amount"])*10**6),
+                taker=int(Decimal(order["size"])*10**6)),"accept",market_fees=True)
+        desk.deliver(venue_host.receiver(subject),identity,dispatch)
+        pause(first,1)
+        self.assertNotIn("controlled",offer(2))
+        delivered = json.loads((root/(identity+".venue")).read_text())
+        for kind in ("native","report"):
+            (root/(identity+"."+kind)).write_text(json.dumps(delivered[kind]))
+        worker.readback()
+        second = confirm(offer(2))
+        self.assertNotEqual(first["mandate"],second["mandate"])
+        worker.monitor()
+        self.assertFalse(desk.pending(writer=writer))
+        current = desk.report(venue_host.receiver(subject),subject)
+        earlier, = current.records
+        self.assertEqual((earlier.status,earlier.mandate),("closed",first["mandate"]))
+        self.assertEqual(Decimal(current.committed),Decimal(earlier.fills[0].cost))
+        self.assertGreater(Decimal(earlier.fills[0].fee),0)
+        self.peer.fence = orders.restrict_connection
+        disconnected = self.change(row,"disconnect")
+        self.assertEqual(disconnected.status_code,200)
+        with connect() as db:
+            ledger = execution_recovery.ledger(db)
+            for group in ledger.values():
+                group[:] = [item for item in group if item["wallet"]==A]
+            grants = {row["operation"]:(self.peer.actor,disconnected.json())}
+            execution_recovery.verify(db,ledger,self.lifetime,0,grants)
+            old = next(e["evidence"]["previous"] for e in ledger["events"] if "previous" in e["evidence"])
+            old["monitor"] = ref()
+            with self.assertRaises(ValueError):
                 execution_recovery.verify(db,ledger,self.lifetime,0,grants)
 
     def test_order_report_failure_after_commit_requires_original_intent_readback(self):

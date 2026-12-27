@@ -8,18 +8,20 @@ import {
   activate,
   allocation,
   decision,
+  resolveDecision,
   type AllocationRequest,
   type AllocationReview,
 } from "../data/allocation"
 import type { Saved } from "../data/requests"
 
 const valid = /^\d{1,7}(?:\.\d{1,6})?$/
-type Picked = { saved: Saved; weight: string }
+type Picked = { saved: Saved; weight: string; separate?: boolean }
 function assess(
   picks: Picked[],
   account: { wallet: string; signer: string },
   cap: string,
-  fees: string
+  fees: string,
+  automatic: boolean
 ) {
   const maximum = dollars(cap)
   if (!maximum)
@@ -46,10 +48,13 @@ function assess(
         "."
       )
     }
-    if (saved.policy !== "hold_to_resolution" || saved.rules?.stop_loss || saved.rules?.take_profit)
+    if (
+      !automatic &&
+      (saved.policy !== "hold_to_resolution" || saved.rules?.stop_loss || saved.rules?.take_profit)
+    )
       return (
         saved.name +
-        " requires a supported exit route. Choose hold to resolution without exit triggers."
+        " requires a monitored exit route. Review automatic copy or choose hold to resolution without exit triggers."
       )
     if (saved.sizing && saved.sizing.mode !== "fixed")
       return saved.name + " requires a hard quantity bound. Choose a fixed amount."
@@ -65,10 +70,12 @@ export function useAllocation(saved: Saved | undefined, drafts: Saved[]) {
   const [picks, select] = useState<Picked[]>(saved ? [{ saved, weight: "100" }] : [])
   const [cap, limit] = useState(saved?.budget_usd ?? "")
   const [fees, setFees] = useState("")
+  const [monitor, authorize] = useState("")
   const [request, freeze] = useState<AllocationRequest>()
   const [present, online] = useState(navigator.onLine)
   useEffect(() => {
     function offline() {
+      authorize("")
       freeze(undefined)
       choose("")
       online(false)
@@ -124,17 +131,34 @@ export function useAllocation(saved: Saved | undefined, drafts: Saved[]) {
           d.address === s.address
       )
   )
+  const scopeId = JSON.stringify(subject)
+  const automatic = !!subject && monitor === scopeId && picks.length > 0
+  const reductions = picks.some(
+    ({ saved }) =>
+      saved.policy !== "hold_to_resolution" || saved.rules?.stop_loss || saved.rules?.take_profit
+  )
   const reason = changed
     ? "Saved terms changed. Reopen the current drafts."
     : row
-      ? assess(picks, row, cap, fees)
+      ? assess(picks, row, cap, fees, automatic)
       : undefined
+  const grouped = automatic && picks.some((pick) => pick.separate)
+  let anchor = picks[0]?.saved.id
+  const groups: Record<string, string> = {}
+  for (const { saved, separate } of picks) {
+    if (separate) anchor = saved.id
+    groups[saved.id] = anchor
+  }
+  if (monitor && !automatic) authorize("")
   const plan =
     subject && !reason
       ? {
           subject,
           maximum: dollars(cap)!.value,
           fees,
+          ...(automatic ? { automatic: true as const } : {}),
+          ...(reductions ? { reductions: true as const } : {}),
+          ...(grouped ? { groups } : {}),
           members: picks.map(({ saved: d, weight }) => ({
             draft: d.id,
             revision: d.revision,
@@ -171,6 +195,15 @@ export function useAllocation(saved: Saved | undefined, drafts: Saved[]) {
       (record?.data.control === "paused" || record?.data.control === "expired")
     : !book && !accepted
   const [submitted, mark] = useState<AllocationReview>()
+  const [outcome, resolved] = useState<Awaited<ReturnType<typeof resolveDecision>>>()
+  const resolve = useAction(async () => {
+    if (!subject || !key || !pending || journal.current(key) !== pending) return
+    const data = await resolveDecision(subject, pending)
+    freeze(undefined)
+    resolved(data)
+    await Promise.all([result.refetch(), directory.refetch()])
+    journal.resolve(key, pending)
+  })
   const confirm = useAction(async (receipt: AllocationReview) => {
     if (
       !fresh ||
@@ -184,6 +217,7 @@ export function useAllocation(saved: Saved | undefined, drafts: Saved[]) {
       throw new Error("Review this account again.")
     const request = crypto.randomUUID()
     if (!journal.begin(key, request)) throw new Error("Check the original mandate.")
+    resolved(undefined)
     mark(receipt)
     try {
       await activate(receipt, request)
@@ -207,6 +241,8 @@ export function useAllocation(saved: Saved | undefined, drafts: Saved[]) {
     result,
     receipt: record?.data,
     unresolved: !!pending && pending !== accepted?.request,
+    resolve,
+    outcome: outcome && outcome.subject.session === row?.session ? outcome : undefined,
     eligible,
     canConfirm: !!key && pending === "" && !result.isFetching && eligible,
     choices,
@@ -216,6 +252,9 @@ export function useAllocation(saved: Saved | undefined, drafts: Saved[]) {
     cap,
     fees,
     reason,
+    automatic,
+    groups,
+    monitor: (enabled: boolean) => edit(() => authorize(enabled ? scopeId : "")),
     plan,
     choose: (value: string) => edit(() => choose(value)),
     update: (next: Picked[]) => edit(() => select(next)),

@@ -91,21 +91,43 @@ def supervise(root, launch, stopping, *, refresh=None):
 
 def run_queue(clock,writer,launch,stopping,refresh):
     done = Event()
+    ready = Event()
+    def observe():
+        # A slow native process must not suspend corrections or other wallets'
+        # monitoring. Only the main loop below can launch an order.
+        try:
+            while not done.is_set() and not stopping.is_set():
+                try:
+                    refresh()
+                    ready.set()
+                except psycopg.Error:
+                    ready.clear()
+                done.wait(.5)
+        finally:
+            done.set()
     def beat():
         while not done.wait(1):
-            os.utime(clock.fileno())
+            if ready.is_set():
+                os.utime(clock.fileno())
+    observer = Thread(target=observe,daemon=True) if refresh else None
+    if observer:
+        observer.start()
+    else:
+        ready.set()
     pulse = Thread(target=beat,daemon=True)
     pulse.start()
     after = 0
     try:
-        while not stopping.is_set():
+        while not stopping.is_set() and not done.is_set():
+            if not ready.wait(.5):
+                continue
             try:
-                if refresh:
-                    refresh()
                 page = orders.pending_window(writer=writer,after=after)
                 for after,identity in page:
-                    if stopping.is_set():
+                    if stopping.is_set() or done.is_set():
                         return
+                    if not ready.is_set():
+                        break
                     try:
                         launch(identity)
                     except (subprocess.SubprocessError, OSError, ValueError, WorkspaceError):
@@ -120,6 +142,8 @@ def run_queue(clock,writer,launch,stopping,refresh):
     finally:
         done.set()
         pulse.join()
+        if observer:
+            observer.join()
 
 
 def launch(identity):
@@ -132,25 +156,90 @@ def readback(after=None):
     with connect() as db:
         rows = db.execute("""SELECT i.id::text,i.approved FROM execution_intents i
             JOIN execution_accounts a USING(wallet)
+            JOIN account_access c ON (c.wallet,c.lifetime,c.actor)=(a.wallet,a.lifetime,a.owner_ref)
+              AND NOT c.archived AND c.operation::text=i.approved->>'grant_revision'
+              AND c.evidence->>'session'=i.approved#>>'{subject,session}'
+              AND c.evidence->>'status'='readable' AND c.evidence->>'paused'='false'
             WHERE i.status IN ('uncertain','partial','settling','disputed','closed')
               AND a.owner_ref=%s AND i.approved->>'environment'='provider'
               AND (%s::uuid IS NULL OR i.id>%s::uuid)
             ORDER BY i.id LIMIT 16""",(host.Host.actor,after,after)).fetchall()
+    # Inspect *both* independent observations, even after settlement. Check the
+    # resulting references in one read before acquiring any wallet locks.
+    pending = {}
     for identity,approval in rows:
         try:
             recorded = execution.access.Subject.model_validate(approval["subject"])
-            peer = host.Host().receiver(recorded,original_grant=approval["grant_revision"])
-            subject = peer.subject
-            reply = execution.ProviderReadback.model_validate(peer.readback(subject,identity))
-            native = orders.NativeLink.model_validate(peer.native_receipt(subject,identity))
-            proof = execution.instance_stamp(subject.lifetime,"readback",identity,
+            reply = execution.ProviderReadback.model_validate(host.read(identity,".report"))
+            native = orders.NativeLink.model_validate(host.read(identity,".native"))
+            proof = execution.instance_stamp(recorded.lifetime,"readback",identity,
                                              [reply.model_dump(),native.model_dump()])
             operation = str(UUID(proof[:32],version=4))
-            orders.recover(peer, orders.ReconcileOrder(subject=subject,mandate=approval["mandate"],
+            pending[identity] = recorded,approval["grant_revision"],operation,native,reply
+        except (ValueError,WorkspaceError):
+            continue
+    if pending:
+        with connect() as db:
+            for identity,wallet,reference in db.execute("""SELECT intent::text,wallet,reference
+                    FROM execution_events WHERE wallet=ANY(%s) AND reference=ANY(%s)""",
+                    ([r.wallet for r,*_ in pending.values()],
+                     ["reconcile:"+row[2] for row in pending.values()])):
+                row = pending.get(identity)
+                if row and row[0].wallet==wallet and reference=="reconcile:"+row[2]:
+                    del pending[identity]
+    for identity,(recorded,original,operation,native,reply) in pending.items():
+        try:
+            peer = host.Host().receiver(recorded,original_grant=original)
+            subject = peer.subject
+            orders.recover(peer, orders.ReconcileOrder(subject=subject,mandate=peer.grant.reference,
                            intent=identity,action="reconcile",operation=operation),evidence=(native,reply))
         except (ValueError,WorkspaceError):
             continue
     return rows[-1][0] if len(rows)==16 else None
+
+
+def monitor(after=""):
+    """Read only active grants for this writer. Never infer consent from a heartbeat."""
+    writer = host.writer_session(host.WRITER)
+    if not writer:
+        return ""
+    with connect() as db:
+        targets = db.execute("""SELECT e.wallet,e.lifetime::text,a.evidence,e.policy
+            FROM execution_accounts e JOIN account_access a
+              ON (a.wallet,a.lifetime,a.actor)=(e.wallet,e.lifetime,e.owner_ref)
+            WHERE e.owner_ref=%s AND e.wallet>%s AND NOT e.stopped AND NOT e.paused
+              AND e.policy->>'monitor'=%s AND e.policy->>'environment'='provider'
+              AND e.policy->>'session'=a.evidence->>'session' AND NOT a.archived
+              AND a.evidence->>'status'='readable' AND a.evidence->>'paused'='false'
+            ORDER BY e.wallet LIMIT 16""",(host.Host.actor,after,writer)).fetchall()
+    for wallet,lifetime,evidence,policy in targets:
+        try:
+            row = execution.access.Access.model_validate(evidence)
+            grant = execution.ImmediateMandate.model_validate(policy)
+            if grant.expires_ms<=time.time_ns()//1_000_000:
+                continue
+            subject = execution.access.Subject(wallet=wallet,lifetime=lifetime,session=row.session,
+                                               revision=row.revision)
+            peer = host.Receiver(row,subject,grant)
+            observed = peer.observe()
+            candidates = {execution.copy_identity(subject,grant,k,s):(k,s)
+                for k,s in observed.signals.items() if k in grant.strategies and (s.side=="TICK" or s.complete)
+                and grant.activation_ms<s.source_ms<=s.received_ms}
+            if not candidates:
+                continue
+            with connect() as db:
+                keys = [prefix+i for i in candidates for prefix in ("approved:","skip:","refused:")]
+                for reference, in db.execute("""SELECT reference FROM execution_events
+                        WHERE wallet=%s AND reference=ANY(%s)""",(wallet,keys)):
+                    candidates.pop(reference.partition(":")[2],None)
+            for draft,signal in sorted(candidates.values(),key=lambda item:(item[1].source_ms,item[0])):
+                try:
+                    orders.follow(peer,draft,signal)
+                except (ValueError,WorkspaceError,psycopg.Error):
+                    continue
+        except (ValueError,WorkspaceError,psycopg.Error):
+            continue
+    return targets[-1][0] if len(targets)==16 else ""
 
 
 @contextmanager
@@ -163,9 +252,11 @@ def supervision():
 
     def supervise_orders():
         cursor = None
+        wallet = ""
         def refresh():
-            nonlocal cursor
+            nonlocal cursor,wallet
             cursor = readback(cursor)
+            wallet = monitor(wallet)
         try:
             supervise(host.WRITER,launch,stopping,refresh=refresh)
         except (ImportError,RuntimeError,ValueError,OSError):

@@ -246,13 +246,14 @@ def verify_admissions(events, intents, grant):
 
 
 def provider_claim(a, intent, key, grant, subject, owner, receipts, control, generation, entry, held):
-    """Validate the immutable buy and its units. Restoration can never re-arm a receiver."""
+    """Validate the immutable instruction and its units. Restoration cannot re-arm a receiver."""
     draft, order, venue = intent["draft"], a["order"], a["venue"]
     quote = orders.ImmediateQuote.model_validate({k:v for k,v in venue.items() if k != "signal"})
     recorded = Subject.model_validate(a["subject"])
     require(recorded.model_copy(update={"revision":subject.revision})==subject
             and 0<recorded.revision<subject.revision and a["wallet"]==grant.wallet
             and a["environment"]=="provider" and a["mode"]=="live" and a["currency"]=="pUSD"
+            and (not grant.monitor or a["writer"]==grant.monitor)
             and a["grant_revision"]==owner.operation and a["mandate"]==grant.reference and a["run"]==grant.run
             and a.get("mandate_expires_ms",grant.expires_ms)==grant.expires_ms
             and ("writer" not in a or orders.canonical_id(a["writer"]))
@@ -266,17 +267,20 @@ def provider_claim(a, intent, key, grant, subject, owner, receipts, control, gen
             and order["book"]["source_ms"]<=order["book"]["received_ms"]<=quote.earliest_ms
             and quote.latest_ms-order["book"]["source_ms"]<=orders.pricing.MAX_DELAY_MS
             and quote.book.model_dump(exclude_unset=True)==order["book"]
-            and quote.asset==order["asset"] and quote.asset in grant.assets and order["side"]=="BUY"
+            and quote.asset==order["asset"] and quote.asset in grant.assets
             and orders.condition_key(quote.condition)==order["condition"]==a["condition"]
             and order["protocol"]==quote.protocol and order["neg_risk"] is quote.neg_risk
             and order["fee_rate"]==quote.fee_rate and order["tick"]==order["book"]["tick"]
             and order["minimum"]==order["book"]["minimum"],"Invalid provider market")
     size,limit = D(order["size"]),D(order["limit"])
     _,amount = orders.signed_quantity(a)
-    fee = (amount*D(quote.fee_rate)).quantize(orders.pricing.MICRO,rounding="ROUND_CEILING")
+    sale = order["side"]=="SELL"
+    fee = (orders.maximum_fee(size,limit,D(quote.fee_rate),True) if sale else
+           (amount*D(quote.fee_rate)).quantize(orders.pricing.MICRO,rounding="ROUND_CEILING"))
     require(fee==D(a["max_fee"]) and 0<=D(quote.fee_rate)<=1
-            and amount+fee==D(a["reserve"])<=D(a["available"]) and limit%D(order["tick"])==0
-            and size>=D(order["minimum"]) and prices["ask"]<=limit<1, "Invalid provider economics")
+            and (D(a["reserve"])==0 and draft and a.get("opening") and 0<limit<=prices["bid"] if sale else
+                 amount+fee==D(a["reserve"])<=D(a["available"]) and prices["ask"]<=limit<1 and not a.get("opening"))
+            and size>=D(order["minimum"]) and limit%D(order["tick"])==0, "Invalid provider economics")
     if draft is None:
         manual = orders.ManualBuy.model_validate(a["instruction"])
         require(a["origin"]=="manual" and "draft" not in a and "signal" not in venue and grant.manual
@@ -285,39 +289,57 @@ def provider_claim(a, intent, key, grant, subject, owner, receipts, control, gen
                 and amount+fee<=D(manual.maximum),"Invalid manual order")
         return "manual",manual.id
     terms = a["terms"]
-    signal = orders.SourceTrade.model_validate(venue["signal"])
+    signal = (orders.SourceClock if venue["signal"]["side"]=="TICK" else orders.SourceTrade).model_validate(venue["signal"])
+    require(not grant.monitor or key==orders.copy_identity(subject,grant,draft,signal),
+            "Monitored action identity changed")
     rules = terms.get("rules",{})
-    price,issue = orders.pricing.executable_price(dict(venue["signal"],received_ms=quote.latest_ms),
-                                                order["book"],one_sided=False,rules=rules)
     allocation = (D(grant.maximum)*D(grant.weights[draft])/100).quantize(D(".01"),rounding="ROUND_DOWN")
     require(a["origin"]=="copy" and draft not in held and None not in held
+            and a.get("strategy_run")== (grant.strategy_run(draft) if grant.groups else None)
             and a["draft"]==draft==terms["id"] and a["revision"]==terms["revision"]
             and orders.terms_id(terms)==a["terms_id"]==receipts.get((draft,a["revision"]))==grant.strategies[draft]
-            and not issue and price==limit and not orders.policy.entry_issue(
-                rules or {"age_seconds":30},venue["signal"],quote.earliest_ms,quote.latest_ms)
-            and terms["policy"]==orders.policy.HOLD_TO_RESOLUTION and not orders.policy.protective(rules)
+            and ("reduce" in grant.actions and grant.monitor or
+                 terms["policy"]==orders.policy.HOLD_TO_RESOLUTION and not orders.policy.protective(rules))
             and (not terms.get("sizing") or terms["sizing"]["mode"]=="fixed")
-            and orders.pricing.fixed_entry(D(terms["entry_usd"]),limit,rate=D(quote.fee_rate))[0]==size
-            and D(a["allocation"])==allocation<=D(terms["budget_usd"]) and amount+fee<=D(terms["entry_usd"])<=allocation
+            and D(a["allocation"])==allocation<=D(terms["budget_usd"])
             and signal.leader==terms["address"] and signal.leader not in (grant.signer,grant.wallet)
-            and signal.id==a["source_action"] and signal.asset==quote.asset and signal.complete is True
-            and signal.side=="BUY" and grant.activation_ms<signal.source_ms<=signal.received_ms<=quote.earliest_ms
+            and signal.id==a["source_action"] and signal.asset==quote.asset
+            and (signal.side=="TICK" or signal.complete is True) and (signal.side!="BUY")==sale
+            and grant.activation_ms<signal.source_ms<=signal.received_ms<=quote.earliest_ms
             and orders.outcome_key(venue["signal"])==orders.outcome_key(venue),"Invalid copy order")
+    if not sale:
+        price,issue = orders.pricing.executable_price(dict(venue["signal"],received_ms=quote.latest_ms),
+                                                    order["book"],one_sided=False,rules=rules)
+        require(not issue and price==limit and not orders.policy.entry_issue(
+                rules or {"age_seconds":30},venue["signal"],quote.earliest_ms,quote.latest_ms)
+                and orders.pricing.fixed_entry(D(terms["entry_usd"]),limit,rate=D(quote.fee_rate))[0]==size
+                and amount+fee<=D(terms["entry_usd"])<=allocation, "Invalid entry size or price")
     return draft,signal.leader,signal.id
 
 
-def verify_provider_limits(events,intents,grant):
+def verify_provider_limits(events,intents,grant,chain=None):
     # Match the operational ledger at each decision, including matched but
     # unsettled fills. A terminal order releases only its unused remainder.
     reserves, fills = {}, defaultdict(dict)
     dispatched, terminal, disputes = set(), set(), set()
+    def portfolio():
+        return [(i,intents[i]["draft"],"closed" if i in terminal else "reserved",r,intents[i]["approved"])
+                for i,r in reserves.items()]
     for row in events:
         key, entry = row["intent"],row["evidence"]
-        if entry["kind"] in ("approved","dispatch"):
+        if entry["kind"] in ("approved","dispatch","provision"):
             require(not disputes and dispatched==terminal and
                     not any(f["kind"]=="fill" for group in fills.values() for f in group.values()),
                     "Unresolved provider order at admission")
-        if entry["kind"] in ("hold_copy","control"):
+        if entry["kind"]=="provision":
+            successor = chain[row["reference"]]
+            require(not any(reserves.values()) and (not reserves or
+                    (len(reserves)<successor.entries<=grant.entries and D(successor.fees)<=D(grant.fees)
+                    and sum(D(intents[i]["approved"]["max_fee"]) for i in reserves)<=D(successor.fees)
+                    and orders.turnover(portfolio(),fills)<D(successor.maximum))),
+                    "Unsettled order or wider successor limit")
+            grant = successor
+        elif entry["kind"] in ("hold_copy","control"):
             for removed in entry["withheld"]:
                 reserves.pop(removed)
             if entry["kind"]=="control" and entry["request"]["action"]=="tighten":
@@ -336,7 +358,16 @@ def verify_provider_limits(events,intents,grant):
             active = {i:orders.commitment(i, reserve, fills) for i,reserve in reserves.items()}
             used = sum(active.values())
             require(len(active)<grant.entries,"Provider order count exceeded")
-            orders.check_limits(grant, False, amount, D(approved["max_fee"]),used=used,traded=used,
+            sale = approved["order"]["side"]=="SELL"
+            if sale:
+                venue = approved["venue"]
+                quote = orders.ImmediateQuote.model_validate({k:v for k,v in venue.items() if k!="signal"})
+                size,limit,fee,fields = orders.exit_terms(portfolio(),fills,grant,approved["draft"],venue["signal"],quote)
+                require(all(approved[k]==v for k,v in fields.items()) and size==D(approved["order"]["size"])
+                        and limit==D(approved["order"]["limit"]) and fee==D(approved["max_fee"]),
+                        "Unverified reduction quantity or opening")
+            orders.check_limits(grant, sale, size if sale else amount, D(approved["max_fee"]),used=used,
+                traded=orders.turnover(portfolio(),fills),
                 fees=sum(D(intents[i]["approved"]["max_fee"]) for i in active))
             if grant.account_usd is not None:
                 require(used+amount<=D(grant.account_usd),"Account exposure exceeded")
@@ -356,45 +387,28 @@ def verify_provider_limits(events,intents,grant):
 
 
 def retired_permissions(events, grant, subject, actor, owner, receipts):
-    """Replay the unused prefix. No intent, stop, outside operator or widening can cross it."""
+    """Verify every link, then replay all of its orders under the original permission."""
     starts = [i for i,row in enumerate(events) if row["evidence"]["kind"]=="provision"]
     require(starts and starts[0]==0, "Original permission missing")
-    revision, prior, runs = 1, None, set()
-    retired, paused = None, False
-    for start, end in zip(starts,starts[1:]+[len(events)]):
+    chain, requests, runs = {}, set(), set()
+    for start,end in zip(starts,starts[1:]+[len(events)]):
         first = events[start]
         evidence = first["evidence"]
-        require(first["intent"] is None and evidence["revision"]==revision
-                and evidence["grant_revision"]==owner.operation and "allocation" in evidence,
-                "Unverified permission change")
         current = (orders.ImmediateMandate.model_validate(events[end]["evidence"]["previous"])
                    if end<len(events) else grant)
-        require(first["reference"]==current.reference and current.run not in runs,
-                "Retired run reused")
-        runs.add(current.run)
+        require(first["intent"] is None and evidence["grant_revision"]==owner.operation
+                and "allocation" in evidence and "terms" in evidence
+                and first["reference"]==current.reference and current.run not in runs
+                and current.reference not in chain and evidence["maximum"]==current.maximum,
+                "Unverified permission change")
         receipt = desk.checked_receipt(evidence,subject,owner,current)
-        require(receipt.review.replaces==prior, "Wrong predecessor")
-        if retired:
-            require(current.generation>retired.generation
-                    and (paused or retired.expires_ms<=current.activation_ms)
-                    and D(evidence["maximum"])<=D(retired.maximum), "Invalid successor permission")
-        if end==len(events):
-            return events[start:], revision
-        require("terms" in evidence and evidence["maximum"]==current.maximum, "Missing retired terms")
+        require(not receipt.request or receipt.request not in requests and
+                receipt.request not in (owner.withdrawn_allocations or []),"Reused or withdrawn decision")
+        requests.add(receipt.request)
         orders.verified_terms(current,evidence["terms"],receipts)
-        paused = False
-        for row in events[start+1:end]:
-            control = row["evidence"]
-            require(row["intent"] is None and control["kind"]=="control"
-                    and control["request"]==dict(action="pause",revision=revision,maximum=None,session=current.session)
-                    and control["operator"]==actor and control["paused"] and not control["stopped"]
-                    and control["revision"]==revision+1 and not control["withheld"]
-                    and orders.canonical_id(row["reference"]), "Retired authority has unresolved activity")
-            paused = True
-            revision += 1
-        retired = current
-        prior = desk.Retiring(mandate=current.reference,revision=revision)
-        revision += 1
+        runs.add(current.run)
+        chain[current.reference] = current
+    return chain
 
 
 def verify_account(account, events, intents, receipts, grants, depth):
@@ -408,13 +422,13 @@ def verify_account(account, events, intents, receipts, grants, depth):
     provision = first["evidence"]
     actor, access = grants.get(provision.get("grant_revision"), (None, None))
     initial = 1
+    chain = {}
     require("previous" not in provision, "Missing original permission")
     if provider and access and any(row["evidence"]["kind"]=="provision" for row in events[1:]):
         owner = Access.model_validate(access)
         subject = Subject(wallet=wallet,session=grant.session,lifetime=account["lifetime"],revision=owner.revision)
-        events, initial = retired_permissions(events,grant,subject,actor,owner,receipts)
-        first = events[0]
-        provision = first["evidence"]
+        chain = retired_permissions(events,grant,subject,actor,owner,receipts)
+        grant = chain[first["reference"]]
     require(first["intent"] is None and provision["kind"] == "provision" and first["reference"] == grant.reference
             and actor == account["owner_ref"] and access and access["wallet"] == wallet
             and access["signer"] == grant.signer and access["session"] == grant.session
@@ -426,9 +440,11 @@ def verify_account(account, events, intents, receipts, grants, depth):
     if "terms" in provision:
         require(provider, "Unexpected provider terms")
         orders.verified_terms(grant,provision["terms"],receipts)
+    require(not provider or not grant.monitor or "allocation" in provision, "Missing monitoring permission")
     if "allocation" in provision:
         require(provider, "Unexpected controlled allocation")
         receipt = desk.checked_receipt(provision,subject,owner,grant)
+        require(receipt.request not in (owner.withdrawn_allocations or []),"Withdrawn decision")
         require(bool(receipt.review.replaces)==(initial!=1),"Missing predecessor")
         require(all(receipts.get((m.draft,m.revision))==m.terms for m in receipt.review.plan.members),
                 "Missing allocation draft receipt")
@@ -437,28 +453,55 @@ def verify_account(account, events, intents, receipts, grants, depth):
     pending = set()
     recorded = set()
     history = {}
+    initial_grant = grant
+    replaceable = True
     for row in events[1:]:
         key, entry = row["intent"], row["evidence"]
         kind = entry["kind"]
-        if kind=="refused" and provider:
+        if kind=="provision" and provider:
+            successor = chain[row["reference"]]
+            receipt = desk.AllocationReceipt.model_validate(entry["allocation"])
+            require(not stopped and replaceable and not pending and not held
+                    and receipt.review.replaces==desk.Retiring(mandate=grant.reference,revision=revision)
+                    and (paused or grant.expires_ms<=successor.activation_ms)
+                    and entry["revision"]==revision+1 and successor.generation>generation
+                    and D(successor.maximum)<=D(maximum)
+                    and (grant.account_usd is None or D(successor.maximum)<=D(grant.account_usd)),
+                    "Unverified successor authority")
+            grant, paused = successor, False
+            provision = entry
+            revision, generation, maximum = revision+1, grant.generation, grant.maximum
+        elif kind=="refused" and provider:
             refused = entry["intent"]
             require(key is None and orders.canonical_id(refused) and refused not in intents
                     and row["reference"]=="refused:"+refused
                     and entry==dict(kind="refused",intent=refused,mandate=grant.reference),
                     "Refusal conflicts with a recorded order")
+        elif kind=="copy_skip" and provider:
+            skip = desk.SkippedCopy.model_validate(entry["skip"])
+            leader = provision["terms"][skip.member]["address"]
+            identity = orders.occurrence_id(subject,grant,skip.member,leader,skip.action)
+            require(key is None and grant.monitor and entry["mandate"]==grant.reference
+                    and row["reference"]=="skip:"+identity and identity not in intents
+                    and grant.activation_ms<skip.source_ms<grant.expires_ms,"Invalid skipped decision")
         elif kind=="hold_copy" and provider:
             member = entry["member"]
-            removed = {i for i in pending if intents[i]["draft"] and (not member or intents[i]["draft"]==member)}
+            strategy = entry.get("strategy")
+            affected = {k for k in grant.strategies if (not member or member==k)
+                        and (not strategy or strategy==grant.strategy_run(k))}
+            require(affected and (not strategy or grant.groups and not member),"Invalid strategy scope")
+            removed = {i for i in pending if intents[i]["draft"] in affected}
             require(key is None and entry["mandate"]==grant.reference and entry["run"]==grant.run
                     and entry["action"] in ("pause","stop") and (member is None or member in grant.strategies)
                     and orders.canonical_id(row["reference"]) and entry["withheld"]==sorted(removed),
                     "Unverified member intervention")
             pending.difference_update(removed)
-            held.add(member)
+            held.update(affected)
         elif kind == "control":
             request = entry["request"]
             orders.check_control(row["reference"], request["action"], request["maximum"], maximum)
             operator = entry.get("operator")
+            replaceable = replaceable and operator==actor and request["action"]=="pause"
             require((grant.host_intervention and request["action"] == "pause") if operator == "host" else operator == actor,
                     "Unauthorized control operator")
             require(key is None and request["revision"] == revision and entry["revision"] == revision + 1
@@ -530,7 +573,10 @@ def verify_account(account, events, intents, receipts, grants, depth):
                 if provider:
                     require(entry["at"]-original["order"]["book"]["source_ms"]<=orders.pricing.MAX_DELAY_MS,
                             "Expired provider book")
-                    if original["origin"]=="copy":
+                    if original.get("opening"):
+                        require(entry["at"]-original["venue"]["signal"]["source_ms"]<=orders.pricing.MAX_DELAY_MS,
+                                "Expired reduction source")
+                    elif original["origin"]=="copy":
                         require(not orders.policy.entry_issue(original["terms"].get("rules") or {"age_seconds":30},
                             original["venue"]["signal"],earliest,entry["at"]), "Expired leader action")
             if kind == "withheld":
@@ -589,7 +635,7 @@ def verify_account(account, events, intents, receipts, grants, depth):
     if provider:
         require(all(status in ("closed","withheld") and not reserve for _,_,status,reserve,_ in entries),
                 "Provider effects must be reconciled before recovery")
-        verify_provider_limits(events[1:],intents,grant.model_copy(update={"maximum":provision["maximum"]}))
+        verify_provider_limits(events[1:],intents,initial_grant.model_copy(update={"maximum":first["evidence"]["maximum"]}),chain)
         return
     orders.inventory_by_opening(entries, postings)
     verify_admissions(events[1:], intents, grant.model_copy(update={"maximum":provision["maximum"]}))

@@ -148,6 +148,17 @@ def allocation_result(request: Request, body: access.Subject):
         return problem(409,"Cannot verify the original decision. Check this account again.")
 
 
+@router.post("/allocation-resolve", **operation("resolveAllocation","save",response_model=orders.AllocationOutcome))
+def resolve_allocation(request: Request, body: orders.ResolveAllocation):
+    provider = authorized(request)
+    if not request.app.state.installed or not isinstance(provider,access.Provider):
+        raise HTTPException(403)
+    try:
+        return orders.resolve_allocation(provider,body,request.state.owner_active)
+    except ValueError:
+        return problem(409,"Cannot verify this request. Check the original account again.")
+
+
 @router.post("/allocation-confirm", **operation("confirmAllocation","save",response_model=orders.Activated,limit=8192))
 def confirm_allocation(request: Request, body: orders.ConfirmAllocation):
     provider = authorized(request)
@@ -236,5 +247,5 @@ def approve_order(request: Request, body: orders.OrderApproval):
 
 
 @router.post("/order-control", **operation("orderControl","save",response_model=orders.OrderBook))
-def control_order(request: Request, body: orders.RestrictOrders | orders.ReconcileOrder | orders.RetireApproval):
+def control_order(request: Request, body: orders.RestrictOrders | orders.ReconcileOrder | orders.RetireApproval | orders.CancelOrder):
     return controlled(request,body,orders.command)

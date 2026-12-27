@@ -85,7 +85,8 @@ class Venue(BaseHTTPRequestHandler):
             wallet=order["maker"].lower(), signature=order["signatureType"])
         if server.response in ("accept","cut"):
             from tests.installed_orders import accept
-            answer = accept(server.identity, server.attempts[-1], server.response)
+            answer = accept(server.identity, server.attempts[-1], server.response,
+                            market_fees=getattr(server,"market_fees",False))
             if server.response == "accept":
                 encoded = json.dumps(answer).encode()
                 self.send_response(200)

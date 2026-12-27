@@ -20,6 +20,9 @@ function verify(ok: unknown): asserts ok {
 }
 
 function terms(book: OrderBook, order: OrderTerms) {
+  const retired = "run" in order && order.run !== book.run
+  const sale = order.unit === "shares"
+  if ("run" in order) verify(retired === (order.mandate !== book.mandate))
   const size = exact(order.nominal),
     limit = exact(order.limit),
     bound = exact(order.signed)
@@ -29,12 +32,21 @@ function terms(book: OrderBook, order: OrderTerms) {
       limit > 0n &&
       limit < unit &&
       bound > 0n &&
-      order.unit === "pUSD" &&
-      bound === ((size * limit) / unit / cent) * cent &&
-      exact(order.maximum) === bound + exact(order.fee) &&
-      exact(order.maximum) <= exact(order.available) &&
-      exact(order.maximum) <= exact(book.per_order) &&
-      book.assets.includes(order.asset) &&
+      (sale
+        ? order.origin === "copy" &&
+          !!order.opening &&
+          !!order.exit_reason &&
+          size === bound &&
+          exact(order.maximum) === 0n &&
+          size <= exact(retired ? order.per_order : book.per_order)
+        : !order.opening &&
+          !order.exit_reason &&
+          order.unit === "pUSD" &&
+          bound === ((size * limit) / unit / cent) * cent &&
+          exact(order.maximum) === bound + exact(order.fee) &&
+          exact(order.maximum) <= exact(order.available) &&
+          exact(order.maximum) <= exact(retired ? order.per_order : book.per_order)) &&
+      (retired || book.assets.includes(order.asset)) &&
       order.quote_ms > 0 &&
       order.quote_ms < order.expires_ms
   )
@@ -44,7 +56,8 @@ function terms(book: OrderBook, order: OrderTerms) {
       order.source_ms &&
         order.leader &&
         order.member &&
-        (!book.ready ||
+        (retired ||
+          !book.ready ||
           book.members.some((m) => m.draft === order.member && m.leader === order.leader))
     )
 }
@@ -80,6 +93,21 @@ export function checkedOrders(subject: Subject, data: OrderBook) {
     owners = new Map<string, string>()
   for (const order of data.records) {
     terms(data, order)
+    const sale = order.unit === "shares"
+    if (sale)
+      verify(
+        data.records.some(
+          (r) =>
+            r.intent === order.opening &&
+            r.unit === "pUSD" &&
+            r.asset === order.asset &&
+            r.member === order.member &&
+            r.run === order.run &&
+            r.leader === order.leader &&
+            r.strategy_run === order.strategy_run &&
+            r.mandate === order.mandate
+        )
+      )
     if (order.disputed_report) verify(order.status === "disputed")
     let principal = 0n,
       fees = 0n
@@ -93,26 +121,28 @@ export function checkedOrders(subject: Subject, data: OrderBook) {
       verify(
         size > 0n &&
           price > 0n &&
-          price <= exact(order.limit) &&
-          cost * unit === size * price + fee * unit &&
+          (sale
+            ? fill.side === "SELL" && price >= exact(order.limit)
+            : fill.side === "BUY" && price <= exact(order.limit)) &&
+          cost * unit === size * price + (sale ? -fee : fee) * unit &&
           !trades.has(key) &&
           (!owners.has(fill.venue_order) || owners.get(fill.venue_order) === order.intent) &&
           fill.venue_order === order.fills[0].venue_order
       )
       owners.set(fill.venue_order, order.intent)
       trades.add(key)
-      principal += cost - fee
+      principal += sale ? size : cost - fee
       fees += fee
-      if (fill.kind !== "void") used += cost
+      if (!sale && fill.kind !== "void") used += cost
     }
     // A FAK buy signs quote cents. A better execution can deliver more than the nominal shares.
     verify(
       principal <= exact(order.signed) &&
         fees <= exact(order.fee) &&
-        reserve + principal + fees <= exact(order.maximum)
+        (sale ? reserve === 0n : reserve + principal + fees <= exact(order.maximum))
     )
     if (["closed", "settling", "withheld"].includes(order.status)) verify(reserve === 0n)
-    else if (order.status !== "disputed")
+    else if (!sale && order.status !== "disputed")
       verify(reserve + principal + fees === exact(order.maximum))
     if (["reserved", "withheld"].includes(order.status)) verify(!order.fills.length)
     if (order.status === "closed") verify(!order.fills.some((f) => f.kind === "fill"))

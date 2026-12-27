@@ -104,7 +104,7 @@ class Observation(Strict):
     holdings: Annotated[list[access.Holding], Field(max_length=100)]
     debited: Annotated[list[execution.PostedDebit], Field(max_length=8192)]
     quote: execution.ImmediateQuote | None
-    signals: dict[Identifier,execution.SourceTrade]
+    signals: dict[Identifier,execution.SourceTrade | execution.SourceClock]
 
 
 def permission(row, lifetime):
@@ -129,8 +129,11 @@ class Host:
         try:
             proof = permission(row,plan.subject.lifetime)
             if (D(plan.maximum)<=D(proof.maximum) and D(plan.fees)<=D(proof.fees)
+                    and (not plan.automatic or proof.limit.automatic)
+                    and (not plan.reductions or proof.limit.reductions)
                     and (proof.limit.manual or plan.members)):
-                return proof.limit.model_copy(update={"per_order":min(proof.limit.per_order,plan.maximum,key=D)})
+                return proof.limit.model_copy(update={"automatic":plan.automatic,"reductions":plan.reductions,
+                    "per_order":min(proof.limit.per_order,plan.maximum,key=D)})
         except ValueError:
             pass
         return None
@@ -190,6 +193,8 @@ class Receiver:
             proof = permission(self.row,subject.lifetime)
             limit = proof.limit
             return (self.controls(subject) and self.owns(grant) and grant.revision==release["source_revision"]
+                    and (not grant.monitor or limit.automatic and grant.monitor==limit.writer)
+                    and ("reduce" not in grant.actions or limit.reductions)
                     and (limit.mandate,limit.run,limit.generation,limit.route,limit.manual,limit.entries,
                          limit.expires_ms,[limit.asset])==
                         (grant.reference,grant.run,grant.generation,grant.route,grant.manual,grant.entries,

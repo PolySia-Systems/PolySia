@@ -247,6 +247,27 @@ class SignedOrder(TestCase):
 
 @skipUnless(database_enabled("POLYSIA_TEST_DATABASE"),"isolated account and order records")
 class InstalledWriter(TestCase):
+    def test_slow_native_call_leaves_one_sender_and_continues_observations(self):
+        from threading import Event
+        from tempfile import TemporaryFile
+        from unittest.mock import patch
+        from polysia import execution_worker as worker, execution_orders as desk
+        launched, observed, stopping = Event(), Event(), Event()
+        identity = ref()
+        def refresh():
+            if launched.is_set():
+                observed.set()
+        def send(key):
+            self.assertEqual(key,identity)
+            self.assertFalse(launched.is_set())
+            launched.set()
+            self.assertTrue(observed.wait(5))
+            stopping.set()
+        with TemporaryFile() as clock, patch.object(desk,"pending_window",return_value=[(1,identity)]) as queue:
+            worker.run_queue(clock,ref(),send,stopping,refresh)
+            queue.assert_called_once()
+            self.assertTrue(observed.is_set())
+
     def test_idle_exit_fences_approval_and_replacement_only_sends_its_own_work(self):
         import json
         import os
@@ -432,7 +453,19 @@ class Execution(TestCase):
                 self.assertEqual(db.execute("SELECT reserve FROM execution_intents WHERE id=%s",
                                             (key,)).fetchone(),(0,))
         worker.readback()
-        worker.readback()
+        with patch.object(desk,"recover",side_effect=AssertionError("Unchanged report needs no wallet lock")):
+            worker.readback()
+        # A change in either source independently reaches full reconciliation.
+        with patch.object(desk,"recover") as inspect:
+            path = root/(key+".native")
+            original = json.loads(path.read_text())
+            path.write_text(json.dumps(original|dict(cancelled=not original["cancelled"])))
+            worker.readback()
+            path.write_text(json.dumps(original))
+            (root/(key+".report")).write_text(json.dumps(report|dict(terminal=False)))
+            worker.readback()
+            self.assertEqual(inspect.call_count,2)
+            (root/(key+".report")).write_text(json.dumps(report))
         verify()
         desk.recover(host.Host().receiver(now),control(now))
         verify()

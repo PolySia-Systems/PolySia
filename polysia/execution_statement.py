@@ -364,6 +364,7 @@ def history_page(db, state, result, index=0):
 
 class CopyLink(Strict):
     origin: Literal["copy"]
+    opening: Identifier = None
     intent: Identifier
     draft: Identifier
     revision: SavedRevision
@@ -447,11 +448,16 @@ def receipt_for(leg, wallet, lifetime, evidence):
                 return ManualLink(origin="manual", intent=identity, instruction=action, fee=exact(fee))
         elif approved["origin"] == "copy":
             draft, signal = approved["terms"], approved["venue"]["signal"]
+            if leg.side=="SELL" and (not approved.get("opening") or
+                    approved["opening"]!=approved.get("position_id") or order["signed"].get("unit")!="shares"):
+                return None
             if (signal["id"] == action and signal["leader"] == draft["address"]
                     and draft["id"] == approved["draft"] and draft["revision"] == approved["revision"]
                     and terms_id(draft) == approved["terms_id"]):
                 return CopyLink(origin="copy", intent=identity, draft=draft["id"], revision=draft["revision"],
-                                leader=draft["address"], occurrence=action, run=approved["run"], fee=exact(fee))
+                                **({"opening":approved["position_id"]} if approved.get("position_id") else {}),
+                                leader=draft["address"], occurrence=action,
+                                run=approved.get("strategy_run",approved["run"]), fee=exact(fee))
     except (KeyError, TypeError, ValueError, ArithmeticError, OSError, ValidationError, WorkspaceError):
         return None
 

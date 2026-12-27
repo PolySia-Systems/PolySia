@@ -210,7 +210,7 @@ export async function section(query: Query, signal: AbortSignal, expires: string
         verify(
           leg.state === "CONFIRMED" &&
             leg.role === "TAKER" &&
-            leg.side === "BUY" &&
+            (leg.side === "BUY" || (leg.receipt.origin === "copy" && !!leg.receipt.opening)) &&
             scaled(leg.receipt.fee) >= 0n
         )
       }
@@ -263,6 +263,8 @@ export async function section(query: Query, signal: AbortSignal, expires: string
         coverage !== "missing" &&
         scaled(capacity.available) + scaled(capacity.unposted) + scaled(source.reserved) ===
           scaled(source.cash) &&
+        scaled(capacity.debit_limit) <= scaled(capacity.available) &&
+        (capacity.instructions_left > 0 || scaled(capacity.debit_limit) === 0n) &&
         new Set(capacity.uncommitted_shares.map((r) => r.asset)).size ===
           capacity.uncommitted_shares.length &&
         capacity.uncommitted_shares.every((r) => scaled(r.shares) >= 0n)

@@ -1,5 +1,7 @@
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
+import { Label } from "@/components/ui/label"
 import { InputField } from "@/components/ui/field"
 import { ChoiceMenu } from "@/components/controls"
 import { Alert } from "@/components/ui/alert"
@@ -22,9 +24,9 @@ export function FundingReview(props: Props) {
         <>
           <h3>One account · One spending limit</h3>
           <p>
-            Review fixed entries held to resolution for one or more leaders. Real trading requires a
-            qualified writer, verified funding, regional eligibility and a separate mandate. Live is
-            off. Shared Forward uses simulated cash and requires later-sale strategies.
+            Review fixed entries and saved exit rules for one or more leaders. Real trading requires
+            a qualified writer, verified funding, regional eligibility and a separate mandate. Live
+            is off. Shared Forward uses simulated cash and requires later-sale strategies.
           </p>
         </>
       )}
@@ -113,9 +115,30 @@ function Plan({ saved, drafts, reviewAccount }: Props) {
                 {d.name} · Revision {d.revision}
               </strong>
               <WalletAddress address={d.address} />
+              {s.automatic && i > 0 && (
+                <Label className="min-h-target">
+                  <Checkbox
+                    checked={!!picks[i].separate}
+                    onCheckedChange={(separate) =>
+                      s.update(picks.map((p, j) => (i === j ? { ...p, separate } : p)))
+                    }
+                  />
+                  Start a separate strategy with {d.name}
+                </Label>
+              )}
               <p>
                 Saved budget <MetricValue kind="amount" value={d.budget_usd} /> · Entry cap{" "}
                 <MetricValue kind="amount" value={d.entry_usd} /> including fees
+              </p>
+              <p>
+                {d.policy === "hold_to_resolution"
+                  ? "Hold to resolution"
+                  : d.rules?.fraction_sold
+                    ? "Follow proportional sales"
+                    : "Exit on a later sale"}
+                {d.rules?.stop_loss && " · Stop loss " + d.rules.stop_loss + "%"}
+                {d.rules?.take_profit && " · Take profit " + d.rules.take_profit + "%"}
+                {d.rules?.sell_floor && " · Sell floor " + d.rules.sell_floor + " pUSD"}
               </p>
               <div className="flex gap-2 flex-wrap items-end">
                 <InputField
@@ -159,6 +182,12 @@ function Plan({ saved, drafts, reviewAccount }: Props) {
               the actual signals, positions and markets can be matched.
             </p>
           )}
+          {saved && (
+            <Label className="min-h-target">
+              <Checkbox checked={s.automatic} onCheckedChange={s.monitor} />
+              Copy new signals automatically · Controlled venue only
+            </Label>
+          )}
           {s.reason && (
             <p role="status" className="text-warning">
               {s.reason}
@@ -192,18 +221,37 @@ function Plan({ saved, drafts, reviewAccount }: Props) {
               </strong>
               {picks.map(({ saved: d, weight }) => (
                 <p key={d.id}>
+                  {evidence.receipt.plan.groups && (
+                    <>
+                      Strategy starting with{" "}
+                      {picks.find((p) => p.saved.id === s.groups[d.id])?.saved.name} ·{" "}
+                    </>
+                  )}
                   {d.name} · r{d.revision} · {weight}% · {evidence.receipt.budgets[d.id]} pUSD
                   {exact(evidence.receipt.budgets[d.id]) < exact(d.entry_usd) &&
                     " · Below the full saved entry"}
                 </p>
               ))}
               {saved && <p>{evidence.receipt.residue} pUSD unassigned by rounding.</p>}
+              {offer?.automatic && (
+                <p>
+                  All strategies share one wallet limit. Simultaneous signals are considered by
+                  source time, then saved draft ID. No second claim on the same leader action.
+                </p>
+              )}
               <p>
                 Cash {evidence.cash.balance ?? "unknown"} · Reported reserve{" "}
                 {evidence.cash.source?.reserved ?? "unknown"} · Available{" "}
                 {evidence.cash.available ?? "unknown"} pUSD · {utc(evidence.cash.observed)}
               </p>
               {evidence.cash.closed_only && <p>Account limited to closing positions.</p>}
+              {evidence.cash.controlled_funds && (
+                <p>
+                  Current controlled wallet · {evidence.cash.controlled_funds.available} pUSD
+                  available after commitments · Next buy capped at{" "}
+                  {evidence.cash.controlled_funds.debit_limit} pUSD including fees. Live is off.
+                </p>
+              )}
               {!offer && !s.book && !accepted && !s.unresolved && (
                 <p>
                   No allocation reserved. No mandate or order created. A current host offer and an
@@ -224,7 +272,7 @@ function Plan({ saved, drafts, reviewAccount }: Props) {
                 maximum fees · {original.per_order} pUSD per order · {original.entries} entries
               </p>
               <p>
-                Asset {original.asset} ·{" "}
+                Asset {original.asset} · {original.automatic && "Automatic copy · "}
                 {accepted.plan.members.length
                   ? original.manual
                     ? "Manual and copy"
@@ -264,14 +312,21 @@ function Plan({ saved, drafts, reviewAccount }: Props) {
                 !offer &&
                 (s.receipt?.control === "paused" || s.receipt?.control === "expired") && (
                   <p>
-                    No eligible replacement. Check prior orders and holds. Only an unused plan can
-                    be replaced with a newer host permission within its prior limit.
+                    No eligible replacement. Settle earlier orders and check holds. A new review
+                    requires a newer host permission within the previous limits.
                   </p>
                 )}
             </section>
           )}
           {s.book && (
             <Button onClick={() => reviewAccount(row.wallet)}>Inspect controlled orders</Button>
+          )}
+          {s.outcome && !s.unresolved && (
+            <p role="status" className="wrap-anywhere">
+              {s.outcome.status === "withdrawn"
+                ? "No mandate was created by this request. Late confirmation is blocked. Review again to make a new decision."
+                : "Original mandate confirmed · " + s.outcome.accepted?.review.reference}
+            </p>
           )}
           {(s.unresolved || (s.book && !accepted) || s.result.isError) && (
             <div className="grid gap-2 justify-items-start">
@@ -282,11 +337,16 @@ function Plan({ saved, drafts, reviewAccount }: Props) {
               </Alert>
               <Button
                 variant="outline"
-                disabled={s.result.isFetching}
-                onClick={() => void s.result.refetch()}
+                disabled={s.result.isFetching || s.resolve.isPending || s.confirm.isPending}
+                onClick={() =>
+                  s.unresolved ? void s.resolve.run(undefined) : void s.result.refetch()
+                }
               >
-                Check original mandate
+                {s.unresolved ? "Check and block any late confirmation" : "Check original mandate"}
               </Button>
+              {s.resolve.error && (
+                <Alert>Could not verify the request. Confirmation stays on hold.</Alert>
+              )}
             </div>
           )}
           {s.eligible && !s.unresolved && offer && evidence ? (
@@ -295,10 +355,18 @@ function Plan({ saved, drafts, reviewAccount }: Props) {
               className="grid gap-2 border-l-2 pl-3 wrap-anywhere"
             >
               <h4>Controlled venue · No real funds</h4>
+              {offer.reductions && (
+                <p>
+                  Allow automatic sales of settled shares from this run under the saved rules. The
+                  per-order and total limits also bound sales at up to 1 pUSD per share. A trigger
+                  cannot guarantee a fill. Stopping ends monitoring.
+                </p>
+              )}
               {evidence.receipt.replaces && (
                 <Alert>
-                  Confirming retires the previous permission and starts a new run. Check both plans
-                  before replacing it.
+                  Confirming retires the previous permission and starts a new run. Earlier purchases
+                  and fees still count. Existing holdings stay with their original run. Check both
+                  plans before replacing it.
                 </Alert>
               )}
               <strong>
@@ -318,8 +386,10 @@ function Plan({ saved, drafts, reviewAccount }: Props) {
                 {evidence.receipt.plan.fees} pUSD in fees.
               </p>
               <p>
-                Each order needs your approval in Accounts. An approved order can run after you
-                leave. Stop new entries there. Filled positions stay open.
+                {offer.automatic
+                  ? "After confirmation, this worker can copy new signals without asking again, even with the browser closed. A new worker cannot continue this permission."
+                  : "Each order needs your approval in Accounts. An approved order can run after you leave."}{" "}
+                Stop new entries in Accounts. Filled positions stay open.
               </p>
               {s.attempted ? (
                 <Alert>
@@ -335,9 +405,11 @@ function Plan({ saved, drafts, reviewAccount }: Props) {
                   disabled={s.confirm.isPending || !s.canConfirm}
                   onClick={() => void s.confirm.run(evidence.receipt)}
                 >
-                  {evidence.receipt.replaces
-                    ? "Replace previous mandate"
-                    : "Confirm controlled mandate"}
+                  {offer.automatic
+                    ? "Confirm automatic copy"
+                    : evidence.receipt.replaces
+                      ? "Replace previous mandate"
+                      : "Confirm controlled mandate"}
                 </Button>
               ) : (
                 <Alert>New buys held. Check restrictions and open orders in Accounts.</Alert>

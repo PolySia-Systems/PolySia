@@ -990,34 +990,38 @@ test("statement continues position and signer pages independently", async ({ pag
               receipt: null,
             },
             ...(!more && subject.wallet === account.wallet
-              ? ["copy", "manual"].map((origin) => ({
-                  trade: origin,
-                  order: origin,
-                  transaction: null,
-                  role: "TAKER",
-                  state: "CONFIRMED",
-                  asset: "1",
-                  side: "BUY",
-                  price: "0.5",
-                  shares: origin === "copy" ? "0.3" : "0.4",
-                  matched: observed,
-                  updated: observed,
-                  fee_rate_bps: null,
-                  receipt: {
-                    origin,
-                    intent: crypto.randomUUID(),
-                    fee: "0.01",
-                    ...(origin === "copy"
-                      ? {
-                          draft: crypto.randomUUID(),
-                          revision: 1,
-                          leader: second.wallet,
-                          occurrence: "fragment",
-                          run: crypto.randomUUID(),
-                        }
-                      : { instruction: crypto.randomUUID() }),
-                  },
-                }))
+              ? ["copy", "manual", "sale"].map((channel) => {
+                  const origin = channel === "sale" ? "copy" : channel
+                  return {
+                    trade: channel,
+                    order: channel,
+                    transaction: null,
+                    role: "TAKER",
+                    state: "CONFIRMED",
+                    asset: "1",
+                    side: channel === "sale" ? "SELL" : "BUY",
+                    price: "0.5",
+                    shares: channel === "sale" ? "1" : origin === "copy" ? "3" : "2",
+                    matched: observed,
+                    updated: observed,
+                    fee_rate_bps: null,
+                    receipt: {
+                      origin,
+                      intent: crypto.randomUUID(),
+                      fee: "0.01",
+                      ...(origin === "copy"
+                        ? {
+                            draft: crypto.randomUUID(),
+                            revision: 1,
+                            leader: second.wallet,
+                            occurrence: "fragment",
+                            opening: crypto.randomUUID(),
+                            run: crypto.randomUUID(),
+                          }
+                        : { instruction: crypto.randomUUID() }),
+                    },
+                  }
+                })
               : []),
           ],
         }
@@ -1036,7 +1040,7 @@ test("statement continues position and signer pages independently", async ({ pag
                     : "Position first",
               outcome: "Yes",
               state: "OPEN",
-              shares: "1",
+              shares: "4",
               average: "0.5",
               entry_cost: "0.5",
               entry_fees: "0.00",
@@ -1093,9 +1097,29 @@ test("statement continues position and signer pages independently", async ({ pag
     await expect(statement).toContainText(kind + " first")
     if (kind === "Position") {
       await expect(statement).toContainText(
-        "Manual 0.40 shares · Copy 0.30 shares · Settled fees 0.02 pUSD"
+        "Manual 2.00 shares · Copy 3.00 shares · Settled fees 0.03 pUSD · Verified sales 1.00 shares"
       )
       await expect(statement).toContainText("Partial signer history. Remaining shares unresolved.")
+      const file = page.waitForEvent("download")
+      await button(page, "Download statement page").click()
+      const raw = Buffer.concat(await (await (await file).createReadStream()).toArray()).toString()
+      const report = JSON.parse(raw)
+      expect(report).toMatchObject({
+        wallet: account.wallet,
+        view: "open",
+        page: 1,
+        reachedEnd: false,
+      })
+      expect(report.rows[0].contributions).toMatchObject({
+        manualBuys: "2.00",
+        copyBuys: "3.00",
+        feesPusd: "0.03",
+        sales: "1.00",
+        remaining: null,
+      })
+      expect(raw).not.toContain(account.session)
+      expect(raw).not.toContain(links.positions.token)
+      expect(raw).not.toContain(second.wallet)
     }
     await statement.getByRole("button", { name: "Next page" }).click()
     await expect(statement).toContainText(kind + " final")
@@ -1236,6 +1260,9 @@ test("manual order review is invalid after edits on either side of the response"
     book.records = [
       {
         ...quote(intent, instruction.id),
+        run: book.run,
+        mandate: book.mandate,
+        per_order: book.per_order,
         status: "closed",
         reserve: "0",
         fills: [
@@ -1357,7 +1384,15 @@ test("manual order review is invalid after edits on either side of the response"
   await expect(approve).toHaveCount(0)
   book.committed = "5.05"
   book.records = [
-    { ...quote(original.intent, original.action), status: "reserved", reserve: "5.05", fills: [] },
+    {
+      ...quote(original.intent, original.action),
+      run: book.run,
+      mandate: book.mandate,
+      per_order: book.per_order,
+      status: "reserved",
+      reserve: "5.05",
+      fills: [],
+    },
   ]
   await expect(page.getByText(/Awaiting dispatch/)).toBeVisible({ timeout: 8000 })
   await expect(warning).toHaveCount(0)

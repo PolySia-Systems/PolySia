@@ -50,7 +50,7 @@ def seed():
                           price="0.50",complete=True,outcome_index=0) for d in drafts})))
 
 
-def accept(identity, dimensions, response):
+def accept(identity, dimensions, response, *, market_fees=False):
     """Independent economic ledger written on receipt of the actual POST, even if its reply is lost."""
     isolated()
     with connect() as db:
@@ -58,15 +58,19 @@ def accept(identity, dimensions, response):
         review, = db.execute("SELECT evidence->>'review' FROM execution_events WHERE intent=%s AND reference=%s",
                             (identity,"approved:"+identity)).fetchone()
     order = approved["order"]
+    sale = order["side"]=="SELL"
+    expected = D(order["size"]) if not sale else D(order["size"])*D(order["limit"])
     if (status!="uncertain" or dimensions["wallet"]!=approved["wallet"] or dimensions["signature"]!=3
-            or dimensions["side"]!="BUY" or dimensions["token"]!=order["asset"] or dimensions["tif"]!="FAK"
+            or dimensions["side"]!=order["side"] or dimensions["token"]!=order["asset"] or dimensions["tif"]!="FAK"
             or D(dimensions["maker"])/10**6!=D(order["signed"]["amount"])
-            or D(dimensions["taker"])/10**6!=D(order["size"])):
+            or D(dimensions["taker"])/10**6!=expected):
         raise ValueError("Unexpected physical order")
     venue, trade = "0x"+secrets.token_hex(32), ref()
-    price = D("0.40") if response=="cut" else D("0.50")
-    principal = D(dimensions["maker"])/10**6
-    size,fee = format(principal/price,"f"),format(principal/100,"f")
+    price = D(order["limit"]) if sale else D("0.40") if response=="cut" else D("0.50")
+    maker = D(dimensions["maker"])/10**6
+    principal = maker*price if sale else maker
+    charge = principal*D("0.01")*(1-price) if market_fees or sale else principal/100
+    size,fee = format(principal/price,"f"),format(charge.quantize(D(".00001")) if market_fees else charge,"f")
     match = dict(trade_id=trade,price=str(price),size=size,fee=fee)
     native = dict(intent=identity,review=review,wallet=approved["wallet"],grant_revision=approved["grant_revision"],
         venue_order=venue,cancelled=False,result=dict(status="FILLED",events=["OrderSubmitted","OrderAccepted","OrderFilled"],
@@ -78,8 +82,8 @@ def accept(identity, dimensions, response):
     path = ROOT/(identity+".venue")
     with path.open("x") as stream:
         json.dump(dict(response=response,dimensions=dimensions,native=native,report=report),stream)
-    return dict(orderID=venue,status="matched",success=True,errorMsg="",makingAmount=str(principal),
-                takingAmount=size,transactionsHashes=[],tradeIDs=[trade])
+    return dict(orderID=venue,status="matched",success=True,errorMsg="",makingAmount=str(maker),
+                takingAmount=str(principal) if sale else size,transactionsHashes=[],tradeIDs=[trade])
 
 
 class ControlledPeer(SpendReceiver):
@@ -216,7 +220,7 @@ def publish(kind):
             peer = SpendReceiver()
             peer.grant = grant = execution.ImmediateMandate.model_validate(current[0])
             assert grant.session==row.session and grant.activation_ms<now
-            quote = execution.ImmediateQuote(environment="provider",route=grant.route,generation=1,
+            quote = execution.ImmediateQuote(environment="provider",route=grant.route,generation=grant.generation,
                 restriction=route_check(peer,now),status="open",fee_rate="0.01",cash_min="1.00",
                 earliest_ms=now,latest_ms=now,expires_ms=now+25000,route_expires_ms=now+60000,
                 quantity_bound=False,asset="8090",outcome_index=0,condition="0x"+"1"*64,neg_risk=False,protocol="v2",

@@ -5,36 +5,83 @@ import { InputField } from "@/components/ui/field"
 import { ChoiceMenu } from "@/components/controls"
 import { MetricValue } from "@/financial/values"
 import { utc } from "@/platform/format/time"
+import { download } from "@/platform/format/download"
 import { differenceText, scaled } from "@/domain/amounts"
 import type { useAccount } from "../state/use-connections"
 
 type Facts = ReturnType<typeof useAccount>
-function Contributions({ facts, asset, shares }: { facts: Facts; asset: string; shares: string }) {
+function contributions(facts: Facts, asset: string, shares: string) {
   const past = facts.historyRetained ? undefined : facts.past
   const legs = past?.trades?.filter((leg) => leg.asset === asset) ?? []
-  const sums = { manual: 0n, copy: 0n, fees: 0n }
+  const sums = { manual: 0n, copy: 0n, fees: 0n, sold: 0n }
   for (const leg of legs) {
     if (!leg.receipt) continue
-    sums[leg.receipt.origin] += scaled(leg.shares)
+    if (leg.side === "BUY") sums[leg.receipt.origin] += scaled(leg.shares)
+    else sums.sold += scaled(leg.shares)
     sums.fees += scaled(leg.receipt.fee)
   }
-  if (!sums.manual && !sums.copy)
-    return <p>Origin unknown · No verified PolySia buys in the current signer view.</p>
+  if (!sums.manual && !sums.copy && !sums.sold) return null
   const difference = scaled(shares) - sums.manual - sums.copy
+  const sold = legs.filter((l) => l.side === "SELL")
+  const linked =
+    past?.signer_covered &&
+    facts.held?.coverage === "complete" &&
+    legs.every((l) => l.receipt) &&
+    difference + sums.sold === 0n &&
+    sold.every((leg) => {
+      const link = leg.receipt
+      if (link?.origin !== "copy" || !link.opening) return false
+      const group = legs.filter(
+        (l) => l.receipt?.origin === "copy" && l.receipt.opening === link.opening
+      )
+      return (
+        group.some((l) => l.side === "BUY" && l.receipt?.intent === link.opening) &&
+        group.every(
+          (l) =>
+            l.receipt?.origin === "copy" &&
+            l.receipt.run === link.run &&
+            l.receipt.draft === link.draft &&
+            l.receipt.revision === link.revision &&
+            l.receipt.leader === link.leader
+        ) &&
+        group.reduce((sum, l) => sum + (l.side === "BUY" ? 1n : -1n) * scaled(l.shares), 0n) >= 0n
+      )
+    })
+  return {
+    manualBuys: differenceText(sums.manual),
+    copyBuys: differenceText(sums.copy),
+    feesPusd: differenceText(sums.fees),
+    sales: differenceText(sums.sold),
+    remaining: linked
+      ? { manual: differenceText(sums.manual), copy: differenceText(sums.copy - sums.sold) }
+      : null,
+    signerObserved: past?.observed,
+    unresolved: linked
+      ? null
+      : !past?.signer_covered
+        ? "Partial signer history. Remaining shares unresolved."
+        : sold.length || difference < 0n
+          ? "Sales or other reductions may have changed these lots. Remaining shares unresolved."
+          : differenceText(difference) + " shares above verified buys have unknown origin.",
+  }
+}
+function Contributions({ summary }: { summary: ReturnType<typeof contributions> }) {
+  if (!summary) return <p>Origin unknown · No verified PolySia buys in the current signer view.</p>
   return (
     <div>
       <p>
-        Verified gross buys · Manual {differenceText(sums.manual)} shares · Copy{" "}
-        {differenceText(sums.copy)} shares · Settled fees {differenceText(sums.fees)} pUSD
+        Verified gross buys · Manual {summary.manualBuys} shares · Copy {summary.copyBuys} shares ·
+        Settled fees {summary.feesPusd} pUSD
+        {scaled(summary.sales) > 0n && <> · Verified sales {summary.sales} shares</>}
       </p>
-      <p>
-        {!past?.signer_covered
-          ? "Partial signer history. Remaining shares unresolved."
-          : legs.some((leg) => leg.side === "SELL") || difference < 0n
-            ? "Sales or other reductions may have changed these lots. Remaining shares unresolved."
-            : differenceText(difference) + " shares above verified buys have unknown origin."}{" "}
-        Gross purchases cannot prove ownership of the remaining lots.
-      </p>
+      {summary.remaining ? (
+        <p>
+          Reconciled receipts · Manual {summary.remaining.manual} shares · Copy{" "}
+          {summary.remaining.copy} shares remaining
+        </p>
+      ) : (
+        <p>{summary.unresolved} Gross purchases cannot prove ownership of the remaining lots.</p>
+      )}
     </div>
   )
 }
@@ -100,134 +147,141 @@ export function Statement({ facts, ref }: { facts: Facts; ref: Ref<(view: Invent
         : view === "closed"
           ? held?.closed_covered
           : section?.coverage === "complete"
+  const activity =
+    view === "activity"
+      ? past?.movements?.filter((m) =>
+          includes(
+            m.kind,
+            m.side,
+            m.market,
+            m.asset,
+            m.transaction,
+            m.outcome,
+            m.occurred,
+            m.condition
+          )
+        )
+      : undefined
+  const trades =
+    view === "trades"
+      ? past?.trades?.filter((t) =>
+          includes(t.side, t.trade, t.order, t.transaction, t.asset, t.state, t.matched)
+        )
+      : undefined
+  const inventory = positions
+    ? section?.positions
+        ?.filter(
+          (r) =>
+            r.state === view.toUpperCase() && includes(r.asset, r.market, r.condition, r.outcome)
+        )
+        .map((r) => ({
+          ...r,
+          ...(r.state === "OPEN" ? { contributions: contributions(facts, r.asset, r.shares) } : {}),
+        }))
+    : undefined
   const results =
     view === "activity"
-      ? past?.movements
-          ?.filter((m) =>
-            includes(
-              m.kind,
-              m.side,
-              m.market,
-              m.asset,
-              m.transaction,
-              m.outcome,
-              m.occurred,
-              m.condition
-            )
-          )
-          .map((m) => (
-            <li key={m.reference}>
+      ? activity?.map((m) => (
+          <li key={m.reference}>
+            <strong>
+              {m.kind} {m.side} · {utc(m.occurred)}
+            </strong>
+            <p>
+              {m.market} {m.outcome}
+            </p>
+            <p>
+              {m.shares !== null && <>{m.shares} shares · </>}
+              {m.price !== null && <>{m.price} USDC/share · </>}
+              {m.amount_usdc !== null ? m.amount_usdc + " USDC" : "No collateral amount reported"}
+            </p>
+            <p>
+              Transaction <code>{m.transaction}</code>
+            </p>
+            {m.asset && (
+              <p>
+                Asset <code>{m.asset}</code>
+              </p>
+            )}
+          </li>
+        ))
+      : view === "trades"
+        ? trades?.map((t) => (
+            <li key={JSON.stringify([t.trade, t.order])}>
               <strong>
-                {m.kind} {m.side} · {utc(m.occurred)}
+                {t.side} · {t.role} · {t.state}
               </strong>
+              {t.receipt ? (
+                <Collapsible>
+                  <CollapsibleTrigger>
+                    PolySia · {t.receipt.origin === "copy" ? "Copy" : "Manual"} · See receipt
+                  </CollapsibleTrigger>
+                  <CollapsibleContent>
+                    <p>
+                      Intent <code>{t.receipt.intent}</code> · Settled fee {t.receipt.fee} pUSD
+                    </p>
+                    {t.receipt.origin === "copy" ? (
+                      <>
+                        <p>
+                          Strategy {t.receipt.draft} · revision {t.receipt.revision} · run{" "}
+                          {t.receipt.run}
+                        </p>
+                        <p>
+                          Leader {t.receipt.leader} · action {t.receipt.occurrence}
+                        </p>
+                      </>
+                    ) : (
+                      <p>Manual instruction {t.receipt.instruction}</p>
+                    )}
+                  </CollapsibleContent>
+                </Collapsible>
+              ) : (
+                <p>Origin unknown · No unique settled receipt for this leg.</p>
+              )}
               <p>
-                {m.market} {m.outcome}
+                {t.shares} shares at {t.price} pUSD/share ·{" "}
+                {t.fee_rate_bps === null
+                  ? "Fee rate unavailable"
+                  : "Rate " + t.fee_rate_bps + " bps"}
               </p>
               <p>
-                {m.shares !== null && <>{m.shares} shares · </>}
-                {m.price !== null && <>{m.price} USDC/share · </>}
-                {m.amount_usdc !== null ? m.amount_usdc + " USDC" : "No collateral amount reported"}
+                Order <code>{t.order}</code> · Trade <code>{t.trade}</code>
               </p>
               <p>
-                Transaction <code>{m.transaction}</code>
+                Matched {utc(t.matched)} · Updated {utc(t.updated)}
               </p>
-              {m.asset && (
+              <p>
+                Asset <code>{t.asset}</code>
+              </p>
+              {t.transaction && (
                 <p>
-                  Asset <code>{m.asset}</code>
+                  Transaction <code>{t.transaction}</code>
                 </p>
               )}
             </li>
           ))
-      : view === "trades"
-        ? past?.trades
-            ?.filter((t) =>
-              includes(t.side, t.trade, t.order, t.transaction, t.asset, t.state, t.matched)
-            )
-            .map((t) => (
-              <li key={JSON.stringify([t.trade, t.order])}>
-                <strong>
-                  {t.side} · {t.role} · {t.state}
-                </strong>
-                {t.receipt ? (
-                  <Collapsible>
-                    <CollapsibleTrigger>
-                      PolySia · {t.receipt.origin === "copy" ? "Copy" : "Manual"} · See receipt
-                    </CollapsibleTrigger>
-                    <CollapsibleContent>
-                      <p>
-                        Intent <code>{t.receipt.intent}</code> · Settled fee {t.receipt.fee} pUSD
-                      </p>
-                      {t.receipt.origin === "copy" ? (
-                        <>
-                          <p>
-                            Strategy {t.receipt.draft} · revision {t.receipt.revision} · run{" "}
-                            {t.receipt.run}
-                          </p>
-                          <p>
-                            Leader {t.receipt.leader} · action {t.receipt.occurrence}
-                          </p>
-                        </>
-                      ) : (
-                        <p>Manual instruction {t.receipt.instruction}</p>
-                      )}
-                    </CollapsibleContent>
-                  </Collapsible>
-                ) : (
-                  <p>Origin unknown · No unique settled receipt for this leg.</p>
-                )}
-                <p>
-                  {t.shares} shares at {t.price} pUSD/share ·{" "}
-                  {t.fee_rate_bps === null
-                    ? "Fee rate unavailable"
-                    : "Rate " + t.fee_rate_bps + " bps"}
-                </p>
-                <p>
-                  Order <code>{t.order}</code> · Trade <code>{t.trade}</code>
-                </p>
-                <p>
-                  Matched {utc(t.matched)} · Updated {utc(t.updated)}
-                </p>
-                <p>
-                  Asset <code>{t.asset}</code>
-                </p>
-                {t.transaction && (
-                  <p>
-                    Transaction <code>{t.transaction}</code>
-                  </p>
-                )}
-              </li>
-            ))
-        : section?.positions
-            ?.filter(
-              (r) =>
-                r.state === view.toUpperCase() &&
-                includes(r.asset, r.market, r.condition, r.outcome)
-            )
-            .map((r) => (
-              <li key={r.asset}>
-                <strong>
-                  {r.market || r.condition} · {r.outcome ?? "Unknown outcome"}
-                </strong>
-                <p>
-                  {r.state}
-                  {r.archived ? " · Archived" : ""} · {r.shares} shares · Average {r.average} · Mark{" "}
-                  {r.mark} USDC/share
-                </p>
-                <p>
-                  Entry cost {r.entry_cost} USDC before fees · Entry fees {r.entry_fees} USDC ·
-                  Current value {r.current_value} USDC
-                </p>
-                <p>
-                  Realized {r.realized} USDC · Unrealized {r.unrealized} USDC
-                </p>
-                {r.state === "OPEN" && (
-                  <Contributions facts={facts} asset={r.asset} shares={r.shares} />
-                )}
-                <p>
-                  Asset <code>{r.asset}</code>
-                </p>
-              </li>
-            ))
+        : inventory?.map((r) => (
+            <li key={r.asset}>
+              <strong>
+                {r.market || r.condition} · {r.outcome ?? "Unknown outcome"}
+              </strong>
+              <p>
+                {r.state}
+                {r.archived ? " · Archived" : ""} · {r.shares} shares · Average {r.average} · Mark{" "}
+                {r.mark} USDC/share
+              </p>
+              <p>
+                Entry cost {r.entry_cost} USDC before fees · Entry fees {r.entry_fees} USDC ·
+                Current value {r.current_value} USDC
+              </p>
+              <p>
+                Realized {r.realized} USDC · Unrealized {r.unrealized} USDC
+              </p>
+              {r.state === "OPEN" && <Contributions summary={r.contributions ?? null} />}
+              <p>
+                Asset <code>{r.asset}</code>
+              </p>
+            </li>
+          ))
   // Only walk one bounded window per explicit search. Existing account-page
   // reads own cancellation, expiry, authorization and snapshot validation.
   const searching =
@@ -242,6 +296,46 @@ export function Statement({ facts, ref }: { facts: Facts; ref: Ref<(view: Invent
   useEffect(() => {
     if (walking && results) readPage(pageIndex + 1)
   }, [walking, results, pageIndex, readPage])
+  function exportPage() {
+    if (!section || walking || !results) return
+    const report = {
+      wallet: section.wallet,
+      source:
+        view === "trades" ? "Polymarket CLOB · current signer" : "Polymarket Data API · wallet",
+      view,
+      observed: section.observed,
+      verifiedAt: section.verified_at,
+      retained: !positions && historyRetained,
+      page: view === "activity" ? pageIndex + 1 : (cursor?.index ?? 0) + 1,
+      scope: "Matching rows on this page only",
+      filtered: !!search,
+      reachedEnd: !!complete && !next && (view !== "activity" || pageIndex + 1 >= total),
+      ...(view === "activity" && past?.activity_window
+        ? {
+            coverage: past.activity_window.reason,
+            cutoff: past.activity_window.through,
+            pageCorrections: past.activity_window.changes,
+          }
+        : {}),
+      funds: cash
+        ? {
+            currency: "pUSD",
+            observed: cash.observed,
+            balance: cash.balance,
+            reserved: cash.source?.reserved ?? null,
+            availableToTrade: cash.available,
+            closedOnly: cash.closed_only,
+            allowances: cash.allowances,
+            controlledOnly: cash.controlled_funds ?? null,
+          }
+        : null,
+      rows: activity ?? trades ?? inventory,
+    }
+    download(
+      new Blob([JSON.stringify(report, null, 2)], { type: "application/json" }),
+      "polysia-statement-page.json"
+    )
+  }
   return (
     <section
       className="grid gap-3 p-4 border-t @min-[56rem]:col-span-2 min-w-0"
@@ -305,7 +399,10 @@ export function Statement({ facts, ref }: { facts: Facts; ref: Ref<(view: Invent
             commitments still to post {cash.controlled_funds.unposted} pUSD · {utc(cash.observed)}
           </p>
           <p>
-            Wallet funds only. Each order needs a fresh review of price, fees and remaining limits.
+            Next buy ceiling {cash.controlled_funds.debit_limit} pUSD including fees · Fee budget
+            remaining {cash.controlled_funds.fee_limit} pUSD · Instructions remaining{" "}
+            {cash.controlled_funds.instructions_left}. Each order still needs a current price and
+            permission check.
           </p>
           {cash.controlled_funds.uncommitted_shares.map(({ asset, shares }) => (
             <p key={asset}>
@@ -463,6 +560,16 @@ export function Statement({ facts, ref }: { facts: Facts; ref: Ref<(view: Invent
                   : "End of this feed"
                 : "Partial coverage. Additional or ambiguous events may be missing.")}
       </p>
+      {section && results && !walking && (
+        <div className="flex items-center flex-wrap gap-2">
+          <Button variant="outline" onClick={exportPage}>
+            Download statement page
+          </Button>
+          <span className="text-caption text-muted-foreground">
+            Private JSON · Matching rows, page corrections and current funds.
+          </span>
+        </div>
+      )}
       <ul className="divide-y [&>li]:py-3 wrap-anywhere tabular-nums [&_code]:select-all">
         {results?.slice(0, size)}
       </ul>

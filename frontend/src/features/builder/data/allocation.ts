@@ -1,4 +1,9 @@
-import { allocationReview, allocationResult, confirmAllocation } from "@/generated/api/sdk.gen"
+import {
+  allocationReview,
+  allocationResult,
+  confirmAllocation,
+  resolveAllocation,
+} from "@/generated/api/sdk.gen"
 import type { AllocationRequest, AllocationReview } from "@/generated/api/types.gen"
 import { policy, ReadError } from "@/platform/transport/client"
 import { identical } from "@/platform/transport/values"
@@ -25,6 +30,25 @@ export async function activate(receipt: AllocationReview, request: string) {
 export async function allocation(body: AllocationRequest, signal: AbortSignal) {
   const { data } = await allocationReview({ ...policy(signal), body })
   return checked(body, data)
+}
+
+export async function resolveDecision(subject: AllocationRequest["subject"], request: string) {
+  const { data } = await resolveAllocation({ ...policy(), body: { subject, request } })
+  const receipt = data.accepted
+  if (
+    !identical(subject, data.subject) ||
+    request !== data.request ||
+    (data.status === "accepted" ? !receipt : receipt !== null) ||
+    (receipt &&
+      (receipt.request !== request ||
+        !receipt.review.controlled ||
+        receipt.review.plan.subject.revision > subject.revision ||
+        !identical({ ...receipt.review.plan.subject, revision: subject.revision }, subject)))
+  ) {
+    throw new ReadError("Check the original account before continuing.")
+  }
+  if (receipt) checked(receipt.review.plan, receipt.review)
+  return data
 }
 
 export async function decision(subject: AllocationRequest["subject"], signal: AbortSignal) {
@@ -57,6 +81,10 @@ function checked(body: AllocationRequest, data: AllocationReview) {
     new ReadError("Allocation evidence changed. Review the current limits again.")
   if (
     data.decision !== "disabled" ||
+    (body.automatic && !body.members.length) ||
+    (data.controlled && data.controlled.automatic !== body.automatic) ||
+    (body.reductions && !body.automatic) ||
+    (data.controlled && data.controlled.reductions !== body.reductions) ||
     (data.replaces && (!data.controlled || data.controlled.mandate === data.replaces.mandate)) ||
     (data.controlled && !body.members.length && !data.controlled.manual) ||
     !identical(body, data.plan) ||
