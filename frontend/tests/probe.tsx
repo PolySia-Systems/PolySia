@@ -7,7 +7,7 @@ import {
   type ResearchWorkspace,
 } from "@/platform/workspace/query"
 import { preview } from "@/features/shared/data/accounts"
-import { assess } from "@/features/builder/data/requests"
+import { assess } from "@/platform/workspace/assessment"
 import { refused } from "@/platform/transport/client"
 import { updateBookmark, type Bookmark, compareSaved } from "@/features/library/data/records"
 const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })

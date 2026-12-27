@@ -49,9 +49,9 @@ test("resizing preserves the Discovery query and selection", async ({ page }) =>
       await field.evaluate((el: HTMLInputElement) => [el.selectionStart, el.selectionEnd])
     ).toEqual([4, 5])
   }
-  const lookup = button(page, "Find a wallet")
+  const lookup = button(page, "Find a trader")
   await lookup.click()
-  const lookupSheet = page.getByRole("dialog", { name: "Find a wallet" })
+  const lookupSheet = page.getByRole("dialog", { name: "Find a trader" })
   const draft = lookupSheet.getByRole("textbox")
   await draft.fill("Unsubmitted lookup")
   await page.setViewportSize({ width: 620, height: 720 })
@@ -447,7 +447,7 @@ test("workspace settings recover before ranking reads and a tab override survive
   await openAppearance(page)
   await expect(page.getByRole("combobox", { name: appearance })).toContainText("Default · Light")
   await backToRankings(page)
-  const search = button(page, "Find a wallet")
+  const search = button(page, "Find a trader")
   const text = page.getByLabel(/Name, @handle/)
   const unsent = "Orchid drafts"
   let lookups = 0
@@ -2481,7 +2481,7 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
   })
   const sheet = page.getByRole("dialog")
   await expect(sheet).toContainText("Outside both sampled lists")
-  await expect(sheet.getByText(/Device dates .* UTC/)).toBeVisible()
+  await expect(sheet.getByText(/Completed server days .* UTC/)).toBeVisible()
   await button(page, "Compare 14 days of Shadow results").click()
   const result = page.getByRole("region", { name: "Shadow comparison" })
   for (const width of [1440, 320]) {

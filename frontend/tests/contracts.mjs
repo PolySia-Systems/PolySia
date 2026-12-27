@@ -478,7 +478,7 @@ test("generated shortlist responses preserve exact quotes, timing, budgets and c
   const { status200 } = await import("../src/generated/checks/researchShortlist.validator.js")
   const server = await controlledServer()
   try {
-    const { assess } = await server.ssrLoadModule("/src/features/builder/data/requests.ts")
+    const { assess } = await server.ssrLoadModule("/src/platform/workspace/assessment.ts")
     const { ReadError, replies } = await server.ssrLoadModule("/src/platform/transport/client.ts")
     const address = "0x" + "b".repeat(40)
     const plan = { budget_usd: "50.00", entry_usd: "5.00", policy: "hold_to_resolution" }

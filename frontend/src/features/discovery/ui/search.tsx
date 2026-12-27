@@ -25,21 +25,13 @@ export function SearchWallet({ research, zone }: { research: Standing; zone: str
   return (
     <Sheet>
       <SheetTrigger
-        render={
-          <Button
-            variant="ghost"
-            size="icon"
-            className="text-muted-foreground"
-            aria-label="Find a wallet"
-            title="Find a wallet · Search public profiles or paste an address"
-          />
-        }
+        render={<Button variant="outline" title="Search public profiles or paste an address" />}
       >
-        <Globe aria-hidden />
+        <Globe aria-hidden /> Find a trader
       </SheetTrigger>
       <SheetContent className="w-full max-w-[32rem]">
         <SheetHeader>
-          <SheetTitle>Find a wallet</SheetTitle>
+          <SheetTitle>Find a trader</SheetTitle>
           <SheetDescription>
             Search public profiles or paste a full address. Check the address before reviewing{" "}
             {markets[family]} · {category ?? "all"} · {periods[period]}.

@@ -1,6 +1,7 @@
 import { PlotBoundary } from "./ui/plot"
 import { researchPick } from "@/domain/target"
 import { SearchWallet } from "./ui/search"
+import { BudgetSearch } from "./ui/budget"
 import { ReviewBuyers } from "./ui/review-buyers"
 import { ResearchPanel } from "./ui/research-panel"
 import { ComparisonPreview, comparisonView } from "./ui/comparison-summary"
@@ -174,6 +175,7 @@ export function Discovery({
 }) {
   const [actionsAbove, observeActions] = useAboveViewport(true)
   const [advanced, setAdvanced] = useState(false)
+  const [budgetOpen, setBudgetOpen] = useState(false)
   const [filtersOpen, setFiltersOpen] = useState(false)
   const [differences, setDifferences] = useState(false)
   const focusSearch = useRef<() => void>(null)
@@ -606,7 +608,6 @@ export function Discovery({
                   <RotateCcw />
                 </Button>
               )}
-              <SearchWallet research={research} zone={zone} />
               {(!sample || !hasRows) && <EvidenceSheet board={board} zone={zone} />}
               {!buyerSource && (
                 <Button
@@ -624,6 +625,40 @@ export function Discovery({
           }
         />
       </div>
+      {!focused && (
+        <div className="grid gap-3">
+          <div className="flex flex-wrap gap-2">
+            <SearchWallet research={research} zone={zone} />
+            <Button
+              variant="outline"
+              aria-expanded={budgetOpen}
+              onClick={() => setBudgetOpen(!budgetOpen)}
+            >
+              Start with a budget
+            </Button>
+          </div>
+          {budgetOpen &&
+            (!buyerSource && family === "predictions" ? (
+              <BudgetSearch
+                key={[category, period, sort].join("/")}
+                scope={research.scope}
+                zone={zone}
+                research={research}
+                build={build}
+              />
+            ) : (
+              <Button
+                variant="outline"
+                onClick={() => {
+                  changeSource(false)
+                  market("predictions")
+                }}
+              >
+                Use the Predictions leaderboard
+              </Button>
+            ))}
+        </div>
+      )}
       {buyerSource && (
         <ResearchPanel
           heading={sample && !focused ? heading : null}

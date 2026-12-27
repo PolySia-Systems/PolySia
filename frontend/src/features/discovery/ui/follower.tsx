@@ -249,22 +249,24 @@ function Pair({
 }
 
 export function FollowerCheck({
+  issuedMs,
   addresses,
   action,
   pair,
 }: {
+  issuedMs: number
   addresses: string[]
   action: ReactNode
   pair: FollowerPair
 }) {
   const { dates, check } = pair
-  const [proposed] = useState(() => completedDays(Date.now()))
+  const proposed = completedDays(issuedMs)
   return dates ? (
     <Pair pair={pair} dates={dates} addresses={addresses} action={action} />
   ) : (
     <>
       <p className="text-caption text-muted-foreground">
-        Device dates · {proposed.from} through {proposed.through} UTC
+        Completed server days · {proposed.from} through {proposed.through} UTC
       </p>
       <Button variant="outline" onClick={() => check(proposed)}>
         Compare 14 days of Shadow results

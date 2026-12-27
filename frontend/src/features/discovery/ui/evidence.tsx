@@ -572,8 +572,9 @@ export function Comparison({
       ) : (
         (picks.length === 2 || !summary.gap) && <Difference summary={summary} />
       )}
-      {follow && (
+      {follow && board.discovery && (
         <FollowerCheck
+          issuedMs={board.discovery.issuedMs}
           pair={columns.pair}
           key={picks.map((p) => p.row.address).join("/")}
           addresses={picks.map((p) => p.row.address)}

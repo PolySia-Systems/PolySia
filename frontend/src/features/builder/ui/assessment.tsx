@@ -194,6 +194,24 @@ export function Assessment({ state: s, children }: { state: BuilderState; childr
             </Button>
           )}
         </div>
+        {s.request?.search && s.assessment !== s.request.search.result && (
+          <div className="grid gap-2 justify-items-start">
+            <p>
+              Original search ·{" "}
+              <MetricValue kind="amount" value={s.request.search.result.budget_usd} /> USD total ·{" "}
+              <MetricValue kind="amount" value={s.request.search.result.entry_usd} /> USD per entry
+              · wallet …{s.request.search.wallet.slice(-6)}
+            </p>
+            <Button
+              type="button"
+              disabled={s.locked || s.dirty || s.uncertain || s.different}
+              onClick={s.importSearch}
+            >
+              Use search terms and original assessment
+            </Button>
+            {s.dirty && <p>Save your changes or open a new draft first.</p>}
+          </div>
+        )}
         {budget && needsJump && (
           <Button
             ref={jump}

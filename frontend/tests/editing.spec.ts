@@ -1361,7 +1361,7 @@ test("public searches distinguish names and wallets and verify rules for just th
     })
   })
   await page.goto("/")
-  await button(page, "Find a wallet").click()
+  await button(page, "Find a trader").click()
   const text = page.getByLabel(/Name, @handle/)
   for (const bad of [
     "0xabc",
@@ -1382,7 +1382,7 @@ test("public searches distinguish names and wallets and verify rules for just th
   await expect(button(page, "Inspect wallet")).toHaveCount(2)
   expect(lookups).toEqual(["Shared"])
   await button(page, "Inspect wallet").last().click()
-  const search = page.getByRole("dialog", { name: "Find a wallet" })
+  const search = page.getByRole("dialog", { name: "Find a trader" })
   await expect(search).toContainText(b.address)
   await text.fill("https://polymarket.com/profile/" + b.address)
   await find.click()
@@ -2198,13 +2198,8 @@ test("the first denied draft keeps keyboard recovery reachable in a constrained 
   await page.keyboard.press("Tab")
   await expect(save).toBeFocused()
 })
-test("a retained minimum must support the saved fit, independently for first and latest", async ({
-  page,
-}) => {
-  const { data, saved, c } = await setup(page)
-  const record = data.selections.find((r) => r.address === saved.address)!
-  const at = record.saved_at
-  const seed = budgetFacts(c.address, at, "Sampled fit", "Sample")
+function testedBuy(address: string, at: string) {
+  const seed = budgetFacts(address, at, "Sampled fit", "Sample")
   const book = {
     ask: "0.5",
     depth: "5",
@@ -2246,10 +2241,10 @@ test("a retained minimum must support the saved fit, independently for first and
       minimum_shares: "1",
       ask_depth_shares: "5",
     },
-    policy: saved.policy,
+    policy: initialPlan.policy,
     budget_usd: "41.25",
-    entry_usd: saved.entry_usd,
-    observed_at: record.saved_at,
+    entry_usd: initialPlan.entry_usd,
+    observed_at: at,
     source: "Polymarket Predictions Data API v2 and CLOB order book",
     status: "observed_fit" as const,
     observation_id: "7".repeat(64),
@@ -2257,6 +2252,98 @@ test("a retained minimum must support the saved fit, independently for first and
     minimum_cost: "0.505000",
     reason: "Sampled fit",
   }
+
+  return { fit, book, sample, seed }
+}
+
+test("budget search checks a later page once and carries its exact selection into Builder", async ({
+  page,
+}) => {
+  const { board, a, b } = await setup(page)
+  const first = { ...board, rows: [a], next_cursor: "next" }
+  const second = { ...board, rows: [a, { ...b, name: a.name }], next_cursor: null }
+  const requests: string[][] = []
+  await page.route("**/api/explore-board?*", (route) =>
+    route.fulfill({
+      json: new URL(route.request().url()).searchParams.get("cursor") === "next" ? second : first,
+    })
+  )
+  await page.route("**/api/research-shortlist", (route) => {
+    const { addresses, ...plan } = route.request().postDataJSON()
+    requests.push(addresses)
+    expect(plan).toEqual(initialPlan)
+    const { fit, book, sample } = testedBuy(addresses[0], board.observed_at)
+    const pass = addresses[0] === b.address
+    const projection = {
+      ...fit,
+      ...plan,
+      ...(pass
+        ? {}
+        : {
+            status: "no_match",
+            reason_code: "minimum",
+            reason: "Entry below minimum.",
+            primary_reason: "Entry below minimum.",
+            entry_quote: null,
+            minimum_cost: "99990.00",
+            observation_id: "8".repeat(64),
+            sample: { ...sample, book: { ...book, minimum: "198000", minimum_cost: "99990.00" } },
+          }),
+    }
+    const { address, status, reason_code, reason, primary_reason, entry_quote, observation_id } =
+      projection
+    return route.fulfill({
+      json: {
+        ...unknownShortlist(plan, 1),
+        eligible: pass ? 1 : 0,
+        excluded: pass ? 0 : 1,
+        unknown: 0,
+        results: [
+          {
+            address,
+            status,
+            reason,
+            reason_code,
+            primary_reason,
+            entry_quote,
+            observation_id,
+            sample: projection.sample,
+            projection,
+          },
+        ],
+      },
+    })
+  })
+  await page.goto("/")
+  await button(page, "Start with a budget").click()
+  await page.getByLabel("Total budget (USD)").fill("50")
+  await page.getByLabel("Maximum per entry (USD)").fill("51")
+  await button(page, "Check this budget").click()
+  await expect(page.getByText(/Budget must cover/)).toBeVisible()
+  expect(requests).toEqual([])
+  await page.getByLabel("Maximum per entry (USD)").fill("5")
+  await button(page, "Check this budget").click()
+  await expect(page.getByText("No match in the checked set")).toBeVisible()
+  await button(page, "Check next page").click()
+  await expect(page.getByText("1 observed fit", { exact: true })).toBeVisible()
+  expect(requests).toEqual([[a.address], [b.address]])
+  await page
+    .getByRole("article")
+    .filter({ hasText: "Sampled fit" })
+    .getByRole("button", { name: "Review in Builder" })
+    .click()
+  await button(page, "Use search terms and original assessment").click()
+  await expect(page.getByText("Sampled fit").first()).toBeVisible()
+  expect(requests).toHaveLength(2)
+})
+
+test("a retained minimum must support the saved fit, independently for first and latest", async ({
+  page,
+}) => {
+  const { data, saved, c } = await setup(page)
+  const record = data.selections.find((r) => r.address === saved.address)!
+  const at = record.saved_at
+  const { fit, sample, book, seed } = testedBuy(c.address, at)
   const different = { ...fit, observation_id: "8".repeat(64) }
   const impossible = { ...fit, minimum_cost: "5.000000000000000001" }
   const rejected = {
