@@ -13,6 +13,12 @@
 | Monitor and commands | Pause display only, anchor inspected UTC record, announce new activity once, resume latest verified; static report shows newer only. Wallet filters preserve Live state/commitments/unresolved count/permitted action and original order. Navigation never sends/retargets/revives review; lost scope masks private evidence. Matching readback confirms effect; pause/stop ≠ closure. |
 | Feedback | Retain wallet in Copy settings/assessment; comparison separate. Brief status Alert, details/actions outside announcement. Show conflicts/effective differences. Shared patterns need ordinary/adverse examples with same limits/recovery. |
 
+### Account review
+
+Reject suspected credentials before forming a public search or retaining free text. Identify a verified duplicate connection by its existing record. Keep a fresh, independently verified cash reading when another fact times out. Show the missing fact, observation time and retry. Withhold spendable funds until proven. Recheck account identity on continuation expiry and mask records on access loss.
+
+Keep the account, saved revisions, weights, rounded member budgets and residue visible together. Invalidate the result on edits and account changes. Expose host recovery details only with delegated control. Distinguish an unsent refusal, an uncertain send and a settled receipt. Preserve original intent and observed units on return.
+
 ### Shadow decision
 
 Keep same-name/wallet strategies distinct by full draft reference, Item actions and revision. Reflow proposed/saved terms and exact figures. At 1280 × 720 retain draft, debit limit and Preview on edited timing; editing Shared proposal restores enabled review focus and keeps members/source.

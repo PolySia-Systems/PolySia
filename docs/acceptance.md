@@ -30,6 +30,13 @@ Start with the [isolated check procedure](../POLYSIA_EXECUTION_SETUP.md) and the
 
 These are controlled engineering observations. Record exact candidate, inputs, integration checks, independent verdict and any remaining scope in the PR and protected release receipt. Human use, live permission, signal-bearing observation and public artifact verification need separate evidence.
 
+### Account, worker and recovery boundaries
+
+- [Browser](../frontend/tests/discovery.spec.ts) and [API](../tests/test_api.py) reject key-shaped public searches before URL construction or lookup. Verify ordinary names and typed transaction IDs. [Installed reads](../tests/test_account_access.py) retain fresh cash through missing orders or restrictions only with renewed scope checks. Check duplicate connection, changed owner and unavailable spendable funds.
+- Compare 450 initial transactions followed by 100, 101 or three bursts of 101. The same [checkpoint test](../tests/test_account_access.py) verifies two archive identity passes, at most four requests per refresh, all records once, correction history and withdrawal of a recent event.
+- [Writer and host](../tests/test_execution.py) kill a newly ready idle worker, reject both old and new reviews while absent, then require exactly one healthy receipt. Retain prior-writer reservations and uncertain sends. Race terminal expiry with dispatch. A delegated host pause must release only proven unsent work on its target, return the original receipt and leave another wallet usable.
+- [Recovery fixture](../tests/recovery_fixture.py) checks the same-entry revocation and archives predating account addition, replacement or removal. Require the [documented holds](recovery.md#when-account-history-differs), including after replay.
+
 ### Late evidence and recovery
 
 - Recheck a closed IOC with a changed receipt and matching changed report. Keep both versions, hold further increases and reject the recovery seal. A foreign report cannot attach to the intent. Only a scoped resolution can admit a correction. Compare ledger replay with immediate, delayed, partial and voided settlement. A settled 2.01 pUSD and a pending 2.02 pUSD must exceed a diagnostic ceiling of 3.00 pUSD in either settlement order.

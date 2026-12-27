@@ -27,7 +27,7 @@ done
 
 ## Open gates
 
-The [installed product qualification](acceptance.md#installed-product-qualification) is on hold. The owner sign-in and existing-account read routes are separate from synthetic execution. Keep Live disabled. The initial stable upgrade rehearsal uses a schema 15 bootstrap and a patch version with identical protected files. See [the stable channel](recovery.md#install-the-stable-channel) before preparing an installation. No public release has been qualified here.
+The [installed product qualification](acceptance.md#installed-product-qualification) is on hold. Owner sign-in, existing-account reads and funding plans grant no execution rights. Keep Live disabled. The initial stable upgrade rehearsal uses a schema 15 bootstrap and a patch version with identical protected files. See [the stable channel](recovery.md#install-the-stable-channel) before preparing an installation. No public release has been qualified here.
 
 | Gate | Due proof / authority |
 | --- | --- |
