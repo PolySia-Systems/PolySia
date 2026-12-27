@@ -4,7 +4,11 @@ Use trusted owner-created archives and the supported Linux Docker Compose host. 
 
 ## Match the release before recovery
 
-Match original release, recovery tooling, storage identity and archive digest. Verify v1 header, PostgreSQL 19 and schema 14 independently against the [archive contract](../polysia/backup_contract.py), [storage identity](../polysia/storage_schema.py) and [runtime pins](technical-baseline.md); a fresh installation uses the same pinned PostgreSQL image for server and dump. Stop on unknown provenance or mismatch. Qualify major transitions separately.
+Schema 15 separates manual instruction IDs from copy occurrences. A copy claim binds the wallet, draft, leader and source action. The database derives the scope from the approved record. A manual claim cannot include a strategy or leader. Storage support alone confers no execution permission.
+
+The schema 14 transition is offline. Preserve a verified schema 14 backup and the matching release first. Stop and fence writers and reconcile open work. On an isolated restored copy with no running app or worker, run the matching candidate's `python -m polysia.initialize --upgrade-from-14` under the database owner. The transaction refuses an active execution account, unresolved intent or incompatible approval. Verify the resulting schema, held state, receipts and recovery before any cutover. Normal startup refuses older storage. Keep the original unchanged if verification fails. Do not start the old app against migrated storage.
+
+Match original release, recovery tooling, storage identity and archive digest. Verify v1 header, PostgreSQL 19 and schema 15 independently against the [archive contract](../polysia/backup_contract.py), [storage identity](../polysia/storage_schema.py) and [runtime pins](technical-baseline.md); a fresh installation uses the same pinned PostgreSQL image for server and dump. Stop on unknown provenance or mismatch. Qualify major transitions separately.
 
 Never attach an old database/socket volume to another major, edit an archive header, stage a database switch as an application update, or treat a Git revert as a database restore. Keep the matching release and storage. Use a distinct project and free ports; verify ownership, mounts and writers before touching uncertain resources.
 

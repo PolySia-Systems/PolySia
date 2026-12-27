@@ -14,7 +14,7 @@ def ledger(db):
     accounts = [row for row, in db.execute(
         "SELECT to_jsonb(a) FROM execution_accounts a ORDER BY wallet FOR UPDATE")]
     intents = [row for row, in db.execute("""
-        SELECT to_jsonb(i) || jsonb_build_object('reserve',reserve::text)
+        SELECT (to_jsonb(i) - 'claim_scope') || jsonb_build_object('reserve',reserve::text)
         FROM execution_intents i ORDER BY id FOR UPDATE""")]
     events = [row for row, in db.execute("SELECT to_jsonb(e) FROM execution_events e ORDER BY seq")]
     return dict(accounts=accounts, intents=intents, events=events)
@@ -260,7 +260,7 @@ def verify_account(account, events, intents, receipts, grants, depth):
             intent = intents[key]
             a, draft = intent["approved"], intent["draft"]
             # The wallet's unique intent key persists even after cancellation.
-            source = draft, intent["source_action"]
+            source = draft, a["venue"]["signal"]["leader"].lower(), intent["source_action"]
             require(source not in recorded, "Original economic action already recorded")
             recorded.add(source)
             orders.verify_ownership(a, key, subject, owner, grant)

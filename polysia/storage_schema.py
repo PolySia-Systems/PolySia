@@ -6,7 +6,47 @@ from polysia.search_contract import (
 )
 from polysia.strategy_policy import EXIT_POLICIES, HOLD_TO_RESOLUTION
 
-SCHEMA_VERSION = 14
+SCHEMA_VERSION = 15
+
+# Revision 14 stored raw source IDs under a non-null draft. Keep those IDs and
+# the original approval JSON unchanged. A manual instruction has no draft or leader.
+INTENT_SCOPE = """
+ALTER TABLE execution_accounts DROP CONSTRAINT execution_accounts_policy_check,
+    ADD CONSTRAINT execution_permission CHECK ((
+        policy->>'wallet'=wallet AND policy->>'network'='Polygon'
+        AND policy->>'environment' IN ('isolated','provider')
+        AND jsonb_typeof(policy->'strategies')='object'
+        AND policy->>'session'<>'' AND policy->>'signer'<>''
+        AND policy->>'reference'<>''
+    ) IS TRUE);
+ALTER TABLE execution_intents
+    DROP CONSTRAINT execution_intents_wallet_draft_source_action_key,
+    ALTER COLUMN draft DROP NOT NULL,
+    ADD COLUMN claim_scope text GENERATED ALWAYS AS (
+        CASE WHEN draft IS NULL THEN 'manual'
+        ELSE 'copy/' || draft::text || '/' || lower(approved#>>'{venue,signal,leader}') END
+    ) STORED NOT NULL,
+    ADD CONSTRAINT execution_identity CHECK ((
+        approved->>'wallet'=wallet AND approved#>>'{subject,wallet}'=wallet
+        AND approved#>>'{order,id}'=id::text
+        AND source_action=approved->>'source_action' AND source_action<>''
+        AND approved->>'environment' IN ('isolated','provider')
+        AND CASE WHEN draft IS NULL THEN
+            approved->>'origin'='manual' AND approved#>>'{instruction,id}'=source_action
+            AND source_action ~ '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+            AND approved#>>'{instruction,wallet}'=wallet
+            AND NOT (approved ?| ARRAY['draft','terms','leader','opening'])
+            AND (approved#>'{venue,signal}') IS NULL
+        ELSE
+            coalesce(approved->>'origin','copy')='copy' AND NOT (approved ? 'instruction')
+            AND draft::text=approved->>'draft' AND draft::text=approved#>>'{terms,id}'
+            AND approved#>>'{terms,address}'=approved#>>'{venue,signal,leader}'
+            AND approved#>>'{venue,signal,id}'=source_action
+            AND approved#>>'{venue,signal,leader}' ~ '^0x[0-9a-fA-F]{40}$'
+        END
+    ) IS TRUE),
+    ADD CONSTRAINT execution_occurrence UNIQUE (wallet, claim_scope, source_action)
+"""
 HISTORY_REFS = "SELECT unnest(parts) FROM public.discovery_history"
 DEFAULT_PREFERENCES = dict(budget_usd="50.00", entry_usd="5.00", policy=HOLD_TO_RESOLUTION,
                            appearance="system", time_zone="UTC", table_spacing="auto")
@@ -154,7 +194,7 @@ REQUIRED_COLUMNS = {
     "discovery_pages": dict(id="text", facts="jsonb"),
     "execution_accounts": dict(wallet="text", lifetime="uuid", owner_ref="text", revision="bigint", policy="jsonb",
                                paused="boolean", generation="bigint", stopped="boolean"),
-    "execution_intents": dict(id="uuid", wallet="text", draft="uuid", source_action="text", status="text",
+    "execution_intents": dict(id="uuid", wallet="text", draft="uuid", claim_scope="text", source_action="text", status="text",
                               reserve="numeric(24,6)", approved="jsonb"),
     "execution_events": dict(seq="bigint", wallet="text", intent="uuid", reference="text",
                              booked_at="timestamp with time zone", evidence="jsonb"),
@@ -192,7 +232,7 @@ REQUIRED_KEYS = {
     ("discovery_pages", ("id",)),
     ("execution_accounts", ("wallet",)),
     ("execution_intents", ("id",)),
-    ("execution_intents", ("draft","source_action","wallet")),
+    ("execution_intents", ("claim_scope","source_action","wallet")),
     ("execution_events", ("seq",)),
     ("execution_events", ("reference","wallet")),
     ("account_access", ("operation",)),
@@ -217,6 +257,7 @@ REQUIRED_KEYS = {
 
 # A deferred duplicate can also be inferred for ON CONFLICT and break the upsert.
 CONFLICT_KEYS = {
+    ("execution_intents", ("claim_scope","source_action","wallet")),
     ("discovery_flows", ("identity","search_id")),
     ("discovery_pages", ("id",)),
     ("discovery_selections", ("address","family")),
@@ -263,6 +304,18 @@ UNION
 SELECT tab, false FROM required_keys r
 WHERE NOT EXISTS (SELECT FROM usable u WHERE u.name=r.tab AND u.cols=r.cols AND u.indimmediate)
    OR (upsert AND EXISTS (SELECT FROM usable u WHERE u.name=r.tab AND u.cols=r.cols AND NOT u.indimmediate))
+UNION
+SELECT t.name, false FROM tables t
+WHERE t.name IN ('execution_accounts','execution_intents') AND NOT EXISTS (
+    SELECT FROM pg_catalog.pg_constraint c
+    WHERE c.conrelid=t.oid AND c.contype='c' AND c.convalidated AND c.conenforced
+        AND c.conname=CASE t.name WHEN 'execution_intents' THEN 'execution_identity' ELSE 'execution_permission' END
+)
+UNION
+SELECT t.name, false FROM tables t WHERE t.name='execution_intents' AND NOT EXISTS (
+    SELECT FROM pg_catalog.pg_attribute a WHERE a.attrelid=t.oid AND a.attname='claim_scope'
+        AND a.attgenerated='s' AND a.attnotnull AND NOT a.attisdropped
+)
 """
 
 CONTROLS = f"""

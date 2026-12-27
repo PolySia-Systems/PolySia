@@ -152,6 +152,50 @@ class Execution(TestCase):
         self.peer.venue = observation(self.peer,self.leader)
         return run.reserve(self.peer,self.subject,self.key,self.peer.venue)
 
+    def test_manual_and_simultaneous_leader_occurrences_have_durable_distinct_keys(self):
+        from psycopg.errors import CheckViolation, UniqueViolation
+        from psycopg.types.json import Jsonb
+
+        other = "0x88888888" + uuid4().hex
+        save_selection(dict(address=other, name="Independent leader"))
+        member = save_draft(dict(id=ref(), revision=0, name="Second", address=other,
+                                 budget_usd="5.00", entry_usd="4.50", policy="hold_to_resolution"))
+        action_id = ref()
+        wallet = self.subject.wallet
+
+        def claim(draft=None, **changes):
+            operation = ref()
+            approval = dict(environment="isolated", subject=self.subject.model_dump(), wallet=wallet,
+                            order=dict(id=operation), source_action=action_id)
+            if draft:
+                approval.update(draft=draft["id"], terms=draft, venue=dict(signal=dict(
+                    id=action_id, leader=draft["address"])))
+            else:
+                approval.update(origin="manual", instruction=dict(id=action_id, wallet=wallet))
+            approval.update(changes)
+            with connect() as db:
+                db.execute("""INSERT INTO execution_intents(id,wallet,draft,source_action,status,reserve,approved)
+                            VALUES (%s,%s,%s,%s,'withheld',0,%s)""",
+                           (operation, wallet, draft and draft["id"], action_id, Jsonb(approval)))
+
+        for draft in (self.drafts[0], member, None):
+            claim(draft)
+            with self.assertRaises(UniqueViolation):
+                claim(draft)
+        with self.assertRaises(CheckViolation):
+            claim(leader=other)
+        with self.assertRaises(CheckViolation):
+            claim(member, venue=dict(signal=dict(id=action_id, leader=self.leader)))
+        with self.assertRaises(CheckViolation):
+            claim(instruction=dict(id=action_id, wallet=other))
+        with connect() as db:
+            rows = db.execute("SELECT claim_scope,draft::text FROM execution_intents WHERE wallet=%s",
+                              (wallet,)).fetchall()
+        self.assertCountEqual(rows, [("manual", None), *[
+            ("copy/" + draft["id"] + "/" + draft["address"], draft["id"])
+            for draft in (self.drafts[0], member)]])
+        self.assertFalse(self.peer.admissions)
+
     def test_unusable_asset_cannot_enter_a_mandate(self):
         from unittest.mock import patch
 
