@@ -17,6 +17,15 @@ def authorized(request):
     return peer
 
 
+@router.get("/order-attention", **operation("orderAttention", response_model=access.OrderAttention))
+def order_attention(request: Request):
+    peer = authorized(request)
+    if not request.app.state.installed or not isinstance(peer, access.Provider):
+        raise HTTPException(403)
+    with connect() as db:
+        return peer.attention(db)
+
+
 @router.get("/connections", **operation("connections", response_model=access.Directory))
 def connections(request: Request):
     if getattr(request.app.state, "account_peer", None) is None:

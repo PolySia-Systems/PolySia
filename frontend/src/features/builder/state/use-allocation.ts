@@ -26,6 +26,7 @@ function assess(
     return "Enter a joint limit between 0.01 and 1,000,000 pUSD with up to two decimals."
   if (!valid.test(fees) || exact(fees) > exact(cap))
     return "Enter a fee limit within the joint cap."
+  if (!picks.length) return
   const leaders = picks.map(({ saved }) => saved.address.toLowerCase())
   if (leaders.some((a) => a === account.wallet || a === account.signer))
     return "You cannot follow this wallet or its signer."
@@ -58,11 +59,11 @@ function assess(
   }
 }
 
-export function useAllocation(saved: Saved, drafts: Saved[]) {
+export function useAllocation(saved: Saved | undefined, drafts: Saved[]) {
   const directory = useDirectory()
   const [wallet, choose] = useState("")
-  const [picks, select] = useState<Picked[]>([{ saved, weight: "100" }])
-  const [cap, limit] = useState(saved.budget_usd)
+  const [picks, select] = useState<Picked[]>(saved ? [{ saved, weight: "100" }] : [])
+  const [cap, limit] = useState(saved?.budget_usd ?? "")
   const [fees, setFees] = useState("")
   const [request, freeze] = useState<AllocationRequest>()
   const [present, online] = useState(navigator.onLine)
@@ -152,6 +153,7 @@ export function useAllocation(saved: Saved, drafts: Saved[]) {
     queryFn: async ({ signal }) => {
       if (!frozen || !row) throw new Error("Check current access.")
       const receipt = await allocation(frozen, signal)
+      if (receipt.replaces) await result.refetch()
       const cash = await section({ ...frozen.subject, section: "funds" }, signal, row.expires)
       return { receipt, cash }
     },
@@ -162,6 +164,12 @@ export function useAllocation(saved: Saved, drafts: Saved[]) {
     refetchOnReconnect: false,
   })
   const fresh = useCurrent(review.data?.cash.validUntil)
+  const retiring = review.data?.receipt.replaces
+  const eligible = retiring
+    ? book &&
+      retiring.mandate === accepted?.review.controlled?.mandate &&
+      (record?.data.control === "paused" || record?.data.control === "expired")
+    : !book && !accepted
   const [submitted, mark] = useState<AllocationReview>()
   const confirm = useAction(async (receipt: AllocationReview) => {
     if (
@@ -170,8 +178,7 @@ export function useAllocation(saved: Saved, drafts: Saved[]) {
       receipt !== review.data?.receipt ||
       submitted === receipt ||
       !key ||
-      accepted ||
-      book ||
+      !eligible ||
       result.isFetching
     )
       throw new Error("Review this account again.")
@@ -200,7 +207,8 @@ export function useAllocation(saved: Saved, drafts: Saved[]) {
     result,
     receipt: record?.data,
     unresolved: !!pending && pending !== accepted?.request,
-    canConfirm: !!key && pending === "" && !result.isFetching && !book && !accepted,
+    eligible,
+    canConfirm: !!key && pending === "" && !result.isFetching && eligible,
     choices,
     row,
     wallet,

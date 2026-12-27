@@ -7,6 +7,7 @@ independent account and order readback. A browser cannot create any of these.
 from collections import defaultdict
 from dataclasses import dataclass
 from decimal import Decimal as D
+from time import time_ns
 from typing import Annotated, Literal
 from uuid import uuid4
 
@@ -20,6 +21,7 @@ from polysia import shadow_match_worker
 from polysia.errors import EngineUnavailable
 from polysia.foundation import connect, database_instance, installed_release, validate_mode
 from polysia.lifetime import instance_stamp
+from polysia.execution_evidence import RouteCheck, dispatch_deadline, valid_dispatch
 from polysia.execution_report import (
     DecisionTrace, ExecutionProgress, PriceBasis, ShadowReference, price_basis, progress, traces,
 )
@@ -65,13 +67,6 @@ class Mandate(Strict):
     strategies: dict[Identifier, ObservationId]
     assets: ApprovedAssets
     actions: list[Literal["increase","cancel","reduce","reconcile"]]
-
-
-class RouteCheck(Strict):
-    subject: Literal["executor_egress"]
-    route: Identifier
-    observed_ms: int
-    blocked: bool
 
 
 class Venue(Strict):
@@ -225,7 +220,39 @@ def record(db, wallet, reference, evidence, intent=None):
                (wallet,intent,reference,Jsonb(evidence)))
 
 
-def provision(peer,subject,*,verify=None):
+def unused_permission(db, peer, subject, row, maximum, mandate, run, next_generation):
+    """A fresh review can replace an unused pause or expiry, never a stop or a financial history."""
+    revision, policy_data, paused, generation, stopped = position(db,peer,subject,lock=True)
+    if stopped or policy_data.get("environment")!="provider":
+        return None
+    prior = ImmediateMandate.model_validate(policy_data)
+    if (not paused and time_ns()//1_000_000 < prior.expires_ms
+            or prior.session!=row.session or prior.signer!=row.signer or prior.wallet!=row.wallet
+            or generation!=prior.generation or next_generation<=generation
+            or run==prior.run or mandate==prior.reference
+            or D(maximum)>D(prior.maximum)
+            or db.execute("SELECT 1 FROM execution_intents WHERE wallet=%s LIMIT 1",(row.wallet,)).fetchone()):
+        return None
+    # A member or host hold must not be bypassed by granting a different run.
+    events = db.execute("""SELECT reference,evidence FROM execution_events WHERE wallet=%s
+                        ORDER BY seq""",(row.wallet,)).fetchall()
+    original = None
+    for reference, event in events:
+        if event["kind"]=="provision":
+            if (not event.get("allocation") or event["grant_revision"]!=row.operation
+                    or reference==mandate
+                    or event["allocation"]["review"]["controlled"]["run"]==run):
+                return None
+            original = reference
+        elif (event["kind"]!="control" or event["request"]["action"]!="pause"
+                or event["operator"]!=peer.actor or event["withheld"]):
+            return None
+    if original==prior.reference:
+        return dict(mandate=prior.reference,revision=revision)
+    return None
+
+
+def provision(peer,subject,*,verify=None,replaces=None):
     validate_mode()
     supplied = peer.mandate(subject)
     # A peer may return a previously validated model with a mutated asset list.
@@ -249,7 +276,21 @@ def provision(peer,subject,*,verify=None):
         if effective is not None:
             grant = grant.model_copy(update={"account_usd":stamp(effective)})
         if isinstance(grant, ImmediateMandate):
-            immediate_terms(db, grant)
+            frozen = {draft["id"]:draft for draft in terms}
+            immediate_terms(db, grant, frozen=frozen)
+        if replaces:
+            require(verify and isinstance(grant,ImmediateMandate), "New approval required")
+            require(unused_permission(db,peer,subject,row,grant.maximum,grant.reference,
+                                      grant.run,grant.generation)==replaces,
+                    "Previous authority or exposure changed")
+            revision, previous, _, _, _ = position(db,peer,subject)
+            receipt = verify(db, row, grant)
+            db.execute("""UPDATE execution_accounts SET revision=revision+1, policy=%s, paused=false,
+                       generation=%s WHERE wallet=%s""",(Jsonb(grant.model_dump()),grant.generation,row.wallet))
+            record(db,row.wallet,grant.reference,dict(kind="provision",revision=revision+1,
+                   grant_revision=row.operation, maximum=grant.maximum,account_usd=grant.account_usd,
+                   terms=frozen,allocation=receipt,previous=previous))
+            return
         # Provider and chain are fixed. A new session cannot reset this wallet.
         created = db.execute("""INSERT INTO execution_accounts
             VALUES (%s,%s,%s,1,%s,false,%s,false) ON CONFLICT(wallet) DO NOTHING""",
@@ -257,6 +298,8 @@ def provision(peer,subject,*,verify=None):
         if created.rowcount:
             evidence = dict(kind="provision",revision=1,grant_revision=row.operation,
                             maximum=grant.maximum,account_usd=grant.account_usd)
+            if isinstance(grant, ImmediateMandate):
+                evidence["terms"] = frozen
             if verify:
                 evidence["allocation"] = verify(db, row, grant)
             record(db,row.wallet,grant.reference,evidence)
@@ -633,16 +676,8 @@ def check_venue(grant, venue):
     return event, book
 
 
-def dispatch_deadline(expected):
-    return min(expected["expires_ms"], expected["route_expires_ms"],
-               expected["restriction"]["observed_ms"] + 1000 * RESTRICTION_SECONDS)
-
-
 def check_dispatch(expected, earliest, at, check):
-    require(type(earliest) is int and type(at) is int and expected["earliest_ms"] <= earliest <= at
-            and expected["latest_ms"] <= at < dispatch_deadline(expected)
-            and check.route == expected["route"] and not check.blocked
-            and expected["restriction"]["observed_ms"] <= check.observed_ms <= earliest,
+    require(valid_dispatch(expected, earliest, at, check),
             "Invalid dispatch evidence: approved route expired or moved backwards")
 
 
@@ -851,11 +886,15 @@ def reviewed_stamp(lifetime, approval, clock):
     return approval_stamp(lifetime, dict(approval, venue=reviewed))
 
 
-def copy_allocation(db, *, strategies, wallet, signer, maximum, weights):
+def copy_allocation(db, *, strategies, wallet, signer, maximum, weights, frozen=None):
     """Apply identical saved terms and rounding to planning and order admission."""
     terms = {}
     for key, digest in sorted(strategies.items()):
-        draft, current = draft_terms(db, key)
+        if frozen is None:
+            draft, current = draft_terms(db, key)
+        else:
+            draft = frozen[key]
+            current = terms_id(draft)
         require(current == digest, "Saved strategy changed")
         require(draft["address"] not in (signer, wallet), "Cannot follow your own account")
         require(draft["policy"] == policy.HOLD_TO_RESOLUTION and not policy.protective(draft.get("rules", {})),
@@ -868,12 +907,44 @@ def copy_allocation(db, *, strategies, wallet, signer, maximum, weights):
     return terms, shares
 
 
-def immediate_terms(db, grant):
+def verified_terms(grant, frozen, receipts):
+    require(isinstance(frozen,dict) and set(frozen)==set(grant.strategies), "Missing approved member")
+    for key,raw in frozen.items():
+        draft = DraftInput.model_validate(raw)
+        require(draft.id==key and terms_id(raw)==grant.strategies[key]==receipts.get((key,draft.revision)),
+                "Unverified member revision")
+    ceiling = policy.account_ceiling(frozen.values())
+    require(ceiling is None or grant.account_usd is not None and D(grant.account_usd)<=ceiling,
+            "Unverified account limit")
+
+
+def immediate_terms(db, grant, *, frozen=None):
     if not grant.strategies:
         require(grant.manual and not grant.weights, "A manual instruction requires separate authority")
         return {}, {}
+    if frozen is None:
+        row = db.execute("""SELECT evidence FROM execution_events WHERE wallet=%s AND reference=%s
+            AND evidence->>'kind'='provision'""",(grant.wallet,grant.reference)).fetchone()
+        require(row, "Missing original member terms")
+        # Older snapshots lack the full revision. They may use only the exact
+        # receipted draft and must never adopt the latest revision by default.
+        if "terms" in row[0]:
+            frozen = row[0]["terms"]
+            require(isinstance(frozen,dict) and set(frozen)==set(grant.strategies), "Missing approved terms")
+            versions = {k:DraftInput.model_validate(d).revision for k,d in frozen.items()}
+            receipts = {(k,r):t for k,r,t in db.execute("""SELECT draft_id::text,revision,terms_id
+                FROM draft_receipts JOIN unnest(%s::uuid[],%s::int[]) v(id,rev)
+                    ON draft_id=v.id AND revision=v.rev""",(list(versions),list(versions.values())))}
+            verified_terms(grant,frozen,receipts)
+        elif "allocation" in row[0]:
+            # Legacy evidence names the exact approved revisions, even for edits with equal digests.
+            members = row[0]["allocation"]["review"]["plan"]["members"]
+            frozen = {m["draft"]:draft_terms(db,m["draft"])[0] for m in members}
+            require(set(frozen)==set(grant.strategies)
+                    and all(frozen[m["draft"]]["revision"]==m["revision"] for m in members),
+                    "Original member revision unavailable")
     return copy_allocation(db, strategies=grant.strategies, wallet=grant.wallet, signer=grant.signer,
-                           maximum=grant.maximum, weights=grant.weights)
+                           maximum=grant.maximum, weights=grant.weights,frozen=frozen)
 
 
 def immediate_state(db, peer, subject):
@@ -971,7 +1042,6 @@ def immediate_approval(db, peer, subject, instruction, identity, private, *, pri
     require(owned == observed and not D(funds.sell_commitments.get(asset, "0")), "Unverified position")
     exposure = [(a["condition"],a["order"]["asset"],commitment(i,r,fills)) for i,_,_,r,a in others]
     used, _, available = uncommitted_cash(private,others,fills)
-    terms, allocations = immediate_terms(db, grant)
     fields, rules, spent, count = {}, {}, D(0), 0
     if isinstance(instruction, ManualBuy):
         require(grant.manual and instruction.wallet == subject.wallet and instruction.asset == asset,
@@ -981,6 +1051,7 @@ def immediate_approval(db, peer, subject, instruction, identity, private, *, pri
         cap = D(instruction.maximum)
         fields.update(origin="manual", instruction=instruction.model_dump(), source_action=instruction.id)
     else:
+        terms, allocations = immediate_terms(db, grant)
         require(isinstance(instruction, CopyBuy) and instruction.draft in terms, "Unapproved member")
         key = instruction.draft
         require(not db.execute("""SELECT 1 FROM execution_events WHERE wallet=%s AND evidence->>'kind'='hold_copy'
@@ -1084,18 +1155,10 @@ class ImmediateAdmission:
             with connect() as db:
                 fresh = immediate_approval(db, self.peer, self.subject, self.instruction,
                                            client_id, private, prior=self.approved)
-                status, stored = original(db, self.subject, client_id)
                 # The original observation stays in the review. Unlike the signed limits,
                 # spendable headroom can grow when a different queued claim is withheld.
                 # immediate_approval has already enforced all current limits under the lock.
-                require(status == "reserved" and stored == self.approved,
-                        "Final evidence differs from the reserved intent")
-                expected = approval_stamp(self.subject.lifetime, stored)
-                require(db.execute("""SELECT evidence->>'review' FROM execution_events
-                         WHERE wallet=%s AND intent=%s AND reference=%s""",
-                         (self.subject.wallet,client_id,"approved:"+client_id)).fetchone() == (expected,),
-                        "Missing approval receipt")
-                require(self.peer.writer_session()==stored["writer"], "Writer no longer qualified")
+                stored = verified_reservation(db,self.peer,self.subject,client_id,self.approved)
                 refusal = None
                 if fresh is None:
                     refusal = "Unsent order expired before dispatch"
@@ -1118,6 +1181,19 @@ class ImmediateAdmission:
         self.peer.accepts(self.subject,client_id,self.approved["generation"],receive)
         require(self.accepted, "Receiver rejected the expired writer")
         return True
+
+
+def verified_reservation(db,peer,subject,identity,approved):
+    status, stored = original(db,subject,identity)
+    require(status=="reserved" and stored==approved,"Final evidence differs from the reserved intent")
+    expected = approval_stamp(subject.lifetime,stored)
+    require(db.execute("""SELECT evidence->>'review' FROM execution_events
+                         WHERE wallet=%s AND intent=%s AND reference=%s""",
+                       (subject.wallet,identity,"approved:"+identity)).fetchone()==(expected,),
+            "Missing approval receipt")
+    require(canonical_id(stored["writer"]) and peer.writer_session()==stored["writer"],
+            "Writer no longer qualified")
+    return stored
 
 
 def withhold_unsent(db, subject, identity, reason):

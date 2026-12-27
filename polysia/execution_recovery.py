@@ -355,6 +355,48 @@ def verify_provider_limits(events,intents,grant):
                 entry["terminal"], matched, any(f["kind"]=="fill" for f in matched))
 
 
+def retired_permissions(events, grant, subject, actor, owner, receipts):
+    """Replay the unused prefix. No intent, stop, outside operator or widening can cross it."""
+    starts = [i for i,row in enumerate(events) if row["evidence"]["kind"]=="provision"]
+    require(starts and starts[0]==0, "Original permission missing")
+    revision, prior, runs = 1, None, set()
+    retired, paused = None, False
+    for start, end in zip(starts,starts[1:]+[len(events)]):
+        first = events[start]
+        evidence = first["evidence"]
+        require(first["intent"] is None and evidence["revision"]==revision
+                and evidence["grant_revision"]==owner.operation and "allocation" in evidence,
+                "Unverified permission change")
+        current = (orders.ImmediateMandate.model_validate(events[end]["evidence"]["previous"])
+                   if end<len(events) else grant)
+        require(first["reference"]==current.reference and current.run not in runs,
+                "Retired run reused")
+        runs.add(current.run)
+        receipt = desk.checked_receipt(evidence,subject,owner,current)
+        require(receipt.review.replaces==prior, "Wrong predecessor")
+        if retired:
+            require(current.generation>retired.generation
+                    and (paused or retired.expires_ms<=current.activation_ms)
+                    and D(evidence["maximum"])<=D(retired.maximum), "Invalid successor permission")
+        if end==len(events):
+            return events[start:], revision
+        require("terms" in evidence and evidence["maximum"]==current.maximum, "Missing retired terms")
+        orders.verified_terms(current,evidence["terms"],receipts)
+        paused = False
+        for row in events[start+1:end]:
+            control = row["evidence"]
+            require(row["intent"] is None and control["kind"]=="control"
+                    and control["request"]==dict(action="pause",revision=revision,maximum=None,session=current.session)
+                    and control["operator"]==actor and control["paused"] and not control["stopped"]
+                    and control["revision"]==revision+1 and not control["withheld"]
+                    and orders.canonical_id(row["reference"]), "Retired authority has unresolved activity")
+            paused = True
+            revision += 1
+        retired = current
+        prior = desk.Retiring(mandate=current.reference,revision=revision)
+        revision += 1
+
+
 def verify_account(account, events, intents, receipts, grants, depth):
     wallet, policy = account["wallet"], account["policy"]
     provider = policy.get("environment")=="provider"
@@ -365,20 +407,32 @@ def verify_account(account, events, intents, receipts, grants, depth):
     first = events[0]
     provision = first["evidence"]
     actor, access = grants.get(provision.get("grant_revision"), (None, None))
+    initial = 1
+    require("previous" not in provision, "Missing original permission")
+    if provider and access and any(row["evidence"]["kind"]=="provision" for row in events[1:]):
+        owner = Access.model_validate(access)
+        subject = Subject(wallet=wallet,session=grant.session,lifetime=account["lifetime"],revision=owner.revision)
+        events, initial = retired_permissions(events,grant,subject,actor,owner,receipts)
+        first = events[0]
+        provision = first["evidence"]
     require(first["intent"] is None and provision["kind"] == "provision" and first["reference"] == grant.reference
             and actor == account["owner_ref"] and access and access["wallet"] == wallet
             and access["signer"] == grant.signer and access["session"] == grant.session
             and access["status"] in ("expired", "revoked"), "Original account grant unavailable.")
-    require(provision["revision"] == 1 and provision["account_usd"] == grant.account_usd,
+    require(provision["revision"] == initial and provision["account_usd"] == grant.account_usd,
             "Invalid provision evidence")
     owner = Access.model_validate(access)
     subject = Subject(wallet=wallet, session=grant.session, lifetime=account["lifetime"], revision=owner.revision)
+    if "terms" in provision:
+        require(provider, "Unexpected provider terms")
+        orders.verified_terms(grant,provision["terms"],receipts)
     if "allocation" in provision:
         require(provider, "Unexpected controlled allocation")
         receipt = desk.checked_receipt(provision,subject,owner,grant)
+        require(bool(receipt.review.replaces)==(initial!=1),"Missing predecessor")
         require(all(receipts.get((m.draft,m.revision))==m.terms for m in receipt.review.plan.members),
                 "Missing allocation draft receipt")
-    revision, generation, maximum = 1, grant.generation, provision["maximum"]
+    revision, generation, maximum = initial, grant.generation, provision["maximum"]
     stopped = paused = False
     pending = set()
     recorded = set()
@@ -550,6 +604,10 @@ def verify(db, evidence, origin, depth, grants):
         events[row["wallet"]].append(row)
         previous = row["seq"]
     drafts = {key for account in accounts.values() for key in account["policy"]["strategies"]}
+    for row in evidence["events"]:
+        entry = row["evidence"]
+        if entry["kind"]=="provision":
+            drafts.update(entry.get("terms",{}))
     for row in evidence["intents"]:
         require(row["wallet"] in accounts and row["id"] not in intents[row["wallet"]], "Unattributed intent.")
         intents[row["wallet"]][row["id"]] = row

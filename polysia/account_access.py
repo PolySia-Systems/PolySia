@@ -49,6 +49,15 @@ class Outstanding(Strict):
     reserve: Money
 
 
+class OrderAttention(Strict):
+    pending: bool
+
+
+OUTSTANDING = """FROM execution_intents i JOIN execution_accounts a USING(wallet)
+    WHERE a.owner_ref=%s AND a.lifetime=%s AND i.approved->>'environment'='provider'
+    AND i.status NOT IN ('closed', 'withheld')"""
+
+
 class Directory(Strict):
     verified_at: Time
     exercises: Annotated[list[Address], Field(max_length=16)] = None
@@ -505,12 +514,17 @@ class Provider:
             accounts.append(entry)
         return Directory(verified_at=now.isoformat(), lifetime=instance, mode="provider", accounts=accounts)
 
+    def attention(self,db):
+        # A first visit needs no private connection list or provider request.
+        if db.execute("SELECT held OR traffic ? 'private_held' FROM read_policy").fetchone() != (False,):
+            conflict()
+        pending, = db.execute("SELECT EXISTS(SELECT 1 "+OUTSTANDING+")",
+                              (self.actor,database_instance(db))).fetchone()
+        return OrderAttention(pending=pending)
+
     def obligations(self, db, scope):
         # Execution records are independent of installed read connections and survive removal.
-        rows = db.execute("""SELECT i.wallet, i.id::text, i.status, i.reserve
-                FROM execution_intents i JOIN execution_accounts a USING(wallet)
-                WHERE a.owner_ref=%s AND a.lifetime=%s AND i.approved->>'environment'='provider'
-                AND i.status NOT IN ('closed', 'withheld')
+        rows = db.execute("""SELECT i.wallet, i.id::text, i.status, i.reserve """+OUTSTANDING+"""
                 ORDER BY (i.status='uncertain') DESC, i.wallet, i.id LIMIT 65""",
                 (self.actor, scope.lifetime)).fetchall()
         scope.outstanding = [Outstanding(wallet=w, intent=i, status=s, reserve=exact(r))

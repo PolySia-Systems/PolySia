@@ -1384,6 +1384,12 @@ test("local removal preserves the original unresolved order while a second walle
     outstanding: [{ wallet: account.wallet, intent, status: "uncertain", reserve: "4.000000" }],
     more_outstanding: false,
   })
+  let pending = true
+  let checks = 0
+  await page.route("**/api/order-attention", (route) => {
+    checks++
+    return route.fulfill({ json: { pending } })
+  })
   state.restored = true
   state.book = "empty"
   let removals = 0
@@ -1401,6 +1407,9 @@ test("local removal preserves the original unresolved order while a second walle
     await route.fulfill({ json: { ...account, revision: account.revision + 1, status: "revoked" } })
   })
   await page.goto("/?tool=wallets")
+  const notice = page.getByText(/An unresolved order may still fill/)
+  await expect(notice).toBeVisible()
+  await expect(page.locator("body")).not.toContainText(intent)
   await button(page, "Check account access").click()
   const warning = page.getByText("Order status unknown. It may still fill.", { exact: true })
   await expect(warning).toBeVisible()
@@ -1416,6 +1425,21 @@ test("local removal preserves the original unresolved order while a second walle
   await expect(risk).toContainText(account.wallet)
   await expect(risk).toContainText("4.000000 pUSD reserved")
   await expect(risk).not.toContainText(other.wallet)
+  scope.accounts = []
+  await button(page, "Hide account details").click()
+  await expect(notice).toBeVisible()
+  await page.reload()
+  await expect(notice).toBeVisible()
+  await expect(page.locator("body")).not.toContainText(intent)
+  await expect(page.locator("body")).not.toContainText(account.wallet)
+  await expect(page.locator("body")).not.toContainText("4.000000")
+  await button(page, "Check account access").click()
+  await expect(warning).toBeVisible()
+  const before = checks
+  pending = false
+  await button(page, "Hide account details").click()
+  await expect.poll(() => checks).toBeGreaterThan(before)
+  await expect(notice).toHaveCount(0)
   expect(removals).toBe(1)
   expect(commands).toHaveLength(0)
 })

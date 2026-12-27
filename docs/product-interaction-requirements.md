@@ -137,4 +137,6 @@ At decision show fixed allowance or variable cap; zero full allowances ≠ varia
 
 ## Qualification
 
+On returning to Accounts after removal, show unresolved order risk before inspection. Conceal amounts and identifiers until the owner opens details. Check absence, pending, unavailable, reload and a different selected account. A current grant, original mandate receipt, proposed replacement and order approval are distinct. Compare old and proposed rights, limit, fees, memberships and expiry. A manual-only review must work without creating a draft. Verify that a later draft edit cannot change a reviewed run, and that stopping an order after dispatch never promises cancellation.
+
 Apply the [full check](#required-check) to real tasks in public discovery, saved research, inactive drafts, wallet evidence, Independent Shadow, Shared Forward, Replay and authorized operations. Require independent rendered financial review against Q01/A10. Record automated results, independent findings, actual human observations and owner approval separately before installation or propagation. Headless evidence may support only unchanged verified server guarantees.

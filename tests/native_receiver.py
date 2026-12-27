@@ -8,11 +8,9 @@ import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
-import secrets
 import socket
 import sys
-from threading import Event, Thread, Timer
-from uuid import uuid4
+from threading import Event, Thread
 
 from tests.qa_database import database_enabled
 
@@ -104,14 +102,9 @@ class Venue(BaseHTTPRequestHandler):
 
 def run(identity, response, path):
     isolated()
-    from nautilus_trader.adapters import polymarket as p
-    from nautilus_trader.live import LiveNode
-    from nautilus_trader.common import Environment
-    from nautilus_trader.model import InstrumentId, TraderId
-    from polysia import execution
+    from polysia import execution, execution_worker
     from polysia.foundation import connect
     from polysia.shadow_match import ImmediateOrders
-    from types import SimpleNamespace
 
     with connect() as db:
         approval, = db.execute("SELECT approved FROM execution_intents WHERE id=%s", (identity,)).fetchone()
@@ -119,23 +112,7 @@ def run(identity, response, path):
         peer.identity, peer.response = identity, response
         peer.attempts, peer.closed, peer.readbacks = [], Event(), 0
         Thread(target=peer.serve_forever,daemon=True).start()
-        url = "http://127.0.0.1:"+str(peer.server_port)
-        routes = dict(base_url_http=url, base_url_data_api=url, base_url_gamma=url,
-                      base_url_ws=url.replace("http","ws"), http_timeout_secs=1)
-        cfg = p.PolymarketExecutionClientConfig(
-            private_key=secrets.token_hex(32), api_key=str(uuid4()),
-            api_secret=base64.urlsafe_b64encode(secrets.token_bytes(32)).decode(), passphrase=secrets.token_hex(12),
-            funder=approval["wallet"], signature_type=p.PolymarketSignatureType.Poly1271,
-            signer_type=p.PolymarketSignerType.Owner, max_retries=0, heartbeat_enabled=False, **routes)
-        instrument = InstrumentId.from_str(CONDITION+"-8090.POLYMARKET")
-        data = p.PolymarketDataClientConfig(
-            instrument_config=p.PolymarketInstrumentProviderConfig(load_ids=[instrument]),
-            resolve_poll_enabled=False, subscribe_new_markets=False, update_instruments_interval_mins=None, **routes)
-        builder = LiveNode.builder("PolySia",TraderId("POLYSIA-001"),Environment.LIVE)
-        builder = builder.add_data_client("POLYMARKET",p.PolymarketDataClientFactory(),data)
-        builder = builder.with_delay_post_stop_secs(0).with_timeout_connection_secs(4)
-        builder = builder.with_timeout_disconnection_secs(1).with_reconciliation(False)
-        node = builder.add_exec_client("POLYMARKET",p.PolymarketExecutionClientFactory(),cfg).build()
+        node,instrument = execution_worker.local_node(approval,peer.server_port)
 
         # Reopen the same synthetic account, grant and peer snapshot in a fresh process.
         from tests.test_execution import SpendReceiver
@@ -172,20 +149,11 @@ def run(identity, response, path):
 
         from polysia.execution_orders import deliver
         def send(order, gate):
-            node.add_strategy(OneInstruction(SimpleNamespace(id=instrument),[order],gate))
-            stop = Timer(5,node.handle().stop)
-            stop.start()
             try:
-                node.run()
-            except RuntimeError as error:
-                if "Submission recovery incomplete" not in str(error):
-                    raise
-                return True
+                return execution_worker.invoke(node,instrument,order,gate,strategy=OneInstruction)
             finally:
-                stop.cancel()
                 peer.closed.set()
                 peer.shutdown()
-            return False
         unresolved = deliver(account,identity,send)
         # Publish one complete receipt to readers polling the isolated venue.
         completed = Path(path)

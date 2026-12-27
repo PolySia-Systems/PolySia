@@ -12,6 +12,7 @@ from psycopg.types.json import Jsonb
 from pydantic import Field, ValidationError
 
 from polysia.errors import Failure, WorkspaceError
+from polysia.execution_evidence import RouteCheck, valid_dispatch
 from polysia.public_sdk import PolymarketError, RequestRejectedError, activity_pages
 from polysia.lifetime import instance_stamp
 from polysia.strategy_terms import terms_id
@@ -416,8 +417,13 @@ def receipt_for(leg, wallet, lifetime, evidence):
             return None
         matched_ms = epoch(leg.matched)*1000 + match.microsecond//1000
         last_ms = matched_ms if match.microsecond else matched_ms+999
+        # Admission revalidates the route after the reservation. Its clock
+        # advances independently of the immutable reviewed quote.
+        route = RouteCheck.model_validate(dispatch["route_check"])
         if (order["time_in_force"]!="IOC" or leg.role!="TAKER"
-                or not venue["earliest_ms"] <= dispatch["at"] == venue["latest_ms"] <= last_ms
+                or not valid_dispatch(venue, dispatch["earliest"], dispatch["at"], route)
+                or dispatch["writer"] != approved["writer"]
+                or dispatch["at"] > last_ms or dispatch["at"] >= approved["mandate_expires_ms"]
                 or matched_ms >= min(venue["expires_ms"],venue["route_expires_ms"],approved["mandate_expires_ms"])):
             return None
         if (review["review"] != instance_stamp(lifetime, "provider-entry-v1", wallet, approved)

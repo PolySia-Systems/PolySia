@@ -307,7 +307,8 @@ export function Orders({ subject }: { subject: Subject }) {
       )}
       {review.error && (
         <Alert>
-          Review refused. Verify the signal, minimum size, price and available funds. No order sent.
+          Review refused. Check the current signal, price and minimum size. The full debit including
+          fees must fit both available funds and remaining limits. No order sent.
         </Alert>
       )}
       {proposal && proposal.body.mandate === book.mandate && (
@@ -386,6 +387,7 @@ export function Orders({ subject }: { subject: Subject }) {
             Reserved {r.reserve} pUSD
           </h3>
           <Terms order={r} />
+          <p>Available at review {r.available} pUSD. Check funds for a current reading.</p>
           {r.status === "reserved" && (
             <p>
               Awaiting dispatch. A replacement writer cannot send an earlier reservation. Stop

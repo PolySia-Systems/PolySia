@@ -15,6 +15,7 @@ import { Workbench } from "@/features/builder/ui/workbench"
 import { Card } from "@/components/ui/card"
 import { SaveHistory } from "./ui/history"
 import { ActivationReview } from "./ui/activation"
+import { FundingReview } from "./ui/allocation"
 import { useActivation } from "./state/use-activation"
 import { exitLabel, sizeLabel } from "@/domain/strategy"
 import { useBuilder } from "./state/use-builder"
@@ -192,6 +193,7 @@ export default function Builder({
             <p className="text-caption text-muted-foreground">
               Drafts stay inactive. Edits stay in this tab.
             </p>
+            <FundingReview drafts={[]} reviewAccount={reviewAccount} />
           </div>
           <ItemGroup role="group" aria-label="Saved strategies" className="gap-0">
             {state.drafts.map((d) => (

@@ -66,20 +66,20 @@ def accept(identity, dimensions, response):
     venue, trade = "0x"+secrets.token_hex(32), ref()
     price = D("0.40") if response=="cut" else D("0.50")
     principal = D(dimensions["maker"])/10**6
-    size,fee = principal/price,principal/100
-    match = dict(trade_id=trade,price=str(price),size=str(size),fee=str(fee))
+    size,fee = format(principal/price,"f"),format(principal/100,"f")
+    match = dict(trade_id=trade,price=str(price),size=size,fee=fee)
     native = dict(intent=identity,review=review,wallet=approved["wallet"],grant_revision=approved["grant_revision"],
         venue_order=venue,cancelled=False,result=dict(status="FILLED",events=["OrderSubmitted","OrderAccepted","OrderFilled"],
         fills=[match]))
     report = dict(wallet=approved["wallet"],session=approved["subject"]["session"],identity=identity,
         venue_order=venue,asset=order["asset"],condition=order["condition"],currency="pUSD",terminal=True,
-        complete=True,authoritative=True,cumulative=str(size),fills=[dict(trade=trade,price=str(price),
-        size=str(size),fee=str(fee),state="confirmed",balance_verified=True)])
+        complete=True,authoritative=True,cumulative=size,fills=[dict(trade=trade,price=str(price),
+        size=size,fee=fee,state="confirmed",balance_verified=True)])
     path = ROOT/(identity+".venue")
     with path.open("x") as stream:
         json.dump(dict(response=response,dimensions=dimensions,native=native,report=report),stream)
     return dict(orderID=venue,status="matched",success=True,errorMsg="",makingAmount=str(principal),
-                takingAmount=str(size),transactionsHashes=[],tradeIDs=[trade])
+                takingAmount=size,transactionsHashes=[],tradeIDs=[trade])
 
 
 class ControlledPeer(SpendReceiver):
@@ -110,22 +110,8 @@ class ControlledPeer(SpendReceiver):
 
     @staticmethod
     def writer_session():
-        # A fresh timestamp alone survives SIGKILL. Only the qualified supervisor
-        # holds an exclusive lock. Concurrent probes use shared locks, so one
-        # probe can never make a dead writer appear alive to another.
-        import fcntl
-        try:
-            with (ROOT/"heartbeat").open("r") as clock:
-                token = clock.read(37)
-                if not execution.canonical_id(token) or not 0 <= time.time()-os.fstat(clock.fileno()).st_mtime < 5:
-                    return None
-                try:
-                    fcntl.flock(clock,fcntl.LOCK_SH | fcntl.LOCK_NB)
-                except BlockingIOError:
-                    return token
-        except (OSError,UnicodeError):
-            pass
-        return None
+        from polysia.execution_host import writer_session
+        return writer_session(ROOT)
 
     def ready_for_dispatch(self,subject,grant,release):
         return super().ready_for_dispatch(subject,grant,release) and self.writer_session() is not None
@@ -247,54 +233,21 @@ def publish(kind):
 
 
 def supervise():
-    import fcntl
-    isolated()
-    with (ROOT/"supervisor").open("a") as leader:
-        fcntl.flock(leader,fcntl.LOCK_EX | fcntl.LOCK_NB)
-        from nautilus_trader.adapters import polymarket
-        if not polymarket.PolymarketExecutionClientFactory:
-            raise RuntimeError("Qualification failed")
-        # Qualify before publishing a new identity. No child inherits either lock.
-        with (ROOT/"heartbeat").open("w") as clock:
-            fcntl.flock(clock,fcntl.LOCK_EX | fcntl.LOCK_NB)
-            writer = ref()
-            clock.write(writer)
-            clock.flush()
-            run_queue(clock,writer)
-
-
-def run_queue(clock,writer):
     import subprocess
-    from threading import Event, Thread
-    done = Event()
-    def beat():
-        while not done.is_set():
-            os.utime(clock.fileno())
-            done.wait(1)
-    pulse = Thread(target=beat,daemon=True)
-    pulse.start()
-    after = 0
-    try:
-        while True:
-            page = orders.pending_window(writer=writer,after=after)
-            for after,identity in page:
-                with connect() as db:
-                    wallet,origin = db.execute("SELECT wallet,approved->>'origin' FROM execution_intents WHERE id=%s",
-                                               (identity,)).fetchone()
-                response = "cut" if origin=="manual" and (wallet==CUT or (ROOT/"cut").exists()) else "accept"
-                # An unknown command remains held. A fresh worker never picks it up.
-                try:
-                    subprocess.run([sys.executable,"-m","tests.native_receiver",identity,response,str(ROOT/(identity+".done"))],
-                        timeout=30,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=True)
-                except (subprocess.CalledProcessError,subprocess.TimeoutExpired):
-                    # The next sweep rereads durable status. Never retry an uncertain send.
-                    continue
-            if len(page) < 16:
-                after = 0
-            time.sleep(.5)
-    finally:
-        done.set()
-        pulse.join()
+    from threading import Event
+    from polysia import execution_worker
+
+    isolated()
+
+    def launch(identity):
+        with connect() as db:
+            wallet,origin = db.execute("SELECT wallet,approved->>'origin' FROM execution_intents WHERE id=%s",
+                                       (identity,)).fetchone()
+        response = "cut" if origin=="manual" and (wallet==CUT or (ROOT/"cut").exists()) else "accept"
+        subprocess.run([sys.executable,"-m","tests.native_receiver",identity,response,str(ROOT/(identity+".done"))],
+                       timeout=30,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=True)
+
+    execution_worker.supervise(ROOT,launch,Event())
 
 
 if __name__=="__main__":

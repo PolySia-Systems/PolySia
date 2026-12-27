@@ -507,6 +507,7 @@ class InstalledOwner(TestCase):
                 db.execute("INSERT INTO execution_intents VALUES(%s,%s,NULL,%s,%s,4,%s)",
                            (identity, wallet, instruction, status, Jsonb(approved)))
         self.assertEqual(len(self.directory()["outstanding"]), 2)
+        self.assertEqual(self.client.get("/api/order-attention").json(),{"pending":True})
         self.assertEqual(self.change(first, "remove").status_code, 200)
         directory = self.directory()
         self.assertEqual(directory["accounts"], [other])
@@ -514,6 +515,7 @@ class InstalledOwner(TestCase):
                                                          status="uncertain",reserve="4.000000")])
         self.assertNotIn(first["session"], self.peer._grants)
         self.assertIn(other["session"], self.peer._grants)
+        self.assertEqual(self.client.get("/api/order-attention").json(),{"pending":True})
         self.add(wallet)
         self.assertEqual(self.directory()["outstanding"], directory["outstanding"])
         with connect() as db:
@@ -562,6 +564,7 @@ class InstalledOwner(TestCase):
         self.assertEqual(receipt["controlled"]["mandate"],alternate["controlled"]["mandate"])
         self.assertNotEqual(receipt["reference"],alternate["reference"])
         self.assertEqual(self.directory()["order_reviews"],[])
+        self.assertEqual(self.client.get("/api/order-attention").json(),{"pending":False})
         confirmation = dict(plan=plan,reference=receipt["reference"],mandate=receipt["controlled"]["mandate"],request=ref())
         def result():
             return self.client.post("/api/allocation-result",json=plan["subject"])
@@ -624,6 +627,60 @@ class InstalledOwner(TestCase):
         with patch.object(desk,"time_ns",return_value=receipt["controlled"]["expires_ms"]*1_000_000):
             self.assertEqual(result().json()["control"],"expired")
             self.assertNotIn("controlled_funds",statement(observation).json())
+        # A paused decision can be recovered. Neither its old offer nor an edited fee can resume it.
+        control = dict(subject=plan["subject"],mandate=confirmation["mandate"],operation=ref(),
+                       scope="account",action="pause",revision=book["revision"],member=None)
+        self.assertEqual(self.client.post("/api/order-control",json=control).status_code,200)
+        self.assertEqual(result().json()["control"],"paused")
+        self.assertNotIn("controlled",review())
+        self.assertNotIn("controlled",self.client.post("/api/allocation-review",json=different).json())
+        self.assertEqual(confirm().json(),responses[0].json())
+        self.assertEqual(confirm(plan=different,reference=alternate["reference"]).status_code,409)
+        # A different host generation, an unused account and a deliberate review are all required.
+        import json
+        path = root/(row["session"]+".offer")
+        host = json.loads(path.read_text())
+        manual = different|dict(members=[])
+        def reoffer(serial,manual_allowed):
+            host["limit"].update(mandate=ref(),run=ref(),generation=serial,manual=manual_allowed)
+            path.write_text(json.dumps(host))
+            return self.client.post("/api/allocation-review",json=manual).json()
+        self.assertNotIn("controlled",reoffer(2,False))
+        revised = reoffer(2,True)
+        self.assertEqual(revised["replaces"],dict(mandate=confirmation["mandate"],revision=2))
+        self.assertEqual(revised["budgets"],{})
+        replacement = dict(plan=manual,reference=revised["reference"],mandate=revised["controlled"]["mandate"],
+                           request=ref())
+        with patch.object(self.peer,"read",return_value=funds),ThreadPoolExecutor(2) as pool:
+            answers = list(pool.map(lambda _:confirm(**replacement),range(2)))
+        self.assertEqual([a.status_code for a in answers],[200,200])
+        self.assertEqual(confirm().json(),responses[0].json())
+        current = self.client.post("/api/orders",json=plan["subject"]).json()
+        self.assertEqual((current["revision"],current["manual"],current["members"],current["records"]),(3,True,[],[]))
+        self.assertEqual(result().json()["accepted"]["request"],replacement["request"])
+        paused = control|dict(operation=ref(),mandate=replacement["mandate"],revision=3)
+        self.assertEqual(self.client.post("/api/order-control",json=paused).status_code,200)
+        # A stop wins while both prospective successors are outside the account lock.
+        from threading import Barrier,Event
+        arrived, release = Barrier(3), Event()
+        def delayed(*args):
+            arrived.wait(6)
+            release.wait(6)
+            return funds
+        proposed = reoffer(3,True)
+        with patch.object(self.peer,"read",side_effect=delayed),ThreadPoolExecutor(2) as pool:
+            requests = [pool.submit(confirm,plan=manual,reference=proposed["reference"],
+                        mandate=proposed["controlled"]["mandate"],request=ref()) for _ in range(2)]
+            try:
+                arrived.wait(6)
+                self.assertEqual(self.client.post("/api/order-control",json=paused|dict(action="stop",
+                                 operation=ref(),revision=4)).status_code,200)
+            finally:
+                release.set()
+            self.assertEqual([r.result().status_code for r in requests],[409,409])
+        self.assertNotIn("controlled",reoffer(3,True))
+        self.assertEqual(confirm(**replacement).status_code,200)
+        self.assertEqual(result().json()["control"],"stopped")
         from polysia import execution, execution_recovery
         self.peer.fence = execution.restrict_connection
         disconnected = self.client.post("/api/connection",json=dict(plan["subject"],operation=row["operation"],

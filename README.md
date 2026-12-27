@@ -79,9 +79,13 @@ Cash, portfolio value and available funds answer different questions. If orders 
 
 Order commitments cover the wallet. Signer trades may be narrower. Wallet activity can contain the same trades. Filter the current page or choose **Search older records** to check up to five more pages of that snapshot. Continue if the search is incomplete. Check corrections separately. Refresh after an interruption. Partial coverage cannot establish inactivity.
 
-In Builder, save each strategy before choosing Live and **Check funding accounts**. Select the intended account and review each saved revision, weight, maximum and rounding remainder. Changes require a fresh review. This calculation grants no permission and sends no order. Choose Shadow to monitor a simulation.
+In Builder, save each strategy before choosing Live and **Check funding accounts**. Select the intended account and review each saved revision, weight, maximum and rounding remainder. For a manual plan choose **Review manual orders without a leader**. No saved strategy is required. Reviewing a plan grants no permission and sends no order. Choose Shadow to monitor a simulation.
 
-Only a controlled test installation can offer a separate mandate. If confirmation is interrupted, reopen the saved draft and choose the original funding account. Compare the saved plan reference, members, fees and mandate. Use **Check original mandate** for an unknown result. A missing result cannot establish refusal. Check current controls in Accounts before continuing. A recovered receipt cannot restart a stopped strategy.
+Only a controlled test installation can offer a separate mandate. If confirmation is interrupted, reopen the same plan and choose the original funding account. Compare the saved plan reference, members, fees and mandate. Use **Check original mandate** for an unknown result. A missing result cannot establish refusal. Check current controls in Accounts before continuing. A recovered receipt cannot restart a stopped strategy.
+
+A saved edit affects future reviews. The previous terms remain in effect until a separate decision. Only an unused paused or expired plan can be replaced, with a newer host permission and explicit confirmation within the original ceiling. A terminal stop stays in force. Each controlled order still needs individual approval. An approved order can run after the browser closes.
+
+On returning to Accounts, check any warning before placing another order. **Check account access** opens details even if the original connection was removed. When the result is unknown, check the original order at the provider. Never send a replacement solely because a reply is missing.
 
 Pause stops new local decisions in scope. Disconnect clears local access. Remove also clears local wallet history but preserves required financial receipts. None cancels an order or revokes the provider's grant. Manage provider permissions at Polymarket. Access ends on expiry or app restart. Use a new sign-in and replace expired access to read again. Keep unknown reservations until reconciled and follow [recovery](docs/recovery.md).
 

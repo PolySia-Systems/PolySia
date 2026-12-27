@@ -10,6 +10,7 @@ GET /api/joint-period
 GET /api/joint-report
 GET /api/joint-source
 GET /api/market-rules
+GET /api/order-attention
 GET /api/read-limits
 GET /api/release-status
 GET /api/resolve-wallet

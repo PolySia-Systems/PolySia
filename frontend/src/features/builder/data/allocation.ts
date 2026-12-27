@@ -57,6 +57,8 @@ function checked(body: AllocationRequest, data: AllocationReview) {
     new ReadError("Allocation evidence changed. Review the current limits again.")
   if (
     data.decision !== "disabled" ||
+    (data.replaces && (!data.controlled || data.controlled.mandate === data.replaces.mandate)) ||
+    (data.controlled && !body.members.length && !data.controlled.manual) ||
     !identical(body, data.plan) ||
     Object.keys(data.budgets).length !== body.members.length
   )

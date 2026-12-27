@@ -1,6 +1,7 @@
 import {
   accountSection,
   connections,
+  orderAttention,
   changeConnection,
   connectAccount,
 } from "@/generated/api/sdk.gen"
@@ -11,6 +12,11 @@ import { scaled, sourceUnit } from "@/domain/amounts"
 
 export type { Access, Decision }
 export type Query = AccountSectionData["body"]
+
+export async function outstanding(signal: AbortSignal) {
+  const { data } = await orderAttention(policy(signal))
+  return data.pending
+}
 
 export async function connect(
   lifetime: string,

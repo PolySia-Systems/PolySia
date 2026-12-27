@@ -612,7 +612,8 @@ class Execution(TestCase):
             try:
                 run.review_immediate(peer,subject,instruction,identity,review=proof)
                 return a
-            except run.Withheld:
+            except run.Withheld as denied:
+                self.assertIn("Insufficient verified spendable cash",str(denied))
                 return None
         with ThreadPoolExecutor(2) as pool:
             outcomes = list(pool.map(reserve,[manual,copy]))
@@ -640,6 +641,18 @@ class Execution(TestCase):
                                asset="8090",price="0.50",complete=True,outcome_index=0))
         with self.assertRaisesRegex(run.Withheld,"historical"):
             run.review_immediate(peer,subject,signal(drafts[0],peer.grant.activation_ms),ref())
+        manual, key = peer.manual("2"), ref()
+        before, proof = run.review_immediate(peer,subject,manual,key)
+        revised = save_draft(dict(id=drafts[0]["id"],revision=1,edit_base=drafts[0]["edit_base"],
+                             name="Future",address=self.leader,
+                             budget_usd="10.01",entry_usd="2.00",policy="hold_to_resolution"))
+        self.assertEqual(revised["revision"],2)
+        self.assertEqual(run.review_immediate(peer,subject,manual,key),(before,proof))
+        self.assertEqual(run.review_immediate(peer,subject,peer.manual("2"),ref())[0]["available"],before["available"])
+        with connect() as db:
+            frozen,_ = run.immediate_terms(db,peer.grant)
+            self.assertEqual(frozen[drafts[0]["id"]]["entry_usd"],"3.00")
+            self.assertEqual(frozen[drafts[0]["id"]]["revision"],1)
         for draft,allocation in zip(drafts,("6.00","4.00"),strict=True):
             instruction, identity = signal(draft),ref()
             approval, proof = run.review_immediate(peer,subject,instruction,identity)
@@ -820,7 +833,8 @@ class Execution(TestCase):
         self.assertEqual(peer.admissions,[key])
 
     def test_deadline_retires_only_the_expired_unsent_claim(self):
-        from polysia import execution_orders as desk
+        from polysia import execution_orders as desk, execution_worker as worker
+        from unittest.mock import patch
         draft = save_draft(dict(id=ref(),revision=0,name="Timed",address=self.leader,
             budget_usd="10.01",entry_usd="3.00",policy="hold_to_resolution"))
         for copy in (False,True):
@@ -848,8 +862,16 @@ class Execution(TestCase):
                 _,proof = run.review_immediate(peer,s,next_cmd,other)
                 run.review_immediate(peer,s,next_cmd,other,review=proof)
                 self.assertEqual(desk.pending(writer=peer.writer_session()),[key,other])
-                with self.assertRaisesRegex(run.Withheld,"expired before dispatch"):
-                    desk.deliver(peer,key,send)
+                if copy:
+                    with self.assertRaisesRegex(run.Withheld,"expired before dispatch"):
+                        desk.deliver(peer,key,send)
+                else:
+                    with patch.object(worker.time,"time_ns",return_value=now*1_000_000):
+                        self.assertFalse(worker.expire_unsent(peer,s,key,approved))
+                    with patch.object(worker.time,"time_ns",return_value=(now+1)*1_000_000):
+                        with patch.object(peer,"writer_session",return_value=ref()),self.assertRaises(run.Withheld):
+                            worker.expire_unsent(peer,s,key,approved)
+                        self.assertTrue(worker.expire_unsent(peer,s,key,approved))
                 self.assertTrue(desk.deliver(peer,other,send))
                 when = peer.grant.expires_ms+1
                 peer.venue = original.model_copy(update=dict(earliest_ms=when,latest_ms=when))
@@ -954,12 +976,14 @@ class Execution(TestCase):
         draft = self.drafts[0]
         with connect() as db, db.transaction(force_rollback=True):
             for copy,order in ((True,venue),(False,manual)):
-                intent,action = ref(),ref()
+                intent,action,writer = ref(),ref(),ref()
+                route = dict(subject="executor_egress",route=ref(),blocked=False,observed_ms=at-1100)
                 signed = dict(amount="2.00" if copy else "1.00",unit="pUSD")
                 approved = dict(environment="provider",subject=self.subject.model_dump(),wallet=wallet,
                     order=dict(id=intent,side="BUY",asset="77",signed=signed,time_in_force="IOC"),source_action=action,
-                    grant_revision=ref(),generation=1,mandate_expires_ms=at+3000,
-                    venue=dict(earliest_ms=at,latest_ms=at+80,expires_ms=at+2000,route_expires_ms=at+4000))
+                    grant_revision=ref(),generation=1,mandate_expires_ms=at+3000,writer=writer,
+                    venue=dict(earliest_ms=at-1100,latest_ms=at-1000,expires_ms=at+2000,
+                               route_expires_ms=at+4000,route=route["route"],restriction=route))
                 if copy:
                     approved.update(origin="copy",draft=draft["id"],terms=draft,run=ref(),
                         terms_id=run.terms_id(draft),revision=draft["revision"],
@@ -973,7 +997,7 @@ class Execution(TestCase):
                     review=run.instance_stamp(lifetime,"provider-entry-v1",wallet,approved)),intent)
                 run.record(db,wallet,"dispatch:"+intent,dict(kind="dispatch",client_id=intent,
                     generation=1,grant_revision=approved["grant_revision"],session=self.subject.session,
-                    signed=signed,at=at+80),intent)
+                    signed=signed,writer=writer,earliest=at,at=at+80,route_check=dict(route,observed_ms=at)),intent)
                 for line in (l for l in lines if l.order==order):
                     posting = dict(kind="settled",side=line.side,trade=line.trade,cost="1.005",
                         quantity="2",price="0.50",fee="0.005",venue_order=order)
@@ -986,6 +1010,8 @@ class Execution(TestCase):
                 self.assertEqual([l.receipt and l.receipt.origin for l in lines],
                     ["copy","copy","manual",None] if install==lifetime else [None]*4)
             for change in (dict(role="MAKER"),dict(matched="2025-01-03T11:00:00+00:00"),
+                           dict(matched="2026-01-03T10:59:59+00:00"),
+                           dict(matched="2026-01-03T11:00:00.079+00:00",updated="2026-01-03T11:00:00.500+00:00"),
                            dict(matched="2026-01-03T11:00:03+00:00",updated="2026-01-03T11:00:04+00:00")):
                 disputed = lines[0].model_copy(update=change)
                 ledger.trace(db,wallet,lifetime,[disputed])

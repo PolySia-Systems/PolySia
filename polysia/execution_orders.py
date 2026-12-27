@@ -30,7 +30,7 @@ class AllocationRequest(Strict):
     subject: Subject
     maximum: Budget
     fees: Money
-    members: Annotated[list[WeightedSelection], Field(min_length=1, max_length=16)]
+    members: Annotated[list[WeightedSelection], Field(max_length=16)]
 
 
 class ControlledLimit(Strict):
@@ -48,6 +48,11 @@ class ControlledLimit(Strict):
     per_order: Money
 
 
+class Retiring(Strict):
+    mandate: Identifier
+    revision: SavedRevision
+
+
 class AllocationReview(Strict):
     plan: AllocationRequest
     budgets: dict[Identifier, Money]
@@ -55,6 +60,7 @@ class AllocationReview(Strict):
     reference: ObservationId
     decision: Literal["disabled"]
     controlled: ControlledLimit = None
+    replaces: Retiring | None = None
 
 
 class ConfirmAllocation(Strict):
@@ -98,18 +104,25 @@ def checked_receipt(evidence, subject, owner, grant):
             and [limit.asset]==grant.assets and limit.manual==grant.manual
             and limit.host_intervention==grant.host_intervention and limit.expires_ms==grant.expires_ms,
             "Allocation does not match the original permission")
-    shares = orders.policy.weighted_budgets(plan.maximum, members, grant.weights)
+    if "terms" in evidence:
+        require(all((m.revision,m.leader)==(evidence["terms"][m.draft]["revision"],
+                    evidence["terms"][m.draft]["address"]) for m in plan.members),
+                "Allocation references another member revision")
+    require(plan.members or limit.manual, "No approved action")
+    shares = orders.policy.weighted_budgets(plan.maximum, members, grant.weights) if members else {}
     require(review.budgets=={k:stamp(v) for k,v in shares.items()}
             and review.residue==stamp(D(plan.maximum)-sum(shares.values()))
-            and review.reference==allocation_reference(owner,plan,limit),
+            and review.reference==allocation_reference(owner,plan,limit,review.replaces),
             "Allocation evidence changed")
     return receipt
 
 
-def allocation_reference(owner, plan, limit):
+def allocation_reference(owner, plan, limit, replaces=None):
     facts = plan.model_dump()
     if limit:
         facts["controlled"] = limit.model_dump()
+    if replaces:
+        facts["replaces"] = replaces.model_dump()
     return instance_stamp(plan.subject.lifetime, "allocation-review-v1", owner.operation, facts)
 
 
@@ -151,21 +164,32 @@ def allocation_review(peer, body, venue=None):
         owner = access.selected(peer, db, body.subject, locked=True)
         if owner.status != "readable" or owner.paused:
             access.conflict()
-        terms, shares = orders.copy_allocation(db, strategies=strategies, wallet=owner.wallet,
-            signer=owner.signer, maximum=body.maximum, weights={m.draft: m.weight for m in body.members})
+        terms, shares = {}, {}
+        if body.members:
+            terms, shares = orders.copy_allocation(db, strategies=strategies, wallet=owner.wallet,
+                signer=owner.signer, maximum=body.maximum, weights={m.draft: m.weight for m in body.members})
         ceiling = orders.policy.account_ceiling(terms.values())
         require(ceiling is None or D(body.maximum)<=ceiling, "Shared limit exceeds a saved account limit")
         require(all((m.revision, m.leader) == (terms[m.draft]["revision"], terms[m.draft]["address"])
                     for m in body.members), "Member identity or revision changed")
         if access.selected(peer, db, body.subject) != owner:
             access.conflict()
-        offer = None
-        if venue and not db.execute("SELECT FROM execution_accounts WHERE wallet=%s",(owner.wallet,)).fetchone():
-            if proposed := venue.offer(owner,body):
-                offer = ControlledLimit.model_validate(proposed)
+        offer = replaces = None
+        if venue and (proposed := venue.offer(owner,body)):
+            offer = ControlledLimit.model_validate(proposed)
+            if not body.members and not offer.manual:
+                offer = None
+            if offer and db.execute("SELECT 1 FROM execution_accounts WHERE wallet=%s",(owner.wallet,)).fetchone():
+                previous = orders.unused_permission(db,peer,body.subject,owner,body.maximum,
+                                                    offer.mandate,offer.run,offer.generation)
+                if previous:
+                    replaces = Retiring(**previous)
+                else:
+                    offer = None
         return AllocationReview(plan=body, budgets={key: stamp(value) for key,value in shares.items()},
             residue=stamp(D(body.maximum)-sum(shares.values())), decision="disabled",
-            reference=allocation_reference(owner,body,offer),
+            reference=allocation_reference(owner,body,offer,replaces),
+            **({"replaces":replaces} if replaces else {}),
             **({"controlled":offer} if offer else {}))
 
 
@@ -227,8 +251,21 @@ def activate(provider, venue, confirmation, active):
         if not old:
             return None
         review, limit = old.review, old.review.controlled
+        if limit.mandate!=confirmation.mandate:
+            # Only a recorded decision can be replayed. A new one must pass a fresh locked review.
+            with connect() as db:
+                owner = access.selected(provider,db,confirmation.plan.subject,locked=True)
+                history = db.execute("""SELECT evidence FROM execution_events WHERE wallet=%s
+                    AND reference=%s AND evidence->>'kind'='provision' AND evidence->>'grant_revision'=%s""",
+                    (owner.wallet,confirmation.mandate,owner.operation)).fetchone()
+                if not history:
+                    return None
+                require(active() and owner.status=="readable" and not owner.paused and "allocation" in history[0],
+                        "Original receipt unavailable")
+                review = AllocationReceipt.model_validate(history[0]["allocation"]).review
+                limit = review.controlled
         require(review.plan==confirmation.plan and review.reference==confirmation.reference
-                and limit.mandate==confirmation.mandate, "Another allocation was accepted")
+                and limit and limit.mandate==confirmation.mandate, "Another allocation was accepted")
         return Activated(subject=review.plan.subject,reference=review.reference,mandate=limit.mandate,run=limit.run)
 
     if saved := previous():
@@ -245,11 +282,11 @@ def activate(provider, venue, confirmation, active):
 def provision_allocation(provider, venue, confirmation, active):
     plan = confirmation.plan
     subject = plan.subject
-    funds = verified_funds(provider, subject, active)
     review = allocation_review(provider, plan, venue)
     limit = review.controlled
     require(limit and review.reference==confirmation.reference and limit.mandate==confirmation.mandate,
             "No matching host offer")
+    funds = verified_funds(provider, subject, active)
     with connect() as db:
         owner = access.selected(provider, db, subject)
     grant = orders.ImmediateMandate(environment="provider",network=owner.network,wallet=owner.wallet,
@@ -273,9 +310,13 @@ def provision_allocation(provider, venue, confirmation, active):
                 and 0<D(accepted.per_order)<=D(accepted.maximum)
                 and accepted.activation_ms<=time_ns()//1_000_000<accepted.expires_ms
                 <=int(datetime.fromisoformat(row.expires).timestamp()*1000), "Controlled permission changed")
-        return AllocationReceipt(review=review,request=confirmation.request).model_dump()
+        proposed = venue.offer(row,plan)
+        require(proposed and ControlledLimit.model_validate(proposed)==limit,
+                "Offer changed while confirming")
+        return AllocationReceipt(review=review,request=confirmation.request).model_dump(exclude_unset=True)
 
-    orders.provision(receiver,subject,verify=verify)
+    orders.provision(receiver,subject,verify=verify,
+                     replaces=review.replaces.model_dump() if review.replaces else None)
     return Activated(subject=subject,reference=review.reference,mandate=grant.reference,run=grant.run)
 
 
@@ -509,7 +550,7 @@ class NativeLink(Strict):
     cancelled: bool
 
 
-def recover(peer, body):
+def recover(peer, body, *, evidence=None):
     subject, identity = body.subject, body.intent
 
     def load(db):
@@ -524,8 +565,11 @@ def recover(peer, body):
         approved = load(db)
         if orders.rechecked(db,subject,identity,body.operation):
             return
-    native = NativeLink.model_validate(peer.native_receipt(subject,identity))
-    reply = orders.ProviderReadback.model_validate(peer.readback(subject,identity))
+    if evidence is None:
+        native = NativeLink.model_validate(peer.native_receipt(subject,identity))
+        reply = orders.ProviderReadback.model_validate(peer.readback(subject,identity))
+    else:
+        native,reply = evidence
     with connect() as db:
         require(load(db)==approved, "Original approval changed")
         if orders.rechecked(db,subject,identity,body.operation):

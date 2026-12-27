@@ -39,7 +39,7 @@ COMPATIBLE = (
         "public_sdk", "execution_operator", "execution_report", "backup_web", "web",
         "api/boundary", "api/models", "api/research", "api/accounts", "api/read_controls", "api/runs", "api/shared",
         "read_limits", "read_operator", "account_access", "execution_statement", "api/owner", "execution", "execution_recovery",
-        "execution_orders",
+        "execution_orders", "execution_evidence", "execution_host", "execution_worker",
         "read_recovery", "release_request", "backup", "backup_capacity", "backup_contract",
     )),
 )

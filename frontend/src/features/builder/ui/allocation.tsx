@@ -9,26 +9,42 @@ import { observationTime, utc } from "@/platform/format/time"
 import { exact } from "@/domain/amounts"
 import { useAllocation, type Saved } from "../state/use-allocation"
 
-type Props = { saved: Saved; drafts: Saved[]; reviewAccount: (wallet: string) => void }
+type Props = { saved?: Saved; drafts: Saved[]; reviewAccount: (wallet: string) => void }
 
 export function FundingReview(props: Props) {
   const [opened, open] = useState(false)
   return (
-    <section className="grid gap-3 border-t pt-3" aria-label="Funding plan">
-      <h3>One account · One spending limit</h3>
-      <p>
-        Review fixed entries held to resolution for one or more leaders. Real trading requires a
-        qualified writer, verified funding, regional eligibility and a separate mandate. Live is
-        off. Shared Forward uses simulated cash and requires later-sale strategies.
-      </p>
+    <section
+      className="grid gap-3 border-t pt-3"
+      aria-label={props.saved ? "Funding plan" : "Manual orders"}
+    >
+      {props.saved && (
+        <>
+          <h3>One account · One spending limit</h3>
+          <p>
+            Review fixed entries held to resolution for one or more leaders. Real trading requires a
+            qualified writer, verified funding, regional eligibility and a separate mandate. Live is
+            off. Shared Forward uses simulated cash and requires later-sale strategies.
+          </p>
+        </>
+      )}
       <Button
         className="w-fit"
         variant="outline"
         aria-expanded={opened}
         onClick={() => open(!opened)}
       >
-        {opened ? "Close funding plan" : "Check funding accounts"}
+        {props.saved
+          ? opened
+            ? "Close funding plan"
+            : "Check funding accounts"
+          : opened
+            ? "Close manual plan"
+            : "Review manual orders without a leader"}
       </Button>
+      {opened && !props.saved && (
+        <p>Manual buys only. No leader or saved draft required. Live is off.</p>
+      )}
       {opened && <Plan {...props} />}
     </section>
   )
@@ -136,11 +152,13 @@ function Plan({ saved, drafts, reviewAccount }: Props) {
               }}
             />
           )}
-          <p>
-            Unused allocations stay with each leader. Skip entries below market minimums. Common
-            markets and correlated events can compound losses. Overlap remains unverified until the
-            actual signals, positions and markets can be matched.
-          </p>
+          {saved && (
+            <p>
+              Unused allocations stay with each leader. Skip entries below market minimums. Common
+              markets and correlated events can compound losses. Overlap remains unverified until
+              the actual signals, positions and markets can be matched.
+            </p>
+          )}
           {s.reason && (
             <p role="status" className="text-warning">
               {s.reason}
@@ -151,7 +169,11 @@ function Plan({ saved, drafts, reviewAccount }: Props) {
             disabled={!s.plan || s.reading || s.confirm.isPending}
             onClick={s.check}
           >
-            {s.reading ? "Checking allocations…" : "Review combined allocation"}
+            {s.reading
+              ? "Checking allocations…"
+              : saved
+                ? "Review combined allocation"
+                : "Review manual limit"}
           </Button>
           {s.failed && (
             <Alert>
@@ -175,7 +197,7 @@ function Plan({ saved, drafts, reviewAccount }: Props) {
                     " · Below the full saved entry"}
                 </p>
               ))}
-              <p>{evidence.receipt.residue} pUSD unassigned by rounding.</p>
+              {saved && <p>{evidence.receipt.residue} pUSD unassigned by rounding.</p>}
               <p>
                 Cash {evidence.cash.balance ?? "unknown"} · Reported reserve{" "}
                 {evidence.cash.source?.reserved ?? "unknown"} · Available{" "}
@@ -184,8 +206,8 @@ function Plan({ saved, drafts, reviewAccount }: Props) {
               {evidence.cash.closed_only && <p>Account limited to closing positions.</p>}
               {!offer && !s.book && !accepted && !s.unresolved && (
                 <p>
-                  No allocation reserved. No mandate or order created. Switching to independent
-                  Shadow uses the first saved draft and its simulated cash only.
+                  No allocation reserved. No mandate or order created. A current host offer and an
+                  available controlled worker are required.
                 </p>
               )}
               <p>
@@ -202,8 +224,17 @@ function Plan({ saved, drafts, reviewAccount }: Props) {
                 maximum fees · {original.per_order} pUSD per order · {original.entries} entries
               </p>
               <p>
-                Asset {original.asset} · {original.manual ? "Manual and copy" : "Copy only"} ·
-                Expires {observationTime(original.expires_ms, "UTC", true)}
+                Asset {original.asset} ·{" "}
+                {accepted.plan.members.length
+                  ? original.manual
+                    ? "Manual and copy"
+                    : "Copy only"
+                  : "Manual only"}{" "}
+                · Expires {observationTime(original.expires_ms, "UTC", true)}
+              </p>
+              <p>
+                Version {original.generation} · Route {original.route} · Worker {original.writer} ·
+                Host pause {original.host_intervention ? "available" : "unavailable"}
               </p>
               {accepted.plan.members.map((m) => (
                 <p key={m.draft}>
@@ -229,6 +260,14 @@ function Plan({ saved, drafts, reviewAccount }: Props) {
               {evidence && evidence.receipt.reference !== accepted.reference && (
                 <p>This proposal differs from the accepted decision. Changes need a new review.</p>
               )}
+              {evidence &&
+                !offer &&
+                (s.receipt?.control === "paused" || s.receipt?.control === "expired") && (
+                  <p>
+                    No eligible replacement. Check prior orders and holds. Only an unused plan can
+                    be replaced with a newer host permission within its prior limit.
+                  </p>
+                )}
             </section>
           )}
           {s.book && (
@@ -250,18 +289,28 @@ function Plan({ saved, drafts, reviewAccount }: Props) {
               </Button>
             </div>
           )}
-          {!s.book && !accepted && !s.unresolved && offer && evidence ? (
+          {s.eligible && !s.unresolved && offer && evidence ? (
             <section
               aria-label="Controlled mandate"
               className="grid gap-2 border-l-2 pl-3 wrap-anywhere"
             >
               <h4>Controlled venue · No real funds</h4>
+              {evidence.receipt.replaces && (
+                <Alert>
+                  Confirming retires the previous permission and starts a new run. Check both plans
+                  before replacing it.
+                </Alert>
+              )}
               <strong>
                 Wallet <bdi>{row.wallet}</bdi>
               </strong>
               <p>
-                Allow {offer.manual ? "manual and copy" : "copy"} buys of asset {offer.asset} until{" "}
-                {observationTime(offer.expires_ms, "UTC", true)}.
+                Allow {saved ? (offer.manual ? "manual and copy" : "copy") : "manual"} buys of asset{" "}
+                {offer.asset} until {observationTime(offer.expires_ms, "UTC", true)}.
+              </p>
+              <p>
+                Version {offer.generation} · Route {offer.route} · Worker {offer.writer} · Host
+                pause {offer.host_intervention ? "available" : "unavailable"}
               </p>
               <p>
                 Up to {offer.entries} entries · {offer.per_order} pUSD maximum per order ·{" "}
@@ -286,7 +335,9 @@ function Plan({ saved, drafts, reviewAccount }: Props) {
                   disabled={s.confirm.isPending || !s.canConfirm}
                   onClick={() => void s.confirm.run(evidence.receipt)}
                 >
-                  Confirm controlled mandate
+                  {evidence.receipt.replaces
+                    ? "Replace previous mandate"
+                    : "Confirm controlled mandate"}
                 </Button>
               ) : (
                 <Alert>New buys held. Check restrictions and open orders in Accounts.</Alert>
