@@ -4,6 +4,8 @@ import asyncio
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from decimal import Decimal
+import re
+from time import time
 from threading import local
 
 from polysia.public_http import retry_delay
@@ -14,6 +16,12 @@ from polymarket import AsyncPublicClient
 from polymarket.errors import PolymarketError
 from polymarket._internal.environment import PRODUCTION_CONFIG
 from polymarket._internal.wallet import try_classify_wallet_type
+from polymarket._internal.actions import auth, account
+from polymarket._internal.l1_auth import sign_api_key_auth
+from polymarket.clients._transport import AsyncTransport
+from polymarket.clients.async_secure import _make_l2_header_resolver
+from eth_account import Account
+from dataclasses import dataclass, field
 
 from polysia.errors import reject_number, unique_pairs, WorkspaceError
 
@@ -115,3 +123,99 @@ def protected_read(coro):
 
 def wallet_kind(address, wallet):
     return try_classify_wallet_type(signer=address, wallet=wallet, config=PRODUCTION_CONFIG.wallet_derivation)
+
+
+class AccountRefused(Exception):
+    """Only fixed, owner-facing reasons may cross the private adapter."""
+
+
+@dataclass(frozen=True, slots=True)
+class ReadGrant:
+    address: str
+    wallet: str
+    credentials: object = field(repr=False)
+
+
+@asynccontextmanager
+async def account_reader(check, grant=None):
+    """Never bootstrap, deploy, refresh allowance or follow a redirect on a read."""
+    origin = PRODUCTION_CONFIG.clob_url
+    if origin != "https://clob.polymarket.com" or PRODUCTION_CONFIG.chain_id != 137:
+        raise AccountRefused("The installed network could not be verified.")
+    permitted = {"/auth/derive-api-key"} if grant is None else {
+        "/auth/api-keys", "/balance-allowance", "/auth/ban-status/closed-only",
+        "/data/wallet-open-orders", "/data/trades", "/v1/user/session-signers",
+    }
+
+    async def verify(request):
+        if (request.method != "GET" or request.url.path not in permitted
+                or str(request.url.copy_with(query=None)) != origin + request.url.path):
+            raise AccountRefused("Unsupported account request. No change was sent.")
+        check()
+
+    # The locked L2 resolver requires only the public address and existing credentials.
+    # The private signing key is never part of a connected account.
+    resolver = _make_l2_header_resolver(grant, grant.credentials) if grant else None
+    service = AsyncTransport(base_url=origin, header_resolver=resolver)
+    try:
+        http = service._client
+        if http._mounts or http.follow_redirects:
+            raise AccountRefused("Check the private connection settings.")
+        http.event_hooks["request"].append(verify)
+        http.event_hooks["response"].append(exact_numbers)
+        http._transport = Metered(http._transport, "book", retry_delay)
+        yield service
+    finally:
+        await service.close()
+
+
+async def collateral(service):
+    path, params = account.build_balance_allowance_request(asset_type="COLLATERAL", signature_type=3)
+    balance = account.parse_balance_allowance(await service.get_json(path, params=params))
+    if not 0 <= balance.balance < 10**20 or any(value < 0 for value in balance.allowances.values()):
+        raise AccountRefused("The collateral units could not be verified.")
+    return balance
+
+
+async def existing_owner(secret, check):
+    """Resolve the existing Polygon Deposit Wallet without creating any permission."""
+    if not re.fullmatch(r"(?:0x)?[0-9a-fA-F]{64}", secret):
+        raise AccountRefused("Check the signing key format.")
+    try:
+        signer = Account.from_key(secret)
+    except (ValueError, TypeError, OverflowError):
+        raise AccountRefused("Check the signing key format.") from None
+    check()
+    async with public_client() as client:
+        profile = await client.get_public_profile(signer.address)
+    wallet = profile and profile.wallet
+    if not wallet or wallet_kind(signer.address, wallet) != "DEPOSIT_WALLET":
+        raise AccountRefused("No existing owner Deposit Wallet was verified. Check the account and signer.")
+    async with account_reader(check) as transport:
+        signature = sign_api_key_auth(signer, chain_id=137, timestamp=int(time()), nonce=0)
+        credentials = await auth.derive_api_key(transport, signature)
+    grant = ReadGrant(signer.address, wallet.lower(), credentials)
+    async with account_reader(check, grant) as service:
+        if credentials.key not in await auth.fetch_api_keys(service):
+            raise AccountRefused("The existing API permission is inactive. Check access at Polymarket.")
+        balance = await collateral(service)
+    check()
+    return grant, balance
+
+
+async def wallet_orders(service):
+    """Require the wallet route's explicit empty terminal cursor, including on empty pages."""
+    cursor, seen, pages = None, set(), []
+    for _ in range(16):
+        path, params = account.build_list_wallet_open_orders_request(cursor=cursor)
+        page = account.parse_wallet_open_orders_page(await service.get_json(path, params=params))
+        pages.append(page)
+        if sum(len(p.items) for p in pages) > 512:
+            return ()
+        if not page.has_more:
+            return pages
+        cursor = page.next_cursor
+        if not cursor or cursor in seen:
+            return ()
+        seen.add(cursor)
+    return ()
