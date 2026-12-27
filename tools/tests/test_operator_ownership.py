@@ -535,8 +535,9 @@ class UpdaterOwnership(unittest.TestCase):
         if action == "up":
             self.tag = self.candidate if directory == self.new else IMAGE
             self.healthy.return_value["release"]["source_revision"] = directory.name
-            for name in self.agent.SERVICES:
-                self.services[name] = dict(service(name, directory), Image=self.tag)
+            name = args[-1]
+            self.assertIn(name, self.agent.SERVICES)
+            self.services[name] = dict(service(name, directory), Image=self.tag)
         return "t"
 
     def stage(self):
@@ -771,6 +772,26 @@ class UpdaterOwnership(unittest.TestCase):
             self.install.replace_services(dict(job, phase="failed"), rollback=True)
             self.assertEqual(self.publish.call_args.args[0]["phase"], "rolled_back")
             self.assertEqual(self.tag, IMAGE)
+
+    def test_worker_replacement_failure_retains_mixed_pair_until_operator_rollback(self):
+        job = self.stage()
+        def interrupted(directory, action, *args):
+            if action == "up" and args[-1] == "shadow-worker":
+                raise self.agent.UpdateError("worker unavailable")
+            return self.run_compose(directory, action, *args)
+        self.compose.side_effect = interrupted
+        with self.assertRaisesRegex(self.agent.UpdateError, "worker unavailable"):
+            self.install.replace_services(job)
+        failed = self.publish.call_args.args[0]
+        self.assertEqual(failed["phase"], "failed")
+        self.assertEqual(self.services["app"]["Image"], self.candidate)
+        self.assertEqual(self.services["shadow-worker"]["Image"], IMAGE)
+        self.hold.assert_called_with(self.install.state / "workspace-hold.json", {"id":job["id"]}, 0o644)
+        self.compose.side_effect = self.run_compose
+        with patch.object(Path, "symlink_to"), patch.object(os, "replace"):
+            self.install.replace_services(failed, rollback=True)
+        self.assertEqual(self.publish.call_args.args[0]["phase"], "rolled_back")
+        self.assertEqual({self.services[name]["Image"] for name in self.agent.SERVICES}, {IMAGE})
 
     def test_supported_update_then_partial_rollback_with_target_tag(self):
         job = self.stage()

@@ -245,7 +245,10 @@ async def providers(request: Request, factory=Depends(public_provider)):
 
 
 def installation():
-    with foundation.connect() as db:
+    # Startup must identify the database while the updater fences all normal work.
+    # Like health, this one read cannot perform a workspace operation.
+    with foundation.database() as db:
+        db.execute("SET TRANSACTION READ ONLY")
         return foundation.database_instance(db).replace("-", "")
 
 

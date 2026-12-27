@@ -420,8 +420,11 @@ WantedBy=multi-user.target
             self.release_hold(job)
             raise UpdateError("Activity changed during update. Previous services were restarted.")
         command("docker","image","tag",image,self.project+"-app")
-        self.compose(destination,"up","--no-deps","--no-build","--pull","never","-d","--wait",
-                     "--wait-timeout","90",*SERVICES)
+        # A replacement is never atomic across the pair. Keep the durable hold and
+        # both prior images until the app has passed health and its worker is present.
+        for service in SERVICES:
+            self.compose(destination,"up","--no-deps","--no-build","--pull","never","-d","--wait",
+                         "--wait-timeout","90",service)
         health = status(self.project,self.port)
         _, identity = self.snapshot({destination: image}, previous=target if rollback else old)
         check(identity == job["storage"] and health.get("ready") and health.get("live_enabled") is False
@@ -473,8 +476,8 @@ WantedBy=multi-user.target
                 check(action == "process", "No accepted release is ready for recovery.")
                 return
         if action == "rollback":
-            check(job["phase"] in ("failed","rollback_failed","rolling_back"),
-                  "An operator rollback requires a failed application-only update.")
+            check(job["phase"] in ("applying","failed","rollback_failed","rolling_back"),
+                  "An operator rollback requires an interrupted application-only update.")
         if job["phase"] in ("failed","rollback_failed") and action == "process":
             return
         rollback = action == "rollback" or job["phase"] in ("rolling_back","rollback_failed")
