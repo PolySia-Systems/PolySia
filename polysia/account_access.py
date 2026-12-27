@@ -10,7 +10,8 @@ from psycopg.types.json import Jsonb
 from pydantic import Field, ValidationError
 
 from polysia.errors import Failure, WorkspaceError
-from polysia import public_sdk
+from polysia import public_sdk, account_statement as ledger
+from polysia.account_statement import exact
 from polysia.foundation import connect, database_instance
 from polysia.value_types import Address, Asset, Identifier, Name, Revision, Strict
 
@@ -124,7 +125,12 @@ class AccountSection(Subject):
     orders: Annotated[list[OpenOrder], Field(max_length=512)] | None
     holdings: Annotated[list[Holding], Field(max_length=100)]
     history_count: Annotated[int, Field(ge=0)] | None
-    portfolio_usdc: Money | None = None
+    portfolio_usdc: ledger.Exact | None = None
+    positions: Annotated[list[ledger.PositionLine], Field(max_length=200)] = None
+    closed_covered: bool = None
+    movements: Annotated[list[ledger.Movement], Field(max_length=800)] = None
+    trades: Annotated[list[ledger.TradeLeg], Field(max_length=512)] = None
+    signer_covered: bool = None
     closed_only: bool | None = None
 
 
@@ -367,12 +373,6 @@ def private_failure():
     return WorkspaceError(Failure.UNAVAILABLE, "Private evidence unavailable. Verify access at Polymarket.")
 
 
-def exact(value):
-    if not value.is_finite() or abs(value) >= 10**20 or value.as_tuple().exponent < -18:
-        raise private_failure()
-    return format(value, "f")
-
-
 class Provider:
     """Installed account directory. Discard local secrets on expiry, disconnect or process loss."""
 
@@ -519,24 +519,6 @@ class Provider:
         return AccountSection(**result, verified_at=datetime.now(UTC).isoformat())
 
 
-async def data_pages(paginator, wallet, check, limit):
-    rows, seen = [], set()
-    async for page in paginator:
-        check()
-        if page.limit_reached or len(rows) + len(page.items) > limit:
-            return rows, False
-        for item in page.items:
-            if item.wallet.lower() != wallet:
-                conflict()
-            rows.append(item)
-        if not page.has_more:
-            return rows, page.next_cursor is None
-        if not page.next_cursor or page.next_cursor in seen or len(seen) >= 7:
-            return rows, False
-        seen.add(page.next_cursor)
-    return rows, False
-
-
 async def statement(grant, section, row, check, result):
     wallet = grant.wallet
     if section == "funds":
@@ -560,18 +542,40 @@ async def statement(grant, section, row, check, result):
         return
     async with public_sdk.public_client() as client:
         if section == "positions":
-            rows, complete = await data_pages(client.list_positions(user=wallet, status="OPEN", page_size=100),
-                                               wallet, check, 100)
-            if complete and len({item.asset_id for item in rows}) == len(rows):
-                result.update(coverage="complete", holdings=[
-                    Holding(asset=str(item.asset_id), shares=exact(item.current_size)) for item in rows])
-            check()
-            value = await client.get_portfolio_value(user=wallet)
-            if value.wallet.lower() != wallet:
+            current, complete = await ledger.wallet_pages(
+                client.list_positions(user=wallet, status="OPEN", full_history=True, page_size=100),
+                check, wallet, positions=True)
+            if any(line.state != "OPEN" for line in current):
                 conflict()
-            result["portfolio_usdc"] = exact(value.value)
+            if complete:
+                result.update(coverage="complete", holdings=[
+                    Holding(asset=line.asset, shares=line.shares) for line in current])
+            check()
+            closed, covered = await ledger.wallet_pages(
+                client.list_positions(user=wallet, status="CLOSED", include_archived=True, page_size=100),
+                check, wallet, positions=True)
+            if any(line.state != "CLOSED" for line in closed):
+                conflict()
+            if {r.asset for r in current}.intersection(r.asset for r in closed):
+                covered = False
+            result.update(positions=current + closed, closed_covered=covered)
+            check()
+            try:
+                value = await client.get_portfolio_value(user=wallet)
+                if value.wallet.lower() != wallet:
+                    conflict()
+                result["portfolio_usdc"] = exact(value.value)
+            except (TimeoutError, TransportError, RateLimitError, UnexpectedResponseError):
+                pass
         else:
-            rows, complete = await data_pages(client.list_activity(user=wallet, full_history=True, page_size=100),
-                                               wallet, check, 800)
+            rows, complete = await ledger.wallet_pages(
+                client.list_activity(user=wallet, full_history=True, page_size=100), check, wallet)
+            result.update(movements=rows)
             if complete:
                 result.update(coverage="complete", history_count=len(rows))
+            check()
+            async with public_sdk.account_reader(check, grant) as service:
+                trades, covered = await ledger.collect(
+                    public_sdk.trade_pages(service), check, lambda item: ledger.legs(item, grant),
+                    lambda leg: (leg.trade, leg.order), 512)
+            result.update(trades=trades, signer_covered=covered)

@@ -22,6 +22,7 @@ import { utc, observationTime } from "@/platform/format/time"
 import { useConnections, useAccount, type Access } from "../state/use-connections"
 import { Activity } from "./activity"
 import { Exposure } from "./exposure"
+import { Statement } from "./statement"
 
 type Connection = ReturnType<typeof useConnections>
 type Facts = ReturnType<typeof useAccount>
@@ -481,6 +482,7 @@ function Account({
         </div>
       </div>
       {show && <Exposure facts={facts} orderId={orderId} open={expanded} toggle={toggle} />}
+      {show && provider && <Statement facts={facts} />}
       {show && exercise && (
         <Activity key={row.revision} facts={facts} proposalFailed={connection.proposalFailed} />
       )}

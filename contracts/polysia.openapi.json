@@ -357,6 +357,10 @@
             ],
             "title": "Balance"
           },
+          "closed_covered": {
+            "title": "Closed Covered",
+            "type": "boolean"
+          },
           "closed_only": {
             "anyOf": [
               {
@@ -402,6 +406,14 @@
             "title": "Lifetime",
             "type": "string"
           },
+          "movements": {
+            "items": {
+              "$ref": "#/components/schemas/Movement"
+            },
+            "maxItems": 800,
+            "title": "Movements",
+            "type": "array"
+          },
           "observed": {
             "format": "date-time",
             "title": "Observed",
@@ -425,7 +437,7 @@
           "portfolio_usdc": {
             "anyOf": [
               {
-                "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+                "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
                 "type": "string"
               },
               {
@@ -433,6 +445,14 @@
               }
             ],
             "title": "Portfolio Usdc"
+          },
+          "positions": {
+            "items": {
+              "$ref": "#/components/schemas/PositionLine"
+            },
+            "maxItems": 200,
+            "title": "Positions",
+            "type": "array"
           },
           "revision": {
             "exclusiveMaximum": 2147483647.0,
@@ -469,6 +489,10 @@
             "title": "Session",
             "type": "string"
           },
+          "signer_covered": {
+            "title": "Signer Covered",
+            "type": "boolean"
+          },
           "source": {
             "anyOf": [
               {
@@ -478,6 +502,14 @@
                 "type": "null"
               }
             ]
+          },
+          "trades": {
+            "items": {
+              "$ref": "#/components/schemas/TradeLeg"
+            },
+            "maxItems": 512,
+            "title": "Trades",
+            "type": "array"
           },
           "verified_at": {
             "format": "date-time",
@@ -6501,6 +6533,151 @@
         "maximum": 4102444800000.0,
         "type": "integer"
       },
+      "Movement": {
+        "additionalProperties": false,
+        "properties": {
+          "amount_usdc": {
+            "anyOf": [
+              {
+                "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount Usdc"
+          },
+          "asset": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]{1,78}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asset"
+          },
+          "condition": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Condition"
+          },
+          "kind": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Kind",
+            "type": "string"
+          },
+          "market": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Market"
+          },
+          "occurred": {
+            "format": "date-time",
+            "title": "Occurred",
+            "type": "string"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome"
+          },
+          "price": {
+            "anyOf": [
+              {
+                "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price"
+          },
+          "reference": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Reference",
+            "type": "string"
+          },
+          "shares": {
+            "anyOf": [
+              {
+                "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shares"
+          },
+          "side": {
+            "anyOf": [
+              {
+                "enum": [
+                  "BUY",
+                  "SELL"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Side"
+          },
+          "transaction": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Transaction",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reference",
+          "transaction",
+          "occurred",
+          "kind",
+          "market",
+          "condition",
+          "asset",
+          "outcome",
+          "side",
+          "amount_usdc",
+          "shares",
+          "price"
+        ],
+        "title": "Movement",
+        "type": "object"
+      },
       "Notice": {
         "additionalProperties": false,
         "properties": {
@@ -7542,6 +7719,101 @@
           "remaining"
         ],
         "title": "PositionBasis",
+        "type": "object"
+      },
+      "PositionLine": {
+        "additionalProperties": false,
+        "properties": {
+          "archived": {
+            "title": "Archived",
+            "type": "boolean"
+          },
+          "asset": {
+            "pattern": "^[0-9]{1,78}$",
+            "title": "Asset",
+            "type": "string"
+          },
+          "average": {
+            "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+            "title": "Average",
+            "type": "string"
+          },
+          "condition": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Condition",
+            "type": "string"
+          },
+          "mark": {
+            "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+            "title": "Mark",
+            "type": "string"
+          },
+          "market": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Market"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome"
+          },
+          "realized": {
+            "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+            "title": "Realized",
+            "type": "string"
+          },
+          "shares": {
+            "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+            "title": "Shares",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "OPEN",
+              "REDEEMABLE",
+              "CLOSED"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "unrealized": {
+            "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+            "title": "Unrealized",
+            "type": "string"
+          }
+        },
+        "required": [
+          "asset",
+          "condition",
+          "market",
+          "outcome",
+          "state",
+          "shares",
+          "average",
+          "mark",
+          "realized",
+          "unrealized",
+          "archived"
+        ],
+        "title": "PositionLine",
         "type": "object"
       },
       "PreferenceChanges": {
@@ -13991,6 +14263,104 @@
           "conclusion"
         ],
         "title": "Track",
+        "type": "object"
+      },
+      "TradeLeg": {
+        "additionalProperties": false,
+        "properties": {
+          "asset": {
+            "pattern": "^[0-9]{1,78}$",
+            "title": "Asset",
+            "type": "string"
+          },
+          "fee_rate_bps": {
+            "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+            "title": "Fee Rate Bps",
+            "type": "string"
+          },
+          "matched": {
+            "format": "date-time",
+            "title": "Matched",
+            "type": "string"
+          },
+          "order": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Order",
+            "type": "string"
+          },
+          "price": {
+            "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+            "title": "Price",
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "MAKER",
+              "TAKER"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "shares": {
+            "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+            "title": "Shares",
+            "type": "string"
+          },
+          "side": {
+            "enum": [
+              "BUY",
+              "SELL"
+            ],
+            "title": "Side",
+            "type": "string"
+          },
+          "state": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "State",
+            "type": "string"
+          },
+          "trade": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Trade",
+            "type": "string"
+          },
+          "transaction": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Transaction"
+          },
+          "updated": {
+            "format": "date-time",
+            "title": "Updated",
+            "type": "string"
+          }
+        },
+        "required": [
+          "trade",
+          "order",
+          "transaction",
+          "role",
+          "state",
+          "asset",
+          "side",
+          "price",
+          "shares",
+          "matched",
+          "updated",
+          "fee_rate_bps"
+        ],
+        "title": "TradeLeg",
         "type": "object"
       },
       "TradingProfile": {

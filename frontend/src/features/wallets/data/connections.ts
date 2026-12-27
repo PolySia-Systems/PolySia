@@ -98,6 +98,34 @@ export async function section(query: Query, signal: AbortSignal, expires: string
   verify(new Set(data.holdings.map((h) => h.asset)).size === data.holdings.length)
   verify((data.section === "positions" && coverage === "complete") || data.holdings.length === 0)
   verify((data.section === "history" && coverage === "complete") === (data.history_count !== null))
+  if (data.movements || data.trades || data.signer_covered !== undefined) {
+    const { movements, trades, signer_covered } = data
+    verify(data.section === "history" && movements && trades && signer_covered !== undefined)
+    verify(new Set(movements.map((m) => m.reference)).size === movements.length)
+    verify(new Set(trades.map((t) => JSON.stringify([t.trade, t.order]))).size === trades.length)
+    verify(data.history_count === null || movements.length === data.history_count)
+    verify(movements.every((m) => instant(m.occurred) !== undefined))
+    for (const leg of trades) {
+      const start = instant(leg.matched),
+        finish = instant(leg.updated)
+      verify(start !== undefined && finish !== undefined && start <= finish)
+      verify(scaled(leg.shares) > 0n && scaled(leg.price) > 0n && scaled(leg.price) < sourceUnit)
+    }
+  }
+  if (data.positions || data.closed_covered !== undefined || data.portfolio_usdc !== undefined) {
+    const { positions } = data
+    verify(data.section === "positions" && positions && data.closed_covered !== undefined)
+    verify(new Set(positions.map((r) => r.state + "/" + r.asset)).size === positions.length)
+    if (coverage === "complete") {
+      const open = positions.filter((r) => r.state === "OPEN")
+      verify(
+        open.length === data.holdings.length &&
+          open.every(
+            (r, i) => r.asset === data.holdings[i].asset && r.shares === data.holdings[i].shares
+          )
+      )
+    }
+  }
   if (query.section === "funds" && coverage !== "missing" && source) {
     verify(
       source &&

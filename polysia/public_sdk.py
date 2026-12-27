@@ -13,7 +13,7 @@ from polysia.public_transport import Metered, urgent
 from functools import partial
 
 from polymarket import AsyncPublicClient
-from polymarket.errors import PolymarketError
+from polymarket.errors import PolymarketError, UnexpectedResponseError
 from polymarket._internal.environment import PRODUCTION_CONFIG
 from polymarket._internal.wallet import try_classify_wallet_type
 from polymarket._internal.actions import auth, account
@@ -206,6 +206,20 @@ async def existing_owner(secret, check):
 async def closed_only(service):
     path, params = account.build_closed_only_mode_request()
     return account.parse_closed_only_mode(await service.get_json(path, params=params))
+
+
+async def trade_pages(service):
+    cursor = None
+    while True:
+        path, params = account.build_list_account_trades_request(cursor=cursor)
+        raw = await service.get_json(path, params=params)
+        page = account.parse_account_trades_page(raw)
+        if not isinstance(raw.get("next_cursor"), str) or not raw["next_cursor"]:
+            raise UnexpectedResponseError("Missing signer trade cursor")
+        yield page
+        if not page.has_more:
+            break
+        cursor = page.next_cursor
 
 
 async def wallet_orders(service):
