@@ -3,7 +3,7 @@ import { resolve } from "node:path"
 export async function substitute(
   page: Page,
   info: TestInfo,
-  mode: "isolated" | "inspection" | "edit" | "planner" | "statement" | "follower",
+  mode: "isolated" | "inspection" | "edit" | "planner" | "statement" | "follower" | "rail",
   probe = false
 ) {
   const isolated = mode === "isolated"
@@ -11,6 +11,30 @@ export async function substitute(
   const { build, normalizePath } = await import("vite")
   const dir = info.outputPath(probe ? "perturbed" : "substitution")
   const targets = new Map<string, string>()
+  if (mode === "rail") {
+    targets.set(
+      "features/discovery/ui/search-layout.tsx",
+      `
+      export function SearchLayout({criteria,results}){
+        return <section aria-label="Budget search" className="grid gap-4 p-4 border @min-[56rem]:grid-cols-[22rem_minmax(0,1fr)]">
+          <aside className="grid gap-2 content-start">{criteria}</aside>
+          <div className="grid gap-3 content-start">{results}</div>
+        </section>
+      }
+    `
+    )
+    targets.set(
+      "features/wallets/ui/permission-layout.tsx",
+      `
+      export function PermissionLayout({cash,exposure,decisions}){
+        return <div className="grid @min-[56rem]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+          <div>{cash}{exposure}</div>
+          <div className="min-w-0 bg-background">{decisions}</div>
+        </div>
+      }
+    `
+    )
+  }
   if (mode === "follower") {
     // Controlled receipt boundary only. Keep the actual comparison, exact money
     // projection, request paths, disclosure and selection owners in the build.
@@ -171,7 +195,7 @@ export async function substitute(
     ],
     resolve: {
       alias:
-        mode === "follower"
+        mode === "follower" || mode === "rail"
           ? []
           : alternate
             ? [{ find: /^\.\/App$/, replacement: resolve("tests/alternate.tsx") }]

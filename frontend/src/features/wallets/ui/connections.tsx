@@ -20,6 +20,7 @@ import { MetricValue } from "@/financial/values"
 import { formatDecimal } from "@/financial/decimal"
 import { utc, observationTime } from "@/platform/format/time"
 import { useConnections, useAccount, type Access } from "../state/use-connections"
+import { PermissionLayout } from "./permission-layout"
 import { Activity } from "./activity"
 import { Exposure } from "./exposure"
 import { Statement } from "./statement"
@@ -443,83 +444,91 @@ function Account({
   const facts = useAccount(lifetime, row, active, exercise)
   const show = active && !facts.blocked
   return (
-    <div className="grid @min-[56rem]:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]">
-      <div className="grid content-start gap-1.5 min-w-0 p-4 @min-[42rem]:px-7 @min-[42rem]:py-5">
-        {show ? (
-          <Cash
-            facts={facts}
-            exercise={exercise}
-            orderId={orderId}
-            review={() => {
-              toggle(true)
-              document.getElementById(orderId)?.focus()
-            }}
-          />
-        ) : busy ? (
-          <Skeleton className="h-12" />
-        ) : row.paused ? (
-          <p>Private readings are hidden. Resume to verify current amounts.</p>
-        ) : (
-          <Alert className="mb-0">
-            Private readings unavailable. Checking current access. No trade can start.
-          </Alert>
-        )}
-        <div className="border-t mt-2 pt-2 grid gap-1.5">
-          <p className="flex gap-2 text-caption text-muted-foreground">
-            <ShieldCheck aria-hidden className="size-4 shrink-0 mt-0.5" />
-            {provider
-              ? "Disconnecting ends local reads. Orders may still fill. Manage permissions and orders at Polymarket."
-              : "Pausing or revoking does not cancel open orders."}
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <Button
-              variant="outline"
-              disabled={busy}
-              focusableWhenDisabled
-              onClick={() => change(row.paused ? "resume" : "pause")}
-            >
-              {row.paused ? (
-                <Play aria-hidden data-icon="inline-start" />
-              ) : (
-                <Pause aria-hidden data-icon="inline-start" />
-              )}
-              {row.paused ? "Resume reading" : "Pause reading"}
-            </Button>
-            <Button
-              variant="ghost"
-              disabled={busy}
-              focusableWhenDisabled
-              onClick={() => change(provider ? "disconnect" : "revoke")}
-            >
-              {provider ? "Disconnect" : "Revoke read access"}
-            </Button>
+    <PermissionLayout
+      cash={
+        <div className="grid content-start gap-1.5 min-w-0 p-4 @min-[42rem]:px-7 @min-[42rem]:py-5">
+          {show ? (
+            <Cash
+              facts={facts}
+              exercise={exercise}
+              orderId={orderId}
+              review={() => {
+                toggle(true)
+                document.getElementById(orderId)?.focus()
+              }}
+            />
+          ) : busy ? (
+            <Skeleton className="h-12" />
+          ) : row.paused ? (
+            <p>Private readings are hidden. Resume to verify current amounts.</p>
+          ) : (
+            <Alert className="mb-0">
+              Private readings unavailable. Checking current access. No trade can start.
+            </Alert>
+          )}
+          <div className="border-t mt-2 pt-2 grid gap-1.5">
+            <p className="flex gap-2 text-caption text-muted-foreground">
+              <ShieldCheck aria-hidden className="size-4 shrink-0 mt-0.5" />
+              {provider
+                ? "Disconnecting ends local reads. Orders may still fill. Manage permissions and orders at Polymarket."
+                : "Pausing or revoking does not cancel open orders."}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                variant="outline"
+                disabled={busy}
+                focusableWhenDisabled
+                onClick={() => change(row.paused ? "resume" : "pause")}
+              >
+                {row.paused ? (
+                  <Play aria-hidden data-icon="inline-start" />
+                ) : (
+                  <Pause aria-hidden data-icon="inline-start" />
+                )}
+                {row.paused ? "Resume reading" : "Pause reading"}
+              </Button>
+              <Button
+                variant="ghost"
+                disabled={busy}
+                focusableWhenDisabled
+                onClick={() => change(provider ? "disconnect" : "revoke")}
+              >
+                {provider ? "Disconnect" : "Revoke read access"}
+              </Button>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-x-3 items-center justify-between">
+            <Collapsible className="min-w-0">
+              <CollapsibleTrigger>Access details</CollapsibleTrigger>
+              <CollapsibleContent className="grid gap-1">
+                <p>
+                  {provider
+                    ? row.delegation
+                      ? "Existing session access. Verify revocation, open orders and completion at Polymarket."
+                      : "Existing owner access. Local expiry does not revoke the provider grant."
+                    : "Simulated reads only, at no cost. No trading, cancellation or withdrawals."}
+                </p>
+                <Details row={row} facts={show ? facts : undefined} />
+              </CollapsibleContent>
+            </Collapsible>
+            <p className="text-caption text-muted-foreground">
+              Expires {observationTime(row.expires, "UTC")}
+            </p>
           </div>
         </div>
-        <div className="flex flex-wrap gap-x-3 items-center justify-between">
-          <Collapsible className="min-w-0">
-            <CollapsibleTrigger>Access details</CollapsibleTrigger>
-            <CollapsibleContent className="grid gap-1">
-              <p>
-                {provider
-                  ? row.delegation
-                    ? "Existing session access. Verify revocation, open orders and completion at Polymarket."
-                    : "Existing owner access. Local expiry does not revoke the provider grant."
-                  : "Simulated reads only, at no cost. No trading, cancellation or withdrawals."}
-              </p>
-              <Details row={row} facts={show ? facts : undefined} />
-            </CollapsibleContent>
-          </Collapsible>
-          <p className="text-caption text-muted-foreground">
-            Expires {observationTime(row.expires, "UTC")}
-          </p>
-        </div>
-      </div>
-      {show && <Exposure facts={facts} orderId={orderId} open={expanded} toggle={toggle} />}
-      {show && provider && <Statement facts={facts} />}
-      {show && exercise && (
-        <Activity key={row.revision} facts={facts} proposalFailed={connection.proposalFailed} />
-      )}
-    </div>
+      }
+      exposure={
+        show && <Exposure facts={facts} orderId={orderId} open={expanded} toggle={toggle} />
+      }
+      decisions={
+        <>
+          {show && provider && <Statement facts={facts} />}
+          {show && exercise && (
+            <Activity key={row.revision} facts={facts} proposalFailed={connection.proposalFailed} />
+          )}
+        </>
+      }
+    />
   )
 }
 

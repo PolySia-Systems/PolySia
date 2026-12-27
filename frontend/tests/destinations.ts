@@ -319,11 +319,13 @@ export async function accountFixture(page: Page) {
   await page.route("**/api/connections", (r) => r.fulfill({ json: scope }))
   await page.route("**/api/account-section", async (r) => {
     const query = r.request().postDataJSON()
+    const subject = scope.accounts.find((item) => item.wallet === query.wallet)!
+    expect(subject).toBeDefined()
     expect(query).toMatchObject({
       lifetime: scope.lifetime,
-      wallet: account.wallet,
-      session: account.session,
-      revision: account.revision,
+      wallet: subject.wallet,
+      session: subject.session,
+      revision: subject.revision,
     })
     const { book, restored, historyAge } = state
     reads.push(query.section)
@@ -344,8 +346,8 @@ export async function accountFixture(page: Page) {
         history_count: query.section === "history" ? 12 : null,
         source: funds
           ? {
-              wallet: account.wallet,
-              session: account.session,
+              wallet: subject.wallet,
+              session: subject.session,
               currency: "pUSD",
               cash: "150.00",
               reserved: book === "buys" ? "23.80" : "0.00",

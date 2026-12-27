@@ -12,6 +12,7 @@ import { periods, type Scope } from "../model/scope"
 import { metrics } from "../model/markets"
 import type { Standing } from "../state/use-standing"
 import { Profile } from "./standing"
+import { SearchLayout } from "./search-layout"
 
 const status = {
   observed_fit: "Observed fit",
@@ -74,152 +75,160 @@ export function BudgetSearch({
     }
   }
   return (
-    <section className="grid gap-3 p-4 border rounded-lg bg-card" aria-label="Budget search">
-      <h2>Find traders within your budget</h2>
-      <p>
-        Predictions · {scope.category} · {periods[scope.period]} · ranked by {metrics[scope.sort]}.
-        Check the first three new wallets with reported volume on each of up to four pages, starting
-        at page one. Rankings can change between pages.
-      </p>
-      <form
-        className="grid gap-3 @min-[42rem]:grid-cols-3 items-end"
-        onSubmit={(event) => {
-          event.preventDefault()
-          void check(false)
-        }}
-      >
-        <InputField
-          id="search-total"
-          label="Total budget (USD)"
-          inputMode="decimal"
-          required
-          disabled={pending}
-          value={values.budget_usd}
-          onChange={(event) => change({ budget_usd: event.target.value })}
-        />
-        <InputField
-          id="search-entry"
-          label="Maximum per entry (USD)"
-          inputMode="decimal"
-          required
-          disabled={pending}
-          value={values.entry_usd}
-          onChange={(event) => change({ entry_usd: event.target.value })}
-        />
-        <div className="grid gap-2">
-          <span className="font-medium">Holding preference</span>
-          <ChoiceMenu
-            label="Holding preference"
-            options={policies}
-            value={values.policy}
-            disabled={pending}
-            onChange={(policy) => change({ policy })}
-          />
-        </div>
-        <p className="@min-[42rem]:col-span-2 text-muted-foreground text-caption">
-          Your entry allowance includes the assumed Shadow fee. A sample tests one buy at the
-          observed ask. Rank and past returns cannot predict future fills or exits.
-        </p>
-        <Button type="submit" disabled={pending}>
-          {last ? "Restart search" : "Check this budget"}
-        </Button>
-      </form>
-      {error && (
-        <Alert>
-          {error}
-          {last && " Last successful results retained."}
-        </Alert>
-      )}
-      <div role="status">
-        {pending
-          ? "Checking ranking and market evidence…"
-          : last && (
-              <>
-                <strong>
-                  {fits
-                    ? fits + " observed fit" + (fits === 1 ? "" : "s")
-                    : unknown || !rows.length
-                      ? "Insufficient evidence"
-                      : "No match in the checked set"}
-                </strong>
-                <p>
-                  {batches.length} pages · {rows.length} assessed · {rows.length - fits - unknown}{" "}
-                  no match · {unknown} unknown · {excluded} without reported volume · {unexamined}{" "}
-                  unexamined on these pages · {batches.reduce((n, p) => n + p.duplicate, 0)}{" "}
-                  repeats.
-                </p>
-                <p>
-                  {more
-                    ? "More results available"
-                    : last.board.next_cursor
-                      ? "Four-page limit reached. Later pages unexamined."
-                      : "End of ranking."}
-                </p>
-              </>
-            )}
-      </div>
-      <div className="flex gap-2">
-        {pending ? (
-          <Button
-            variant="outline"
-            onClick={() => {
-              request.current?.abort()
-              report("Check canceled. No new assessments were applied.")
+    <SearchLayout
+      criteria={
+        <>
+          <h2>Find traders within your budget</h2>
+          <p>
+            Predictions · {scope.category} · {periods[scope.period]} · ranked by{" "}
+            {metrics[scope.sort]}. Check the first three new wallets with reported volume on each of
+            up to four pages, starting at page one. Rankings can change between pages.
+          </p>
+          <form
+            className="grid gap-3 @min-[42rem]:grid-cols-3 items-end"
+            onSubmit={(event) => {
+              event.preventDefault()
+              void check(false)
             }}
           >
-            Cancel check
-          </Button>
-        ) : (
-          more && (
-            <Button variant="outline" onClick={() => void check(true)}>
-              Check next page
-            </Button>
-          )
-        )}
-      </div>
-      {batches.map(
-        ({ board, result }, i) =>
-          result && (
-            <div key={i} className="grid gap-3 @min-[52rem]:grid-cols-3">
-              {result.results.map((row) => {
-                const picks = result.results.map(({ address }) => ({
-                  ...researchPick(address, board),
-                  name: board.rows.find((r) => r.address === address)?.name,
-                }))
-                const picked = picks.find((p) => p.address === row.address)!
-                return (
-                  <article
-                    key={row.address}
-                    className="grid content-start gap-2 border-t pt-3 min-w-0"
-                  >
-                    <h3 className="wrap-anywhere">{picked.name || "Unnamed trader"}</h3>
-                    <WalletAddress address={row.address} />
-                    <p className="text-caption text-muted-foreground">
-                      Page {i + 1} · {observationTime(board.observed_at, zone, true)}
-                    </p>
-                    <strong>{status[row.status]}</strong>
-                    <p className="whitespace-pre-line wrap-anywhere">{row.reason}</p>
-                    <Profile research={research} address={row.address} zone={zone} />
-                    <Button
-                      variant="outline"
-                      disabled={!row.observation_id || pending}
-                      id={"budget-review-" + row.address}
-                      onClick={() =>
-                        build({
-                          origin: "Budget search",
-                          picks,
-                          search: { result, wallet: row.address },
-                        })
-                      }
-                    >
-                      Review in Builder
-                    </Button>
-                  </article>
-                )
-              })}
+            <InputField
+              id="search-total"
+              label="Total budget (USD)"
+              inputMode="decimal"
+              required
+              disabled={pending}
+              value={values.budget_usd}
+              onChange={(event) => change({ budget_usd: event.target.value })}
+            />
+            <InputField
+              id="search-entry"
+              label="Maximum per entry (USD)"
+              inputMode="decimal"
+              required
+              disabled={pending}
+              value={values.entry_usd}
+              onChange={(event) => change({ entry_usd: event.target.value })}
+            />
+            <div className="grid gap-2">
+              <span className="font-medium">Holding preference</span>
+              <ChoiceMenu
+                label="Holding preference"
+                options={policies}
+                value={values.policy}
+                disabled={pending}
+                onChange={(policy) => change({ policy })}
+              />
             </div>
-          )
-      )}
-    </section>
+            <p className="@min-[42rem]:col-span-2 text-muted-foreground text-caption">
+              Your entry allowance includes the assumed Shadow fee. A sample tests one buy at the
+              observed ask. Rank and past returns cannot predict future fills or exits.
+            </p>
+            <Button type="submit" disabled={pending}>
+              {last ? "Restart search" : "Check this budget"}
+            </Button>
+          </form>
+        </>
+      }
+      results={
+        <>
+          {error && (
+            <Alert>
+              {error}
+              {last && " Last successful results retained."}
+            </Alert>
+          )}
+          <div role="status">
+            {pending
+              ? "Checking ranking and market evidence…"
+              : last && (
+                  <>
+                    <strong>
+                      {fits
+                        ? fits + " observed fit" + (fits === 1 ? "" : "s")
+                        : unknown || !rows.length
+                          ? "Insufficient evidence"
+                          : "No match in the checked set"}
+                    </strong>
+                    <p>
+                      {batches.length} pages · {rows.length} assessed ·{" "}
+                      {rows.length - fits - unknown} no match · {unknown} unknown · {excluded}{" "}
+                      without reported volume · {unexamined} unexamined on these pages ·{" "}
+                      {batches.reduce((n, p) => n + p.duplicate, 0)} repeats.
+                    </p>
+                    <p>
+                      {more
+                        ? "More results available"
+                        : last.board.next_cursor
+                          ? "Four-page limit reached. Later pages unexamined."
+                          : "End of ranking."}
+                    </p>
+                  </>
+                )}
+          </div>
+          <div className="flex gap-2">
+            {pending ? (
+              <Button
+                variant="outline"
+                onClick={() => {
+                  request.current?.abort()
+                  report("Check canceled. No new assessments were applied.")
+                }}
+              >
+                Cancel check
+              </Button>
+            ) : (
+              more && (
+                <Button variant="outline" onClick={() => void check(true)}>
+                  Check next page
+                </Button>
+              )
+            )}
+          </div>
+          {batches.map(
+            ({ board, result }, i) =>
+              result && (
+                <div key={i} className="grid gap-3 @min-[52rem]:grid-cols-3">
+                  {result.results.map((row) => {
+                    const picks = result.results.map(({ address }) => ({
+                      ...researchPick(address, board),
+                      name: board.rows.find((r) => r.address === address)?.name,
+                    }))
+                    const picked = picks.find((p) => p.address === row.address)!
+                    return (
+                      <article
+                        key={row.address}
+                        className="grid content-start gap-2 border-t pt-3 min-w-0"
+                      >
+                        <h3 className="wrap-anywhere">{picked.name || "Unnamed trader"}</h3>
+                        <WalletAddress address={row.address} />
+                        <p className="text-caption text-muted-foreground">
+                          Page {i + 1} · {observationTime(board.observed_at, zone, true)}
+                        </p>
+                        <strong>{status[row.status]}</strong>
+                        <p className="whitespace-pre-line wrap-anywhere">{row.reason}</p>
+                        <Profile research={research} address={row.address} zone={zone} />
+                        <Button
+                          variant="outline"
+                          disabled={!row.observation_id || pending}
+                          id={"budget-review-" + row.address}
+                          onClick={() =>
+                            build({
+                              origin: "Budget search",
+                              picks,
+                              search: { result, wallet: row.address },
+                            })
+                          }
+                        >
+                          Review in Builder
+                        </Button>
+                      </article>
+                    )
+                  })}
+                </div>
+              )
+          )}
+        </>
+      }
+    />
   )
 }

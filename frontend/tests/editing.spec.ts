@@ -10,7 +10,7 @@ import {
   budgetFacts,
   rejection,
 } from "./observations.ts"
-import { exerciseWorkbench } from "./substitution.ts"
+import { exerciseWorkbench, substitute } from "./substitution.ts"
 import { test, expect, type Page } from "./owner.ts"
 import { AxeBuilder } from "@axe-core/playwright"
 import type { WorkspaceResponse as Workspace } from "../src/generated/api/types.gen.ts"
@@ -2258,91 +2258,214 @@ function testedBuy(address: string, at: string) {
   return { fit, book, sample, seed }
 }
 
-test("budget search checks a later page once and carries its exact selection into Builder", async ({
-  page,
-}) => {
-  const { board, a, b } = await setup(page)
-  const first = { ...board, rows: [a], next_cursor: "next" }
-  const second = { ...board, rows: [a, { ...b, name: a.name }], next_cursor: null }
-  const requests: string[][] = []
-  await page.route("**/api/explore-board?*", (route) =>
-    route.fulfill({
-      json: new URL(route.request().url()).searchParams.get("cursor") === "next" ? second : first,
-    })
-  )
-  await page.route("**/api/research-shortlist", (route) => {
-    const { addresses, ...plan } = route.request().postDataJSON()
-    requests.push(addresses)
-    expect(plan).toEqual(initialPlan)
-    const { fit, book, sample } = testedBuy(addresses[0], board.observed_at)
-    const pass = addresses[0] === b.address
-    const projection = {
-      ...fit,
-      ...plan,
-      ...(pass
-        ? {}
-        : {
-            status: "no_match",
-            reason_code: "minimum",
-            reason: "Entry below minimum.",
-            primary_reason: "Entry below minimum.",
-            entry_quote: null,
-            minimum_cost: "99990.00",
-            observation_id: "8".repeat(64),
-            sample: { ...sample, book: { ...book, minimum: "198000", minimum_cost: "99990.00" } },
-          }),
-    }
-    const { address, status, reason_code, reason, primary_reason, entry_quote, observation_id } =
-      projection
-    return route.fulfill({
-      json: {
-        ...unknownShortlist(plan, 1),
-        eligible: pass ? 1 : 0,
-        excluded: pass ? 0 : 1,
-        unknown: 0,
-        results: [
-          {
-            address,
-            status,
-            reason,
-            reason_code,
-            primary_reason,
-            entry_quote,
-            observation_id,
-            sample: projection.sample,
-            projection,
+for (const rail of [false, true])
+  test(
+    (rail ? "rail · " : "") +
+      "budget search checks a later page once and carries its exact selection into Builder",
+    async ({ page }, info) => {
+      const { board, a, b, writes, data } = await setup(page)
+      const record = data.selections.find((item) => item.address === b.address)!
+      const evidence = { ...testedBuy(b.address, board.observed_at).fit, ...initialPlan }
+      const bookmarks: string[] = []
+      await page.route("**/api/selection-budget", (route) => {
+        const request = route.request().postDataJSON()
+        expect(request).toEqual({
+          address: b.address,
+          revision: 1,
+          observation_id: evidence.observation_id,
+        })
+        bookmarks.push(request.observation_id)
+        record.first_budget_review = record.budget_review = evidence
+        record.revision++
+        const { address, family, name, revision, visible } = record
+        return route.fulfill({ json: { address, family, name, revision, visible } })
+      })
+      const first = { ...board, rows: [a], next_cursor: "next" }
+      const second = { ...board, rows: [a, { ...b, name: a.name }], next_cursor: null }
+      const requests: string[][] = []
+      await page.route("**/api/explore-board?*", (route) =>
+        route.fulfill({
+          json:
+            new URL(route.request().url()).searchParams.get("cursor") === "next" ? second : first,
+        })
+      )
+      await page.route("**/api/research-shortlist", (route) => {
+        const { addresses, ...plan } = route.request().postDataJSON()
+        requests.push(addresses)
+        expect(plan).toEqual(initialPlan)
+        const { fit, book, sample } = testedBuy(addresses[0], board.observed_at)
+        const pass = addresses[0] === b.address
+        const projection = {
+          ...fit,
+          ...plan,
+          ...(pass
+            ? {}
+            : {
+                status: "no_match",
+                reason_code: "minimum",
+                reason: "Entry below minimum.",
+                primary_reason: "Entry below minimum.",
+                entry_quote: null,
+                minimum_cost: "99990.00",
+                observation_id: "8".repeat(64),
+                sample: {
+                  ...sample,
+                  book: { ...book, minimum: "198000", minimum_cost: "99990.00" },
+                },
+              }),
+        }
+        const {
+          address,
+          status,
+          reason_code,
+          reason,
+          primary_reason,
+          entry_quote,
+          observation_id,
+        } = projection
+        return route.fulfill({
+          json: {
+            ...unknownShortlist(plan, 1),
+            eligible: pass ? 1 : 0,
+            excluded: pass ? 0 : 1,
+            unknown: 0,
+            results: [
+              {
+                address,
+                status,
+                reason,
+                reason_code,
+                primary_reason,
+                entry_quote,
+                observation_id,
+                sample: projection.sample,
+                projection,
+              },
+            ],
           },
-        ],
-      },
-    })
-  })
-  await page.goto("/")
-  await button(page, "Start with a budget").click()
-  await page.getByLabel("Total budget (USD)").fill("50")
-  await page.getByLabel("Maximum per entry (USD)").fill("51")
-  await button(page, "Check this budget").click()
-  await expect(page.getByText(/Budget must cover/)).toBeVisible()
-  expect(requests).toEqual([])
-  await page.getByLabel("Maximum per entry (USD)").fill("5")
-  await button(page, "Check this budget").click()
-  await expect(page.getByText("No match in the checked set")).toBeVisible()
-  await button(page, "Check next page").click()
-  await expect(page.getByText("1 observed fit", { exact: true })).toBeVisible()
-  expect(requests).toEqual([[a.address], [b.address]])
-  await page
-    .getByRole("article")
-    .filter({ hasText: "Sampled fit" })
-    .getByRole("button", { name: "Review in Builder" })
-    .click()
-  await button(page, "Use search terms and original assessment").click()
-  await expect(page.getByText("Sampled fit").first()).toBeVisible()
-  await page.goBack()
-  await expect(page.getByLabel("Total budget (USD)")).toHaveValue("50")
-  await expect(page.getByLabel("Maximum per entry (USD)")).toHaveValue("5")
-  await expect(page.locator("#budget-review-" + b.address)).toBeFocused()
-  await expect(page.getByText("1 observed fit", { exact: true })).toBeVisible()
-  expect(requests).toHaveLength(2)
-})
+        })
+      })
+      if (rail) await substitute(page, info, "rail")
+      else await page.goto("/")
+      await button(page, "Start with a budget").click()
+      await page.getByLabel("Total budget (USD)").fill("50")
+      await page.getByLabel("Maximum per entry (USD)").fill("51")
+      await button(page, "Check this budget").click()
+      await expect(page.getByText(/Budget must cover/)).toBeVisible()
+      expect(requests).toEqual([])
+      await page.getByLabel("Maximum per entry (USD)").fill("5")
+      await button(page, "Check this budget").click()
+      await expect(page.getByText("No match in the checked set")).toBeVisible()
+      await button(page, "Check next page").click()
+      await expect(page.getByText("1 observed fit", { exact: true })).toBeVisible()
+      expect(requests).toEqual([[a.address], [b.address]])
+      await page
+        .getByRole("article")
+        .filter({ hasText: "Sampled fit" })
+        .getByRole("button", { name: "Review in Builder" })
+        .click()
+      await button(page, "Use search terms and original assessment").click()
+      await expect(page.getByText("Sampled fit").first()).toBeVisible()
+      await button(page, "Save budget evidence").click()
+      await expect(page.getByText(/Decision on file · bookmark revision 2/)).toBeVisible()
+      expect(bookmarks).toEqual([evidence.observation_id])
+      await page.getByLabel("Draft name").fill("Second page")
+      await button(page, "Preview draft").click()
+      const sent = Promise.withResolvers<void>(),
+        finish = Promise.withResolvers<void>()
+      let submissions = 0
+      await page.route("**/api/draft", async (route) => {
+        ++submissions
+        sent.resolve()
+        await finish.promise
+        await route.fallback()
+      })
+      const save = button(page, "Save inactive draft")
+      await save.click()
+      await sent.promise
+      await expect(save).toBeDisabled()
+      finish.resolve()
+      await expect(page.getByText(/Inactive draft saved/)).toBeVisible()
+      expect(writes).toMatchObject([
+        { ...initialPlan, address: b.address, name: "Second page", revision: 0 },
+      ])
+      await page.goBack()
+      await expect(page.getByLabel("Total budget (USD)")).toHaveValue("50")
+      await expect(page.getByLabel("Maximum per entry (USD)")).toHaveValue("5")
+      await expect(page.locator("#budget-review-" + b.address)).toBeFocused()
+      await expect(page.getByText("1 observed fit", { exact: true })).toBeVisible()
+      expect(requests).toHaveLength(2)
+      await page.goto("/?tool=library")
+      await page.locator('[data-slot="collapsible-trigger"]').filter({ hasText: b.name }).click()
+      await page.getByText("Recorded decision", { exact: true }).first().click()
+      await expect(page.getByText(/Modeled reserve 4\.999500 USD/).first()).toBeVisible()
+      await page.getByRole("link", { name: "Builder", exact: true }).click()
+      await button(page, "Reopen").first().click()
+      await expect(page.getByLabel("Draft name")).toHaveValue("Second page")
+      await expect(page.getByLabel("Per entry · USD", { exact: true })).toHaveValue("5.00")
+      expect(submissions).toBe(1)
+      const { scope, account, state, commands, reads } = await accountFixture(page)
+      scope.exercises.push(account.wallet)
+      scope.accounts.push({
+        ...account,
+        wallet: "0x" + "9".repeat(40),
+        signer: "0x" + "6".repeat(40),
+        label: "Bay",
+        session: crypto.randomUUID(),
+        operation: crypto.randomUUID(),
+      })
+      const started = Promise.withResolvers<void>(),
+        reply = Promise.withResolvers<void>()
+      await page.route("**/api/account-section", async (route) => {
+        const body = route.request().postDataJSON()
+        if (body.wallet === account.wallet && body.section === "history") {
+          started.resolve()
+          await reply.promise
+        }
+        await route.fallback()
+      })
+      state.restored = true
+      await page.getByRole("link", { name: "Accounts", exact: true }).click()
+      await button(page, "Check account access").click()
+      await started.promise
+      const activity = page.getByRole("region", { name: "Strategy activity" })
+      await expect(activity).toContainText("No new entry permission")
+      await expect(activity).toContainText(account.wallet)
+      const cash = page.getByRole("group", { name: "Available cash in pUSD" })
+      await expect(cash).toHaveText("126.20 pUSD")
+      await button(page, "Pause new entries").click()
+      await expect(activity).toContainText("unconfirmed")
+      await expect(button(page, "Check activity")).toBeFocused()
+      state.book = "empty"
+      await page.getByText("Bay", { exact: true }).click()
+      await expect(cash).toHaveText("150.00 pUSD")
+      reply.resolve()
+      await expect.poll(() => reads.length).toBeGreaterThanOrEqual(6)
+      await expect(activity).toHaveCount(0)
+      await expect(page.getByText("23.80 pUSD", { exact: true })).toHaveCount(0)
+      await expect(cash).toHaveText("150.00 pUSD")
+      expect(commands).toMatchObject([
+        {
+          action: "pause",
+          subject: {
+            wallet: account.wallet,
+            session: account.session,
+            lifetime: scope.lifetime,
+            revision: account.revision,
+          },
+        },
+      ])
+      expect(reads.slice().sort()).toEqual([
+        "funds",
+        "funds",
+        "history",
+        "history",
+        "positions",
+        "positions",
+      ])
+      expect(submissions).toBe(1)
+    }
+  )
 
 test("a retained minimum must support the saved fit, independently for first and latest", async ({
   page,
