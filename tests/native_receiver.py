@@ -9,6 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 import socket
+import struct
 import sys
 from threading import Event, Thread
 import time
@@ -17,6 +18,24 @@ from uuid import uuid4
 from tests.qa_database import database_enabled
 
 CONDITION = "0x" + "1"*64
+
+
+def trade_event(owner, wallet, side, order, trade, size, price):
+    now = str(int(time.time()))
+    return dict(id=trade,taker_order_id=order,asset_id="8090",market=CONDITION,
+                owner=owner,side=side,size=size,fee_rate_bps="100",price=price,
+                status="CONFIRMED",match_time=now,last_update=now,outcome="Yes",
+                bucket_index=0,maker_address=wallet,transaction_hash="0x"+"6"*64,
+                maker_orders=[],trader_side="TAKER")
+
+
+def market_updates(stream, trade):
+    """Deliver the same taker fill at match, settlement and duplicate delivery."""
+    for state in ("MATCHED","CONFIRMED","CONFIRMED"):
+        message = dict(trade,status=state,type="TRADE",event_type="trade",
+                       trade_owner=trade["owner"],timestamp=str(time.time_ns()//1_000_000))
+        raw = json.dumps(message).encode()
+        stream.write(bytes([129,126])+struct.pack(">H",len(raw))+raw)
 
 
 def isolated():
@@ -38,6 +57,8 @@ class Venue(BaseHTTPRequestHandler):
             self.send_header("Upgrade","websocket")
             self.send_header("Sec-WebSocket-Accept",base64.b64encode(hashlib.sha1(key.encode()).digest()).decode())
             self.end_headers()
+            if self.server.response=="stream" and self.server.published.wait(5):
+                market_updates(self.wfile,self.server.fill)
             self.server.closed.wait(15)
             return
         if path == "/markets/keyset":
@@ -56,13 +77,8 @@ class Venue(BaseHTTPRequestHandler):
         elif path == "/balance-allowance":
             data = {"balance":"12000000","allowances":{}}
         elif path == "/data/trades" and getattr(self.server, "accepted", None):
-            now = str(int(time.time()))
             s = self.server
-            fill = dict(id=s.trade,taker_order_id=s.accepted,asset_id="8090",market=CONDITION,
-                        owner=s.owner,side="BUY",size="10.00",fee_rate_bps="100",price="0.50",
-                        status="CONFIRMED",match_time=now,last_update=now,outcome="Yes",
-                        bucket_index=0,maker_address=s.wallet,transaction_hash="0x"+"6"*64,
-                        maker_orders=[],trader_side="TAKER")
+            fill = trade_event(s.owner,s.wallet,"BUY",s.accepted,s.trade,"10.00","0.50")
             data = dict(data=[fill],count=1,limit=100,next_cursor="LTE=")
         elif path in ("/data/orders","/data/trades"):
             data = dict(data=[],count=0,limit=100,next_cursor="LTE=")
@@ -113,8 +129,20 @@ class Venue(BaseHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(encoded)
                 return
-        if server.response == "recovered":
+        if server.response in ("stream","recovered"):
             server.owner,server.wallet,server.trade = body["owner"],order["maker"].lower(),str(uuid4())
+        if server.response == "stream":
+            server.accepted = "0x"+uuid4().hex+uuid4().hex
+            server.fill = trade_event(server.owner,server.wallet,"BUY",server.accepted,server.trade,"10.00","0.50")
+            encoded = json.dumps(dict(orderID=server.accepted,status="matched",success=True,errorMsg="",
+                makingAmount="5",takingAmount="10",transactionsHashes=[],tradeIDs=[server.trade])).encode()
+            self.send_response(200)
+            self.send_header("Content-Type","application/json")
+            self.send_header("Content-Length",str(len(encoded)))
+            self.end_headers()
+            self.wfile.write(encoded)
+            server.published.set()
+            return
         if server.response in ("lost","cut","recovered"):
             self.connection.shutdown(socket.SHUT_RDWR)
         else:
@@ -131,6 +159,7 @@ def run(identity, response, path):
         approval, = db.execute("SELECT approved FROM execution_intents WHERE id=%s", (identity,)).fetchone()
     with ThreadingHTTPServer(("127.0.0.1",0), Venue) as peer:
         peer.identity, peer.response = identity, response
+        peer.published = Event()
         peer.attempts, peer.closed, peer.readbacks = [], Event(), 0
         Thread(target=peer.serve_forever,daemon=True).start()
         node,instrument = execution_worker.local_node(approval,peer.server_port)

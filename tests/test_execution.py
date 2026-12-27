@@ -1021,6 +1021,12 @@ class Execution(TestCase):
             self.assertNotIn(key,desk.pending())
 
     def test_native_recovered_after_lost_reply_keeps_original_binding_across_restart(self):
+        self.native_settlement("recovered")
+
+    def test_native_stream_repeats_a_trade_without_double_posting(self):
+        self.native_settlement("stream")
+
+    def native_settlement(self,response):
         import json
         from pathlib import Path
         import subprocess
@@ -1035,10 +1041,11 @@ class Execution(TestCase):
         run.review_immediate(peer,subject,instruction,intent,review=proof)
         with TemporaryDirectory() as folder:
             output = Path(folder)/"receipt"
-            subprocess.run([sys.executable,"-m","tests.native_receiver",intent,"recovered",str(output)],
+            subprocess.run([sys.executable,"-m","tests.native_receiver",intent,response,str(output)],
                            stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=22,check=True)
             data = json.loads(output.read_text())
-        self.assertEqual((len(data["attempts"]),data["readbacks"],data["unresolved"]),(1,1,False))
+        self.assertEqual((len(data["attempts"]),data["readbacks"],data["unresolved"]),
+                         (1,1 if response=="recovered" else 0,False))
         with connect() as db:
             native = run.latest_link(db,subject,intent)
             self.assertIsNotNone(native)
@@ -1053,11 +1060,16 @@ class Execution(TestCase):
             venue_order=data["venue"],asset="8090",condition=approved["condition"],currency="pUSD",
             terminal=True,complete=True,authoritative=True,cumulative="10",fills=[dict(
                 trade=data["trade"],size="10",price="0.50",fee="0.025",state="confirmed",balance_verified=True)])
-        desk.recover(peer,desk.ReconcileOrder(subject=subject,intent=intent,operation=ref(),
-                     action="reconcile",mandate=peer.grant.reference))
+        for _ in range(2):
+            desk.recover(peer,desk.ReconcileOrder(subject=subject,intent=intent,operation=ref(),
+                         action="reconcile",mandate=peer.grant.reference))
         with connect() as db:
             self.assertEqual(run.original(db,subject,intent)[0],"closed")
             self.assertEqual(run.postings(db,subject.wallet)[intent][data["trade"]]["kind"],"settled")
+            self.assertEqual(db.execute("""SELECT evidence->>'kind',count(*) FROM execution_events
+                WHERE intent=%s AND evidence->>'kind' IN ('acknowledged','native','fill','settled')
+                GROUP BY 1 ORDER BY 1""",(intent,)).fetchall(),
+                [("acknowledged",1),("fill",1),("native",1),("settled",1)])
         with self.assertRaisesRegex(run.Withheld,"Unverified position"):
             run.review_immediate(peer,subject,peer.manual("2"),ref())
         peer.cash,peer.owned,peer.serial = "6.975","10",2
