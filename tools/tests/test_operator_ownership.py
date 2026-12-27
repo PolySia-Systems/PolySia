@@ -133,6 +133,25 @@ class OperatorOwnership(unittest.TestCase):
         self.assertEqual(workspace.preflight(PROJECT, "setup"), "")
 
     @patch.dict(os.environ, {"POLYSIA_PORT": "18765"})
+    def test_stable_install_enables_from_selected_tools_then_checks_only_the_host_agent(self):
+        root = workspace.INSTALLATIONS / PROJECT
+        release = root / "releases" / REVISION
+        with patch.object(ops, "ROOT", release), patch.object(os, "geteuid", create=True, return_value=0), \
+                patch.object(Path, "resolve", return_value=release), patch.object(Path, "is_dir", return_value=True), \
+                patch("ops.shutil.which", return_value="/usr/bin/gh"), patch("ops.install_entry") as install, \
+                redirect_stdout(StringIO()):
+            install.return_value = 1
+            self.assertEqual(ops.install_stable(PROJECT, "18765"), 1)
+            self.launch.assert_not_called()
+            install.return_value = 0
+            self.assertEqual(ops.install_stable(PROJECT, "18765"), 0)
+            self.assertEqual([(Path(call.args[0][1]),call.args[0][-1]) for call in self.launch.call_args_list], [
+                (release / "tools/release_update.py","enable"),
+                (root / "maintenance/agent/release_update.py","stable")])
+            with self.assertRaises(ops.InstallError):
+                ops.install_stable("polysia-different", "18765")
+            self.assertEqual(self.launch.call_count,2)
+
     def test_repeat_install_rechecks_readiness_but_does_not_initialize_or_restart(self):
         state = dict(ready=True, release={"source_revision": REVISION}, schema=14)
         with patch("ops.status", return_value=state) as status, patch("ops.application") as initialize, \

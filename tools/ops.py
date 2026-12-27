@@ -352,6 +352,33 @@ def install_entry(project, port):
     return 0
 
 
+def install_stable(project, port):
+    """Keep the privileged agent outside the app and use its own installation lock."""
+    from workspace import INSTALLATIONS, claim
+    root = INSTALLATIONS / project
+    agent = root / "maintenance" / "agent" / "release_update.py"
+    if (getattr(os, "geteuid", lambda: -1)() != 0
+            or not re.fullmatch(r"polysia-[a-z0-9-]{1,30}", project)
+            or ROOT.parent != root / "releases" or (root / "current").resolve() != ROOT
+            or ROOT.name != (ROOT / "polysia/release.txt").read_text().strip()):
+        raise InstallError("Use the selected root-owned /opt installation and its matching revision for stable updates.")
+    if not shutil.which("gh") or not Path("/run/systemd/system").is_dir():
+        raise InstallError("Stable updates need systemd and GitHub CLI with immutable release verification.")
+    with claim(project):
+        result = install_entry(project, port)
+    if result:
+        return result
+    options = ["--project", project, "--port", str(port)]
+    present("Check", "Enable the host updater and verify the stable feed. No update is authorized.")
+    try:
+        subprocess.run([sys.executable, str(ROOT / "tools/release_update.py"), *options, "enable"], check=True, timeout=180)
+        subprocess.run([sys.executable, str(agent), *options, "stable"], check=True, timeout=1200)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise InstallError("The workspace started. Check the installed update service before repeating installation.") from error
+    present("OK", "Host updater enabled. Check Operations → Updates for the last result.")
+    return 0
+
+
 def _health_body(stream):
     raw = stream.read(65537)
     if len(raw) > 65536:
@@ -395,6 +422,9 @@ def main():
         ("status", "Read the HTTP and database readiness of the local service."),
     ):
         command = sub.add_parser(name, help=summary, description=summary)
+        if name == "install":
+            command.add_argument("--stable", action="store_true",
+                help="Enable host-managed stable discovery on the selected root-controlled systemd installation.")
         if name == "status":
             command.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
     monitoring = sub.add_parser("monitoring", help="Operate the private Grafana companion.")
@@ -423,6 +453,8 @@ def main():
     # The separately installed updater imports status from this file alone.
     if args.action == "status":
         return dispatch(args, project, port)
+    if args.action == "install" and args.stable:
+        return install_stable(project, port)
     from workspace import claim
     with claim(project):
         return dispatch(args, project, port)

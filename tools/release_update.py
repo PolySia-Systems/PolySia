@@ -591,7 +591,7 @@ def main():
         if args.action == "enable":
             install.enable()
             if human:
-                print(f"Update service enabled for {install.project}. Stage an independently qualified image to publish the offer through the release-status API.", file=sys.stderr)
+                print(f"Update service enabled for {install.project}. Use the installed agent's stable command to check for verified updates.", file=sys.stderr)
             return
         if args.action == "stable":
             install.refresh()
