@@ -1660,7 +1660,8 @@ def intervene(db,wallet,state,reference,revision,action,maximum,operator,authori
     prior = db.execute("SELECT evidence FROM execution_events WHERE wallet=%s AND reference=%s",
                        (wallet,reference)).fetchone()
     if prior:
-        require(prior[0].get("request")==request,"Different control at this reference")
+        require(prior[0].get("request")==request and prior[0].get("operator")==operator,
+                "Different control at this reference")
         return prior[0]
     require(revision==rev,"Stale control revision")
     check_control(reference, action, maximum, config["maximum"])

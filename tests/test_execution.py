@@ -139,7 +139,7 @@ class SpendReceiver(Receiver):
         return (self.qualified and self.controls(subject) and self.owns(grant)
                 and release["source_revision"] == grant.revision)
 
-    def offer(self, drafts, *, maximum="12.00", weights=None, asset="8090"):
+    def offer(self, drafts, *, maximum="12.00", weights=None, asset="8090", host=False):
         with connect() as db:
             lifetime = database_instance(db)
         row = self.accounts[0]
@@ -152,7 +152,7 @@ class SpendReceiver(Receiver):
             entries=4,per_order="6.00",maximum=maximum,fees="0.50",turnover=maximum,
             loss=maximum,assets=[asset],actions=["increase","reconcile"],weights=weights or {},
             strategies={d["id"]:d["terms_id"] for d in drafts},activation_ms=now-30000,
-            manual=True,run=ref(),revision=run.installed_release()["source_revision"])
+            manual=True,run=ref(),revision=run.installed_release()["source_revision"],host_intervention=host)
         self.venue = run.ImmediateQuote(environment="provider",route=self.grant.route,generation=1,
             restriction=route_check(self,now),status="open",fee_rate="0.01",cash_min="1.00",
             earliest_ms=now+100,latest_ms=now+105,expires_ms=now+5000,route_expires_ms=now+60000,
@@ -1889,6 +1889,54 @@ print(json.dumps([report.model_dump(),quote.model_dump()]))
         other = self.reserve()
         run.dispatch(self.peer,self.subject,other)
         self.assertEqual(self.peer.admissions,[other])
+
+        from polysia import execution_orders as desk
+        a,b = SpendReceiver(),SpendReceiver()
+        for wallet in (a,b):
+            self.addCleanup(self.cleanup,wallet)
+        first,second = a.offer([],host=True),b.offer([])
+        target,operation = a.grant.reference,ref()
+        with self.assertRaises(run.Withheld):
+            supervise(b.grant.reference,None)
+        with self.assertRaises(run.Withheld):
+            supervise(ref(),None)
+        def reserve(peer,subject):
+            key,cmd = ref(),peer.manual("4")
+            _,proof = run.review_immediate(peer,subject,cmd,key)
+            run.review_immediate(peer,subject,cmd,key,review=proof)
+            return key
+        unsent,pending = reserve(a,first),reserve(a,first)
+        independent = reserve(b,second)
+        def send(o,g):
+            return g.authorize(o,o["id"],o["size"],o["limit"])
+        self.assertTrue(desk.deliver(a,pending,send))
+        before = desk.report(b,second)
+        a.allowed = False
+        state = supervise(target,operation)
+        self.assertEqual((state["environment"],state["outstanding"],state["receipt"]),("provider",2,None))
+        with self.assertRaisesRegex(run.Withheld,"Stale control"):
+            supervise(target,operation,revision=2,installation=first.lifetime,pause=True)
+        with self.assertRaises(run.Withheld):
+            pause(ref())
+        self.assertEqual(state,supervise(target,operation))
+        receipt = pause(first.lifetime)
+        self.assertEqual(receipt["receipt"],dict(action="pause",revision=2,source="host",withheld=1))
+        self.assertEqual(receipt,supervise(target,operation))
+        self.assertEqual(receipt,pause(first.lifetime))
+        self.assertEqual((receipt["outstanding"],receipt["paused"],receipt["stopped"]),(1,True,False))
+        a.allowed = True
+        rows = {r.intent:r for r in desk.report(a,first).records}
+        self.assertEqual((rows[unsent].status,D(rows[unsent].reserve)),("withheld",D(0)))
+        self.assertEqual((rows[pending].status,D(rows[pending].reserve)),("uncertain",D("2.02")))
+        for key in (unsent,pending):
+            with self.assertRaises(run.Withheld):
+                desk.deliver(a,key,send)
+        with self.assertRaises(run.Withheld):
+            run.review_immediate(a,first,a.manual("4"),ref())
+        self.assertEqual(a.admissions,[pending])
+        self.assertEqual(before,desk.report(b,second))
+        self.assertTrue(desk.deliver(b,independent,send))
+        self.assertEqual(b.admissions,[independent])
 
     def test_external_reserve_and_debit_consume_cash_once_without_refilling_the_limit(self):
         p,s = self.peer,self.subject

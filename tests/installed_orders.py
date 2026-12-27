@@ -44,7 +44,7 @@ def seed():
         peer.actor,peer.accounts = ACTOR,[identity]
         drafts = [leaders["Beacon"]] if i else [leaders["Reef"],leaders["Cove"]]
         weights = dict(zip([r["id"] for r in drafts],["100"] if i else ["60","40"],strict=True))
-        subject = peer.offer(drafts,maximum="10.01",weights=weights)
+        subject = peer.offer(drafts,maximum="10.01",weights=weights,host=i==0)
         (ROOT/subject.wallet).write_text(json.dumps(dict(venue=peer.venue.model_dump(exclude_unset=True),
             signals={d["id"]:action(START+240000,id="paired-action",leader=d["address"],asset="8090",
                           price="0.50",complete=True,outcome_index=0) for d in drafts})))

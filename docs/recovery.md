@@ -52,9 +52,15 @@ Restore holds all new public reads and private access. Preserve later restrictio
 
 Protect final sealed record and archive off-host with integrity receipts independently authenticated by the recovery operator; restrict to operator and obligation owner. Exclude credentials, connection material and provider payloads. Retain the last proven recovery point and uninterrupted history through outstanding obligations and applicable financial retention; replace only after verified successor restore. Disposable drill proves protocol, not protected off-host custody/retrieval.
 
+### When account history differs
+
+Keep the target held if an account was added or replaced after the archive, or if an account in the archive is missing from the final record. The original owner must independently reconcile the addition, rotation or removal with the stopped source. Obtain a later verified archive and matching sealed record covering the same connections, access receipts, charges and obligations. Restore to a new isolated target. Never insert an inferred receipt, reimport a removed account or clear a hold by editing the database. If the source and matching evidence are unavailable, preserve the hold and refer outstanding orders to the obligation owner.
+
+Even a verified revocation of the same connection permits only public recovery. Private access stays held. A fresh owner sign-in does not release it. Keep the recovered installation for reconciliation until a separately authorized private recovery procedure is qualified.
+
 ### Lost intervention reply
 
-Keep original operation and order. Recheck access for that trading wallet and reconcile before another command. Under separate isolated delegation, inspect the nonsecret target on the verified host:
+Keep the original operation and order. Recheck access for that trading wallet and reconcile before another command. With separate isolated delegation, retain the target, control revision and installation shown under **Pause from the host if this page is unavailable** or **Operator recovery**. Inspect the nonsecret target on the verified host.
 
 ```sh
 python3 tools/ops.py execution inspect --target TARGET --operation ORIGINAL --json

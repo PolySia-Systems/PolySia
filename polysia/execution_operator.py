@@ -16,15 +16,27 @@ def supervise(target, operation, *, revision=None, installation=None, pause=Fals
     with connect() as db:
         orders.intervention_lock(db)
         current = database_instance(db)
-        rows = db.execute("""SELECT wallet,revision,policy,paused,generation,stopped
+        rows = db.execute("""SELECT wallet,owner_ref,revision,policy,paused,generation,stopped
                             FROM execution_accounts WHERE lifetime=%s AND policy->>'reference'=%s
                             FOR UPDATE""",(current,target)).fetchall()
         orders.require(len(rows)==1,"Unknown or ambiguous authority")
-        wallet,*state = rows[0]
+        wallet,actor,*state = rows[0]
         number,config,paused,generation,stopped = state
-        grant = orders.Mandate.model_validate(config)
+        model = orders.ImmediateMandate if config.get("environment")=="provider" else orders.Mandate
+        grant = model.model_validate(config)
+        # Host intervention is a separate, one-way delegation. It does not depend
+        # on a running browser, a responsive receiver or a readable account.
+        original = db.execute("""SELECT a.evidence FROM execution_events e JOIN account_access a
+            ON a.wallet=e.wallet AND a.operation::text=e.evidence->>'grant_revision'
+            WHERE e.wallet=%s AND e.reference=%s AND e.evidence->>'kind'='provision'
+            AND a.lifetime=%s AND a.actor=%s AND NOT a.archived
+            AND a.operation::text=a.evidence->>'operation' FOR SHARE OF a""",
+            (wallet,target,current,actor)).fetchone()
+        orders.require(original,"Original delegated account unavailable")
+        entry = orders.access.Access.model_validate(original[0])
         def permitted():
-            return grant.host_intervention and grant.wallet==wallet and grant.reference==target
+            return (grant.host_intervention and grant.wallet==entry.wallet==wallet and grant.reference==target
+                    and grant.signer==entry.signer and grant.session==entry.session)
         orders.require(permitted(),"No delegated host control")
         if pause:
             orders.require(installation==current and operation and revision,"Paused target unverified")
@@ -41,7 +53,7 @@ def supervise(target, operation, *, revision=None, installation=None, pause=Fals
                                withheld=len(event["withheld"]),source="host" if event.get("operator")=="host"
                                else "account" if event.get("operator") else "unknown")
         progress = orders.progress(db,wallet,*orders.usage(db,wallet))
-        return dict(environment="isolated",lifetime=current,target=target,control=number,generation=generation,
+        return dict(environment=grant.environment,lifetime=current,target=target,control=number,generation=generation,
                     paused=paused,stopped=stopped,operation=operation,receipt=receipt,**progress.model_dump())
 
 
