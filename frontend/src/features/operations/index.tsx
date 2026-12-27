@@ -135,6 +135,7 @@ export default function Operations({
             <p>
               {s.health.error ? "Last known revision" : "Running revision"} ·{" "}
               <bdi>{health?.release.source_revision?.slice(0, 12) ?? "Unknown"}</bdi>
+              {health?.release.version && <> · v{health.release.version}</>}
             </p>
             {health && (
               <>

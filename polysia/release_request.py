@@ -3,12 +3,33 @@ import os
 from pathlib import Path
 import re
 
+from polysia import STABLE_VERSION
 from polysia.errors import Failure, WorkspaceError, decode
 
 
 ROOT = Path("/run/polysia-update")
 HOST_PHASES = ("staged", "applying", "verified", "failed", "rolling_back", "rolled_back",
                "rollback_failed", "withdrawn")
+
+
+def channel():
+    """Return bounded public metadata only. Never read the private updater record here."""
+    import time
+    try:
+        with (ROOT / "state" / "channel.json").open("rb") as stream:
+            data = decode(stream.read(513).decode("ascii"))
+        if (not isinstance(data, dict) or set(data) != {"checked", "status"}
+                or type(data["checked"]) is not int or data["checked"] <= 0
+                or data["status"] not in ("available", "unavailable", "current", "incompatible",
+                                          "withdrawn", "rolled_back")):
+            raise ValueError
+        if not 0 <= time.time()-data["checked"] <= 7*3600:
+            return {"status": "stale"}
+        return data
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, RecursionError, WorkspaceError):
+        return {"status": "unavailable"}
 
 
 def notice():
@@ -25,8 +46,11 @@ def notice():
         data = decode(raw.decode("utf-8"))
     except (ValueError, RecursionError, WorkspaceError):
         raise WorkspaceError(Failure.UNAVAILABLE, "Invalid release information. Contact the operator.")
-    # The host publishes only these four fields; requested is derived from its marker.
-    if (not isinstance(data, dict) or data.keys() != {"id", "target", "phase", "detail"}
+    # Staged legacy offers have no version. The host owns the reviewed target.
+    required = {"id", "target", "phase", "detail"}
+    if (not isinstance(data, dict) or data.keys() not in (required, required | {"version"})
+            or ("version" in data and (not isinstance(data["version"], str)
+                or not re.fullmatch(STABLE_VERSION, data["version"])))
             or not isinstance(data["id"], str) or not re.fullmatch(r"[a-f0-9]{32}", data["id"])
             or not isinstance(data["target"], str) or not re.fullmatch(r"[a-f0-9]{40}", data["target"])
             or data["phase"] not in HOST_PHASES or not isinstance(data["detail"], str)):
@@ -68,6 +92,8 @@ def accept(fields,check):
         raise WorkspaceError(Failure.CONFLICT, "The staged release changed. Refresh before updating.")
     if data["phase"] in ("requested", "applying", "verified"):
         return data
+    if "version" in data and (channel() or {}).get("status") != "available":
+        raise WorkspaceError(Failure.CONFLICT, "The stable offer needs a current host check.")
     if data["phase"] != "staged":
         raise WorkspaceError(Failure.CONFLICT, "Have the operator resolve the recorded failure first.")
     if check():

@@ -136,7 +136,7 @@ jobs:
           test "$(docker image inspect -f '{{.Id}}' polysia-ci-tested-app)" = "$APP_IMAGE"
           mkdir "$RUNNER_TEMP/candidate"
           cp "$RUNNER_TEMP/source.tar" "$RUNNER_TEMP/candidate/"
-          docker save polysia-ci-tested-app | zstd -T0 -1 > "$RUNNER_TEMP/candidate/app.tar.zst"
+          docker save "$APP_IMAGE" | zstd -T0 -1 > "$RUNNER_TEMP/candidate/app.tar.zst"
           echo "image=${APP_IMAGE#sha256:}" >> "$GITHUB_OUTPUT"
       - name: Keep the original archive and image together
         if: steps.bundle.outputs.image != ''

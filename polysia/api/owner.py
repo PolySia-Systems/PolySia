@@ -18,11 +18,13 @@ from typing import Annotated, Literal
 
 from pydantic import Field
 
+from polysia import STABLE_VERSION
 from polysia.value_types import Strict
 
 DIRECTORY = Path("/tmp/polysia-owner")
 LIFETIME = 3600
 FRESH = 300
+Version = Annotated[str, Field(pattern=STABLE_VERSION)]
 
 
 class SignIn(Strict):
@@ -31,6 +33,7 @@ class SignIn(Strict):
 
 
 class SignedIn(Strict):
+    version: Version
     installation: Annotated[str, Field(pattern="^[0-9a-f]{32}$")]
     bearer: Annotated[str, Field(pattern="^[0-9a-f]{64}$", repr=False)]
     lifetime: Literal[LIFETIME]
@@ -108,7 +111,8 @@ class Owner:
             if len(self.sessions) >= 16:
                 self.sessions.pop(next(iter(self.sessions)))
             self.sessions[digest(bearer)] = Session(state["generation"], now, host)
-            return SignedIn(installation=self.installation, bearer=bearer, lifetime=LIFETIME)
+            from polysia.foundation import product_version
+            return SignedIn(installation=self.installation, bearer=bearer, lifetime=LIFETIME, version=product_version())
 
     def verify(self, headers, *, fresh=False):
         tokens = headers.getlist("authorization")

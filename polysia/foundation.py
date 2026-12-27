@@ -10,6 +10,7 @@ import re
 
 import psycopg
 
+from polysia import STABLE_VERSION
 from polysia.errors import EngineUnavailable
 from polysia.lifetime import instance_stamp
 from polysia.storage_schema import CATALOG_ISSUES, CONTROLS, SCHEMA_VERSION
@@ -68,6 +69,14 @@ def connect():
 
 
 @cache
+def product_version():
+    value = Path(__file__).with_name("version.txt").read_text(encoding="ascii").strip()
+    if not re.fullmatch(STABLE_VERSION, value):
+        raise RuntimeError("Invalid product version. Check the installed release.")
+    return value
+
+
+@cache
 def installed_release():
     try:
         revision = Path(__file__).with_name("release.txt").read_text(encoding="ascii").strip()
@@ -81,7 +90,8 @@ def installed_release():
             # A damaged dist-info directory can outlive its metadata or version.
             # Keep the independent package visible for core readiness.
             packages[package] = None
-    return {"source_revision": revision if re.fullmatch(r"[a-f0-9]{40}", revision) else None,
+    return {"version": product_version(),
+            "source_revision": revision if re.fullmatch(r"[a-f0-9]{40}", revision) else None,
             "packages": packages}
 
 

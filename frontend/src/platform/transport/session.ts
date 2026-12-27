@@ -1,6 +1,12 @@
 // The bearer belongs to this tab and installation. Never persist it in browser storage.
-type Access = { installation: string; bearer: string; lifetime: number }
-type Status = { target?: string; active: boolean; changed?: boolean; uncertain?: boolean }
+type Access = { installation: string; bearer: string; lifetime: number; version: string }
+type Status = {
+  target?: string
+  active: boolean
+  changed?: boolean
+  uncertain?: boolean
+  version?: string
+}
 let status: Status = { active: false }
 let access: Access | undefined
 let deadline: ReturnType<typeof setTimeout>
@@ -37,7 +43,7 @@ export function lock(target: string, uncertain = false) {
 
 export function open(value: Access) {
   if (value.installation !== status.target || status.changed) throw new Error("Target changed")
-  replace({ target: value.installation, active: true }, value)
+  replace({ target: value.installation, active: true, version: value.version }, value)
   deadline = setTimeout(() => lock(value.installation), value.lifetime * 1000)
 }
 

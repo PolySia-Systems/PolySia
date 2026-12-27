@@ -53,12 +53,31 @@ class ReleaseNotice(unittest.TestCase):
                 self.path.write_text(json.dumps(expected), encoding="utf-8")
                 self.assertEqual(release_request.notice(), expected)
 
+    def test_stale_channel_cannot_authorize_an_older_offer(self):
+        notice = dict(self.valid, version="0.2.0")
+        self.path.write_text(json.dumps(notice))
+        channel = self.path.with_name("channel.json")
+        request = {"id": self.valid["id"]}
+        with patch("time.time", return_value=50000):
+            for value in (None, dict(status="available",checked=1), dict(status="available",checked=50001),
+                          dict(status="available",checked=True), dict(status="withdrawn",checked=49999)):
+                if value:
+                    channel.write_text(json.dumps(value))
+                with self.assertRaises(WorkspaceError):
+                    release_request.request(request, check=lambda:[])
+                self.assertEqual(list((self.root/"inbox").iterdir()), [])
+            channel.write_text(json.dumps(dict(status="available",checked=49999)))
+            for _ in range(2):
+                self.assertEqual(release_request.request(request, check=lambda:[]), dict(notice, phase="requested"))
+            self.assertEqual(list((self.root/"inbox").iterdir()), [self.root/"inbox"/request["id"]])
+
     def test_malformed_notices_fail_closed(self):
         invalid = [None, [], {}, dict(self.valid, id=1), dict(self.valid, id="../outside"),
                    dict(self.valid, target="short"), dict(self.valid, target=None),
                    dict(self.valid, phase="unknown"), dict(self.valid, phase=[]),
                    dict(self.valid, detail=None), dict(self.valid, extra="unexpected"),
-                   dict(self.valid, phase="requested")]
+                   dict(self.valid, phase="requested"), dict(self.valid, version="1.2.3-beta"),
+                   dict(self.valid, version="0.1.0\n"), dict(self.valid, version="9.01.3")]
         for field in self.valid:
             invalid.append({k: v for k, v in self.valid.items() if k != field})
         raw = json.dumps(self.valid).encode()

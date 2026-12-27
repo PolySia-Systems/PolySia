@@ -11,13 +11,31 @@ export function Maintenance({ state: s }: { state: OperationsState }) {
   const [offered, setOffered] = useState(false)
   const status = s.notice.data
   const change = status && status.phase !== "unconfigured" ? status : null
+  const channel = status?.channel
   const copy = s.moved ? undefined : s.copy
   const allowed =
-    change?.phase === "staged" && !s.notice.error && !s.moved && s.ready && !change.holds.length
-  if (review && (!allowed || review !== change.id + change.target)) setReview("")
+    change?.phase === "staged" &&
+    (!change.version || channel?.status === "available") &&
+    !s.notice.error &&
+    !s.moved &&
+    s.ready &&
+    !change.holds.length
+  const terms = change ? change.id + change.target + (change.version ?? "") : ""
+  if (review && (!allowed || review !== terms)) setReview("")
   return (
     <section className="grid gap-4 border-t pt-5">
-      <h2>Maintenance</h2>
+      <h2>Updates and maintenance</h2>
+      {channel && !s.moved && !s.notice.error && (
+        <p>
+          Stable releases · {channel.status.replaceAll("_", " ")}
+          {channel.checked && (
+            <> · Last check {utc(new Date(channel.checked * 1000).toISOString())}</>
+          )}
+          {channel.status === "unavailable" || channel.status === "stale"
+            ? " · Host will retry. An earlier offer may have changed."
+            : null}
+        </p>
+      )}
       <div className="flex items-center justify-between flex-wrap gap-2">
         <strong>
           Release ·{" "}
@@ -34,6 +52,7 @@ export function Maintenance({ state: s }: { state: OperationsState }) {
           <p>
             {s.notice.error ? "Last known target" : "Proposed revision"} ·{" "}
             <bdi>{change.target}</bdi>
+            {change.version && <> · v{change.version}</>}
           </p>
           <p>{change.detail}</p>
           {change.phase === "staged" && !s.notice.error && (
@@ -55,7 +74,7 @@ export function Maintenance({ state: s }: { state: OperationsState }) {
             </div>
           )}
           {allowed &&
-            (review === change.id + change.target ? (
+            (review === terms ? (
               <div className="border-s-2 ps-4 grid gap-2">
                 <strong>
                   Request {change.target} on {s.health.data?.environment}?
@@ -73,7 +92,7 @@ export function Maintenance({ state: s }: { state: OperationsState }) {
                       void s.submit.run(change)
                     }}
                   >
-                    Request staged release
+                    {change.version ? "Update to v" + change.version : "Request staged release"}
                   </Button>
                   <Button variant="ghost" onClick={() => setReview("")}>
                     Cancel
@@ -84,7 +103,7 @@ export function Maintenance({ state: s }: { state: OperationsState }) {
               <Button
                 variant="outline"
                 disabled={s.submit.isPending || s.notice.isFetching}
-                onClick={() => setReview(change.id + change.target)}
+                onClick={() => setReview(terms)}
               >
                 Review staged release
               </Button>

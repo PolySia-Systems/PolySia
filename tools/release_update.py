@@ -11,9 +11,11 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 from uuid import uuid4
 
 import ops
+import release_supply as supply
 from ops import InstallError, compose_args, status
 import workspace
 from workspace import AGENT_FILES
@@ -196,7 +198,8 @@ class Installation:
 
     @staticmethod
     def check_origin(directory):
-        check(all(Path(source).resolve().parent == directory for source in (__file__, workspace.__file__, ops.__file__)),
+        check(all(Path(source).resolve().parent == directory for source in
+                  (__file__, workspace.__file__, ops.__file__, supply.__file__)),
               "Use the selected checkout to enable and the installed update agent thereafter.")
 
     def compatible(self, old, target):
@@ -223,7 +226,10 @@ class Installation:
 
     @staticmethod
     def notice(job):
-        return {key: job[key] for key in ("id", "target", "phase", "detail")}
+        notice = {key: job[key] for key in ("id", "target", "phase", "detail")}
+        if "stable" in job:
+            notice["version"] = job["stable"]["version"]
+        return notice
 
     def publish(self, job):
         write_json(self.manifest, job, 0o600)
@@ -334,7 +340,7 @@ WantedBy=multi-user.target
                   problem)
         check(not expected, problem)
 
-    def stage(self, revision, image):
+    def stage(self, revision, image, *, stable=None):
         self.loaded_units(active=True)
         last = None
         if self.manifest.exists():
@@ -361,16 +367,20 @@ WantedBy=multi-user.target
                 self.reconcile_notice(last, verified=True)
                 self.finish(last)
             check(not (self.state / "workspace-hold.json").exists(), "Recover the existing workspace hold first.")
-            self.offer(previous, revision, before, image, storage)
+            self.offer(previous, revision, before, image, storage, stable=stable)
 
-    def offer(self, previous, revision, before, image, storage):
+    def offer(self, previous, revision, before, image, storage, *, stable=None):
         # Keep both exact images reachable during a partially completed rollout.
         command("docker","image","tag",before,self.project+"-qualified:"+previous)
         command("docker","image","tag",image,self.project+"-qualified:"+revision)
         os.chown(self.inbox, 65534, 65534)
         os.chmod(self.inbox, 0o700)
-        self.publish(dict(id=uuid4().hex, phase="staged", detail="", base=previous, target=revision,
-                          before=before, image=image, storage=storage))
+        job = dict(id=uuid4().hex, phase="staged", detail="", base=previous, target=revision,
+                   before=before, image=image, storage=storage)
+        if stable:
+            job.update(stable=stable, detail="Verified stable release. Application and worker restart. "
+                       "No storage migration. Sign in again and recheck local access.")
+        self.publish(job)
 
     def apply(self, job, *, rollback=False):
         fd = os.open(self.state, os.O_RDONLY | os.O_DIRECTORY)
@@ -460,6 +470,51 @@ WantedBy=multi-user.target
         self.publish(job)
         return job
 
+    def refresh(self):
+        """Check the fixed channel only after a host bootstrap, outside the workspace fence."""
+        self.check_origin(self.agent_directory())
+        self.loaded_units(active=True)
+        cache = self.control / "stable.json"
+        previous = json.loads(cache.read_text()) if cache.exists() else {}
+        now = int(time.time())
+        if previous.get("next", 0) > now:
+            return
+        job = json.loads(self.manifest.read_text()) if self.manifest.exists() else {}
+        if job.get("phase") not in (None, "verified", "rolled_back", "withdrawn", "staged"):
+            return
+        if job.get("phase") == "staged" and ("stable" not in job or (self.inbox/job["id"]).exists()):
+            return
+        failures = min(previous.get("failures", 0) + 1, 6)
+        record = dict(checked=now, status="unavailable", failures=failures, next=now+min(600*2**failures, 21600))
+        write_json(cache, record, 0o600)
+        try:
+            head = supply.latest(command)
+            current = (self.root/"current").resolve(strict=True)
+            check(current == self.release(current.name), "Verify the current installation before updating.")
+            version = supply.version((current/"polysia/version.txt").read_text().strip())
+            if job.get("phase") == "staged":
+                if head != job["stable"]:
+                    self.withdraw()
+                    state = "withdrawn"
+                else:
+                    state = "available"
+            elif head["revision"] == current.name and supply.version(head["version"]) == version:
+                state = "current"
+            elif supply.version(head["version"]) <= version:
+                state = "incompatible"
+            elif job.get("phase") in ("rolled_back", "withdrawn") and head["revision"] == job["target"]:
+                state = job["phase"]
+            else:
+                supply.acquire(self, command, head)
+                state = "available"
+            record.update(status=state, failures=0, next=now+21600)
+        except supply.Incompatible:
+            record.update(status="incompatible")
+        except (UpdateError, OSError, KeyError, TypeError, AttributeError, ValueError, subprocess.SubprocessError):
+            pass
+        write_json(cache, record, 0o600)
+        write_json(self.state / "channel.json", dict(checked=now, status=record["status"]), 0o644)
+
     def process(self, action):
         if not self.manifest.exists():
             return
@@ -482,6 +537,17 @@ WantedBy=multi-user.target
             return
         rollback = action == "rollback" or job["phase"] in ("rolling_back","rollback_failed")
         check(stat.S_ISDIR(marker.lstat().st_mode), "Invalid release request marker.")
+        if "stable" in job and not rollback:
+            self.verify_job(job)
+            try:
+                current = supply.latest(command)
+            except (UpdateError, OSError, KeyError, TypeError, AttributeError, ValueError, subprocess.SubprocessError):
+                current = None
+            if current != job["stable"]:
+                with self.admission():
+                    self.publish(dict(job,phase="failed", detail="Stable release unavailable or withdrawn. "
+                                      "Check the original installation before recovery."))
+                return
         self.apply(job,rollback=rollback)
         self.release_hold(job)
         marker.rmdir()
@@ -512,26 +578,31 @@ def main():
     stage = actions.add_parser("stage",help="Offer one operator-qualified immutable local image.")
     stage.add_argument("revision")
     stage.add_argument("image")
-    for action in ("enable","withdraw","process","retry","rollback","status"):
+    for action in ("enable","stable","withdraw","process","retry","rollback","status"):
         actions.add_parser(action)
     args = parser.parse_args()
     check(os.geteuid() == 0, "Run this host operator command with installation privileges.")
     install = Installation(args.project,args.port)
     human = sys.stdout.isatty() and sys.stderr.isatty() and args.action != "process"
     with install.lock(), workspace.claim(install.project):
-        if not install.prepare(args.action):
+        channel = install.control / "stable.json"
+        if not install.prepare("stable" if args.action == "process" and channel.exists() else args.action):
             return
         if args.action == "enable":
             install.enable()
             if human:
                 print(f"Update service enabled for {install.project}. Stage an independently qualified image to publish the offer through the release-status API.", file=sys.stderr)
             return
-        if args.action == "stage":
+        if args.action == "stable":
+            install.refresh()
+        elif args.action == "stage":
             install.stage(args.revision,args.image)
         elif args.action == "withdraw":
             install.withdraw()
         elif args.action != "status":
             install.process(args.action)
+            if args.action == "process" and channel.exists():
+                install.refresh()
         if args.action != "process" and install.manifest.exists():
             job = json.loads(install.manifest.read_text())
             if human:

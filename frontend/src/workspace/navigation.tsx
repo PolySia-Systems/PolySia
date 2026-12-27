@@ -158,6 +158,11 @@ export function Navigation<T extends string>({
         {group("Simulations")}
         {group("Workspace")}
         {session.active && (
+          <p className="text-caption text-muted-foreground">
+            PolySia v{session.version} · {session.target?.slice(-8)}
+          </p>
+        )}
+        {session.active && (
           <Button
             variant="outline"
             aria-label="Sign out of all workspace sessions"

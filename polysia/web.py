@@ -36,6 +36,7 @@ class Packages(Strict):
 
 
 class Release(Strict):
+    version: owner.Version | None = None
     source_revision: str | None
     packages: Packages
 
@@ -73,16 +74,24 @@ class ReleaseRequest(Strict):
     id: Annotated[str, Field(pattern="^[a-f0-9]{32}$")]
 
 
+class Channel(Strict):
+    status: Literal["available", "unavailable", "current", "incompatible", "withdrawn", "rolled_back", "stale"]
+    checked: int | None = None
+
+
 class Unconfigured(Strict):
+    channel: Channel | None = None
     phase: Literal["unconfigured"]
 
 
 class ReleaseNotice(ReleaseRequest):
+    version: owner.Version | None = None
     target: Annotated[str, Field(pattern="^[a-f0-9]{40}$")]
     detail: str
 
 
 class Notice(ReleaseNotice):
+    channel: Channel | None = None
     holds: list[Literal["shadow","execution"]]
     phase: Literal[*release_request.HOST_PHASES, "requested"]
 
@@ -161,9 +170,11 @@ def maintenance_holds():
         return release_request.maintenance_holds(db)
 
 
-@operations.get("/api/release-status", **operation("releaseStatus", response_model=Notice | Unconfigured))
+@operations.get("/api/release-status", response_model_exclude_none=True,
+                **operation("releaseStatus", response_model=Notice | Unconfigured))
 def release_status():
     data = release_request.notice()
+    data["channel"] = release_request.channel()
     if data["phase"]=="unconfigured":
         return data
     return dict(data,holds=maintenance_holds() if data["phase"]=="staged" else [])

@@ -217,6 +217,18 @@
             "pattern": "^[a-f0-9]{40}$",
             "title": "Target",
             "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "pattern": "^(?:0|[1-9][0-9]{0,5})(?:\\.(?:0|[1-9][0-9]{0,5})){2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
           }
         },
         "required": [
@@ -1833,6 +1845,40 @@
           "generation"
         ],
         "title": "ChangeSearch",
+        "type": "object"
+      },
+      "Channel": {
+        "additionalProperties": false,
+        "properties": {
+          "checked": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked"
+          },
+          "status": {
+            "enum": [
+              "available",
+              "unavailable",
+              "current",
+              "incompatible",
+              "withdrawn",
+              "rolled_back",
+              "stale"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "Channel",
         "type": "object"
       },
       "Check": {
@@ -6825,6 +6871,16 @@
       "Notice": {
         "additionalProperties": false,
         "properties": {
+          "channel": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Channel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "detail": {
             "title": "Detail",
             "type": "string"
@@ -6864,6 +6920,18 @@
             "pattern": "^[a-f0-9]{40}$",
             "title": "Target",
             "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "pattern": "^(?:0|[1-9][0-9]{0,5})(?:\\.(?:0|[1-9][0-9]{0,5})){2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
           }
         },
         "required": [
@@ -9740,6 +9808,18 @@
               }
             ],
             "title": "Source Revision"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "pattern": "^(?:0|[1-9][0-9]{0,5})(?:\\.(?:0|[1-9][0-9]{0,5})){2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
           }
         },
         "required": [
@@ -12576,9 +12656,15 @@
             "const": 3600,
             "title": "Lifetime",
             "type": "integer"
+          },
+          "version": {
+            "pattern": "^(?:0|[1-9][0-9]{0,5})(?:\\.(?:0|[1-9][0-9]{0,5})){2}$",
+            "title": "Version",
+            "type": "string"
           }
         },
         "required": [
+          "version",
           "installation",
           "bearer",
           "lifetime"
@@ -14880,6 +14966,16 @@
       "Unconfigured": {
         "additionalProperties": false,
         "properties": {
+          "channel": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Channel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "phase": {
             "const": "unconfigured",
             "title": "Phase",

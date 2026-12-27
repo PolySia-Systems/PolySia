@@ -432,11 +432,11 @@ class OperatorRecovery(unittest.TestCase):
 
     def test_copied_updater_needs_only_its_host_files(self):
         with tempfile.TemporaryDirectory() as directory:
-            for name in ("ops.py", "workspace.py", "release_update.py"):
+            for name in ("ops.py", "workspace.py", "release_update.py", "release_supply.py"):
                 (Path(directory) / name).write_bytes((ops.ROOT / "tools" / name).read_bytes())
             code = ("import sys; sys.modules['fcntl'] = object(); import release_update as agent; "
                     "assert callable(agent.status) and callable(agent.workspace.resources); "
-                    "assert set(agent.AGENT_FILES) == {'ops.py', 'workspace.py', 'release_update.py'}; "
+                    "assert set(agent.AGENT_FILES) == {'ops.py', 'workspace.py', 'release_update.py', 'release_supply.py'}; "
                     "assert 'polysia' not in sys.modules")
             subprocess.run([sys.executable, "-B", "-S", "-c", code], cwd=directory, check=True, timeout=5)
 
@@ -492,13 +492,13 @@ class UpdaterOwnership(unittest.TestCase):
             (directory / "polysia/update-contract.txt").write_bytes((ops.ROOT / "polysia/update-contract.txt").read_bytes())
         for name in agent.AGENT_FILES:
             (self.agent_dir / name).write_bytes((ops.ROOT / "tools" / name).read_bytes())
-        for module in (agent, workspace, ops):
+        for module in (agent, workspace, ops, agent.supply):
             self.enterContext(patch.object(module, "__file__", str(self.agent_dir / Path(module.__file__).name)))
         # No Windows symlink privilege is needed for this fixture.
         self.selected = self.old
         resolve = Path.resolve
-        self.enterContext(patch.object(Path, "resolve", lambda path: (
-            self.selected if path == install.root / "current" else resolve(path))))
+        self.enterContext(patch.object(Path, "resolve", lambda path, **options: (
+            self.selected if path == install.root / "current" else resolve(path,**options))))
         self.volumes = {PROJECT + "_" + n: ("created", str(install.root / n)) for n in workspace.VOLUMES}
         self.services = {name: service(name, self.old) for name in ("db", *agent.SERVICES)}
         self.tag, self.server = IMAGE, f"{MAJOR}|{PGDATA}"
@@ -561,6 +561,7 @@ class UpdaterOwnership(unittest.TestCase):
             "compose.yaml", "deploy/001-owner.sql", "deploy/monitoring/compose.yaml",
             ".dockerignore", "Dockerfile", "pyproject.toml", "uv.lock", "tools/sync.py",
             "tools/ops.py", "tools/maintenance.py", "tools/monitor.py", "tools/release_update.py", "tools/workspace.py",
+            "tools/release_supply.py",
             *("polysia/" + name + ".py" for name in (
                 "__init__", "initialize", "foundation", "storage_schema", "projections", "errors",
                 "value_types", "lifetime", "operating", "clock", "search_contract", "wallet_models", "strategy_models",
@@ -607,6 +608,49 @@ class UpdaterOwnership(unittest.TestCase):
         (self.new / path).write_bytes(revised)
         self.stage()
 
+    def test_channel_is_bound_to_the_host_repository_and_immutable_stable_assets(self):
+        supply = self.agent.supply
+        assets = [dict(name=name, size=1) for name in supply.LIMIT]
+        info = dict(immutable=True, draft=False, prerelease=False, tag_name="v0.2.0",
+                    target_commitish=self.target, assets=assets)
+        run = Mock(return_value=json.dumps(info))
+        head = supply.latest(run)
+        self.assertEqual(head["version"], "0.2.0")
+        self.assertIn("repos/PolySia-Systems/PolySia/releases/latest", run.call_args.args)
+        for invalid in (dict(immutable=False),dict(draft=True),dict(prerelease=True),
+                        dict(tag_name="v0.2.0-beta.1"),dict(target_commitish="main"),
+                        dict(assets=assets[:-1]),dict(tag_name="v0.02.0")):
+            run.return_value=json.dumps(dict(info, **invalid))
+            with self.assertRaises(supply.Incompatible):
+                supply.latest(run)
+        (self.old/"polysia/version.txt").write_text("0.1.0")
+        files = {key:dict(bytes=1,sha256="0"*64) for key in supply.LIMIT if key!="polysia.json"}
+        package = dict(repository=supply.REPOSITORY,version="0.2.0",revision=self.target,
+                       image=self.candidate,protocol=2,schema=15,impact="application-only",files=files)
+        package["from"] = [REVISION]
+        supply.validate(package,head,self.old)
+        for invalid in (dict(repository="someone/PolySia"), {"from":[self.target]},dict(protocol=1),
+                        dict(schema=14),dict(version="0.0.1"),dict(image="latest"),dict(files={})):
+            with self.assertRaises(supply.Incompatible):
+                supply.validate(dict(package,**invalid),head,self.old)
+        self.no_effect()
+
+    def test_failed_release_attestation_never_reaches_docker_or_the_inbox(self):
+        supply = self.agent.supply
+        def verify(*args,**kwargs):
+            if args[2]=="download":
+                (Path(args[-1])/"polysia.json").write_bytes(b"{}")
+            elif args[2]=="verify-asset":
+                raise self.agent.UpdateError("unverified")
+        run = Mock(side_effect=verify)
+        head = dict(version="0.2.0", revision=self.target, sizes={"polysia.json":2})
+        with self.assertRaisesRegex(self.agent.UpdateError,"unverified"):
+            supply.acquire(self.install,run,head)
+        self.assertEqual([call.args[2] for call in run.call_args_list],["verify","download","verify-asset"])
+        self.assertTrue(all(call.args[0]=="gh" and supply.ORIGIN in call.args for call in run.call_args_list))
+        self.assertEqual(list(self.install.inbox.iterdir()),[])
+        self.no_effect()
+
     def test_generation_is_checked_even_when_both_archives_agree(self):
         for release in (self.new, self.old):
             (release / "polysia/update-contract.txt").write_bytes(b"1\n")
@@ -616,7 +660,7 @@ class UpdaterOwnership(unittest.TestCase):
             self.no_effect()
 
     def test_repeated_enable_cannot_overwrite_a_different_agent_or_unit(self):
-        for module in (self.agent, workspace, ops):
+        for module in (self.agent, workspace, ops, self.agent.supply):
             self.enterContext(patch.object(module, "__file__", str(self.old / "tools" / Path(module.__file__).name)))
         self.install.enable()
         self.install.enable()

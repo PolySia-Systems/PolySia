@@ -17,7 +17,7 @@ from ops import ROOT, InstallError, compose, compose_args
 
 INSTALLATIONS = Path("/opt")
 RESTORED = r"polysia-r-[a-f0-9]{30}"
-AGENT_FILES = ("ops.py", "workspace.py", "release_update.py")
+AGENT_FILES = ("ops.py", "workspace.py", "release_update.py", "release_supply.py")
 # The installed agent reads both archives as data. Keep writers, retained identities,
 # admission and recovery together, including definitions reached through local imports.
 COMPATIBLE = (
