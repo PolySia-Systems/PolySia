@@ -809,11 +809,12 @@ test("wallet valuation and held positions stay with the original directory", asy
   await check.click()
   await expect(page.getByRole("heading", { name: "0 USDC fresh subtotal" })).toBeVisible()
   await expect(page.getByText(/1 of 5 watches fresh/)).toBeVisible()
-  await expect(page.getByText("Watch 1", { exact: true }).locator("..")).toContainText(
-    "fresh 0 USDC"
-  )
-  for (const status of ["stale 90 USDC", "incompatible", "unavailable", "deferred"])
-    await expect(page.getByText(status, { exact: false })).toBeVisible()
+  const statuses = ["fresh 0 USDC", "stale 90 USDC", "incompatible", "unavailable", "deferred"]
+  for (const [index, status] of statuses.entries()) {
+    const watch = page.getByText("Watch " + (index + 1), { exact: true })
+    const row = page.getByRole("button").filter({ has: watch })
+    await expect(row.getByText(status)).toBeVisible()
+  }
   const next = button(page, "Next values")
   await next.press("Enter")
   const gap = page.getByRole("alert").filter({ hasText: "Valuation page 2" })
