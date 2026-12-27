@@ -8,16 +8,16 @@ Use the [requirement criteria](../POLYSIA_MASTER_PLAN.md#11-acceptance-and-evide
 
 | Gate | Status | Missing decision or evidence |
 | --- | --- | --- |
-| R1 | Partial | Exact candidate, protected session, wrong target, revocation, required CI and independent review. |
-| R2 | Unverified | Beyond-page-one affordability through reopened draft and current provider comparison. |
-| R3 | Blocked | Protected installed read and reconciliation. Owner must supply a second device and human exercise. |
-| R4 | Blocked | Independent second account and approved grant lifecycle. Synthetic subjects only on QA. |
-| R5 | Unverified | Reconcile wallet-wide obligations, fees, corrections and provenance with independent receipts. |
-| R6 | Unverified | Installed manual and copy control, shared caps, worker failure, unknown acknowledgement and recovery. |
-| R7 | Blocked | No spending mandate or qualified route. No financial effects on QA. |
-| R8 | Unverified | Natural coverage through quiet and active periods, independent comparison, return and recovery. |
-| R9 | Blocked | Layout and replacement checks, owner approval, novice and assistive evidence. |
-| R10 | Unverified | Trusted installation, upgrade, partial switch, recovery, measured behavior and handoff. |
+| Gate R1 | Partial | Exact candidate, protected session, wrong target, revocation, required CI and independent review. |
+| Gate R2 | Partial | Controlled later-page selection and exact transfer. Reopening and current provider comparison remain open. |
+| Gate R3 | Blocked | One authorized installed existing-grant read with matching cash, incomplete history and verified local removal. A second device and human exercise remain open. |
+| Gate R4 | Blocked | Independent second account and approved grant lifecycle. Synthetic subjects only on QA. |
+| Gate R5 | Unverified | Reconcile wallet-wide obligations, fees, corrections and provenance with independent receipts. |
+| Gate R6 | Unverified | Installed manual and copy control, shared caps, worker failure, unknown acknowledgement and recovery. |
+| Gate R7 | Blocked | No spending mandate or qualified route. No financial effects on QA. |
+| Gate R8 | Unverified | Natural coverage through quiet and active periods, independent comparison, return and recovery. |
+| Gate R9 | Blocked | Layout and replacement checks, owner approval, novice and assistive evidence. |
+| Gate R10 | Unverified | Trusted installation, upgrade, partial switch, recovery, measured behavior and handoff. |
 
 ## Requirement map
 
