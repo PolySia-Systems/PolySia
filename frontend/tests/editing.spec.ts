@@ -1402,6 +1402,69 @@ test("manual order review is invalid after edits on either side of the response"
   await expect
     .poll(() => page.evaluate(() => JSON.stringify(localStorage)))
     .not.toContain(original.intent)
+
+  // The approval survives as history. Only current authority governs the status.
+  const member = {
+    draft: crypto.randomUUID(),
+    terms: "a".repeat(64),
+    revision: 1,
+    name: "Reef",
+    leader: "0x" + "7".repeat(40),
+    weight: "100",
+    budget: "12",
+    entry: "2",
+    held: false,
+  }
+  Object.assign(independent, {
+    members: [member],
+    automatic: true,
+    allocation_residue: "0",
+    observed: "2026-12-13T21:21:40+00:00",
+  })
+  await page.route("**/api/order-control", (r) => {
+    const body = r.request().postDataJSON()
+    expect(body.subject).toEqual(independent.subject)
+    expect(body.scope).toBe("account")
+    independent.paused = true
+    independent.stopped = body.action === "stop"
+    independent.revision++
+    return r.fulfill({ json: independent })
+  })
+  await button(page, "Bay").click()
+  const desk = page.getByRole("region", { name: "Controlled orders" })
+  const background = desk.getByText(/with the browser closed/)
+  await expect(background).toBeVisible()
+  const revisit = async () => {
+    await button(page, "Harbor").click()
+    await expect(page.getByText(/Awaiting dispatch/)).toBeVisible()
+    await button(page, "Bay").click()
+  }
+  independent.ready = false
+  await revisit()
+  await expect(desk.getByText(/Automatic copy unavailable/)).toBeVisible()
+  await expect(background).toHaveCount(0)
+  independent.ready = true
+  member.held = true
+  await revisit()
+  await expect(desk.getByText(/All leaders held/)).toBeVisible()
+  await expect(background).toHaveCount(0)
+  member.held = false
+  await revisit()
+  await expect(background).toBeVisible()
+  await button(page, "Pause account increases").click()
+  await expect(desk.getByText("Account increases paused")).toBeVisible()
+  await expect(background).toHaveCount(0)
+  await expect(desk.getByText(/Only eligible exits/)).toBeVisible()
+  await button(page, "Stop account").click()
+  await expect(desk.getByText("Account stopped")).toBeVisible()
+  await expect(desk.getByText(/Automatic copy stopped/)).toBeVisible()
+  await expect(background).toHaveCount(0)
+  await expect(button(page, "Pause leader · Reef")).toBeDisabled()
+  await expect(button(page, "Stop strategy")).toBeDisabled()
+  independent.ready = false
+  await revisit()
+  await expect(desk.getByText(/Automatic copy stopped/)).toBeVisible()
+  await expect(background).toHaveCount(0)
 })
 
 test("local removal preserves the original unresolved order while a second wallet stays usable", async ({

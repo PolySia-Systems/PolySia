@@ -79,6 +79,18 @@ export function Orders({ subject }: { subject: Subject }) {
       </Alert>
     )
   const busy = commit.isPending
+  const allHeld = book.members.every((member) => member.held)
+  const copyStatus = book.stopped
+    ? "Automatic copy stopped. No new entries or exits. Check earlier orders for late fills."
+    : !book.ready
+      ? "Automatic copy unavailable. Check the original worker and permission."
+      : allHeld
+        ? "All leaders held. No new copy entries or exits."
+        : book.paused
+          ? "Entries paused. Only eligible exits under the original rules may run."
+          : book.observed
+            ? "This worker can process eligible signals with the browser closed."
+            : "Automatic copy requires a current wallet and signal snapshot."
   const waiting = unknown && !book.records.some((r) => r.intent === unknown)
   const incomplete = !!waiting || unknown === null
   const wallet = (
@@ -142,7 +154,7 @@ export function Orders({ subject }: { subject: Subject }) {
           · Per order {book.per_order} · Fee limit {book.fee_limit}
         </p>
       </div>
-      {book.host_intervention && (
+      {book.host_intervention && !book.stopped && (
         <Collapsible>
           <CollapsibleTrigger>Pause from the host if this page is unavailable</CollapsibleTrigger>
           <CollapsibleContent>
@@ -192,10 +204,10 @@ export function Orders({ subject }: { subject: Subject }) {
         </Button>
       )}
       <p>
-        Controlled clock · Permission expires {time(book.expires_ms)}. Pausing account increases
-        blocks entries. Previously authorized exits can still run. Pausing a leader or strategy
-        also suspends its exits. A stop blocks all new decisions in scope. An order already committed
-        for dispatch can still fill. No automatic close or restart.
+        Permission expiry · {time(book.expires_ms)}.{" "}
+        {!book.stopped &&
+          "An account entry pause allows previously authorized exits. A leader or strategy pause also suspends its exits. A stop blocks all new decisions in scope. "}
+        An order already committed for dispatch can still fill. No automatic close or restart.
       </p>
       <div className="flex gap-2 flex-wrap">
         <Button
@@ -223,12 +235,7 @@ export function Orders({ subject }: { subject: Subject }) {
             {book.allocation_residue} pUSD unassigned by rounding. Check the original exit rules in
             Builder.
           </p>
-          {book.automatic && (
-            <p>
-              Automatic copy approved for this worker only. New signals can run with the browser
-              closed.
-            </p>
-          )}
+          {book.automatic && <p role="status">{copyStatus}</p>}
           {book.automatic && !book.stopped && (!book.paused || book.observed) && (
             <p>
               {book.observed
@@ -265,7 +272,7 @@ export function Orders({ subject }: { subject: Subject }) {
                 </Button>
                 <Button
                   variant="outline"
-                  disabled={busy || m.held}
+                  disabled={busy || book.stopped || m.held}
                   onClick={() => stop("member", "pause", m.draft)}
                 >
                   {m.held ? "Leader held" : "Pause leader"} · {m.name}
@@ -277,6 +284,7 @@ export function Orders({ subject }: { subject: Subject }) {
                         variant="outline"
                         disabled={
                           busy ||
+                          book.stopped ||
                           book.members.every((x) => x.strategy_run !== m.strategy_run || x.held)
                         }
                         onClick={() => stop("strategy", "pause", null, m.strategy_run)}
@@ -285,7 +293,7 @@ export function Orders({ subject }: { subject: Subject }) {
                       </Button>
                       <Button
                         variant="outline"
-                        disabled={busy}
+                        disabled={busy || book.stopped}
                         onClick={() => stop("strategy", "stop", null, m.strategy_run)}
                       >
                         Stop strategy · {m.name}
@@ -298,12 +306,16 @@ export function Orders({ subject }: { subject: Subject }) {
           <div className="flex gap-2 flex-wrap">
             <Button
               variant="outline"
-              disabled={busy || book.members.every((m) => m.held)}
+              disabled={busy || book.stopped || allHeld}
               onClick={() => stop("strategy", "pause")}
             >
               {book.members.some((m) => m.strategy_run) ? "Pause all strategies" : "Pause strategy"}
             </Button>
-            <Button variant="outline" disabled={busy} onClick={() => stop("strategy", "stop")}>
+            <Button
+              variant="outline"
+              disabled={busy || book.stopped}
+              onClick={() => stop("strategy", "stop")}
+            >
               {book.members.some((m) => m.strategy_run) ? "Stop all strategies" : "Stop strategy"}
             </Button>
           </div>
