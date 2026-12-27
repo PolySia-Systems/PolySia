@@ -456,6 +456,31 @@ test("workspace settings recover before ranking reads and a tab override survive
     if (r.url().includes("/api/explore-search")) lookups++
   })
   await search.click()
+  await page.evaluate(() => {
+    const Original = window.Request
+    window.Request = class extends Original {
+      constructor(...args: ConstructorParameters<typeof Original>) {
+        if (String(args[0]).includes("/api/explore-search"))
+          document.documentElement.dataset.searchRequest = "formed"
+        super(...args)
+      }
+    }
+  })
+  for (const prefix of [
+    "",
+    "@",
+    "0x",
+    "@0x",
+    "https://polymarket.com/@",
+    "https://polymarket.com/profile/0x",
+  ]) {
+    await text.fill(prefix + "0".repeat(64))
+    await expect(text).toHaveValue("")
+    await expect(page.getByText(/Keep private keys out of search/)).toBeVisible()
+    await text.press("Enter")
+    expect(await page.locator("html").getAttribute("data-search-request")).toBeNull()
+  }
+  expect(lookups).toBe(0)
   await text.fill(unsent)
   await text.press("Escape")
   await expect(search).toBeFocused()

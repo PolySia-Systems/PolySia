@@ -2,7 +2,7 @@ import {
   exploreSearch as callExploreSearch,
   exploreDetail as callExploreDetail,
 } from "@/generated/api/sdk.gen"
-import { policy, ReadError } from "@/platform/transport/client"
+import { policy, ReadError, possibleSecret } from "@/platform/transport/client"
 import { instant } from "@/domain/instant"
 import { publicPredictions } from "@/domain/ranking"
 type List = { source: string; observed_at: string; next_cursor: string | null }
@@ -19,6 +19,7 @@ export async function searchProfiles(
   query: import("@/generated/api/types.gen").ExploreSearchData["query"],
   signal: AbortSignal
 ) {
+  if (possibleSecret(query.term)) throw new ReadError("Possible secret detected. Nothing sent.", 0)
   const data = (await callExploreSearch({ ...policy(signal), query })).data
   checkPage(data, "Polymarket Gamma public profile search", query.cursor)
   if (data.profiles.some((r) => !r.name.trim()))

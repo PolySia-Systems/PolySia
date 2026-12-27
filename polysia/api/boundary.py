@@ -81,6 +81,18 @@ class CheckedRequest(Request):
         return self.document
 
 
+_PRIVATE_TEXT = re.compile(r"(?:0x)?[0-9a-f]{64}|(?:private[_ -]?key|passphrase|api[_ -]?secret)\s*[:=]", re.I)
+
+
+def check_public_fields(fields):
+    # Validate submitted free text only. Typed transaction hashes, cursors,
+    # proof references and protected credential inputs follow different contracts.
+    for field in ("term", "name", "label", "note", "notes", "address", "reason", "search"):
+        value = fields.get(field)
+        if isinstance(value, str) and _PRIVATE_TEXT.search(value):
+            raise HTTPException(400)
+
+
 async def guard(request: CheckedRequest, limit):
     headers = request.headers
     hosts = headers.getlist("host")
@@ -118,6 +130,7 @@ async def guard(request: CheckedRequest, limit):
     if request.method == "GET":
         if length not in (None, "0"):
             raise HTTPException(400)
+        check_public_fields(fields)
         return fields
     if headers.get("origin", "").lower() != "http://" + host:
         raise HTTPException(403)
@@ -140,6 +153,7 @@ async def guard(request: CheckedRequest, limit):
         obj = decode(body.decode("utf-8"))
         if not isinstance(obj, dict):
             raise ValueError
+        check_public_fields(obj)
         request.document = obj
     except ValueError, RecursionError, ClientDisconnect:
         raise HTTPException(400) from None

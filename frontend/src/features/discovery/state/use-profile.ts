@@ -1,4 +1,5 @@
 import { isWalletAddress } from "@/domain/wallet"
+import { possibleSecret } from "@/platform/workspace/action"
 import { usePage } from "@/platform/workspace/paging"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState, useSyncExternalStore } from "react"
@@ -8,6 +9,7 @@ import type { Market } from "../model/markets"
 export type Panel = PanelQuery["panel"]
 
 function lookup(input: string) {
+  if (possibleSecret(input)) return
   const text = input.trim()
   const url =
     /^https:\/\/(?:www\.)?polymarket\.com\/(?:profile\/(0x[a-f0-9]{40})|@([a-z0-9._-]{2,80}))\/?$/i.exec(
@@ -38,6 +40,14 @@ export function useLookup([input, setInput]: import("./use-standing").Standing["
   return {
     input,
     setInput: (text: string) => {
+      if (possibleSecret(text)) {
+        setInput("")
+        setTerm("")
+        select(undefined)
+        paging.first()
+        setInvalid(true)
+        return
+      }
       setInput(text)
       if (!text) {
         setTerm("")

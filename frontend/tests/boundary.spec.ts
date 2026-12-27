@@ -890,6 +890,8 @@ test("exact UTF-8 bytes and only verified failures establish refusal", async ({ 
     await route.fulfill(responses[sent++])
   })
   expect(await send({ ...request, label: "a".repeat(80) })).toContain("Possible secret")
+  expect(await send({ ...request, label: "0".repeat(64) })).toContain("Possible secret")
+  expect(await send({ ...request, note: "passphrase=fixture" })).toContain("Possible secret")
   expect(await send({ ...request, note: "0x" + "1".repeat(64) })).toContain("Possible secret")
   expect(await send({ ...request, note: request.note + "🌔" })).toContain("too large")
   expect(sent).toBe(0)

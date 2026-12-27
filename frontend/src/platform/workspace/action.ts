@@ -1,8 +1,33 @@
 import { useMutation } from "@tanstack/react-query"
 import { useEffect, useRef, useState } from "react"
-import { connected, refused, ReadError } from "@/platform/transport/client"
+import { connected, refused, ReadError, possibleSecret } from "@/platform/transport/client"
 
-export { refused }
+export { refused, possibleSecret }
+
+// Inspect the whole paste before a browser length limit can truncate a key.
+// Public text only. Typed evidence fields and protected sign-in use their own contracts.
+export function usePublicText() {
+  const [blocked, warn] = useState(false)
+  return {
+    warning: blocked
+      ? "Possible secret detected. Keep keys out of public fields and notes. Nothing sent."
+      : "",
+    field: (update: (value: string) => void) => ({
+      onPaste(event: React.ClipboardEvent) {
+        if (possibleSecret(event.clipboardData.getData("text"))) {
+          event.preventDefault()
+          warn(true)
+        }
+      },
+      onChange(event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) {
+        const value = event.currentTarget.value
+        const unsafe = possibleSecret(value)
+        warn(unsafe)
+        if (!unsafe) update(value)
+      },
+    }),
+  }
+}
 
 // An uncertain delivery still needs readback. Only a verified revision
 // conflict rules out this write while requiring the current saved value.

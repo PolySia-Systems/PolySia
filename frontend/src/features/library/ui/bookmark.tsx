@@ -210,7 +210,7 @@ export function BookmarkView({
             maxLength={80}
             autoComplete="off"
             value={s.input.label}
-            onChange={(event) => s.update({ label: event.target.value })}
+            {...s.text.field((label) => s.update({ label }))}
           />
         </Field>
         <Field>
@@ -221,9 +221,10 @@ export function BookmarkView({
             maxLength={1000}
             disabled={disabled}
             value={s.input.note}
-            onChange={(event) => s.update({ note: event.target.value })}
+            {...s.text.field((note) => s.update({ note }))}
           />
         </Field>
+        {s.text.warning && <p role="alert">{s.text.warning}</p>}
         <Label className="min-h-target">
           <Checkbox
             checked={s.input.visible}

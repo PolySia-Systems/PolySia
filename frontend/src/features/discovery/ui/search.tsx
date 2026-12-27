@@ -67,6 +67,7 @@ export function SearchWallet({ research, zone }: { research: Standing; zone: str
           {s.invalid && (
             <Alert id="find-error">
               Enter 2–80 characters, a complete 0x address or an HTTPS polymarket.com profile link.
+              Keep private keys out of search.
             </Alert>
           )}
         </form>

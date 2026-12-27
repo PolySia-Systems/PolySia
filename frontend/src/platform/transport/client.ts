@@ -25,8 +25,13 @@ export class UnreadyWorkspace extends Error {
   }
 }
 
+export function possibleSecret(value: string) {
+  return /(?:0x)?[0-9a-f]{64}|(?:private[_ -]?key|passphrase|api[_ -]?secret)\s*[:=]/i.test(value)
+}
+
 export class ReadError extends Error {
   diagnostic?: Diagnostic
+  existingConnection?: string
   status?: number
   field?: "tape"
   definite: boolean
@@ -99,9 +104,7 @@ export function policy(cancel?: AbortSignal, deadline = 18000) {
           if (
             /^(term|name|label|note|notes|address|reason|search)$/i.test(field) &&
             typeof value === "string" &&
-            /(?:0x)?[0-9a-f]{64}|(?:private[_ -]?key|passphrase|api[_ -]?secret)\s*[:=]/i.test(
-              value
-            )
+            possibleSecret(value)
           )
             throw new ReadError(
               "Possible secret detected. Remove it from this field. Nothing sent.",
