@@ -2334,6 +2334,11 @@ test("budget search checks a later page once and carries its exact selection int
     .click()
   await button(page, "Use search terms and original assessment").click()
   await expect(page.getByText("Sampled fit").first()).toBeVisible()
+  await page.goBack()
+  await expect(page.getByLabel("Total budget (USD)")).toHaveValue("50")
+  await expect(page.getByLabel("Maximum per entry (USD)")).toHaveValue("5")
+  await expect(page.locator("#budget-review-" + b.address)).toBeFocused()
+  await expect(page.getByText("1 observed fit", { exact: true })).toBeVisible()
   expect(requests).toHaveLength(2)
 })
 

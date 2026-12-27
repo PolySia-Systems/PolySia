@@ -7,7 +7,7 @@ import { WalletAddress } from "@/financial/identity"
 import { assessAmounts, policies, type Plan } from "@/domain/strategy"
 import { researchPick, type Target } from "@/domain/target"
 import { observationTime } from "@/platform/format/time"
-import { pageLimit, screen, type Batch, SearchIssue } from "../state/budget"
+import { pageLimit, screen, type useBudgetVisit, SearchIssue } from "../state/budget"
 import { periods, type Scope } from "../model/scope"
 import { metrics } from "../model/markets"
 import type { Standing } from "../state/use-standing"
@@ -21,21 +21,18 @@ const status = {
 
 export function BudgetSearch({
   scope,
+  visit,
   zone,
   research,
   build,
 }: {
+  visit: ReturnType<typeof useBudgetVisit>
   scope: Scope
   zone: string
   research: Standing
   build: (target: Target) => void
 }) {
-  const [values, edit] = useState<Plan>({
-    budget_usd: "",
-    entry_usd: "",
-    policy: "hold_to_resolution",
-  })
-  const [batches, show] = useState<Batch[]>([])
+  const { values, edit, batches, show } = visit
   const [error, report] = useState("")
   const [pending, setPending] = useState(false)
   const request = useRef<AbortController | null>(null)
@@ -163,7 +160,13 @@ export function BudgetSearch({
       </div>
       <div className="flex gap-2">
         {pending ? (
-          <Button variant="outline" onClick={() => request.current?.abort()}>
+          <Button
+            variant="outline"
+            onClick={() => {
+              request.current?.abort()
+              report("Check canceled. No new assessments were applied.")
+            }}
+          >
             Cancel check
           </Button>
         ) : (
@@ -200,6 +203,7 @@ export function BudgetSearch({
                     <Button
                       variant="outline"
                       disabled={!row.observation_id || pending}
+                      id={"budget-review-" + row.address}
                       onClick={() =>
                         build({
                           origin: "Budget search",

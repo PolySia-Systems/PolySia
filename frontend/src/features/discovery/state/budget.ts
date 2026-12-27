@@ -1,4 +1,5 @@
 import { assess, type Assessment } from "@/platform/workspace/assessment"
+import { useState } from "react"
 import type { Plan } from "@/domain/strategy"
 import type { Scope } from "../model/scope"
 import { fetchBoard } from "../data/board"
@@ -10,6 +11,23 @@ export type Batch = {
   duplicate: number
   skipped: number
   unscreened: number
+}
+
+// The visit owns completed pages and exact inputs. The panel owns its cancellable request.
+export function useBudgetVisit({ family, category, period, sort }: Scope) {
+  const key = JSON.stringify([family, category, period, sort])
+  const [values, edit] = useState<Plan>({
+    budget_usd: "",
+    entry_usd: "",
+    policy: "hold_to_resolution",
+  })
+  const [saved, remember] = useState<{ key: string; batches: Batch[] }>()
+  return {
+    values,
+    edit,
+    batches: saved?.key === key ? saved.batches : [],
+    show: (batches: Batch[]) => remember({ key, batches }),
+  }
 }
 
 export const pageLimit = 4

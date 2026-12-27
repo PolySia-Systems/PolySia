@@ -1,6 +1,7 @@
 import { PlotBoundary } from "./ui/plot"
 import { researchPick } from "@/domain/target"
 import { SearchWallet } from "./ui/search"
+import { useBudgetVisit } from "./state/budget"
 import { BudgetSearch } from "./ui/budget"
 import { ReviewBuyers } from "./ui/review-buyers"
 import { ResearchPanel } from "./ui/research-panel"
@@ -247,6 +248,7 @@ export function Discovery({
     board?.discovery,
     comparison.picks
   )
+  const budgetVisit = useBudgetVisit(research.scope)
   const enriched = !!board?.discovery?.buyers.some((buyer) => buyer.automatic)
   const columns = useColumns(
     comparison.picks.some((p) => p.board.discovery) ? comparison.rows.map((r) => r.address) : [],
@@ -640,6 +642,7 @@ export function Discovery({
           {budgetOpen &&
             (!buyerSource && family === "predictions" ? (
               <BudgetSearch
+                visit={budgetVisit}
                 key={[category, period, sort].join("/")}
                 scope={research.scope}
                 zone={zone}
@@ -769,6 +772,9 @@ export function Discovery({
       >
         {board ? (
           <>
+            {board.coverage.startsWith("Synthetic sample") && (
+              <strong className="text-foreground">Synthetic sample</strong>
+            )}
             <span className="inline-flex items-center gap-1.5">
               <Database className="size-4 @max-[36rem]:hidden" />
               {board.source}
@@ -1011,7 +1017,7 @@ export function Discovery({
                     Sample order does not indicate skill. Dashes mark unavailable values.
                   </p>
                 )}
-                <span>{board.coverage}</span>
+                <span>{board.coverage.replace(/^Synthetic sample · /, "")}</span>
               </div>
               {!focused && startBudget && startWallet && (
                 <div className="flex flex-wrap gap-x-4 px-1 mt-1 text-sm text-muted-foreground @max-[26rem]:text-caption">

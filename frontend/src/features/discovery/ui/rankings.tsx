@@ -118,8 +118,8 @@ const columnLayout: Record<string, string> = {
   rank: "text-center w-[3.25rem] p-0 wrap-anywhere text-muted-foreground @max-[43rem]:w-10 @max-[36rem]:w-8 @max-[36rem]:text-xs @max-[18rem]:w-auto @max-[18rem]:text-start",
   name: "@max-[36rem]:px-1 @max-[18rem]:col-start-2 @max-[18rem]:px-0",
   primary:
-    "w-[22%] text-end @max-[36rem]:font-semibold @max-[47rem]:w-[10.25rem] @max-[36rem]:w-[39%] @max-[24rem]:w-[9.875rem] @max-[22rem]:w-[9rem] @max-[36rem]:ps-0.5 @max-[36rem]:pe-2.5 @max-[18rem]:col-span-full @max-[18rem]:w-auto @max-[18rem]:px-0 @max-[18rem]:text-start",
-  secondary: "w-[22%] text-end @max-[36rem]:hidden",
+    "w-[22%] @min-[64rem]:w-[calc(50%-17rem)] text-end @max-[36rem]:font-semibold @max-[47rem]:w-[10.25rem] @max-[36rem]:w-[39%] @max-[24rem]:w-[9.875rem] @max-[22rem]:w-[9rem] @max-[36rem]:ps-0.5 @max-[36rem]:pe-2.5 @max-[18rem]:col-span-full @max-[18rem]:w-auto @max-[18rem]:px-0 @max-[18rem]:text-start",
+  secondary: "w-[22%] @min-[64rem]:w-[calc(50%-17rem)] text-end @max-[36rem]:hidden",
   detail:
     "w-10 text-muted-foreground @max-[43rem]:w-7 @max-[43rem]:px-0 @max-[36rem]:hidden group-data-[current=true]:text-primary",
 }
