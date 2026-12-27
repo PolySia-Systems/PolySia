@@ -234,7 +234,7 @@ function Detail({
             maxLength={60}
             disabled={busy || !!conflict}
             value={label}
-            onChange={(event) => s.rename(w, event.target.value)}
+            {...s.text.field((label) => s.rename(w, label))}
           />
         </FieldLabel>
       </Field>
@@ -319,11 +319,13 @@ export default function Wallets({
   const s = useWallets(active)
   const requests = useActivityRequests()
   const [connecting, connect] = useState(false)
+  const [adding, add] = useState(false)
   const [opened, markOpened] = useState<string>()
   const [tradingWallet, chooseWallet] = useState<string | null>("")
   if (active && (accountEntry || reviewWallet) && opened !== visit) {
     markOpened(visit)
     connect(true)
+    add(!!accountEntry && !reviewWallet)
     if (reviewWallet) chooseWallet(reviewWallet)
   }
   const restored = directory?.watch
@@ -361,13 +363,33 @@ export default function Wallets({
     <div className="grid gap-4 wrap-anywhere">
       <div className="flex flex-wrap gap-3 items-center justify-between">
         <h1>Accounts</h1>
-        <Button variant="outline" aria-expanded={connecting} onClick={() => connect(!connecting)}>
-          {connecting ? "Hide account details" : "Check account access"}
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          {!connecting && (
+            <Button
+              onClick={() => {
+                add(true)
+                chooseWallet(null)
+                connect(true)
+              }}
+            >
+              Connect Polymarket account
+            </Button>
+          )}
+          <Button
+            variant="outline"
+            aria-expanded={connecting}
+            onClick={() => {
+              add(false)
+              connect(!connecting)
+            }}
+          >
+            {connecting ? "Hide account details" : "Check account access"}
+          </Button>
+        </div>
       </div>
       {connecting && (
         <ActivityRequests value={requests}>
-          <Connections wallet={tradingWallet} select={chooseWallet} />
+          <Connections wallet={tradingWallet} select={chooseWallet} adding={adding} />
         </ActivityRequests>
       )}
       <h2 id="public-wallets" tabIndex={-1}>
@@ -385,8 +407,8 @@ export default function Wallets({
             </Alert>
           ))}
       <p>
-        View only · Public holdings do not prove ownership or available cash. Watching a wallet
-        leaves research and simulations unchanged.
+        Watch a public address · Public holdings do not prove ownership or available cash. Watching
+        a wallet leaves research and simulations unchanged.
       </p>
       {s.records.error && (
         <ReadFailure
@@ -397,6 +419,7 @@ export default function Wallets({
         />
       )}
       {s.save.error && <Alert>{s.save.error.message}</Alert>}
+      {s.text.warning && <Alert>{s.text.warning}</Alert>}
       {s.notice && <p role="status">{s.notice}</p>}
       {s.pending.map((record) => (
         <section
@@ -591,10 +614,10 @@ export default function Wallets({
                   value={text}
                   autoComplete="off"
                   placeholder="0x…"
-                  onChange={(e) => {
-                    change(e.target.value)
+                  {...s.text.field((value) => {
+                    change(value)
                     show(undefined)
-                  }}
+                  })}
                 />
               </FieldLabel>
             </Field>
@@ -630,7 +653,7 @@ export default function Wallets({
                           name="new-watch-label"
                           maxLength={60}
                           value={label}
-                          onChange={(e) => name(e.target.value)}
+                          {...s.text.field(name)}
                         />
                       </FieldLabel>
                     </Field>

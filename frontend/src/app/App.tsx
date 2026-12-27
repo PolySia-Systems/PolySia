@@ -328,7 +328,7 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
               <Builder
                 reviewAccount={(wallet: string) => {
                   setReviewWallet(wallet)
-                  navigate("wallets", undefined, "controlled-orders")
+                  navigate("wallets", undefined, wallet ? "controlled-orders" : "connect-account")
                 }}
                 zone={settings.data.zone}
                 resume={() => navigate("builder")}

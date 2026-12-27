@@ -1,0 +1,29 @@
+import { allocationReview } from "@/generated/api/sdk.gen"
+import type { AllocationRequest } from "@/generated/api/types.gen"
+import { policy, ReadError } from "@/platform/transport/client"
+import { identical } from "@/platform/transport/values"
+import { exact, unit } from "@/domain/amounts"
+
+export type { AllocationRequest }
+export async function allocation(body: AllocationRequest, signal: AbortSignal) {
+  const { data } = await allocationReview({ ...policy(signal), body })
+  const cent = unit / 100n
+  const cap = exact(body.maximum)
+  let used = 0n
+  const invalid = () =>
+    new ReadError("Allocation evidence changed. Review the current limits again.")
+  if (
+    data.decision !== "disabled" ||
+    !identical(body, data.plan) ||
+    Object.keys(data.budgets).length !== body.members.length
+  )
+    throw invalid()
+  for (const member of body.members) {
+    const budget = exact(data.budgets[member.draft])
+    if (budget === 0n || budget !== ((cap * exact(member.weight)) / (100n * unit * cent)) * cent)
+      throw invalid()
+    used += budget
+  }
+  if (used + exact(data.residue) !== cap) throw invalid()
+  return data
+}

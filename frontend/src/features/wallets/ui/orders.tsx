@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button"
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { InputField } from "@/components/ui/field"
 import { Alert } from "@/components/ui/alert"
 import { ChoiceMenu } from "@/components/controls"
@@ -114,6 +115,21 @@ export function Orders({ subject }: { subject: Subject }) {
         Account cap {book.maximum} pUSD · Committed {book.committed} · Per order {book.per_order} ·
         Fee limit {book.fee_limit}
       </p>
+      {book.host_intervention && (
+        <Collapsible>
+          <CollapsibleTrigger>Pause from the host if this page is unavailable</CollapsibleTrigger>
+          <CollapsibleContent>
+            <p>
+              Keep this target with your host recovery instructions. A pause blocks new entries. It
+              leaves positions and uncertain orders open for reconciliation.
+            </p>
+            <p>
+              Target <bdi>{book.mandate}</bdi> · Control {book.revision} · Installation{" "}
+              <bdi>{subject.lifetime}</bdi>
+            </p>
+          </CollapsibleContent>
+        </Collapsible>
+      )}
       {book.records.length > 0 && (
         <Button
           variant="outline"
@@ -143,7 +159,8 @@ export function Orders({ subject }: { subject: Subject }) {
       )}
       <p>
         Controlled clock · Permission expires {time(book.expires_ms)}. Stopping prevents new
-        decisions. Submitted orders may still fill. No automatic close or restart.
+        decisions. Once dispatch is committed, an order can still leave and fill after a stop. No
+        automatic close or restart.
       </p>
       <div className="flex gap-2 flex-wrap">
         <Button
@@ -285,7 +302,10 @@ export function Orders({ subject }: { subject: Subject }) {
             {time(proposal.result.expires_ms)}. A better price can deliver more shares. The unfilled
             remainder cancels.
           </p>
-          <p>Closing this page does not withdraw approval. No real money is used.</p>
+          <p>
+            Closing this page does not withdraw approval. A stop can release an unsent reservation
+            only before dispatch is committed. No real money is used.
+          </p>
           <div className="flex gap-2 flex-wrap">
             <Button
               disabled={
@@ -321,6 +341,12 @@ export function Orders({ subject }: { subject: Subject }) {
             Reserved {r.reserve} pUSD
           </h3>
           <Terms order={r} />
+          {r.status === "reserved" && (
+            <p>
+              Awaiting dispatch. A replacement writer cannot send an earlier reservation. Stop
+              account increases to withhold unsent work, then check this intent again.
+            </p>
+          )}
           {r.status === "disputed" && (
             <Alert>
               <p>

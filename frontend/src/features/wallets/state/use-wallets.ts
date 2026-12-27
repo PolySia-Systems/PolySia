@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { coverage, inScope } from "../data/coverage"
 import { useMemo, useState } from "react"
-import { useAction, refused, useProtect } from "@/platform/workspace/action"
+import { useAction, refused, useProtect, usePublicText } from "@/platform/workspace/action"
 import { workspaceQuery } from "@/platform/workspace/query"
 import * as api from "../data/wallets"
 import { usePage, type Browse } from "@/platform/workspace/paging"
@@ -166,6 +166,7 @@ export function useWallets(active: boolean) {
   )
   return {
     edits,
+    text: usePublicText(),
     discard,
     rename,
     records,

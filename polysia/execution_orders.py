@@ -4,16 +4,60 @@ from typing import Annotated, Literal
 
 from pydantic import Field
 
-from polysia import execution as orders
+from polysia import account_access as access, execution as orders
 from polysia.account_access import Subject, Money
 from polysia.execution import require, stamp
 from polysia.foundation import connect, installed_release, validate_mode, workspace_operation
+from polysia.lifetime import instance_stamp
+from polysia.value_types import Money as Budget
 from polysia.value_types import Address, Asset, Identifier, Name, ObservationId, SavedRevision, Strict
 
 
 class CopySelection(Strict):
     draft: Identifier
     terms: ObservationId
+
+
+class WeightedSelection(CopySelection):
+    revision: SavedRevision
+    leader: Address
+    weight: Money
+
+
+class AllocationRequest(Strict):
+    subject: Subject
+    maximum: Budget
+    fees: Money
+    members: Annotated[list[WeightedSelection], Field(min_length=1, max_length=16)]
+
+
+class AllocationReview(Strict):
+    plan: AllocationRequest
+    budgets: dict[Identifier, Money]
+    residue: Money
+    reference: ObservationId
+    decision: Literal["disabled"]
+
+
+def allocation_review(peer, body):
+    """A read-only plan fingerprint can never serve as an approval or a grant."""
+    strategies = {m.draft: m.terms for m in body.members}
+    require(len(strategies) == len(body.members) and D(body.fees) <= D(body.maximum),
+            "Invalid membership or fee limit")
+    with connect() as db:
+        owner = access.selected(peer, db, body.subject, locked=True)
+        if owner.status != "readable" or owner.paused:
+            access.conflict()
+        terms, shares = orders.copy_allocation(db, strategies=strategies, wallet=owner.wallet,
+            signer=owner.signer, maximum=body.maximum, weights={m.draft: m.weight for m in body.members})
+        require(all((m.revision, m.leader) == (terms[m.draft]["revision"], terms[m.draft]["address"])
+                    for m in body.members), "Member identity or revision changed")
+        if access.selected(peer, db, body.subject) != owner:
+            access.conflict()
+        return AllocationReview(plan=body, budgets={key: stamp(value) for key,value in shares.items()},
+            residue=stamp(D(body.maximum)-sum(shares.values())), decision="disabled",
+            reference=instance_stamp(body.subject.lifetime, "allocation-review-v1", owner.operation,
+                                     body.model_dump()))
 
 
 class OrderRequest(Strict):
@@ -113,6 +157,7 @@ class OrderBook(Strict):
     run: Identifier
     revision: int
     controlled: Literal[True]
+    host_intervention: bool
     ready: bool
     paused: bool
     stopped: bool
@@ -186,7 +231,8 @@ def report(peer, subject):
                                        **(disputed_report(db,key,approved) if status=="disputed" else {})))
             used += orders.commitment(key,reserve,fills)
         return OrderBook(subject=subject,mandate=grant.reference,run=grant.run,revision=revision,
-            controlled=True,ready=ready,paused=paused,stopped=stopped,manual=grant.manual,
+            controlled=True,host_intervention=grant.host_intervention,
+            ready=ready,paused=paused,stopped=stopped,manual=grant.manual,
             expires_ms=grant.expires_ms,maximum=grant.maximum,per_order=grant.per_order,
             fee_limit=grant.fees,committed=stamp(used),allocation_residue=residue,assets=grant.assets,
             members=members,records=records)

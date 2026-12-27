@@ -18,6 +18,7 @@ import { ChoiceMenu, ReadFailure, Segments } from "@/components/controls"
 import { WalletAddress } from "@/financial/identity"
 import { MetricValue } from "@/financial/values"
 import { formatDecimal } from "@/financial/decimal"
+import { scaled } from "@/domain/amounts"
 import { utc, observationTime } from "@/platform/format/time"
 import { useConnections, useAccount, type Access } from "../state/use-connections"
 import { PermissionLayout } from "./permission-layout"
@@ -28,9 +29,9 @@ import { Orders } from "./orders"
 
 type Connection = ReturnType<typeof useConnections>
 type Facts = ReturnType<typeof useAccount>
-function ExistingAccount({ connection }: { connection: Connection }) {
+function ExistingAccount({ connection, adding }: { connection: Connection; adding: boolean }) {
   const { row, busy, enroll, issue } = connection
-  const [form, show] = useState<"add" | "replace" | "session" | null>(null)
+  const [form, show] = useState<"add" | "replace" | "session" | null>(adding ? "add" : null)
   const [remove, confirm] = useState(false)
   return (
     <section className="grid gap-3 p-4 border-b">
@@ -155,6 +156,12 @@ function ExistingAccount({ connection }: { connection: Connection }) {
         </form>
       )}
       {issue && <Alert>{issue}</Alert>}
+      {connection.duplicate && row && (
+        <p role="status">
+          {row.label} is already listed. No access changed. Check the selected wallet, then use{" "}
+          {row.status === "readable" ? "Replace access" : "Reconnect"} to verify new access.
+        </p>
+      )}
     </section>
   )
 }
@@ -337,18 +344,28 @@ function Cash({
         </div>
       )}
       {held?.portfolio_usdc != null && <p>Portfolio value · {held.portfolio_usdc} USDC</p>}
-      {cash?.closed_only !== undefined && (
+      {cash?.closed_only === null && <p>Trading restrictions unavailable. Trading is off.</p>}
+      {cash?.closed_only != null && (
         <p>
           {cash.closed_only
             ? "Account limited to closing positions."
-            : "Allowance and fee headroom are unverified."}{" "}
+            : "No close-only restriction reported. Fees, settlement and outcome-token permissions still need verification."}{" "}
           Trading is off.
+        </p>
+      )}
+      {cash?.allowances && (
+        <p>
+          Polymarket reported {cash.allowances.reported} of 4 pUSD allowances.
+          {cash.balance !== null && scaled(cash.balance) > 0n && (
+            <> {cash.allowances.covering_cash} cover the full cash balance.</>
+          )}{" "}
+          An allowance alone cannot establish buying power.
         </p>
       )}
       {cash && !cash.source && cash.balance !== null && (
         <p>
           Cash <MetricValue kind="amount" value={cash.balance} /> pUSD · {utc(cash.observed)}.
-          Commitments unknown. Trading is off.
+          Wallet-wide orders unavailable. Commitments unknown. Trading is off.
         </p>
       )}
       {cash?.source && (
@@ -398,13 +415,19 @@ function Cash({
             <strong>{missing ? "Available cash unknown" : "Equity unknown"}</strong>
             {missing && (
               <p>
-                Funds or wallet-wide orders are unverified. A reported reserve cannot establish
-                availability.
+                {cash?.source && cash.closed_only !== undefined
+                  ? "Cash and reported orders cannot establish the remaining amount after all commitments and fees."
+                  : "Funds or wallet-wide orders are unverified. A reported reserve cannot establish availability."}
               </p>
             )}
             {positionsMissing && <p>Positions unknown.</p>}
             {historyMissing && <p>History missing. {missing && "Equity unknown."}</p>}
           </div>
+          {missing && (
+            <Button variant="outline" disabled={facts.refreshingFunds} onClick={facts.retryFunds}>
+              {facts.refreshingFunds ? "Checking funds…" : "Check funds"}
+            </Button>
+          )}
           {historyMissing && (
             <Button
               variant="outline"
@@ -550,9 +573,11 @@ function Account({
 export function Connections({
   wallet,
   select,
+  adding,
 }: {
   wallet: string | null
   select: (id: string | null) => void
+  adding: boolean
 }) {
   const connection = useConnections(wallet, select)
   const { scope, present, row, busy, failed, denied, records } = connection
@@ -566,7 +591,12 @@ export function Connections({
     }
   })
   const status =
-    row && (row.status === "readable" && row.paused ? "Reading paused" : states[row.status])
+    row &&
+    (row.status === "readable" && row.paused
+      ? "Reading paused"
+      : scope?.mode === "provider" && row.status === "revoked"
+        ? "Disconnected from this installation"
+        : states[row.status])
   return (
     <div
       role="region"
@@ -657,7 +687,11 @@ export function Connections({
             </Alert>
           )}
           {scope.mode === "provider" && (
-            <ExistingAccount key={row?.session ?? "add"} connection={connection} />
+            <ExistingAccount
+              key={row?.session ?? "add"}
+              connection={connection}
+              adding={adding && !wallet}
+            />
           )}
           <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2 bg-background/50 border-b px-4 py-2 @min-[42rem]:px-7">
             <div className="flex flex-wrap max-w-full gap-x-2 @min-[49rem]:gap-x-6 gap-y-2 items-center justify-between @max-[49rem]:w-full @min-[49rem]:order-last">
@@ -714,7 +748,11 @@ export function Connections({
             />
           ) : scope.mode === "provider" ? (
             <Alert>
-              Local access ended. Orders may still fill. Reconnect to verify the current account.
+              Local access ended.{" "}
+              {row.status === "expired" &&
+                "Private readings expire within one hour or when the app restarts. "}
+              Provider permissions are unverified. Orders may still fill. Check Polymarket or
+              reconnect to verify the current account.
             </Alert>
           ) : (
             <Permission row={row} connection={connection} />

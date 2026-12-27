@@ -241,14 +241,18 @@ async def existing_session(secret, owner, check):
     return await existing_read(signer, owner.wallet, check, owner, expiry, scope)
 
 
+async def require_existing(service, grant):
+    if grant.credentials.key not in await auth.fetch_api_keys(service):
+        raise AccountRefused("The existing API permission is inactive. Check access at Polymarket.")
+
+
 async def existing_read(signer, wallet, check, owner=None, expiry=None, scope=None):
     async with account_reader(check) as transport:
         signature = sign_api_key_auth(signer, chain_id=137, timestamp=int(time()), nonce=0)
         credentials = await auth.derive_api_key(transport, signature)
     grant = ReadGrant(signer.address, wallet, credentials, owner, expiry, scope)
     async with account_reader(check, grant) as service:
-        if credentials.key not in await auth.fetch_api_keys(service):
-            raise AccountRefused("The existing API permission is inactive. Check access at Polymarket.")
+        await require_existing(service, grant)
         balance = await collateral(service)
     await revalidate(grant, check)
     check()

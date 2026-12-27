@@ -1,44 +1,14 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import {
-  useContext,
-  useState,
-  useEffect,
-  useLayoutEffect,
-  useSyncExternalStore,
-  useRef,
-} from "react"
+import { useContext, useState, useEffect, useLayoutEffect, useRef } from "react"
 import { usePage } from "@/platform/workspace/paging"
 import { useAction } from "@/platform/workspace/action"
 import { ActivityRequests, useActivityRead } from "./use-activity"
-import * as api from "../data/connections"
-
-// Read the deadline synchronously on cache hits. Timers only wake the view, never renew evidence.
-function useCurrent(deadline?: number) {
-  return useSyncExternalStore(
-    (wake) => {
-      if (deadline === undefined) return () => {}
-      let timer: ReturnType<typeof setTimeout>
-      function schedule(end: number) {
-        const remaining = end - performance.now()
-        if (remaining <= 0) wake()
-        else timer = setTimeout(() => schedule(end), Math.min(2147483647, Math.ceil(remaining)))
-      }
-      schedule(deadline)
-      return () => clearTimeout(timer)
-    },
-    () => deadline !== undefined && performance.now() < deadline
-  )
-}
+import { useCurrent, useDirectory } from "@/platform/workspace/use-directory"
+import * as api from "@/platform/workspace/connections"
 
 export function useConnections(id: string | null, select: (id: string | null) => void) {
   const client = useQueryClient()
-  const records = useQuery({
-    queryKey: ["connections"],
-    queryFn: ({ signal }) => api.offers(signal),
-    gcTime: 0,
-    retry: false,
-    refetchInterval: (query) => (api.unsupported(query.state.error) ? false : 5000),
-  })
+  const records = useDirectory()
   const [, updateRequests] = useContext(ActivityRequests)!
   const [rechecking, setRechecking] = useState(false)
   const [present, setPresent] = useState(navigator.onLine)
@@ -90,12 +60,13 @@ export function useConnections(id: string | null, select: (id: string | null) =>
   }, [scope, selected, id, select])
   const current = useCurrent(selected?.deadline)
   const row =
-    selected && selected.status !== "pending" && selected.status !== "revoking" && !current
+    selected?.status === "readable" && !current
       ? { ...selected, status: "expired" as const }
       : selected
   const action = useAction(api.decide)
   const [checking, setChecking] = useState(false)
   const [issue, setIssue] = useState("")
+  const [existing, setExisting] = useState<string>()
   const attempt = useRef<string | null>(null)
   useLayoutEffect(
     () => () => {
@@ -110,15 +81,33 @@ export function useConnections(id: string | null, select: (id: string | null) =>
     attempt.current = operation
     setChecking(true)
     setIssue("")
+    setExisting(undefined)
     try {
+      let duplicate: string | undefined
       const saved = await api
         .connect(scope.lifetime, operation, key, replacing ? row : undefined, delegated)
-        .catch(() => undefined)
+        .catch((error: unknown) => {
+          duplicate = api.duplicate(error)
+          return undefined
+        })
       if (attempt.current !== operation) return
       await client.cancelQueries({ queryKey: ["account-section"] })
       client.removeQueries({ queryKey: ["account-section"] })
       const readback = await records.refetch()
       if (attempt.current !== operation) return
+      if (
+        !replacing &&
+        duplicate &&
+        !readback.isError &&
+        readback.data?.lifetime === scope.lifetime
+      ) {
+        const matches = readback.data.accounts.filter((a) => a.operation === duplicate)
+        if (matches.length === 1) {
+          setExisting(duplicate)
+          select(matches[0].wallet)
+          return
+        }
+      }
       const current = readback.data?.accounts.find(
         (a) => a.operation === operation && a.status === "readable"
       )
@@ -131,7 +120,7 @@ export function useConnections(id: string | null, select: (id: string | null) =>
         setIssue(
           delegated
             ? "Session unconfirmed. Check the owner connection, CLOB scope and expiry at Polymarket. Check this wallet before retrying."
-            : "Connection unconfirmed. Check existing wallets for a duplicate and use Replace access for the same wallet. Verify the signer and existing access at Polymarket."
+            : "Connection unconfirmed. Check the account list before retrying. Verify the signer and existing access at Polymarket."
         )
         return
       }
@@ -169,9 +158,14 @@ export function useConnections(id: string | null, select: (id: string | null) =>
     busy,
     enroll,
     issue,
+    duplicate: !!existing && row?.operation === existing,
     change,
     failed: action.error,
-    clear: action.clear,
+    clear: () => {
+      setIssue("")
+      setExisting(undefined)
+      action.clear()
+    },
     denied: api.unsupported(records.error),
     rechecking,
     proposalFailed: async (error: unknown) => {
@@ -335,6 +329,8 @@ export function useAccount(lifetime: string, row: api.Access, enabled: boolean, 
     waiting: funds.isPending,
     reading: positions.isPending,
     checking: history.isPending,
+    refreshingFunds: funds.isFetching,
+    retryFunds: () => enabled && !blocked && funds.refetch({ cancelRefetch: false }),
     refreshingHistory: history.isFetching,
     retryHistory: () => enabled && !blocked && history.refetch({ cancelRefetch: false }),
   }
@@ -350,4 +346,4 @@ export function useAccountPage<T>(items: T[]) {
   }
 }
 
-export type { Access } from "../data/connections"
+export type { Access } from "@/platform/workspace/connections"

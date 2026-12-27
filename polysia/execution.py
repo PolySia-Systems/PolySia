@@ -799,24 +799,29 @@ class ImmediateQuote(Strict):
     quantity_bound: Literal[False]
 
 
-def immediate_terms(db, grant):
+def copy_allocation(db, *, strategies, wallet, signer, maximum, weights):
+    """Apply identical saved terms and rounding to planning and order admission."""
     terms = {}
-    for key, digest in sorted(grant.strategies.items()):
+    for key, digest in sorted(strategies.items()):
         draft, current = draft_terms(db, key)
         require(current == digest, "Saved strategy changed")
-        require(draft["address"] not in (grant.signer, grant.wallet), "Cannot follow your own account")
+        require(draft["address"] not in (signer, wallet), "Cannot follow your own account")
         require(draft["policy"] == policy.HOLD_TO_RESOLUTION and not policy.protective(draft.get("rules", {})),
                 "Exits require a qualified reduction route")
         require(not draft.get("sizing") or draft["sizing"]["mode"] == "fixed",
                 "This copy size requires a hard quantity bound")
         terms[key] = draft
-    if not terms:
-        require(grant.manual and not grant.weights, "A manual instruction requires separate authority")
-        return terms, {}
-    shares = policy.weighted_budgets(grant.maximum, {k:dict(leader=r["address"]) for k,r in terms.items()},
-                                     grant.weights)
+    shares = policy.weighted_budgets(maximum, {k:dict(leader=r["address"]) for k,r in terms.items()}, weights)
     require(all(0 < shares[k] <= D(r["budget_usd"]) for k,r in terms.items()), "Invalid member allocation")
     return terms, shares
+
+
+def immediate_terms(db, grant):
+    if not grant.strategies:
+        require(grant.manual and not grant.weights, "A manual instruction requires separate authority")
+        return {}, {}
+    return copy_allocation(db, strategies=grant.strategies, wallet=grant.wallet, signer=grant.signer,
+                           maximum=grant.maximum, weights=grant.weights)
 
 
 def immediate_state(db, peer, subject):

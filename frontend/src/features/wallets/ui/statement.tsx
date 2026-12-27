@@ -5,9 +5,39 @@ import { InputField } from "@/components/ui/field"
 import { ChoiceMenu } from "@/components/controls"
 import { MetricValue } from "@/financial/values"
 import { utc } from "@/platform/format/time"
+import { differenceText, scaled } from "@/domain/amounts"
 import type { useAccount } from "../state/use-connections"
 
 type Facts = ReturnType<typeof useAccount>
+function Contributions({ facts, asset, shares }: { facts: Facts; asset: string; shares: string }) {
+  const past = facts.historyRetained ? undefined : facts.past
+  const legs = past?.trades?.filter((leg) => leg.asset === asset) ?? []
+  const sums = { manual: 0n, copy: 0n, fees: 0n }
+  for (const leg of legs) {
+    if (!leg.receipt) continue
+    sums[leg.receipt.origin] += scaled(leg.shares)
+    sums.fees += scaled(leg.receipt.fee)
+  }
+  if (!sums.manual && !sums.copy)
+    return <p>Origin unknown · No verified PolySia buys in the current signer view.</p>
+  const difference = scaled(shares) - sums.manual - sums.copy
+  return (
+    <div>
+      <p>
+        Verified gross buys · Manual {differenceText(sums.manual)} shares · Copy{" "}
+        {differenceText(sums.copy)} shares · Settled fees {differenceText(sums.fees)} pUSD
+      </p>
+      <p>
+        {!past?.signer_covered
+          ? "Partial signer history. Remaining shares unresolved."
+          : legs.some((leg) => leg.side === "SELL") || difference < 0n
+            ? "Sales or other reductions may have changed these lots. Remaining shares unresolved."
+            : differenceText(difference) + " shares above verified buys have unknown origin."}{" "}
+        Gross purchases cannot prove ownership of the remaining lots.
+      </p>
+    </div>
+  )
+}
 const coverage = {
   terminal: "Reached the end of the wallet feed.",
   continuing: "Coverage incomplete. The next refresh continues checking this window.",
@@ -171,6 +201,9 @@ export function Statement({ facts }: { facts: Facts }) {
                 <p>
                   Realized {r.realized} USDC · Unrealized {r.unrealized} USDC
                 </p>
+                {r.state === "OPEN" && (
+                  <Contributions facts={facts} asset={r.asset} shares={r.shares} />
+                )}
                 <p>
                   Asset <code>{r.asset}</code>
                 </p>
@@ -182,6 +215,12 @@ export function Statement({ facts }: { facts: Facts }) {
       aria-labelledby={id}
     >
       <h2 id={id}>Account statement</h2>
+      {positions && (
+        <p>
+          Polymarket can exclude inactive markets. Redeemable shares appear separately from open
+          shares.
+        </p>
+      )}
       {facts.returned && (
         <p role="status">Page expired. Access checked again. Showing the first page.</p>
       )}

@@ -17,7 +17,7 @@ from starlette.requests import ClientDisconnect
 
 from polysia import diagnostics
 from polysia.errors import EngineUnavailable, MatchConflict, MatchInterrupted, MatchCapacity, Failure, WorkspaceError, decode, unique_pairs
-from polysia.value_types import Strict
+from polysia.value_types import Identifier, Strict
 from polysia.errors import RunMissing
 from polysia.errors import SharedAccountMissing
 
@@ -36,6 +36,7 @@ class Problem(Strict):
     error: Annotated[str, Field(min_length=1, max_length=1024)]
     diagnostic: Diagnostic
     outcome: Literal["refused", "unknown"]
+    existing_connection: Identifier = None
 
 
 STATUS = {
@@ -49,11 +50,12 @@ STATUS = {
 HOST = re.compile(r"(?:localhost|127\.0\.0\.1|\[::1\])(?::([0-9]{1,5}))?", re.I | re.ASCII)
 
 
-def problem(status, message, reason=None, *, unknown=False):
+def problem(status, message, reason=None, *, unknown=False, existing_connection=None):
     data = Problem(
         error=message,
         diagnostic=diagnostics.failure(status, reason),
         outcome="unknown" if unknown else "refused",
+        **({"existing_connection": existing_connection} if existing_connection else {}),
     )
     return JSONResponse(data.model_dump(exclude_unset=True), status_code=status)
 

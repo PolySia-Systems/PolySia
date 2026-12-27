@@ -2,7 +2,7 @@ import { walletSet } from "@/domain/wallet"
 import { useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { workspaceQuery, type ResearchWorkspace } from "@/platform/workspace/query"
-import { useAction, useProtect } from "@/platform/workspace/action"
+import { useAction, useProtect, usePublicText } from "@/platform/workspace/action"
 import {
   edit,
   initialExample,
@@ -303,6 +303,7 @@ export function useBuilder(
   return {
     input,
     base,
+    text: usePublicText(),
     reviewing,
     example,
     exampleVisible,

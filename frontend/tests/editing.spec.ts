@@ -985,6 +985,36 @@ test("statement continues position and signer pages independently", async ({ pag
               fee_rate_bps: null,
               receipt: null,
             },
+            ...(!more && subject.wallet === account.wallet
+              ? ["copy", "manual"].map((origin) => ({
+                  trade: origin,
+                  order: origin,
+                  transaction: null,
+                  role: "TAKER",
+                  state: "CONFIRMED",
+                  asset: "1",
+                  side: "BUY",
+                  price: "0.5",
+                  shares: origin === "copy" ? "0.3" : "0.4",
+                  matched: observed,
+                  updated: observed,
+                  fee_rate_bps: null,
+                  receipt: {
+                    origin,
+                    intent: crypto.randomUUID(),
+                    fee: "0.01",
+                    ...(origin === "copy"
+                      ? {
+                          draft: crypto.randomUUID(),
+                          revision: 1,
+                          leader: second.wallet,
+                          occurrence: "fragment",
+                          run: crypto.randomUUID(),
+                        }
+                      : { instruction: crypto.randomUUID() }),
+                  },
+                }))
+              : []),
           ],
         }
       : {
@@ -1027,6 +1057,12 @@ test("statement continues position and signer pages independently", async ({ pag
     await statement.getByRole("combobox", { name: "Statement section" }).click()
     await page.getByRole("option", { name, exact: true }).click()
     await expect(statement).toContainText(kind + " first")
+    if (kind === "Position") {
+      await expect(statement).toContainText(
+        "Manual 0.40 shares · Copy 0.30 shares · Settled fees 0.02 pUSD"
+      )
+      await expect(statement).toContainText("Partial signer history. Remaining shares unresolved.")
+    }
     await statement.getByRole("button", { name: "Next page" }).click()
     await expect(statement).toContainText(kind + " final")
     await expect(statement).toContainText("End of this feed")
@@ -1049,6 +1085,7 @@ test("statement continues position and signer pages independently", async ({ pag
   await statement.getByRole("combobox").click()
   await page.getByRole("option", { name: "Open positions", exact: true }).click()
   await expect(statement).toContainText("Bay holding")
+  await expect(statement).not.toContainText("Verified gross buys")
   await expect(statement).not.toContainText("Position first")
   revoked = true
   await button(page, "Harbor").click()
@@ -1076,6 +1113,7 @@ test("manual order review is invalid after edits on either side of the response"
     run: crypto.randomUUID(),
     revision: 1,
     controlled: true,
+    host_intervention: true,
     ready: true,
     paused: false,
     stopped: false,
@@ -1165,6 +1203,8 @@ test("manual order review is invalid after edits on either side of the response"
   await page.goto("/?tool=wallets")
   await button(page, "Check account access").click()
   const cap = page.getByLabel("Maximum debit in pUSD", { exact: true })
+  await page.getByText("Pause from the host if this page is unavailable").click()
+  await expect(page.getByText(book.mandate, { exact: true })).toBeVisible()
   const review = button(page, "Review manual buy"),
     approve = button(page, "Approve controlled order")
   await page.getByLabel("Nominal shares").fill("10")
@@ -1324,6 +1364,64 @@ test("private readings expire independently through clock changes and late recov
   await expect(page.getByText("Verify a new session before reconnecting.")).toBeVisible()
   await expect(history).toHaveCount(0)
   await expect(cash).toHaveCount(0)
+  for (const [status, message] of [
+    ["revoked", "Access revoked"],
+    ["changed", "Session changed"],
+    ["rejected", "Permission denied"],
+  ] as const) {
+    scope.accounts[0].status = status
+    await page.clock.fastForward(5000)
+    await expect(page.getByText(message, { exact: true })).toBeVisible()
+    await expect(cash).toHaveCount(0)
+  }
+  scope.mode = "provider"
+  scope.accounts[0].status = "readable"
+  scope.verified_at = "2026-12-14T00:00:03Z"
+  let facts = 0
+  await page.route("**/api/account-section", async (route) => {
+    const body = route.request().postDataJSON()
+    if (body.section !== "funds") return route.fallback()
+    const observed = scope.verified_at
+    const balance = "10.210000"
+    const orders = ++facts > 1
+    return route.fulfill({
+      json: {
+        ...body,
+        observed,
+        verified_at: observed,
+        coverage: "partial",
+        holdings: [],
+        history_count: null,
+        source: orders
+          ? {
+              wallet: body.wallet,
+              session: body.session,
+              currency: "pUSD",
+              cash: balance,
+              reserved: "0",
+              observed,
+            }
+          : null,
+        balance,
+        available: null,
+        closed_only: facts === 2 ? null : false,
+        orders: orders ? [] : null,
+        sell_commitments: orders ? {} : null,
+      },
+    })
+  })
+  await page.clock.fastForward(5000)
+  await expect(page.getByText(/Wallet-wide orders unavailable/)).toBeVisible()
+  await expect(page.getByText("10.210000", { exact: true }).first()).toBeVisible()
+  await button(page, "Check funds").click()
+  await expect(page.getByText(/Trading restrictions unavailable/)).toBeVisible()
+  await expect(page.getByText("10.210000", { exact: true }).first()).toBeVisible()
+  await expect(cash).toHaveCount(0)
+  await button(page, "Check funds").click()
+  await expect(page.getByText(/No close-only restriction reported/)).toBeVisible()
+  await expect(cash).toHaveCount(0)
+  expect(facts).toBe(3)
+  expect(commands).toHaveLength(0)
 })
 
 test("a late commit stays recoverable after negative readback, discard and navigation", async ({

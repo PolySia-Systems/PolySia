@@ -1,0 +1,191 @@
+import { useState } from "react"
+import { Button } from "@/components/ui/button"
+import { InputField } from "@/components/ui/field"
+import { ChoiceMenu } from "@/components/controls"
+import { Alert } from "@/components/ui/alert"
+import { MetricValue } from "@/financial/values"
+import { WalletAddress } from "@/financial/identity"
+import { utc } from "@/platform/format/time"
+import { exact } from "@/domain/amounts"
+import { useAllocation, type Saved } from "../state/use-allocation"
+
+type Props = { saved: Saved; drafts: Saved[]; reviewAccount: (wallet: string) => void }
+
+export function FundingReview(props: Props) {
+  const [opened, open] = useState(false)
+  return (
+    <section className="grid gap-3 border-t pt-3" aria-label="Funding plan">
+      <h3>One account · One spending limit</h3>
+      <p>
+        Review fixed entries held to resolution for one or more leaders. Real trading requires a
+        qualified writer, verified funding, regional eligibility and a separate mandate. This
+        installation supports read-only planning.
+      </p>
+      <Button
+        className="w-fit"
+        variant="outline"
+        aria-expanded={opened}
+        onClick={() => open(!opened)}
+      >
+        {opened ? "Close funding plan" : "Check funding accounts"}
+      </Button>
+      {opened && <Plan {...props} />}
+    </section>
+  )
+}
+
+function Plan({ saved, drafts, reviewAccount }: Props) {
+  const s = useAllocation(saved, drafts)
+  const { directory, choices, row, picks, evidence } = s
+  const others = drafts.filter((d) => !picks.some((pick) => pick.saved.id === d.id))
+  if (directory.isPending && !directory.isPaused) return <p role="status">Checking access…</p>
+  if (!choices.length)
+    return (
+      <div className="grid gap-2 justify-items-start">
+        <p>
+          {directory.error || directory.isPaused
+            ? "Funding accounts could not be verified."
+            : "Connect an existing account or resume private reading to review its limits."}
+        </p>
+        <Button variant="outline" onClick={() => reviewAccount("")}>
+          Open Accounts
+        </Button>
+      </div>
+    )
+  return (
+    <div className="grid gap-3">
+      <ChoiceMenu
+        label="Funding account"
+        value={s.wallet}
+        placeholder="Choose a wallet"
+        options={Object.fromEntries(choices.map((a) => [a.wallet, a.label + " · " + a.wallet]))}
+        onChange={s.choose}
+      />
+      {s.wallet && !row && (
+        <Alert>Access changed or expired. Check Accounts before continuing.</Alert>
+      )}
+      {row && (
+        <>
+          <div className="flex flex-wrap gap-3 items-center">
+            <WalletAddress address={row.wallet} />
+            <Button variant="outline" onClick={() => reviewAccount(row.wallet)}>
+              Inspect funds and orders
+            </Button>
+          </div>
+          <div className="grid gap-3 @min-[40rem]:grid-cols-2">
+            <InputField
+              name="joint-limit"
+              label="Joint cap including fees · pUSD"
+              inputMode="decimal"
+              value={s.cap}
+              onChange={(e) => s.limit(e.target.value)}
+            />
+            <InputField
+              name="fee-limit"
+              label="Total fee limit · pUSD"
+              inputMode="decimal"
+              value={s.fees}
+              onChange={(e) => s.charge(e.target.value)}
+            />
+          </div>
+          {picks.map(({ saved: d, weight }, i) => (
+            <div key={d.id} className="grid gap-2 border-l-2 pl-3">
+              <strong>
+                {d.name} · Revision {d.revision}
+              </strong>
+              <WalletAddress address={d.address} />
+              <p>
+                Saved budget <MetricValue kind="amount" value={d.budget_usd} /> · Entry cap{" "}
+                <MetricValue kind="amount" value={d.entry_usd} /> including fees
+              </p>
+              <div className="flex gap-2 flex-wrap items-end">
+                <InputField
+                  name={"weight-" + d.id}
+                  label={"Leader " + (i + 1) + " weight · %"}
+                  inputMode="decimal"
+                  value={weight}
+                  onChange={(e) =>
+                    s.update(picks.map((p, j) => (i === j ? { ...p, weight: e.target.value } : p)))
+                  }
+                />
+                {i > 0 && (
+                  <Button
+                    variant="outline"
+                    onClick={() => s.update(picks.filter((p) => p.saved.id !== d.id))}
+                  >
+                    Remove {d.name}
+                  </Button>
+                )}
+              </div>
+            </div>
+          ))}
+          {!!others.length && picks.length < 16 && (
+            <ChoiceMenu<string>
+              label="Add saved leader"
+              placeholder="Choose another draft"
+              value=""
+              options={Object.fromEntries(
+                others.map((d) => [d.id, d.name + " · r" + d.revision + " · " + d.address])
+              )}
+              onChange={(key) => {
+                const other = others.find((d) => d.id === key)
+                if (other) s.update([...picks, { saved: other, weight: "" }])
+              }}
+            />
+          )}
+          <p>
+            Unused allocations stay with each leader. Skip entries below market minimums. Common
+            markets and correlated events can compound losses. Overlap remains unverified until the
+            actual signals, positions and markets can be matched.
+          </p>
+          {s.reason && (
+            <p role="status" className="text-warning">
+              {s.reason}
+            </p>
+          )}
+          <Button className="w-fit" disabled={!s.plan || s.reading} onClick={s.check}>
+            {s.reading ? "Checking allocations…" : "Review combined allocation"}
+          </Button>
+          {s.failed && (
+            <Alert>
+              Could not verify the plan. Check current access, saved terms and funds before
+              reviewing again.
+            </Alert>
+          )}
+          {s.stale && (
+            <p role="status">Funding evidence expired. Review again for current readings.</p>
+          )}
+          {evidence && (
+            <div className="grid gap-2 rounded-lg border p-3" role="status">
+              <strong>
+                Live disabled · {evidence.receipt.plan.maximum} pUSD proposed ·{" "}
+                {evidence.receipt.plan.fees} maximum fees
+              </strong>
+              {picks.map(({ saved: d, weight }) => (
+                <p key={d.id}>
+                  {d.name} · r{d.revision} · {weight}% · {evidence.receipt.budgets[d.id]} pUSD
+                  {exact(evidence.receipt.budgets[d.id]) < exact(d.entry_usd) &&
+                    " · Below the full saved entry"}
+                </p>
+              ))}
+              <p>{evidence.receipt.residue} pUSD unassigned by rounding.</p>
+              <p>
+                Cash {evidence.cash.balance ?? "unknown"} · Reported reserve{" "}
+                {evidence.cash.source?.reserved ?? "unknown"} · Available{" "}
+                {evidence.cash.available ?? "unknown"} pUSD · {utc(evidence.cash.observed)}
+              </p>
+              <p>
+                {evidence.cash.closed_only ? "Account limited to closing positions. " : ""}No
+                allocation reserved. No mandate or order created. Switching to independent Shadow
+                uses the first saved draft and its simulated cash only.
+              </p>
+              <p>
+                Plan reference <code>{evidence.receipt.reference}</code>
+              </p>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  )
+}

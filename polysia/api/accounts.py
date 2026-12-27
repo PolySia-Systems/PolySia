@@ -40,7 +40,10 @@ def enroll(request: Request, body: access.ExistingAccount):
     peer = authorized(request)
     if not isinstance(peer, access.Provider) or not request.app.state.installed:
         raise HTTPException(403)
-    return peer.enroll(body, request.state.owner_active)
+    try:
+        return peer.enroll(body, request.state.owner_active)
+    except access.ExistingConnection as error:
+        return problem(409, "Wallet already connected.", existing_connection=error.operation)
 
 
 @router.post("/connection", **operation("changeConnection", "save", response_model=access.Access))
@@ -109,6 +112,17 @@ def isolated(request, operation, body):
     except (execution.Withheld,WorkspaceError):
         return problem(409,"Check current account access.",unknown=operation is execution.exercise)
     return result
+
+
+@router.post("/allocation-review", **operation("allocationReview", "private-read", response_model=orders.AllocationReview))
+def allocation_review(request: Request, body: orders.AllocationRequest):
+    peer = authorized(request)
+    if not request.app.state.installed or not isinstance(peer, access.Provider):
+        raise HTTPException(403)
+    try:
+        return orders.allocation_review(peer, body)
+    except ValueError:
+        return problem(409, "Check account access, distinct leaders, limits and current saved terms.")
 
 
 @router.post("/account-activity", **operation("accountActivity","private-read",response_model=execution.Activity))

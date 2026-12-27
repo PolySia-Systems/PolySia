@@ -4,6 +4,7 @@ import { Identity, WalletAddress, WalletReference } from "@/financial/identity"
 import { formatDecimal } from "@/financial/decimal"
 import { Card } from "@/components/ui/card"
 import { DraftReference, DraftSummary, Terms } from "./terms"
+import { FundingReview } from "./allocation"
 import { ArrowRight, Play, LockKeyhole, FlaskConical } from "lucide-react"
 import { Alert } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
@@ -126,6 +127,14 @@ export function ActivationReview({
           )}
         </div>
         <DraftSummary draft={saved} mode="live" />
+        {!controlledWallet && (
+          <FundingReview
+            key={saved.id + saved.terms_id}
+            saved={saved}
+            drafts={editor.drafts}
+            reviewAccount={reviewAccount}
+          />
+        )}
         <div className="flex flex-wrap gap-2">
           <Button onClick={action.close}>Back to saved drafts</Button>
           <Button variant="outline" onClick={action.tryShadow}>

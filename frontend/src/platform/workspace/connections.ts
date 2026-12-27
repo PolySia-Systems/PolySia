@@ -53,6 +53,10 @@ export function pageConflict(error: unknown) {
   return error instanceof ReadError && error.status === 409
 }
 
+export function duplicate(error: unknown) {
+  return error instanceof ReadError ? error.existingConnection : undefined
+}
+
 export function scopeLost(error: unknown) {
   return (
     error instanceof UnverifiedScope ||
@@ -108,6 +112,13 @@ export async function section(query: Query, signal: AbortSignal, expires: string
       data.section === query.section
   )
   const { source, balance, available, coverage } = data
+  if (data.allowances)
+    verify(
+      data.section === "funds" &&
+        balance !== null &&
+        data.allowances.covering_cash <= data.allowances.reported &&
+        (scaled(balance) > 0n || data.allowances.covering_cash === 0)
+    )
   const next = data.next_pages ?? []
   verify(new Set(next.map((link) => link.feed)).size === next.length)
   verify(
@@ -185,7 +196,12 @@ export async function section(query: Query, signal: AbortSignal, expires: string
     }
     for (const leg of trades) {
       if (leg.receipt) {
-        verify(leg.state === "CONFIRMED" && leg.role === "TAKER" && scaled(leg.receipt.fee) >= 0n)
+        verify(
+          leg.state === "CONFIRMED" &&
+            leg.role === "TAKER" &&
+            leg.side === "BUY" &&
+            scaled(leg.receipt.fee) >= 0n
+        )
       }
       const start = instant(leg.matched),
         finish = instant(leg.updated)
@@ -197,6 +213,7 @@ export async function section(query: Query, signal: AbortSignal, expires: string
     const { positions } = data
     verify(data.section === "positions" && positions && data.closed_covered !== undefined)
     verify(new Set(positions.map((r) => r.state + "/" + r.asset)).size === positions.length)
+    verify(positions.every((p) => p.state !== "OPEN" || scaled(p.shares) >= 0n))
     if (coverage === "complete") {
       const open = positions.filter((r) => r.state === "OPEN")
       verify(
@@ -246,7 +263,9 @@ export async function section(query: Query, signal: AbortSignal, expires: string
       if (data.closed_only !== undefined) {
         verify(
           available === null ||
-            (scaled(available) === 0n && (data.closed_only || scaled(source.cash) === 0n))
+            (data.closed_only !== null &&
+              scaled(available) === 0n &&
+              (data.closed_only || scaled(source.cash) === 0n))
         )
         verify(
           data.orders.every((order) => order.order_id) &&

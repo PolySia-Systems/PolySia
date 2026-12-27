@@ -140,6 +140,11 @@ class OpenOrder(Strict):
     terms: OrderTerms = None
 
 
+class Allowances(Strict):
+    reported: Annotated[int, Field(ge=0, le=4)]
+    covering_cash: Annotated[int, Field(ge=0, le=4)]
+
+
 class AccountSection(Subject):
     verified_at: Time
     section: Section
@@ -164,6 +169,15 @@ class AccountSection(Subject):
     resumed: ledger.Continuation = None
     reached_end: bool = None
     closed_only: bool | None = None
+    allowances: Allowances = None
+
+
+class ExistingConnection(Exception):
+    """Verified existing entry. A failed replacement is deliberately less specific."""
+
+    def __init__(self, operation):
+        super().__init__("Wallet already connected.")
+        self.operation = operation
 
 
 def conflict():
@@ -546,7 +560,9 @@ class Provider:
                     conflict()
                 previous = next((row for row in scope.accounts if row.wallet == grant.wallet), None)
                 if previous:
-                    if not body.replace or selected(self, db, body.replace) != previous:
+                    if not body.replace:
+                        raise ExistingConnection(previous.operation)
+                    if selected(self, db, body.replace) != previous:
                         conflict()
                     self.restrict(db, body.replace, "stop", active)
                 elif body.replace or len(scope.accounts) >= 16:
@@ -732,16 +748,47 @@ async def verified_statement(grant, section, row, check, result, previous):
     return checkpoint
 
 
+def reported_allowances(balance):
+    # Distinct pUSD spenders in Polymarket's wallet-auth matrix. Never combine
+    # allowances, or infer per-outcome approvals or safe order size from them.
+    config = public_sdk.PRODUCTION_CONFIG
+    required = {address.lower() for address in (config.exchange_v3, config.standard_exchange,
+                config.neg_risk_exchange, config.neg_risk_adapter)}
+    by_address = {key.lower(): amount for key, amount in balance.allowances.items()}
+    if len(required) != 4 or len(by_address) != len(balance.allowances):
+        return Allowances(reported=0, covering_cash=0)
+    observed = [by_address[address] for address in required.intersection(by_address)]
+    return Allowances(reported=len(observed),
+                      covering_cash=sum(amount >= balance.balance > 0 for amount in observed))
+
+
+async def optional_fact(read, service, check):
+    check()
+    try:
+        return await read(service)
+    except RequestRejectedError as error:
+        if error.status not in (408, 429, 500, 502, 503, 504):
+            raise
+    except (TimeoutError, ConnectionError, TransportError, RateLimitError):
+        pass
+    check()
+    return None
+
+
 async def statement(grant, section, row, check, result, previous):
     wallet = grant.wallet
     if section == "funds":
         async with public_sdk.account_reader(check, grant) as service:
             balance = await public_sdk.collateral(service)
             result["balance"] = exact(Decimal(balance.balance).scaleb(-6))
-            pages = await public_sdk.wallet_orders(service)
-            closed = await public_sdk.closed_only(service)
+            result["allowances"] = reported_allowances(balance)
+            pages = await optional_fact(public_sdk.wallet_orders, service, check)
+            closed = await optional_fact(public_sdk.closed_only, service, check)
+            if pages is None or closed is None:
+                # A failed ancillary read cannot confirm continuing private authority.
+                await public_sdk.require_existing(service, grant)
         result["closed_only"] = closed
-        matched = page_commitments(pages, wallet, check, details=True)
+        matched = page_commitments(pages or (), wallet, check, details=True)
         if matched is not None:
             reserved, sells, orders = matched
             if reserved != reserved.quantize(Decimal("0.000001")):
@@ -751,7 +798,7 @@ async def statement(grant, section, row, check, result, previous):
                                        cash=result["balance"], reserved=exact(reserved), currency="pUSD"),
                           orders=orders, sell_commitments={key: exact(amount) for key, amount in sells.items()})
             # Open orders establish commitments. They cannot establish allowance or fee headroom.
-            if closed or not balance.balance:
+            if closed is not None and (closed or not balance.balance):
                 result["available"] = "0"
         return
     async with public_sdk.public_client() as client:
@@ -786,7 +833,9 @@ async def statement(grant, section, row, check, result, previous):
 
 
 async def position_window(client,wallet,state,check,result,prior=None):
-    options = dict(include_archived=True) if state=="CLOSED" else {}
+    # Data API v2 rejects include_archived on CLOSED. Inactive markets can
+    # still be absent, even at the end of each supported position feed.
+    options = {} if state=="CLOSED" else dict(include_archived=True)
     pages = client.list_positions(user=wallet,status=state,full_history=True,page_size=100,**options)
     if prior and prior.cursor:
         pages = pages.from_cursor(prior.cursor)

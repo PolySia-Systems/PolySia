@@ -1,0 +1,157 @@
+import { useState, useEffect } from "react"
+import { useQuery } from "@tanstack/react-query"
+import { dollars, exact, unit } from "@/domain/amounts"
+import { section } from "@/platform/workspace/connections"
+import { useDirectory, useCurrent } from "@/platform/workspace/use-directory"
+import { allocation, type AllocationRequest } from "../data/allocation"
+import type { Saved } from "../data/requests"
+
+const valid = /^\d{1,7}(?:\.\d{1,6})?$/
+type Picked = { saved: Saved; weight: string }
+function assess(
+  picks: Picked[],
+  account: { wallet: string; signer: string },
+  cap: string,
+  fees: string
+) {
+  const maximum = dollars(cap)
+  if (!maximum)
+    return "Enter a joint limit between 0.01 and 1,000,000 pUSD with up to two decimals."
+  if (!valid.test(fees) || exact(fees) > exact(cap))
+    return "Enter a fee limit within the joint cap."
+  const leaders = picks.map(({ saved }) => saved.address.toLowerCase())
+  if (leaders.some((a) => a === account.wallet || a === account.signer))
+    return "You cannot follow this wallet or its signer."
+  if (new Set(leaders).size !== picks.length) return "Choose each trading address only once."
+  if (
+    picks.some(({ weight }) => !valid.test(weight) || exact(weight) === 0n) ||
+    picks.reduce((sum, { weight }) => sum + exact(weight), 0n) !== 100n * unit
+  )
+    return "Enter a positive weight for each leader totaling 100%."
+  for (const { saved, weight } of picks) {
+    if (saved.policy !== "hold_to_resolution" || saved.rules?.stop_loss || saved.rules?.take_profit)
+      return (
+        saved.name +
+        " requires a supported exit route. Choose hold to resolution without exit triggers."
+      )
+    if (saved.sizing && saved.sizing.mode !== "fixed")
+      return saved.name + " requires a hard quantity bound. Choose a fixed amount."
+    const cents = (maximum.cents * exact(weight)) / (100n * unit)
+    if (!cents || cents > dollars(saved.budget_usd)!.cents)
+      return "Choose a positive allocation within the saved budget for " + saved.name + "."
+  }
+}
+
+export function useAllocation(saved: Saved, drafts: Saved[]) {
+  const directory = useDirectory()
+  const [wallet, choose] = useState("")
+  const [picks, select] = useState<Picked[]>([{ saved, weight: "100" }])
+  const [cap, limit] = useState(saved.budget_usd)
+  const [fees, setFees] = useState("")
+  const [request, freeze] = useState<AllocationRequest>()
+  const [present, online] = useState(navigator.onLine)
+  useEffect(() => {
+    function offline() {
+      freeze(undefined)
+      choose("")
+      online(false)
+    }
+    const restored = () => online(true)
+    window.addEventListener("offline", offline)
+    window.addEventListener("online", restored)
+    return () => {
+      window.removeEventListener("offline", offline)
+      window.removeEventListener("online", restored)
+    }
+  }, [])
+  const scope =
+    present && !directory.isError && !directory.isPaused && directory.data?.mode === "provider"
+      ? directory.data
+      : undefined
+  const choices = scope?.accounts.filter((a) => a.status === "readable" && !a.paused) ?? []
+  const selected = choices.find((a) => a.wallet === wallet)
+  const current = useCurrent(selected?.deadline)
+  const row = current ? selected : undefined
+  const changed = picks.some(
+    ({ saved: s }) =>
+      !drafts.some(
+        (d) =>
+          d.id === s.id &&
+          d.terms_id === s.terms_id &&
+          d.revision === s.revision &&
+          d.address === s.address
+      )
+  )
+  const reason = changed
+    ? "Saved terms changed. Reopen the current drafts."
+    : row
+      ? assess(picks, row, cap, fees)
+      : undefined
+  const plan =
+    row && scope && !reason
+      ? {
+          subject: {
+            wallet: row.wallet,
+            session: row.session,
+            revision: row.revision,
+            lifetime: scope.lifetime,
+          },
+          maximum: dollars(cap)!.value,
+          fees,
+          members: picks.map(({ saved: d, weight }) => ({
+            draft: d.id,
+            revision: d.revision,
+            terms: d.terms_id,
+            leader: d.address,
+            weight,
+          })),
+        }
+      : undefined
+  // Only an explicit review of these exact inputs can start a private read.
+  const frozen =
+    request && plan && JSON.stringify(request) === JSON.stringify(plan) ? request : undefined
+  if (request && !frozen) freeze(undefined)
+  const review = useQuery({
+    queryKey: ["allocation-review", frozen],
+    queryFn: async ({ signal }) => {
+      if (!frozen || !row) throw new Error("Check current access.")
+      const receipt = await allocation(frozen, signal)
+      const cash = await section({ ...frozen.subject, section: "funds" }, signal, row.expires)
+      return { receipt, cash }
+    },
+    enabled: !!frozen,
+    retry: false,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  })
+  const fresh = useCurrent(review.data?.cash.validUntil)
+  function edit(update: () => void) {
+    freeze(undefined)
+    update()
+  }
+  return {
+    directory,
+    choices,
+    row,
+    wallet,
+    picks,
+    cap,
+    fees,
+    reason,
+    plan,
+    choose: (value: string) => edit(() => choose(value)),
+    update: (next: Picked[]) => edit(() => select(next)),
+    limit: (value: string) => edit(() => limit(value)),
+    charge: (value: string) => edit(() => setFees(value)),
+    check: () => (frozen ? void review.refetch({ cancelRefetch: false }) : freeze(plan)),
+    reading: review.isFetching,
+    failed: !!frozen && (review.isError || review.isPaused),
+    stale: !!frozen && !!review.data && !fresh,
+    evidence:
+      frozen && !review.isError && !review.isFetching && !review.isPaused && fresh
+        ? review.data
+        : undefined,
+  }
+}
+export type { Saved }

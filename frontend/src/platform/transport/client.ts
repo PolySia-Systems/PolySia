@@ -241,6 +241,8 @@ export function policy(cancel?: AbortSignal, deadline = 18000) {
         problem.diagnostic.reason
       )
       failure.diagnostic = problem.diagnostic
+      if (operation === "connectAccount" && status === 409 && failure.definite)
+        failure.existingConnection = problem.existing_connection
       return failure
     }
     return new ReadError(
