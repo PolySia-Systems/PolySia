@@ -30,7 +30,7 @@ def commitment(row, events, venues):
     binding = ack = None
     dispatched = native = latest = conflict = None
     correcting = corrected_native = False
-    fills, posted = {}, {}
+    fills, posted, transactions = {}, {}, {}
     for entry in events:
         kind = entry["kind"]
         if kind == "dispatch":
@@ -39,6 +39,10 @@ def commitment(row, events, venues):
                     and D(entry["quantity"]) == D(order["size"]) and D(entry["price"]) == D(order["limit"])
                     and not route["blocked"] and route["route"] == approval["venue"]["route"],
                     "Dispatch differs from the original order.")
+            if entry.get("native_client"):
+                require(provider and D(entry["cash"])>=0 and D(entry["shares"])>=0
+                        and D(entry["cash"])>=D(entry["available"]),
+                        "Unverified dispatch balance")
             dispatched = entry
             continue
         require(dispatched, "Missing dispatch.")
@@ -74,6 +78,12 @@ def commitment(row, events, venues):
             else:
                 require(fills.get(trade) == dict(entry, kind="fill"), "Missing or repeated trade.")
             fills[trade] = entry
+        elif kind=="reconcile" and "transactions" in entry:
+            require(provider and ack and binding and entry["venue_order"]==binding.venue_order
+                    and entry["transactions"] and all(
+                        fills[k]["kind"]=="settled" and isinstance(tx,str) and tx
+                        and transactions.setdefault(k,tx)==tx for k,tx in entry["transactions"].items()),
+                    "Unverified settlement transaction")
         elif kind == "order":
             venue = entry["venue_order"]
             require((binding and binding.venue_order==venue) if provider else orders.canonical_id(venue),

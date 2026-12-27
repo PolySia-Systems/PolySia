@@ -1027,14 +1027,23 @@ class Execution(TestCase):
         self.native_settlement("stream")
 
     def native_settlement(self,response):
+        from datetime import datetime
         import json
+        import httpx
         from pathlib import Path
         import subprocess
         import sys
         from tempfile import TemporaryDirectory
-        from polysia import execution_orders as desk
+        from unittest.mock import patch
+        from eth_account import Account
+        from polymarket._internal.wallet import derive_beacon_deposit_wallet_address
+        from polysia import execution_orders as desk, public_sdk as sdk
+        from tests.native_receiver import trade_event
         peer = SpendReceiver()
         self.addCleanup(self.cleanup, peer)
+        signer = Account.create()
+        wallet = derive_beacon_deposit_wallet_address(signer.address,sdk.PRODUCTION_CONFIG.wallet_derivation).lower()
+        peer.accounts[0].wallet,peer.accounts[0].signer = wallet,signer.address.lower()
         subject, intent = peer.offer([]), ref()
         instruction = peer.manual()
         approved, proof = run.review_immediate(peer,subject,instruction,intent)
@@ -1056,13 +1065,58 @@ class Execution(TestCase):
         with self.assertRaisesRegex(run.Withheld,"Unresolved"):
             run.review_immediate(peer,subject,peer.manual(),ref())
         self.assertNotIn(intent,desk.pending())
-        peer.readback = lambda *_: dict(wallet=subject.wallet,session=subject.session,identity=intent,
-            venue_order=data["venue"],asset="8090",condition=approved["condition"],currency="pUSD",
-            terminal=True,complete=True,authoritative=True,cumulative="10",fills=[dict(
-                trade=data["trade"],size="10",price="0.50",fee="0.025",state="confirmed",balance_verified=True)])
-        for _ in range(2):
+        provider = access.Provider()
+        provider.actor = peer.actor
+        self.addCleanup(provider.close)
+        venue = data["venue"]
+        moment = (START+240000)//1000
+        trade = trade_event("fixture",wallet,"BUY",venue,data["trade"],"10","0.50")
+        trade.update(match_time=str(moment),last_update=str(moment+1))
+        order = dict(id=venue,market=approved["condition"],maker_address=wallet,owner="fixture",
+            asset_id="8090",side="BUY",price="0.50",original_size="10",size_matched="10",
+            order_type="FAK",created_at=moment,expiration="0",status="MATCHED",outcome="Yes")
+        position = dict(proxy_wallet=wallet,token_id="8090",condition_id=approved["condition"],
+            title="Synthetic",outcome="Yes",current_size="10",avg_price="0.5",
+            entry_cost_usdc="5",entry_fees_usdc="0.025",total_cost_usdc="5.025",current_price="0.5",
+            current_value="5",total_size="10",realized_pnl="0",unrealized_pnl="0",total_pnl="0",
+            percent_pnl="0",percent_realized_pnl="0",status="OPEN",redeemable=False,mergeable=False,
+            negative_risk=False,archived=False,verified=True)
+        def wire(request):
+            self.assertEqual(request.method,"GET")
+            path = request.url.path
+            if path=="/data/trades":
+                self.assertEqual(request.url.params.get("asset_id"),"8090")
+            return httpx.Response(200,json={
+                "/public-profile":dict(proxyWallet=wallet),
+                "/auth/derive-api-key":dict(apiKey="fixture",passphrase="fixture",secret="dGVzdA=="),
+                "/auth/api-keys":dict(apiKeys=["fixture"]),
+                "/balance-allowance":dict(balance="6976000" if mode=="cash" else "6975000",allowances={}),
+                "/data/order/"+venue:order|dict(id="0x"+"7"*64 if mode=="wrong" else venue),
+                "/data/trades":dict(data=[trade|dict(match_time=str(moment-9) if mode=="old" else str(moment))],
+                                    next_cursor="LTE=",limit=100,count=1),
+                "/v2/positions":dict(data=[] if mode=="late" else [position],
+                                    pagination=dict(has_more=False,next_cursor=None)),
+            }[path])
+        factory = httpx.AsyncClient
+        self.enterContext(patch.object(httpx,"AsyncClient",side_effect=lambda **opts:
+                          factory(**opts,transport=httpx.MockTransport(wire),trust_env=False)))
+        self.enterContext(patch.object(sdk,"Metered",side_effect=lambda http,*_:http))
+        mode = "new"
+        grant,_ = sdk.protected_read(sdk.existing_owner(signer.key.hex(),lambda:None))
+        provider.remember(subject.session,datetime.fromisoformat(peer.accounts[0].expires),grant)
+        def reload():
             desk.recover(peer,desk.ReconcileOrder(subject=subject,intent=intent,operation=ref(),
-                         action="reconcile",mandate=peer.grant.reference))
+                         action="reconcile",mandate=peer.grant.reference),provider=provider,active=lambda:True)
+        for mode,expected in (("wrong","uncertain"),("old","uncertain"),("cash","settling"),
+                              ("late","settling"),("complete","closed"),("repeat","closed")):
+            with self.subTest(mode=mode):
+                if expected=="uncertain":
+                    with self.assertRaises((run.Withheld,run.WorkspaceError)):
+                        reload()
+                else:
+                    reload()
+                with connect() as db:
+                    self.assertEqual(run.original(db,subject,intent)[0],expected)
         with connect() as db:
             self.assertEqual(run.original(db,subject,intent)[0],"closed")
             self.assertEqual(run.postings(db,subject.wallet)[intent][data["trade"]]["kind"],"settled")
@@ -1155,7 +1209,9 @@ class Execution(TestCase):
                     review=run.instance_stamp(lifetime,"provider-entry-v1",wallet,approved)),intent)
                 run.record(db,wallet,"dispatch:"+intent,dict(kind="dispatch",client_id=intent,
                     generation=1,grant_revision=approved["grant_revision"],session=self.subject.session,
-                    signed=signed,writer=writer,earliest=at,at=at+80,route_check=dict(route,observed_ms=at)),intent)
+                    signed=signed,writer=writer,earliest=at,at=at+80,native_client=True,
+                    route_check=dict(route,observed_ms=at)),intent)
+                run.record(db,wallet,"acknowledged:"+intent,dict(kind="acknowledged",venue_order=order),intent)
                 for line in (l for l in lines if l.order==order):
                     posting = dict(kind="settled",side=line.side,trade=line.trade,cost="1.005",
                         quantity="2",price="0.50",fee="0.005",venue_order=order)
@@ -1163,11 +1219,16 @@ class Execution(TestCase):
                 ledger.trace(db,wallet,lifetime,lines)
                 self.assertIsNone(next(l for l in lines if l.order==order).receipt)
                 run.record(db,wallet,"order:"+ref(),dict(kind="order",terminal=True,venue_order=order),intent)
+                ledger.trace(db,wallet,lifetime,lines)
+                self.assertIsNone(next(l for l in lines if l.order==order).receipt)
+                run.record(db,wallet,"reconcile:"+ref(),dict(kind="reconcile",venue_order=order,
+                    transactions={l.trade:l.transaction for l in lines if l.order==order}),intent)
             for install in (lifetime,ref(),lifetime):
                 ledger.trace(db,wallet,install,lines)
                 self.assertEqual([l.receipt and l.receipt.origin for l in lines],
                     ["copy","copy","manual",None] if install==lifetime else [None]*4)
-            for change in (dict(role="MAKER"),dict(matched="2025-01-03T11:00:00+00:00"),
+            for change in (dict(role="MAKER"),dict(transaction="unrelated"),dict(transaction=None),
+                           dict(matched="2025-01-03T11:00:00+00:00"),
                            dict(matched="2026-01-03T10:59:59+00:00"),
                            dict(matched="2026-01-03T11:00:00.079+00:00",updated="2026-01-03T11:00:00.500+00:00"),
                            dict(matched="2026-01-03T11:00:03+00:00",updated="2026-01-03T11:00:04+00:00")):

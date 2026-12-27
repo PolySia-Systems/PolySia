@@ -397,9 +397,32 @@ class TradeLeg(Strict):
     receipt: CopyLink | ManualLink | None = None
 
 
+def within_dispatch(leg, approved, dispatch):
+    order = approved["order"]
+    # A second-resolution match can overlap the dispatch millisecond.
+    # A later settlement update cannot move the actual match into the window.
+    venue = approved["venue"]
+    match = datetime.fromisoformat(leg.matched)
+    updated = datetime.fromisoformat(leg.updated)
+    if match.tzinfo is None or updated.tzinfo is None or updated < match:
+        return False
+    matched_ms = epoch(leg.matched)*1000 + match.microsecond//1000
+    last_ms = matched_ms if match.microsecond else matched_ms+999
+    # Admission revalidates the route after the reservation. Its clock
+    # advances independently of the immutable reviewed quote.
+    route = RouteCheck.model_validate(dispatch["route_check"])
+    if (order["time_in_force"]!="IOC" or leg.role!="TAKER"
+            or not valid_dispatch(venue, dispatch["earliest"], dispatch["at"], route)
+            or dispatch["writer"] != approved["writer"]
+            or dispatch["at"] > last_ms or dispatch["at"] >= approved["mandate_expires_ms"]
+            or matched_ms >= min(venue["expires_ms"],venue["route_expires_ms"],approved["mandate_expires_ms"])):
+        return False
+    return True
+
+
 def receipt_for(leg, wallet, lifetime, evidence):
     """Only a unique settled posting and a matching original submission can name an origin."""
-    if leg.state != "CONFIRMED" or len(evidence) != 1:
+    if leg.state != "CONFIRMED" or not leg.transaction or len(evidence) != 1:
         return None
     identity, approved, events = evidence[0]
     try:
@@ -409,23 +432,7 @@ def receipt_for(leg, wallet, lifetime, evidence):
                 or order["id"] != identity or order["asset"] != leg.asset or order["side"] != leg.side):
             return None
         review, dispatch, settlement = events
-        # A second-resolution match can overlap the dispatch millisecond.
-        # A later settlement update cannot move the actual match into the window.
-        venue = approved["venue"]
-        match = datetime.fromisoformat(leg.matched)
-        updated = datetime.fromisoformat(leg.updated)
-        if match.tzinfo is None or updated.tzinfo is None or updated < match:
-            return None
-        matched_ms = epoch(leg.matched)*1000 + match.microsecond//1000
-        last_ms = matched_ms if match.microsecond else matched_ms+999
-        # Admission revalidates the route after the reservation. Its clock
-        # advances independently of the immutable reviewed quote.
-        route = RouteCheck.model_validate(dispatch["route_check"])
-        if (order["time_in_force"]!="IOC" or leg.role!="TAKER"
-                or not valid_dispatch(venue, dispatch["earliest"], dispatch["at"], route)
-                or dispatch["writer"] != approved["writer"]
-                or dispatch["at"] > last_ms or dispatch["at"] >= approved["mandate_expires_ms"]
-                or matched_ms >= min(venue["expires_ms"],venue["route_expires_ms"],approved["mandate_expires_ms"])):
+        if not within_dispatch(leg,approved,dispatch):
             return None
         if (review["review"] != instance_stamp(lifetime, "provider-entry-v1", wallet, approved)
                 or dispatch["client_id"] != identity or dispatch["generation"] != approved["generation"]
@@ -433,6 +440,7 @@ def receipt_for(leg, wallet, lifetime, evidence):
                 or dispatch["signed"] != order["signed"] or dispatch["session"] != subject["session"]
                 or settlement["kind"] != "settled" or settlement["side"] != leg.side
                 or settlement["venue_order"] != leg.order or settlement["trade"] != leg.trade
+                or settlement["transaction"] != leg.transaction
                 or Decimal(settlement["quantity"]) != Decimal(leg.shares)
                 or Decimal(settlement["price"]) != Decimal(leg.price)):
             return None
@@ -468,14 +476,24 @@ def trace(db, wallet, lifetime, trades):
     keys = list({line.order for line in trades})
     # One snapshot. Ignore ambiguous, disputed or superseded legs, including a later void.
     rows = db.execute("""
-        SELECT i.id::text, i.approved, a.evidence, d.evidence, f.evidence
+        SELECT i.id::text, i.approved, a.evidence, d.evidence, f.evidence, proof.tx
         FROM execution_intents i
         JOIN execution_events a ON a.intent=i.id AND a.wallet=i.wallet AND a.reference='approved:'||i.id::text
         JOIN execution_events d ON d.intent=i.id AND d.wallet=i.wallet AND d.reference='dispatch:'||i.id::text
         JOIN execution_events f ON f.intent=i.id AND f.wallet=i.wallet AND f.evidence->>'kind'='settled'
+        JOIN LATERAL (
+            SELECT min(e.evidence#>>ARRAY['transactions',f.evidence->>'trade']) AS tx
+            FROM execution_events e WHERE e.wallet=i.wallet AND e.intent=i.id AND e.seq>f.seq
+              AND e.evidence->>'kind'='reconcile'
+              AND e.evidence->>'venue_order'=f.evidence->>'venue_order'
+            HAVING count(DISTINCT e.evidence#>>ARRAY['transactions',f.evidence->>'trade'])=1
+        ) proof ON true
         WHERE i.wallet=%s AND i.approved#>>'{subject,lifetime}'=%s AND i.status='closed'
           AND i.approved->>'environment'='provider' AND f.evidence->>'venue_order'=ANY(%s)
-          AND a.seq<d.seq AND d.seq<f.seq
+          AND a.seq<d.seq AND d.seq<f.seq AND d.evidence->'native_client'='true'::jsonb
+          AND EXISTS (SELECT FROM execution_events n WHERE n.intent=i.id AND n.wallet=i.wallet
+            AND n.reference='acknowledged:'||i.id::text AND n.seq>d.seq AND n.seq<f.seq
+            AND n.evidence->>'venue_order'=f.evidence->>'venue_order')
           AND EXISTS (SELECT FROM execution_events o WHERE o.intent=i.id AND o.wallet=i.wallet
             AND o.seq>d.seq AND o.evidence->>'kind'='order' AND o.evidence->>'terminal'='true'
             AND o.evidence->>'venue_order'=f.evidence->>'venue_order')
@@ -484,7 +502,8 @@ def trace(db, wallet, lifetime, trades):
             AND n.evidence->>'kind' IN ('void','fill','settled'))
     """, (wallet, lifetime, keys))
     indexed = defaultdict(list)
-    for identity, approved, review, dispatch, settlement in rows:
+    for identity, approved, review, dispatch, settlement, transaction in rows:
+        settlement["transaction"] = transaction
         indexed[settlement["venue_order"], settlement["trade"]].append(
             (identity, approved, [review, dispatch, settlement]))
     for line in trades:

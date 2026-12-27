@@ -216,6 +216,8 @@ def controlled(request, body, operation):
         peer = venue.receiver(subject)
         if peer.actor != provider.actor:
             raise HTTPException(403)
+        if isinstance(provider,access.Provider) and isinstance(body,orders.ReconcileOrder):
+            return operation(peer,body,request.state.owner_active,provider=provider)
         if isinstance(provider, access.Provider) and isinstance(body,orders.OrderRequest):
             if not isinstance(body,orders.OrderApproval) or not orders.saved_approval(body):
                 funds = orders.verified_funds(provider,subject,request.state.owner_active)

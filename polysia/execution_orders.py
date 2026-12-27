@@ -718,8 +718,53 @@ class NativeAdmission(orders.ImmediateAdmission):
                     require(previous==link,"Native terminal receipt changed")
 
 
-def recover(peer, body, *, evidence=None):
+def provider_result(provider, subject, approved, dispatch, native, active):
+    """Reconcile the admitted IOC by venue ID. A change in wallet totals alone proves no fill."""
+    order = approved["order"]
+    key = native.venue_order
+    expected = orders.native_fills(approved,native.model_dump())
+    report, legs, cash, positions = provider.inspect_order(subject,approved["grant_revision"],key,active)
+    require(report.id==key and report.order_type=="FAK" and report.side==order["side"]
+            and str(report.asset_id)==order["asset"] and orders.same_condition(str(report.condition_id),order["condition"])
+            and report.price==D(order["limit"]) and report.original_size==D(order["size"])
+            and report.status in ("MATCHED","CANCELED","CANCELLED"),
+            "Different or incomplete immediate order")
+    require(not report.associate_trades or set(report.associate_trades)=={l.trade for l in legs},
+            "Unconfirmed order trades")
+    require(len(positions)<=1 and all(orders.same_condition(p.condition,order["condition"])
+            and not p.archived for p in positions), "Ambiguous inventory")
+    matches = []
+    change = quantity = D(0)
+    for leg in legs:
+        require(leg.order==key and leg.trade in expected and leg.asset==order["asset"] and leg.side==report.side
+                and access.ledger.within_dispatch(leg,approved,dispatch),
+                "Unlinked trade or invalid execution time")
+        size, price, fee = expected[leg.trade]
+        require((size,price)==(D(leg.shares),D(leg.price)), "Different trade economics")
+        if leg.state=="CONFIRMED":
+            require(leg.transaction,"No settlement transaction")
+            change += orders.trade_cost(order,size,price,fee)
+            quantity += size
+        matches.append(orders.Fill(trade=leg.trade,size=leg.shares,price=leg.price,fee=stamp(fee),
+                                   state=leg.state.lower(),balance_verified=False))
+    require(len(matches)==len(expected) and report.size_matched==sum((D(f.size) for f in matches),D(0)),
+            "Incomplete trade window")
+    direction = 1 if order["side"]=="BUY" else -1
+    shares = D(positions[0].shares) if positions else D(0)
+    if (all(f.state in ("confirmed","failed") for f in matches)
+            and cash==D(dispatch["cash"])-direction*change
+            and shares==D(dispatch["shares"])+direction*quantity):
+        for fill in matches:
+            fill.balance_verified = fill.state=="confirmed"
+    reply = orders.ProviderReadback(wallet=subject.wallet,session=subject.session,identity=order["id"],
+        venue_order=key,asset=order["asset"],condition=order["condition"],currency="pUSD",
+        terminal=True,complete=True,authoritative=True,cumulative=stamp(report.size_matched),fills=matches)
+    return reply,{leg.trade:leg.transaction for leg,fill in zip(legs,matches,strict=True) if fill.balance_verified}
+
+
+def recover(peer, body, *, evidence=None, provider=None, active=None):
     subject, identity = body.subject, body.intent
+    transactions = None
 
     def load(db):
         _, owner, grant = check_mandate(db,peer,body)
@@ -737,13 +782,23 @@ def recover(peer, body, *, evidence=None):
         if orders.rechecked(db,subject,identity,body.operation):
             return
         captured = orders.captured_link(db,subject,identity)
+        if captured and provider is not None:
+            dispatch, = db.execute("""SELECT evidence FROM execution_events WHERE wallet=%s AND intent=%s
+                AND reference=%s""",(subject.wallet,identity,"dispatch:"+identity)).fetchone()
     if evidence is None:
         native = NativeLink.model_validate(captured or peer.native_receipt(subject,identity))
-        reply = orders.ProviderReadback.model_validate(peer.readback(subject,identity))
+        if captured and provider is not None:
+            reply,transactions = provider_result(provider,subject,approved,dispatch,native,active)
+        else:
+            reply = orders.ProviderReadback.model_validate(peer.readback(subject,identity))
     else:
         native,reply = evidence
     with connect() as db:
-        require(load(db)==approved, "Original approval changed")
+        require(load(db)==approved and (active is None or active()), "Original approval changed")
+        if provider is not None:
+            current = access.selected(provider,db,subject)
+            require(current.status=="readable" and not current.paused and provider._grant(current)
+                    and current.operation==approved["grant_revision"], "Read permission changed")
         if orders.rechecked(db,subject,identity,body.operation):
             return
         review = orders.approval_stamp(subject.lifetime,approved)
@@ -762,7 +817,7 @@ def recover(peer, body, *, evidence=None):
         # only after validating the current grant again under the wallet lock.
         recorded = Subject.model_validate(approved["subject"])
         result = orders.post_readback(db,recorded,identity,approved,reply,body.operation,
-                                      native=native.model_dump())
+                                      native=native.model_dump(),transactions=transactions)
     if isinstance(result,orders.Withheld):
         raise result
 
@@ -810,7 +865,7 @@ def retire_approval(peer, body, active):
         return body.intent
 
 
-def command(peer, body, active, *, corroboration=None):
+def command(peer, body, active, *, corroboration=None, provider=None):
     validate_mode()
     refused = None
     if isinstance(body, OrderApproval):
@@ -823,7 +878,7 @@ def command(peer, body, active, *, corroboration=None):
                 if not saved_approval(body):
                     raise
     elif isinstance(body, ReconcileOrder):
-        recover(peer,body)
+        recover(peer,body,provider=provider,active=active)
     elif isinstance(body, CancelOrder):
         orders.cancel(peer,body,active=active)
     elif isinstance(body, RetireApproval):

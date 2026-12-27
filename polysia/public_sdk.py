@@ -175,7 +175,7 @@ async def revalidate(grant, check, *, authenticated=False):
 
 
 @asynccontextmanager
-async def account_reader(check, grant=None, *, registry=False):
+async def account_reader(check, grant=None, *, registry=False, venue_order=None):
     """Never bootstrap, deploy, refresh allowance or follow a redirect on a read."""
     origin = PRODUCTION_CONFIG.clob_url
     if origin != "https://clob.polymarket.com" or PRODUCTION_CONFIG.chain_id != 137:
@@ -188,6 +188,10 @@ async def account_reader(check, grant=None, *, registry=False):
         if not grant or grant.owner:
             raise AccountRefused("Verify the wallet owner first.")
         permitted = {"/v1/user/session-signers"}
+    if venue_order is not None:
+        if registry or not grant or not re.fullmatch(r"0x[0-9a-f]{64}", venue_order):
+            raise AccountRefused("A verified venue order is required.")
+        permitted.add("/data/order/"+venue_order)
 
     async def verify(request):
         if (request.method != "GET" or request.url.path not in permitted
@@ -209,6 +213,14 @@ async def account_reader(check, grant=None, *, registry=False):
         yield service
     finally:
         await service.close()
+
+
+async def order_receipt(service, venue_order):
+    path, params = account.build_get_order_request(order_id=venue_order)
+    order = account.parse_open_order(await service.get_json(path, params=params), order_id=venue_order)
+    if order.id != venue_order:
+        raise UnexpectedResponseError("Order identity changed")
+    return order
 
 
 async def collateral(service):
@@ -285,9 +297,9 @@ def activity_pages(client, wallet, start, end, cursor):
     return pages.from_cursor(cursor) if cursor else pages
 
 
-async def trade_pages(service, cursor=None):
+async def trade_pages(service, cursor=None, *, asset=None):
     while True:
-        path, params = account.build_list_account_trades_request(cursor=cursor)
+        path, params = account.build_list_account_trades_request(cursor=cursor, asset_id=asset)
         raw = await service.get_json(path, params=params)
         page = account.parse_account_trades_page(raw)
         if not isinstance(raw.get("next_cursor"), str) or not raw["next_cursor"]:

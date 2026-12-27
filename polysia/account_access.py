@@ -701,15 +701,47 @@ class Provider:
                 store[link.token] = row.revision, link, result["observed"], window
                 result["next_pages"].append(link)
 
+    def _current(self, subject, active):
+        if not active():
+            conflict()
+        with connect() as db:
+            current = selected(self, db, subject)
+        if current.status != "readable" or current.paused or not self._grant(current):
+            conflict()
+        return current
+
+    def inspect_order(self, subject, revision, venue_order, active):
+        """Only the admitted account can fetch a writer's private order. No client-supplied route."""
+        row = self._current(subject,active)
+        grant = self._grant(row)
+        observed = datetime.now(UTC).isoformat()
+        if not grant or row.operation!=revision:
+            conflict()
+
+        def check():
+            if self._current(subject,active)!=row or self._grant(row) is not grant or not fresh(observed):
+                conflict()
+
+        try:
+            result = public_sdk.protected_read(order_evidence(grant,venue_order,check))
+        except public_sdk.AccountRefused:
+            self.discard(row.session)
+            conflict()
+        except RequestRejectedError as error:
+            if error.status in (401,403):
+                self.discard(row.session)
+                conflict()
+            raise private_failure() from None
+        except WorkspaceError:
+            raise
+        except Exception:
+            raise private_failure() from None
+        check()
+        return result
+
     def read(self, subject, section, active, *, page=None, more=None):
         def check():
-            if not active():
-                conflict()
-            with connect() as db:
-                current = selected(self, db, subject)
-            if current.status != "readable" or current.paused or not self._grant(current):
-                conflict()
-            return current
+            return self._current(subject,active)
 
         row = check()
         grant = self._grant(row)
@@ -841,6 +873,36 @@ async def optional_fact(read, service, check):
         pass
     check()
     return None
+
+
+async def order_evidence(grant, venue_order, check):
+    """Bracket custody and signer evidence with the exact order, outside the wallet lock."""
+    await public_sdk.revalidate(grant,check,authenticated=True)
+    async with public_sdk.account_reader(check,grant,venue_order=venue_order) as service:
+        order = await public_sdk.order_receipt(service,venue_order)
+        if order.maker_address.lower()!=grant.wallet or order.owner!=grant.credentials.key:
+            conflict()
+        asset = str(order.asset_id)
+        def matched(item):
+            for leg in ledger.legs(item,grant):
+                if leg.order==venue_order:
+                    if str(item.condition_id).lower()!=str(order.condition_id).lower():
+                        conflict()
+                    yield leg
+
+        balance = await public_sdk.collateral(service)
+        pages = public_sdk.trade_pages(service,asset=asset)
+        legs, complete, _ = await ledger.collect(pages,check,matched,lambda leg:leg.trade,128)
+        if not complete:
+            raise private_failure()
+        async with public_sdk.public_client() as client:
+            positions, covered = await position_window(client,grant.wallet,"OPEN",check,{})
+        if (not covered or order!=await public_sdk.order_receipt(service,venue_order)
+                or balance!=await public_sdk.collateral(service)):
+            raise private_failure()
+        await public_sdk.require_existing(service,grant)
+    await public_sdk.revalidate(grant,check,authenticated=True)
+    return order,legs,Decimal(balance.balance).scaleb(-6),[p for p in positions if p.asset==asset]
 
 
 async def current_obligations(grant, service, check, balance, pages):

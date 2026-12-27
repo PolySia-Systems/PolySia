@@ -1365,7 +1365,9 @@ class ImmediateAdmission:
                 else:
                     commit_dispatch(db, stored, intent, client_id, size, price,
                         dict(client_id=client_id, signed=intent["signed"], session=self.subject.session,
-                             native_client=native_client,
+                             native_client=native_client, cash=private[0].source.cash,
+                             shares=stamp(sum((D(h.shares) for h in private[1].holdings
+                                               if h.asset==intent["asset"]),D(0))),
                              available=fresh["available"],writer=stored["writer"],
                              grant_revision=stored["grant_revision"], at=fresh["venue"]["latest_ms"],
                              earliest=fresh["venue"]["earliest_ms"], route_check=fresh["venue"]["restriction"]))
@@ -1726,7 +1728,7 @@ def receive_link(db, subject, identity, approved, reply, native, hold, previous)
     return True
 
 
-def post_readback(db,subject,identity,original_order,reply,operation=None,*,native=None):
+def post_readback(db,subject,identity,original_order,reply,operation=None,*,native=None,transactions=None):
     """The wallet lock serializes first venue ownership and postings, including after restore.
 
     Return refusal as data until the outer transaction commits the hold.
@@ -1752,8 +1754,16 @@ def post_readback(db,subject,identity,original_order,reply,operation=None,*,nati
                 record(db,subject.wallet,"resolved:"+hold["reference"],
                        resolution,identity)
             if operation:
+                observation = dict(kind="reconcile",operation=operation)
+                if transactions:
+                    prior = db.execute("""SELECT evidence->'transactions' FROM execution_events
+                        WHERE wallet=%s AND intent=%s AND evidence ? 'transactions'""",
+                        (subject.wallet,identity)).fetchall()
+                    require(all(transactions.get(k)==v for known, in prior for k,v in known.items()),
+                            "Settlement transaction changed")
+                    observation.update(transactions=transactions,venue_order=reply.venue_order)
                 record(db,subject.wallet,"reconcile:"+operation,
-                       dict(kind="reconcile",operation=operation),identity)
+                       observation,identity)
             return result
     except Withheld as error:
         # A failed correction must not replace the original hard dispute.
