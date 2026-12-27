@@ -2,7 +2,7 @@
 
 Self-hosted Polymarket research and strategy simulation with NautilusTrader. Explore Predictions, Combos and Perps; compare public wallets, save research and inactive drafts, and run Independent Shadow, Shared Forward or Recorded Replay.
 
-**Public research and simulation only. Funded trading is disabled.**
+**Research, simulated strategies and existing-account reads. Funded trading is disabled.**
 
 | Start here | Purpose |
 | --- | --- |
@@ -43,6 +43,8 @@ python3 tools/ops.py install
 
 Builds the locked runtime, initializes PostgreSQL and starts the app, worker and optional monitoring, with separate failure and readiness reporting. The default workspace/monitor ports are 18765/18766 (monitor = workspace + 1); override monitoring with `POLYSIA_MONITOR_PORT`. Repeat from the same directory, project and port to verify or repair a healthy matching installation. An update hold requires [operator recovery](docs/recovery.md#apply-an-operator-staged-application-update), not reinitialization. Monitoring can be repaired separately.
 
+For a root-controlled systemd installation, follow [stable update setup](docs/recovery.md#install-the-stable-channel) to include host-managed update discovery. Owner approval is required for each switch.
+
 ## Connect and verify
 
 In the authorized laptop PowerShell checkout:
@@ -56,7 +58,7 @@ Use an SSH host you have independently verified. Match the workspace suffix in t
 On the protected installation console, `python3 tools/ops.py owner issue` gives one sign-in code. Use `python3 tools/ops.py owner revoke` to invalidate outstanding codes and workspace sessions. These commands do not change provider permissions or stop background work. Browser access ends on reload or after an hour. Use a fresh code before connecting an account.
 
 1. Verify [health](http://127.0.0.1:18765/health): expected project, revision, readiness, Shadow mode and disabled Live. [Check both running images](docs/project-state.md#verify-an-authorized-installation) if uncertain.
-2. Open the [workspace](http://127.0.0.1:18765/). Discovery compares public standings; Library retains evidence and notes; Settings owns preferences; Wallets watches public addresses; Builder manages drafts and Independent runs; Forward & Replay shares simulated budgets.
+2. Open the [workspace](http://127.0.0.1:18765/). Discovery compares public standings; Library retains evidence and notes; Settings owns preferences; Accounts manages connections and public watches; Builder manages drafts and Independent runs; Forward & Replay shares simulated budgets.
 3. [Operations](http://127.0.0.1:18765/?tool=operations) shows service, reader, restrictions and recovery status. A saved draft starts no run. Inspect the original record after interruption before retrying.
 
 ## Find and revisit a trader
@@ -69,7 +71,11 @@ On the protected installation console, `python3 tools/ops.py owner issue` gives 
 
 ## Account and public read decisions
 
-Public wallet research requires no trading credentials. Private access and funded actions require separate authority; the shipped service does not initiate private consent. Match trading wallet, signer and original receipt. Pause or revocation is not settlement. For an uncertain financial effect, preserve the reservation and reconcile before retrying; follow [recovery](docs/recovery.md).
+Public wallet research requires no trading credentials. Use **Accounts → Check account access** and select a wallet to see its private readings. To add an existing supported Deposit Wallet, verify the installation, obtain a fresh owner code and use **Add Polymarket account** only on your own protected installation. The advanced private key can control funds. Never give it to another person, hosted form or support agent. PolySia checks an existing grant. It cannot register an account or create a missing grant. For an existing delegated signer, first verify its owner and use replacement. Check issuer, scope and expiry at Polymarket.
+
+Check the selected wallet suffix, network, permission and observation time after connecting. Cash, portfolio value and available funds answer different questions. Unknown allowance or outstanding orders can prevent a spendable amount. Order commitments are wallet-wide. Signer trades may be narrower. Wallet activity can contain the same trades. Filter and page each feed separately. Refresh after an interruption. Partial coverage cannot establish inactivity.
+
+Pause stops new local decisions in scope. Disconnect clears local access. Remove also clears local wallet history but preserves required financial receipts. None cancels an order or revokes the provider's grant. Manage provider permissions at Polymarket. Access ends on expiry or app restart. Use a new sign-in and replace expired access to read again. Keep unknown reservations until reconciled and follow [recovery](docs/recovery.md).
 
 Operations → Public reads shows the current installation ceiling. Only an authorized operator may apply a reviewed change for their own tab, using the displayed command on the verified host; the tab authorization expires after five minutes, while a saved limit applies installation-wide. From the matching installation, review both effective values and use the exact lifetime/revision/reference from the preview. Omission preserves a value; `auto` resets only the named override.
 

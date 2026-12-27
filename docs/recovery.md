@@ -41,6 +41,8 @@ No request or preference raises these limits. Use the operator channel when brow
 
 ### Held authority and obligations
 
+An operator archive containing provider orders requires a stopped, paused account, terminal grant evidence, zero reservations and reconciled intents. The snapshot verifier replays the journal and original approval before dumping. A missing grant, unknown dispatch, disputed report or incompatible native receipt blocks the archive. Keep the original data and obtain independent reconciliation. Disconnecting or deleting a connection cannot resolve a financial effect. Revoked grant receipts cited by the ledger survive local removal. A restored target gets a fresh identity and generation with private access held. Never transfer browser or provider credentials with a backup.
+
 Restore holds all new public reads and private access. Preserve later restrictions, charges, cooldowns and revocations from independently retained complete evidence; old grants/logins cannot recreate permission.
 
 - Queue capacity/expiry: let traffic drain. Clock regression: check host clock. Duplicate: inspect the original. Never repeat a GET to repair local acknowledgment. A matching transport may close a proven unsent attempt or settle a known outcome with one bounded local retry. An unsent charge counts as a start, not provider success.
@@ -91,11 +93,33 @@ Inspect selections/drafts through the protected tunnel; compare IDs, cash, reser
 
 Checksum failure: retrieve verified copy. Rejected import rolls back and removes generated target. If interrupted target remains, verify identity, keep stopped and restore into a new project. Host replacement needs protected access, matching release and independent archive; verify application update and venue reconciliation separately.
 
+## Install the stable channel
+
+Use an independently trusted, root-controlled systemd host with GitHub CLI supporting `gh release verify` and `gh release verify-asset`. For the first private installation, verify the revision, image digest, storage generation and source from the maintainer's protected receipt. Place the matching archive in `/opt/<project>/releases/<revision>` and select that directory with the root-owned `/opt/<project>/current` symlink. Start in the selected directory with the chosen project and loopback port. The operator must trust these initial tools before running privileged commands.
+
+```sh
+export POLYSIA_PROJECT=polysia-dev POLYSIA_PORT=18765
+cd "/opt/$POLYSIA_PROJECT/current"
+python3 tools/ops.py install --stable
+```
+
+The installed agent checks only the stable immutable release channel for `PolySia-Systems/PolySia`. It checks again after six hours or backs off after a failure. Verify the last check, target, impact and current version in **Operations → Updates**. On a stale or unavailable channel inspect host time, network, CLI authorization, storage and the service before attempting a new check. An incompatible release needs a separately qualified transition. Withdrawal closes the offer. Keep the working application in place.
+
+Save edits and verify obligations first. Confirm the named version once. Closing the browser does not cancel the accepted request. Sign back in and compare the original attempt, version, both image IDs and worker progress. If interrupted after one service switches, keep the workspace fenced and follow [installed recovery](#apply-an-operator-staged-application-update). A rollback restores compatible services only. Check committed work and external obligations independently.
+
+For private rehearsal or subsequent approved promotion, preserve the original candidate and release-receipt ZIP files before CI expiry. Verify their identity using the trusted workflow run, tree, required checks and artifact digests. From the trusted source, prepare local files with the following command.
+
+```sh
+python3 tools/release_supply.py "$BUNDLE" "$RECEIPT" "$RECEIPT_SHA256" "$PREVIOUS_RELEASE" "$NEW_DIRECTORY"
+```
+
+Use a `sha256:` prefix on the receipt ZIP digest and a prior release directory named by its full revision. The four outputs are the manifest, original source tar, compressed image and CI receipt. The host checks the repository, immutable tag, asset attestations, version, source, image, inputs and compatibility before offering a switch. Preparation grants no publication or rollback authority. A controlled origin cannot qualify actual GitHub attestations.
+
 ## Apply an operator-staged application update
 
 Use this procedure only within [one compatible generation](architecture.md#application-update-boundary) on a qualified Linux host with systemd. Both trusted Git archives must carry the generation 2 marker and identical protected files. Keep older installations on their matching tooling. A changed agent, database initialization, durable dependency, control or recovery rule requires separate qualification and authorization.
 
-Qualify the exact target image in isolated representative fixtures. Place the target trusted Git archive at `/opt/<project>/releases/<revision>` and keep `current` pointing to the installed revision until the update verifies. Enable from the selected, healthy checkout. Verify the copied `ops.py`, `workspace.py`, `release_update.py` hashes and systemd service executable. The app receives read-only release status and a separate request volume without Docker socket access.
+Qualify the exact target image in isolated representative fixtures. Place the target trusted Git archive at `/opt/<project>/releases/<revision>` and keep `current` pointing to the installed revision until the update verifies. Enable from the selected, healthy checkout. Verify the copied `ops.py`, `workspace.py`, `release_update.py` and `release_supply.py` hashes and systemd service executable. The app receives read-only release status and a separate request volume without Docker socket access.
 
 ```sh
 python3 tools/release_update.py --project polysia-dev --port 18765 enable

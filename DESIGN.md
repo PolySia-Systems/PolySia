@@ -14,6 +14,8 @@ Use shared type, tabular digits and aligned comparable decimals. Keep subject, s
 
 ## Layout
 
+At first entry keep the evidence source, search, budget and next decision visible. Give the comparison table priority over optional charts. The account decision groups wallet, access, cash, limits and intervention before long lists. Preserve the same labels, focus, exact values and scope when a side panel becomes a stacked section. Use text alongside color to distinguish controlled exercises, incomplete reports, held reservations and confirmed effects.
+
 The shell fits one set of destinations into a full sidebar, compact rail or labelled overlay. Each toolbar fits search and actions to its own width. Pages use available capabilities and data.
 
 Group by space and alignment. Keep one primary decision, its reason and effect visible before commitment. Reveal tools on request. Keep active limits visible and recovery beside the affected work. Link blockers to fields or evidence. Fit spacing to the available room while preserving the saved choice. Expand and return in place. Keep authorized edits, inspection, picks and focus. Block stale actions. Apply the [required check](docs/product-interaction-requirements.md#required-check) to affected decisions, including the [Shadow task](docs/product-interaction-requirements.md#shadow-decision).

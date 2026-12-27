@@ -74,7 +74,7 @@ Each layout requires at least **19/20** and every mandatory check must pass. Rec
 | UX06 | Supported names/handles/approved HTTPS profile URLs/addresses; distinct ambiguous matches, invalid input and fixed destinations. |
 | UX07 | Recent history deferred; if selected, deliberate bounded recording, dedup and clear without affecting bookmarks. |
 | UX08 | One deliberate bookmark per family/address; existing, hidden, restored, unsaved and same-name drafts without duplicate writes. |
-| UX09 | External account onboarding outside scope; future separate authorization, eligibility, destination and consent checks. Public use independent. |
+| UX09 | Verify the private installation and owner before connecting an existing account. Confirm wallet, signer, scope, expiry and fresh private evidence. Keep public watching independent. Prove late-response isolation, replacement, pause, disconnect, removal and safe re-entry. External registration stays outside scope. |
 | UX10 | Remove each provider filter independently with keyboard and pointer. Verify focus, effective scope and remaining filters. |
 | UX11 | Reset supported family/category/sort defaults and saved period, retain compatible selections/durable records; explain incompatibility. |
 | UX12 | No result, missing, stale and failed data distinct; retry retains input/scope/verified evidence without widening risk. |

@@ -16,6 +16,8 @@ Help a person identify the wallet, understand the effect on money and choose the
 
 ## Capabilities and Constraints
 
+Begin with a public trader or a budget. Keep the original evidence with the saved choice. Accounts distinguishes public watching, an existing verified connection and a separate trading mandate. Show reserved funds, unknown coverage and the next safe action at the decision. A stopped strategy can still have outstanding effects. One owner should be able to return to the same installation, inspect a versioned update and recover from an interruption.
+
 Shadow uses simulated funds. Reading an account grants no trading authority. Apply [decision rights](docs/architecture.md#decision-rights) and verify the assigned scope in [current work](docs/project-state.md).
 
 ## Accessibility & Inclusion

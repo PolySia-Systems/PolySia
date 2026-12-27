@@ -8,16 +8,27 @@ Use the [requirement criteria](../POLYSIA_MASTER_PLAN.md#11-acceptance-and-evide
 
 | Gate | Status | Missing decision or evidence |
 | --- | --- | --- |
-| Gate R1 | Partial | Exact candidate, protected session, wrong target, revocation, required CI and independent review. |
-| Gate R2 | Partial | Controlled later-page selection and exact transfer. Reopening and current provider comparison remain open. |
+| Gate R1 | Partial | Protected sign-in, wrong-target refusal and revocation exercised on separate installations. Require CI, exact installation identity and independent review for the release. |
+| Gate R2 | Partial | Controlled later-page selection and exact transfer through a reopened draft. Newcomer assessment on current data remains open. |
 | Gate R3 | Blocked | One authorized installed existing-grant read with matching cash, incomplete history and verified local removal. A second device and human exercise remain open. |
 | Gate R4 | Blocked | Independent second account and approved grant lifecycle. Synthetic subjects only on QA. |
-| Gate R5 | Unverified | Reconcile wallet-wide obligations, fees, corrections and provenance with independent receipts. |
-| Gate R6 | Unverified | Installed manual and copy control, shared caps, worker failure, unknown acknowledgement and recovery. |
+| Gate R5 | Partial | Controlled page boundaries, correction history and scoped receipt matching. The private history read failed. Populated real orders, fees and mixed attribution remain unverified. |
+| Gate R6 | Partial | Isolated installed manual and copied buys, shared caps, worker loss, late receipt and scoped stops. No production receiver or funded qualification. |
 | Gate R7 | Blocked | No spending mandate or qualified route. No financial effects on QA. |
-| Gate R8 | Unverified | Natural coverage through quiet and active periods, independent comparison, return and recovery. |
+| Gate R8 | Partial | A scheduled public check completed 12 cycles with 36 attempts. No signal-bearing execution lifecycle was verified. |
 | Gate R9 | Blocked | Layout and replacement checks, owner approval, novice and assistive evidence. |
-| Gate R10 | Unverified | Trusted installation, upgrade, partial switch, recovery, measured behavior and handoff. |
+| Gate R10 | Partial | Compatible local mixed-image interruption and rollback, stopped provider archive and transfer. Require exact assets, authenticated supply, operations and recovery evidence. |
+
+### Reproduce the controlled decisions
+
+Start with the [isolated check procedure](../POLYSIA_EXECUTION_SETUP.md) and the pinned runtime. Preserve normal test selection for qualification. The following cases identify specific obligations in the integrated run.
+
+- [Account checks](../tests/test_account_access.py) exercise the installed HTTP boundary. Retain all 799, 800 and 801 original records across refresh. Add a new event while revising 32, 33 and 115 prior rows. Follow the wallet checkpoint, signer continuation and separate position cursors. Reject another account or a removed grant. The 101st position and 513th signer leg must each appear once.
+- [Order controls](../tests/test_execution.py) reserve two instructions before stopping the first member. The remaining member and manual variants must each pass one final admission when available cash rises. A decrease below the requirement must refuse. [Native receiver](../tests/native_receiver.py) runs on loopback with the external network disabled. Each of 425, 429, server error and reply loss must produce one physical order attempt with a previously committed reserve. The independent database read must retain uncertainty.
+- [Installed exercise](../tests/installed_orders.py) supplies synthetic subjects and a controlled peer only. Verify manual review, single and multi-leader decisions in Accounts. Compare the receiver record with the journal before and after restoring readback. A reported excess stays visible until reconciled. The [browser checks](../frontend/tests/editing.spec.ts) change the cap on both sides of a delayed response and inspect the downloaded amount, fee and shares.
+- [Recovery](recovery.md) requires protected operator capacity and matching archive identity. A PostgreSQL 19 transfer with three stopped mandates preserved four intents and 18 events. One copied order was closed, three instructions were withheld. The independent target retained zero reserve, zero pending sends and revoked private access. The [negative cases](../tests/test_owner_backup.py) preserve the exact byte limits and reject invalid journals before dumping.
+
+These are controlled engineering observations. Record exact candidate, inputs, integration checks, independent verdict and any remaining scope in the PR and protected release receipt. Human use, live permission, signal-bearing observation and public artifact verification need separate evidence.
 
 ## Requirement map
 
