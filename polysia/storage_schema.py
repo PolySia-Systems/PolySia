@@ -12,7 +12,9 @@ SCHEMA_VERSION = 15
 # the original approval JSON unchanged. A manual instruction has no draft or leader.
 INTENT_SCOPE = """
 ALTER TABLE account_access ADD COLUMN activity jsonb
-    CHECK(activity IS NULL OR (jsonb_typeof(activity)='object' AND activity->>'wallet'=wallet) IS TRUE);
+    CHECK(activity IS NULL OR (jsonb_typeof(activity)='object' AND activity->>'wallet'=wallet) IS TRUE),
+    ADD COLUMN archived boolean NOT NULL DEFAULT false
+    CHECK(NOT archived OR (activity IS NULL AND evidence->>'status'='revoked') IS TRUE);
 CREATE TABLE account_history (
     origin uuid NOT NULL REFERENCES account_access(operation) ON DELETE CASCADE,
     reference text NOT NULL, version bigint NOT NULL CHECK(version>0),
@@ -212,7 +214,7 @@ REQUIRED_COLUMNS = {
     "execution_events": dict(seq="bigint", wallet="text", intent="uuid", reference="text",
                              booked_at="timestamp with time zone", evidence="jsonb"),
     "account_access": dict(operation="uuid", lifetime="uuid", wallet="text", actor="text", evidence="jsonb",
-                           activity="jsonb"),
+                           activity="jsonb", archived="boolean"),
     "account_history": dict(origin="uuid", reference="text", version="bigint", occurred="bigint",
                             observed="timestamp with time zone", event="jsonb", current="boolean", scan="uuid"),
     "read_policy": dict(singleton="boolean", revision="integer", caps="jsonb", traffic="jsonb", held="boolean"),

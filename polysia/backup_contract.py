@@ -30,8 +30,18 @@ BEGIN
            WHERE c.relkind IN ('r','p','f','m') AND n.nspname !~ '^pg_'
              AND n.nspname <> 'information_schema')
            IS DISTINCT FROM ARRAY[{", ".join("'public." + name + "'" for name in TABLES)}]::text[]
-       OR EXISTS (SELECT FROM public.execution_accounts
-            WHERE policy->>'environment' IS DISTINCT FROM 'isolated')
+       OR EXISTS (SELECT FROM public.execution_accounts a
+            WHERE a.policy->>'environment' IS DISTINCT FROM 'isolated' AND (
+                a.policy->>'environment' IS DISTINCT FROM 'provider' OR NOT (a.paused AND a.stopped)
+                OR EXISTS (SELECT FROM public.execution_intents i WHERE i.wallet=a.wallet
+                           AND (i.reserve<>0 OR i.status NOT IN ('closed','withheld')))
+                OR NOT EXISTS (SELECT FROM public.execution_events e JOIN public.account_access r
+                          ON r.operation::text=e.evidence->>'grant_revision'
+                          WHERE e.wallet=a.wallet AND e.intent IS NULL AND e.evidence->>'kind'='provision'
+                          AND e.reference=a.policy->>'reference' AND r.wallet=a.wallet AND r.lifetime=a.lifetime
+                          AND r.actor=a.owner_ref AND r.evidence->>'session'=a.policy->>'session'
+                          AND r.evidence->>'signer'=a.policy->>'signer'
+                          AND r.evidence->>'status' IN ('revoked','expired'))))
        OR EXISTS (SELECT FROM public.execution_events e JOIN public.execution_intents i ON i.id=e.intent
             WHERE e.wallet IS DISTINCT FROM i.wallet)
        OR EXISTS (SELECT FROM public.account_access

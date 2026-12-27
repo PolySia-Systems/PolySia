@@ -43,6 +43,9 @@ def archive(*, operator=False):
             db.execute(CHECK)
             if not operator and db.execute("SELECT EXISTS(SELECT FROM account_access) OR EXISTS(SELECT FROM execution_accounts)").fetchone()[0]:
                 raise BackupBusy("Account records require protected operator recovery.")
+            if operator and db.execute("SELECT 1 FROM execution_accounts WHERE policy->>'environment'='provider' LIMIT 1").fetchone():
+                from polysia.read_recovery import verify_archive
+                verify_archive(db)
             snapshot = db.execute("SELECT pg_export_snapshot()").fetchone()[0]
             args = ["prlimit", f"--fsize={limit}", "--", "/opt/pgclient/pg_dump",
                     "--dbname=polysia", "--no-owner", "--no-privileges", "--strict-names",

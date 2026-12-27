@@ -175,7 +175,7 @@ def directory(peer, db, *, locked=False):
         conflict()
     rows = db.execute("""
         SELECT DISTINCT ON (wallet) wallet,operation::text,evidence FROM account_access
-        WHERE lifetime=%s AND actor=%s ORDER BY wallet,(evidence->>'revision')::int DESC
+        WHERE lifetime=%s AND actor=%s AND NOT archived ORDER BY wallet,(evidence->>'revision')::int DESC
     """, (instance, peer.actor)).fetchall()
     prior = {}
     for wallet,operation,evidence in rows:
@@ -563,6 +563,9 @@ class Provider:
                         WHERE operation=%s""",
                         (previous.operation, self.actor, body.lifetime, grant.wallet, entry.operation))
                     db.execute("UPDATE account_access SET activity=NULL WHERE operation=%s", (previous.operation,))
+                    # Preserve the grant that an earlier approval cites, with no remaining authority.
+                    store(db, self, body, previous, "revoked")
+                    db.execute("UPDATE account_access SET archived=true WHERE operation=%s", (previous.operation,))
                 receipt = ConnectionReceipt(account=entry, cash=exact(Decimal(balance.balance).scaleb(-6)),
                                             currency="pUSD", observed=now.isoformat())
                 check()
@@ -593,8 +596,15 @@ class Provider:
             self.discard(entry.session)
             store(db, self, subject, entry, "revoked")
             if subject.action == "remove":
-                db.execute("DELETE FROM account_access WHERE actor=%s AND lifetime=%s AND wallet=%s",
-                           (self.actor, subject.lifetime, entry.wallet))
+                scope = (self.actor, subject.lifetime, entry.wallet)
+                db.execute("""DELETE FROM account_history h USING account_access a WHERE h.origin=a.operation
+                              AND a.actor=%s AND a.lifetime=%s AND a.wallet=%s""", scope)
+                db.execute("""UPDATE account_access SET archived=true,activity=NULL
+                              WHERE actor=%s AND lifetime=%s AND wallet=%s""", scope)
+                # Keep only revoked, credential-free receipts required by the independent financial ledger.
+                db.execute("""DELETE FROM account_access a WHERE actor=%s AND lifetime=%s AND wallet=%s
+                    AND NOT EXISTS (SELECT FROM execution_events e WHERE e.wallet=a.wallet
+                        AND e.evidence->>'kind'='provision' AND e.evidence->>'grant_revision'=a.operation::text)""", scope)
             return entry
 
     def read(self, subject, section, active, *, page=None):

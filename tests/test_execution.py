@@ -166,6 +166,51 @@ class SpendReceiver(Receiver):
                              limit="0.50",nominal=nominal,maximum="6.00")
 
 
+def stopped_provider(mixed, settled=False):
+    peer = SpendReceiver()
+    leader = "0x77777777"+uuid4().hex
+    drafts = []
+    if mixed:
+        save_selection(dict(address=leader,name="Recovery member"))
+        drafts.append(save_draft(dict(id=ref(),revision=0,name="Recovery",
+            address=leader,budget_usd="12.00",entry_usd="3.00",policy="hold_to_resolution")))
+    subject = peer.offer(drafts,weights={d["id"]:"100" for d in drafts})
+    if mixed:
+        copied = run.CopyBuy(draft=drafts[0]["id"],signal=action(START+240000,id=ref(),
+            leader=leader,asset="8090",price="0.50",complete=True,outcome_index=0))
+        for instruction in (peer.manual("4"),copied):
+            key = ref()
+            _, proof = run.review_immediate(peer,subject,instruction,key)
+            run.review_immediate(peer,subject,instruction,key,review=proof)
+        if settled:
+            from polysia import execution_orders as desk
+            def deliver(order,gate):
+                gate.authorize(order,order["id"],order["size"],order["limit"])
+            desk.deliver(peer,key,deliver)
+            with connect() as db:
+                _, approved = run.original(db,subject,key)
+            trade, venue = ref(), "0x"+uuid4().hex+uuid4().hex
+            order = approved["order"]
+            size = str(D(order["signed"]["amount"])/D("0.4"))
+            fee = approved["max_fee"]
+            peer.native_receipt = lambda *_: dict(intent=key,review=proof,wallet=subject.wallet,
+                grant_revision=approved["grant_revision"],venue_order=venue,cancelled=False,
+                result=dict(status="FILLED",events=["OrderSubmitted","OrderAccepted","OrderFilled"],
+                            fills=[dict(trade_id=trade,price="0.4",size=size,fee=fee)]))
+            peer.readback = lambda *_: dict(wallet=subject.wallet,session=subject.session,identity=key,
+                venue_order=venue,asset=order["asset"],condition=order["condition"],currency="pUSD",
+                terminal=True,complete=True,authoritative=True,cumulative=size,
+                fills=[dict(trade=trade,price="0.4",size=size,fee=fee,state="confirmed",balance_verified=True)])
+            desk.recover(peer,desk.ReconcileOrder(subject=subject,intent=key,operation=ref(),
+                                                action="reconcile",mandate=peer.grant.reference))
+        run.hold_copy(peer,subject,ref(),peer.grant.run,member=copied.draft)
+    with connect() as db:
+        owner = access.selected(peer,db,subject)
+        run.restrict_connection(db,peer,subject,"stop",lambda:True)
+    access.decide(peer,access.Decision(**subject.model_dump(),operation=owner.operation,action="revoke"))
+    return peer,subject
+
+
 class SignedOrder(TestCase):
     def test_receipt_uses_the_reviewed_unit_and_preserves_the_isolated_cap(self):
         order = dict(side="BUY", size="10", limit="0.50", book={"tick":"0.01"})
@@ -218,6 +263,59 @@ class Execution(TestCase):
     def reserve(self):
         self.peer.venue = observation(self.peer,self.leader)
         return run.reserve(self.peer,self.subject,self.key,self.peer.venue)
+
+    def test_provider_recovery_keeps_manual_and_member_identity_without_authority(self):
+        from contextlib import nullcontext
+        from copy import deepcopy
+        from unittest.mock import patch
+        from psycopg.types.json import Jsonb
+        from polysia import read_limits, read_recovery
+        for mixed,settled in ((False,False),(True,False),(True,True)):
+            peer,s = stopped_provider(mixed,settled)
+            self.addCleanup(self.cleanup,peer)
+            with connect() as db, patch.object(read_limits,"connect",return_value=nullcontext(db)):
+                for name in ("execution_accounts","execution_intents","execution_events","account_access",
+                             "read_policy","read_changes","schema_metadata"):
+                    db.execute(f"CREATE TEMP TABLE {name} (LIKE public.{name} INCLUDING ALL) ON COMMIT DROP")
+                db.execute("INSERT INTO schema_metadata SELECT * FROM public.schema_metadata")
+                db.execute("INSERT INTO read_policy SELECT singleton,0,caps,'{}',false FROM public.read_policy")
+                for name in ("execution_accounts","account_access","execution_events"):
+                    db.execute(f"INSERT INTO {name} OVERRIDING SYSTEM VALUE SELECT * FROM public.{name} WHERE wallet=%s",
+                               (s.wallet,))
+                columns = "id,wallet,draft,source_action,status,reserve,approved"
+                db.execute(f"INSERT INTO execution_intents ({columns}) SELECT {columns} FROM public.execution_intents WHERE wallet=%s",
+                           (s.wallet,))
+                record = read_recovery.seal()
+                target = ref()
+                db.execute("UPDATE pg_temp.schema_metadata SET instance_id=%s",(target,))
+                db.execute("UPDATE pg_temp.read_policy SET traffic=%s",(Jsonb(dict(restored_from=s.lifetime)),))
+                db.execute("UPDATE pg_temp.execution_accounts SET generation=generation+1")
+                def restore(receipt):
+                    trusted = read_recovery.fingerprint(receipt)
+                    read_recovery.recover(receipt,target,trusted,lambda t,d:(t,d)==(target,trusted))
+                changed = deepcopy(record)
+                changed["execution"]["accounts"][0]["stopped"] = False
+                with self.assertRaisesRegex(ValueError,"Stop every"):
+                    restore(changed)
+                if mixed:
+                    changed = deepcopy(record)
+                    changed["execution"]["intents"][0]["source_action"] = ref()
+                    with self.assertRaisesRegex(ValueError,"approval"):
+                        restore(changed)
+                restore(record)
+                self.assertEqual(db.execute("SELECT paused,stopped FROM execution_accounts").fetchone(),(True,True))
+                self.assertEqual(db.execute("SELECT evidence->>'status' FROM account_access").fetchone(),("revoked",))
+                self.assertTrue(db.execute("SELECT traffic FROM read_policy").fetchone()[0]["private_held"])
+                with self.assertRaisesRegex(ValueError,"Unverified recovery"):
+                    restore(record)
+                saved = read_recovery.seal()["execution"]
+                self.assertEqual(saved["events"],record["execution"]["events"])
+                self.assertEqual(saved["intents"],record["execution"]["intents"])
+                self.assertEqual({i["approved"]["origin"] for i in saved["intents"]},
+                                 {"manual","copy"} if mixed else set())
+                self.assertTrue(all(D(i["reserve"])==0 for i in saved["intents"]))
+                self.assertEqual(sorted(i["status"] for i in saved["intents"]),
+                                 (["closed","withheld"] if settled else ["withheld"]*2) if mixed else [])
 
     def test_manual_and_simultaneous_leader_occurrences_have_durable_distinct_keys(self):
         from psycopg.errors import CheckViolation, UniqueViolation
