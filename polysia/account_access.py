@@ -769,7 +769,7 @@ async def optional_fact(read, service, check):
     except RequestRejectedError as error:
         if error.status not in (408, 429, 500, 502, 503, 504):
             raise
-    except (TimeoutError, ConnectionError, TransportError, RateLimitError):
+    except (TimeoutError, ConnectionError, TransportError, RateLimitError, public_sdk.PublicQuotaExhausted):
         pass
     check()
     return None

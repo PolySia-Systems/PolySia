@@ -910,6 +910,62 @@ class InstalledOwner(TestCase):
                 self.assertNotIn("10.21", result.text)
         self.assertEqual(observed, [A]*5)
 
+    def test_partial_cash_after_metered_sdk_rate_limits_requires_fresh_permission(self):
+        import httpx
+        from eth_account import Account
+        from polymarket._internal.wallet import derive_beacon_deposit_wallet_address
+        from polysia import public_sdk, read_limits
+
+        signer = Account.create()
+        wallet = derive_beacon_deposit_wallet_address(signer.address, public_sdk.PRODUCTION_CONFIG.wallet_derivation)
+        orders, restrictions, permission = "/data/wallet-open-orders","/auth/ban-status/closed-only","/auth/api-keys"
+        calls, limited, revoked = [],set(),False
+        def wire(request):
+            self.assertEqual(request.method,"GET")
+            path = request.url.path
+            calls.append(path)
+            if path in limited:
+                return httpx.Response(429,json={"error":"limited"},headers={"Retry-After":"0"})
+            return httpx.Response(200,json={
+                "/public-profile":dict(proxyWallet=wallet),
+                "/auth/derive-api-key":dict(apiKey="fixture",passphrase="fixture",secret="dGVzdA=="),
+                permission:dict(apiKeys=[] if revoked else ["fixture"]),
+                "/balance-allowance":dict(balance="10210000",allowances={}),
+                orders:dict(data=[],next_cursor=""), restrictions:dict(closed_only=False),
+            }[path])
+        factory = httpx.AsyncClient
+        with patch.object(httpx,"AsyncClient",side_effect=lambda **opts:
+                          factory(**opts,transport=httpx.MockTransport(wire),trust_env=False)):
+            result = self.client.post("/api/connect-account",json=dict(lifetime=self.lifetime,
+                operation=str(uuid4()),key=signer.key.hex()))
+            self.assertEqual(result.status_code,200)
+            request = dict(self.subject(result.json()["account"]),section="funds")
+            for limited in ({orders},{restrictions},{orders,restrictions},set()):
+                calls.clear()
+                response = self.client.post("/api/account-section",json=request)
+                self.assertEqual(response.status_code,200)
+                body = response.json()
+                self.assertEqual(body["balance"],"10.210000")
+                self.assertTrue(account_access.fresh(body["observed"]))
+                self.assertIsNone(body["available"])
+                self.assertEqual(body["orders"],None if orders in limited else [])
+                self.assertIs(body["closed_only"],None if restrictions in limited else False)
+                expected = ["/balance-allowance"]
+                for path in (orders,restrictions):
+                    expected.extend([path]*(read_limits.ATTEMPTS if path in limited else 1))
+                self.assertEqual(calls,expected+([permission] if limited else []))
+            limited = {restrictions}
+            with patch.object(account_access,"fresh",return_value=False):
+                result = self.client.post("/api/account-section",json=request)
+                self.assertEqual(result.status_code,409)
+                self.assertNotIn("10.21",result.text)
+            revoked = True
+            calls.clear()
+            result = self.client.post("/api/account-section",json=request)
+            self.assertEqual(calls[-1],permission)
+            self.assertEqual(result.status_code,409)
+            self.assertNotIn("10.21",result.text)
+
     def test_existing_permission_uses_get_only_through_the_installed_operation(self):
         import httpx
         from eth_account import Account
