@@ -604,10 +604,14 @@ def check_venue(grant, venue):
     return event, book
 
 
+def dispatch_deadline(expected):
+    return min(expected["expires_ms"], expected["route_expires_ms"],
+               expected["restriction"]["observed_ms"] + 1000 * RESTRICTION_SECONDS)
+
+
 def check_dispatch(expected, earliest, at, check):
     require(type(earliest) is int and type(at) is int and expected["earliest_ms"] <= earliest <= at
-            and expected["latest_ms"] <= at < min(expected["expires_ms"], expected["route_expires_ms"],
-                expected["restriction"]["observed_ms"] + 1000 * RESTRICTION_SECONDS)
+            and expected["latest_ms"] <= at < dispatch_deadline(expected)
             and check.route == expected["route"] and not check.blocked
             and expected["restriction"]["observed_ms"] <= check.observed_ms <= earliest,
             "Invalid dispatch evidence: approved route expired or moved backwards")
@@ -871,9 +875,22 @@ def immediate_approval(db, peer, subject, instruction, identity, private, *, pri
     asset, condition = quote.asset, condition_key(quote.condition)
     require(asset in grant.assets and token_id(asset) and condition and quote.route == grant.route
             and quote.generation == generation and 0 < grant.activation_ms <= quote.earliest_ms
-            and 0 < quote.restriction.observed_ms <= quote.earliest_ms <= quote.latest_ms < grant.expires_ms
+            and 0 < quote.restriction.observed_ms <= quote.earliest_ms <= quote.latest_ms
+            and quote.restriction.route == grant.route
             and 0 <= D(quote.fee_rate) <= 1 and D(quote.cash_min) > 0,
             "Unverified venue, time or fee")
+    if prior:
+        original_quote = prior["venue"]
+        require(prior["mandate"] == grant.reference and prior["mandate_expires_ms"] == grant.expires_ms
+                and prior["grant_revision"] == owner.operation and prior["run"] == grant.run
+                and prior["generation"] == generation and prior["release"] == release
+                and original_quote["route"] == quote.route and original_quote["asset"] == asset
+                and original_quote["restriction"]["observed_ms"] <= quote.restriction.observed_ms,
+                "Changed approval scope")
+        # A clock interval straddling a deadline can block dispatch but cannot retire the claim.
+        if quote.earliest_ms >= min(grant.expires_ms, dispatch_deadline(original_quote)):
+            return None
+    require(quote.latest_ms < grant.expires_ms, "Unverified venue, time or fee")
     check_dispatch(venue, quote.earliest_ms, quote.latest_ms, quote.restriction)
     require(book["source_ms"] <= book["received_ms"] <= quote.earliest_ms
             and quote.latest_ms - book["source_ms"] <= pricing.MAX_DELAY_MS, "Stale book")
@@ -1008,21 +1025,22 @@ class ImmediateAdmission:
                          WHERE wallet=%s AND intent=%s AND reference=%s""",
                          (self.subject.wallet,client_id,"approved:"+client_id)).fetchone() == (expected,),
                         "Missing approval receipt")
-                if (D(fresh["available"]) < D(stored["available"]) or
-                        dict(fresh,available=stored["available"]) != stored):
-                    # The locked row is still unsent. Commit this refusal before
-                    # returning to the receiver. An uncertain dispatch never enters here.
-                    withhold_unsent(db, self.subject, client_id, "Final evidence differs from the reserved intent")
-                    stale = True
+                require(self.peer.writer_session()==stored["writer"], "Writer no longer qualified")
+                refusal = None
+                if fresh is None:
+                    refusal = "Unsent order expired before dispatch"
+                elif (D(fresh["available"]) < D(stored["available"]) or
+                      dict(fresh,available=stored["available"]) != stored):
+                    refusal = "Final evidence differs from the reserved intent"
+                if refusal:
+                    withhold_unsent(db, self.subject, client_id, refusal)
                 else:
-                    stale = False
-                    require(self.peer.writer_session()==stored["writer"], "Writer no longer qualified")
                     commit_dispatch(db, stored, intent, client_id, size, price,
                         dict(client_id=client_id, signed=intent["signed"], session=self.subject.session,
                              available=fresh["available"],writer=stored["writer"],
                              grant_revision=stored["grant_revision"], at=stored["venue"]["latest_ms"],
                              route_check=stored["venue"]["restriction"]))
-            require(not stale, "Final evidence differs from the reserved intent")
+            require(not refusal, refusal)
             self.accepted = True
         require(not self.accepted, "Dispatch already consumed")
         self.peer.accepts(self.subject,client_id,self.approved["generation"],receive)
@@ -1031,8 +1049,10 @@ class ImmediateAdmission:
 
 
 def withhold_unsent(db, subject, identity, reason):
-    changed = db.execute("""UPDATE execution_intents SET status='withheld',reserve=0
-        WHERE wallet=%s AND id=%s AND status='reserved'""",(subject.wallet,identity))
+    changed = db.execute("""UPDATE execution_intents i SET status='withheld',reserve=0
+        WHERE wallet=%s AND id=%s AND status='reserved' AND reserve=(approved->>'reserve')::numeric
+        AND NOT EXISTS (SELECT 1 FROM execution_events e WHERE e.intent=i.id AND e.evidence->>'kind'='dispatch')
+        """,(subject.wallet,identity))
     require(changed.rowcount == 1, "Order already claimed")
     record(db,subject.wallet,"withheld:"+identity,dict(kind="withheld",reason=reason),identity)
 

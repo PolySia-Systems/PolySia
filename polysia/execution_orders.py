@@ -322,13 +322,17 @@ def command(peer, body, active):
 
 
 def pending(*, writer=None):
+    return [key for _,key in pending_window(writer=writer,after=0)]
+
+
+def pending_window(*, writer, after):
     """Supervisors may only claim work approved in their own qualified lifetime."""
     with connect() as db:
-        return [key for key, in db.execute("""SELECT i.id::text FROM execution_intents i
+        return db.execute("""SELECT e.seq,i.id::text FROM execution_intents i
             JOIN execution_accounts a USING(wallet) JOIN execution_events e ON i.id=e.intent
             WHERE i.status='reserved' AND NOT a.paused AND NOT a.stopped AND e.evidence->>'kind'='approved'
             AND i.approved->>'environment'='provider' AND (%s::text IS NULL OR i.approved->>'writer'=%s)
-            ORDER BY e.seq LIMIT 16""",(writer,writer))]
+            AND e.seq>%s ORDER BY e.seq LIMIT 16""",(writer,writer,after)).fetchall()
 
 
 def deliver(peer, identity, send):

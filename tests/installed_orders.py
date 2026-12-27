@@ -209,16 +209,24 @@ def run_queue(clock,writer):
             done.wait(1)
     pulse = Thread(target=beat,daemon=True)
     pulse.start()
+    after = 0
     try:
         while True:
-            for identity in orders.pending(writer=writer):
+            page = orders.pending_window(writer=writer,after=after)
+            for after,identity in page:
                 with connect() as db:
                     wallet,origin = db.execute("SELECT wallet,approved->>'origin' FROM execution_intents WHERE id=%s",
                                                (identity,)).fetchone()
                 response = "cut" if wallet==CUT and origin=="manual" else "accept"
                 # An unknown command remains held. A fresh worker never picks it up.
-                subprocess.run([sys.executable,"-m","tests.native_receiver",identity,response,str(ROOT/(identity+".done"))],
-                    timeout=30,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=True)
+                try:
+                    subprocess.run([sys.executable,"-m","tests.native_receiver",identity,response,str(ROOT/(identity+".done"))],
+                        timeout=30,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=True)
+                except (subprocess.CalledProcessError,subprocess.TimeoutExpired):
+                    # The next sweep rereads durable status. Never retry an uncertain send.
+                    continue
+            if len(page) < 16:
+                after = 0
             time.sleep(.5)
     finally:
         done.set()

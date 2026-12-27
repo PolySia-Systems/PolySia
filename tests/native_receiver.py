@@ -186,8 +186,12 @@ def run(identity, response, path):
                 peer.shutdown()
             return False
         unresolved = deliver(account,identity,send)
-        Path(path).write_text(json.dumps(dict(attempts=peer.attempts,readbacks=peer.readbacks,
-                                              unresolved=unresolved, refused=peer.refused)))
+        # Publish one complete receipt to readers polling the isolated venue.
+        completed = Path(path)
+        pending = completed.with_suffix(".writing")
+        pending.write_text(json.dumps(dict(attempts=peer.attempts,readbacks=peer.readbacks,
+                                          unresolved=unresolved, refused=peer.refused)))
+        pending.replace(completed)
 
 
 if __name__ == "__main__":

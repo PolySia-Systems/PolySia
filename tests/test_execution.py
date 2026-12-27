@@ -775,6 +775,86 @@ class Execution(TestCase):
                 self.assertEqual(by_id[keys[1]].status,"uncertain")
                 self.assertGreater(D(by_id[keys[1]].reserve),0)
 
+    def test_deadline_retires_only_the_expired_unsent_claim(self):
+        from polysia import execution_orders as desk
+        draft = save_draft(dict(id=ref(),revision=0,name="Timed",address=self.leader,
+            budget_usd="10.01",entry_usd="3.00",policy="hold_to_resolution"))
+        for copy in (False,True):
+            with self.subTest(copy=copy):
+                peer = SpendReceiver()
+                self.addCleanup(self.cleanup,peer)
+                s = peer.offer([draft],maximum="10.01",weights={draft["id"]:"100"})
+                key,other = ref(),ref()
+                cmd = run.CopyBuy(draft=draft["id"],signal=action(START+240000,id=ref(),
+                    leader=self.leader,asset="8090",price="0.50",complete=True,
+                    outcome_index=0)) if copy else peer.manual("4")
+                now = peer.venue.latest_ms
+                original = peer.venue
+                peer.venue = original.model_copy(update=dict(expires_ms=now+1))
+                _,proof = run.review_immediate(peer,s,cmd,key)
+                approved,_ = run.review_immediate(peer,s,cmd,key,review=proof)
+                def send(o,g):
+                    return g.authorize(o,o["id"],o["size"],o["limit"])
+                peer.venue = peer.venue.model_copy(update=dict(latest_ms=now+1))
+                with self.assertRaises(run.Withheld):
+                    desk.deliver(peer,key,send)
+                self.assertEqual(D(desk.report(peer,s).records[0].reserve),D(approved["reserve"]))
+                peer.venue = original.model_copy(update=dict(earliest_ms=now+1,latest_ms=now+2))
+                next_cmd = peer.manual("4")
+                _,proof = run.review_immediate(peer,s,next_cmd,other)
+                run.review_immediate(peer,s,next_cmd,other,review=proof)
+                self.assertEqual(desk.pending(writer=peer.writer_session()),[key,other])
+                with self.assertRaisesRegex(run.Withheld,"expired before dispatch"):
+                    desk.deliver(peer,key,send)
+                self.assertTrue(desk.deliver(peer,other,send))
+                when = peer.grant.expires_ms+1
+                peer.venue = original.model_copy(update=dict(earliest_ms=when,latest_ms=when))
+                for identity in (key,other):
+                    with self.assertRaises(run.Withheld):
+                        desk.deliver(peer,identity,send)
+                by_id = {r.intent:r for r in desk.report(peer,s).records}
+                self.assertEqual((by_id[key].status,D(by_id[key].reserve)),("withheld",D(0)))
+                self.assertEqual((by_id[other].status,D(by_id[other].reserve)),("uncertain",D("2.02")))
+                self.assertEqual(peer.admissions,[other])
+                self.assertEqual(desk.pending(writer=peer.writer_session()),[])
+                with connect() as db:
+                    self.assertEqual(db.execute("""SELECT evidence->>'kind' FROM execution_events
+                        WHERE intent=%s ORDER BY seq""",(key,)).fetchall(),[("approved",),("withheld",)])
+
+    def test_expiry_and_dispatch_have_one_durable_winner(self):
+        from copy import copy
+        from polysia import execution_orders as desk
+        for racing in (False,True):
+            peer = SpendReceiver()
+            self.addCleanup(self.cleanup,peer)
+            s = peer.offer([])
+            key,cmd = ref(),peer.manual("4")
+            _,proof = run.review_immediate(peer,s,cmd,key)
+            run.review_immediate(peer,s,cmd,key,review=proof)
+            expired = copy(peer)
+            when = peer.grant.expires_ms+1
+            expired.venue = peer.venue.model_copy(update=dict(earliest_ms=when,latest_ms=when))
+            barrier = Barrier(2 if racing else 1)
+            def attempt(writer):
+                def send(o,g):
+                    barrier.wait(timeout=10)
+                    return g.authorize(o,o["id"],o["size"],o["limit"])
+                try:
+                    desk.deliver(writer,key,send)
+                except run.Withheld:
+                    pass
+            with ThreadPoolExecutor(2) as pool:
+                list(pool.map(attempt,[expired,peer] if racing else [expired]))
+            with connect() as db:
+                events = db.execute("""SELECT evidence->>'kind' FROM execution_events WHERE intent=%s
+                                     ORDER BY seq""",(key,)).fetchall()
+            sent = bool(peer.admissions)
+            self.assertEqual(events,[("approved",),("dispatch" if sent else "withheld",)])
+            row, = desk.report(peer,s).records
+            self.assertEqual((row.status,D(row.reserve)),("uncertain",D("2.02")) if sent else ("withheld",D(0)))
+            self.assertEqual(peer.admissions,[key] if racing and sent else [])
+            self.assertNotIn(key,desk.pending())
+
     def test_native_signed_ioc_one_post_after_425_429_server_error_or_disconnect(self):
         import json
         from pathlib import Path
