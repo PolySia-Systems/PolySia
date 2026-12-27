@@ -1,4 +1,5 @@
 """Synthetic grant lifecycle and SDK wallet coverage through installed HTTP operations."""
+import json
 from datetime import UTC, datetime, timedelta
 from unittest import TestCase, skipUnless
 from unittest.mock import patch
@@ -7,10 +8,22 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 
 from polysia import account_access, web
+from polysia.api.boundary import Problem
 from polysia.foundation import connect
 from polysia.errors import WorkspaceError
 from tests.account_peer import A, C, Peer
 from tests.qa_database import database_enabled
+
+
+def assert_private_amount_absent(case, response, amount):
+    data = response.json()
+    Problem.model_validate(data)
+    # Seconds and milliseconds can contain the same digits as a private balance.
+    observed = data["diagnostic"].pop("observed_at")
+    parsed = datetime.fromisoformat(observed)
+    case.assertEqual(parsed.tzinfo, UTC)
+    case.assertEqual(parsed.isoformat(timespec="milliseconds"), observed)
+    case.assertNotIn(amount, json.dumps(data))
 
 
 class Coverage(TestCase):
@@ -173,10 +186,12 @@ class Lifecycle(TestCase):
                         else:
                             self.assertEqual(self.change(action).status_code, 200)
             self.peer.pages = Pages()
-            with self.subTest(action=action):
+            with self.subTest(action=action), patch(
+                "polysia.diagnostics._now", return_value="2026-12-27T16:04:25.002+00:00"
+            ):
                 result = self.client.post("/api/account-section", json=body)
                 self.assertEqual(result.status_code,409)
-                self.assertNotIn("5.00",result.text)
+                assert_private_amount_absent(self, result, "5.00")
                 self.assertEqual(self.peer.pages,[{}])
             self.peer.allowed = True
             if action == "pause":
@@ -214,7 +229,7 @@ class Lifecycle(TestCase):
         self.peer.other_wallet = True
         refusal = self.client.post("/api/account-section", json=body)
         self.assertEqual(refusal.status_code,409)
-        self.assertNotIn("5.00", refusal.text)
+        assert_private_amount_absent(self, refusal, "5.00")
         self.peer.other_wallet, self.peer.six_places = False, True
         recovered = self.client.post("/api/account-section", json=body)
         self.assertEqual(recovered.status_code, 200)
@@ -1012,14 +1027,14 @@ class InstalledOwner(TestCase):
             with patch.object(account_access, "fresh", return_value=False):
                 result = self.client.post("/api/account-section", json=query)
                 self.assertEqual(result.status_code, 409)
-                self.assertNotIn("10.21", result.text)
+                assert_private_amount_absent(self, result, "10.21")
             for missing in ("lost", "denied"):
                 if missing == "denied":
                     row = self.add(A, replace=self.subject(row))
                     query = dict(self.subject(row), section="funds")
                 result = self.client.post("/api/account-section", json=query)
                 self.assertEqual(result.status_code, 409)
-                self.assertNotIn("10.21", result.text)
+                assert_private_amount_absent(self, result, "10.21")
         self.assertEqual(observed, [A]*5)
 
     def test_partial_cash_after_metered_sdk_rate_limits_requires_fresh_permission(self):
@@ -1070,13 +1085,13 @@ class InstalledOwner(TestCase):
             with patch.object(account_access,"fresh",return_value=False):
                 result = self.client.post("/api/account-section",json=request)
                 self.assertEqual(result.status_code,409)
-                self.assertNotIn("10.21",result.text)
+                assert_private_amount_absent(self, result, "10.21")
             revoked = True
             calls.clear()
             result = self.client.post("/api/account-section",json=request)
             self.assertEqual(calls[-1],permission)
             self.assertEqual(result.status_code,409)
-            self.assertNotIn("10.21",result.text)
+            assert_private_amount_absent(self, result, "10.21")
 
     def test_existing_permission_uses_get_only_through_the_installed_operation(self):
         import httpx
