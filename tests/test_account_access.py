@@ -572,7 +572,9 @@ class InstalledOwner(TestCase):
             return self.client.post("/api/allocation-confirm",json=confirmation|changes)
         def resolve(request):
             return self.client.post("/api/allocation-resolve",json=dict(subject=plan["subject"],request=request))
-        funds = SimpleNamespace(source=True,closed_only=True,observed=datetime.now(UTC).isoformat())
+        approvals = account_access.Allowances(reported=4,covering_cash=4)
+        funds = SimpleNamespace(source=True,closed_only=True,observed=datetime.now(UTC).isoformat(),
+                                allowances=approvals)
         from threading import Event
         arrived, release = Event(), Event()
         def delayed_confirmation(*args):
@@ -596,6 +598,11 @@ class InstalledOwner(TestCase):
         with patch.object(self.peer,"read",return_value=funds):
             self.assertEqual(confirm().status_code,409)
             funds.closed_only = False
+            for counts in (None,account_access.Allowances(reported=3,covering_cash=3),
+                           account_access.Allowances(reported=4,covering_cash=3)):
+                funds.allowances = counts
+                self.assertEqual(confirm().status_code,409)
+            funds.allowances = approvals
             self.assertEqual(confirm(plan=plan|dict(fees="0.20")).status_code,409)
             self.assertEqual(confirm(mandate=ref()).status_code,409)
             with patch.object(venue.ControlledPeer,"writer_session",return_value=ref()):
@@ -631,6 +638,7 @@ class InstalledOwner(TestCase):
         receiver = self.app.state.controlled.receiver(subject)
         observation = account_access.read(receiver,subject,"funds")
         observation.closed_only = False
+        observation.allowances = approvals
         def statement(facts):
             with patch.object(self.peer,"read",return_value=facts.model_copy(deep=True)):
                 return self.client.post("/api/account-section",json=dict(plan["subject"],section="funds"))
@@ -645,7 +653,8 @@ class InstalledOwner(TestCase):
                           capacity["instructions_left"]),(6,Decimal("0.10"),4))
         self.assertEqual({r["asset"]:Decimal(r["shares"]) for r in capacity["uncommitted_shares"]},
                          {"12":Decimal("0.75"),"45":Decimal("0.5")})
-        for change in (dict(orders=None),dict(closed_only=True),dict(closed_only=None)):
+        for change in (dict(orders=None),dict(closed_only=True),dict(closed_only=None),dict(allowances=None),
+                       dict(allowances=account_access.Allowances(reported=4,covering_cash=3))):
             self.assertNotIn("controlled_funds",statement(observation.model_copy(update=change)).json())
         changed = observation.model_copy(deep=True)
         changed.orders[0].order_id = "other"
@@ -787,7 +796,8 @@ class InstalledOwner(TestCase):
             return self.client.post("/api/allocation-review",json=plan).json()
         def confirm(review):
             body = dict(request=ref(),reference=review["reference"],plan=plan,mandate=review["controlled"]["mandate"])
-            funds = SimpleNamespace(source=True,closed_only=False,observed=datetime.now(UTC).isoformat())
+            funds = SimpleNamespace(source=True,closed_only=False,observed=datetime.now(UTC).isoformat(),
+                                    allowances=account_access.Allowances(reported=4,covering_cash=4))
             with patch.object(self.peer,"read",return_value=funds):
                 result = self.client.post("/api/allocation-confirm",json=body)
                 self.assertEqual(result.status_code,200)
@@ -804,11 +814,15 @@ class InstalledOwner(TestCase):
         observed = json.loads((root/(row["session"]+".market")).read_text())
         observation = dict(mandate=peer.grant.reference,route=peer.grant.route,wallet=A,operation=row["operation"],
             revision=1,observed=datetime.now(UTC).isoformat(),complete=True,permitted=True,closed_only=False,
+            allowances=dict(reported=4,covering_cash=4),
             cash="12",reserved="3",usable="9",orders=[dict(order_id="outside",asset="12",side="BUY",
                 price="0.50",original="8",matched="2")],holdings=[],debited=[],
             quote=observed["venue"],signals=observed["signals"])
         event = observed["signals"][draft["id"]]
         publish(".wallet",observation|dict(signals={draft["id"]:event|dict(source_ms=peer.grant.activation_ms)}))
+        worker.monitor()
+        self.assertEqual(desk.pending(writer=writer),[])
+        publish(".wallet",observation|dict(allowances=dict(reported=4,covering_cash=3)))
         worker.monitor()
         self.assertEqual(desk.pending(writer=writer),[])
         publish(".wallet",observation)

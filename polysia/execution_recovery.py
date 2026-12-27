@@ -373,9 +373,8 @@ def verify_provider_limits(events,intents,grant,chain=None):
                 require(all(approved[k]==v for k,v in fields.items()) and size==D(approved["order"]["size"])
                         and limit==D(approved["order"]["limit"]) and fee==D(approved["max_fee"]),
                         "Unverified reduction quantity or opening")
-            orders.check_limits(grant, sale, size if sale else amount, D(approved["max_fee"]),used=used,
-                traded=orders.turnover(portfolio(),fills),
-                fees=sum(D(intents[i]["approved"]["max_fee"]) for i in active))
+            room = orders.headroom(grant,portfolio(),fills,used=used,available=D(approved["available"]),unposted=D(0))
+            room.check(sale,size if sale else amount,D(approved["max_fee"]))
             if grant.account_usd is not None:
                 require(used+amount<=D(grant.account_usd),"Account exposure exceeded")
             if approved["origin"]=="copy":

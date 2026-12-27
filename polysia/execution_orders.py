@@ -261,14 +261,16 @@ def allocation_review(peer, body, venue=None):
 
 def verified_funds(provider, subject, active):
     funds = provider.read(subject, "funds", active)
-    require(funds.source and funds.closed_only is False and access.fresh(funds.observed),
-            "Current order commitments and an unrestricted account are required")
+    require(access.collateral_verified(funds),
+            "Current wallet commitments, collateral approvals and unrestricted access are required")
     return funds
 
 
 def controlled_funds(provider, venue, subject, funds, active):
     """Report only a matched, versioned receiver snapshot. This does not authorize an order."""
-    if not funds.source or funds.closed_only is not False:
+    if not active() or not orders.fresh_provider_cash(funds,subject):
+        access.conflict()
+    if not access.collateral_verified(funds):
         return funds
     with connect() as db:
         owner = access.selected(provider,db,subject)
@@ -288,23 +290,14 @@ def controlled_funds(provider, venue, subject, funds, active):
             entries, fills = orders.usage(db,subject.wallet)
             orders.verify_ledger(db,subject,row,grant,entries,writer)
             orders.check_private(peer,subject,private)
-            used, _, available = orders.uncommitted_cash(private,entries,fills)
-            # Display the same worst-case ceilings as admission. Selling a settled
-            # lot can increase wallet cash, never replenish permission to buy.
-            left = grant.entries-len(entries)
-            fee_room = D(grant.fees)-sum(D(a["max_fee"]) for *_,a in entries)
-            ceiling = min(available,D(grant.per_order),D(grant.maximum)-used,D(grant.loss)-used,
-                          D(grant.turnover)-orders.turnover(entries,fills))
-            if grant.account_usd is not None:
-                ceiling = min(ceiling,D(grant.account_usd)-used)
+            room = orders.wallet_headroom(private,grant,entries,fills)
             holdings = {h.asset:D(h.shares) for h in private[1].holdings}
             for asset, shares in private[0].sell_commitments.items():
                 require(holdings.get(asset,D(0)) >= D(shares), "Unverified sale commitments")
                 holdings[asset] -= D(shares)
             funds.controlled_funds = access.ControlledFunds(mandate=grant.reference, revision=revision,
-                available=stamp(available), unposted=stamp(D(private[0].available)-available),
-                debit_limit=stamp(max(D(0),ceiling) if left>0 else D(0)),
-                fee_limit=stamp(max(D(0),fee_room)), instructions_left=max(0,left),
+                available=stamp(room.available), unposted=stamp(room.unposted),
+                debit_limit=stamp(room.debit),fee_limit=stamp(room.fee),instructions_left=room.remaining,
                 uncommitted_shares=[access.Holding(asset=k,shares=stamp(v)) for k,v in holdings.items()])
     except (ValueError,TimeoutError,ConnectionError):
         # A partial receiver must not conceal independently verified provider cash.

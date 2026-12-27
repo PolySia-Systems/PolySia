@@ -97,6 +97,7 @@ class Observation(Strict):
     complete: bool
     permitted: bool
     closed_only: bool
+    allowances: access.Allowances
     cash: access.Money
     usable: access.Money
     reserved: access.Money
@@ -208,7 +209,7 @@ class Receiver:
         r = Observation.model_validate(read(self.row.session,".wallet"))
         require((r.wallet,r.operation,r.mandate,r.route)==
                 (self.row.wallet,self.row.operation,self.grant.reference,self.grant.route)
-                and r.permitted and not r.closed_only and r.complete and access.fresh(r.observed)
+                and r.permitted and not r.closed_only and r.allowances.covers and r.complete and access.fresh(r.observed)
                 and D(r.usable)==D(r.cash)-D(r.reserved), "Unverified usable collateral")
         if self.snapshot is not None:
             require(self.snapshot==r, "Host account version changed")

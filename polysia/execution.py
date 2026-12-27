@@ -122,7 +122,7 @@ def facts(peer, subject, *, corroboration=None):
         def obligations(rows):
             return sorted((o.order_id, o.asset, o.side, D(o.original), D(o.matched), D(o.price))
                           for o in rows)
-        require(corroboration.source and corroboration.closed_only is False
+        require(access.collateral_verified(corroboration)
                 and corroboration.orders is not None and fresh_provider_cash(corroboration, subject)
                 and D(corroboration.source.cash)==D(funds.source.cash)
                 and D(corroboration.source.reserved)==D(funds.source.reserved)
@@ -378,6 +378,45 @@ def uncommitted_cash(private, entries, fills):
     included = reflected(private,entries,fills)
     require(0 <= included <= used, "Unreconciled account postings")
     return used, included, D(private[0].available) - (used - included)
+
+
+@dataclass(frozen=True)
+class Headroom:
+    """One wallet decision for presentation, review and final admission."""
+    available: D
+    unposted: D
+    debit: D
+    fee: D
+    remaining: int
+    sale: D
+
+    def check(self, sale, amount, fee):
+        require(self.remaining>0, "Unresolved or exhausted wallet allowance")
+        require(fee<=self.fee, "Fee allowance")
+        if sale:
+            require(amount<=self.sale, "Reduction would exceed approved turnover")
+        else:
+            require(amount<=self.available, "Insufficient verified spendable cash or instruction ceiling")
+            require(amount<=self.debit, "Intersecting account limit")
+
+
+def headroom(grant, entries, fills, *, used, available, unposted):
+    """A closed BUY still counts toward cumulative spend. A sale never refills its mandate."""
+    remaining = grant.entries-len(entries)
+    turnover_left = D(grant.turnover)-turnover(entries,fills)
+    single = min(D(grant.per_order),turnover_left)
+    cap = min(D(grant.maximum),D(grant.loss))
+    if grant.account_usd is not None:
+        cap = min(cap,D(grant.account_usd))
+    fees = D(grant.fees)-sum((D(a["max_fee"]) for *_,a in entries),D(0))
+    require(remaining>=0 and min(available,unposted,fees)>=0,"Unreconciled wallet capacity")
+    return Headroom(available,unposted,max(D(0),min(available,single,cap-used)) if remaining else D(0),
+                    fees,remaining,max(D(0),single))
+
+
+def wallet_headroom(private, grant, entries, fills):
+    used, included, available = uncommitted_cash(private,entries,fills)
+    return headroom(grant,entries,fills,used=used,available=available,unposted=used-included)
 
 
 @dataclass
@@ -1172,7 +1211,8 @@ def immediate_approval(db, peer, subject, instruction, identity, private, *, pri
     require(not any(a.get("opening") and s!="closed" and a["order"]["asset"]==asset
                     for _,_,s,_,a in others),"Pending reduction")
     exposure = [(a["condition"],a["order"]["asset"],commitment(i,r,fills)) for i,_,_,r,a in others]
-    used, _, available = uncommitted_cash(private,others,fills)
+    room = wallet_headroom(private,grant,others,fills)
+    available = room.available
     fields, rules, spent, count = {}, {}, D(0), 0
     if isinstance(instruction, ManualBuy):
         require(grant.manual and instruction.wallet == subject.wallet and instruction.asset == asset,
@@ -1250,8 +1290,7 @@ def immediate_approval(db, peer, subject, instruction, identity, private, *, pri
         require(not issue,issue)
         issue = policy.protection_issue(rules,debit,size,D(book["tick"]))
         require(not issue,issue)
-    check_limits(grant, sale, size if sale else debit, fee, used=used, traded=turnover(others,fills),
-                 fees=sum(D(r[-1]["max_fee"]) for r in others))
+    room.check(sale,size if sale else debit,fee)
     order = dict(id=identity,asset=asset,side="SELL" if sale else "BUY",size=stamp(size),limit=stamp(limit),book=book,
                  condition=condition,tick=book["tick"],minimum=book["minimum"],neg_risk=quote.neg_risk,
                  protocol=quote.protocol,fee_rate=quote.fee_rate,time_in_force="IOC",

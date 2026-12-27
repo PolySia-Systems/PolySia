@@ -258,6 +258,8 @@ export async function section(query: Query, signal: AbortSignal, expires: string
     verify(
       data.section === "funds" &&
         data.closed_only === false &&
+        data.allowances?.reported === 4 &&
+        data.allowances.covering_cash === 4 &&
         source &&
         data.orders &&
         coverage !== "missing" &&

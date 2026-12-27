@@ -158,6 +158,10 @@ class Allowances(Strict):
     reported: Annotated[int, Field(ge=0, le=4)]
     covering_cash: Annotated[int, Field(ge=0, le=4)]
 
+    @property
+    def covers(self):
+        return self.reported==self.covering_cash==4
+
 
 class ControlledFunds(Strict):
     """The isolated receiver attests cash, postings and inventory at a single version."""
@@ -805,6 +809,12 @@ def reported_allowances(balance):
     observed = [by_address[address] for address in required.intersection(by_address)]
     return Allowances(reported=len(observed),
                       covering_cash=sum(amount >= balance.balance > 0 for amount in observed))
+
+
+def collateral_verified(funds):
+    """Every required spender must independently cover the cash in this observation."""
+    return bool(funds.source and funds.closed_only is False and funds.allowances
+                and funds.allowances.covers and fresh(funds.observed))
 
 
 async def optional_fact(read, service, check):
