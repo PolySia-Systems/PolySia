@@ -673,7 +673,7 @@ def held_snapshot(connection=None):
         sequence, = db.execute("""SELECT relname FROM pg_class
             WHERE oid=pg_get_serial_sequence(%s,'seq')::regclass""", (schema+".execution_events",)).fetchone()
         return (execution_recovery.ledger(db),
-                db.execute("SELECT * FROM account_access ORDER BY operation").fetchall(),
+                [row for row, in db.execute("SELECT to_jsonb(a) FROM account_access a ORDER BY operation")],
                 db.execute("SELECT * FROM read_changes ORDER BY reference").fetchall(),
                 db.execute("SELECT * FROM read_policy").fetchall(),
                 db.execute(sql.SQL("SELECT last_value, is_called FROM {}").format(
@@ -753,7 +753,7 @@ def restrictions(envelope):
     rejected(forged)
     if not second:
         rejected(dict(record, changes=[]))
-        assert sorted(row[-1]["status"] for row in before[1]) == ["readable", "readable", "rejected"]
+        assert sorted(row["evidence"]["status"] for row in before[1]) == ["readable", "readable", "rejected"]
     for field in ("control", "dispatch", "native", "receipt", "approval", "closed", "withheld", "uncertain"):
         changed = deepcopy(record)
         ledger = changed["execution"]

@@ -1105,17 +1105,17 @@ test("scoped account sections reject swapped balances and recover without a new 
   await expect(section.getByRole("definition")).toHaveText(["5.00 pUSD", "0.40 pUSD"])
   expect(lostHistory).toBe(1)
   await expect(orders.getByRole("row")).toHaveCount(5)
-  for (const [index, [side, filled, asset]] of [
-    ["Sell", "0.50 of 1.50", "12"],
-    ["Buy", "2 of 3", "12"],
-    ["Sell", "1 of 1.25", "12"],
-    ["Sell", "0.25 of 0.50", "45"],
+  for (const [index, [id, side, filled, asset]] of [
+    ["sell", "Sell", "0.50 of 1.50", "12"],
+    ["order", "Buy", "2 of 3", "12"],
+    ["sell2", "Sell", "1 of 1.25", "12"],
+    ["sell3", "Sell", "0.25 of 0.50", "45"],
   ].entries()) {
     const cells = orders
       .getByRole("row")
       .nth(index + 1)
       .getByRole("cell")
-    await expect(cells).toHaveText([side + "#" + asset, filled, "0.40"])
+    await expect(cells).toHaveText([`${id} · Origin unknown${side}#${asset}`, filled, "0.40"])
   }
   const audit = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
