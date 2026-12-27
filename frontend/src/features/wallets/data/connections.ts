@@ -62,6 +62,11 @@ export async function offers(signal: AbortSignal) {
   const started = performance.now()
   const { data } = await connections(policy(signal))
   verify(new Set(data.accounts.map((a) => a.wallet)).size === data.accounts.length)
+  if (data.outstanding || data.more_outstanding !== undefined) {
+    verify(data.mode === "provider" && data.outstanding && data.more_outstanding !== undefined)
+    verify(new Set(data.outstanding.map((r) => r.intent)).size === data.outstanding.length)
+    verify(!data.more_outstanding || data.outstanding.length === 64)
+  }
   const verified = instant(data.verified_at)
   verify(verified !== undefined)
   const accounts = data.accounts.map((account) => {
@@ -157,6 +162,18 @@ export async function section(query: Query, signal: AbortSignal, expires: string
         const price = scaled(order.price),
           remaining = scaled(order.original) - scaled(order.matched)
         verify(price > 0n && price < sourceUnit && remaining > 0n)
+        if (order.terms) {
+          const terms = order.terms
+          const created = instant(terms.created)
+          const end = terms.expires === null ? null : instant(terms.expires)
+          verify(created !== undefined && (end === null || (end !== undefined && end > created)))
+          verify(remaining === scaled(terms.remaining))
+          verify(
+            order.side === "BUY"
+              ? terms.unit === "pUSD" && scaled(terms.committed) * sourceUnit === price * remaining
+              : terms.unit === "shares" && scaled(terms.committed) === remaining
+          )
+        }
         if (order.side === "BUY") total += price * remaining
         else sells.set(order.asset, (sells.get(order.asset) ?? 0n) + remaining)
       }

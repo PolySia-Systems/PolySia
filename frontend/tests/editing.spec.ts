@@ -910,6 +910,61 @@ test("a verified changed preview preserves typed inputs and requires review agai
   expect(writes).toMatchObject([{ entry_usd: "7.50", review: "c".repeat(64) }])
 })
 
+test("local removal preserves the original unresolved order while a second wallet stays usable", async ({
+  page,
+}) => {
+  await setup(page)
+  const { scope, account, state, commands } = await accountFixture(page)
+  scope.mode = "provider"
+  const other = {
+    ...account,
+    label: "Bay",
+    wallet: "0x" + "9".repeat(40),
+    session: crypto.randomUUID(),
+    operation: crypto.randomUUID(),
+  }
+  scope.accounts.push(other)
+  const intent = crypto.randomUUID()
+  Object.assign(scope, {
+    outstanding: [{ wallet: account.wallet, intent, status: "uncertain", reserve: "4.000000" }],
+    more_outstanding: false,
+  })
+  state.restored = true
+  state.book = "empty"
+  let removals = 0
+  await page.route("**/api/connection", async (route) => {
+    expect(route.request().postDataJSON()).toEqual({
+      lifetime: scope.lifetime,
+      session: account.session,
+      revision: account.revision,
+      operation: account.operation,
+      wallet: account.wallet,
+      action: "remove",
+    })
+    removals++
+    scope.accounts = [other]
+    await route.fulfill({ json: { ...account, revision: account.revision + 1, status: "revoked" } })
+  })
+  await page.goto("/?tool=wallets")
+  await button(page, "Check account access").click()
+  const warning = page.getByText("Order status unknown. It may still fill.", { exact: true })
+  await expect(warning).toBeVisible()
+  await page.getByText("Harbor", { exact: true }).click()
+  await button(page, "Remove from PolySia").click()
+  await expect(page.getByText(/Financial records stay for recovery/)).toBeVisible()
+  await button(page, "Confirm removal").click()
+  await expect(page.getByText("Harbor", { exact: true })).toHaveCount(0)
+  await page.getByText("Bay", { exact: true }).click()
+  await expect(page.getByRole("heading", { name: "Bay", exact: true })).toBeVisible()
+  await expect(warning).toBeVisible()
+  const risk = page.getByRole("listitem").filter({ hasText: intent })
+  await expect(risk).toContainText(account.wallet)
+  await expect(risk).toContainText("4.000000 pUSD reserved")
+  await expect(risk).not.toContainText(other.wallet)
+  expect(removals).toBe(1)
+  expect(commands).toHaveLength(0)
+})
+
 test("private readings expire independently through clock changes and late recovery", async ({
   page,
 }) => {

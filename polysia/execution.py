@@ -1223,6 +1223,20 @@ def apply_readback(db,subject,identity,approved,reply,*,resolving=False):
     return dict(status=next_status,reserved=stamp(reserve_left),matched=reply.cumulative)
 
 
+def restrict_connection(db, peer, subject, action, active):
+    """Run inside the same admission lock as access removal, even after read expiry."""
+    intervention_lock(db)
+    if not db.execute("SELECT 1 FROM execution_accounts WHERE wallet=%s", (subject.wallet,)).fetchone():
+        return
+    state = position(db, peer, subject, lock=True)
+    revision, config, paused, _, stopped = state
+    if stopped or (paused and action == "pause"):
+        return
+    if config["session"] != subject.session or config["environment"] != "provider":
+        access.conflict()
+    intervene(db, subject.wallet, state, str(uuid4()), revision, action, None, peer.actor, active)
+
+
 def control(peer,subject,reference,revision,action,*,maximum=None):
     """Use the same locked transition for the authorized account and protected host."""
     with connect() as db:

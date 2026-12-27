@@ -14,6 +14,21 @@ from tests.qa_database import database_enabled
 
 
 class Coverage(TestCase):
+    def test_exact_wallet_commitments_include_expiry_and_exclude_owner_credentials(self):
+        peer = Peer()
+        peer.six_places = True
+        pages = peer.orders(peer.accounts[0], lambda: None).list_wallet_open_orders()
+        cash, sells, orders = account_access.page_commitments(pages, A, lambda: None, details=True)
+        from decimal import Decimal
+        self.assertEqual(cash, Decimal("0.4"))
+        self.assertEqual(sells, {"12": Decimal("1.25"), "45": Decimal("0.25")})
+        self.assertEqual(orders[1].terms.unit, "pUSD")
+        self.assertEqual(orders[1].terms.remaining, "1.000000")
+        self.assertEqual(Decimal(orders[1].terms.committed), cash)
+        self.assertIsNone(orders[1].terms.expires)
+        self.assertEqual(orders[0].terms.unit, "shares")
+        self.assertNotIn("nested-must-not-leak", repr(orders))
+
     def test_idle_credential_erasure_without_a_request(self):
         peer = account_access.Provider()
         self.addCleanup(peer.close)
@@ -360,6 +375,49 @@ class InstalledOwner(TestCase):
                 self.assertEqual(self.change(paused, action).status_code, 403)
             self.assertEqual(self.directory()["accounts"], [paused])
         self.assertEqual(self.change(paused, "resume").status_code, 200)
+
+    def test_removing_an_account_stops_unsent_work_and_preserves_uncertain_reserve(self):
+        from psycopg.types.json import Jsonb
+        from polysia import execution
+        from tests.account_peer import B
+
+        self.peer.fence = execution.restrict_connection
+        wallet = "0x99999999" + uuid4().hex
+        first, other = self.add(wallet), self.add(B)
+        def cleanup():
+            with connect() as db:
+                for table in ("execution_events", "execution_intents", "execution_accounts"):
+                    db.execute("DELETE FROM " + table + " WHERE wallet=%s", (wallet,))
+        self.addCleanup(cleanup)
+        policy = dict(wallet=wallet, network="Polygon", environment="provider", strategies={},
+                      session=first["session"], signer=first["signer"], reference=str(uuid4()), maximum="8.00")
+        keys = {}
+        with connect() as db:
+            db.execute("INSERT INTO execution_accounts VALUES(%s,%s,%s,1,%s,false,1,false)",
+                       (wallet, self.lifetime, self.peer.actor, Jsonb(policy)))
+            for status in ("uncertain", "reserved"):
+                identity, instruction = str(uuid4()), str(uuid4())
+                keys[status] = identity
+                approved = dict(origin="manual", environment="provider", wallet=wallet,
+                                subject=self.subject(first), instruction=dict(wallet=wallet,id=instruction),
+                                source_action=instruction, order=dict(id=identity))
+                db.execute("INSERT INTO execution_intents VALUES(%s,%s,NULL,%s,%s,4,%s)",
+                           (identity, wallet, instruction, status, Jsonb(approved)))
+        self.assertEqual(len(self.directory()["outstanding"]), 2)
+        self.assertEqual(self.change(first, "remove").status_code, 200)
+        directory = self.directory()
+        self.assertEqual(directory["accounts"], [other])
+        self.assertEqual(directory["outstanding"], [dict(wallet=wallet, intent=keys["uncertain"],
+                                                         status="uncertain",reserve="4.000000")])
+        self.assertNotIn(first["session"], self.peer._grants)
+        self.assertIn(other["session"], self.peer._grants)
+        self.add(wallet)
+        self.assertEqual(self.directory()["outstanding"], directory["outstanding"])
+        with connect() as db:
+            self.assertEqual(db.execute("SELECT paused,stopped,generation FROM execution_accounts WHERE wallet=%s",
+                                        (wallet,)).fetchone(), (True,True,2))
+            self.assertEqual(db.execute("SELECT status,reserve FROM execution_intents WHERE id=%s",
+                                        (keys["reserved"],)).fetchone(), ("withheld",0))
 
     def test_failed_grant_storage_leaves_no_identity_or_secret(self):
         with patch("polysia.account_access.store", side_effect=OSError):

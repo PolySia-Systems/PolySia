@@ -41,12 +41,21 @@ class Access(Identity):
     revision: Revision
 
 
+class Outstanding(Strict):
+    wallet: Address
+    intent: Identifier
+    status: Literal["reserved", "uncertain", "partial", "disputed", "settling"]
+    reserve: Money
+
+
 class Directory(Strict):
     verified_at: Time
     exercises: Annotated[list[Address], Field(max_length=16)] = None
     lifetime: Identifier
     mode: Literal["isolated", "provider"]
     accounts: Annotated[list[Access], Field(max_length=16)]
+    outstanding: Annotated[list[Outstanding], Field(max_length=64)] = None
+    more_outstanding: bool = None
 
 
 class Subject(Strict):
@@ -109,6 +118,17 @@ class History(SectionEvidence):
     count: Annotated[int, Field(ge=0)]
 
 
+class OrderTerms(Strict):
+    market: ledger.Text
+    outcome: ledger.Text
+    kind: ledger.Text
+    created: Time
+    expires: Time | None
+    remaining: Money
+    committed: ledger.Exact
+    unit: Literal["pUSD", "shares"]
+
+
 class OpenOrder(Strict):
     order_id: Annotated[str, Field(min_length=1, max_length=256)] = None
     side: Literal["BUY","SELL"]
@@ -116,6 +136,7 @@ class OpenOrder(Strict):
     price: Money
     original: Money
     matched: Money
+    terms: OrderTerms = None
 
 
 class AccountSection(Subject):
@@ -131,7 +152,8 @@ class AccountSection(Subject):
     holdings: Annotated[list[Holding], Field(max_length=100)]
     history_count: Annotated[int, Field(ge=0)] | None
     portfolio_usdc: ledger.Exact | None = None
-    positions: Annotated[list[ledger.PositionLine], Field(max_length=200)] = None
+    positions: Annotated[list[ledger.PositionLine], Field(max_length=300)] = None
+    redeemable_covered: bool = None
     closed_covered: bool = None
     movements: Annotated[list[ledger.Movement], Field(max_length=800)] = None
     trades: Annotated[list[ledger.TradeLeg], Field(max_length=512)] = None
@@ -257,7 +279,7 @@ def commitments(client, wallet, check, *, identified=None):
     return page_commitments(client.list_wallet_open_orders(), wallet, check, identified=identified)
 
 
-def page_commitments(pages, wallet, check, *, identified=None):
+def page_commitments(pages, wallet, check, *, identified=None, details=False):
     seen = set()
     orders, sells = [], {}
     reserved = Decimal(0)
@@ -279,11 +301,20 @@ def page_commitments(pages, wallet, check, *, identified=None):
                 return None
             seen.add(order.id)
             asset = str(order.asset_id)
+            remaining = order.original_size - order.size_matched
+            info = {}
+            if details:
+                info["terms"] = OrderTerms(
+                    market=str(order.condition_id), outcome=order.outcome, kind=order.order_type,
+                    created=ledger.stamp(order.created_at),
+                    expires=ledger.stamp(order.expires_at) if order.expires_at else None,
+                    remaining=exact(remaining),
+                    committed=exact(remaining * order.price if order.side == "BUY" else remaining),
+                    unit="pUSD" if order.side == "BUY" else "shares")
             orders.append(OpenOrder(order_id=order.id, asset=asset, side=str(order.side), price=format(order.price, "f"),
-                                  original=format(order.original_size, "f"), matched=format(order.size_matched, "f")))
+                                  original=format(order.original_size, "f"), matched=format(order.size_matched, "f"), **info))
             if identified is not None:
                 identified[order.id] = orders[-1]
-            remaining = order.original_size - order.size_matched
             if order.side == "BUY":
                 reserved += remaining * order.price
             else:
@@ -383,7 +414,8 @@ class Provider:
 
     actor = "workspace-owner"
 
-    def __init__(self):
+    def __init__(self, *, fence=None):
+        self.fence = fence
         self._grants = {}
         self._timers = {}
         self._lock = RLock()
@@ -436,6 +468,25 @@ class Provider:
                 entry.status = "expired"
             accounts.append(entry)
         return Directory(verified_at=now.isoformat(), lifetime=instance, mode="provider", accounts=accounts)
+
+    def obligations(self, db, scope):
+        # Execution records are independent of installed read connections and survive removal.
+        rows = db.execute("""SELECT i.wallet, i.id::text, i.status, i.reserve
+                FROM execution_intents i JOIN execution_accounts a USING(wallet)
+                WHERE a.owner_ref=%s AND a.lifetime=%s AND i.approved->>'environment'='provider'
+                AND i.status NOT IN ('closed', 'withheld')
+                ORDER BY (i.status='uncertain') DESC, i.wallet, i.id LIMIT 65""",
+                (self.actor, scope.lifetime)).fetchall()
+        scope.outstanding = [Outstanding(wallet=w, intent=i, status=s, reserve=exact(r))
+                             for w,i,s,r in rows[:64]]
+        scope.more_outstanding = len(rows)>64
+
+    def restrict(self, db, subject, action, active):
+        if self.fence:
+            self.fence(db, self, subject, action, active)
+        elif db.execute("SELECT 1 FROM execution_accounts WHERE wallet=%s AND NOT stopped",
+                        (subject.wallet,)).fetchone():
+            conflict()
 
     def enroll(self, body, active):
         verifier = None
@@ -490,6 +541,7 @@ class Provider:
                 if previous:
                     if not body.replace or selected(self, db, body.replace) != previous:
                         conflict()
+                    self.restrict(db, body.replace, "stop", active)
                 elif body.replace or len(scope.accounts) >= 16:
                     conflict()
                 entry = Access(
@@ -521,10 +573,13 @@ class Provider:
                 if entry.status != "readable" or entry.paused == (subject.action == "pause"):
                     conflict()
                 entry.paused = not entry.paused
+                if entry.paused:
+                    self.restrict(db, subject, "pause", active)
                 store(db, self, subject, entry, entry.status)
                 return entry
             if subject.action not in ("remove", "disconnect"):
                 conflict()
+            self.restrict(db, subject, "stop", active)
             self.discard(entry.session)
             store(db, self, subject, entry, "revoked")
             if subject.action == "remove":
@@ -589,11 +644,12 @@ async def statement(grant, section, row, check, result):
             pages = await public_sdk.wallet_orders(service)
             closed = await public_sdk.closed_only(service)
         result["closed_only"] = closed
-        matched = page_commitments(pages, wallet, check)
+        matched = page_commitments(pages, wallet, check, details=True)
         if matched is not None:
             reserved, sells, orders = matched
-            if reserved.as_tuple().exponent < -6:
+            if reserved != reserved.quantize(Decimal("0.000001")):
                 return
+            reserved = reserved.quantize(Decimal("0.000001"))
             result.update(source=Funds(wallet=wallet, session=row.session, observed=result["observed"],
                                        cash=result["balance"], reserved=exact(reserved), currency="pUSD"),
                           orders=orders, sell_commitments={key: exact(amount) for key, amount in sells.items()})
@@ -612,14 +668,22 @@ async def statement(grant, section, row, check, result):
                 result.update(coverage="complete", holdings=[
                     Holding(asset=line.asset, shares=line.shares) for line in current])
             check()
+            redeemable, redeemed_scope = await ledger.wallet_pages(
+                client.list_positions(user=wallet, status="REDEEMABLE", full_history=True, page_size=100),
+                check, wallet, positions=True)
+            if any(line.state != "REDEEMABLE" for line in redeemable):
+                conflict()
+            check()
             closed, covered = await ledger.wallet_pages(
-                client.list_positions(user=wallet, status="CLOSED", include_archived=True, page_size=100),
+                client.list_positions(user=wallet, status="CLOSED", full_history=True, include_archived=True, page_size=100),
                 check, wallet, positions=True)
             if any(line.state != "CLOSED" for line in closed):
                 conflict()
-            if {r.asset for r in current}.intersection(r.asset for r in closed):
-                covered = False
-            result.update(positions=current + closed, closed_covered=covered)
+            positions = current + redeemable + closed
+            if len({r.asset for r in positions}) != len(positions):
+                covered = redeemed_scope = False
+                result.update(coverage="partial", holdings=[])
+            result.update(positions=positions, closed_covered=covered, redeemable_covered=redeemed_scope)
             check()
             try:
                 value = await client.get_portfolio_value(user=wallet)

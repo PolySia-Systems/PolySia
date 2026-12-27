@@ -604,6 +604,43 @@ export function Connections({
         <Skeleton className="h-24" role="status" aria-label="Checking connection options" />
       ) : (
         <Card>
+          {!!scope.outstanding?.length && (
+            <Alert className="m-4">
+              <div className="grid gap-2 min-w-0 wrap-anywhere">
+                <h2>Unresolved orders across accounts</h2>
+                <p>
+                  Changing or removing access does not cancel these orders. Check each original
+                  wallet at Polymarket before acting again. Keep the intent ID for recovery.
+                </p>
+                <ul className="grid gap-2">
+                  {scope.outstanding.map((order) => (
+                    <li key={order.intent}>
+                      <strong>
+                        {order.status === "uncertain"
+                          ? "Order status unknown. It may still fill."
+                          : order.status}
+                      </strong>
+                      <div>
+                        Wallet <code>{order.wallet}</code> · {order.reserve} pUSD reserved
+                      </div>
+                      <div>
+                        Intent <code>{order.intent}</code>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+                {scope.more_outstanding && <p>Additional records require operator review.</p>}
+                <a
+                  className="underline"
+                  target="_blank"
+                  rel="noreferrer"
+                  href="https://polymarket.com/portfolio"
+                >
+                  Check the original account at Polymarket
+                </a>
+              </div>
+            </Alert>
+          )}
           {scope.mode === "provider" && (
             <ExistingAccount key={row?.session ?? "add"} connection={connection} />
           )}

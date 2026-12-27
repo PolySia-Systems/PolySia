@@ -12,6 +12,7 @@ const views = {
   activity: "Wallet activity",
   trades: "Signer trades",
   open: "Open positions",
+  redeemable: "Redeemable positions",
   closed: "Closed positions",
 }
 
@@ -24,14 +25,16 @@ export function Statement({ facts: { cash, held, past, historyRetained } }: { fa
   function includes(...fields: (string | null | undefined)[]) {
     return !search || fields.some((value) => value?.toLowerCase().includes(search))
   }
-  const positions = view === "open" || view === "closed"
+  const positions = view === "open" || view === "closed" || view === "redeemable"
   const section = positions ? held : past
   const complete =
     view === "trades"
       ? past?.signer_covered
-      : view === "closed"
-        ? held?.closed_covered
-        : section?.coverage === "complete"
+      : view === "redeemable"
+        ? held?.redeemable_covered
+        : view === "closed"
+          ? held?.closed_covered
+          : section?.coverage === "complete"
   const results =
     view === "activity"
       ? past?.movements
@@ -129,7 +132,7 @@ export function Statement({ facts: { cash, held, past, historyRetained } }: { fa
         : held?.positions
             ?.filter(
               (r) =>
-                r.state === (view === "open" ? "OPEN" : "CLOSED") &&
+                r.state === view.toUpperCase() &&
                 includes(r.asset, r.market, r.condition, r.outcome)
             )
             .map((r) => (

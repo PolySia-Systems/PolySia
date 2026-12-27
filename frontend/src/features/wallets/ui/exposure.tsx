@@ -214,6 +214,29 @@ export function Exposure({
                     </TableCell>
                     <TableCell data-label="Shares filled">
                       {formatDecimal(o.matched)} of {formatDecimal(o.original)}
+                      {o.terms && (
+                        <Collapsible>
+                          <CollapsibleTrigger>Order details</CollapsibleTrigger>
+                          <CollapsibleContent className="whitespace-normal wrap-anywhere">
+                            <p>
+                              Live · {o.terms.kind} · {o.terms.outcome}
+                            </p>
+                            <p>
+                              Condition <code>{o.terms.market}</code>
+                            </p>
+                            <p>
+                              {o.terms.remaining} shares remaining · {o.terms.committed}{" "}
+                              {o.terms.unit} committed before fees
+                            </p>
+                            <p>Opened {utc(o.terms.created)}</p>
+                            <p>
+                              {o.terms.expires
+                                ? "Expires " + utc(o.terms.expires)
+                                : "No expiry reported"}
+                            </p>
+                          </CollapsibleContent>
+                        </Collapsible>
+                      )}
                     </TableCell>
                     <TableCell data-label="pUSD / share">{formatDecimal(o.price)}</TableCell>
                   </TableRow>

@@ -489,9 +489,13 @@
             "items": {
               "$ref": "#/components/schemas/PositionLine"
             },
-            "maxItems": 200,
+            "maxItems": 300,
             "title": "Positions",
             "type": "array"
+          },
+          "redeemable_covered": {
+            "title": "Redeemable Covered",
+            "type": "boolean"
           },
           "revision": {
             "exclusiveMaximum": 2147483647.0,
@@ -3761,6 +3765,18 @@
             ],
             "title": "Mode",
             "type": "string"
+          },
+          "more_outstanding": {
+            "title": "More Outstanding",
+            "type": "boolean"
+          },
+          "outstanding": {
+            "items": {
+              "$ref": "#/components/schemas/Outstanding"
+            },
+            "maxItems": 64,
+            "title": "Outstanding",
+            "type": "array"
           },
           "verified_at": {
             "format": "date-time",
@@ -7067,6 +7083,9 @@
             ],
             "title": "Side",
             "type": "string"
+          },
+          "terms": {
+            "$ref": "#/components/schemas/OrderTerms"
           }
         },
         "required": [
@@ -7077,6 +7096,76 @@
           "matched"
         ],
         "title": "OpenOrder",
+        "type": "object"
+      },
+      "OrderTerms": {
+        "additionalProperties": false,
+        "properties": {
+          "committed": {
+            "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+            "title": "Committed",
+            "type": "string"
+          },
+          "created": {
+            "format": "date-time",
+            "title": "Created",
+            "type": "string"
+          },
+          "expires": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires"
+          },
+          "kind": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Kind",
+            "type": "string"
+          },
+          "market": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Market",
+            "type": "string"
+          },
+          "outcome": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Outcome",
+            "type": "string"
+          },
+          "remaining": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Remaining",
+            "type": "string"
+          },
+          "unit": {
+            "enum": [
+              "pUSD",
+              "shares"
+            ],
+            "title": "Unit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "market",
+          "outcome",
+          "kind",
+          "created",
+          "expires",
+          "remaining",
+          "committed",
+          "unit"
+        ],
+        "title": "OrderTerms",
         "type": "object"
       },
       "Outcome": {
@@ -7517,6 +7606,45 @@
           "subtotal"
         ],
         "title": "Outcomes",
+        "type": "object"
+      },
+      "Outstanding": {
+        "additionalProperties": false,
+        "properties": {
+          "intent": {
+            "format": "uuid",
+            "title": "Intent",
+            "type": "string"
+          },
+          "reserve": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Reserve",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "reserved",
+              "uncertain",
+              "partial",
+              "disputed",
+              "settling"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "wallet": {
+            "pattern": "^0x[0-9a-fA-F]{40}$",
+            "title": "Wallet",
+            "type": "string"
+          }
+        },
+        "required": [
+          "wallet",
+          "intent",
+          "status",
+          "reserve"
+        ],
+        "title": "Outstanding",
         "type": "object"
       },
       "Overlap": {

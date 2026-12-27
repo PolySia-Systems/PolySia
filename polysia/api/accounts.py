@@ -24,6 +24,8 @@ def connections(request: Request):
     peer = authorized(request)
     with connect() as db:
         directory = access.directory(peer, db)
+        if isinstance(peer, access.Provider):
+            peer.obligations(db, directory)
         if getattr(request.app.state, "execution_peer", None) is peer:
             directory.exercises = [row.wallet for row in directory.accounts
                                    if row.status=="readable" and not row.paused and peer.controls(row)]
