@@ -121,10 +121,6 @@ export default function Builder({
           <p className="mt-1 text-sm text-muted-foreground">
             Predictions · Simulated USD · Inactive drafts
           </p>
-          <p className="text-sm text-muted-foreground">
-            A joint Live review supports fixed amounts held to resolution. Shared Forward uses
-            simulated cash and requires later-sale strategies.
-          </p>
         </div>
         <div className="flex items-center flex-wrap gap-2 @max-[36rem]:w-full @max-[36rem]:justify-between">
           <Button variant="ghost" onClick={() => document.getElementById("saved-drafts")?.focus()}>

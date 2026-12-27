@@ -127,6 +127,13 @@ export function ActivationReview({
           )}
         </div>
         <DraftSummary draft={saved} mode="live" />
+        <div className="flex flex-wrap gap-2">
+          <Button onClick={action.close}>Back to saved drafts</Button>
+          <Button variant="outline" onClick={action.tryShadow}>
+            <FlaskConical aria-hidden />
+            Try in Shadow
+          </Button>
+        </div>
         {!controlledWallet && (
           <FundingReview
             key={saved.id + saved.terms_id}
@@ -135,13 +142,6 @@ export function ActivationReview({
             reviewAccount={reviewAccount}
           />
         )}
-        <div className="flex flex-wrap gap-2">
-          <Button onClick={action.close}>Back to saved drafts</Button>
-          <Button variant="outline" onClick={action.tryShadow}>
-            <FlaskConical aria-hidden />
-            Try in Shadow
-          </Button>
-        </div>
         <Collapsible>
           <CollapsibleTrigger>Saved simulation assumptions</CollapsibleTrigger>
           <CollapsibleContent>

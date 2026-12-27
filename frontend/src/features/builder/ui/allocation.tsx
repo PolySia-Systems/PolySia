@@ -19,7 +19,8 @@ export function FundingReview(props: Props) {
       <p>
         Review fixed entries held to resolution for one or more leaders. Real trading requires a
         qualified writer, verified funding, regional eligibility and a separate mandate. This
-        installation supports read-only planning.
+        installation supports read-only planning. Shared Forward uses simulated cash and requires
+        later-sale strategies.
       </p>
       <Button
         className="w-fit"
