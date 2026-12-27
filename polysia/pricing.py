@@ -23,6 +23,14 @@ SETTLEMENT_SECONDS = 60
 SETTLEMENT_MS = SETTLEMENT_SECONDS * 1000
 
 
+def immediate_spend(nominal, limit):
+    """CLOB immediate buys sign quote cents. Nominal shares are a preview only."""
+    if not (0 < nominal <= MAX_AMOUNT and nominal == nominal.quantize(CENT)
+            and 0 < limit < 1 and limit == limit.quantize(D("0.0001"))):
+        raise ValueError("Unsupported immediate order precision")
+    return (nominal * limit).quantize(CENT, rounding=ROUND_DOWN)
+
+
 def open_cost(lot):
     if not lot or Decimal(lot["shares"]) <= 0:
         return Fraction(0)

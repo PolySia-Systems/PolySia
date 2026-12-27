@@ -128,6 +128,35 @@ def observation(peer,leader,**changes):
     return run.Venue.model_validate(fields | changes)
 
 
+class SignedOrder(TestCase):
+    def test_receipt_uses_the_reviewed_unit_and_preserves_the_isolated_cap(self):
+        order = dict(side="BUY", size="10", limit="0.50", book={"tick":"0.01"})
+        review = dict(environment="isolated", order=order, reserve="5.05", max_fee="0.05")
+        def filled(size, price, fee="0.05"):
+            return dict(cancelled=False, result=dict(events=["OrderSubmitted","OrderFilled"],
+                status="FILLED", fills=[dict(trade_id="a", size=size, price=price, fee=fee)]))
+
+        improved = filled("12.50","0.40")
+        self.assertIn("a",run.native_fills(review, filled("10","0.50")))
+        with self.assertRaises(run.Withheld):
+            run.native_fills(review, improved)
+        signed = dict(order, signed=dict(unit="pUSD",amount="5.00"),time_in_force="IOC")
+        venue = dict(environment="provider", quantity_bound=False, cash_min="1")
+        checked = dict(review, environment="provider", order=signed, venue=venue)
+        result = run.native_fills(checked, improved)
+        self.assertEqual(run.trade_cost(order, *result["a"]), D("5.05"))
+        self.assertEqual(run.remaining_signed(checked, result),0)
+        for invalid in [filled("12.60","0.40"), filled("10","0.51"), filled("10","0.50","0.06")]:
+            with self.assertRaises(run.Withheld):
+                run.native_fills(checked, invalid)
+        for changed in [dict(venue=dict(venue,quantity_bound=True)),dict(venue=dict(venue,cash_min="5.01")),
+                        dict(order=dict(signed, signed=dict(unit="shares",amount="10"))),
+                        dict(order=dict(signed,time_in_force="GTC")),dict(reserve="5.04")]:
+            with self.assertRaises(run.Withheld):
+                run.native_fills(checked | changed, improved)
+        self.assertEqual(run.pricing.immediate_spend(D("10.01"),D("0.509")),D("5.09"))
+
+
 @skipUnless(database_enabled("POLYSIA_TEST_DATABASE"),"isolated account and order records")
 class Execution(TestCase):
     def setUp(self):
@@ -1619,6 +1648,41 @@ print(json.dumps([report.model_dump(),quote.model_dump()]))
             self.assertIsNone(observed_difference(first,other|changes)[0])
         self.assertEqual(observed_difference(first,other),(D("-10"),[]))
         self.assertEqual(observed_difference(first,dict(other,value="200.000001")),(D("0.000001"),[]))
+
+    def test_lost_reply_across_wallet_switch_and_reconciliation_restart(self):
+        from polysia import shadow_match_worker
+        other = Receiver()
+        self.addCleanup(self.cleanup,other)
+        b = prepare(other,self.drafts)
+        other.venue = observation(other,self.leader)
+        control = run.reserve(other,b,self.key,other.venue)
+        run.dispatch(other,b,control)
+        baseline = run.inspect(other,b,activity=True)
+        identity = self.reserve()
+        self.peer.lost = True
+        with self.assertRaises(TimeoutError):
+            run.dispatch(self.peer,self.subject,identity)
+        self.assertEqual(run.inspect(other,b,activity=True),baseline)
+        shadow_match_worker.shutdown()
+        held = run.inspect(self.peer,self.subject,activity=True)
+        self.assertEqual((held.orders[0].status,held.committed),("uncertain","2.777500"))
+        with self.assertRaises(run.Withheld):
+            run.dispatch(self.peer,self.subject,identity)
+        reply = self.peer.orders_seen[identity]
+        reply["terminal"] = True
+        for fill in reply["fills"]:
+            fill.update(state="confirmed",balance_verified=True)
+        for _ in range(2):
+            run.reconcile(self.peer,self.subject,identity)
+        final = run.inspect(self.peer,self.subject,activity=True)
+        self.assertEqual((final.orders[0].status,D(final.committed)),("closed",D("1.01")))
+        self.assertEqual((self.peer.admissions,other.admissions),([identity],[control]))
+        self.assertEqual(run.inspect(other,b,activity=True).orders,baseline.orders)
+        with connect() as db:
+            journal = [kind for kind, in db.execute(
+                "SELECT evidence->>'kind' FROM execution_events WHERE wallet=%s AND intent=%s",
+                (self.subject.wallet,identity))]
+        self.assertEqual([journal.count(k) for k in ("approved","dispatch","fill","settled")],[1]*4)
 
     def test_lost_partial_pause_restart_and_terminal_void(self):
         p,s = self.peer,self.subject

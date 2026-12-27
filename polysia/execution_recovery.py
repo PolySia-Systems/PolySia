@@ -64,6 +64,7 @@ def commitment(row, events, venues):
                     and D(entry["cumulative"]) == sum(D(f["quantity"]) for f in fills.values()),
                     "Inconsistent absolute order coverage.")
             orders.verify_coverage(native, posted, entry["terminal"])
+            orders.remaining_signed(approval, posted)
             latest = entry
         elif kind == "conflict":
             require(not correcting and not (conflict and conflict["requires_resolution"]),

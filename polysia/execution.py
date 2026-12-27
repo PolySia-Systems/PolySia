@@ -1033,8 +1033,41 @@ def trade_cost(order, quantity, price, charge):
     return debit.quantize(pricing.MICRO)
 
 
+def signed_quantity(approved):
+    """Return the unit and bound guaranteed by the reviewed route, never a receipt hint."""
+    order = approved["order"]
+    quantity = D(order["size"])
+    if approved.get("environment") != "provider":
+        require("signed" not in order, "Isolated orders require the original share bound")
+        return "shares", quantity
+    require(approved["venue"]["environment"] == "provider"
+            and order.get("time_in_force") == "IOC" and order["side"] in ("BUY", "SELL"),
+            "Unverified venue or order type")
+    quote = order["side"] == "BUY"
+    if quote:
+        require(approved["venue"].get("quantity_bound") is False,
+                "A hard quantity cap cannot be guaranteed on an immediate buy")
+        amount = pricing.immediate_spend(quantity, D(order["limit"]))
+        require(amount > 0 and amount >= D(approved["venue"]["cash_min"])
+                and amount + D(approved["max_fee"]) <= D(approved["reserve"]),
+                "Signed spend and fee exceed the approved debit or miss the minimum")
+    else:
+        amount = quantity
+    unit = "pUSD" if quote else "shares"
+    require(order.get("signed") == {"unit":unit, "amount":stamp(amount)},
+            "Signed amount differs from the original review")
+    return unit, amount
+
+
+def remaining_signed(approved, trades):
+    unit, amount = signed_quantity(approved)
+    used = sum((q*p if unit == "pUSD" else q for q, p, _ in trades.values()), D(0))
+    require(used <= amount, "Execution exceeds the signed amount")
+    return amount - used
+
+
 def native_fills(approved, receipt):
-    """Check the isolated IOC lifecycle. Its completion is not a settlement receipt."""
+    """Check normalized IOC units and events. Completion is not a settlement receipt."""
     order = approved["order"]
     try:
         result = receipt["result"]
@@ -1045,9 +1078,7 @@ def native_fills(approved, receipt):
     except (KeyError, TypeError, ValueError) as error:
         raise Withheld("Invalid native receipt") from error
     trades = {f.trade_id: (D(f.size), D(f.price), D(f.fee)) for f in fills}
-    quantity = sum(q for q, _, _ in trades.values())
-    size = D(order["size"])
-    cancelled = quantity < size
+    cancelled = remaining_signed(approved, trades) > 0
     expected = ["OrderSubmitted"]
     if events[:1] == ["OrderInitialized"]:
         expected.insert(0, "OrderInitialized")
@@ -1056,7 +1087,7 @@ def native_fills(approved, receipt):
     expected.extend(["OrderFilled"] * len(fills))
     if cancelled:
         expected.append("OrderCanceled")
-    require(len(trades) == len(fills) and quantity <= size
+    require(len(trades) == len(fills)
             and sum(fee for _, _, fee in trades.values()) <= D(approved["max_fee"])
             and events == expected and receipt.get("cancelled") is cancelled
             and result.get("status") == ("CANCELED" if cancelled else "FILLED"),
@@ -1111,7 +1142,7 @@ def apply_readback(db,subject,identity,approved,reply,*,resolving=False):
             subject.wallet,subject.session,identity,order["asset"]),
             "Wrong order scope")
     require(reply.conclusive and len({f.trade for f in reply.fills})==len(reply.fills)
-            and sum((D(f.size) for f in reply.fills),D(0))==D(reply.cumulative)<=D(order["size"]),
+            and sum((D(f.size) for f in reply.fills),D(0))==D(reply.cumulative),
             "Order or trade coverage incomplete")
     owner = db.execute("""SELECT intent::text FROM execution_events WHERE wallet=%s
         AND evidence->>'kind'='order' AND evidence->>'venue_order'=%s AND intent<>%s LIMIT 1""",
@@ -1139,6 +1170,7 @@ def apply_readback(db,subject,identity,approved,reply,*,resolving=False):
         require(not known["terminal"] or (reply.terminal and
                 D(known["cumulative"])==D(reply.cumulative)), "Terminal order evidence changed")
     posted = {f.trade: (D(f.size), D(f.price), D(f.fee)) for f in reply.fills}
+    remaining_signed(approved, posted)
     costs = {key: trade_cost(order, *values) for key, values in posted.items()}
     verify_coverage(native, posted, reply.terminal)
     cost = sum(costs.values(), D(0))
