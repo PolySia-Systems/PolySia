@@ -57,6 +57,10 @@ async function setup(page: Page) {
         return r.continue()
       case "/api/workspace":
         return r.fulfill({ json: data })
+      case "/api/order-attention":
+        expect(req.method()).toBe("GET")
+        expect(new URL(req.url()).search).toBe("")
+        return r.fulfill({ json: { pending: false } })
       case "/api/explore-board":
         return r.fulfill({ json: board })
       case "/api/preview":
