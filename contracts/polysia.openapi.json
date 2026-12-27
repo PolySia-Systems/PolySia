@@ -452,7 +452,7 @@
             "items": {
               "$ref": "#/components/schemas/Movement"
             },
-            "maxItems": 800,
+            "maxItems": 100,
             "title": "Movements",
             "type": "array"
           },
@@ -3036,9 +3036,20 @@
             "items": {
               "$ref": "#/components/schemas/Revision"
             },
-            "maxItems": 32,
+            "maxItems": 100,
             "title": "Changes",
             "type": "array"
+          },
+          "corrections": {
+            "minimum": 0.0,
+            "title": "Corrections",
+            "type": "integer"
+          },
+          "index": {
+            "maximum": 21474836.0,
+            "minimum": 0.0,
+            "title": "Index",
+            "type": "integer"
           },
           "reason": {
             "enum": [
@@ -3051,6 +3062,16 @@
             "title": "Reason",
             "type": "string"
           },
+          "records": {
+            "minimum": 0.0,
+            "title": "Records",
+            "type": "integer"
+          },
+          "snapshot": {
+            "format": "uuid",
+            "title": "Snapshot",
+            "type": "string"
+          },
           "through": {
             "format": "date-time",
             "title": "Through",
@@ -3058,8 +3079,12 @@
           }
         },
         "required": [
+          "snapshot",
+          "index",
           "through",
           "reason",
+          "records",
+          "corrections",
           "changes"
         ],
         "title": "Coverage",
@@ -5780,6 +5805,28 @@
         "title": "HistoricalTiming",
         "type": "object"
       },
+      "HistoryPage": {
+        "additionalProperties": false,
+        "properties": {
+          "index": {
+            "maximum": 21474836.0,
+            "minimum": 0.0,
+            "title": "Index",
+            "type": "integer"
+          },
+          "snapshot": {
+            "format": "uuid",
+            "title": "Snapshot",
+            "type": "string"
+          }
+        },
+        "required": [
+          "snapshot",
+          "index"
+        ],
+        "title": "HistoryPage",
+        "type": "object"
+      },
       "Holder": {
         "additionalProperties": false,
         "properties": {
@@ -7783,6 +7830,16 @@
             "format": "uuid",
             "title": "Lifetime",
             "type": "string"
+          },
+          "page": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HistoryPage"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "revision": {
             "exclusiveMaximum": 2147483647.0,

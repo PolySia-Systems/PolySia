@@ -60,12 +60,19 @@ def change(request: Request, body: access.Decision):
 
 class Panel(access.Subject):
     section: access.Section
+    page: access.ledger.HistoryPage | None = None
 
 
 @router.post("/account-section", **operation("accountSection", "private-read", response_model=access.AccountSection))
 def section(request: Request, body: Panel):
-    subject = access.Subject(**body.model_dump(exclude={"section"}))
-    return access.read(authorized(request), subject, body.section, active=getattr(request.state, "owner_active", None))
+    subject = access.Subject(**body.model_dump(exclude={"section","page"}))
+    peer = authorized(request)
+    active = getattr(request.state, "owner_active", None)
+    if body.page:
+        if body.section != "history" or not isinstance(peer, access.Provider):
+            raise HTTPException(400)
+        return peer.read(subject, body.section, active, page=body.page)
+    return access.read(peer, subject, body.section, active=active)
 
 
 def isolated(request, operation, body):

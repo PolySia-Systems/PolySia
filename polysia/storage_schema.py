@@ -13,6 +13,17 @@ SCHEMA_VERSION = 15
 INTENT_SCOPE = """
 ALTER TABLE account_access ADD COLUMN activity jsonb
     CHECK(activity IS NULL OR (jsonb_typeof(activity)='object' AND activity->>'wallet'=wallet) IS TRUE);
+CREATE TABLE account_history (
+    origin uuid NOT NULL REFERENCES account_access(operation) ON DELETE CASCADE,
+    reference text NOT NULL, version bigint NOT NULL CHECK(version>0),
+    occurred bigint NOT NULL, observed timestamp with time zone NOT NULL,
+    event jsonb NOT NULL CHECK((event->>'reference'=reference) IS TRUE),
+    current boolean NOT NULL, scan uuid,
+    PRIMARY KEY (origin,reference,version)
+);
+CREATE UNIQUE INDEX current_movement ON account_history(origin,reference) WHERE current;
+CREATE INDEX history_page ON account_history(origin,occurred DESC,reference) WHERE current;
+CREATE INDEX history_changes ON account_history(origin,observed DESC,reference) WHERE version>1;
 ALTER TABLE execution_accounts DROP CONSTRAINT execution_accounts_policy_check,
     ADD CONSTRAINT execution_permission CHECK ((
         policy->>'wallet'=wallet AND policy->>'network'='Polygon'
@@ -202,6 +213,8 @@ REQUIRED_COLUMNS = {
                              booked_at="timestamp with time zone", evidence="jsonb"),
     "account_access": dict(operation="uuid", lifetime="uuid", wallet="text", actor="text", evidence="jsonb",
                            activity="jsonb"),
+    "account_history": dict(origin="uuid", reference="text", version="bigint", occurred="bigint",
+                            observed="timestamp with time zone", event="jsonb", current="boolean", scan="uuid"),
     "read_policy": dict(singleton="boolean", revision="integer", caps="jsonb", traffic="jsonb", held="boolean"),
     "read_changes": dict(reference="uuid", revision="integer", evidence="jsonb"),
     "schema_metadata": dict(revision="integer", instance_id="uuid"),
@@ -239,6 +252,7 @@ REQUIRED_KEYS = {
     ("execution_events", ("seq",)),
     ("execution_events", ("reference","wallet")),
     ("account_access", ("operation",)),
+    ("account_history", ("origin","reference","version")),
     ("read_policy", ("singleton",)),
     ("read_changes", ("reference",)),
     ("schema_metadata", ("revision",)),

@@ -13,7 +13,7 @@ const coverage = {
   continuing: "More pages remain. The next refresh continues this window.",
   interrupted: "Refresh interrupted. Earlier activity may be missing.",
   ambiguous: "Overlapping or conflicting records need review at Polymarket.",
-  capacity: "The local history limit was reached. Check earlier records at Polymarket.",
+  capacity: "The provider limited this window. Check missing records at Polymarket.",
 }
 const views = {
   activity: "Wallet activity",
@@ -23,8 +23,12 @@ const views = {
   closed: "Closed positions",
 }
 
-export function Statement({ facts: { cash, held, past, historyRetained } }: { facts: Facts }) {
+export function Statement({ facts }: { facts: Facts }) {
+  const { cash, held, historyRetained, pageIndex, older, pageFailed, readPage } = facts
   const [view, choose] = useState<keyof typeof views>("activity")
+  const past = view === "activity" && pageIndex ? older : facts.past
+  const summary = facts.past?.activity_window
+  const total = summary ? Math.ceil(Math.max(summary.records, summary.corrections) / 100) : 0
   const [query, filter] = useState("")
   const [size, more] = useState(8)
   const id = useId()
@@ -173,6 +177,48 @@ export function Statement({ facts: { cash, held, past, historyRetained } }: { fa
       aria-labelledby={id}
     >
       <h2 id={id}>Account statement</h2>
+      {view === "activity" && summary && total > 1 && (
+        <div className="flex items-center flex-wrap gap-2">
+          <Button
+            variant="outline"
+            disabled={!pageIndex}
+            onClick={() => {
+              readPage(pageIndex - 1)
+              more(8)
+            }}
+          >
+            Newer
+          </Button>
+          <p>
+            Page {pageIndex + 1} of {total} · {summary.records} records · {summary.corrections}{" "}
+            corrections
+          </p>
+          <Button
+            variant="outline"
+            disabled={pageIndex + 1 >= total}
+            onClick={() => {
+              readPage(pageIndex + 1)
+              more(8)
+            }}
+          >
+            Older
+          </Button>
+          {!!pageIndex && (
+            <Button
+              variant="ghost"
+              onClick={() => {
+                readPage(0)
+                more(8)
+              }}
+            >
+              Latest activity
+            </Button>
+          )}
+          {pageFailed && (
+            <p role="alert">Page unavailable. Return to latest activity and refresh.</p>
+          )}
+        </div>
+      )}
       {held?.portfolio_usdc != null && (
         <p>
           Portfolio · <MetricValue value={held.portfolio_usdc} kind="amount" /> USDC ·{" "}
@@ -256,9 +302,13 @@ export function Statement({ facts: { cash, held, past, historyRetained } }: { fa
         {!results
           ? "Waiting for verified records."
           : results.length +
-            " matching records · " +
+            (view === "activity" && total > 1
+              ? " matching records on this page · "
+              : " matching records · ") +
             (complete
-              ? "End of this feed"
+              ? view === "activity" && pageIndex + 1 < total
+                ? "More pages available"
+                : "End of this feed"
               : "Partial coverage. Additional or ambiguous events may be missing.")}
       </p>
       <ul className="divide-y [&>li]:py-3 wrap-anywhere tabular-nums [&_code]:select-all">

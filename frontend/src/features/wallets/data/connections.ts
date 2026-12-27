@@ -120,10 +120,22 @@ export async function section(query: Query, signal: AbortSignal, expires: string
     verify(data.section === "history" && movements && trades && signer_covered !== undefined)
     verify(new Set(movements.map((m) => m.reference)).size === movements.length)
     verify(new Set(trades.map((t) => JSON.stringify([t.trade, t.order]))).size === trades.length)
-    verify(data.history_count === null || movements.length === data.history_count)
+    if (!data.activity_window)
+      verify(
+        !query.page && (data.history_count === null || movements.length === data.history_count)
+      )
     verify(movements.every((m) => instant(m.occurred) !== undefined))
     if (data.activity_window) {
-      const { through, reason, changes } = data.activity_window
+      const { through, reason, changes, index, records, corrections, snapshot } =
+        data.activity_window
+      const count = (total: number) => Math.min(100, Math.max(0, total - index * 100))
+      verify(
+        index === (query.page?.index ?? 0) &&
+          (!query.page || snapshot === query.page.snapshot) &&
+          movements.length === count(records) &&
+          changes.length === count(corrections) &&
+          (data.history_count === null || records === data.history_count)
+      )
       const cutoff = instant(through)
       verify(cutoff !== undefined && cutoff <= verified)
       verify((reason === "terminal") === (coverage === "complete"))

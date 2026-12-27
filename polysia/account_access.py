@@ -155,7 +155,7 @@ class AccountSection(Subject):
     positions: Annotated[list[ledger.PositionLine], Field(max_length=300)] = None
     redeemable_covered: bool = None
     closed_covered: bool = None
-    movements: Annotated[list[ledger.Movement], Field(max_length=800)] = None
+    movements: Annotated[list[ledger.Movement], Field(max_length=ledger.PAGE)] = None
     activity_window: ledger.Coverage = None
     trades: Annotated[list[ledger.TradeLeg], Field(max_length=512)] = None
     signer_covered: bool = None
@@ -596,7 +596,7 @@ class Provider:
                            (self.actor, subject.lifetime, entry.wallet))
             return entry
 
-    def read(self, subject, section, active):
+    def read(self, subject, section, active, *, page=None):
         def check():
             if not active():
                 conflict()
@@ -617,15 +617,25 @@ class Provider:
         previous = None
         if section == "history":
             with connect() as db:
-                record = db.execute("""SELECT activity FROM account_access
-                    WHERE actor=%s AND lifetime=%s AND wallet=%s AND operation=%s""",
+                record = db.execute("""SELECT activity FROM account_access a
+                    WHERE actor=%s AND lifetime=%s AND wallet=%s AND operation=%s
+                    AND (activity IS NULL OR EXISTS (SELECT FROM account_access p
+                        WHERE p.operation::text=a.activity->>'origin'
+                        AND (p.actor,p.lifetime,p.wallet)=(a.actor,a.lifetime,a.wallet)))""",
                     (self.actor, subject.lifetime, subject.wallet, row.operation)).fetchone()
                 if not record:
                     conflict()
                 if record[0]:
                     previous = ledger.Checkpoint.model_validate(record[0])
         try:
-            checkpoint = public_sdk.protected_read(verified_statement(grant, section, row, check, result, previous))
+            if page:
+                if not previous or previous.snapshot != page.snapshot or not fresh(previous.observed):
+                    conflict()
+                public_sdk.protected_read(public_sdk.revalidate(grant, check))
+                result.update(observed=previous.observed, trades=[], signer_covered=False)
+                batch = None
+            else:
+                batch = public_sdk.protected_read(verified_statement(grant, section, row, check, result, previous))
         except public_sdk.AccountRefused:
             self.discard(row.session)
             conflict()
@@ -645,20 +655,24 @@ class Provider:
                 ledger.trace(db, row.wallet, subject.lifetime, result["trades"])
             if check() != row or not fresh(result["observed"]):
                 conflict()
-        report = AccountSection(**result, verified_at=datetime.now(UTC).isoformat())
-        if section == "history" and checkpoint and checkpoint != previous:
+        if section == "history" and (batch or page):
             with connect() as db:
                 current = selected(self, db, subject, locked=True)
                 if current != row or not active() or not fresh(result["observed"]):
                     conflict()
-                changed = db.execute("""UPDATE account_access SET activity=%s
-                    WHERE operation=%s AND actor=%s AND lifetime=%s AND wallet=%s
-                    AND activity IS NOT DISTINCT FROM %s""",
-                    (Jsonb(checkpoint.model_dump()), row.operation, self.actor, subject.lifetime, subject.wallet,
-                     Jsonb(previous.model_dump()) if previous else None))
-                if changed.rowcount != 1:
+                if not db.execute("""SELECT 1 FROM account_access WHERE operation=%s
+                        AND activity IS NOT DISTINCT FROM %s FOR UPDATE""",
+                        (row.operation,Jsonb(previous.model_dump()) if previous else None)).fetchone():
                     raise private_failure()
-        return report
+                if batch:
+                    ledger.apply_batch(db,batch)
+                    db.execute("UPDATE account_access SET activity=%s WHERE operation=%s",
+                               (Jsonb(batch.state.model_dump()),row.operation))
+                ledger.history_page(db,previous if page else batch.state,result,page.index if page else 0)
+                if not active() or not self._grant(row) or not fresh(result["observed"]):
+                    conflict()
+                return AccountSection(**result, verified_at=datetime.now(UTC).isoformat())
+        return AccountSection(**result, verified_at=datetime.now(UTC).isoformat())
 
 
 async def verified_statement(grant, section, row, check, result, previous):
@@ -726,11 +740,7 @@ async def statement(grant, section, row, check, result, previous):
             except (TimeoutError, TransportError, RateLimitError, UnexpectedResponseError):
                 pass
         else:
-            checkpoint, window = await ledger.catch_up(client, wallet, previous, result["observed"], check)
-            rows = checkpoint.rows if checkpoint else []
-            result.update(movements=rows, activity_window=window)
-            if window.reason == "terminal":
-                result.update(coverage="complete", history_count=len(rows))
+            checkpoint = await ledger.catch_up(client, wallet, previous, result["observed"], check, row.operation)
             check()
             async with public_sdk.account_reader(check, grant) as service:
                 trades, covered = await ledger.collect(

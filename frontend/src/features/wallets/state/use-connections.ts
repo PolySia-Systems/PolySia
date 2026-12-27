@@ -191,7 +191,8 @@ function useSection(
   scope: string,
   row: api.Access,
   section: api.Query["section"],
-  enabled: boolean
+  enabled: boolean,
+  page?: api.Query["page"]
 ) {
   const query = {
     lifetime: scope,
@@ -199,6 +200,7 @@ function useSection(
     session: row.session,
     wallet: row.wallet,
     section,
+    ...(page ? { page } : {}),
   }
   return useQuery({
     enabled,
@@ -214,13 +216,21 @@ export function useAccount(lifetime: string, row: api.Access, enabled: boolean, 
   const funds = useSection(lifetime, row, "funds", enabled)
   const positions = useSection(lifetime, row, "positions", enabled)
   const history = useSection(lifetime, row, "history", enabled)
+  const [selected, setPage] = useState<api.Query["page"]>()
+  const snapshot = history.data?.activity_window?.snapshot
+  const page = selected && selected.snapshot === snapshot ? selected : undefined
+  const archive = useSection(lifetime, row, "history", enabled && !!page, page ?? null)
   const activity = useActivityRead(
     { wallet: row.wallet, session: row.session, lifetime, revision: row.revision },
     enabled && exercise
   )
-  const blocked = [funds, positions, history, ...(exercise ? [activity] : [])].some((r) =>
-    api.scopeLost(r.error)
-  )
+  const blocked = [
+    funds,
+    positions,
+    history,
+    ...(page ? [archive] : []),
+    ...(exercise ? [activity] : []),
+  ].some((r) => api.scopeLost(r.error))
   useEffect(() => {
     if (enabled && blocked) {
       void client.cancelQueries({ queryKey: ["account-section"] })
@@ -230,6 +240,7 @@ export function useAccount(lifetime: string, row: api.Access, enabled: boolean, 
   const freshFunds = useCurrent(funds.data?.validUntil)
   const freshPositions = useCurrent(positions.data?.validUntil)
   const freshHistory = useCurrent(history.data?.validUntil)
+  const freshArchive = useCurrent(archive.data?.validUntil)
   function latest(query: typeof funds, current: boolean) {
     if (enabled && current && !query.error && !blocked) return query.data
   }
@@ -239,6 +250,10 @@ export function useAccount(lifetime: string, row: api.Access, enabled: boolean, 
     cash: latest(funds, freshFunds),
     held: latest(positions, freshPositions),
     past: enabled && freshHistory && !blocked ? history.data : undefined,
+    pageIndex: page?.index ?? 0,
+    older: page && freshHistory ? latest(archive, freshArchive) : undefined,
+    pageFailed: !!page && !!archive.error,
+    readPage: (index: number) => setPage(snapshot && index ? { snapshot, index } : undefined),
     historyRetained: !!history.error && freshHistory && !blocked,
     waiting: funds.isPending,
     reading: positions.isPending,

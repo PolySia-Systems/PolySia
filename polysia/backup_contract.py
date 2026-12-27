@@ -39,7 +39,13 @@ BEGIN
                OR evidence->>'wallet' IS DISTINCT FROM wallet
                OR evidence->>'permission' IS DISTINCT FROM 'read'
                OR activity IS NOT NULL AND (activity->>'wallet' IS DISTINCT FROM wallet
-                    OR jsonb_typeof(activity->'rows') IS DISTINCT FROM 'array'))
+                    OR NOT EXISTS (SELECT FROM public.account_access origin
+                        WHERE origin.operation::text=account_access.activity->>'origin'
+                        AND (origin.lifetime,origin.actor,origin.wallet)=
+                            (account_access.lifetime,account_access.actor,account_access.wallet))))
+       OR EXISTS (SELECT FROM public.account_history GROUP BY origin,reference
+            HAVING count(*) FILTER(WHERE current)<>1 OR max(version)<>count(*)
+            OR max(version) FILTER(WHERE current)<>max(version))
        OR EXISTS (SELECT FROM public.read_changes
             WHERE evidence->'request'->>'reference' IS DISTINCT FROM reference::text
                OR evidence->>'resulting_revision' IS DISTINCT FROM revision::text)

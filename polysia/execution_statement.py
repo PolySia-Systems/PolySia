@@ -1,11 +1,14 @@
 """Bounded read-side projections. Never infer a submission channel from a wallet event."""
 from collections import defaultdict
+from dataclasses import dataclass
+from uuid import uuid4
 from datetime import UTC, datetime
 from decimal import Decimal
 from hashlib import sha256
 import json
 from typing import Annotated, Literal
 
+from psycopg.types.json import Jsonb
 from pydantic import Field, ValidationError
 
 from polysia.errors import Failure, WorkspaceError
@@ -57,22 +60,45 @@ class Revision(Strict):
     current: Movement
 
 
-class Coverage(Strict):
+Reason = Literal["terminal", "continuing", "interrupted", "ambiguous", "capacity"]
+PAGE = 100
+
+
+class HistoryPage(Strict):
+    snapshot: Identifier
+    index: Annotated[int, Field(ge=0, le=21474836)]
+
+
+class Coverage(HistoryPage):
     through: Instant
-    reason: Literal["terminal", "continuing", "interrupted", "ambiguous", "capacity"]
-    changes: Annotated[list[Revision], Field(max_length=32)]
+    reason: Reason
+    records: Annotated[int, Field(ge=0)]
+    corrections: Annotated[int, Field(ge=0)]
+    changes: Annotated[list[Revision], Field(max_length=PAGE)]
 
 
 class Checkpoint(Strict):
-    """Private projection for one wallet. Never store authorization or the raw provider page."""
+    """Private scan metadata. Event bodies and revisions live in the indexed journal."""
     wallet: Address
+    origin: Identifier
+    snapshot: Identifier
+    scan: Identifier
     start: int
     end: int
-    rows: Annotated[list[Movement], Field(max_length=800)]
-    changes: Annotated[list[Revision], Field(max_length=32)]
+    observed: Instant
     cursor: Annotated[str, Field(min_length=1, max_length=4096)] | None
-    pending: Annotated[list[str], Field(max_length=800)]
     visited: Annotated[list[str], Field(max_length=128)]
+    reason: Reason
+    records: int
+    corrections: int
+
+
+@dataclass
+class Batch:
+    state: Checkpoint
+    rows: list[Movement]
+    recent: list[Movement]
+    resumed: bool
 
 
 def epoch(value):
@@ -82,91 +108,178 @@ def epoch(value):
     return int(instant.timestamp())
 
 
-async def catch_up(client, wallet, previous, observed, check):
-    """Use a fixed UTC window through every continuation and overlap the next refresh by one day."""
+def decode_page(page, wallet, start, end):
+    rows = []
+    for item in page.items:
+        if not item.wallet or item.wallet.lower() != wallet:
+            reject()
+        row = movement(item)
+        if not row or not start <= epoch(row.occurred) <= end:
+            return None
+        rows.append(row)
+    if len(rows) > PAGE or len({r.reference for r in rows}) != len(rows):
+        return None
+    return rows
+
+
+async def catch_up(client, wallet, previous, observed, check, operation):
+    """Budget four pages. During backfill reserve one for the independently advancing head."""
     now = epoch(observed)
     if previous:
-        if previous.wallet != wallet or previous.end > now:
+        if (previous.wallet != wallet or not 1 <= previous.start <= previous.end <= now
+                or epoch(previous.observed) > now):
             reject()
         state = previous.model_copy(deep=True)
         if not state.cursor:
-            state.start, state.end = max(1, state.end - 86400), now
-            state.pending, state.visited = [], []
+            state.start = max(1, state.end - 86400) if state.reason == "terminal" else state.start
+            state.end, state.visited, state.scan = now, [], str(uuid4())
+        state.observed = observed
     else:
-        state = Checkpoint(wallet=wallet, start=1, end=now, rows=[], changes=[], cursor=None,
-                           pending=[], visited=[])
-    rows = {r.reference: r for r in state.rows}
-    if (len(rows) != len(state.rows) or not 1 <= state.start <= state.end
-            or not set(state.pending) <= rows.keys()):
-        reject()
-    pages = activity_pages(client, wallet, state.start, state.end, state.cursor)
-    progress = "interrupted"
-    saved = previous
+        state = Checkpoint(wallet=wallet, origin=operation, snapshot=str(uuid4()), scan=str(uuid4()),
+            start=1, end=now, observed=observed, cursor=None, visited=[], reason="interrupted",
+            records=0, corrections=0)
+    batch = Batch(state, [], [], bool(state.cursor))
+    state.reason = "interrupted"
+    head = now == state.end
+    budget = 4
+    if not head:
+        budget -= 1
+        try:
+            async for page in activity_pages(client, wallet, state.end+1, now, None):
+                check()
+                rows = decode_page(page, wallet, state.end+1, now)
+                batch.recent = rows or []
+                head = (rows is not None and not page.limit_reached
+                        and not page.has_more and page.next_cursor is None)
+                break
+        except RequestRejectedError as error:
+            if error.status in (401,403):
+                raise
+        except (TimeoutError, ConnectionError, PolymarketError):
+            pass
     try:
-        async for page in pages:
+        async for page in activity_pages(client, wallet, state.start, state.end, state.cursor):
             check()
             if page.limit_reached:
-                progress = "capacity"
+                state.reason = "capacity"
                 break
-            for item in page.items:
-                if not item.wallet or item.wallet.lower() != wallet:
-                    reject()
-                row = movement(item)
-                if (not row or row.reference in state.pending
-                        or not state.start <= epoch(row.occurred) <= state.end):
-                    progress = "ambiguous"
-                    break
-                prior = rows.get(row.reference)
-                if prior and prior != row:
-                    if len(state.changes) == 32 or prior.occurred != row.occurred:
-                        progress = "ambiguous"
-                        break
-                    state.changes.append(Revision(observed=observed, prior=prior, current=row))
-                if not prior and len(rows) == 800:
-                    progress = "capacity"
-                    break
-                rows[row.reference] = row
-                state.pending.append(row.reference)
-            if progress != "interrupted":
-                break
-            state.rows = sorted(rows.values(), key=lambda item: epoch(item.occurred), reverse=True)
-            if not page.has_more:
-                if page.next_cursor is not None or any(
-                        epoch(r.occurred) >= state.start and r.reference not in state.pending for r in state.rows):
-                    progress = "ambiguous"
-                    break
-                state.cursor, state.pending, state.visited = None, [], []
-                saved, progress = state, "terminal"
+            rows = decode_page(page, wallet, state.start, state.end)
+            if rows is None:
+                state.reason = "ambiguous"
                 break
             cursor = page.next_cursor
+            if not page.has_more:
+                if cursor is not None:
+                    state.reason = "ambiguous"
+                    break
+                batch.rows.extend(rows)
+                state.cursor, state.visited = None, []
+                state.reason = "terminal" if head else "continuing"
+                break
             if not cursor or len(cursor) > 4096 or not cursor.isprintable():
-                progress = "ambiguous"
+                state.reason = "ambiguous"
                 break
             key = sha256(cursor.encode()).hexdigest()
-            if key in state.visited or len(state.visited) >= 128:
-                progress = "ambiguous"
+            if key in state.visited:
+                state.reason = "ambiguous"
                 break
-            state.visited.append(key)
+            batch.rows.extend(rows)
+            # Bound cursor metadata independently of the journal. Earlier economic
+            # rows are still checked against the scan by their durable reference.
+            state.visited = [*state.visited[-127:], key]
             state.cursor = cursor
-            saved = state.model_copy(deep=True)
-            if len(state.visited) % 4 == 0:
-                progress = "continuing"
+            budget -= 1
+            if not budget:
+                state.reason = "continuing"
                 break
     except RequestRejectedError as error:
         if error.status in (401,403):
             raise
-        if error.status == 400 and previous and previous.cursor:
-            # Retain known rows. Discard the invalid cursor and request full coverage again.
-            saved = previous.model_copy(update={"cursor": None, "pending": [], "visited": [], "start": 1, "end": 1})
+        if error.status == 400:
+            state.cursor, state.visited = None, []
     except (TimeoutError, ConnectionError, PolymarketError):
         pass
-    end = saved.end if saved and saved.end > 1 else state.end
-    if (progress == "terminal" and previous and not previous.cursor and previous.end > 1
-            and now - previous.end < 3600 and saved.rows == previous.rows):
-        # A quiet refresh need not rewrite the snapshot. The next overlap starts from durable progress.
-        saved = previous
-    return saved, Coverage(through=datetime.fromtimestamp(end, UTC).isoformat(),
-                           reason=progress, changes=saved.changes if saved else [])
+    return batch
+
+
+def apply_batch(db, batch):
+    """Publish a bounded batch and its cursor atomically under the account lock."""
+    state = batch.state
+    old = set()
+    incoming = {}
+    collisions = set()
+    for row in batch.rows + batch.recent:
+        if row.reference in incoming:
+            collisions.add(row.reference)
+        incoming[row.reference] = row
+    if batch.rows:
+        old.update(r.reference for r in batch.rows)
+    prior = {ref:(event, version, scan) for ref,event,version,scan in db.execute(
+        """SELECT reference,event,version,scan::text FROM account_history
+           WHERE origin=%s AND current AND reference=ANY(%s)""", (state.origin, list(incoming)))}
+    additions, unchanged, superseded = [], [], []
+    for ref, row in incoming.items():
+        event, version, scan = prior.get(ref, (None, 0, None))
+        if (ref in collisions or (ref in old and scan == state.scan)
+                or (event and event["occurred"] != row.occurred)):
+            state.reason = "ambiguous"
+            continue
+        data = row.model_dump()
+        if event == data:
+            if ref in old and (state.cursor or batch.resumed):
+                unchanged.append(ref)
+            continue
+        if event:
+            superseded.append(ref)
+        additions.append((state.origin,ref,version+1,epoch(row.occurred),state.observed,
+                          Jsonb(data),state.scan if ref in old else None))
+    if unchanged:
+        db.execute("""UPDATE account_history SET scan=%s WHERE origin=%s AND current
+                      AND reference=ANY(%s)""", (state.scan,state.origin,unchanged))
+    if superseded:
+        db.execute("""UPDATE account_history SET current=false WHERE origin=%s AND current
+                      AND reference=ANY(%s)""", (state.origin,superseded))
+    if additions:
+        with db.cursor() as cursor:
+            cursor.executemany("""INSERT INTO account_history
+                (origin,reference,version,occurred,observed,event,scan,current)
+                VALUES (%s,%s,%s,%s,%s,%s,%s,true)""", additions)
+        state.snapshot = str(uuid4())
+        state.records += len(additions)-len(superseded)
+        state.corrections += len(superseded)
+    if state.reason == "terminal":
+        if db.execute("""SELECT 1 FROM account_history WHERE origin=%s AND current AND
+                occurred BETWEEN %s AND %s AND scan IS DISTINCT FROM %s
+                AND reference<>ALL(%s) LIMIT 1""",
+                (state.origin,state.start,state.end,state.scan,list(old))).fetchone():
+            state.reason = "ambiguous"
+        else:
+            state.end = epoch(state.observed)
+    if state.reason in ("ambiguous","capacity"):
+        # Never silently step across an unverified interval.
+        state.cursor, state.visited = None, []
+
+
+def history_page(db, state, result, index=0):
+    offset = PAGE*index
+    if offset and offset >= max(state.records,state.corrections):
+        reject()
+    rows = db.execute("""SELECT event FROM account_history WHERE origin=%s AND current
+        ORDER BY occurred DESC,reference LIMIT %s OFFSET %s""",(state.origin,PAGE,offset)).fetchall()
+    changes = db.execute("""SELECT c.observed,p.event,c.event FROM account_history c
+        JOIN account_history p ON p.origin=c.origin AND p.reference=c.reference AND p.version=c.version-1
+        WHERE c.origin=%s AND c.version>1 ORDER BY c.observed DESC,c.reference LIMIT %s OFFSET %s""",
+        (state.origin,PAGE,offset)).fetchall()
+    if (len(rows)!=min(PAGE,max(0,state.records-offset))
+            or len(changes)!=min(PAGE,max(0,state.corrections-offset))):
+        reject()
+    result.update(movements=[Movement.model_validate(row[0]) for row in rows],
+        activity_window=Coverage(through=datetime.fromtimestamp(state.end,UTC).isoformat(),
+            reason=state.reason, snapshot=state.snapshot, index=index,
+            records=state.records, corrections=state.corrections, changes=[
+                Revision(observed=t.isoformat(),prior=a,current=b) for t,a,b in changes]))
+    if state.reason=="terminal":
+        result.update(coverage="complete", history_count=state.records)
 
 
 class CopyLink(Strict):

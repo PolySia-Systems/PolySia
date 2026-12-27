@@ -460,6 +460,80 @@ class InstalledOwner(TestCase):
         self.assertEqual(self.change(linked, "remove").status_code, 200)
         self.assertEqual(self.directory()["accounts"], [other])
 
+    def test_wallet_head_progresses_across_archive_and_correction_boundaries(self):
+        import asyncio
+        import httpx
+        from polysia import public_sdk as sdk, execution_statement as ledger
+
+        clock = 1797206500
+        factory = httpx.AsyncClient
+        calls = []
+
+        def movement(index, timestamp):
+            return dict(proxy_wallet=wallet, timestamp=timestamp, transaction_hash=f"0x{index:064x}",
+                type="TRADE", condition_id="0x"+"2"*64,token_id="7",side="BUY",size="10",
+                usdc_size="4.00",price="0.4",outcome="Yes",outcome_index=0,title="Test",slug="test")
+
+        def read(request):
+            self.assertEqual((request.method,request.url.path),("GET","/v2/activity"))
+            params = request.url.params
+            cursor = int(params.get("cursor","0"))
+            start,end = int(params["start"]),int(params["end"])
+            chosen = [item for item in data if start <= item["timestamp"] <= end]
+            calls.append((cursor,end))
+            more = cursor+100 < len(chosen)
+            page = dict(has_more=more, next_cursor=str(cursor+100) if more else None)
+            return httpx.Response(200,json=dict(data=chosen[cursor:cursor+100],pagination=page))
+
+        async def visit(prior, now):
+            observed = datetime.fromtimestamp(now,UTC).isoformat()
+            async with sdk.public_client() as client:
+                return await ledger.catch_up(client,wallet,prior,observed,lambda:None,row["operation"])
+
+        def fake(**opts):
+            return factory(**opts,transport=httpx.MockTransport(read),trust_env=False)
+
+        for initial, corrections in ((799,0),(800,0),(801,0),(48,32),(48,33),(150,115)):
+            with self.subTest(initial=initial, corrections=corrections):
+                wallet = "0xaa111111"+uuid4().hex
+                row = self.add(wallet)
+                data = [movement(i+1,clock-10-i) for i in range(initial)]
+                new = movement(initial+2,clock+11)
+                prior = None
+                with patch.object(httpx,"AsyncClient",side_effect=fake), \
+                        patch.object(sdk,"Metered",side_effect=lambda transport,*_:transport):
+                    for step in range(6):
+                        if step==2:
+                            for item in data[:corrections]:
+                                item["usdc_size"] = "4.01"
+                            data.insert(0,new)
+                        calls.clear()
+                        batch = asyncio.run(visit(prior,clock+step*10))
+                        self.assertLessEqual(len(calls),4)
+                        with connect() as db:
+                            ledger.apply_batch(db,batch)
+                            result = {}
+                            ledger.history_page(db,batch.state,result)
+                        prior = ledger.Checkpoint.model_validate_json(batch.state.model_dump_json())
+                        if step>=2:
+                            self.assertEqual(result["movements"][0].transaction,new["transaction_hash"])
+                            self.assertNotIn(prior.reason,("capacity","ambiguous"))
+                self.assertEqual((prior.records,prior.corrections),(initial+1,corrections))
+                with connect() as db:
+                    rows, edits = [], []
+                    for index in range(initial//100+1):
+                        page = {}
+                        ledger.history_page(db,prior,page,index)
+                        rows.extend(page["movements"])
+                        edits.extend(page["activity_window"].changes)
+                self.assertEqual([r.transaction for r in rows],[r["transaction_hash"] for r in data])
+                self.assertEqual(len(edits),corrections)
+                self.assertTrue(all((e.prior.amount_usdc,e.current.amount_usdc)==("4.00","4.01") for e in edits))
+                self.assertEqual(self.change(row,"remove").status_code,200)
+                with connect() as db:
+                    self.assertFalse(db.execute("SELECT 1 FROM account_history WHERE origin=%s",
+                                                (row["operation"],)).fetchone())
+
     def test_wallet_checkpoint_survives_reentry_but_never_removal(self):
         from contextlib import asynccontextmanager
         from decimal import Decimal
@@ -506,7 +580,16 @@ class InstalledOwner(TestCase):
         self.assertEqual(second["history_count"],1)
         self.assertEqual(second["movements"][0]["amount_usdc"],"3.01")
         self.assertEqual(second["activity_window"]["changes"][0]["prior"],first["movements"][0])
+        request = dict(self.subject(replacement),section="history",
+                       page=dict(snapshot=second["activity_window"]["snapshot"],index=0))
+        page = self.client.post("/api/account-section",json=request)
+        self.assertEqual(page.status_code,200)
+        self.assertEqual(page.json()["movements"],second["movements"])
+        self.assertEqual(len(windows),2)
+        request["page"]["snapshot"] = first["activity_window"]["snapshot"]
+        self.assertEqual(self.client.post("/api/account-section",json=request).status_code,409)
         self.assertEqual(self.change(replacement,"remove").status_code,200)
+        self.assertEqual(self.client.post("/api/account-section",json=request).status_code,409)
         self.assertEqual(statement(self.add(wallet))["activity_window"]["changes"],[])
         self.assertEqual(windows[-1]["start"],1)
 
