@@ -118,7 +118,7 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
-      - name: Save the exact product for eligible merges or manual qualification
+      - name: Retain the tested product for same-repository changes or manual qualification
         id: bundle
         if: >-
           github.event_name == 'workflow_dispatch' ||
@@ -129,7 +129,9 @@ jobs:
           set -euo pipefail
           if [[ -n $BASE ]]; then
             kind=$(python3 -c 'from tests.ci.reuse import scope; import os; print(scope(os.environ["BASE"], "HEAD"))')
-            if [[ $kind != product ]]; then exit 0; fi
+            # Retention alone never qualifies a merge for reuse. Combined changes
+            # still require the complete protected workflow on their own revision.
+            if [[ $kind == docs ]]; then exit 0; fi
           fi
           test "$(docker image inspect -f '{{.Id}}' polysia-ci-tested-app)" = "$APP_IMAGE"
           mkdir "$RUNNER_TEMP/candidate"
