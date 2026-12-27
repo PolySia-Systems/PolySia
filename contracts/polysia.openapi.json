@@ -372,6 +372,9 @@
       "AccountSection": {
         "additionalProperties": false,
         "properties": {
+          "activity_window": {
+            "$ref": "#/components/schemas/Coverage"
+          },
           "available": {
             "anyOf": [
               {
@@ -3025,6 +3028,42 @@
         "maximum": 512.0,
         "minimum": 0.0,
         "type": "integer"
+      },
+      "Coverage": {
+        "additionalProperties": false,
+        "properties": {
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/Revision"
+            },
+            "maxItems": 32,
+            "title": "Changes",
+            "type": "array"
+          },
+          "reason": {
+            "enum": [
+              "terminal",
+              "continuing",
+              "interrupted",
+              "ambiguous",
+              "capacity"
+            ],
+            "title": "Reason",
+            "type": "string"
+          },
+          "through": {
+            "format": "date-time",
+            "title": "Through",
+            "type": "string"
+          }
+        },
+        "required": [
+          "through",
+          "reason",
+          "changes"
+        ],
+        "title": "Coverage",
+        "type": "object"
       },
       "CreateBookmark": {
         "additionalProperties": false,
@@ -8084,6 +8123,21 @@
             "title": "Condition",
             "type": "string"
           },
+          "current_value": {
+            "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+            "title": "Current Value",
+            "type": "string"
+          },
+          "entry_cost": {
+            "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+            "title": "Entry Cost",
+            "type": "string"
+          },
+          "entry_fees": {
+            "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+            "title": "Entry Fees",
+            "type": "string"
+          },
           "mark": {
             "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
             "title": "Mark",
@@ -8148,6 +8202,9 @@
           "state",
           "shares",
           "average",
+          "entry_cost",
+          "entry_fees",
+          "current_value",
           "mark",
           "realized",
           "unrealized",
@@ -11370,6 +11427,29 @@
           "review"
         ],
         "title": "ReviewedReplay",
+        "type": "object"
+      },
+      "Revision": {
+        "additionalProperties": false,
+        "properties": {
+          "current": {
+            "$ref": "#/components/schemas/Movement"
+          },
+          "observed": {
+            "format": "date-time",
+            "title": "Observed",
+            "type": "string"
+          },
+          "prior": {
+            "$ref": "#/components/schemas/Movement"
+          }
+        },
+        "required": [
+          "observed",
+          "prior",
+          "current"
+        ],
+        "title": "Revision",
         "type": "object"
       },
       "RevisionLink": {
@@ -14652,9 +14732,16 @@
             "type": "string"
           },
           "fee_rate_bps": {
-            "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
-            "title": "Fee Rate Bps",
-            "type": "string"
+            "anyOf": [
+              {
+                "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fee Rate Bps"
           },
           "matched": {
             "format": "date-time",

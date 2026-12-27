@@ -11,6 +11,8 @@ SCHEMA_VERSION = 15
 # Revision 14 stored raw source IDs under a non-null draft. Keep those IDs and
 # the original approval JSON unchanged. A manual instruction has no draft or leader.
 INTENT_SCOPE = """
+ALTER TABLE account_access ADD COLUMN activity jsonb
+    CHECK(activity IS NULL OR (jsonb_typeof(activity)='object' AND activity->>'wallet'=wallet) IS TRUE);
 ALTER TABLE execution_accounts DROP CONSTRAINT execution_accounts_policy_check,
     ADD CONSTRAINT execution_permission CHECK ((
         policy->>'wallet'=wallet AND policy->>'network'='Polygon'
@@ -198,7 +200,8 @@ REQUIRED_COLUMNS = {
                               reserve="numeric(24,6)", approved="jsonb"),
     "execution_events": dict(seq="bigint", wallet="text", intent="uuid", reference="text",
                              booked_at="timestamp with time zone", evidence="jsonb"),
-    "account_access": dict(operation="uuid", lifetime="uuid", wallet="text", actor="text", evidence="jsonb"),
+    "account_access": dict(operation="uuid", lifetime="uuid", wallet="text", actor="text", evidence="jsonb",
+                           activity="jsonb"),
     "read_policy": dict(singleton="boolean", revision="integer", caps="jsonb", traffic="jsonb", held="boolean"),
     "read_changes": dict(reference="uuid", revision="integer", evidence="jsonb"),
     "schema_metadata": dict(revision="integer", instance_id="uuid"),

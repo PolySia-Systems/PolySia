@@ -1,6 +1,6 @@
 """Bounded read-side projections. Never infer a submission channel from a wallet event."""
 from collections import defaultdict
-from datetime import UTC
+from datetime import UTC, datetime
 from decimal import Decimal
 from hashlib import sha256
 import json
@@ -9,7 +9,7 @@ from typing import Annotated, Literal
 from pydantic import Field, ValidationError
 
 from polysia.errors import Failure, WorkspaceError
-from polysia.public_sdk import PolymarketError, RequestRejectedError
+from polysia.public_sdk import PolymarketError, RequestRejectedError, activity_pages
 from polysia.lifetime import instance_stamp
 from polysia.strategy_terms import terms_id
 from polysia.value_types import Address, Asset, Identifier, SavedRevision, Strict
@@ -27,6 +27,9 @@ class PositionLine(Strict):
     state: Literal["OPEN", "REDEEMABLE", "CLOSED"]
     shares: Exact
     average: Exact
+    entry_cost: Exact
+    entry_fees: Exact
+    current_value: Exact
     mark: Exact
     realized: Exact
     unrealized: Exact
@@ -46,6 +49,124 @@ class Movement(Strict):
     amount_usdc: Exact | None
     shares: Exact | None
     price: Exact | None
+
+
+class Revision(Strict):
+    observed: Instant
+    prior: Movement
+    current: Movement
+
+
+class Coverage(Strict):
+    through: Instant
+    reason: Literal["terminal", "continuing", "interrupted", "ambiguous", "capacity"]
+    changes: Annotated[list[Revision], Field(max_length=32)]
+
+
+class Checkpoint(Strict):
+    """Private projection for one wallet. Never store authorization or the raw provider page."""
+    wallet: Address
+    start: int
+    end: int
+    rows: Annotated[list[Movement], Field(max_length=800)]
+    changes: Annotated[list[Revision], Field(max_length=32)]
+    cursor: Annotated[str, Field(min_length=1, max_length=4096)] | None
+    pending: Annotated[list[str], Field(max_length=800)]
+    visited: Annotated[list[str], Field(max_length=128)]
+
+
+def epoch(value):
+    instant = datetime.fromisoformat(value)
+    if instant.tzinfo is None:
+        reject()
+    return int(instant.timestamp())
+
+
+async def catch_up(client, wallet, previous, observed, check):
+    """Use a fixed UTC window through every continuation and overlap the next refresh by one day."""
+    now = epoch(observed)
+    if previous:
+        if previous.wallet != wallet or previous.end > now:
+            reject()
+        state = previous.model_copy(deep=True)
+        if not state.cursor:
+            state.start, state.end = max(1, state.end - 86400), now
+            state.pending, state.visited = [], []
+    else:
+        state = Checkpoint(wallet=wallet, start=1, end=now, rows=[], changes=[], cursor=None,
+                           pending=[], visited=[])
+    rows = {r.reference: r for r in state.rows}
+    if (len(rows) != len(state.rows) or not 1 <= state.start <= state.end
+            or not set(state.pending) <= rows.keys()):
+        reject()
+    pages = activity_pages(client, wallet, state.start, state.end, state.cursor)
+    progress = "interrupted"
+    saved = previous
+    try:
+        async for page in pages:
+            check()
+            if page.limit_reached:
+                progress = "capacity"
+                break
+            for item in page.items:
+                if not item.wallet or item.wallet.lower() != wallet:
+                    reject()
+                row = movement(item)
+                if (not row or row.reference in state.pending
+                        or not state.start <= epoch(row.occurred) <= state.end):
+                    progress = "ambiguous"
+                    break
+                prior = rows.get(row.reference)
+                if prior and prior != row:
+                    if len(state.changes) == 32 or prior.occurred != row.occurred:
+                        progress = "ambiguous"
+                        break
+                    state.changes.append(Revision(observed=observed, prior=prior, current=row))
+                if not prior and len(rows) == 800:
+                    progress = "capacity"
+                    break
+                rows[row.reference] = row
+                state.pending.append(row.reference)
+            if progress != "interrupted":
+                break
+            state.rows = sorted(rows.values(), key=lambda item: epoch(item.occurred), reverse=True)
+            if not page.has_more:
+                if page.next_cursor is not None or any(
+                        epoch(r.occurred) >= state.start and r.reference not in state.pending for r in state.rows):
+                    progress = "ambiguous"
+                    break
+                state.cursor, state.pending, state.visited = None, [], []
+                saved, progress = state, "terminal"
+                break
+            cursor = page.next_cursor
+            if not cursor or len(cursor) > 4096 or not cursor.isprintable():
+                progress = "ambiguous"
+                break
+            key = sha256(cursor.encode()).hexdigest()
+            if key in state.visited or len(state.visited) >= 128:
+                progress = "ambiguous"
+                break
+            state.visited.append(key)
+            state.cursor = cursor
+            saved = state.model_copy(deep=True)
+            if len(state.visited) % 4 == 0:
+                progress = "continuing"
+                break
+    except RequestRejectedError as error:
+        if error.status in (401,403):
+            raise
+        if error.status == 400 and previous and previous.cursor:
+            # Retain known rows. Discard the invalid cursor and request full coverage again.
+            saved = previous.model_copy(update={"cursor": None, "pending": [], "visited": [], "start": 1, "end": 1})
+    except (TimeoutError, ConnectionError, PolymarketError):
+        pass
+    end = saved.end if saved and saved.end > 1 else state.end
+    if (progress == "terminal" and previous and not previous.cursor and previous.end > 1
+            and now - previous.end < 3600 and saved.rows == previous.rows):
+        # A quiet refresh need not rewrite the snapshot. The next overlap starts from durable progress.
+        saved = previous
+    return saved, Coverage(through=datetime.fromtimestamp(end, UTC).isoformat(),
+                           reason=progress, changes=saved.changes if saved else [])
 
 
 class CopyLink(Strict):
@@ -78,7 +199,7 @@ class TradeLeg(Strict):
     shares: Exact
     matched: Instant
     updated: Instant
-    fee_rate_bps: Exact
+    fee_rate_bps: Exact | None
     receipt: CopyLink | ManualLink | None = None
 
 
@@ -175,6 +296,8 @@ def position(item):
     return PositionLine(asset=str(item.asset_id), condition=str(item.condition_id), market=item.title,
                         outcome=item.outcome, state=item.status, shares=exact(item.current_size),
                         average=exact(item.avg_price), mark=exact(item.current_price),
+                        entry_cost=exact(item.entry_cost_usdc), entry_fees=exact(item.entry_fees_usdc),
+                        current_value=exact(item.current_value),
                         realized=exact(item.realized_pnl), unrealized=exact(item.unrealized_pnl),
                         archived=item.archived)
 
@@ -212,12 +335,13 @@ def legs(item, grant):
         if not rows:
             reject()
     for order, leg, size in rows:
-        if not 0 < leg.price < 1 or size <= 0 or leg.fee_rate_bps < 0:
+        rate = leg.fee_rate_bps
+        if not 0 < leg.price < 1 or size <= 0 or (rate is not None and rate < 0):
             reject()
         yield TradeLeg(trade=item.id, order=order, transaction=item.transaction_hash, role=item.trader_side,
                        state=item.status, asset=str(leg.asset_id), side=leg.side, price=exact(leg.price),
                        shares=exact(size), matched=stamp(item.matched_at), updated=stamp(item.updated_at),
-                       fee_rate_bps=exact(leg.fee_rate_bps))
+                       fee_rate_bps=exact(rate) if rate is not None else None)
 
 
 async def collect(pages, check, project, identity, limit):

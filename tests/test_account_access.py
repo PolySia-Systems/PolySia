@@ -460,6 +460,56 @@ class InstalledOwner(TestCase):
         self.assertEqual(self.change(linked, "remove").status_code, 200)
         self.assertEqual(self.directory()["accounts"], [other])
 
+    def test_wallet_checkpoint_survives_reentry_but_never_removal(self):
+        from contextlib import asynccontextmanager
+        from decimal import Decimal
+        from types import SimpleNamespace
+        from polysia import public_sdk
+
+        wallet = "0xaa111111" + uuid4().hex
+        row = self.add(wallet)
+        amount = Decimal("2.50")
+        observed = datetime.now(UTC) - timedelta(minutes=2)
+        windows = []
+
+        @asynccontextmanager
+        async def service(*args):
+            yield SimpleNamespace(list_activity=activity)
+
+        async def activity(**query):
+            windows.append(query)
+            self.assertEqual(query["user"],wallet)
+            event = SimpleNamespace(wallet=wallet,type="DEPOSIT",timestamp=observed,
+                                    transaction_hash="0x"+"7"*64,amount=amount)
+            yield SimpleNamespace(items=[event],limit_reached=False,has_more=False,next_cursor=None)
+
+        async def trades(_):
+            yield SimpleNamespace(items=[],limit_reached=False,has_more=False,next_cursor=None)
+
+        def statement(account):
+            with patch.object(public_sdk,"public_client",service), patch.object(public_sdk,"account_reader",service), \
+                    patch.object(public_sdk,"trade_pages",trades):
+                reply = self.client.post("/api/account-section",json=dict(self.subject(account),section="history"))
+            self.assertEqual(reply.status_code,200)
+            return reply.json()
+
+        first = statement(row)
+        self.assertEqual(first["history_count"],1)
+        self.assertEqual(first["movements"][0]["amount_usdc"],"2.50")
+        self.assertNotIn("cursor",first["activity_window"])
+        self.peer.close()
+        self.assertEqual(self.directory()["accounts"][0]["status"],"expired")
+        replacement = self.add(wallet,replace=self.subject(row))
+        amount = Decimal("3.01")
+        second = statement(replacement)
+        self.assertEqual(windows[1]["start"],windows[0]["end"]-86400)
+        self.assertEqual(second["history_count"],1)
+        self.assertEqual(second["movements"][0]["amount_usdc"],"3.01")
+        self.assertEqual(second["activity_window"]["changes"][0]["prior"],first["movements"][0])
+        self.assertEqual(self.change(replacement,"remove").status_code,200)
+        self.assertEqual(statement(self.add(wallet))["activity_window"]["changes"],[])
+        self.assertEqual(windows[-1]["start"],1)
+
     def test_existing_permission_uses_get_only_through_the_installed_operation(self):
         import httpx
         from eth_account import Account

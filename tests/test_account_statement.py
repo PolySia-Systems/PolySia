@@ -14,6 +14,47 @@ WALLET = "0x" + "1" * 40
 
 
 class Statements(IsolatedAsyncioTestCase):
+    async def test_checkpoint_resumes_exact_window_and_a_correction_keeps_both_amounts(self):
+        requests = []
+        corrected = False
+        end = 1797206500
+        when = lambda value: datetime.fromtimestamp(value, UTC).isoformat()
+
+        def read(request):
+            params = request.url.params
+            cursor = int(params.get("cursor", "0"))
+            requests.append((cursor, int(params["start"]), int(params["end"])))
+            amount = "4.01" if cursor == 4 and corrected else "4.00"
+            row = dict(proxy_wallet=WALLET, timestamp=end-10-cursor, transaction_hash="0x"+str(cursor+1)*64,
+                       type="TRADE", condition_id="0x"+"2"*64, token_id="7", side="BUY", size="10",
+                       usdc_size=amount, price="0.4", outcome="Yes", outcome_index=0, title="Test",slug="test")
+            return httpx.Response(200, json=dict(data=[row], pagination=dict(has_more=cursor<4,
+                next_cursor=str(cursor+1) if cursor<4 else None)))
+
+        factory = httpx.AsyncClient
+        with patch.object(httpx, "AsyncClient", side_effect=lambda **opts:
+                          factory(**opts, transport=httpx.MockTransport(read), trust_env=False)), \
+                patch.object(sdk, "Metered", side_effect=lambda transport, *_: transport):
+            async def visit(prior, now):
+                async with sdk.public_client() as client:
+                    return await statement.catch_up(client,WALLET,prior,when(now),lambda: None)
+            partial, scope = await visit(None, end)
+            self.assertEqual((scope.reason, len(partial.rows)), ("continuing", 4))
+            stored = statement.Checkpoint.model_validate_json(partial.model_dump_json())
+            complete, scope = await visit(stored, end+10)
+            self.assertEqual((scope.reason,len(complete.rows)), ("terminal",5))
+            self.assertEqual(requests, [(i,1,end) for i in range(5)])
+            corrected = True
+            resume, scope = await visit(complete, end+20)
+            revised, scope = await visit(resume, end+30)
+            self.assertEqual(requests[5:], [(i,end-86400,end+20) for i in range(5)])
+            self.assertEqual(len(revised.rows), 5)
+            change, = scope.changes
+            self.assertEqual((change.prior.amount_usdc,change.current.amount_usdc),("4.00","4.01"))
+            self.assertEqual(complete.rows[-1].amount_usdc,"4.00")
+            with self.assertRaises(WorkspaceError):
+                await visit(revised,end-1)
+
     async def test_nested_pagination_empty_first_then_real_row_and_distinct_legs(self):
         requests = []
         def read(request):
@@ -71,6 +112,8 @@ class Statements(IsolatedAsyncioTestCase):
         self.assertEqual([r.order for r in rows], ["a", "c"])
         self.assertNotIn("fixture", repr(rows))
         self.assertNotIn("fee_paid", rows[0].model_dump())
+        trade.maker_orders[0].fee_rate_bps = None
+        self.assertIsNone(next(statement.legs(trade,grant)).fee_rate_bps)
         trade.maker_orders = [leg("b", "other")]
         with self.assertRaises(WorkspaceError):
             list(statement.legs(trade, grant))

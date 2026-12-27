@@ -156,6 +156,7 @@ class AccountSection(Subject):
     redeemable_covered: bool = None
     closed_covered: bool = None
     movements: Annotated[list[ledger.Movement], Field(max_length=800)] = None
+    activity_window: ledger.Coverage = None
     trades: Annotated[list[ledger.TradeLeg], Field(max_length=512)] = None
     signer_covered: bool = None
     closed_only: bool | None = None
@@ -553,6 +554,14 @@ class Provider:
                     paused=previous.paused if previous else False, revision=previous.revision if previous else 0,
                 )
                 store(db, self, body, entry, "readable")
+                if previous:
+                    # Wallet activity is public and independent of the current signer.
+                    # Never carry a signer-specific receipt or credential into this session.
+                    db.execute("""UPDATE account_access SET activity=(SELECT activity FROM account_access
+                        WHERE operation=%s AND actor=%s AND lifetime=%s AND wallet=%s)
+                        WHERE operation=%s""",
+                        (previous.operation, self.actor, body.lifetime, grant.wallet, entry.operation))
+                    db.execute("UPDATE account_access SET activity=NULL WHERE operation=%s", (previous.operation,))
                 receipt = ConnectionReceipt(account=entry, cash=exact(Decimal(balance.balance).scaleb(-6)),
                                             currency="pUSD", observed=now.isoformat())
                 check()
@@ -605,8 +614,18 @@ class Provider:
         result = dict(**subject.model_dump(), section=section, observed=now.isoformat(),
                       coverage="partial", source=None, balance=None, available=None, orders=None,
                       sell_commitments=None, holdings=[], history_count=None)
+        previous = None
+        if section == "history":
+            with connect() as db:
+                record = db.execute("""SELECT activity FROM account_access
+                    WHERE actor=%s AND lifetime=%s AND wallet=%s AND operation=%s""",
+                    (self.actor, subject.lifetime, subject.wallet, row.operation)).fetchone()
+                if not record:
+                    conflict()
+                if record[0]:
+                    previous = ledger.Checkpoint.model_validate(record[0])
         try:
-            public_sdk.protected_read(verified_statement(grant, section, row, check, result))
+            checkpoint = public_sdk.protected_read(verified_statement(grant, section, row, check, result, previous))
         except public_sdk.AccountRefused:
             self.discard(row.session)
             conflict()
@@ -626,16 +645,30 @@ class Provider:
                 ledger.trace(db, row.wallet, subject.lifetime, result["trades"])
             if check() != row or not fresh(result["observed"]):
                 conflict()
-        return AccountSection(**result, verified_at=datetime.now(UTC).isoformat())
+        report = AccountSection(**result, verified_at=datetime.now(UTC).isoformat())
+        if section == "history" and checkpoint and checkpoint != previous:
+            with connect() as db:
+                current = selected(self, db, subject, locked=True)
+                if current != row or not active() or not fresh(result["observed"]):
+                    conflict()
+                changed = db.execute("""UPDATE account_access SET activity=%s
+                    WHERE operation=%s AND actor=%s AND lifetime=%s AND wallet=%s
+                    AND activity IS NOT DISTINCT FROM %s""",
+                    (Jsonb(checkpoint.model_dump()), row.operation, self.actor, subject.lifetime, subject.wallet,
+                     Jsonb(previous.model_dump()) if previous else None))
+                if changed.rowcount != 1:
+                    raise private_failure()
+        return report
 
 
-async def verified_statement(grant, section, row, check, result):
+async def verified_statement(grant, section, row, check, result, previous):
     await public_sdk.revalidate(grant, check)
-    await statement(grant, section, row, check, result)
+    checkpoint = await statement(grant, section, row, check, result, previous)
     await public_sdk.revalidate(grant, check)
+    return checkpoint
 
 
-async def statement(grant, section, row, check, result):
+async def statement(grant, section, row, check, result, previous):
     wallet = grant.wallet
     if section == "funds":
         async with public_sdk.account_reader(check, grant) as service:
@@ -693,10 +726,10 @@ async def statement(grant, section, row, check, result):
             except (TimeoutError, TransportError, RateLimitError, UnexpectedResponseError):
                 pass
         else:
-            rows, complete = await ledger.wallet_pages(
-                client.list_activity(user=wallet, full_history=True, page_size=100), check, wallet)
-            result.update(movements=rows)
-            if complete:
+            checkpoint, window = await ledger.catch_up(client, wallet, previous, result["observed"], check)
+            rows = checkpoint.rows if checkpoint else []
+            result.update(movements=rows, activity_window=window)
+            if window.reason == "terminal":
                 result.update(coverage="complete", history_count=len(rows))
             check()
             async with public_sdk.account_reader(check, grant) as service:
@@ -704,3 +737,4 @@ async def statement(grant, section, row, check, result):
                     public_sdk.trade_pages(service), check, lambda item: ledger.legs(item, grant),
                     lambda leg: (leg.trade, leg.order), 512)
             result.update(trades=trades, signer_covered=covered)
+            return checkpoint

@@ -8,6 +8,13 @@ import { utc } from "@/platform/format/time"
 import type { useAccount } from "../state/use-connections"
 
 type Facts = ReturnType<typeof useAccount>
+const coverage = {
+  terminal: "Reached the end of the wallet feed.",
+  continuing: "More pages remain. The next refresh continues this window.",
+  interrupted: "Refresh interrupted. Earlier activity may be missing.",
+  ambiguous: "Overlapping or conflicting records need review at Polymarket.",
+  capacity: "The local history limit was reached. Check earlier records at Polymarket.",
+}
 const views = {
   activity: "Wallet activity",
   trades: "Signer trades",
@@ -111,7 +118,10 @@ export function Statement({ facts: { cash, held, past, historyRetained } }: { fa
                   <p>Origin unknown · No unique settled receipt for this leg.</p>
                 )}
                 <p>
-                  {t.shares} shares at {t.price} pUSD/share · rate {t.fee_rate_bps} bps
+                  {t.shares} shares at {t.price} pUSD/share ·{" "}
+                  {t.fee_rate_bps === null
+                    ? "Fee rate unavailable"
+                    : "Rate " + t.fee_rate_bps + " bps"}
                 </p>
                 <p>
                   Order <code>{t.order}</code> · Trade <code>{t.trade}</code>
@@ -144,6 +154,10 @@ export function Statement({ facts: { cash, held, past, historyRetained } }: { fa
                   {r.state}
                   {r.archived ? " · Archived" : ""} · {r.shares} shares · Average {r.average} · Mark{" "}
                   {r.mark} USDC/share
+                </p>
+                <p>
+                  Entry cost {r.entry_cost} USDC before fees · Entry fees {r.entry_fees} USDC ·
+                  Current value {r.current_value} USDC
                 </p>
                 <p>
                   Realized {r.realized} USDC · Unrealized {r.unrealized} USDC
@@ -205,6 +219,38 @@ export function Statement({ facts: { cash, held, past, historyRetained } }: { fa
           together. Origin and actual fees remain unverified without a settled receipt.
         </p>
         {historyRetained && !positions && <p>Refresh failed. Showing the last verified report.</p>}
+        {view === "activity" && past?.activity_window && (
+          <>
+            <p>
+              Query cutoff {utc(past.activity_window.through)} ·{" "}
+              {coverage[past.activity_window.reason]}
+            </p>
+            {!!past.activity_window.changes.length && (
+              <Collapsible>
+                <CollapsibleTrigger>
+                  Review wallet corrections ({past.activity_window.changes.length})
+                </CollapsibleTrigger>
+                <CollapsibleContent className="wrap-anywhere grid gap-2">
+                  {past.activity_window.changes.map(({ observed, prior, current }) => (
+                    <div key={observed + current.reference}>
+                      <p>
+                        {utc(observed)} · {current.kind} · {current.transaction}
+                      </p>
+                      <p>
+                        Previously {prior.amount_usdc ?? "unknown"} USDC ·{" "}
+                        {prior.shares ?? "unknown"} shares · Price {prior.price ?? "unknown"}
+                      </p>
+                      <p>
+                        Revised to {current.amount_usdc ?? "unknown"} USDC ·{" "}
+                        {current.shares ?? "unknown"} shares · Price {current.price ?? "unknown"}
+                      </p>
+                    </div>
+                  ))}
+                </CollapsibleContent>
+              </Collapsible>
+            )}
+          </>
+        )}
       </div>
       <p role="status">
         {!results

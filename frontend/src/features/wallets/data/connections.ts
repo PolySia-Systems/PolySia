@@ -122,6 +122,24 @@ export async function section(query: Query, signal: AbortSignal, expires: string
     verify(new Set(trades.map((t) => JSON.stringify([t.trade, t.order]))).size === trades.length)
     verify(data.history_count === null || movements.length === data.history_count)
     verify(movements.every((m) => instant(m.occurred) !== undefined))
+    if (data.activity_window) {
+      const { through, reason, changes } = data.activity_window
+      const cutoff = instant(through)
+      verify(cutoff !== undefined && cutoff <= verified)
+      verify((reason === "terminal") === (coverage === "complete"))
+      verify(
+        changes.every(
+          ({ observed, prior, current }) =>
+            instant(observed) !== undefined &&
+            prior.reference === current.reference &&
+            prior.transaction === current.transaction &&
+            prior.occurred === current.occurred &&
+            prior.asset === current.asset &&
+            prior.side === current.side &&
+            prior.kind === current.kind
+        )
+      )
+    }
     for (const leg of trades) {
       if (leg.receipt) {
         verify(leg.state === "CONFIRMED" && scaled(leg.receipt.fee) >= 0n)

@@ -260,6 +260,11 @@ async def closed_only(service):
     return account.parse_closed_only_mode(await service.get_json(path, params=params))
 
 
+def activity_pages(client, wallet, start, end, cursor):
+    pages = client.list_activity(user=wallet, start=start, end=end, sort_direction="DESC", page_size=100)
+    return pages.from_cursor(cursor) if cursor else pages
+
+
 async def trade_pages(service):
     cursor = None
     while True:

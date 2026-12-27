@@ -20,7 +20,7 @@ def initialize_schema(*, upgrade=False):
                 versions = db.execute("SELECT revision FROM schema_metadata FOR UPDATE").fetchall()
                 if versions != [(14,)]:
                     raise RuntimeError("The offline transition requires schema 14.")
-                db.execute("LOCK TABLE execution_accounts, execution_intents IN ACCESS EXCLUSIVE MODE NOWAIT")
+                db.execute("LOCK TABLE account_access, execution_accounts, execution_intents IN ACCESS EXCLUSIVE MODE NOWAIT")
                 if db.execute("""SELECT 1 FROM execution_accounts WHERE NOT stopped
                               UNION ALL SELECT 1 FROM execution_intents
                               WHERE status NOT IN ('closed','withheld') OR reserve<>0 LIMIT 1""").fetchone():

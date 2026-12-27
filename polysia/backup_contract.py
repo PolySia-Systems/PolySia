@@ -37,7 +37,9 @@ BEGIN
        OR EXISTS (SELECT FROM public.account_access
             WHERE evidence->>'operation' IS DISTINCT FROM operation::text
                OR evidence->>'wallet' IS DISTINCT FROM wallet
-               OR evidence->>'permission' IS DISTINCT FROM 'read')
+               OR evidence->>'permission' IS DISTINCT FROM 'read'
+               OR activity IS NOT NULL AND (activity->>'wallet' IS DISTINCT FROM wallet
+                    OR jsonb_typeof(activity->'rows') IS DISTINCT FROM 'array'))
        OR EXISTS (SELECT FROM public.read_changes
             WHERE evidence->'request'->>'reference' IS DISTINCT FROM reference::text
                OR evidence->>'resulting_revision' IS DISTINCT FROM revision::text)
