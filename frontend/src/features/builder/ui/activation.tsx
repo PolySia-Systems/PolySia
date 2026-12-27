@@ -21,16 +21,18 @@ export function ActivationReview({
   action,
   onKeyDown,
   editor,
+  reviewAccount,
   openRun,
 }: {
   onKeyDown: React.KeyboardEventHandler
   action: Activation
   editor: BuilderState
+  reviewAccount: (wallet: string) => void
   openRun: (id: string) => void
 }) {
   const step = action.stage
   if (!step) return action.error ? <Alert>{action.error.message}</Alert> : null
-  const { saved } = step.intent
+  const { saved, controlledWallet } = step.intent
   const mode = step.kind === "live" ? "Live" : "Shadow"
   const title = mode + " review"
   const current = editor.drafts.find((d) => d.id === saved.id)
@@ -110,6 +112,18 @@ export function ActivationReview({
         <div>
           <p className="text-2xl tabular-nums font-semibold tracking-tight">0 USD authorized</p>
           <p>No trading authorization. Saved terms only. Shadow stays unchanged.</p>
+          {controlledWallet && (
+            <>
+              <p>
+                Controlled venue · No real funds. Review this member with the other allocations and
+                the shared limit.
+              </p>
+              <WalletAddress compact address={controlledWallet} />
+              <Button onClick={() => reviewAccount(controlledWallet)}>
+                Review controlled orders
+              </Button>
+            </>
+          )}
         </div>
         <DraftSummary draft={saved} mode="live" />
         <div className="flex flex-wrap gap-2">

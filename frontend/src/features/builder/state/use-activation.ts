@@ -5,7 +5,7 @@ import { refused, useAction } from "@/platform/workspace/action"
 import { activate, describe, inspectActivation, type Saved } from "../data/requests"
 import { edit } from "@/domain/strategy"
 
-type Intent = { saved: Saved; review: string }
+type Intent = { saved: Saved; review: string; controlledWallet?: string }
 type Stage =
   | { kind: "live"; intent: Intent }
   | { kind: "review"; intent: Intent }
@@ -34,7 +34,14 @@ export function useActivation() {
       throw new Error("Live review unavailable. No action was sent.")
     set({
       kind: live ? "live" : "review",
-      intent: { saved, review: proposal.activation_review },
+      intent: {
+        saved,
+        review: proposal.activation_review,
+        controlledWallet:
+          live && proposal.live?.decision === "controlled_review"
+            ? (proposal.live.account ?? undefined)
+            : undefined,
+      },
     })
   })
   const commit = useAction(async (step: Stage) => {

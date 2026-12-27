@@ -28,6 +28,7 @@ export default function Builder({
   returnLabel,
   onReturn,
   discover,
+  reviewAccount,
   openRun,
 }: {
   active: boolean
@@ -38,6 +39,7 @@ export default function Builder({
   returnLabel: string
   onReturn: () => void
   discover: (wallet?: string) => void
+  reviewAccount: (wallet: string) => void
   openRun: (id: string) => void
 }) {
   const action = useActivation()
@@ -170,6 +172,7 @@ export default function Builder({
             onKeyDown={focus.onKeyDown}
             editor={state}
             action={{ ...action, close: focus.cancel }}
+            reviewAccount={reviewAccount}
             openRun={openRun}
           />
         </div>

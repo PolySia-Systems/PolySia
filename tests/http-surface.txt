@@ -43,6 +43,10 @@ POST /api/joint-start
 POST /api/joint-step
 POST /api/joint-supervise
 POST /api/joint-unsupervise
+POST /api/order-approve
+POST /api/order-control
+POST /api/order-review
+POST /api/orders
 POST /api/pause
 POST /api/preview
 POST /api/read-apply

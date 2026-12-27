@@ -69,8 +69,10 @@ class QuoteOrders(Strategy):
 class ImmediateOrders(QuoteOrders):
     """Same IOC writer with explicit provider units. A replay result cannot authorize dispatch."""
     def on_start(self):
-        # Execution does not subscribe or send on reconnect.
-        pass
+        # A fresh strategy owns one specific durable instruction. Never submit on reconnect.
+        if not getattr(self,"started",False):
+            self.started = True
+            self.submit_approved()
 
     def on_quote(self, quote):
         # A quote is evidence for review, never a dispatch command.

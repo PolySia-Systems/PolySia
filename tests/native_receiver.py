@@ -85,7 +85,18 @@ class Venue(BaseHTTPRequestHandler):
         server.attempts[-1] = dict(status=status, reserve=str(reserve), tif=body["orderType"],
             maker=order["makerAmount"], taker=order["takerAmount"], token=order["tokenId"], side=order["side"],
             wallet=order["maker"].lower(), signature=order["signatureType"])
-        if server.response == "lost":
+        if server.response in ("accept","cut"):
+            from tests.installed_orders import accept
+            answer = accept(server.identity, server.attempts[-1], server.response)
+            if server.response == "accept":
+                encoded = json.dumps(answer).encode()
+                self.send_response(200)
+                self.send_header("Content-Type","application/json")
+                self.send_header("Content-Length",str(len(encoded)))
+                self.end_headers()
+                self.wfile.write(encoded)
+                return
+        if server.response in ("lost","cut"):
             self.connection.shutdown(socket.SHUT_RDWR)
         else:
             self.send_error(int(server.response))
@@ -104,7 +115,6 @@ def run(identity, response, path):
 
     with connect() as db:
         approval, = db.execute("SELECT approved FROM execution_intents WHERE id=%s", (identity,)).fetchone()
-    intent = approval["order"]
     with ThreadingHTTPServer(("127.0.0.1",0), Venue) as peer:
         peer.identity, peer.response = identity, response
         peer.attempts, peer.closed, peer.readbacks = [], Event(), 0
@@ -140,37 +150,42 @@ def run(identity, response, path):
         account.accounts[0] = access.Identity(**{k:proof[k] for k in access.Identity.model_fields})
         account.results[proof["operation"]] = proof
         account.grant = execution.ImmediateMandate.model_validate(mandate)
-        account.venue = execution.ImmediateQuote.model_validate(approval["venue"])
+        account.venue = execution.ImmediateQuote.model_validate(
+            {k:v for k,v in approval["venue"].items() if k != "signal"})
         account.cash, account.held = "12.00", "3.00"
         account.open_buy = dict(original_size="8",size_matched="2",price="0.50")
-        instruction = execution.ManualBuy.model_validate(approval["instruction"])
-        gate = execution.ImmediateAdmission(account,subject,instruction,approval)
+        if response in ("accept","cut"):
+            from tests.installed_orders import Controlled
+            account = Controlled().receiver(subject)
 
         from polysia.errors import MatchConflict
         peer.refused = False
         class OneInstruction(ImmediateOrders):
             def on_start(self):
                 try:
-                    self.submit_approved()
+                    super().on_start()
                 except MatchConflict as error:
                     if response != "fee" or "fee schedule" not in str(error):
                         raise
                     peer.refused = True
 
-        node.add_strategy(OneInstruction(SimpleNamespace(id=instrument),[intent],gate))
-        stop = Timer(5,node.handle().stop)
-        stop.start()
-        unresolved = False
-        try:
-            node.run()
-        except RuntimeError as error:
-            if "Submission recovery incomplete" not in str(error):
-                raise
-            unresolved = True
-        finally:
-            stop.cancel()
-            peer.closed.set()
-            peer.shutdown()
+        from polysia.execution_orders import deliver
+        def send(order, gate):
+            node.add_strategy(OneInstruction(SimpleNamespace(id=instrument),[order],gate))
+            stop = Timer(5,node.handle().stop)
+            stop.start()
+            try:
+                node.run()
+            except RuntimeError as error:
+                if "Submission recovery incomplete" not in str(error):
+                    raise
+                return True
+            finally:
+                stop.cancel()
+                peer.closed.set()
+                peer.shutdown()
+            return False
+        unresolved = deliver(account,identity,send)
         Path(path).write_text(json.dumps(dict(attempts=peer.attempts,readbacks=peer.readbacks,
                                               unresolved=unresolved, refused=peer.refused)))
 

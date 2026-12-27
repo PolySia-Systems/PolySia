@@ -178,7 +178,7 @@ class Operation(APIRoute):
                     access = request.app.state.owner
                     protected = self.include_in_schema and scope not in ("health", "signIn")
                     if request.app.state.installed and protected:
-                        fresh = scope in ("prepareBackup", "requestRelease", "connectAccount")
+                        fresh = scope in ("prepareBackup", "requestRelease", "connectAccount", "orderApprove")
                         if not access or not access.verify(request.headers, fresh=fresh):
                             response = problem(403, "Sign in to the intended workspace with a new owner code.")
                             if access:

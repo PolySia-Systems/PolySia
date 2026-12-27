@@ -1,7 +1,7 @@
 """Private reads are denied unless the hosting application supplies a scoped peer."""
 from fastapi import APIRouter, HTTPException, Request
 
-from polysia import account_access as access, execution
+from polysia import account_access as access, execution, execution_orders as orders
 from polysia.api.boundary import ERRORS, Operation, operation, problem
 from polysia.errors import WorkspaceError
 from polysia.foundation import connect
@@ -26,6 +26,9 @@ def connections(request: Request):
         directory = access.directory(peer, db)
         if isinstance(peer, access.Provider):
             peer.obligations(db, directory)
+        if getattr(request.app.state, "controlled", None) is peer:
+            directory.order_reviews = [row.wallet for row in directory.accounts
+                if row.status=="readable" and not row.paused and peer.bound(row.wallet)]
         if getattr(request.app.state, "execution_peer", None) is peer:
             directory.exercises = [row.wallet for row in directory.accounts
                                    if row.status=="readable" and not row.paused and peer.controls(row)]
@@ -115,3 +118,57 @@ def review(request: Request, body: execution.Exercise):
 @router.post("/account-command", **operation("accountCommand","save",response_model=execution.Activity))
 def command(request: Request, body: execution.Approval | execution.Intervention | execution.Recheck | execution.Cancel):
     return isolated(request,execution.exercise,body)
+
+
+def eligible_wallet(venue, draft, terms):
+    with connect() as db:
+        directory = access.directory(venue,db)
+        matches = []
+        for row in directory.accounts:
+            if row.status!="readable" or row.paused or not venue.bound(row.wallet):
+                continue
+            subject = access.Subject(lifetime=directory.lifetime,session=row.session,
+                                     wallet=row.wallet,revision=row.revision)
+            peer = venue.receiver(subject)
+            state, _, grant = execution.immediate_state(db,peer,subject)
+            if not state[2] and not state[4] and grant.strategies.get(draft)==terms:
+                matches.append(row.wallet)
+        return matches[0] if len(matches)==1 else None
+
+
+def controlled(request, body, operation):
+    venue = authorized(request)
+    if not request.app.state.installed or getattr(request.app.state,"controlled",None) is not venue:
+        raise HTTPException(403)
+    subject = body if isinstance(body,access.Subject) else body.subject
+    if not venue.bound(subject.wallet):
+        raise HTTPException(403)
+    peer = venue.receiver(subject)
+    try:
+        if operation is orders.report:
+            return operation(peer,subject)
+        return operation(peer,body,request.state.owner_active)
+    except (ValueError,WorkspaceError):
+        return problem(409,"The order, limits or account changed. Read the original account before retrying.")
+    except (ConnectionError,TimeoutError):
+        return problem(503,"Venue unavailable. Check the original order.",unknown=operation is orders.command)
+
+
+@router.post("/orders", **operation("orders","private-read",response_model=orders.OrderBook))
+def order_book(request: Request, body: access.Subject):
+    return controlled(request,body,orders.report)
+
+
+@router.post("/order-review", **operation("orderReview","private-read",response_model=orders.OrderReview))
+def order_review(request: Request, body: orders.OrderRequest):
+    return controlled(request,body,orders.proposal)
+
+
+@router.post("/order-approve", **operation("orderApprove","save",response_model=orders.OrderBook))
+def approve_order(request: Request, body: orders.OrderApproval):
+    return controlled(request,body,orders.command)
+
+
+@router.post("/order-control", **operation("orderControl","save",response_model=orders.OrderBook))
+def control_order(request: Request, body: orders.RestrictOrders | orders.ReconcileOrder):
+    return controlled(request,body,orders.command)

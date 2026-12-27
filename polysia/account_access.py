@@ -51,6 +51,7 @@ class Outstanding(Strict):
 class Directory(Strict):
     verified_at: Time
     exercises: Annotated[list[Address], Field(max_length=16)] = None
+    order_reviews: Annotated[list[Address], Field(max_length=16)] = None
     lifetime: Identifier
     mode: Literal["isolated", "provider"]
     accounts: Annotated[list[Access], Field(max_length=16)]

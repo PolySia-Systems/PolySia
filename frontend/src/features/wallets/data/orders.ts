@@ -1,0 +1,166 @@
+import { orders, orderReview, orderApprove, orderControl } from "@/generated/api/sdk.gen"
+import type {
+  OrderBook,
+  OrderReview,
+  OrderRequest,
+  OrderRecord,
+  OrderControlData,
+  Subject,
+} from "@/generated/api/types.gen"
+import { policy, ReadError } from "@/platform/transport/client"
+import { identical } from "@/platform/transport/values"
+import { exact, unit } from "@/domain/amounts"
+
+export type { OrderBook, OrderReview, OrderRequest, Subject }
+export type OrderTerms = OrderReview | OrderRecord
+export type Control = OrderControlData["body"]
+const cent = unit / 100n
+function verify(ok: unknown): asserts ok {
+  if (!ok) throw new ReadError("Unverified order evidence. Check this account before continuing.")
+}
+
+function terms(book: OrderBook, order: OrderTerms) {
+  const size = exact(order.nominal),
+    limit = exact(order.limit),
+    bound = exact(order.signed)
+  verify(
+    size > 0n &&
+      size % cent === 0n &&
+      limit > 0n &&
+      limit < unit &&
+      bound > 0n &&
+      order.unit === "pUSD" &&
+      bound === ((size * limit) / unit / cent) * cent &&
+      exact(order.maximum) === bound + exact(order.fee) &&
+      exact(order.maximum) <= exact(order.available) &&
+      exact(order.maximum) <= exact(book.per_order) &&
+      book.assets.includes(order.asset) &&
+      order.quote_ms > 0 &&
+      order.quote_ms < order.expires_ms
+  )
+  if (order.origin === "manual") verify(!order.member && !order.leader && order.source_ms === null)
+  else
+    verify(
+      order.source_ms &&
+        order.leader &&
+        order.member &&
+        (!book.ready ||
+          book.members.some((m) => m.draft === order.member && m.leader === order.leader))
+    )
+}
+
+export function checkedOrders(subject: Subject, data: OrderBook) {
+  verify(
+    identical(data.subject, subject) &&
+      data.controlled &&
+      new Set(data.records.map((r) => r.intent)).size === data.records.length
+  )
+  if (data.members.length) {
+    verify(
+      new Set(data.members.map((m) => m.draft)).size === data.members.length &&
+        new Set(data.members.map((m) => m.leader)).size === data.members.length
+    )
+    let weight = 0n,
+      allocated = 0n
+    for (const item of data.members) {
+      weight += exact(item.weight)
+      allocated += exact(item.budget)
+      verify(
+        exact(item.budget) > 0n &&
+          exact(item.budget) ===
+            ((exact(data.maximum) * exact(item.weight)) / unit / 100n / cent) * cent
+      )
+    }
+    verify(
+      weight === 100n * unit && allocated + exact(data.allocation_residue) === exact(data.maximum)
+    )
+  }
+  let used = 0n
+  const trades = new Set<string>(),
+    owners = new Map<string, string>()
+  for (const order of data.records) {
+    terms(data, order)
+    let principal = 0n,
+      fees = 0n
+    const reserve = exact(order.reserve)
+    for (const fill of order.fills) {
+      const size = exact(fill.quantity),
+        price = exact(fill.price),
+        fee = exact(fill.fee),
+        cost = exact(fill.cost)
+      const key = fill.venue_order + "/" + fill.trade
+      verify(
+        size > 0n &&
+          price > 0n &&
+          price <= exact(order.limit) &&
+          cost * unit === size * price + fee * unit &&
+          !trades.has(key) &&
+          (!owners.has(fill.venue_order) || owners.get(fill.venue_order) === order.intent) &&
+          fill.venue_order === order.fills[0].venue_order
+      )
+      owners.set(fill.venue_order, order.intent)
+      trades.add(key)
+      principal += cost - fee
+      fees += fee
+      if (fill.kind !== "void") used += cost
+    }
+    // A FAK buy signs quote cents. A better execution can deliver more than the nominal shares.
+    verify(
+      principal <= exact(order.signed) &&
+        fees <= exact(order.fee) &&
+        reserve + principal + fees <= exact(order.maximum)
+    )
+    if (["closed", "settling", "withheld"].includes(order.status)) verify(reserve === 0n)
+    else if (order.status !== "disputed")
+      verify(reserve + principal + fees === exact(order.maximum))
+    if (["reserved", "withheld"].includes(order.status)) verify(!order.fills.length)
+    if (order.status === "closed") verify(!order.fills.some((f) => f.kind === "fill"))
+    used += reserve
+  }
+  verify(used === exact(data.committed))
+  return data
+}
+
+export async function inspect(subject: Subject, signal: AbortSignal) {
+  return checkedOrders(subject, (await orders({ ...policy(signal), body: subject })).data)
+}
+
+export async function prepare(book: OrderBook, body: OrderRequest) {
+  const result = (await orderReview({ ...policy(), body })).data
+  verify(
+    identical(body.subject, result.subject) &&
+      body.mandate === result.mandate &&
+      body.intent === result.intent
+  )
+  const choice = body.instruction
+  if ("draft" in choice)
+    verify(
+      result.member === choice.draft &&
+        book.members.some((m) => m.draft === choice.draft && m.terms === choice.terms && !m.held)
+    )
+  else
+    verify(
+      result.origin === "manual" &&
+        result.action === choice.id &&
+        choice.asset === result.asset &&
+        exact(result.limit) === exact(choice.limit) &&
+        exact(result.nominal) === exact(choice.nominal) &&
+        exact(result.maximum) <= exact(choice.maximum)
+    )
+  terms(book, result)
+  return { body, result }
+}
+
+export async function commit(input: Awaited<ReturnType<typeof prepare>> | Control) {
+  const { data } =
+    "result" in input
+      ? await orderApprove({ ...policy(), body: { ...input.body, review: input.result.review } })
+      : await orderControl({ ...policy(), body: input })
+  const request = "result" in input ? input.body : input
+  verify(data.mandate === request.mandate)
+  if ("result" in input)
+    verify(
+      data.records.some((r) => r.intent === input.body.intent && r.action === input.result.action)
+    )
+  return checkedOrders(request.subject, data)
+}

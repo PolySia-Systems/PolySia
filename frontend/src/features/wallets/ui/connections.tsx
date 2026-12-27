@@ -24,6 +24,7 @@ import { PermissionLayout } from "./permission-layout"
 import { Activity } from "./activity"
 import { Exposure } from "./exposure"
 import { Statement } from "./statement"
+import { Orders } from "./orders"
 
 type Connection = ReturnType<typeof useConnections>
 type Facts = ReturnType<typeof useAccount>
@@ -523,6 +524,17 @@ function Account({
       decisions={
         <>
           {show && provider && <Statement facts={facts} />}
+          {show && connection.scope?.order_reviews?.includes(row.wallet) && (
+            <Orders
+              key={row.revision}
+              subject={{
+                wallet: row.wallet,
+                session: row.session,
+                revision: row.revision,
+                lifetime,
+              }}
+            />
+          )}
           {show && exercise && (
             <Activity key={row.revision} facts={facts} proposalFailed={connection.proposalFailed} />
           )}

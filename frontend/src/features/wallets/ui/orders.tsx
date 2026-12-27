@@ -1,0 +1,320 @@
+import { Button } from "@/components/ui/button"
+import { InputField } from "@/components/ui/field"
+import { Alert } from "@/components/ui/alert"
+import { ChoiceMenu } from "@/components/controls"
+import { useOrders, type Subject, type OrderTerms } from "../state/use-orders"
+
+import { observationTime } from "@/platform/format/time"
+
+const time = (ms: number) => observationTime(ms, "UTC", true)
+const id = () => crypto.randomUUID()
+
+function Terms({ order }: { order: OrderTerms }) {
+  return (
+    <div className="grid gap-1">
+      <strong>
+        {order.origin === "copy" ? "Copy" : "Manual"} · Buy outcome {order.outcome + 1} · Asset{" "}
+        {order.asset}
+      </strong>
+      <p>
+        {order.nominal} nominal shares · Limit {order.limit} pUSD per share
+      </p>
+      <p>
+        Signed spend {order.signed} pUSD · Fee up to {order.fee} · Maximum debit {order.maximum}{" "}
+        pUSD
+      </p>
+      <p>
+        {order.leader && (
+          <>
+            Leader {order.leader} · {order.source_ms && time(order.source_ms)} ·{" "}
+          </>
+        )}
+        Action {order.action}
+      </p>
+      <p className="text-muted-foreground">
+        Market {order.condition} · Quote {time(order.quote_ms)}
+      </p>
+    </div>
+  )
+}
+
+export function Orders({ subject }: { subject: Subject }) {
+  const {
+    read,
+    size,
+    setSize,
+    price,
+    setPrice,
+    maximum,
+    setMaximum,
+    asset,
+    setAsset,
+    proposal,
+    setProposal,
+    unknown,
+    book,
+    review,
+    commit,
+  } = useOrders(subject)
+  if (!book || read.error)
+    return (
+      <Alert>
+        Order evidence unavailable. Check this account before continuing.
+        <Button variant="outline" onClick={() => void read.refetch()}>
+          Check order evidence
+        </Button>
+      </Alert>
+    )
+  const busy = commit.isPending
+  const waiting = unknown && !book.records.some((r) => r.intent === unknown)
+  const blocked =
+    busy ||
+    !book.ready ||
+    book.paused ||
+    book.stopped ||
+    review.isPending ||
+    !!waiting ||
+    book.records.some((r) => !["closed", "withheld"].includes(r.status))
+  const selected = asset || book.assets[0]
+  const stop = (
+    scope: "account" | "strategy" | "member",
+    action: "pause" | "stop",
+    member: string | null = null
+  ) =>
+    commit.run({
+      subject,
+      mandate: book.mandate,
+      revision: book.revision,
+      operation: id(),
+      scope,
+      action,
+      member,
+    })
+  return (
+    <section
+      id="controlled-orders"
+      aria-label="Controlled orders"
+      className="grid gap-4 p-4 border-t wrap-anywhere tabular-nums min-w-0 @min-[56rem]:col-span-2"
+    >
+      <div className="flex flex-wrap gap-3 justify-between items-center">
+        <h2>Controlled orders · No real funds</h2>
+        <span className="text-warning font-semibold" role="status">
+          {book.stopped
+            ? "Account stopped"
+            : book.paused
+              ? "Account paused"
+              : book.ready
+                ? "Live off · Controlled venue"
+                : "Writer unavailable · Increases held"}
+        </span>
+      </div>
+      <p>
+        Account cap {book.maximum} pUSD · Committed {book.committed} · Per order {book.per_order} ·
+        Fee limit {book.fee_limit}
+      </p>
+      <p>
+        Permission expires {time(book.expires_ms)}. Stopping prevents new decisions. Submitted
+        orders may still fill. No automatic close or restart.
+      </p>
+      <div className="flex gap-2 flex-wrap">
+        <Button
+          variant="outline"
+          disabled={busy || book.paused || book.stopped}
+          onClick={() => stop("account", "pause")}
+        >
+          Pause account increases
+        </Button>
+        <Button
+          variant="outline"
+          disabled={busy || book.stopped}
+          onClick={() => stop("account", "stop")}
+        >
+          Stop account
+        </Button>
+      </div>
+      {book.members.length > 0 && (
+        <>
+          <h3>
+            Copy strategy · {book.members.length} {book.members.length === 1 ? "leader" : "leaders"}
+          </h3>
+          <p>
+            Fixed entries share the account cap. No unused allocation transfers.{" "}
+            {book.allocation_residue} pUSD unassigned by rounding. Hold to resolution.
+          </p>
+          {book.members.map((m) => (
+            <div key={m.draft} className="grid gap-2 border-l-2 pl-3">
+              <p>
+                <strong>
+                  {m.name} · r{m.revision}
+                </strong>{" "}
+                · {m.weight}% · {m.budget} pUSD · Entry cap {m.entry}
+              </p>
+              <p>{m.leader}</p>
+              <div className="flex gap-2 flex-wrap">
+                <Button
+                  disabled={blocked || m.held}
+                  onClick={() => review.run({ draft: m.draft, terms: m.terms })}
+                >
+                  Review copy · {m.name}
+                </Button>
+                <Button
+                  variant="outline"
+                  disabled={busy || m.held}
+                  onClick={() => stop("member", "pause", m.draft)}
+                >
+                  {m.held ? "Leader held" : "Pause leader"} · {m.name}
+                </Button>
+              </div>
+            </div>
+          ))}
+          <div className="flex gap-2 flex-wrap">
+            <Button
+              variant="outline"
+              disabled={busy || book.members.every((m) => m.held)}
+              onClick={() => stop("strategy", "pause")}
+            >
+              Pause strategy
+            </Button>
+            <Button variant="outline" disabled={busy} onClick={() => stop("strategy", "stop")}>
+              Stop strategy
+            </Button>
+          </div>
+        </>
+      )}
+      {book.manual && (
+        <div className="grid gap-2">
+          <h3>Manual buy · Immediate or cancel</h3>
+          <div className="flex gap-3 flex-wrap items-end">
+            <ChoiceMenu
+              label="Outcome asset"
+              value={selected}
+              options={Object.fromEntries(book.assets.map((a) => [a, a]))}
+              onChange={(v) => {
+                setAsset(v)
+                setProposal(undefined)
+              }}
+            />
+            <InputField
+              name="nominal"
+              label="Nominal shares"
+              inputMode="decimal"
+              value={size}
+              onChange={(e) => {
+                setSize(e.target.value)
+                setProposal(undefined)
+              }}
+            />
+            <InputField
+              name="limit"
+              label="Limit per share"
+              inputMode="decimal"
+              value={price}
+              onChange={(e) => {
+                setPrice(e.target.value)
+                setProposal(undefined)
+              }}
+            />
+            <InputField
+              name="maximum"
+              label="Maximum debit in pUSD"
+              inputMode="decimal"
+              value={maximum}
+              onChange={(e) => {
+                setMaximum(e.target.value)
+                setProposal(undefined)
+              }}
+            />
+            <Button
+              disabled={blocked || !size || !price || !maximum}
+              onClick={() =>
+                review.run({
+                  id: id(),
+                  wallet: subject.wallet,
+                  asset: selected,
+                  limit: price,
+                  nominal: size,
+                  maximum,
+                })
+              }
+            >
+              Review manual buy
+            </Button>
+          </div>
+        </div>
+      )}
+      {review.error && (
+        <Alert>
+          Review refused. Verify the signal, minimum size, price and available funds. No order sent.
+        </Alert>
+      )}
+      {proposal && proposal.body.mandate === book.mandate && (
+        <section aria-label="Final order review" className="grid gap-3 border rounded-lg p-4">
+          <h3>Review one controlled order</h3>
+          <Terms order={proposal.result} />
+          <p>
+            Verified spendable {proposal.result.available} pUSD · Expires{" "}
+            {time(proposal.result.expires_ms)}. A better price can deliver more shares. The unfilled
+            remainder cancels.
+          </p>
+          <p>Closing this page does not withdraw approval. No real money is used.</p>
+          <div className="flex gap-2 flex-wrap">
+            <Button
+              disabled={
+                blocked || !!book.members.find((m) => m.draft === proposal.result.member && m.held)
+              }
+              onClick={() => commit.run(proposal)}
+            >
+              Approve controlled order
+            </Button>
+            <Button variant="outline" onClick={() => setProposal(undefined)}>
+              Discard review
+            </Button>
+          </div>
+        </section>
+      )}
+      {waiting && !busy && (
+        <Alert>Approval outcome unknown. Check intent {unknown} before another decision.</Alert>
+      )}
+      {commit.error && (
+        <Alert>
+          Command not confirmed. Check this account and the original instruction before retrying.
+        </Alert>
+      )}
+      {book.records.map((r) => (
+        <article key={r.intent} className="border-t pt-3 grid gap-2">
+          <h3>
+            {r.status === "uncertain" ? "Order status unknown. It may still fill." : r.status} ·
+            Reserved {r.reserve} pUSD
+          </h3>
+          <Terms order={r} />
+          <p>
+            Intent <code>{r.intent}</code>
+          </p>
+          {r.fills.map((f) => (
+            <p key={f.trade}>
+              {f.kind} · {f.quantity} shares at {f.price} pUSD · Fee {f.fee} · Cost {f.cost} pUSD ·
+              Order {f.venue_order} · Trade {f.trade}
+            </p>
+          ))}
+          {!["reserved", "withheld", "closed"].includes(r.status) && (
+            <Button
+              variant="outline"
+              disabled={busy}
+              onClick={() =>
+                commit.run({
+                  subject,
+                  mandate: book.mandate,
+                  operation: id(),
+                  intent: r.intent,
+                  action: "reconcile",
+                })
+              }
+            >
+              Check order status
+            </Button>
+          )}
+        </article>
+      ))}
+    </section>
+  )
+}

@@ -104,6 +104,7 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
   const { run, target } = current
   const origin = destinations.find((d) => d.id === previousVisit?.route && d.id !== route)?.label
   const [visited, setVisited] = useState(active)
+  const [reviewWallet, setReviewWallet] = useState<string>()
   // A review can outlive its destination. Back may reopen it during a reconnect.
   const restoring = useWorkspaceReturn(visited.builder || visited.wallets)
   const shield = restoring.state !== "ready"
@@ -267,6 +268,9 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
               <Wallets
                 active={wallets && !shield}
                 accountEntry={previousVisit?.anchor === "connect-account"}
+                reviewWallet={
+                  previousVisit?.anchor === "controlled-orders" ? reviewWallet : undefined
+                }
                 resume={() => navigate("wallets")}
                 build={open}
                 visit={key}
@@ -322,6 +326,10 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
               rememberEditor={building && !shield ? rememberEditor : undefined}
             >
               <Builder
+                reviewAccount={(wallet: string) => {
+                  setReviewWallet(wallet)
+                  navigate("wallets", undefined, "controlled-orders")
+                }}
                 zone={settings.data.zone}
                 resume={() => navigate("builder")}
                 unavailable={!!current.expired}

@@ -96,8 +96,11 @@ def stamp(value):
     return format(value,"f")
 
 
+VenueHash = Annotated[str, Field(pattern="^0x[0-9a-f]{64}$")]
+
+
 class PostedDebit(Strict):
-    venue_order: Identifier
+    venue_order: Identifier | VenueHash
     trade: str
     amount: access.Money
 
@@ -262,15 +265,17 @@ def usage(db,wallet):
 
 def postings(db, wallet, intent=None):
     """Last posting wins within the original intent and trade, in journal order."""
-    query = """SELECT intent::text,reference,evidence FROM execution_events
+    query = """SELECT intent::text,reference,evidence,
+                    (SELECT i.approved->>'environment' FROM execution_intents i WHERE i.id=e.intent)
+               FROM execution_events e
                WHERE wallet=%s AND intent IS NOT NULL AND evidence->>'kind' IN ('fill','settled','void')"""
     params = (wallet,)
     if intent is not None:
         query += " AND intent=%s"
         params = (wallet, intent)
     fills = defaultdict(dict)
-    for key, reference, event in db.execute(query + " ORDER BY seq", params):
-        require(reference == posting_reference(event), "Invalid posting reference")
+    for key, reference, event, environment in db.execute(query + " ORDER BY seq", params):
+        require(reference == posting_reference(event,provider=environment=="provider"), "Invalid posting reference")
         fills[key][event["trade"]] = event
     return fills
 
@@ -824,10 +829,11 @@ def immediate_state(db, peer, subject):
     return state, owner, grant
 
 
-def hold_copy(peer, subject, reference, run, *, member=None, stop=False):
+def hold_copy(peer, subject, reference, run, *, member=None, stop=False, mandate=None):
     """Monotonic intervention. A new review is required to resume any held member."""
     with connect() as db:
         _, _, grant = immediate_state(db, peer, subject)
+        require(mandate is None or mandate == grant.reference, "Permission changed")
         require(peer.controls(subject) and canonical_id(reference) and grant.run == run
                 and grant.strategies and (member is None or member in grant.strategies),
                 "Unknown run, member or permission")
@@ -957,16 +963,19 @@ def immediate_approval(db, peer, subject, instruction, identity, private, *, pri
     return approved
 
 
-def review_immediate(peer, subject, instruction, identity, *, review=None):
+def review_immediate(peer, subject, instruction, identity, *, review=None, active=None, mandate=None):
     """Only a separately provisioned execution peer can request or accept a review."""
     validate_mode()
     require(canonical_id(identity), "Invalid client order identity")
     private = facts(peer, subject)
     with connect() as db:
         approval = immediate_approval(db, peer, subject, instruction, identity, private)
+        require(mandate is None or approval["mandate"] == mandate, "Permission changed")
         proof = approval_stamp(subject.lifetime, approval)
         if review is not None:
             require(review == proof, "Review expired. Check current costs and permission.")
+            if active is not None:
+                require(active(), "Owner access expired")
             store_reservation(db, approval, proof)
         return approval, proof
 
@@ -1164,10 +1173,13 @@ def canonical_id(value):
         return False
 
 
-def posting_reference(row):
+def posting_reference(row, *, provider=False):
     # Trade IDs may contain colons. Reconstruct the whole key without splitting it.
     venue = row["venue_order"]
-    require(canonical_id(venue), "Invalid venue order")
+    if provider:
+        TypeAdapter(VenueHash).validate_python(venue)
+    else:
+        require(canonical_id(venue), "Invalid venue order")
     try:
         trade = _trade.validate_python(row["trade"])
     except ValueError as exc:
@@ -1215,6 +1227,10 @@ class Readback(Strict):
         return self.authoritative and self.complete
 
 
+class ProviderReadback(Readback):
+    venue_order: VenueHash
+
+
 def check_conflict(entry, approval):
     """A stored flag cannot downgrade a complete authoritative contradiction."""
     require(canonical_id(entry["reference"]) and isinstance(entry["reason"], str)
@@ -1226,7 +1242,8 @@ def check_conflict(entry, approval):
                 "Missing redacted coverage")
         hard = all(flags)
     else:
-        report = Readback.model_validate(entry["reported"])
+        model = ProviderReadback if approval.get("environment")=="provider" else Readback
+        report = model.model_validate(entry["reported"])
         require(report.scope == (approval["wallet"], approval["subject"]["session"], approval["order"]["id"])
                 and "coverage" not in entry, "Wrong conflict subject")
         hard = report.conclusive
@@ -1423,6 +1440,8 @@ def readback_balance(approved, cost, terminal, matched, awaiting):
 
 def apply_readback(db,subject,identity,approved,reply,*,resolving=False):
     order = approved["order"]
+    provider = approved.get("environment") == "provider"
+    require(provider == isinstance(reply,ProviderReadback), "Wrong venue scope")
     require(same_condition(reply.condition,approved["condition"]) and
             (reply.wallet,reply.session,reply.identity,reply.asset)==(
             subject.wallet,subject.session,identity,order["asset"]),
@@ -1445,6 +1464,8 @@ def apply_readback(db,subject,identity,approved,reply,*,resolving=False):
                 OR reference=%s) ORDER BY seq""", (subject.wallet, identity, prior_resolution)):
         if event["kind"] == "native":
             require(native is None and reference == "native:"+identity, "Conflicting native receipt")
+            if provider:
+                require(event.get("venue_order")==reply.venue_order, "Different physical order")
             native = native_fills(approved, event)
         elif event["kind"] == "order":
             known = event
@@ -1473,7 +1494,7 @@ def apply_readback(db,subject,identity,approved,reply,*,resolving=False):
                     "Conflicting fill attribution")
             row = dict(prior,kind="fill")
         else:
-            record(db,subject.wallet,posting_reference(row),row,identity)
+            record(db,subject.wallet,posting_reference(row,provider=provider),row,identity)
         conclusive = fill.state=="failed" or fill.state=="confirmed" and fill.balance_verified
         if not conclusive and (not prior or prior["kind"]=="fill"):
             awaiting = True
@@ -1484,7 +1505,7 @@ def apply_readback(db,subject,identity,approved,reply,*,resolving=False):
                 continue
             if not prior or prior["kind"]!=kind:
                 final = dict(row,kind=kind)
-                record(db,subject.wallet,posting_reference(final),final,identity)
+                record(db,subject.wallet,posting_reference(final,provider=provider),final,identity)
     if not known or known["terminal"] != reply.terminal or D(known["cumulative"]) != D(reply.cumulative):
         record(db,subject.wallet,"order:"+str(uuid4()),
                dict(kind="order",terminal=reply.terminal,cumulative=reply.cumulative,

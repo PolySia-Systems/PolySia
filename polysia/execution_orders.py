@@ -1,0 +1,296 @@
+"""Spend-limited instructions. Only a host-bound, qualified receiver can provide market or fill evidence."""
+from decimal import Decimal as D
+from typing import Annotated, Literal
+
+from pydantic import Field
+
+from polysia import execution as orders
+from polysia.account_access import Subject, Money
+from polysia.execution import require, stamp
+from polysia.foundation import connect, installed_release, validate_mode, workspace_operation
+from polysia.value_types import Address, Asset, Identifier, Name, ObservationId, SavedRevision, Strict
+
+
+class CopySelection(Strict):
+    draft: Identifier
+    terms: ObservationId
+
+
+class OrderRequest(Strict):
+    subject: Subject
+    mandate: Identifier
+    intent: Identifier
+    instruction: orders.ManualBuy | CopySelection
+
+
+class OrderApproval(OrderRequest):
+    review: ObservationId
+
+
+class RestrictOrders(Strict):
+    subject: Subject
+    mandate: Identifier
+    operation: Identifier
+    action: Literal["pause","stop"]
+    scope: Literal["account","strategy","member"]
+    member: Identifier | None
+    revision: int
+
+
+class ReconcileOrder(orders.Recheck):
+    mandate: Identifier
+
+
+class Allocation(Strict):
+    draft: Identifier
+    terms: ObservationId
+    revision: SavedRevision
+    name: Name
+    leader: Address
+    weight: Money
+    budget: Money
+    entry: Money
+    held: bool
+
+
+class OrderTerms(Strict):
+    intent: Identifier
+    origin: Literal["manual","copy"]
+    action: str
+    member: Identifier | None
+    leader: Address | None
+    source_ms: int | None
+    asset: Asset
+    condition: str
+    outcome: Literal[0,1]
+    nominal: Money
+    limit: Money
+    signed: Money
+    unit: Literal["pUSD"]
+    fee: Money
+    maximum: Money
+    available: Money
+    quote_ms: int
+    expires_ms: int
+
+
+class OrderReview(OrderTerms):
+    subject: Subject
+    mandate: Identifier
+    review: ObservationId
+
+
+class ExecutionLeg(Strict):
+    trade: orders.TradeId
+    venue_order: orders.VenueHash
+    quantity: Money
+    price: Money
+    fee: Money
+    cost: Money
+    kind: Literal["fill","settled","void"]
+    side: Literal["BUY"]
+
+
+class OrderRecord(OrderTerms):
+    status: Literal["reserved","uncertain","partial","settling","disputed","closed","withheld"]
+    reserve: Money
+    fills: list[ExecutionLeg]
+
+
+class OrderBook(Strict):
+    subject: Subject
+    mandate: Identifier
+    run: Identifier
+    revision: int
+    controlled: Literal[True]
+    ready: bool
+    paused: bool
+    stopped: bool
+    manual: bool
+    expires_ms: int
+    maximum: Money
+    per_order: Money
+    fee_limit: Money
+    committed: Money
+    allocation_residue: Money | None
+    assets: list[Asset]
+    members: list[Allocation]
+    records: list[OrderRecord]
+
+
+def describe(approved):
+    order = approved["order"]
+    signal = approved["venue"].get("signal")
+    unit, bound = orders.signed_quantity(approved)
+    return dict(intent=order["id"], origin=approved["origin"], action=approved["source_action"],
+                member=approved.get("draft"), leader=signal["leader"] if signal else None,
+                source_ms=signal["source_ms"] if signal else None, asset=order["asset"],
+                condition=order["condition"], outcome=approved["venue"]["outcome_index"],
+                nominal=order["size"], limit=order["limit"], signed=stamp(bound), unit=unit,
+                fee=approved["max_fee"], maximum=approved["reserve"], available=approved["available"],
+                quote_ms=order["book"]["source_ms"], expires_ms=approved["venue"]["expires_ms"])
+
+
+def report(peer, subject):
+    with connect() as db:
+        state, owner, grant = orders.immediate_state(db,peer,subject)
+        revision, _, paused, _, stopped = state
+        ready = peer.ready_for_dispatch(subject,grant,installed_release())
+        holds = {row[0] for row in db.execute("""SELECT evidence->>'member' FROM execution_events
+            WHERE wallet=%s AND evidence->>'kind'='hold_copy' AND evidence->>'mandate'=%s""",
+            (subject.wallet,grant.reference))}
+        members = []
+        residue = None
+        try:
+            terms, budgets = orders.immediate_terms(db,grant)
+        except ValueError:
+            ready = False
+        else:
+            for key, draft in terms.items():
+                members.append(Allocation(draft=key,terms=grant.strategies[key],revision=draft["revision"],
+                    name=draft["name"],leader=draft["address"],weight=grant.weights[key],budget=stamp(budgets[key]),
+                    entry=draft["entry_usd"],held=key in holds or None in holds))
+            if terms:
+                residue = stamp(D(grant.maximum)-sum(budgets.values()))
+        fills = orders.postings(db,subject.wallet)
+        records, used = [], D(0)
+        for key,status,reserve,approved in db.execute("""SELECT id::text,status,reserve,approved
+                FROM execution_intents WHERE wallet=%s ORDER BY id""",(subject.wallet,)):
+            require(approved["subject"]["lifetime"]==subject.lifetime and approved["grant_revision"]==owner.operation
+                    and approved["mandate"]==grant.reference, "Account history requires separate recovery")
+            records.append(OrderRecord(**describe(approved), status=status,reserve=stamp(reserve),
+                                       fills=list(fills.get(key,{}).values())))
+            used += orders.commitment(key,reserve,fills)
+        return OrderBook(subject=subject,mandate=grant.reference,run=grant.run,revision=revision,
+            controlled=True,ready=ready,paused=paused,stopped=stopped,manual=grant.manual,
+            expires_ms=grant.expires_ms,maximum=grant.maximum,per_order=grant.per_order,
+            fee_limit=grant.fees,committed=stamp(used),allocation_residue=residue,assets=grant.assets,
+            members=members,records=records)
+
+
+def check_mandate(db,peer,body):
+    state, owner, grant = orders.immediate_state(db,peer,body.subject)
+    require(grant.reference == body.mandate, "Permission changed")
+    return state, owner, grant
+
+
+def proposal(peer, body, active):
+    validate_mode()
+    with connect() as db:
+        _, _, grant = check_mandate(db,peer,body)
+    instruction = body.instruction
+    if isinstance(instruction,CopySelection):
+        require(grant.strategies.get(instruction.draft)==instruction.terms,"Invalid member terms")
+        # No client-supplied signal, book, wallet balance or route evidence.
+        signal = peer.opportunity(body.subject,instruction.draft)
+        instruction = orders.CopyBuy(draft=instruction.draft,signal=signal)
+    approved, proof = orders.review_immediate(peer,body.subject,instruction,body.intent,
+        review=body.review if isinstance(body,OrderApproval) else None,active=active,mandate=body.mandate)
+    return OrderReview(**describe(approved),subject=body.subject,mandate=body.mandate,review=proof)
+
+
+class NativeResult(Strict):
+    status: Literal["CANCELED","FILLED"]
+    events: Annotated[list[str],Field(max_length=134)]
+    fills: Annotated[list[orders.NativeFill],Field(max_length=128)]
+
+
+class NativeLink(Strict):
+    """Independent receiver's binding. A statement leg or a browser claim is never a substitute."""
+    intent: Identifier
+    review: ObservationId
+    wallet: Address
+    grant_revision: Identifier
+    venue_order: orders.VenueHash
+    result: NativeResult
+    cancelled: bool
+
+
+def recover(peer, body):
+    subject, identity = body.subject, body.intent
+
+    def load(db):
+        _, owner, grant = check_mandate(db,peer,body)
+        status, original = orders.original(db,subject,identity)
+        require("reconcile" in grant.actions and original["mandate"]==grant.reference
+                and original["grant_revision"]==owner.operation and status not in ("reserved","withheld"),
+                "No matching dispatch or reconciliation right")
+        return original
+
+    with connect() as db:
+        approved = load(db)
+        if orders.rechecked(db,subject,identity,body.operation):
+            return
+    native = NativeLink.model_validate(peer.native_receipt(subject,identity))
+    reply = orders.ProviderReadback.model_validate(peer.readback(subject,identity))
+    with connect() as db:
+        require(load(db)==approved, "Original approval changed")
+        if orders.rechecked(db,subject,identity,body.operation):
+            return
+        review = orders.approval_stamp(subject.lifetime,approved)
+        record = db.execute("""SELECT a.evidence->>'review',d.evidence FROM execution_events a
+            JOIN execution_events d ON a.intent=d.intent AND a.wallet=d.wallet AND a.seq<d.seq
+            WHERE a.wallet=%s AND a.intent=%s AND a.reference=%s AND d.reference=%s""",
+            (subject.wallet,identity,"approved:"+identity,"dispatch:"+identity)).fetchone()
+        require(record and record[0]==native.review==review and record[1]["client_id"]==identity==native.intent
+                and record[1]["signed"]==approved["order"]["signed"] and native.wallet==subject.wallet
+                and record[1]["grant_revision"]==native.grant_revision==approved["grant_revision"]
+                and record[1]["generation"]==approved["generation"] and native.venue_order==reply.venue_order
+                and reply.scope==(subject.wallet,subject.session,identity), "Unverified venue linkage")
+        prior = db.execute("SELECT evidence FROM execution_events WHERE wallet=%s AND reference=%s",
+                           (subject.wallet,"native:"+identity)).fetchone()
+        evidence = dict(kind="native",**native.model_dump())
+        if not prior:
+            orders.record(db,subject.wallet,"native:"+identity,evidence,identity)
+        else:
+            require(prior[0]==evidence, "Inconsistent native linkage")
+        result = orders.post_readback(db,subject,identity,approved,reply,body.operation)
+    if isinstance(result,orders.Withheld):
+        raise result
+
+
+def command(peer, body, active):
+    validate_mode()
+    if isinstance(body, OrderApproval):
+        proposal(peer,body,active)
+    elif isinstance(body, ReconcileOrder):
+        recover(peer,body)
+    else:
+        require((body.scope=="member")==bool(body.member), "Invalid control scope")
+        with connect() as db:
+            state, _, grant = check_mandate(db,peer,body)
+            if body.scope == "account":
+                orders.intervene(db,body.subject.wallet,state,body.operation,body.revision,
+                    body.action,None,peer.actor,lambda:active() and peer.controls(body.subject))
+        if body.scope != "account":
+            require(active(), "Owner access ended")
+            orders.hold_copy(peer,body.subject,body.operation,grant.run,member=body.member,
+                             stop=body.action=="stop", mandate=body.mandate)
+    return report(peer,body.subject)
+
+
+def pending():
+    """Only undelivered instructions are eligible. An uncertain dispatch is readback-only."""
+    with connect() as db:
+        return [key for key, in db.execute("""SELECT i.id::text FROM execution_intents i
+            JOIN execution_accounts a USING(wallet) JOIN execution_events e ON i.id=e.intent
+            WHERE i.status='reserved' AND NOT a.paused AND NOT a.stopped AND e.evidence->>'kind'='approved'
+            AND i.approved->>'environment'='provider' ORDER BY e.seq LIMIT 16""")]
+
+
+def deliver(peer, identity, send):
+    """One explicit IOC invocation. Reconstruct the entire admission from immutable local terms."""
+    validate_mode()
+    with workspace_operation():
+        with connect() as db:
+            row = db.execute("SELECT approved FROM execution_intents WHERE id=%s AND status='reserved'",
+                             (identity,)).fetchone()
+            require(row and row[0]["environment"]=="provider","No pending provider instruction")
+            approved = row[0]
+            subject = Subject.model_validate(approved["subject"])
+            require(orders.original(db,subject,identity)==("reserved",approved),"Original order changed")
+            orders.immediate_state(db,peer,subject)
+        instruction = (orders.ManualBuy.model_validate(approved["instruction"]) if approved["origin"]=="manual"
+            else orders.CopyBuy(draft=approved["draft"],signal=approved["venue"]["signal"]))
+        gate = orders.ImmediateAdmission(peer,subject,instruction,approved)
+        return send(approved["order"],gate)

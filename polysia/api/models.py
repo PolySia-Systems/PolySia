@@ -646,14 +646,14 @@ class EntryIllustration(Strict):
     examples: tuple[WorkedEntry, WorkedEntry]
 
 
-class InactiveProposal(Strict):
+class LiveProposal(Strict):
     draft: Identifier
     revision: SavedRevision
     terms_id: ObservationId
     mode: Literal["live"]
-    decision: Literal["disabled"]
+    decision: Literal["disabled","controlled_review"]
     authorized_debit: Literal["0"]
-    account: None
+    account: Address | None
 
 
 TapeCount = Annotated[int, Field(ge=0, le=512)]
@@ -678,7 +678,7 @@ class HistoricalTiming(Strict):
 class Preview(Strict):
     decision: DecisionLink = None
     timing: HistoricalTiming = None
-    live: InactiveProposal = None
+    live: LiveProposal = None
     base: DraftCreate | DraftEdit
     rules: ReviewRules
     review: ObservationId
