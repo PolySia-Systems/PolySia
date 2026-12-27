@@ -40,17 +40,23 @@ class QuoteOrders(Strategy):
     def on_quote(self, quote):
         self.submit_approved()
 
+    def normalized_market(self, intent):
+        return intent["asset"] + ".SHADOW", quantity(intent["size"])
+
     def submit_approved(self):
         intent = next(self.orders)
+        expected, size = self.normalized_market(intent)
+        if intent["side"] not in ("BUY", "SELL"):
+            raise MatchConflict("Unknown order side")
         side = OrderSide.BUY if intent["side"] == "BUY" else OrderSide.SELL
         order = self.order_factory.limit(
             instrument_id=self.instrument.id, order_side=side,
-            price=price(intent["limit"]), quantity=quantity(intent["size"]),
+            price=price(intent["limit"]), quantity=size,
             client_order_id=ClientOrderId(intent["id"]), time_in_force=TimeInForce.IOC,
         )
         if (str(order.instrument_id), str(order.client_order_id), order.side,
             Decimal(str(order.price)), Decimal(str(order.quantity)), order.time_in_force) != (
-            intent["asset"] + ".SHADOW", intent["id"], side,
+            expected, intent["id"], side,
             Decimal(intent["limit"]), Decimal(intent["size"]), TimeInForce.IOC
         ):
             raise MatchConflict("Normalized IOC differs from approved intent")
@@ -58,6 +64,37 @@ class QuoteOrders(Strategy):
             if not self.final.authorize(intent, str(order.client_order_id), str(order.quantity), str(order.price)):
                 return
         self.submit_order(order)
+
+
+class ImmediateOrders(QuoteOrders):
+    """Same IOC writer with explicit provider units. A replay result cannot authorize dispatch."""
+    def on_start(self):
+        # Execution does not subscribe or send on reconnect.
+        pass
+
+    def on_quote(self, quote):
+        # A quote is evidence for review, never a dispatch command.
+        pass
+
+    def normalized_market(self, intent):
+        if self.final is None or "result" in intent or intent.get("time_in_force") != "IOC":
+            raise MatchConflict("Missing current final admission")
+        expected = intent["condition"] + "-" + intent["asset"] + ".POLYMARKET"
+        verified = self.cache.instrument(self.instrument.id)
+        info = (verified.info or {}) if verified else {}
+        minimum = Decimal(str(info.get("min_order_size", "0")))
+        if (not verified or str(verified.id) != expected or str(verified.currency) != "pUSD"
+                or info.get("condition_id") != intent["condition"]
+                or info.get("market_version") != intent["protocol"]
+                or str(info.get("token_id")) != intent["asset"]
+                or intent["protocol"] not in ("v1", "v2")
+                or Decimal(str(verified.price_increment)) != Decimal(intent["tick"])
+                or Decimal(intent["limit"]) % Decimal(intent["tick"])
+                or not minimum.is_finite() or not 0 < minimum <= Decimal(intent["size"])
+                or minimum != Decimal(intent["minimum"])
+                or info.get("neg_risk") is not intent["neg_risk"]):
+            raise MatchConflict("Venue instrument, protocol, precision or minimum changed")
+        return expected, Quantity.from_decimal_dp(Decimal(intent["size"]), verified.size_precision)
 
 
 class DepthOrders(QuoteOrders):

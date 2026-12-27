@@ -225,6 +225,49 @@ class Execution(TestCase):
             for draft in (self.drafts[0], member)]])
         self.assertFalse(self.peer.admissions)
 
+    def test_native_signed_ioc_one_post_after_425_429_server_error_or_disconnect(self):
+        import json
+        from pathlib import Path
+        import subprocess
+        import sys
+        from tempfile import TemporaryDirectory
+        from psycopg.types.json import Jsonb
+        from tests.native_receiver import CONDITION
+
+        wallet = self.subject.wallet
+        for reply in ("425", "429", "503", "lost"):
+            with self.subTest(reply=reply), TemporaryDirectory() as folder:
+                # Each fault uses a distinct synthetic instruction on the same test wallet.
+                # No prior intent is retried. The HTTP peer reads the committed state.
+                intent, instruction = ref(), ref()
+                order = dict(id=intent,asset="8090",side="BUY",size="10.00",limit="0.50",
+                             minimum="1",neg_risk=False,tick="0.01",protocol="v2",condition=CONDITION,
+                             time_in_force="IOC",signed=dict(unit="pUSD",amount="5.00"))
+                approved = dict(environment="provider",subject=self.subject.model_dump(),wallet=wallet,
+                                order=order,source_action=instruction,reserve="5.05",max_fee="0.05",
+                                grant_revision=ref(),generation=1,origin="manual",
+                                instruction=dict(id=instruction,wallet=wallet),
+                                venue=dict(environment="provider",quantity_bound=False,cash_min="1.00"))
+                with connect() as db:
+                    db.execute("""INSERT INTO execution_intents(id,wallet,draft,source_action,status,reserve,approved)
+                                  VALUES (%s,%s,NULL,%s,'reserved',5.05,%s)""",
+                               (intent,wallet,instruction,Jsonb(approved)))
+                output = Path(folder)/"receipt"
+                subprocess.run([sys.executable,"-m","tests.native_receiver",intent,reply,str(output)],
+                               stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=22,check=True)
+                data = json.loads(output.read_text())
+                self.assertEqual(data["attempts"], [dict(status="uncertain",reserve="5.050000",tif="FAK",
+                    maker="5000000",taker="10000000",token="8090",side="BUY",wallet=wallet,signature=3)])
+                self.assertGreater(data["readbacks"], 0)
+                self.assertTrue(data["unresolved"])
+                with connect() as db:
+                    with self.assertRaises(run.Withheld):
+                        run.commit_dispatch(db,approved,order,intent,"10","0.5",{})
+                    row = db.execute("""SELECT status,reserve,count(e.seq) FROM execution_intents i
+                        JOIN execution_events e ON i.id=e.intent WHERE i.id=%s GROUP BY status,reserve""",
+                        (intent,)).fetchone()
+                    self.assertEqual(row,("uncertain", D("5.05"),1))
+
     def test_statement_joins_only_the_exact_confirmed_leg_and_original_installation(self):
         from psycopg.types.json import Jsonb
         from polysia import execution_statement as ledger

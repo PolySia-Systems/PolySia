@@ -778,6 +778,20 @@ def original(db,subject,identity,*,authorization=None):
     return row
 
 
+def commit_dispatch(db, approved, intent, client_id, size, price, evidence):
+    """Spend the reservation's single send opportunity before releasing the writer to I/O."""
+    require(approved["order"] == intent and intent["id"] == client_id
+            and D(intent["size"]) == D(size) and D(intent["limit"]) == D(price),
+            "Final order differs from reviewed intent")
+    signed_quantity(approved)
+    changed = db.execute("""UPDATE execution_intents SET status='uncertain'
+        WHERE wallet=%s AND id=%s AND status='reserved' AND reserve=%s AND approved=%s""",
+        (approved["wallet"], client_id, approved["reserve"], Jsonb(approved)))
+    require(changed.rowcount == 1, "Read back this intent before another command")
+    record(db,approved["wallet"],"dispatch:"+client_id,dict(evidence, kind="dispatch",
+           generation=approved["generation"],quantity=size,price=price),client_id)
+
+
 class FinalAdmission:
     """Called after native normalization on the single IOC submission owner."""
 
@@ -820,9 +834,9 @@ class FinalAdmission:
             check_dispatch(expected, fresh["venue"]["earliest_ms"], fresh["venue"]["latest_ms"],
                            RouteCheck.model_validate(fresh["venue"]["restriction"]))
             check_private(peer,subject,private)
-            db.execute("UPDATE execution_intents SET status='uncertain' WHERE id=%s",(client_id,))
-            record(db,subject.wallet,"dispatch:"+client_id,dict(kind="dispatch",at=fresh["venue"]["latest_ms"],
-                   route_check=fresh["venue"]["restriction"],earliest=fresh["venue"]["earliest_ms"],generation=fresh["generation"],quantity=size,price=price),client_id)
+            commit_dispatch(db, approved, intent, client_id, size, price,
+                            dict(at=fresh["venue"]["latest_ms"], route_check=fresh["venue"]["restriction"],
+                                 earliest=fresh["venue"]["earliest_ms"]))
         self.accepted = True
 
 
