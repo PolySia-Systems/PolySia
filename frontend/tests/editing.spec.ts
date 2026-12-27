@@ -1239,6 +1239,7 @@ test("manual order review is invalid after edits on either side of the response"
   await expect(approve).toHaveCount(0)
   await review.click()
   await expect(approve).toBeEnabled()
+  await expect(page.getByRole("region", { name: "Final order review" })).toContainText(account.wallet)
   await cap.fill("5.05")
   await expect(approve).toHaveCount(0)
   await review.click()
@@ -1302,10 +1303,14 @@ test("manual order review is invalid after edits on either side of the response"
   }
   const warning = page.getByText(/Approval outcome unknown/)
   await expect(warning).toContainText(original.intent)
+  await expect(warning).toContainText(account.wallet)
+  await expect(page.getByText("Committed amount unknown")).toBeVisible()
+  await expect(page.getByText(/Committed 0/)).toHaveCount(0)
   await repeat()
   await expect(review).toBeDisabled()
   await button(page, "Bay").click()
   await expect(warning).toHaveCount(0)
+  await expect(page.getByText("Committed amount unknown")).toHaveCount(0)
   await repeat()
   await expect(review).toBeEnabled()
   await button(page, "Harbor").click()
@@ -1319,6 +1324,7 @@ test("manual order review is invalid after edits on either side of the response"
   ]
   await expect(page.getByText(/Awaiting dispatch/)).toBeVisible({ timeout: 8000 })
   await expect(warning).toHaveCount(0)
+  await expect(page.getByText(/Committed 5\.05 pUSD/)).toBeVisible()
   await expect(review).toBeDisabled()
   expect(delayed).toEqual([original])
   await expect

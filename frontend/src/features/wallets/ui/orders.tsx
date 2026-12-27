@@ -71,6 +71,12 @@ export function Orders({ subject }: { subject: Subject }) {
     )
   const busy = commit.isPending
   const waiting = unknown && !book.records.some((r) => r.intent === unknown)
+  const incomplete = !!waiting || unknown === null
+  const wallet = (
+    <strong>
+      Wallet <bdi>{subject.wallet}</bdi>
+    </strong>
+  )
   const blocked =
     busy ||
     unknown === null ||
@@ -113,10 +119,18 @@ export function Orders({ subject }: { subject: Subject }) {
                 : "Writer unavailable · Increases held"}
         </span>
       </div>
-      <p>
-        Account cap {book.maximum} pUSD · Committed {book.committed} · Per order {book.per_order} ·
-        Fee limit {book.fee_limit}
-      </p>
+      <div>
+        {wallet}
+        <p>
+          Account cap {book.maximum} pUSD ·{" "}
+          {incomplete ? (
+            <strong className="text-warning">Committed amount unknown</strong>
+          ) : (
+            <>Committed {book.committed} pUSD</>
+          )}{" "}
+          · Per order {book.per_order} · Fee limit {book.fee_limit}
+        </p>
+      </div>
       {book.host_intervention && (
         <Collapsible>
           <CollapsibleTrigger>Pause from the host if this page is unavailable</CollapsibleTrigger>
@@ -146,7 +160,8 @@ export function Orders({ subject }: { subject: Subject }) {
               run: book.run,
               revision: book.revision,
               maximum: book.maximum,
-              committed: book.committed,
+              committed: incomplete ? null : book.committed,
+              pendingApproval: waiting ? unknown : null,
               members: book.members,
               records: book.records,
             }
@@ -298,6 +313,7 @@ export function Orders({ subject }: { subject: Subject }) {
       {proposal && proposal.body.mandate === book.mandate && (
         <section aria-label="Final order review" className="grid gap-3 border rounded-lg p-4">
           <h3>Review one controlled order</h3>
+          {wallet}
           <Terms order={proposal.result} />
           <p>
             Verified spendable {proposal.result.available} pUSD · Expires{" "}
@@ -328,7 +344,9 @@ export function Orders({ subject }: { subject: Subject }) {
       )}
       {waiting && unknown && !busy && (
         <div className="grid gap-2 justify-items-start">
-          <Alert>Approval outcome unknown. Check intent {unknown} before another decision.</Alert>
+          <Alert>
+            {wallet} · Approval outcome unknown. Check intent {unknown} before another decision.
+          </Alert>
           <p>
             Recheck the original intent and block it if it never arrived. This leaves an existing
             order unchanged.
