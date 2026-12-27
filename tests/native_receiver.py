@@ -155,8 +155,9 @@ def run(identity, response, path):
         account.cash, account.held = "12.00", "3.00"
         account.open_buy = dict(original_size="8",size_matched="2",price="0.50")
         if response in ("accept","cut"):
-            from tests.installed_orders import Controlled
-            account = Controlled().receiver(subject)
+            from tests.installed_orders import Connected, Controlled
+            venue = Connected() if actor==Connected.actor else Controlled()
+            account = venue.receiver(subject)
 
         from polysia.errors import MatchConflict
         peer.refused = False

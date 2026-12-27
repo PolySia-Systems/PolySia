@@ -1,5 +1,7 @@
 """Spend-limited instructions. Only a host-bound, qualified receiver can provide market or fill evidence."""
+from datetime import datetime
 from decimal import Decimal as D
+from time import time_ns
 from typing import Annotated, Literal
 
 from pydantic import Field
@@ -31,16 +33,45 @@ class AllocationRequest(Strict):
     members: Annotated[list[WeightedSelection], Field(min_length=1, max_length=16)]
 
 
+class ControlledLimit(Strict):
+    """Local, host-issued permission for the disconnected approval exercise only."""
+    mandate: Identifier
+    run: Identifier
+    writer: Identifier
+    route: Identifier
+    generation: Annotated[int, Field(gt=0)]
+    asset: Asset
+    manual: bool
+    host_intervention: bool
+    expires_ms: int
+    entries: Annotated[int, Field(ge=1,le=64)]
+    per_order: Money
+
+
 class AllocationReview(Strict):
     plan: AllocationRequest
     budgets: dict[Identifier, Money]
     residue: Money
     reference: ObservationId
     decision: Literal["disabled"]
+    controlled: ControlledLimit = None
 
 
-def allocation_review(peer, body):
-    """A read-only plan fingerprint can never serve as an approval or a grant."""
+class ConfirmAllocation(Strict):
+    plan: AllocationRequest
+    reference: ObservationId
+    mandate: Identifier
+
+
+class Activated(Strict):
+    subject: Subject
+    reference: ObservationId
+    mandate: Identifier
+    run: Identifier
+
+
+def allocation_review(peer, body, venue=None):
+    """Planning alone creates neither an execution permission nor a reservation."""
     strategies = {m.draft: m.terms for m in body.members}
     require(len(strategies) == len(body.members) and D(body.fees) <= D(body.maximum),
             "Invalid membership or fee limit")
@@ -54,10 +85,58 @@ def allocation_review(peer, body):
                     for m in body.members), "Member identity or revision changed")
         if access.selected(peer, db, body.subject) != owner:
             access.conflict()
+        offer = None
+        if venue and not db.execute("SELECT FROM execution_accounts WHERE wallet=%s",(owner.wallet,)).fetchone():
+            if proposed := venue.offer(owner,body):
+                offer = ControlledLimit.model_validate(proposed)
+        facts = body.model_dump()
+        if offer:
+            facts["controlled"] = offer.model_dump()
         return AllocationReview(plan=body, budgets={key: stamp(value) for key,value in shares.items()},
             residue=stamp(D(body.maximum)-sum(shares.values())), decision="disabled",
-            reference=instance_stamp(body.subject.lifetime, "allocation-review-v1", owner.operation,
-                                     body.model_dump()))
+            reference=instance_stamp(body.subject.lifetime, "allocation-review-v1", owner.operation, facts),
+            **({"controlled":offer} if offer else {}))
+
+
+def verified_funds(provider, subject, active):
+    funds = provider.read(subject, "funds", active)
+    require(funds.source and funds.closed_only is False and access.fresh(funds.observed),
+            "Current order commitments and an unrestricted account are required")
+    return funds
+
+
+def activate(provider, venue, confirmation, active):
+    """Bind the host offer to a fresh owner decision. No credential reaches the writer."""
+    validate_mode()
+    plan = confirmation.plan
+    subject = plan.subject
+    funds = verified_funds(provider, subject, active)
+    review = allocation_review(provider, plan, venue)
+    limit = review.controlled
+    require(limit and review.reference==confirmation.reference and limit.mandate==confirmation.mandate,
+            "No matching host offer")
+    with connect() as db:
+        owner = access.selected(provider, db, subject)
+    grant = orders.ImmediateMandate(environment="provider",network=owner.network,wallet=owner.wallet,
+        signer=owner.signer,session=owner.session,reference=limit.mandate,run=limit.run,
+        route=limit.route,generation=limit.generation,revision=installed_release()["source_revision"],
+        manual=limit.manual,host_intervention=limit.host_intervention,assets=[limit.asset],
+        entries=limit.entries,maximum=plan.maximum,per_order=limit.per_order,fees=plan.fees,
+        turnover=plan.maximum,loss=plan.maximum,actions=["increase","reconcile"],
+        strategies={m.draft:m.terms for m in plan.members},weights={m.draft:m.weight for m in plan.members},
+        activation_ms=time_ns()//1_000_000,expires_ms=limit.expires_ms)
+    receiver = venue.receiver(subject,grant=grant)
+
+    def verify(db, row, accepted):
+        require(provider.actor==receiver.actor and owner==row==access.selected(provider,db,subject)
+                and row.status=="readable" and not row.paused and active() and access.fresh(funds.observed)
+                and accepted==grant and receiver.writer_session()==limit.writer
+                and 0<D(accepted.per_order)<=D(accepted.maximum)
+                and accepted.activation_ms<=time_ns()//1_000_000<accepted.expires_ms
+                <=int(datetime.fromisoformat(row.expires).timestamp()*1000), "Controlled permission changed")
+
+    orders.provision(receiver,subject,verify=verify)
+    return Activated(subject=subject,reference=review.reference,mandate=grant.reference,run=grant.run)
 
 
 class OrderRequest(Strict):
@@ -70,6 +149,7 @@ class OrderRequest(Strict):
 
 class OrderApproval(OrderRequest):
     review: ObservationId
+    clock: orders.ReviewTime
 
 
 class RestrictOrders(Strict):
@@ -130,6 +210,7 @@ class OrderReview(OrderTerms):
     subject: Subject
     mandate: Identifier
     review: ObservationId
+    clock: orders.ReviewTime
 
 
 class ExecutionLeg(Strict):
@@ -264,9 +345,11 @@ def proposal(peer, body, active):
         signal = peer.opportunity(body.subject,instruction.draft)
         instruction = orders.CopyBuy(draft=instruction.draft,signal=signal)
     approved, proof = orders.review_immediate(peer,body.subject,instruction,body.intent,
+        clock=body.clock if isinstance(body,OrderApproval) else None,
         review=body.review if isinstance(body,OrderApproval) else None,active=active,mandate=body.mandate,
         observed_orders=body.observed_orders)
-    return OrderReview(**describe(approved),subject=body.subject,mandate=body.mandate,review=proof)
+    return OrderReview(**describe(approved),subject=body.subject,mandate=body.mandate,review=proof,
+                       clock=orders.ReviewTime.from_venue(approved["venue"]))
 
 
 class NativeResult(Strict):
@@ -342,7 +425,7 @@ def saved_approval(body):
                    if isinstance(instruction,CopySelection) else approved.get("instruction")==instruction.model_dump())
         require(matches and approved["subject"]==body.subject.model_dump() and approved["mandate"]==body.mandate
                 and approved.get("observed_orders",0)==body.observed_orders
-                and orders.approval_stamp(body.subject.lifetime,approved)==body.review,
+                and orders.reviewed_stamp(body.subject.lifetime,approved,body.clock)==body.review,
                 "Different instruction at this reference")
         return True
 

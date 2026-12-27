@@ -637,6 +637,37 @@
         "title": "Accounts",
         "type": "object"
       },
+      "Activated": {
+        "additionalProperties": false,
+        "properties": {
+          "mandate": {
+            "format": "uuid",
+            "title": "Mandate",
+            "type": "string"
+          },
+          "reference": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Reference",
+            "type": "string"
+          },
+          "run": {
+            "format": "uuid",
+            "title": "Run",
+            "type": "string"
+          },
+          "subject": {
+            "$ref": "#/components/schemas/Subject"
+          }
+        },
+        "required": [
+          "subject",
+          "reference",
+          "mandate",
+          "run"
+        ],
+        "title": "Activated",
+        "type": "object"
+      },
       "Activation": {
         "additionalProperties": false,
         "properties": {
@@ -989,6 +1020,9 @@
             },
             "title": "Budgets",
             "type": "object"
+          },
+          "controlled": {
+            "$ref": "#/components/schemas/ControlledLimit"
           },
           "decision": {
             "const": "disabled",
@@ -2277,6 +2311,31 @@
         "title": "ComparisonPanel",
         "type": "object"
       },
+      "ConfirmAllocation": {
+        "additionalProperties": false,
+        "properties": {
+          "mandate": {
+            "format": "uuid",
+            "title": "Mandate",
+            "type": "string"
+          },
+          "plan": {
+            "$ref": "#/components/schemas/AllocationRequest"
+          },
+          "reference": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Reference",
+            "type": "string"
+          }
+        },
+        "required": [
+          "plan",
+          "reference",
+          "mandate"
+        ],
+        "title": "ConfirmAllocation",
+        "type": "object"
+      },
       "ConnectionReceipt": {
         "additionalProperties": false,
         "properties": {
@@ -2524,6 +2583,80 @@
           "restore_hold"
         ],
         "title": "ControlReceipt",
+        "type": "object"
+      },
+      "ControlledLimit": {
+        "additionalProperties": false,
+        "description": "Local, host-issued permission for the disconnected approval exercise only.",
+        "properties": {
+          "asset": {
+            "pattern": "^[0-9]{1,78}$",
+            "title": "Asset",
+            "type": "string"
+          },
+          "entries": {
+            "maximum": 64.0,
+            "minimum": 1.0,
+            "title": "Entries",
+            "type": "integer"
+          },
+          "expires_ms": {
+            "title": "Expires Ms",
+            "type": "integer"
+          },
+          "generation": {
+            "exclusiveMinimum": 0.0,
+            "title": "Generation",
+            "type": "integer"
+          },
+          "host_intervention": {
+            "title": "Host Intervention",
+            "type": "boolean"
+          },
+          "mandate": {
+            "format": "uuid",
+            "title": "Mandate",
+            "type": "string"
+          },
+          "manual": {
+            "title": "Manual",
+            "type": "boolean"
+          },
+          "per_order": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Per Order",
+            "type": "string"
+          },
+          "route": {
+            "format": "uuid",
+            "title": "Route",
+            "type": "string"
+          },
+          "run": {
+            "format": "uuid",
+            "title": "Run",
+            "type": "string"
+          },
+          "writer": {
+            "format": "uuid",
+            "title": "Writer",
+            "type": "string"
+          }
+        },
+        "required": [
+          "mandate",
+          "run",
+          "writer",
+          "route",
+          "generation",
+          "asset",
+          "manual",
+          "host_intervention",
+          "expires_ms",
+          "entries",
+          "per_order"
+        ],
+        "title": "ControlledLimit",
         "type": "object"
       },
       "CopyCoverage": {
@@ -7645,6 +7778,9 @@
       "OrderApproval": {
         "additionalProperties": false,
         "properties": {
+          "clock": {
+            "$ref": "#/components/schemas/ReviewTime"
+          },
           "instruction": {
             "anyOf": [
               {
@@ -7686,7 +7822,8 @@
           "mandate",
           "intent",
           "instruction",
-          "review"
+          "review",
+          "clock"
         ],
         "title": "OrderApproval",
         "type": "object"
@@ -8054,6 +8191,9 @@
             "title": "Available",
             "type": "string"
           },
+          "clock": {
+            "$ref": "#/components/schemas/ReviewTime"
+          },
           "condition": {
             "title": "Condition",
             "type": "string"
@@ -8187,7 +8327,8 @@
           "expires_ms",
           "subject",
           "mandate",
-          "review"
+          "review",
+          "clock"
         ],
         "title": "OrderReview",
         "type": "object"
@@ -12249,6 +12390,30 @@
           "sale_limits"
         ],
         "title": "ReviewRules",
+        "type": "object"
+      },
+      "ReviewTime": {
+        "additionalProperties": false,
+        "properties": {
+          "earliest_ms": {
+            "title": "Earliest Ms",
+            "type": "integer"
+          },
+          "latest_ms": {
+            "title": "Latest Ms",
+            "type": "integer"
+          },
+          "observed_ms": {
+            "title": "Observed Ms",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "earliest_ms",
+          "latest_ms",
+          "observed_ms"
+        ],
+        "title": "ReviewTime",
         "type": "object"
       },
       "ReviewYield": {
@@ -17326,6 +17491,82 @@
         "x-effect": "activate"
       }
     },
+    "/api/allocation-confirm": {
+      "post": {
+        "operationId": "confirmAllocation",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmAllocation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Activated"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-PolySia-Reference": {
+                "$ref": "#/components/headers/Reference"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "414": {
+            "$ref": "#/components/responses/Problem414"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Problem502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "Confirm Allocation",
+        "tags": [
+          "Accounts",
+          "Browser"
+        ],
+        "x-access": "same-origin",
+        "x-body-limit": 8192,
+        "x-effect": "save"
+      }
+    },
     "/api/allocation-review": {
       "post": {
         "operationId": "allocationReview",
@@ -17398,6 +17639,7 @@
           "Browser"
         ],
         "x-access": "same-origin",
+        "x-body-limit": 8192,
         "x-effect": "private-read"
       }
     },

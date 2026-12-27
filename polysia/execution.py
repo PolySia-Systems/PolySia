@@ -210,7 +210,7 @@ def record(db, wallet, reference, evidence, intent=None):
                (wallet,intent,reference,Jsonb(evidence)))
 
 
-def provision(peer,subject):
+def provision(peer,subject,*,verify=None):
     validate_mode()
     supplied = peer.mandate(subject)
     # A peer may return a previously validated model with a mutated asset list.
@@ -246,6 +246,8 @@ def provision(peer,subject):
             require(position(db,peer,subject)[1] == grant.model_dump(), "Resolve the existing allowance first")
         else:
             require(authorized_position(db,peer,subject)[2]==grant, "Resolve the existing allowance first")
+        if verify:
+            verify(db, row, grant)
 
 
 def draft_terms(db, key):
@@ -799,6 +801,31 @@ class ImmediateQuote(Strict):
     quantity_bound: Literal[False]
 
 
+class ReviewTime(Strict):
+    earliest_ms: int
+    latest_ms: int
+    observed_ms: int
+
+    @classmethod
+    def from_venue(cls, venue):
+        return cls(earliest_ms=venue["earliest_ms"], latest_ms=venue["latest_ms"],
+                   observed_ms=venue["restriction"]["observed_ms"])
+
+    def at(self, venue):
+        return dict(venue, earliest_ms=self.earliest_ms, latest_ms=self.latest_ms,
+                    restriction=dict(venue["restriction"], observed_ms=self.observed_ms))
+
+
+def reviewed_stamp(lifetime, approval, clock):
+    """Reconstruct the original preview. Only verified observation times may advance."""
+    current = approval["venue"]
+    reviewed = clock.at(current)
+    check_dispatch(reviewed, current["earliest_ms"], current["latest_ms"],
+                   RouteCheck.model_validate(current["restriction"]))
+    require(dispatch_deadline(current) <= dispatch_deadline(reviewed), "Review cannot extend a deadline")
+    return approval_stamp(lifetime, dict(approval, venue=reviewed))
+
+
 def copy_allocation(db, *, strategies, wallet, signer, maximum, weights):
     """Apply identical saved terms and rounding to planning and order admission."""
     terms = {}
@@ -895,6 +922,7 @@ def immediate_approval(db, peer, subject, instruction, identity, private, *, pri
         # A clock interval straddling a deadline can block dispatch but cannot retire the claim.
         if quote.earliest_ms >= min(grant.expires_ms, dispatch_deadline(original_quote)):
             return None
+        check_dispatch(original_quote, quote.earliest_ms, quote.latest_ms, quote.restriction)
     require(quote.latest_ms < grant.expires_ms, "Unverified venue, time or fee")
     check_dispatch(venue, quote.earliest_ms, quote.latest_ms, quote.restriction)
     require(book["source_ms"] <= book["received_ms"] <= quote.earliest_ms
@@ -991,7 +1019,7 @@ def immediate_approval(db, peer, subject, instruction, identity, private, *, pri
     return approved
 
 
-def review_immediate(peer, subject, instruction, identity, *, review=None, active=None, mandate=None,
+def review_immediate(peer, subject, instruction, identity, *, review=None, clock=None, active=None, mandate=None,
                      observed_orders=None):
     """Only a separately provisioned execution peer can request or accept a review."""
     validate_mode()
@@ -1010,7 +1038,8 @@ def review_immediate(peer, subject, instruction, identity, *, review=None, activ
                                (subject.wallet,"refused:"+identity)).fetchone(), "Original decision was refused")
         proof = approval_stamp(subject.lifetime, approval)
         if review is not None:
-            require(review == proof, "Review expired. Check current costs and permission.")
+            preview = reviewed_stamp(subject.lifetime, approval, clock) if clock else proof
+            require(review == preview, "Review expired. Check current costs and permission.")
             if active is not None:
                 require(active(), "Owner access expired")
             require(peer.writer_session()==approval["writer"], "Writer no longer qualified")
@@ -1045,17 +1074,19 @@ class ImmediateAdmission:
                 refusal = None
                 if fresh is None:
                     refusal = "Unsent order expired before dispatch"
-                elif (D(fresh["available"]) < D(stored["available"]) or
-                      dict(fresh,available=stored["available"]) != stored):
-                    refusal = "Final evidence differs from the reserved intent"
+                else:
+                    clock = ReviewTime.from_venue(stored["venue"])
+                    comparable = dict(fresh, available=stored["available"], venue=clock.at(fresh["venue"]))
+                    if D(fresh["available"]) < D(stored["available"]) or comparable != stored:
+                        refusal = "Final evidence differs from the reserved intent"
                 if refusal:
                     withhold_unsent(db, self.subject, client_id, refusal)
                 else:
                     commit_dispatch(db, stored, intent, client_id, size, price,
                         dict(client_id=client_id, signed=intent["signed"], session=self.subject.session,
                              available=fresh["available"],writer=stored["writer"],
-                             grant_revision=stored["grant_revision"], at=stored["venue"]["latest_ms"],
-                             route_check=stored["venue"]["restriction"]))
+                             grant_revision=stored["grant_revision"], at=fresh["venue"]["latest_ms"],
+                             earliest=fresh["venue"]["earliest_ms"], route_check=fresh["venue"]["restriction"]))
             require(not refusal, refusal)
             self.accepted = True
         require(not self.accepted, "Dispatch already consumed")

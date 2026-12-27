@@ -5,7 +5,7 @@ import { ChoiceMenu } from "@/components/controls"
 import { Alert } from "@/components/ui/alert"
 import { MetricValue } from "@/financial/values"
 import { WalletAddress } from "@/financial/identity"
-import { utc } from "@/platform/format/time"
+import { observationTime, utc } from "@/platform/format/time"
 import { exact } from "@/domain/amounts"
 import { useAllocation, type Saved } from "../state/use-allocation"
 
@@ -18,9 +18,8 @@ export function FundingReview(props: Props) {
       <h3>One account · One spending limit</h3>
       <p>
         Review fixed entries held to resolution for one or more leaders. Real trading requires a
-        qualified writer, verified funding, regional eligibility and a separate mandate. This
-        installation supports read-only planning. Shared Forward uses simulated cash and requires
-        later-sale strategies.
+        qualified writer, verified funding, regional eligibility and a separate mandate. Live is
+        off. Shared Forward uses simulated cash and requires later-sale strategies.
       </p>
       <Button
         className="w-fit"
@@ -38,6 +37,7 @@ export function FundingReview(props: Props) {
 function Plan({ saved, drafts, reviewAccount }: Props) {
   const s = useAllocation(saved, drafts)
   const { directory, choices, row, picks, evidence } = s
+  const offer = evidence?.receipt.controlled
   const others = drafts.filter((d) => !picks.some((pick) => pick.saved.id === d.id))
   if (directory.isPending && !directory.isPaused) return <p role="status">Checking access…</p>
   if (!choices.length)
@@ -144,7 +144,11 @@ function Plan({ saved, drafts, reviewAccount }: Props) {
               {s.reason}
             </p>
           )}
-          <Button className="w-fit" disabled={!s.plan || s.reading} onClick={s.check}>
+          <Button
+            className="w-fit"
+            disabled={!s.plan || s.reading || s.confirm.isPending}
+            onClick={s.check}
+          >
             {s.reading ? "Checking allocations…" : "Review combined allocation"}
           </Button>
           {s.failed && (
@@ -175,16 +179,67 @@ function Plan({ saved, drafts, reviewAccount }: Props) {
                 {evidence.cash.source?.reserved ?? "unknown"} · Available{" "}
                 {evidence.cash.available ?? "unknown"} pUSD · {utc(evidence.cash.observed)}
               </p>
-              <p>
-                {evidence.cash.closed_only ? "Account limited to closing positions. " : ""}No
-                allocation reserved. No mandate or order created. Switching to independent Shadow
-                uses the first saved draft and its simulated cash only.
-              </p>
+              {evidence.cash.closed_only && <p>Account limited to closing positions.</p>}
+              {!offer && !s.activated && (
+                <p>
+                  No allocation reserved. No mandate or order created. Switching to independent
+                  Shadow uses the first saved draft and its simulated cash only.
+                </p>
+              )}
               <p>
                 Plan reference <code>{evidence.receipt.reference}</code>
               </p>
             </div>
           )}
+          {s.activated ? (
+            <div className="grid gap-2 justify-items-start">
+              <strong>Controlled mandate on this wallet · Live off</strong>
+              <WalletAddress address={row.wallet} />
+              <Button onClick={() => reviewAccount(row.wallet)}>Inspect controlled orders</Button>
+            </div>
+          ) : offer && evidence ? (
+            <section
+              aria-label="Controlled mandate"
+              className="grid gap-2 border-l-2 pl-3 wrap-anywhere"
+            >
+              <h4>Controlled venue · No real funds</h4>
+              <strong>
+                Wallet <bdi>{row.wallet}</bdi>
+              </strong>
+              <p>
+                Allow {offer.manual ? "manual and copy" : "copy"} buys of asset {offer.asset} until{" "}
+                {observationTime(offer.expires_ms, "UTC", true)}.
+              </p>
+              <p>
+                Up to {offer.entries} entries · {offer.per_order} pUSD maximum per order ·{" "}
+                {evidence.receipt.plan.maximum} pUSD total, including up to{" "}
+                {evidence.receipt.plan.fees} pUSD in fees.
+              </p>
+              <p>
+                Each order needs your approval in Accounts. An approved order can run after you
+                leave. Stop new entries there. Filled positions stay open.
+              </p>
+              {s.attempted ? (
+                <Alert>
+                  {s.confirm.isPending
+                    ? "Checking mandate…"
+                    : s.rejected
+                      ? "Mandate refused. Check current access and review again."
+                      : "Check this wallet in Accounts before making another decision."}
+                </Alert>
+              ) : evidence.cash.closed_only === false && evidence.cash.source ? (
+                <Button
+                  className="w-fit"
+                  disabled={s.confirm.isPending}
+                  onClick={() => void s.confirm.run(evidence.receipt)}
+                >
+                  Confirm controlled mandate
+                </Button>
+              ) : (
+                <Alert>New buys held. Check restrictions and open orders in Accounts.</Alert>
+              )}
+            </section>
+          ) : null}
         </>
       )}
     </div>

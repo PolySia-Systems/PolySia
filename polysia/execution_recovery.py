@@ -466,8 +466,14 @@ def verify_account(account, events, intents, receipts, grants, depth):
                             and entry["session"]==grant.session and entry["grant_revision"]==owner.operation
                             and D(entry["available"])>=D(original["available"]),
                             "Invalid provider dispatch")
-                orders.check_dispatch(original["venue"],original["venue"]["earliest_ms"] if provider else entry["earliest"],
-                                      entry["at"], route)
+                earliest = entry["earliest"] if not provider else entry.get("earliest",original["venue"]["earliest_ms"])
+                orders.check_dispatch(original["venue"],earliest,entry["at"], route)
+                if provider:
+                    require(entry["at"]-original["order"]["book"]["source_ms"]<=orders.pricing.MAX_DELAY_MS,
+                            "Expired provider book")
+                    if original["origin"]=="copy":
+                        require(not orders.policy.entry_issue(original["terms"].get("rules") or {"age_seconds":30},
+                            original["venue"]["signal"],earliest,entry["at"]), "Expired leader action")
             if kind == "withheld":
                 reason = entry.get("reason")
                 require(isinstance(reason, str) and reason.strip(), "Missing refusal reason.")

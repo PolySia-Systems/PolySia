@@ -132,7 +132,7 @@ def preview(request: Request, body: DraftCreate | DraftEdit):
     venue = getattr(request.app.state, "controlled", None)
     if venue and (review := result.get("live")):
         from polysia.api.accounts import eligible_wallet
-        account = eligible_wallet(venue, body.id, review["terms_id"])
+        account = eligible_wallet(request.app.state.account_peer, venue, body.id, review["terms_id"])
         if account:
             review.update(account=account,decision="controlled_review")
     return result

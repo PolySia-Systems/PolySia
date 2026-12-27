@@ -775,6 +775,50 @@ class Execution(TestCase):
                 self.assertEqual(by_id[keys[1]].status,"uncertain")
                 self.assertGreater(D(by_id[keys[1]].reserve),0)
 
+    def test_advancing_clock_keeps_the_reviewed_economics_and_dispatch_deadline(self):
+        from polysia import execution_orders as desk
+        peer = SpendReceiver()
+        self.addCleanup(self.cleanup,peer)
+        subject = peer.offer([])
+        key,cmd = ref(),peer.manual("4")
+        quote,proof = run.review_immediate(peer,subject,cmd,key)
+        clock = run.ReviewTime.from_venue(quote["venue"])
+        def advance(delta):
+            peer.venue.earliest_ms = clock.earliest_ms+delta
+            peer.venue.latest_ms = clock.latest_ms+delta
+            peer.venue.restriction.observed_ms = clock.observed_ms+delta
+        def approve():
+            return run.review_immediate(peer,subject,cmd,key,review=proof,clock=clock)
+        def send(order,gate):
+            return gate.authorize(order,key,order["size"],order["limit"])
+        advance(-10)
+        with self.assertRaises(run.Withheld):
+            approve()
+        advance(300)
+        peer.venue.fee_rate = "0.02"
+        with self.assertRaises(run.Withheld):
+            approve()
+        peer.venue.fee_rate = "0.01"
+        self.assertNotIn(key,desk.pending())
+        reserved,_ = approve()
+        self.assertEqual(reserved["order"],quote["order"])
+        advance(200)
+        with self.assertRaises(run.Withheld):
+            desk.deliver(peer,key,send)
+        advance(700)
+        peer.venue.restriction.blocked = True
+        with self.assertRaises(run.Withheld):
+            desk.deliver(peer,key,send)
+        self.assertEqual(peer.admissions,[])
+        peer.venue.restriction.blocked = False
+        self.assertTrue(desk.deliver(peer,key,send))
+        with connect() as db:
+            evidence, = db.execute("SELECT evidence FROM execution_events WHERE reference=%s",
+                                   ("dispatch:"+key,)).fetchone()
+        self.assertEqual((evidence["earliest"],evidence["at"],evidence["route_check"]["observed_ms"]),
+                         (clock.earliest_ms+700,clock.latest_ms+700,clock.observed_ms+700))
+        self.assertEqual(peer.admissions,[key])
+
     def test_deadline_retires_only_the_expired_unsent_claim(self):
         from polysia import execution_orders as desk
         draft = save_draft(dict(id=ref(),revision=0,name="Timed",address=self.leader,

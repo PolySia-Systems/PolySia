@@ -288,8 +288,8 @@ def application(*, installed=False, provider=None, assets_root=graphical.ROOT, s
             if controlled is not None:
                 if "qa" not in project.split("-") or sample:
                     raise RuntimeError("The controlled venue requires an isolated QA installation")
-                app.state.account_peer = app.state.controlled = controlled
-            elif project != "polysia-ci" and "qa" not in project.split("-"):
+                app.state.controlled = controlled
+            if controlled is not None or (project != "polysia-ci" and "qa" not in project.split("-")):
                 app.state.account_peer = accounts.access.Provider(fence=accounts.execution.restrict_connection)
         app.state.public = (asyncio.get_running_loop(), public_sdk.public_client()) if installed else None
         app.state.perps = perps.PublicPerps() if provider is None and not sample else None
@@ -350,5 +350,5 @@ def application(*, installed=False, provider=None, assets_root=graphical.ROOT, s
     return app
 
 
-def installed():
-    return application(installed=True)
+def installed(*, controlled=None):
+    return application(installed=True, controlled=controlled)

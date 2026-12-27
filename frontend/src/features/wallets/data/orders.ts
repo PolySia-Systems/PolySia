@@ -161,7 +161,10 @@ export async function prepare(book: OrderBook, body: OrderRequest) {
 export async function commit(input: Awaited<ReturnType<typeof prepare>> | Control) {
   const { data } =
     "result" in input
-      ? await orderApprove({ ...policy(), body: { ...input.body, review: input.result.review } })
+      ? await orderApprove({
+          ...policy(),
+          body: { ...input.body, review: input.result.review, clock: input.result.clock },
+        })
       : await orderControl({ ...policy(), body: input })
   const request = "result" in input ? input.body : input
   verify(data.mandate === request.mandate)

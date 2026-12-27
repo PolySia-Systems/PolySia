@@ -14,7 +14,7 @@ from tests.account_peer import Peer
 from tests.native_receiver import isolated
 from tests.qa_database import database_enabled
 from tests.research_fixture import save_draft, save_selection
-from tests.test_execution import SpendReceiver, action, ref, START
+from tests.test_execution import SpendReceiver, action, ref, route_check, START
 
 
 ROOT = Path(os.environ.get("POLYSIA_TEST_VENUE","/venue"))
@@ -83,13 +83,13 @@ def accept(identity, dimensions, response):
 
 
 class ControlledPeer(SpendReceiver):
-    def __init__(self, account, terms, evidence):
+    def __init__(self, account, terms, evidence, actor=ACTOR):
         super().__init__()
-        self.accounts,self.actor = [access.Identity(**{k:account[k] for k in access.Identity.model_fields})],ACTOR
+        self.accounts,self.actor = [access.Identity(**{k:account[k] for k in access.Identity.model_fields})],actor
         self.results = {account["operation"]:account}
         self.grant = execution.ImmediateMandate.model_validate(terms)
-        self.venue = execution.ImmediateQuote.model_validate(evidence["venue"])
-        self.signals = evidence["signals"]
+        self.venue = execution.ImmediateQuote.model_validate(evidence["venue"]) if evidence else None
+        self.signals = evidence["signals"] if evidence else {}
         self.held = "3.00"
         self.open_buy = dict(original_size="8",size_matched="2",price="0.50")
         cash,owned = D(12),D(0)
@@ -108,7 +108,8 @@ class ControlledPeer(SpendReceiver):
         if owned:
             self.owned = str(owned)
 
-    def writer_session(self):
+    @staticmethod
+    def writer_session():
         # A fresh timestamp alone survives SIGKILL. Only the qualified supervisor
         # holds an exclusive lock. Concurrent probes use shared locks, so one
         # probe can never make a dead writer appear alive to another.
@@ -133,7 +134,19 @@ class ControlledPeer(SpendReceiver):
         return record["response"]=="accept" or (ROOT/"restore").exists()
 
     def opportunity(self,subject,draft):
+        if draft not in self.signals:
+            raise ValueError("No current leader action")
         return self.signals[draft]
+
+    def admission_snapshot(self,identity):
+        if not self.venue:
+            raise ValueError("No current book")
+        quote = super().admission_snapshot(identity)
+        if self.actor==access.Provider.actor:
+            now = time.time_ns()//1_000_000
+            quote.update(earliest_ms=now, latest_ms=now+1)
+            quote["restriction"]["observed_ms"] = now
+        return quote
 
     def native_receipt(self,subject,identity):
         if identity not in self.orders_seen:
@@ -157,9 +170,6 @@ class Controlled(Peer):
         if len(self.accounts)!=2:
             raise RuntimeError("Missing controlled accounts")
 
-    def bound(self,wallet):
-        return any(wallet==a.wallet for a in self.accounts)
-
     def receiver(self,subject):
         with connect() as db:
             proof,terms = db.execute("""SELECT evidence,policy FROM execution_accounts a
@@ -167,19 +177,73 @@ class Controlled(Peer):
                 WHERE g.wallet=%s AND g.actor=%s""",(subject.wallet,ACTOR)).fetchone()
         return ControlledPeer(proof,terms,json.loads((ROOT/subject.wallet).read_text()))
 
-    def balance(self,row,check):
-        return self.receiver(row).balance(row,check)
 
-    def section(self,row,section,check):
-        return self.receiver(row).section(row,section,check)
+class Connected:
+    """Only the disposable host can issue a synthetic offer or publish a market observation."""
+    actor = access.Provider.actor
 
-    def orders(self,row,check):
-        return self.receiver(row).orders(row,check)
+    def __init__(self):
+        target()
+
+    def bound(self,db,row):
+        return bool(db.execute("""SELECT 1 FROM execution_accounts WHERE wallet=%s AND owner_ref=%s
+            AND policy->>'session'=%s""",(row.wallet,self.actor,row.session)).fetchone())
+
+    def offer(self,row,plan):
+        writer = ControlledPeer.writer_session()
+        path = ROOT/(row.session+".offer")
+        if not writer or not path.is_file() or D(plan.maximum)>D("10.01") or D(plan.fees)>D("0.50"):
+            return None
+        data = json.loads(path.read_text())
+        if data["wallet"]==row.wallet and data["operation"]==row.operation:
+            return dict(data["limit"],writer=writer,per_order=min(plan.maximum,"6.00",key=D))
+
+    def receiver(self,subject,*,grant=None):
+        with connect() as db:
+            proof, = db.execute("""SELECT evidence FROM account_access WHERE actor=%s AND wallet=%s
+                AND evidence->>'session'=%s AND NOT archived""",(self.actor,subject.wallet,subject.session)).fetchone()
+            if grant is None:
+                grant, = db.execute("SELECT policy FROM execution_accounts WHERE wallet=%s AND owner_ref=%s",
+                                    (subject.wallet,self.actor)).fetchone()
+        path = ROOT/(subject.session+".market")
+        return ControlledPeer(proof,grant,json.loads(path.read_text()) if path.is_file() else None,self.actor)
 
 
-def installed():
-    from polysia.web import application
-    return application(installed=True,controlled=Controlled())
+def publish(kind):
+    isolated()
+    with connect() as db:
+        rows = db.execute("""SELECT evidence FROM account_access WHERE actor=%s AND NOT archived
+            AND evidence->>'status'='readable' ORDER BY wallet""",(Connected.actor,)).fetchall()
+        for item, in rows:
+            row = access.Access.model_validate(item)
+            now = time.time_ns()//1_000_000
+            if kind=="offer":
+                limit = dict(mandate=ref(),run=ref(),route=ref(),generation=1,asset="8090",manual=True,
+                    host_intervention=True,expires_ms=now+900000,entries=4)
+                with (ROOT/(row.session+".offer")).open("x") as stream:
+                    json.dump(dict(wallet=row.wallet,operation=row.operation,limit=limit),stream)
+                continue
+            current = db.execute("SELECT policy FROM execution_accounts WHERE wallet=%s AND owner_ref=%s",
+                                 (row.wallet,Connected.actor)).fetchone()
+            if not current:
+                continue
+            peer = SpendReceiver()
+            peer.grant = grant = execution.ImmediateMandate.model_validate(current[0])
+            assert grant.session==row.session and grant.activation_ms<now
+            quote = execution.ImmediateQuote(environment="provider",route=grant.route,generation=1,
+                restriction=route_check(peer,now),status="open",fee_rate="0.01",cash_min="1.00",
+                earliest_ms=now,latest_ms=now,expires_ms=now+25000,route_expires_ms=now+60000,
+                quantity_bound=False,asset="8090",outcome_index=0,condition="0x"+"1"*64,neg_risk=False,protocol="v2",
+                book=dict(ask="0.50",ask_size="20",bid="0.49",bid_size="20",minimum="1",tick="0.01",
+                          source_ms=now,received_ms=now))
+            terms, _ = execution.immediate_terms(db,grant)
+            market = dict(action()["market"],start_ms=now-240000,end_ms=now+60000,known_ms=now-240001)
+            signals = {k:action(now,id=ref(),leader=d["address"],asset="8090",price="0.50",market=market,
+                               complete=True,outcome_index=0) for k,d in terms.items()}
+            path = ROOT/(row.session+".market")
+            stage = path.with_suffix(".tmp")
+            stage.write_text(json.dumps(dict(venue=quote.model_dump(),signals=signals)))
+            stage.replace(path)
 
 
 def supervise():
@@ -188,7 +252,7 @@ def supervise():
     with (ROOT/"supervisor").open("a") as leader:
         fcntl.flock(leader,fcntl.LOCK_EX | fcntl.LOCK_NB)
         from nautilus_trader.adapters import polymarket
-        if not polymarket.PolymarketExecutionClientFactory or not Controlled().accounts:
+        if not polymarket.PolymarketExecutionClientFactory:
             raise RuntimeError("Qualification failed")
         # Qualify before publishing a new identity. No child inherits either lock.
         with (ROOT/"heartbeat").open("w") as clock:
@@ -217,7 +281,7 @@ def run_queue(clock,writer):
                 with connect() as db:
                     wallet,origin = db.execute("SELECT wallet,approved->>'origin' FROM execution_intents WHERE id=%s",
                                                (identity,)).fetchone()
-                response = "cut" if wallet==CUT and origin=="manual" else "accept"
+                response = "cut" if origin=="manual" and (wallet==CUT or (ROOT/"cut").exists()) else "accept"
                 # An unknown command remains held. A fresh worker never picks it up.
                 try:
                     subprocess.run([sys.executable,"-m","tests.native_receiver",identity,response,str(ROOT/(identity+".done"))],
@@ -238,6 +302,5 @@ if __name__=="__main__":
         seed()
     elif sys.argv[1:] == ["worker"]:
         supervise()
-    elif sys.argv[1:] == ["app"]:
-        from polysia import server
-        server.launch("tests.installed_orders:installed")
+    elif sys.argv[1:] in (["offer"],["market"]):
+        publish(sys.argv[1])

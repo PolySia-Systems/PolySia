@@ -3,7 +3,13 @@ import { useQuery } from "@tanstack/react-query"
 import { dollars, exact, unit } from "@/domain/amounts"
 import { section } from "@/platform/workspace/connections"
 import { useDirectory, useCurrent } from "@/platform/workspace/use-directory"
-import { allocation, type AllocationRequest } from "../data/allocation"
+import { refused, useAction } from "@/platform/workspace/action"
+import {
+  activate,
+  allocation,
+  type AllocationRequest,
+  type AllocationReview,
+} from "../data/allocation"
 import type { Saved } from "../data/requests"
 
 const valid = /^\d{1,7}(?:\.\d{1,6})?$/
@@ -126,12 +132,27 @@ export function useAllocation(saved: Saved, drafts: Saved[]) {
     refetchOnReconnect: false,
   })
   const fresh = useCurrent(review.data?.cash.validUntil)
+  const [submitted, mark] = useState<AllocationReview>()
+  const confirm = useAction(async (receipt: AllocationReview) => {
+    if (!fresh || !frozen || receipt !== review.data?.receipt || submitted === receipt)
+      throw new Error("Review this account again.")
+    mark(receipt)
+    try {
+      await activate(receipt)
+    } finally {
+      await directory.refetch()
+    }
+  })
   function edit(update: () => void) {
     freeze(undefined)
     update()
   }
   return {
     directory,
+    confirm,
+    attempted: submitted && submitted === review.data?.receipt,
+    rejected: refused(confirm.error),
+    activated: !!row && scope?.order_reviews?.includes(row.wallet),
     choices,
     row,
     wallet,

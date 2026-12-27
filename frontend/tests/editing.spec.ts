@@ -1176,6 +1176,7 @@ test("manual order review is invalid after edits on either side of the response"
     await r.fulfill({
       json: {
         ...quote(intent, instruction.id),
+        clock: { earliest_ms: 1797206500001, latest_ms: 1797206500002, observed_ms: 1797206500000 },
         mandate: book.mandate,
         subject,
         review: "b".repeat(64),
@@ -1239,7 +1240,9 @@ test("manual order review is invalid after edits on either side of the response"
   await expect(approve).toHaveCount(0)
   await review.click()
   await expect(approve).toBeEnabled()
-  await expect(page.getByRole("region", { name: "Final order review" })).toContainText(account.wallet)
+  await expect(page.getByRole("region", { name: "Final order review" })).toContainText(
+    account.wallet
+  )
   await cap.fill("5.05")
   await expect(approve).toHaveCount(0)
   await review.click()

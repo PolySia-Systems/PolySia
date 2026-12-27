@@ -26,9 +26,9 @@ def connections(request: Request):
         directory = access.directory(peer, db)
         if isinstance(peer, access.Provider):
             peer.obligations(db, directory)
-        if getattr(request.app.state, "controlled", None) is peer:
+        if venue := getattr(request.app.state, "controlled", None):
             directory.order_reviews = [row.wallet for row in directory.accounts
-                if row.status=="readable" and not row.paused and peer.bound(row.wallet)]
+                if row.status=="readable" and not row.paused and venue.bound(db,row)]
         if getattr(request.app.state, "execution_peer", None) is peer:
             directory.exercises = [row.wallet for row in directory.accounts
                                    if row.status=="readable" and not row.paused and peer.controls(row)]
@@ -114,15 +114,27 @@ def isolated(request, operation, body):
     return result
 
 
-@router.post("/allocation-review", **operation("allocationReview", "private-read", response_model=orders.AllocationReview))
+@router.post("/allocation-review", **operation("allocationReview", "private-read", response_model=orders.AllocationReview,limit=8192))
 def allocation_review(request: Request, body: orders.AllocationRequest):
     peer = authorized(request)
     if not request.app.state.installed or not isinstance(peer, access.Provider):
         raise HTTPException(403)
     try:
-        return orders.allocation_review(peer, body)
+        return orders.allocation_review(peer, body, getattr(request.app.state,"controlled",None))
     except ValueError:
         return problem(409, "Check account access, distinct leaders, limits and current saved terms.")
+
+
+@router.post("/allocation-confirm", **operation("confirmAllocation","save",response_model=orders.Activated,limit=8192))
+def confirm_allocation(request: Request, body: orders.ConfirmAllocation):
+    provider = authorized(request)
+    venue = getattr(request.app.state,"controlled",None)
+    if not request.app.state.installed or not isinstance(provider,access.Provider) or not venue:
+        raise HTTPException(403)
+    try:
+        return orders.activate(provider,venue,body,request.state.owner_active)
+    except ValueError:
+        return problem(409,"Verify this account, the controlled writer and the current allocation.")
 
 
 @router.post("/account-activity", **operation("accountActivity","private-read",response_model=execution.Activity))
@@ -140,12 +152,12 @@ def command(request: Request, body: execution.Approval | execution.Intervention 
     return isolated(request,execution.exercise,body)
 
 
-def eligible_wallet(venue, draft, terms):
+def eligible_wallet(provider, venue, draft, terms):
     with connect() as db:
-        directory = access.directory(venue,db)
+        directory = access.directory(provider,db)
         matches = []
         for row in directory.accounts:
-            if row.status!="readable" or row.paused or not venue.bound(row.wallet):
+            if row.status!="readable" or row.paused or not venue.bound(db,row):
                 continue
             subject = access.Subject(lifetime=directory.lifetime,session=row.session,
                                      wallet=row.wallet,revision=row.revision)
@@ -157,14 +169,22 @@ def eligible_wallet(venue, draft, terms):
 
 
 def controlled(request, body, operation):
-    venue = authorized(request)
-    if not request.app.state.installed or getattr(request.app.state,"controlled",None) is not venue:
+    provider = authorized(request)
+    venue = getattr(request.app.state,"controlled",None)
+    if not request.app.state.installed or not venue:
         raise HTTPException(403)
     subject = body if isinstance(body,access.Subject) else body.subject
-    if not venue.bound(subject.wallet):
-        raise HTTPException(403)
-    peer = venue.receiver(subject)
     try:
+        with connect() as db:
+            row = access.selected(provider,db,subject)
+            if row.status!="readable" or row.paused or not venue.bound(db,row):
+                raise HTTPException(403)
+        peer = venue.receiver(subject)
+        if peer.actor != provider.actor:
+            raise HTTPException(403)
+        if isinstance(provider, access.Provider) and isinstance(body,orders.OrderRequest):
+            if not isinstance(body,orders.OrderApproval) or not orders.saved_approval(body):
+                orders.verified_funds(provider,subject,request.state.owner_active)
         if operation is orders.report:
             return operation(peer,subject)
         return operation(peer,body,request.state.owner_active)

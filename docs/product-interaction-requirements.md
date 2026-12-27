@@ -15,7 +15,9 @@
 
 ### Account review
 
-After a missing approval reply, keep the same reference and block duplicate decisions through reload, fresh sign-in and return from another wallet. A missing row is inconclusive. Only a verified original order or durable refusal can resolve the gap.
+Show the selected wallet beside approval and recovery. After a missing approval reply, show unknown commitment, keep the same reference and block duplicate decisions through reload, fresh sign-in and return from another wallet. A missing row is inconclusive. Only a verified original order or durable refusal can resolve the gap.
+
+On an isolated installation, require a separate host offer before showing mandate confirmation. Bind the wallet, exact saved leaders and weights, fee and debit limits, entry count, asset, expiry and worker. Retire a stale review on edit. Distinguish the confirmed mandate from each subsequent order decision. Show the controlled balance separately from unverified provider spendability.
 
 Reject suspected credentials before forming a public search or retaining free text. Identify a verified duplicate connection by its existing record. Keep a fresh, independently verified cash reading when another fact times out. Show the missing fact, observation time and retry. Withhold spendable funds until proven. Recheck account identity on continuation expiry and mask records on access loss.
 

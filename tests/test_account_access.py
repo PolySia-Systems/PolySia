@@ -413,6 +413,9 @@ class InstalledOwner(TestCase):
         self.assertEqual(result.status_code, 200)
         receipt = result.json()
         self.assertEqual(receipt["decision"], "disabled")
+        self.assertNotIn("controlled",receipt)
+        confirmation = dict(plan=body,reference=receipt["reference"],mandate=str(uuid4()))
+        self.assertEqual(self.client.post("/api/allocation-confirm",json=confirmation).status_code,403)
         self.assertEqual(receipt["plan"], body)
         self.assertEqual(receipt["budgets"], {members[0]["draft"]: "6.00", members[1]["draft"]: "4.00"})
         self.assertEqual(receipt["residue"], "0.01")
@@ -482,6 +485,59 @@ class InstalledOwner(TestCase):
             self.assertEqual(db.execute("SELECT status,reserve FROM execution_intents WHERE id=%s",
                                         (keys["reserved"],)).fetchone(), ("withheld",0))
 
+    def test_controlled_activation_requires_provider_scope_owner_and_separate_host_permission(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from types import SimpleNamespace
+        from tests import installed_orders as venue
+        from tests.research_fixture import save_draft,save_selection
+        from tests.test_execution import ref
+        from polysia import execution_orders as desk
+
+        self.peer.actor = venue.Connected.actor
+        root = Path(self.enterContext(TemporaryDirectory()))
+        self.enterContext(patch.object(venue,"ROOT",root))
+        writer = ref()
+        self.enterContext(patch.object(venue.ControlledPeer,"writer_session",return_value=writer))
+        self.app.state.controlled = venue.Connected()
+        row = self.add(A)
+        def cleanup():
+            with connect() as db:
+                for table in ("execution_events","execution_intents","execution_accounts"):
+                    db.execute("DELETE FROM "+table+" WHERE wallet=%s",(A,))
+        self.addCleanup(cleanup)
+        address = "0x77888888" + uuid4().hex
+        save_selection(dict(address=address,name="Tide"))
+        draft = save_draft(dict(id=ref(),revision=0,name="Tide",address=address,
+                                budget_usd="10.01",entry_usd="3.00",policy="hold_to_resolution"))
+        member = dict(draft=draft["id"],revision=draft["revision"],terms=draft["terms_id"],weight="100",leader=address)
+        plan = dict(subject=self.subject(row),maximum="10.01",fees="0.10",members=[member])
+        def review():
+            return self.client.post("/api/allocation-review",json=plan).json()
+        self.assertNotIn("controlled",review())
+        venue.publish("offer")
+        receipt = review()
+        self.assertEqual(self.directory()["order_reviews"],[])
+        confirmation = dict(plan=plan,reference=receipt["reference"],mandate=receipt["controlled"]["mandate"])
+        def confirm(**changes):
+            return self.client.post("/api/allocation-confirm",json=confirmation|changes)
+        funds = SimpleNamespace(source=True,closed_only=True,observed=datetime.now(UTC).isoformat())
+        with patch.object(self.peer,"read",return_value=funds):
+            self.assertEqual(confirm().status_code,409)
+            funds.closed_only = False
+            self.assertEqual(confirm(plan=plan|dict(fees="0.20")).status_code,409)
+            self.assertEqual(confirm(mandate=ref()).status_code,409)
+            with patch.object(venue.ControlledPeer,"writer_session",return_value=ref()):
+                self.assertEqual(confirm().status_code,409)
+            self.assertFalse(self.directory()["order_reviews"])
+            self.assertEqual(confirm().status_code,200)
+            self.assertEqual(confirm().status_code,409)
+        self.assertEqual(self.directory()["order_reviews"],[A])
+        book = self.client.post("/api/orders",json=plan["subject"]).json()
+        self.assertEqual((book["mandate"],book["records"]),(confirmation["mandate"],[]))
+        self.assertEqual(book["members"][0]["leader"],address)
+        self.assertEqual(desk.pending(writer=writer),[])
+
     def test_order_report_failure_after_commit_requires_original_intent_readback(self):
         from polysia import execution_orders as desk
         from tests.test_execution import SpendReceiver, Execution, ref
@@ -489,7 +545,7 @@ class InstalledOwner(TestCase):
         peer = SpendReceiver()
         self.addCleanup(Execution.cleanup,peer)
         subject = peer.offer([])
-        peer.bound = lambda wallet: wallet==subject.wallet
+        peer.bound = lambda db,row: row.wallet==subject.wallet
         peer.receiver = lambda _: peer
         self.app.state.account_peer = self.app.state.controlled = peer
         body = dict(subject=subject.model_dump(),mandate=peer.grant.reference,
@@ -497,6 +553,7 @@ class InstalledOwner(TestCase):
         review = self.client.post("/api/order-review",json=body)
         self.assertEqual(review.status_code,200)
         body["review"] = review.json()["review"]
+        body["clock"] = review.json()["clock"]
         peer.qualified = False
         denial = self.client.post("/api/order-approve",json=body)
         self.assertEqual((denial.status_code,denial.json()["outcome"]),(409,"refused"))
@@ -522,9 +579,15 @@ class InstalledOwner(TestCase):
                            instruction=peer.manual("4").model_dump())
             preview = self.client.post("/api/order-review",json=request)
             self.assertEqual(preview.status_code,200)
-            return dict(request,review=preview.json()["review"])
+            return dict(request,review=preview.json()["review"],clock=preview.json()["clock"])
         stale = renewed()
         body = renewed()
+        peer.venue.earliest_ms += 100
+        peer.venue.latest_ms += 100
+        peer.venue.restriction.observed_ms += 100
+        altered = dict(body,clock=dict(body["clock"],latest_ms=body["clock"]["latest_ms"]-1))
+        self.assertEqual(self.client.post("/api/order-approve",json=altered).status_code,409)
+        self.assertNotIn(body["intent"],desk.pending())
         with patch.object(desk,"report",side_effect=ValueError("interrupted")):
             response = self.client.post("/api/order-approve",json=body)
         self.assertEqual((response.status_code,response.json()["outcome"]),(503,"unknown"))

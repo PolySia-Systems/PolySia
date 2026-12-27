@@ -316,7 +316,7 @@ export function Orders({ subject }: { subject: Subject }) {
           {wallet}
           <Terms order={proposal.result} />
           <p>
-            Verified spendable {proposal.result.available} pUSD · Expires{" "}
+            Controlled funds available {proposal.result.available} pUSD · Expires{" "}
             {time(proposal.result.expires_ms)}. A better price can deliver more shares. The unfilled
             remainder cancels.
           </p>
@@ -345,7 +345,8 @@ export function Orders({ subject }: { subject: Subject }) {
       {waiting && unknown && !busy && (
         <div className="grid gap-2 justify-items-start">
           <Alert>
-            {wallet} · Approval outcome unknown. Check intent {unknown} before another decision.
+            {wallet} Approval outcome unknown. Total commitment unverified. Check intent {unknown}{" "}
+            before another decision.
           </Alert>
           <p>
             Recheck the original intent and block it if it never arrived. This leaves an existing
