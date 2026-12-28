@@ -324,8 +324,8 @@ export function BookmarkSummary({
   ] as const
   return (
     <CollapsibleTrigger className="w-full min-h-adaptive-row flex-row-reverse gap-2 px-4 py-2 font-normal hover:bg-surface aria-expanded:bg-picked aria-expanded:shadow-current aria-expanded:mb-3 focus-visible:-outline-offset-2 @max-[32rem]:px-2">
-      <span className="grid min-w-0 flex-1 items-center gap-x-3 gap-y-2 grid-cols-2 @max-[19rem]:grid-cols-1 @min-[48rem]:grid-cols-(--library-columns)">
-        <span className="min-w-0 col-span-full grid gap-0.5 @min-[48rem]:col-auto">
+      <span className="grid min-w-0 flex-1 items-center gap-x-3 gap-y-2 grid-cols-3 @max-[33rem]:grid-cols-2 @max-[19rem]:grid-cols-1 @min-[48rem]:grid-cols-(--library-columns)">
+        <span className="min-w-0 col-span-2 grid gap-0.5 @max-[33rem]:col-span-full @min-[48rem]:col-auto">
           <span className="flex items-center flex-wrap gap-x-3">
             <Identity compact nameOnly row={r} />
             <span className="text-compact text-muted-foreground">{revision}</span>
@@ -337,25 +337,23 @@ export function BookmarkSummary({
             <WalletReference address={r.address} wallets={identities} />
           </span>
         </span>
-        <span className="grid gap-0.5 text-caption text-body">
+        <span className="grid gap-0.5 text-caption text-body @min-[33rem]:@max-[48rem]:text-end">
           <span className="font-medium">{family}</span>
           <span className="text-muted-foreground">
             {study.stale && <span className="text-warning">Stale · </span>}
             {study.period === "all" ? "All time" : study.period} · {scope}
           </span>
         </span>
-        <span className="grid gap-0.5 text-caption text-muted-foreground tabular-nums text-end @max-[19rem]:text-start">
-          <strong className="text-sm text-foreground">
-            <span className="@min-[48rem]:sr-only">First PnL rank </span>
-            {study.rank ?? "Unavailable"}
-          </strong>
+        <span className="grid gap-0.5 text-caption text-muted-foreground tabular-nums text-end @max-[19rem]:text-start @min-[33rem]:@max-[48rem]:text-start">
+          <span className="@min-[48rem]:sr-only">First PnL rank</span>
+          <strong className="text-sm text-foreground">{study.rank ?? "Unavailable"}</strong>
         </span>
         {measures.map(({ title, value, unit, kind }) => (
           <span
             key={title}
-            className="grid gap-0.5 items-baseline text-caption tabular-nums last:@min-[19rem]:text-end @min-[48rem]:text-end"
+            className="grid gap-y-0.5 items-baseline text-caption tabular-nums @max-[48rem]:flex @max-[48rem]:flex-wrap @max-[48rem]:gap-x-1.5 last:@min-[19rem]:justify-end last:@min-[19rem]:text-end @min-[33rem]:justify-end @min-[33rem]:text-end"
           >
-            <span className="text-muted-foreground @min-[48rem]:sr-only">{title}</span>
+            <span className="w-full text-muted-foreground @min-[48rem]:sr-only">{title}</span>
             {kind === "amount" && r.family === "combos" ? (
               <span className="text-muted-foreground">Not published</span>
             ) : (
