@@ -41,6 +41,7 @@ def target():
             and re.fullmatch("[0-9]{4,5}", port) and 1024 <= int(port) <= 65535
             and env.get("POLYSIA_EXECUTION_MODE", "shadow") == "shadow"
             and env.get("POLYSIA_LIVE_ENABLED", "false") == "false"
+            and not env.get("POLYSIA_LIVE_BINDING")
             and re.fullmatch(ws.IMAGE, image) and re.fullmatch("[a-f0-9]{64}", db)
             and re.fullmatch(ws.REVISION, revision)
             and (ROOT / "polysia/release.txt").read_text().strip() == revision,
@@ -82,7 +83,7 @@ def source():
         else:
             allowed.update(("PGHOST=/var/run/postgresql", "PGDATABASE=polysia", "PGUSER=nobody",
                             "POLYSIA_ENVIRONMENT_NAME=" + project, "POLYSIA_EXECUTION_MODE=shadow",
-                            "POLYSIA_LIVE_ENABLED=false"))
+                            "POLYSIA_LIVE_ENABLED=false", "POLYSIA_LIVE_BINDING="))
         require(set(config["Env"]) <= allowed and not any(
             re.search("SIGNER|SIGNING|PRIVATE_KEY|SECRET|TOKEN|API_KEY|MNEMONIC|PASSWORD=", value.partition("=")[0] + "=")
             for value in config["Env"]), "Unexpected credentials or environment.")
