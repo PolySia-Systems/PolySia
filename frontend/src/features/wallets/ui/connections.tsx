@@ -375,9 +375,7 @@ function Cash({
       )}
       {cash?.source && (
         <dl
-          className={
-            large ? "grid gap-2 mt-2" : "grid grid-cols-2 gap-3 mt-2 @max-[20rem]:grid-cols-1"
-          }
+          className={large ? "grid gap-2 mt-2" : "grid grid-cols-2 gap-3 mt-2 @max-[20rem]:gap-2"}
         >
           <div>
             <dt className="text-muted-foreground">Balance</dt>
@@ -414,9 +412,15 @@ function Cash({
         </Button>
       )}
       {(missing || historyMissing || positionsMissing || valuationMissing) && (
-        <Alert role="group" className="mt-1 mb-0 items-center flex-wrap px-3 py-2 gap-2">
+        <Alert
+          role="group"
+          className="mt-1 mb-0 items-center flex-wrap px-3 py-2 gap-2 @max-[20rem]:px-2 @max-[20rem]:gap-1"
+        >
           <CircleAlert aria-hidden />
-          <div role="status" className="grid gap-1 flex-1 min-w-[min(100%,8rem)]">
+          <div
+            role="status"
+            className="grid gap-1 flex-1 min-w-[min(100%,8rem)] @max-[20rem]:min-w-0"
+          >
             <strong>{missing ? "Available cash unknown" : "Equity unknown"}</strong>
             {missing && (
               <p>
@@ -561,9 +565,10 @@ function Account({
                 ? "Pausing or disconnecting leaves orders open."
                 : "Pausing or revoking does not cancel open orders."}
             </p>
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-wrap gap-2 @max-[22rem]:grid @max-[22rem]:grid-cols-2 @max-[22rem]:gap-1">
               <Button
                 variant="outline"
+                className="@max-[22rem]:px-1.5"
                 disabled={busy}
                 focusableWhenDisabled
                 onClick={() => change(row.paused ? "resume" : "pause")}
@@ -577,6 +582,7 @@ function Account({
               </Button>
               <Button
                 variant="ghost"
+                className="@max-[22rem]:px-1.5"
                 disabled={busy}
                 focusableWhenDisabled
                 onClick={() => change(provider ? "disconnect" : "revoke")}

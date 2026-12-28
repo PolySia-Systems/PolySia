@@ -142,7 +142,7 @@ export default function Library({
           </Button>
         </div>
       )}
-      <section className="@container border-b text-sm [--library-columns:minmax(0,1fr)_22.5rem_6rem_6rem_8.5rem_9rem]">
+      <section className="@container border-b text-sm [--library-columns:minmax(0,1fr)_20rem_5.5rem_5.5rem_7rem_8rem]">
         <div className="flex flex-wrap gap-x-5 gap-y-1 items-center min-h-12">
           <h2 className="flex items-center gap-2 text-sm text-primary border-b-2 border-primary min-h-12 tabular-nums">
             <LibraryIcon aria-hidden className="size-4" />
@@ -201,7 +201,7 @@ export default function Library({
         {shown > 0 && (
           <div
             aria-hidden
-            className="hidden @min-[66rem]:grid grid-cols-(--library-columns) gap-3 ps-4 pe-10 border-t bg-surface py-2.5 text-compact font-medium text-muted-foreground"
+            className="hidden @min-[64rem]:grid grid-cols-(--library-columns) gap-3 ps-4 pe-10 border-t bg-surface py-2.5 text-compact font-medium text-muted-foreground"
           >
             <span>Wallet</span>
             <span>Address</span>

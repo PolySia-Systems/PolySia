@@ -48,7 +48,7 @@ export default function Settings({
       </WorkspaceNotice>
     ) : null
   return (
-    <section ref={form} className="grid gap-4 wrap-anywhere">
+    <section ref={form} className="@container/preferences grid gap-4 wrap-anywhere">
       <div className="flex items-center justify-between gap-4 flex-wrap border-b pb-4">
         <div className="grid gap-1">
           <PageHeading title="Settings" />

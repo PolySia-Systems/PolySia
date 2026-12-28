@@ -305,24 +305,24 @@ export function BookmarkSummary({
   const revision = (change ? "Saved · Revision " : "Revision ") + r.revision
   return (
     <CollapsibleTrigger className="w-full min-h-row flex-row-reverse gap-2 px-4 py-2.5 font-normal hover:bg-surface aria-expanded:bg-picked aria-expanded:shadow-current aria-expanded:mb-3 focus-visible:-outline-offset-2">
-      <span className="grid min-w-0 flex-1 items-center gap-x-3 gap-y-1.5 grid-cols-[minmax(0,1fr)_auto] @min-[66rem]:grid-cols-(--library-columns)">
+      <span className="grid min-w-0 flex-1 items-center gap-x-3 gap-y-1.5 grid-cols-[minmax(0,1fr)_auto] @min-[64rem]:grid-cols-(--library-columns)">
         <span className="min-w-0 grid gap-1">
           <Identity compact nameOnly row={r} />
           {r.label && <bdi className="text-caption text-muted-foreground">{r.label}</bdi>}
         </span>
-        <span className="col-span-full row-start-3 @min-[66rem]:col-auto @min-[66rem]:row-auto">
+        <span className="col-span-full row-start-3 @min-[64rem]:col-auto @min-[64rem]:row-auto">
           <WalletReference address={r.address} wallets={identities} />
         </span>
-        <span className="text-muted-foreground text-caption row-start-2 @min-[66rem]:row-auto @min-[66rem]:text-sm">
+        <span className="text-muted-foreground text-caption row-start-2 @min-[64rem]:row-auto @min-[64rem]:text-sm">
           {family}
         </span>
-        <span className="grid gap-1 text-caption text-muted-foreground col-start-2 row-start-1 @min-[66rem]:col-auto @min-[66rem]:row-auto @min-[66rem]:text-sm">
+        <span className="grid gap-1 text-caption text-muted-foreground col-start-2 row-start-1 @min-[64rem]:col-auto @min-[64rem]:row-auto @min-[64rem]:text-sm">
           {revision}
           {!r.visible && <span>Hidden</span>}
           {change && <strong className="text-warning">{change}</strong>}
         </span>
-        <span className="flex flex-wrap gap-x-1.5 items-baseline col-span-full text-caption tabular-nums @min-[66rem]:col-auto @min-[66rem]:grid @min-[66rem]:text-end">
-          <span className="@min-[66rem]:sr-only">First PnL rank</span>
+        <span className="flex flex-wrap gap-x-1.5 items-baseline col-span-full text-caption tabular-nums @min-[64rem]:col-auto @min-[64rem]:grid @min-[64rem]:text-end">
+          <span className="@min-[64rem]:sr-only">First PnL rank</span>
           <strong>{r.evidence.rank ?? "Unavailable"}</strong>
           <span className="text-muted-foreground">
             {r.evidence.stale && <span className="text-warning">Stale · </span>}
@@ -330,8 +330,8 @@ export function BookmarkSummary({
             {r.evidence.category ?? r.evidence.standing_scope?.category ?? "Category unverified"}
           </span>
         </span>
-        <span className="col-span-full flex items-baseline flex-wrap gap-x-1.5 text-caption tabular-nums @min-[66rem]:col-auto @min-[66rem]:grid @min-[66rem]:text-end">
-          <span className="@min-[66rem]:sr-only">First saved PnL</span>
+        <span className="col-span-full flex items-baseline flex-wrap gap-x-1.5 text-caption tabular-nums @min-[64rem]:col-auto @min-[64rem]:grid @min-[64rem]:text-end">
+          <span className="@min-[64rem]:sr-only">First saved PnL</span>
           <strong className="text-sm font-semibold">
             <MetricValue kind="change" value={r.evidence.pnl} />
           </strong>

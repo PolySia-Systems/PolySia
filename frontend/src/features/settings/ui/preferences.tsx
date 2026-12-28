@@ -188,7 +188,7 @@ export function Preferences({ state: s }: { state: ReturnType<typeof useDefaults
                 <Button
                   type="button"
                   variant="outline"
-                  className="@min-[49rem]:not-focus:hidden"
+                  className="@min-[49rem]/preferences:not-focus:hidden"
                   onClick={() => {
                     review.current?.focus({ preventScroll: true })
                     review.current?.scrollIntoView({ block: "start" })
@@ -323,7 +323,7 @@ export function Preferences({ state: s }: { state: ReturnType<typeof useDefaults
           <Button
             type="button"
             variant="ghost"
-            className="@min-[49rem]:not-focus:hidden"
+            className="@min-[49rem]/preferences:not-focus:hidden"
             onClick={(event) => focus(event.currentTarget.form!, "table_spacing")}
           >
             Back to table spacing
