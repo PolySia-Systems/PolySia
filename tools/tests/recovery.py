@@ -50,13 +50,19 @@ def target():
 
 
 def idle(db):
-    # The required pg_isready probe is also a client, sometimes still authenticating.
-    # Schedule the single zero-client gate away from its next two-second tick.
-    health = ws.inspect("container", db)["State"].get("Health", {})
-    if health.get("Log"):
-        elapsed = (datetime.now(UTC) - datetime.fromisoformat(health["Log"][-1]["End"])).total_seconds()
-        if 1.4 < elapsed <= 2.1:
-            sleep(2.2 - elapsed)
+    # Docker schedules pg_isready after the previous run completes. Wait for
+    # a recorded completion instead of guessing when a delayed probe will finish.
+    # This schedules the one strict client check. Never resample a refusal.
+    deadline = monotonic() + 5
+    while True:
+        health = ws.inspect("container", db)["State"].get("Health", {})
+        if not health.get("Log"):
+            break
+        age = (datetime.now(UTC) - datetime.fromisoformat(health["Log"][-1]["End"])).total_seconds()
+        if 0 <= age < 1:
+            break
+        require(monotonic() < deadline, "Cannot verify the latest database health probe.")
+        sleep(0.15)
     result = ws.docker("exec", "--user", "postgres", db, "psql", "-XqAt", "-d", "polysia", "-c",
                        "SELECT count(*) FROM pg_stat_activity WHERE backend_type='client backend' "
                        "AND pid <> pg_backend_pid()")

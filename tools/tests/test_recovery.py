@@ -199,11 +199,14 @@ class RecoveryTarget(unittest.TestCase):
         from datetime import UTC, datetime, timedelta
 
         clock = datetime.now(UTC)
-        for elapsed, wait in ((1.4, None), (1.8, 0.4), (2.1, 0.1), (2.2, None)):
+        def sample(elapsed):
             end = (clock - timedelta(seconds=elapsed)).isoformat()
-            self.services[DB]["State"]["Health"] = {"Log": [{"End": end}]}
+            return {"State": {"Health": {"Log": [{"End": end}]}}}
+
+        for ages in ((0.4,), (1.2, 1.8, 2.4, 0.1)):
             for clients in ("0", "1"):
-                with self.subTest(elapsed=elapsed, clients=clients), patch.object(drill, "sleep") as delay, \
+                with self.subTest(ages=ages, clients=clients), patch.object(drill, "sleep") as delay, \
+                        patch.object(drill.ws, "inspect", side_effect=map(sample, ages)), \
                         patch.object(drill, "datetime", wraps=datetime) as now:
                     now.now.return_value = clock
                     self.docker.reset_mock()
@@ -213,12 +216,15 @@ class RecoveryTarget(unittest.TestCase):
                     else:
                         with self.assertRaisesRegex(drill.InstallError, "Another database client"):
                             drill.idle(DB)
-                    if wait is None:
-                        delay.assert_not_called()
-                    else:
-                        delay.assert_called_once()
-                        self.assertAlmostEqual(delay.call_args.args[0], wait)
+                    self.assertEqual(delay.call_count, len(ages) - 1)
                     self.docker.assert_called_once()
+
+        self.docker.reset_mock()
+        with patch.object(drill.ws, "inspect", return_value=sample(10)), \
+                patch.object(drill, "monotonic", side_effect=[0, 6]), \
+                self.assertRaisesRegex(drill.InstallError, "database health probe"):
+            drill.idle(DB)
+        self.docker.assert_not_called()
 
     def test_failed_private_command_does_not_export_a_snapshot(self):
         output = StringIO()
