@@ -1828,6 +1828,117 @@ test("manual order review is invalid after edits on either side of the response"
   await expect(background).toHaveCount(0)
 })
 
+test("the signed-in overview keeps only the selected grant when an older position read finishes", async ({
+  page,
+}) => {
+  const { scope, account, commands, reads } = await accountFixture(page)
+  const installation = scope.lifetime.replaceAll("-", "")
+  scope.accounts.push({
+    ...account,
+    label: "Bay",
+    wallet: "0x" + "9".repeat(40),
+    session: crypto.randomUUID(),
+    operation: crypto.randomUUID(),
+  })
+  await page.route(
+    "**/api/workspace",
+    (r) =>
+      r.fulfill({
+        status: 403,
+        headers: { "X-PolySia-Installation": installation },
+      }),
+    { times: 1 }
+  )
+  await page.route("**/api/sign-in", (r) =>
+    r.fulfill({
+      json: { installation, lifetime: 3600, version: "1.2.3", bearer: "b".repeat(64) },
+    })
+  )
+  const intent = crypto.randomUUID()
+  const observed = scope.verified_at
+  await page.route("**/api/order-attention", (r) =>
+    r.fulfill({
+      json: {
+        pending: true,
+        snapshot: {
+          lifetime: scope.lifetime,
+          observed,
+          connections: 2,
+          blocked: 0,
+          supervised: 0,
+          restriction: "halted",
+          priority: { wallet: account.wallet, intent, status: "uncertain", reserve: "5.050000" },
+          work: [
+            {
+              wallet: account.wallet,
+              operation: account.operation,
+              revision: account.revision,
+              mode: "isolated",
+              status: "current",
+              strategies: 2,
+              leaders: 1,
+              through_ms: Date.parse(observed),
+              last_signal_ms: null,
+              recent: {
+                leader: account.signer,
+                accepted_us: 32000,
+                checks_us: 900,
+                terminal_us: 42000,
+                fill_callbacks: { first_us: 38210, last_us: 39220 },
+                intent: crypto.randomUUID(),
+                first: observed,
+                latest: observed,
+                count: 1,
+                median_us: "32000",
+                p95_us: null,
+                observation_ms: 800,
+                side: "BUY",
+                asset: "8090",
+              },
+            },
+          ],
+        },
+      },
+    })
+  )
+  const started = Promise.withResolvers<void>(),
+    finish = Promise.withResolvers<void>()
+  await page.route("**/api/account-section", async (r) => {
+    const q = r.request().postDataJSON()
+    if (q.section === "positions") {
+      if (q.wallet !== account.wallet) return r.fulfill({ status: 429, json: {} })
+      started.resolve()
+      await finish.promise
+    }
+    await r.fallback()
+  })
+  await page.goto("/")
+  await page.getByLabel("One-time owner code").fill("a".repeat(16))
+  await button(page, "Sign in").press("Enter")
+  const overview = page.getByRole("region", { name: "Owner overview" })
+  const warning = overview.getByRole("region", { name: "Order requiring attention" })
+  await expect(warning).toContainText("5.050000 pUSD")
+  await expect(warning.getByRole("link", { name: "Inspect obligations" })).toBeInViewport()
+  expect(reads).toEqual([])
+  await overview.getByText("Harbor", { exact: true }).click()
+  await started.promise
+  await overview.getByText(/Median 32000/).click()
+  await expect(overview).toContainText("First fill callback 38210")
+  await expect(overview).toContainText("23.80 pUSD")
+  await overview.getByText("Bay", { exact: true }).click()
+  finish.resolve()
+  await expect(overview).toContainText(scope.accounts[1].wallet)
+  await expect(overview).toContainText("126.20 pUSD")
+  await expect(overview.getByText("Cash balance", { exact: true })).toHaveCount(1)
+  await expect(overview).not.toContainText(/Checking balances|Median 32000|First fill callback/)
+  await expect(warning).toContainText("Another wallet")
+  await warning.getByRole("button", { name: /Another wallet/ }).press("Enter")
+  await expect(warning).toContainText(account.wallet)
+  await expect(warning).toContainText(intent)
+  await expect(overview).toContainText("Withheld")
+  expect(commands).toEqual([])
+})
+
 test("local removal preserves the original unresolved order while a second wallet stays usable", async ({
   page,
 }) => {

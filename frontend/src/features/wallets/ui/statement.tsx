@@ -332,6 +332,7 @@ export function Statement({ facts, ref }: { facts: Facts; ref: Ref<(view: Invent
     if (!section || walking || !results) return
     const report = {
       version: 2,
+      mode: "provider",
       wallet: section.wallet,
       installation: section.lifetime,
       revision: section.revision,

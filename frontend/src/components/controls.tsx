@@ -229,7 +229,7 @@ export function ReadFailure({
   return (
     <Alert>
       <CircleAlert />
-      <span>
+      <span className="min-w-0 wrap-anywhere">
         {error.message} {retained ? "Showing the last verified page." : ""}
       </span>
       {children}

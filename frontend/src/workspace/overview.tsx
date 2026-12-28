@@ -1,3 +1,4 @@
+import { Fragment } from "react"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { CopyProgress, CopyTiming } from "./copy-progress"
 import type { AccountWork } from "@/platform/preferences/attention"
@@ -121,7 +122,15 @@ function AccountSummary({
         busy={false}
       />
       {row ? (
-        <>
+        <Fragment
+          key={JSON.stringify([
+            scope.lifetime,
+            row.wallet,
+            row.session,
+            row.operation,
+            row.revision,
+          ])}
+        >
           <div className="flex flex-wrap gap-2 items-center">
             <p>
               Trading wallet <bdi>{row.wallet}</bdi> ·{" "}
@@ -136,11 +145,9 @@ function AccountSummary({
           ) : (
             readable && <p>Copy activity unverified. Check the account before acting.</p>
           )}
-          {readable && (
-            <Funds key={row.session} lifetime={scope.lifetime} row={row} restricted={restricted} />
-          )}
-          {activity && <CopyTiming key={row.session} work={activity} />}
-        </>
+          {readable && <Funds lifetime={scope.lifetime} row={row} restricted={restricted} />}
+          {activity && <CopyTiming work={activity} />}
+        </Fragment>
       ) : (
         <p>Select a wallet to check its balances and commitments.</p>
       )}
@@ -193,37 +200,59 @@ export function Overview({
       </div>
       {urgent && (
         <section aria-label="Order requiring attention" className="grid gap-1">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <p role="alert" className="font-medium">
-              {pendingUnverified ? (
-                "An earlier order was unresolved. Current status unknown."
-              ) : (
-                <>
-                  Unresolved order
-                  {item && (
+          <div role="alert">
+            <a
+              {...accounts(item?.intent)}
+              aria-labelledby="inspect-obligation"
+              aria-describedby={item ? "order-risk order-wallet" : "order-risk"}
+            >
+              <span className="flex min-w-0 flex-wrap items-center gap-x-3 py-1 text-start">
+                <span id="order-risk" className="min-w-0">
+                  {pendingUnverified ? (
+                    "Earlier order unresolved. Current status unknown."
+                  ) : item ? (
                     <>
-                      {" "}
-                      · {item.status} ·{" "}
-                      <strong className="tabular-nums">{item.reserve} pUSD</strong> reserved
+                      <strong className="tabular-nums">{item.reserve} pUSD</strong> reserved.{" "}
+                      {
+                        {
+                          reserved: "Awaiting dispatch.",
+                          uncertain: "May still fill.",
+                          partial: "Partial fill. Check the remainder.",
+                          disputed: "Conflicting evidence. Check settlement.",
+                          settling: "Settlement pending.",
+                        }[item.status]
+                      }
                     </>
+                  ) : (
+                    "Unresolved order. It may still fill."
                   )}
-                  . It may still fill.
-                </>
-              )}
-            </p>
-            <a {...accounts(item?.intent)}>Inspect obligations</a>
+                </span>
+                <span id="inspect-obligation" className="underline">
+                  Inspect obligations
+                </span>
+              </span>
+            </a>
           </div>
           {item && (
             <Collapsible key={item.intent}>
               <CollapsibleTrigger className="max-w-full">
-                {selection.selected
-                  ? selection.selected === item.wallet
-                    ? "Selected wallet"
-                    : "Another wallet"
-                  : "Order wallet"}{" "}
-                · <bdi>{item.wallet}</bdi>
+                <span className="min-w-0" id="order-wallet">
+                  {selection.selected
+                    ? selection.selected === item.wallet
+                      ? "Selected wallet"
+                      : "Another wallet"
+                    : "Order wallet"}{" "}
+                  ·{" "}
+                  <bdi>
+                    {item.wallet.slice(0, 6)}…{item.wallet.slice(-6)}
+                  </bdi>{" "}
+                  · {item.status}
+                </span>
               </CollapsibleTrigger>
               <CollapsibleContent>
+                <p>
+                  Trading wallet <bdi>{item.wallet}</bdi>
+                </p>
                 <p>
                   Intent <bdi>{item.intent}</bdi> · The reserve belongs to this instruction only.
                   Open orders alone cannot establish spendable cash.
