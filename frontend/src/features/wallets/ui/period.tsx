@@ -66,7 +66,9 @@ export function Period({ through, read, search }: { through: string; read: Read;
         !review ||
         review.until <= performance.now() ||
         JSON.stringify(latest.data.report) !== JSON.stringify(review.data.report) ||
-        JSON.stringify(latest.data.signer_evidence) !== JSON.stringify(review.data.signer_evidence)
+        latest.data.signer_evidence.complete !== review.data.signer_evidence.complete ||
+        JSON.stringify(latest.data.signer_evidence.legs) !==
+          JSON.stringify(review.data.signer_evidence.legs)
       ) {
         show(undefined)
         say("Activity or coverage changed. Review the period again.")
@@ -163,10 +165,26 @@ export function Period({ through, read, search }: { through: string; read: Read;
                 {t.amount_usdc === null ? "unknown" : t.amount_usdc + " USDC"}
               </p>
             ))}
-            <p>
-              These are feed amounts. Net performance is unavailable without comparable opening and
-              closing values, external flows and verified fees.
-            </p>
+            {report.cash ? (
+              <section aria-label="Reported cash result">
+                <h4>Cash income after external flows · {report.cash.income_usdc} USDC</h4>
+                <p>
+                  Opening {report.cash.opening_usdc} · Closing {report.cash.closing_usdc} · Cash
+                  change {report.cash.change_usdc} · Net deposits less withdrawals{" "}
+                  {report.cash.external_usdc} USDC.
+                </p>
+                <p>
+                  Reported cash ledger only. Opening includes {report.cash.opening_records} earlier
+                  records. No trade or position events in scope. This excludes unreported balances
+                  and cannot establish total wallet equity.
+                </p>
+              </section>
+            ) : (
+              <p>
+                Reported amounts only. Net performance needs complete flows, opening and closing
+                values, position basis and verified fees. Keep signer cash separate.
+              </p>
+            )}
             <h4>Signer fills · {review.data.signer_evidence.legs.length} matching legs</h4>
             <p>
               {review.data.signer_evidence.complete
@@ -185,6 +203,17 @@ export function Period({ through, read, search }: { through: string; read: Read;
                 · Fees {t.fee_pusd} pUSD
               </p>
             ))}
+            {review.data.signer_evidence.closed.map((lot) => (
+              <p key={lot.opening}>
+                {lot.execution} · Realized {lot.realized_pusd} pUSD after {lot.fee_pusd} fees ·
+                Fully closed {lot.shares} shares of {lot.asset} · Opening {lot.opening}. Included in
+                signer cash.
+              </p>
+            ))}
+            <p>
+              Unrealized result requires comparable position marks. See individual positions for the
+              latest provider values.
+            </p>
             <ol>
               {review.data.signer_evidence.legs.map((t) => (
                 <li key={JSON.stringify([t.order, t.trade])} className="border-t py-2">

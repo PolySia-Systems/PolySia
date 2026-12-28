@@ -7,6 +7,7 @@ import {
   type AccountWork,
 } from "@/platform/preferences/attention"
 import { utc } from "@/platform/format/time"
+import { useSession } from "@/platform/preferences/session"
 
 export function CopyProgress({ work }: { work: AccountWork }) {
   const sample = work.recent
@@ -52,6 +53,12 @@ export function CopyProgress({ work }: { work: AccountWork }) {
               {sample.observation_ms === null ? "unverified" : sample.observation_ms + " ms"}.
               Review timing and price in the account. Transport time alone is unknown.
             </p>
+            <p>
+              Latest receipt · Leader <bdi>{sample.leader}</bdi>. Local checks {sample.checks_us}{" "}
+              µs. From native handoff to acceptance {sample.accepted_us} µs and to terminal callback{" "}
+              {sample.terminal_us} µs. Both intervals start at handoff. The outbound instant is
+              unverified.
+            </p>
           </CollapsibleContent>
         </Collapsible>
       ) : (
@@ -61,7 +68,20 @@ export function CopyProgress({ work }: { work: AccountWork }) {
   )
 }
 
-export function CopyBreakdown() {
+export function TraderTiming({ leader }: { leader: string }) {
+  const session = useSession()
+  if (!session.active) return null
+  return (
+    <Collapsible key={leader}>
+      <CollapsibleTrigger>Check copy timing for this trader</CollapsibleTrigger>
+      <CollapsibleContent>
+        <CopyBreakdown leader={leader} />
+      </CollapsibleContent>
+    </Collapsible>
+  )
+}
+
+export function CopyBreakdown({ leader }: { leader?: string }) {
   const attention = useOrderAttention()
   const { scope } = useOverviewAccounts(null)
   const firstExpiry = Math.min(
@@ -70,15 +90,17 @@ export function CopyBreakdown() {
   const current = useCurrent(attention.data && Math.min(attention.data.validUntil, firstExpiry))
   const data =
     current && !attention.error && !attention.isPaused ? attention.data?.snapshot : undefined
-  const rows = data?.work?.filter((w) =>
-    scope?.accounts.some(
-      (row) =>
-        row.wallet === w.wallet &&
-        row.operation === w.operation &&
-        row.revision === w.revision &&
-        !row.paused &&
-        row.status === "readable"
-    )
+  const rows = data?.work?.filter(
+    (w) =>
+      (!leader || w.recent?.leader.toLowerCase() === leader.toLowerCase()) &&
+      scope?.accounts.some(
+        (row) =>
+          row.wallet === w.wallet &&
+          row.operation === w.operation &&
+          row.revision === w.revision &&
+          !row.paused &&
+          row.status === "readable"
+      )
   )
   return (
     <div className="grid gap-2">
@@ -98,7 +120,11 @@ export function CopyBreakdown() {
               </div>
             ))
           ) : (
-            <p>No current copy evidence for these connections.</p>
+            <p>
+              {leader
+                ? "No matching sample in the latest comparable group for each wallet. Earlier copies may be outside this window."
+                : "No current copy evidence for these connections."}
+            </p>
           )}
         </>
       ) : (

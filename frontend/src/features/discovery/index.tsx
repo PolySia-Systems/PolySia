@@ -1,3 +1,4 @@
+import { TraderTiming } from "@/workspace/copy-progress"
 import { PlotBoundary } from "./ui/plot"
 import { researchPick } from "@/domain/target"
 import { SearchWallet } from "./ui/search"
@@ -1065,6 +1066,7 @@ export function Discovery({
                   <Card hidden={preview} className="p-4 @container">
                     <h2 className="sr-only">Inspected trader</h2>
                     <TraderDetails
+                      timing={<TraderTiming leader={active.address} />}
                       chartFirst={narrow && view === "chart"}
                       findInBuyers={panel === "trader" ? undefined : findInBuyers}
                       onPanelPick={fromInspector}
@@ -1201,6 +1203,7 @@ export function Discovery({
                 {freshness}
                 {active ? (
                   <TraderDetails
+                    timing={<TraderTiming leader={active.address} />}
                     columns={detailColumns}
                     findInBuyers={findInBuyers}
                     reviewTarget={restoreInspection === "standing-" + active.address}

@@ -219,7 +219,9 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
           selected={tradingWallet}
           select={chooseWallet}
           open={inspectAccount}
-          accounts={link("wallets", "overview-account")}
+          accounts={(intent) =>
+            link("wallets", intent ? "obligation-" + intent : "overview-account")
+          }
           operations={link("operations", "overview-operations")}
         />
       )}
@@ -292,6 +294,11 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
             accountEntry={previousVisit?.anchor === "connect-account"}
             tradingWallet={tradingWallet}
             chooseWallet={chooseWallet}
+            priorityIntent={
+              previousVisit?.anchor?.startsWith("obligation-")
+                ? previousVisit.anchor.slice("obligation-".length)
+                : undefined
+            }
             reviewWallet={["account-orders", "overview-account", "account-controls"].includes(
               previousVisit?.anchor ?? ""
             )}

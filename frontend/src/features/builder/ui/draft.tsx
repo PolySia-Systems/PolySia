@@ -13,7 +13,13 @@ import { hasEntryWindow, exitLabel, needsSuppliedReplay, sizeLabel } from "@/dom
 import { FileCheck2, FileText, Save } from "lucide-react"
 import type { BuilderState } from "../state/use-builder"
 
-export function DraftEditor({ state: s }: { state: BuilderState }) {
+export function DraftEditor({
+  state: s,
+  timing,
+}: {
+  state: BuilderState
+  timing?: React.ReactNode
+}) {
   const { input, current, proposal, receipt } = s
   const saved = s.selected?.budget_review
   const { base, discard } = s
@@ -84,6 +90,7 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
             )}
           </div>
           <WalletAddress compact wallets={s.identities} address={input.address} />
+          {timing}
           {!s.selected && (
             <p className="text-warning">
               Review and save this wallet’s standing in Discovery to enable saving.

@@ -28,6 +28,7 @@ type Props = ReturnToWatch & {
   accountEntry?: boolean
   tradingWallet: string | null
   chooseWallet: (id: string | null) => void
+  priorityIntent?: string
   reviewWallet: boolean
   resume: () => void
   build?: (p: Target) => void
@@ -316,6 +317,7 @@ export default function Wallets({
   active,
   accountEntry,
   reviewWallet,
+  priorityIntent,
   tradingWallet,
   chooseWallet,
   resume,
@@ -329,7 +331,7 @@ export default function Wallets({
   const [connecting, connect] = useState(false)
   const [adding, add] = useState(false)
   const [opened, markOpened] = useState<string>()
-  if (active && (accountEntry || reviewWallet) && opened !== visit) {
+  if (active && (accountEntry || reviewWallet || priorityIntent) && opened !== visit) {
     markOpened(visit)
     connect(true)
     add(!!accountEntry && !reviewWallet)
@@ -394,7 +396,14 @@ export default function Wallets({
         </div>
       </div>
       {!connecting && <OrderWarning />}
-      {connecting && <Connections wallet={tradingWallet} select={chooseWallet} adding={adding} />}
+      {connecting && (
+        <Connections
+          priorityIntent={priorityIntent}
+          wallet={tradingWallet}
+          select={chooseWallet}
+          adding={adding}
+        />
+      )}
       <h2 id="public-wallets" tabIndex={-1}>
         Public wallets
       </h2>

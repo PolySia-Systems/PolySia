@@ -28,24 +28,58 @@ function effect(t: TradeLeg) {
   return signed(delta)
 }
 
-// Keep signer receipts as a separate reconciliation view. A wallet movement
-// and a fill can describe the same effect and have no unique one-to-one link.
-export function reviewedActivity(data: PeriodEvidence, history: AccountSection) {
-  const { interval: q } = data.report
-  if (
-    history.section !== "history" ||
-    history.wallet !== data.wallet ||
-    history.session !== data.session ||
-    history.lifetime !== data.lifetime ||
-    history.revision !== data.revision ||
-    history.activity_window?.snapshot !== q.snapshot ||
-    history.resumed
-  )
-    throw Error()
+// Count realized results only for an explicitly linked, fully settled round trip.
+// Do not cost a mixed lot, prorate a fee or infer an opening from asset and time.
+function closedResults(legs: ReturnType<typeof signedLegs>, complete: boolean) {
+  if (!complete) return []
+  type Lot = {
+    execution: string
+    asset: string
+    opening: string
+    buys: bigint
+    sales: bigint
+    cash: bigint
+    fees: bigint
+  }
+  const lots = new Map<string, Lot>()
+  for (const leg of legs) {
+    const { receipt: r, settled_cash_pusd: cash } = leg
+    if (!r?.execution || cash === null) continue
+    const opening = r.opening ?? (leg.side === "BUY" ? r.intent : undefined)
+    if (!opening || (leg.side === "BUY" && opening !== r.intent)) continue
+    const key = JSON.stringify([r.execution, leg.asset, opening])
+    const lot = lots.get(key) ?? {
+      execution: r.execution,
+      asset: leg.asset,
+      opening,
+      buys: 0n,
+      sales: 0n,
+      cash: 0n,
+      fees: 0n,
+    }
+    lot[leg.side === "BUY" ? "buys" : "sales"] += exact(leg.shares)
+    lot.cash += cash.startsWith("-") ? -exact(cash.slice(1)) : exact(cash)
+    lot.fees += exact(r.fee)
+    lots.set(key, lot)
+  }
+  return [...lots.values()]
+    .filter((l) => l.buys > 0n && l.buys === l.sales)
+    .map((l) => ({
+      execution: l.execution,
+      asset: l.asset,
+      opening: l.opening,
+      shares: decimal(l.buys),
+      realized_pusd: signed(l.cash),
+      fee_pusd: decimal(l.fees),
+    }))
+}
+
+function signedLegs(data: PeriodEvidence) {
+  const q = data.report.interval
   const needle = q.search.trim().toLowerCase()
   const start = BigInt(q.start) * 1000000000n,
     end = BigInt(q.end) * 1000000000n
-  const legs = (history.trades ?? [])
+  return data.trades
     .filter((t) => {
       const stamp = instant(t.matched)
       return (
@@ -62,6 +96,23 @@ export function reviewedActivity(data: PeriodEvidence, history: AccountSection) 
       attribution: t.receipt?.origin ?? (t.outside ? "outside this writer" : "unknown"),
       settled_cash_pusd: effect(t),
     }))
+}
+
+// Keep signer receipts as a separate reconciliation view. A wallet movement
+// and a fill can describe the same effect and have no unique one-to-one link.
+export function reviewedActivity(data: PeriodEvidence, history: AccountSection) {
+  const { interval: q } = data.report
+  if (
+    history.section !== "history" ||
+    history.wallet !== data.wallet ||
+    history.session !== data.session ||
+    history.lifetime !== data.lifetime ||
+    history.revision !== data.revision ||
+    history.activity_window?.snapshot !== q.snapshot ||
+    history.resumed
+  )
+    throw Error()
+  const legs = signedLegs(data)
   // A verified leg has one settlement posting. Partition by execution environment
   // before adding debit or credit. Never add the fee twice or count the wallet feed.
   const groups = new Map<string, { count: number; cash: bigint; fees: bigint }>()
@@ -81,14 +132,22 @@ export function reviewedActivity(data: PeriodEvidence, history: AccountSection) 
     ...data,
     signer_evidence: {
       unmatched,
+      closed: closedResults(
+        legs,
+        data.signer_covered &&
+          legs.length === data.trades.length &&
+          !q.search.trim() &&
+          unmatched === 0 &&
+          data.report.complete
+      ),
       subtotals: Array.from(groups, ([execution, g]) => ({
         execution,
         records: g.count,
         settled_cash_pusd: signed(g.cash),
         fee_pusd: decimal(g.fees),
       })),
-      observed: history.observed,
-      complete: history.signer_covered === true,
+      observed: data.signer_observed,
+      complete: data.signer_covered,
       coverage: "Authenticated signer read only. Matched in period. Separate from wallet totals.",
       legs,
     },
@@ -115,6 +174,15 @@ export function activityFile(data: ReturnType<typeof reviewedActivity>, format: 
   }
   if (format === "json") return new Blob([JSON.stringify(scope)], { type: "application/json" })
   const { interval: q } = r
+  const cashFields = [
+    "basis",
+    "opening_records",
+    "opening_usdc",
+    "closing_usdc",
+    "change_usdc",
+    "external_usdc",
+    "income_usdc",
+  ] as const
   const headers = [
     "row",
     "format_version",
@@ -172,6 +240,8 @@ export function activityFile(data: ReturnType<typeof reviewedActivity>, format: 
     "subtotal_records",
     "signer_unmatched",
     "mode",
+    "realized_pusd",
+    ...cashFields.map((key) => "cash_ledger_" + key),
   ]
   const meta = [
     scope.version,
@@ -200,6 +270,8 @@ export function activityFile(data: ReturnType<typeof reviewedActivity>, format: 
     values[headers.indexOf("signer_scope")] = data.signer_evidence.coverage
     values[headers.indexOf("signer_unmatched")] = data.signer_evidence.unmatched
     values[headers.indexOf("mode")] = scope.mode
+    if (type === "scope" && r.cash)
+      for (const key of cashFields) values[headers.indexOf("cash_ledger_" + key)] = r.cash[key]
     lines.push(headers.map((_, i) => cell(values[i])).join(","))
   }
   append("scope", [])
@@ -264,6 +336,19 @@ export function activityFile(data: ReturnType<typeof reviewedActivity>, format: 
       r?.fee,
       leg.settled_cash_pusd,
     ])
+  }
+  for (const lot of data.signer_evidence.closed) {
+    const fields: unknown[] = []
+    for (const key of [
+      "execution",
+      "asset",
+      "opening",
+      "shares",
+      "realized_pusd",
+      "fee_pusd",
+    ] as const)
+      fields[headers.indexOf(key) - meta.length - 1] = lot[key]
+    append("closed_opening", fields)
   }
   for (const subtotal of data.signer_evidence.subtotals) {
     const fields: unknown[] = []

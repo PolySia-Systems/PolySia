@@ -331,6 +331,7 @@ export function Statement({ facts, ref }: { facts: Facts; ref: Ref<(view: Invent
   function exportPage() {
     if (!section || walking || !results) return
     const report = {
+      version: 2,
       wallet: section.wallet,
       source:
         view === "trades" ? "Polymarket CLOB · current signer" : "Polymarket Data API · wallet",
@@ -356,7 +357,8 @@ export function Statement({ facts, ref }: { facts: Facts; ref: Ref<(view: Invent
             coverage: cash.coverage,
             balance: cash.balance,
             reserved: cash.source?.reserved ?? null,
-            availableToTrade: cash.available,
+            afterOpenOrders: cash.available,
+            availableForDebits: cash.order_limits?.available ?? null,
             closedOnly: cash.closed_only,
             allowances: cash.allowances,
             orderLimits: cash.order_limits ?? null,
@@ -438,10 +440,10 @@ export function Statement({ facts, ref }: { facts: Facts; ref: Ref<(view: Invent
             commitments still to post {cash.order_limits.unposted} pUSD · {utc(cash.observed)}
           </p>
           <p>
-            Next buy ceiling {cash.order_limits.debit_limit} pUSD including fees · Fee budget
-            remaining {cash.order_limits.fee_limit} pUSD · Instructions remaining{" "}
-            {cash.order_limits.instructions_left}. Each order still needs a current price and
-            permission check.
+            Mandate ceiling before installation restrictions {cash.order_limits.debit_limit} pUSD
+            including fees · Fee budget remaining {cash.order_limits.fee_limit} pUSD · Instructions
+            remaining {cash.order_limits.instructions_left}. Each order still needs a current price
+            and permission check.
           </p>
           {cash.order_limits.uncommitted_shares.map(({ asset, shares }) => (
             <p key={asset}>

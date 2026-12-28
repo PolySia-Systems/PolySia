@@ -957,6 +957,10 @@ test("statement continues position and signer pages independently", async ({ pag
     price: null,
   }
   let interruptPeriod = false
+  let cashOnly = false
+  let roundTrip = false
+  let voided = false
+  let signerLegs: unknown[] = []
   await page.route("**/api/activity-period", async (route) => {
     if (interruptPeriod) return route.abort("connectionreset")
     const { interval, ...subject } = route.request().postDataJSON()
@@ -964,10 +968,105 @@ test("statement continues position and signer pages independently", async ({ pag
     expect(interval.snapshot).toBe(snapshot)
     expect(interval.end - interval.start).toBe(86400)
     const observed = scope.verified_at
+    if (roundTrip) {
+      const pair = [signerLegs[1], signerLegs[3]].map((raw, i) => ({
+        ...(raw as object),
+        shares: "3",
+        price: i ? "0.6" : "0.5",
+      }))
+      return route.fulfill({
+        json: {
+          ...subject,
+          signer: account.signer,
+          verified_at: observed,
+          signer_observed: observed,
+          signer_covered: true,
+          trades: pair,
+          report: {
+            interval,
+            through: observed,
+            observed,
+            reason: "terminal",
+            complete: true,
+            records: 2,
+            corrections: 0,
+            entries: pair.map((leg, i) => ({
+              version: 1,
+              current: true,
+              observed,
+              event: {
+                ...movement,
+                reference: String(i + 1).repeat(64),
+                market: null,
+                kind: "TRADE",
+                side: i ? "SELL" : "BUY",
+                amount_usdc: i ? "1.8" : "1.5",
+                shares: leg.shares,
+                price: leg.price,
+              },
+            })),
+            totals: ["BUY", "SELL"].map((side, i) => ({
+              kind: "TRADE",
+              side,
+              amount_usdc: i ? "1.8" : "1.5",
+              records: 1,
+            })),
+          },
+        },
+      })
+    }
+    if (cashOnly) {
+      const current = ["DEPOSIT", "REWARD"].map((kind, i) => ({
+        ...movement,
+        kind,
+        reference: String(i + 1).repeat(64),
+        market: null,
+        transaction: "credit-" + i,
+        amount_usdc: i === 0 ? "10" : "2",
+      }))
+      return route.fulfill({
+        json: {
+          ...subject,
+          signer: account.signer,
+          verified_at: observed,
+          signer_observed: observed,
+          signer_covered: true,
+          trades: [],
+          report: {
+            interval,
+            through: observed,
+            observed,
+            reason: "terminal",
+            complete: true,
+            records: 2,
+            corrections: 0,
+            cash: {
+              basis: "reported_cash_only",
+              opening_usdc: "100",
+              closing_usdc: "112",
+              external_usdc: "10",
+              change_usdc: "12",
+              income_usdc: "2",
+              opening_records: 1,
+            },
+            entries: current.map((event) => ({ version: 1, current: true, observed, event })),
+            totals: current.map(({ kind, amount_usdc }) => ({
+              kind,
+              amount_usdc,
+              side: null,
+              records: 1,
+            })),
+          },
+        },
+      })
+    }
     return route.fulfill({
       json: {
         ...subject,
         signer: account.signer,
+        signer_observed: observed,
+        signer_covered: false,
+        trades: voided ? signerLegs.slice(0, -1) : signerLegs,
         verified_at: observed,
         report: {
           interval,
@@ -1160,6 +1259,7 @@ test("statement continues position and signer pages independently", async ({ pag
           coverage: "complete",
         }
       : {}
+    if (!more && "trades" in line) signerLegs = line.trades
     await route.fulfill({ json: { ...base, ...line, ...final } })
   })
   await page.goto("/?tool=wallets")
@@ -1214,12 +1314,45 @@ test("statement continues position and signer pages independently", async ({ pag
       expect(bytes).toContain("'signer_leg")
     }
   }
-  interruptPeriod = true
   let files = 0
   page.on("download", () => files++)
+  voided = true
+  await button(page, "Download period CSV").click()
+  await expect(statement).toContainText("Activity or coverage changed")
+  expect(files).toBe(0)
+  voided = false
+  await button(page, "Review period").click()
+  await expect(statement).toContainText("Period checked.")
+  interruptPeriod = true
   await button(page, "Download period JSON").click()
   await expect(statement).toContainText("No file created")
   expect(files).toBe(0)
+  interruptPeriod = false
+  cashOnly = true
+  await button(page, "Review period").click()
+  await expect(statement).toContainText("Cash income after external flows · 2 USDC")
+  for (const format of ["JSON", "CSV"]) {
+    const file = page.waitForEvent("download")
+    await button(page, "Download period " + format).click()
+    const saved = Buffer.concat(await (await (await file).createReadStream()).toArray()).toString()
+    if (format === "JSON")
+      expect(JSON.parse(saved).report.cash).toMatchObject({
+        opening_usdc: "100",
+        closing_usdc: "112",
+        external_usdc: "10",
+        income_usdc: "2",
+      })
+    else
+      expect(saved.split("\r\n")[1]).toContain(
+        `"'reported_cash_only","'1","'100","'112","'12","'10","'2"`
+      )
+  }
+  cashOnly = false
+  roundTrip = true
+  await button(page, "Review period").click()
+  await expect(statement).toContainText("Realized 0.28 pUSD after 0.02 fees")
+  await expect(statement).not.toContainText("Cash income after external flows")
+  roundTrip = false
   await details.click()
   const readsAtSummary = firstReads
   await button(page, "Redeemable positions").click()

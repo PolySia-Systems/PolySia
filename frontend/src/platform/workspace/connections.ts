@@ -10,10 +10,43 @@ import {
 import type { AccountSectionData, Decision, Access } from "@/generated/api/types.gen"
 import { policy, ReadError, UnverifiedScope } from "@/platform/transport/client"
 import { instant, displayDeadline } from "@/domain/instant"
-import { scaled, sourceUnit } from "@/domain/amounts"
+import { scaled, sourceUnit, signedScale } from "@/domain/amounts"
 
 export type { Access, Decision }
 export type Query = AccountSectionData["body"]
+
+function verifyLegs(
+  trades: NonNullable<import("@/generated/api/types.gen").AccountSection["trades"]>
+) {
+  verify(new Set(trades.map((t) => JSON.stringify([t.trade, t.order]))).size === trades.length)
+  for (const leg of trades) {
+    if (leg.outside)
+      verify(
+        leg.outside === "resting_maker" &&
+          leg.role === "MAKER" &&
+          leg.state === "CONFIRMED" &&
+          leg.transaction &&
+          leg.condition &&
+          !leg.receipt
+      )
+    if (leg.receipt) {
+      verify(
+        leg.state === "CONFIRMED" &&
+          (leg.receipt.execution === "live" || leg.receipt.execution === "isolated") &&
+          leg.role === "TAKER" &&
+          (leg.side === "BUY" ||
+            (!!leg.receipt.run &&
+              !!leg.receipt.opening &&
+              leg.receipt.opening !== leg.receipt.intent)) &&
+          scaled(leg.receipt.fee) >= 0n
+      )
+    }
+    const start = instant(leg.matched),
+      finish = instant(leg.updated)
+    verify(start !== undefined && finish !== undefined && start <= finish)
+    verify(scaled(leg.shares) > 0n && scaled(leg.price) > 0n && scaled(leg.price) < sourceUnit)
+  }
+}
 
 export async function period(
   body: import("@/generated/api/types.gen").PeriodSelection,
@@ -50,6 +83,22 @@ export async function period(
       entries.length === report.records + report.corrections &&
       report.totals.reduce((n, t) => n + t.records, 0) === report.records
   )
+  const signer = instant(data.signer_observed)
+  verify(signer !== undefined && signer <= verified && signer >= observed)
+  verifyLegs(data.trades)
+  const cash = report.cash
+  if (cash) {
+    verify(
+      report.complete &&
+        !interval.search.trim() &&
+        data.signer_covered &&
+        !data.trades.length &&
+        cash.basis === "reported_cash_only" &&
+        cash.opening_records > 0 &&
+        scaled(cash.closing_usdc) - scaled(cash.opening_usdc) === signedScale(cash.change_usdc) &&
+        signedScale(cash.change_usdc) - signedScale(cash.external_usdc) === scaled(cash.income_usdc)
+    )
+  }
   const live = new Set<string>()
   const revisions = new Set<string>()
   for (const entry of entries) {
@@ -74,7 +123,12 @@ export async function period(
   return { data, until }
 }
 
-export const readControl = async (signal: AbortSignal) => (await sendControl(policy(signal))).data
+export async function readControl(signal: AbortSignal) {
+  const started = performance.now()
+  const { data } = await sendControl(policy(signal))
+  // Allow the longest Operations refresh (60 s) and one request timeout.
+  return { ...data, validUntil: started + 75000 }
+}
 
 export async function outstanding(signal: AbortSignal) {
   const started = performance.now()
@@ -91,6 +145,8 @@ export async function outstanding(signal: AbortSignal) {
     if (sample)
       verify(
         Number.isFinite(Date.parse(sample.first)) &&
+          sample.accepted_us <= sample.terminal_us &&
+          (sample.count !== 1 || Number(sample.median_us) === sample.accepted_us) &&
           Date.parse(sample.latest) >= Date.parse(sample.first) &&
           sample.count >= 20 === (sample.p95_us !== null) &&
           /^[0-9]+(?:[.]5)?$/.test(sample.median_us) &&
@@ -256,7 +312,6 @@ export async function section(query: Query, signal: AbortSignal, expires: string
     const { movements, trades, signer_covered } = data
     verify(data.section === "history" && movements && trades && signer_covered !== undefined)
     verify(new Set(movements.map((m) => m.reference)).size === movements.length)
-    verify(new Set(trades.map((t) => JSON.stringify([t.trade, t.order]))).size === trades.length)
     if (!data.activity_window)
       verify(
         !query.page && (data.history_count === null || movements.length === data.history_count)
@@ -289,33 +344,7 @@ export async function section(query: Query, signal: AbortSignal, expires: string
         )
       )
     }
-    for (const leg of trades) {
-      if (leg.outside)
-        verify(
-          leg.outside === "resting_maker" &&
-            leg.role === "MAKER" &&
-            leg.state === "CONFIRMED" &&
-            leg.transaction &&
-            leg.condition &&
-            !leg.receipt
-        )
-      if (leg.receipt) {
-        verify(
-          leg.state === "CONFIRMED" &&
-            (leg.receipt.execution === "live" || leg.receipt.execution === "isolated") &&
-            leg.role === "TAKER" &&
-            (leg.side === "BUY" ||
-              (!!leg.receipt.run &&
-                !!leg.receipt.opening &&
-                leg.receipt.opening !== leg.receipt.intent)) &&
-            scaled(leg.receipt.fee) >= 0n
-        )
-      }
-      const start = instant(leg.matched),
-        finish = instant(leg.updated)
-      verify(start !== undefined && finish !== undefined && start <= finish)
-      verify(scaled(leg.shares) > 0n && scaled(leg.price) > 0n && scaled(leg.price) < sourceUnit)
-    }
+    verifyLegs(trades)
   }
   if (
     data.positions ||

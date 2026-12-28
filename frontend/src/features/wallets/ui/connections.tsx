@@ -204,8 +204,8 @@ function Details({ row, facts }: { row: Access; facts?: Facts }) {
       <p>Local access · Expires · {utc(row.expires)}</p>
       {row.delegation && row.upstream_expiry && (
         <p>
-          Provider session · {row.delegation} · expires {utc(row.upstream_expiry)}. No local
-          trading mandate. A pause leaves this grant in place.
+          Provider session · {row.delegation} · expires {utc(row.upstream_expiry)}. No local trading
+          mandate. A pause leaves this grant in place.
         </p>
       )}
       {row.operation && (
@@ -295,7 +295,7 @@ function Cash({
   const { cash, held, past, waiting, checking, reading } = facts
   const buys = cash?.orders?.filter((order) => order.side === "BUY").length
   const sells = cash?.orders?.filter((order) => order.side === "SELL").length
-  const available = cash?.available
+  const available = cash?.order_limits?.available ?? cash?.available
   const digits = formatDecimal(available ?? null).length
   const large =
     cash?.source &&
@@ -316,7 +316,11 @@ function Cash({
     <>
       <div className="flex flex-wrap gap-1 items-baseline justify-between">
         <h3 className="text-base">
-          {cash?.closed_only !== undefined ? "Available to trade" : "Available cash"}
+          {cash?.order_limits
+            ? "Available for debits"
+            : cash?.closed_only !== undefined
+              ? "After open orders"
+              : "Available cash"}
         </h3>
         {cash?.source && (
           <span className="text-caption text-muted-foreground">Observed {utc(cash.observed)}</span>
@@ -351,8 +355,8 @@ function Cash({
       {cash?.closed_only === null && <p>Trading restrictions unavailable. Trading is off.</p>}
       {cash?.closed_only === false && cash.coverage === "complete" && available != null && (
         <p className="text-caption">
-          Owner balance after open buys, including room for fees. Each order needs separate
-          approval.
+          Owner balance after open buys{cash.order_limits ? " and local commitments" : ""}. Fees,
+          restrictions and order approval still apply.
         </p>
       )}
       {cash?.closed_only != null && (
@@ -644,10 +648,12 @@ function Account({
 }
 
 export function Connections({
+  priorityIntent,
   wallet,
   select,
   adding,
 }: {
+  priorityIntent?: string
   wallet: string | null
   select: (id: string | null) => void
   adding: boolean
@@ -720,6 +726,12 @@ export function Connections({
         <Skeleton className="h-24" role="status" aria-label="Checking connection options" />
       ) : (
         <Card>
+          {priorityIntent && !scope.outstanding?.some((o) => o.intent === priorityIntent) && (
+            <Alert>
+              The original instruction is no longer in this list. Check the original receipt before
+              acting again.
+            </Alert>
+          )}
           {!!scope.outstanding?.length && (
             <Alert className="m-4">
               <div className="grid gap-2 min-w-0 wrap-anywhere">
@@ -730,7 +742,11 @@ export function Connections({
                 </p>
                 <ul className="grid gap-2">
                   {scope.outstanding.map((order) => (
-                    <li key={order.intent}>
+                    <li
+                      key={order.intent}
+                      aria-current={priorityIntent === order.intent ? "true" : undefined}
+                    >
+                      {priorityIntent === order.intent && <h3>Instruction selected in overview</h3>}
                       <strong>
                         {order.status === "uncertain"
                           ? "Order status unknown. It may still fill."

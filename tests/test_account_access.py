@@ -1425,6 +1425,39 @@ class InstalledOwner(TestCase):
             self.assertNotIn(row["session"],self.peer._windows)
             self.assertEqual(read("history",self.add(A),more=link).status_code,409)
 
+    def test_cash_period_separates_external_flows_and_rejects_an_unmarked_position(self):
+        from decimal import Decimal
+        from types import SimpleNamespace
+        from polysia import execution_statement as ledger
+        row = self.add(A)
+        end = int(datetime.now(UTC).timestamp())
+        state = ledger.Checkpoint(wallet=A,origin=row["operation"],snapshot=str(uuid4()),scan=str(uuid4()),
+            start=1,end=end,observed=datetime.now(UTC).isoformat(),cursor=None,visited=[],reason="terminal",
+            records=0,corrections=0)
+        def event(at,kind,amount):
+            return ledger.movement(SimpleNamespace(wallet=A,type=kind,timestamp=datetime.fromtimestamp(at,UTC),
+                transaction_hash="0x"+format(at,"064x"),amount=Decimal(amount)))
+        with connect() as db:
+            items=[event(end-1,"REWARD","2"),event(end-2,"DEPOSIT","10"),event(end-4,"DEPOSIT","100")]
+            ledger.apply_batch(db,ledger.Batch(state,items,[],False))
+            q=ledger.PeriodRequest(operation=row["operation"],snapshot=state.snapshot,start=end-2,end=end+1,search="")
+            def result(request=q, checkpoint=state):
+                return ledger.period_report(db,checkpoint,request,cash_only=True)
+            full=result()
+            self.assertEqual(full.cash.model_dump(),dict(basis="reported_cash_only",opening_usdc="100",
+                closing_usdc="112",external_usdc="10",change_usdc="12",income_usdc="2",opening_records=1))
+            self.assertIsNone(result(q.model_copy(update={"search":"REWARD"})).cash)
+            self.assertIsNone(result(checkpoint=state.model_copy(update={"reason":"interrupted"})).cash)
+            self.assertIsNone(ledger.period_report(db,state,q).cash)
+            missing=result(q.model_copy(update={"start":end-4}))
+            self.assertIsNone(missing.cash)
+            self.assertEqual(missing.records,3)
+            state.scan=str(uuid4())
+            ledger.apply_batch(db,ledger.Batch(state,[event(end-3,"SPLIT","1")],[],False))
+            changed=result(q.model_copy(update={"snapshot":state.snapshot}))
+            self.assertIsNone(changed.cash)
+            self.assertEqual(changed.totals,full.totals)
+
     def test_wallet_checkpoint_survives_reentry_but_never_removal(self):
         from contextlib import asynccontextmanager
         from decimal import Decimal
@@ -1478,6 +1511,23 @@ class InstalledOwner(TestCase):
             keys.assert_awaited_once()
         self.assertEqual(page.status_code,200)
         self.assertEqual(page.json()["movements"],second["movements"])
+        interval = dict(operation=replacement["operation"],snapshot=second["activity_window"]["snapshot"],
+                        start=int(observed.timestamp())-1,end=int(observed.timestamp())+1,search="deposit")
+        def period(scope, **changes):
+            with (patch.object(public_sdk.auth,"fetch_api_keys",return_value=["fixture"]),
+                  patch.object(public_sdk,"account_reader",service),
+                  patch.object(public_sdk,"trade_pages",trades)):
+                return self.client.post("/api/activity-period",json=dict(
+                    self.subject(scope),interval={**interval,**changes}))
+        self.assertEqual(period(replacement,operation=row["operation"]).status_code,409)
+        self.assertEqual(period(replacement,snapshot=first["activity_window"]["snapshot"]).status_code,409)
+        fresh_period = period(replacement)
+        self.assertEqual(fresh_period.status_code,200)
+        report = fresh_period.json()["report"]
+        self.assertEqual(report["interval"],interval)
+        self.assertEqual((report["records"],report["corrections"]),(1,1))
+        self.assertEqual([r["event"]["amount_usdc"] for r in report["entries"]],["3.01","2.50"])
+        self.assertEqual(report["totals"][0]["amount_usdc"],"3.01")
         self.assertEqual(len(windows),2)
         with patch.object(public_sdk.auth,"fetch_api_keys",return_value=[]):
             revoked = self.client.post("/api/account-section",json=request)
@@ -1488,7 +1538,9 @@ class InstalledOwner(TestCase):
         self.assertEqual(self.client.post("/api/account-section",json=request).status_code,409)
         self.assertEqual(self.change(replacement,"remove").status_code,200)
         self.assertEqual(self.client.post("/api/account-section",json=request).status_code,409)
-        self.assertEqual(statement(self.add(wallet))["activity_window"]["changes"],[])
+        successor = self.add(wallet)
+        self.assertEqual(statement(successor)["activity_window"]["changes"],[])
+        self.assertEqual(period(successor,operation=successor["operation"]).status_code,409)
         self.assertEqual(windows[-1]["start"],1)
 
     def test_independent_funds_survive_timeout_only_after_renewed_scope_checks(self):

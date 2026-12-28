@@ -20,10 +20,11 @@ function observeNetwork(wake: () => void) {
   }
 }
 
-export function useOrderAttention() {
+export function useOrderAttention(observe = false) {
   return useQuery({
     queryKey: ["account-section", "attention"],
     queryFn: ({ signal }) => outstanding(signal),
+    refetchInterval: (q) => (observe && !q.state.error ? 25000 : false),
     retry: false,
     gcTime: 0,
     refetchOnWindowFocus: "always",
@@ -56,7 +57,7 @@ export function useOverviewFunds(lifetime: string, row: Access) {
 }
 
 export function useOverview() {
-  const attention = useOrderAttention()
+  const attention = useOrderAttention(true)
   const session = useSession()
   const runtime = useRuntime(session.active)
   const status = useQuery(historyQuery)
@@ -69,6 +70,7 @@ export function useOverview() {
     queryKey: ["send-control"],
     queryFn: ({ signal }) => readControl(signal),
     enabled: attention.isError,
+    refetchInterval: 60000,
     retry: false,
     gcTime: 0,
     refetchOnWindowFocus: "always",
@@ -78,8 +80,14 @@ export function useOverview() {
   const current = useCurrent(attention.data?.validUntil)
   const record =
     !online || attention.isError || attention.isPaused || !current ? undefined : attention.data
+  const controlCurrent = useCurrent(control.data?.validUntil)
   const fallback =
-    online && attention.isError && !checking && !control.isError && !control.isPaused
+    online &&
+    controlCurrent &&
+    attention.isError &&
+    !checking &&
+    !control.isError &&
+    !control.isPaused
       ? control.data
       : undefined
   const known = online && !attention.isError && !attention.isPaused
@@ -93,6 +101,7 @@ export function useOverview() {
   const alerts = online && alertsCurrent && !status.error ? status.data?.notifications : undefined
   return {
     record,
+    pendingUnverified: !record && !!attention.data?.pending,
     fallback,
     checking,
     alerts,

@@ -56,8 +56,9 @@ function Funds({ lifetime, row }: { lifetime: string; row: Account }) {
       </dl>
       {cash?.order_limits && (
         <p>
-          Local commitments {cash.order_limits.unposted} pUSD · Next buy ceiling{" "}
-          {cash.order_limits.debit_limit} pUSD including fees · {cash.order_limits.execution}
+          Local commitments {cash.order_limits.unposted} pUSD · Mandate ceiling before installation
+          restrictions {cash.order_limits.debit_limit} pUSD including fees ·{" "}
+          {cash.order_limits.execution}
         </p>
       )}
       <p className="text-muted-foreground" role="status">
@@ -75,7 +76,9 @@ function Funds({ lifetime, row }: { lifetime: string; row: Account }) {
         {cash?.available == null
           ? "Check wallet-wide orders, holds and allowances. "
           : "Each order still needs a price and fee check. "}
-        {cash?.closed_only && "Closing only."}
+        {cash?.closed_only && "Closing only. "}
+        {held?.portfolio_usdc != null &&
+          "Provider valuation may omit inactive markets or combinations. Full equity is unverified."}
       </p>
     </div>
   )
@@ -128,8 +131,18 @@ export function Overview({
   accounts,
   operations,
   ...selection
-}: Selection & { accounts: VisitLink; operations: VisitLink }) {
-  const { record, fallback, checking, refresh, alerts, scans, session, connections } = useOverview()
+}: Selection & { accounts: (intent?: string) => VisitLink; operations: VisitLink }) {
+  const {
+    record,
+    pendingUnverified,
+    fallback,
+    checking,
+    refresh,
+    alerts,
+    scans,
+    session,
+    connections,
+  } = useOverview()
   const active = alerts?.events.filter((e) => e.active) ?? []
   const lastPoll =
     scans?.holders.length && scans.holders.every((h) => h.last_poll_ms !== null)
@@ -181,6 +194,12 @@ export function Overview({
           </>
         )}
       </p>
+      {pendingUnverified && (
+        <p role="alert">
+          An earlier order was unresolved. Current status unknown. Check obligations before acting
+          again.
+        </p>
+      )}
       {record?.pending && (
         <p role="alert" className="font-medium">
           Unresolved order · Check before acting again.{" "}
@@ -213,7 +232,9 @@ export function Overview({
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <a {...accounts}>{record?.pending ? "Inspect obligations" : "Account access"}</a>
+          <a {...accounts(item?.intent)}>
+            {record?.pending || pendingUnverified ? "Inspect obligations" : "Account access"}
+          </a>
           <a {...operations}>Controls and alerts</a>
           <Button variant="ghost" disabled={checking} onClick={() => void refresh()}>
             Refresh overview

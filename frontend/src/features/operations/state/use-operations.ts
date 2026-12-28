@@ -1,3 +1,4 @@
+import { useCurrent } from "@/platform/workspace/use-directory"
 import { useLimits } from "./use-limits"
 import { useEffect, useRef, useState } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
@@ -48,6 +49,7 @@ export function useOperations(active: boolean, reduced: boolean, installed: bool
     queryFn: ({ signal }) => readControl(signal),
     refetchInterval: interval,
   })
+  const current = useCurrent(control.data?.validUntil)
   const client = useQueryClient()
   useEffect(() => {
     if (!active) void client.resetQueries({ queryKey: ["host-details"], exact: true })
@@ -231,6 +233,7 @@ export function useOperations(active: boolean, reduced: boolean, installed: bool
   })
   return {
     control,
+    currentControl: current && !control.error && !control.isPaused ? control.data : undefined,
     attempted,
     protect,
     host,

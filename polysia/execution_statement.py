@@ -363,7 +363,64 @@ class ActivityTotal(Strict):
     amount_usdc: Exact | None
 
 
+class CashPeriod(Strict):
+    """Only cash movements in a terminal, bounded provider ledger without inventory events."""
+    basis: Literal["reported_cash_only"]
+    opening_usdc: Exact
+    closing_usdc: Exact
+    external_usdc: Exact
+    change_usdc: Exact
+    income_usdc: Exact
+    opening_records: int
+
+
+def cash_period(db, state, interval, entries):
+    # A missing opening observation, trade, transfer with unknown direction, position
+    # or unclassified fee prevents a result. Never equate this ledger with wallet equity.
+    if state.reason!="terminal" or interval.search.strip() or not 0<state.records<=512:
+        return None
+    prior = db.execute("""SELECT event FROM account_history
+        WHERE origin=%s AND current AND occurred<%s
+        ORDER BY occurred,reference LIMIT 513""",(state.origin,interval.start)).fetchall()
+    if not prior or len(prior)>512:
+        return None
+    rows = [Movement.model_validate(event) for event, in prior]
+    if rows[0].kind!="DEPOSIT":
+        return None
+    opening = external = income = balance = Decimal(0)
+    current = [e.event for e in reversed(entries) if e.current]
+    if len(rows)+len(current)>state.records:
+        return None
+    if interval.end==state.end+1 and len(rows)+len(current)!=state.records:
+        return None
+    for i, event in enumerate(rows+current):
+        if (event.side or event.asset or event.shares is not None or event.condition or
+                event.price is not None or event.amount_usdc is None):
+            return None
+        amount = Decimal(event.amount_usdc)
+        if amount<0 or event.kind not in ("DEPOSIT","WITHDRAWAL","REWARD","YIELD","MAKER_REBATE",
+                                          "TAKER_REBATE","REFERRAL_REWARD"):
+            return None
+        if event.kind=="WITHDRAWAL":
+            amount = -amount
+        balance += amount
+        if not 0<=balance<10**20:
+            return None
+        if i<len(rows):
+            opening = balance
+        elif event.kind in ("DEPOSIT","WITHDRAWAL"):
+            external += amount
+        else:
+            income += amount
+    if balance-opening-external!=income or max(abs(external),income)>=10**20:
+        return None
+    return CashPeriod(basis="reported_cash_only",opening_usdc=exact(opening),closing_usdc=exact(balance),
+        external_usdc=exact(external),change_usdc=exact(balance-opening),income_usdc=exact(income),
+        opening_records=len(prior))
+
+
 class ActivityPeriod(Strict):
+    cash: CashPeriod | None = None
     interval: PeriodRequest
     through: Instant
     observed: Instant
@@ -375,10 +432,13 @@ class ActivityPeriod(Strict):
     totals: list[ActivityTotal]
 
 
-def period_report(db, state, interval):
+def period_report(db, state, interval, *, current_operation=None, cash_only=False):
     """One indexed grant and cutoff. Never join signer trades or sum superseded versions."""
     from decimal import localcontext
-    if (interval.operation!=state.origin or interval.snapshot!=state.snapshot
+    # A renewed grant may own the retained public checkpoint. Only the authenticated
+    # access reader can supply that grant. Storage always uses the checkpoint's origin.
+    grant = state.origin if current_operation is None else current_operation
+    if (interval.operation!=grant or interval.snapshot!=state.snapshot
             or not 0 < interval.end-interval.start <= 31*86400 or interval.end>state.end+1):
         reject()
     # Use history_page for the interval, then the primary key for those revisions only.
@@ -420,7 +480,8 @@ def period_report(db, state, interval):
         for (kind,side),values in groups.items():
             total = None if None in values else exact(sum(map(Decimal,values),Decimal(0)))
             totals.append(ActivityTotal(kind=kind,side=side,records=len(values),amount_usdc=total))
-    return ActivityPeriod(interval=interval,through=stamp(datetime.fromtimestamp(state.end,UTC)),
+        cash = cash_period(db,state,interval,entries) if cash_only else None
+    return ActivityPeriod(interval=interval,cash=cash,through=stamp(datetime.fromtimestamp(state.end,UTC)),
         observed=state.observed,reason=state.reason,complete=state.reason=="terminal",
         records=len(matched),corrections=len(entries)-len(matched),entries=entries,totals=totals)
 

@@ -193,6 +193,7 @@ import type { Columns } from "../state/use-columns"
 import { ColumnEvidence } from "./columns"
 
 export function TraderDetails({
+  timing,
   columns,
   board,
   row,
@@ -214,6 +215,7 @@ export function TraderDetails({
   tryBuy?: () => void
   findInBuyers?: () => void
   reviewTarget?: boolean
+  timing?: ReactNode
   chartFirst?: boolean
   onPanelPick?: (trigger: HTMLButtonElement) => void
   columns?: Columns
@@ -227,6 +229,7 @@ export function TraderDetails({
     <>
       {chartFirst && children}
       <TraderEvidence columns={columns} board={board} row={row} observeIdentity={observeIdentity} />
+      {timing}
       {columns && <ColumnEvidence columns={columns} subjects={[{ board, row }]} />}
       {!columns && (
         <p className="text-caption text-muted-foreground">

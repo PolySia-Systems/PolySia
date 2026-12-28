@@ -11,7 +11,7 @@ type Props = { state: OperationsState }
 
 export function Protection({ state: s }: Props) {
   const [review, setReview] = useState<number>()
-  const current = s.control.error ? undefined : s.control.data
+  const current = s.currentControl
   const pending = s.protect.isPending
   const command = (state: "open" | "halted" | "entries_paused") => {
     if (!current || pending) return

@@ -722,7 +722,9 @@ def copy_sample(rows, grant, operation):
         if cohort is None:
             cohort = key
             age = signal["received_ms"]-signal["source_ms"]
-            sample = dict(intent=identity,latest=at.isoformat(),side=order["side"],asset=order["asset"],
+            sample = dict(intent=identity,leader=signal["leader"],latest=at.isoformat(),
+                          checks_us=timing.checks_us,accepted_us=timing.accepted_us,terminal_us=timing.terminal_us,
+                          side=order["side"],asset=order["asset"],
                           observation_ms=age if age>=0 else None)
         if cohort==key:
             durations.append(timing.accepted_us)

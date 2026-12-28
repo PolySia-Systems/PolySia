@@ -1,3 +1,4 @@
+import { TraderTiming } from "@/workspace/copy-progress"
 import { DraftReference } from "./ui/terms"
 import { ItemGroup, Item, ItemContent, ItemActions } from "@/components/ui/item"
 import { RuleSummary } from "./ui/rules"
@@ -138,7 +139,10 @@ export default function Builder({
           wallet.
         </Alert>
       )}
-      <Workbench state={state}>
+      <Workbench
+        state={state}
+        timing={active && state.input.address && <TraderTiming leader={state.input.address} />}
+      >
         {state.readError && (
           <Alert>
             Workspace refresh failed. Showing the last verified records. Current drafts and links

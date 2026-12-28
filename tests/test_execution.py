@@ -1343,6 +1343,9 @@ class Execution(TestCase):
                     measured = desk.copy_sample(samples,peer.grant,approved["grant_revision"])
                     self.assertEqual((measured.intent,measured.count,measured.p95_us),(intent,1,None))
                     self.assertEqual(int(measured.median_us),timing.native.accepted_us)
+                    self.assertEqual(measured.leader,self.leader)
+                    self.assertEqual((measured.checks_us,measured.accepted_us,measured.terminal_us),
+                                     (timing.native.checks_us,timing.native.accepted_us,timing.native.terminal_us))
                     self.assertEqual(measured.observation_ms,signal["received_ms"]-signal["source_ms"])
                     self.assertIsNone(desk.copy_sample(samples,peer.grant,ref()))
                     self.assertIsNone(desk.copy_sample(samples,peer.grant.model_copy(update={"revision":"0"*40}),

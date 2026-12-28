@@ -56,6 +56,10 @@ class Outstanding(Strict):
 
 class CopySample(Strict):
     intent: Identifier
+    leader: Address
+    checks_us: Annotated[int, Field(ge=0)]
+    accepted_us: Annotated[int, Field(ge=0)]
+    terminal_us: Annotated[int, Field(ge=0)]
     first: Time
     latest: Time
     count: Annotated[int, Field(ge=1,le=256)]
@@ -97,7 +101,8 @@ class OrderAttention(Strict):
 
 OUTSTANDING = """FROM execution_intents i JOIN execution_accounts a USING(wallet)
     WHERE a.owner_ref=%s AND a.lifetime=%s AND i.approved->>'environment'='provider'
-    AND i.status NOT IN ('closed', 'withheld')"""
+    AND i.status NOT IN ('closed', 'withheld')
+    ORDER BY (i.status IN ('uncertain','disputed')) DESC,i.wallet,i.id"""
 
 
 class Directory(Strict):
@@ -229,6 +234,9 @@ class PeriodSelection(Subject):
 
 class PeriodEvidence(Subject):
     signer: Address
+    signer_observed: Time
+    signer_covered: bool
+    trades: Annotated[list[ledger.TradeLeg], Field(max_length=512)]
     verified_at: Time
     report: ledger.ActivityPeriod
 
@@ -605,8 +613,7 @@ class Provider:
     def attention(self,db,host=None):
         db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         instance = database_instance(db)
-        claim = db.execute("""SELECT i.wallet, i.id::text, i.status, i.reserve """+OUTSTANDING+"""
-            ORDER BY (i.status IN ('uncertain','disputed')) DESC,i.wallet,i.id LIMIT 1""",
+        claim = db.execute("""SELECT i.wallet, i.id::text, i.status, i.reserve """+OUTSTANDING+" LIMIT 1",
             (self.actor,instance)).fetchone()
         item = Outstanding(wallet=claim[0],intent=claim[1],status=claim[2],reserve=exact(claim[3])) if claim else None
         state, running = db.execute("""SELECT send_state,
@@ -623,8 +630,7 @@ class Provider:
 
     def obligations(self, db, scope):
         # Execution records are independent of installed read connections and survive removal.
-        rows = db.execute("""SELECT i.wallet, i.id::text, i.status, i.reserve """+OUTSTANDING+"""
-                ORDER BY (i.status='uncertain') DESC, i.wallet, i.id LIMIT 65""",
+        rows = db.execute("""SELECT i.wallet, i.id::text, i.status, i.reserve """+OUTSTANDING+" LIMIT 65",
                 (self.actor, scope.lifetime)).fetchall()
         scope.outstanding = [Outstanding(wallet=w, intent=i, status=s, reserve=exact(r))
                              for w,i,s,r in rows[:64]]
@@ -878,6 +884,13 @@ class Provider:
                     conflict()
                 public_sdk.protected_read(public_sdk.revalidate(grant, check))
                 result.update(observed=previous.observed, trades=[], signer_covered=False)
+                if isinstance(page,ledger.PeriodRequest):
+                    if page.operation!=row.operation or previous.wallet!=row.wallet:
+                        conflict()
+                    # Re-read the authenticated signer on both review and download.
+                    # Never use the browser's earlier receipt as proof of settlement.
+                    signer_observed = datetime.now(UTC).isoformat()
+                    public_sdk.protected_read(signer_window(grant,check,result))
                 batch = None
             else:
                 batch = public_sdk.protected_read(verified_statement(grant, section, row, check, result, previous))
@@ -909,7 +922,7 @@ class Provider:
             if not pending and check()==row and fresh(result["observed"]):
                 result.update(coverage="complete",available=exact(
                     Decimal(result["balance"])-Decimal(result["source"].reserved)))
-        if result.get("trades"):
+        if result.get("trades") and not isinstance(page,ledger.PeriodRequest):
             with connect() as db:
                 ledger.trace(db, row.wallet, subject.lifetime, result["trades"])
             if check() != row or not fresh(result["observed"]):
@@ -920,17 +933,22 @@ class Provider:
             with connect() as db:
                 db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
                 db.execute("SET LOCAL statement_timeout='2s'")
-                if not db.execute("""SELECT 1 FROM account_access WHERE operation=%s AND
-                        activity->>'snapshot'=%s""",(row.operation,page.snapshot)).fetchone():
+                if not db.execute("""SELECT 1 FROM account_access
+                        WHERE actor=%s AND lifetime=%s AND wallet=%s AND operation=%s AND NOT archived
+                        AND activity->>'snapshot'=%s AND activity->>'origin'=%s""",
+                        (self.actor,subject.lifetime,row.wallet,row.operation,page.snapshot,previous.origin)).fetchone():
                     conflict()
-                report = ledger.period_report(db,previous,page)
+                report = ledger.period_report(db,previous,page,current_operation=row.operation,
+                    cash_only=result["signer_covered"] and not result["trades"])
+                ledger.trace(db,row.wallet,subject.lifetime,result["trades"])
             if (check()!=row or not self._grant(row) or not active() or not fresh(previous.observed)):
                 conflict()
             with connect() as db:
                 if not db.execute("""SELECT 1 FROM account_access WHERE operation=%s AND
                         activity->>'snapshot'=%s AND NOT archived""",(row.operation,page.snapshot)).fetchone():
                     conflict()
-            return PeriodEvidence(**subject.model_dump(),signer=row.signer,
+            return PeriodEvidence(**subject.model_dump(),signer=row.signer,signer_observed=signer_observed,
+                                  trades=result["trades"],signer_covered=result["signer_covered"],
                                   verified_at=datetime.now(UTC).isoformat(),report=report)
         self._publish(row,result,more)
         if section == "history" and (batch or page):

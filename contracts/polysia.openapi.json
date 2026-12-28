@@ -840,6 +840,16 @@
       "ActivityPeriod": {
         "additionalProperties": false,
         "properties": {
+          "cash": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CashPeriod"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "complete": {
             "title": "Complete",
             "type": "boolean"
@@ -2256,6 +2266,57 @@
         "title": "CapturedResearch",
         "type": "object"
       },
+      "CashPeriod": {
+        "additionalProperties": false,
+        "description": "Only cash movements in a terminal, bounded provider ledger without inventory events.",
+        "properties": {
+          "basis": {
+            "const": "reported_cash_only",
+            "title": "Basis",
+            "type": "string"
+          },
+          "change_usdc": {
+            "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+            "title": "Change Usdc",
+            "type": "string"
+          },
+          "closing_usdc": {
+            "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+            "title": "Closing Usdc",
+            "type": "string"
+          },
+          "external_usdc": {
+            "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+            "title": "External Usdc",
+            "type": "string"
+          },
+          "income_usdc": {
+            "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+            "title": "Income Usdc",
+            "type": "string"
+          },
+          "opening_records": {
+            "title": "Opening Records",
+            "type": "integer"
+          },
+          "opening_usdc": {
+            "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+            "title": "Opening Usdc",
+            "type": "string"
+          }
+        },
+        "required": [
+          "basis",
+          "opening_usdc",
+          "closing_usdc",
+          "external_usdc",
+          "change_usdc",
+          "income_usdc",
+          "opening_records"
+        ],
+        "title": "CashPeriod",
+        "type": "object"
+      },
       "ChangePeriod": {
         "additionalProperties": false,
         "properties": {
@@ -3612,10 +3673,20 @@
       "CopySample": {
         "additionalProperties": false,
         "properties": {
+          "accepted_us": {
+            "minimum": 0.0,
+            "title": "Accepted Us",
+            "type": "integer"
+          },
           "asset": {
             "pattern": "^[0-9]{1,78}$",
             "title": "Asset",
             "type": "string"
+          },
+          "checks_us": {
+            "minimum": 0.0,
+            "title": "Checks Us",
+            "type": "integer"
           },
           "count": {
             "maximum": 256.0,
@@ -3636,6 +3707,11 @@
           "latest": {
             "format": "date-time",
             "title": "Latest",
+            "type": "string"
+          },
+          "leader": {
+            "pattern": "^0x[0-9a-fA-F]{40}$",
+            "title": "Leader",
             "type": "string"
           },
           "median_us": {
@@ -3671,10 +3747,19 @@
             ],
             "title": "Side",
             "type": "string"
+          },
+          "terminal_us": {
+            "minimum": 0.0,
+            "title": "Terminal Us",
+            "type": "integer"
           }
         },
         "required": [
           "intent",
+          "leader",
+          "checks_us",
+          "accepted_us",
+          "terminal_us",
           "first",
           "latest",
           "count",
@@ -9545,6 +9630,23 @@
             "title": "Signer",
             "type": "string"
           },
+          "signer_covered": {
+            "title": "Signer Covered",
+            "type": "boolean"
+          },
+          "signer_observed": {
+            "format": "date-time",
+            "title": "Signer Observed",
+            "type": "string"
+          },
+          "trades": {
+            "items": {
+              "$ref": "#/components/schemas/TradeLeg"
+            },
+            "maxItems": 512,
+            "title": "Trades",
+            "type": "array"
+          },
           "verified_at": {
             "format": "date-time",
             "title": "Verified At",
@@ -9562,6 +9664,9 @@
           "revision",
           "session",
           "signer",
+          "signer_observed",
+          "signer_covered",
+          "trades",
           "verified_at",
           "report"
         ],
