@@ -338,24 +338,38 @@ export function Statement({ facts, ref }: { facts: Facts; ref: Ref<(view: Invent
     if (walking && results) readPage(pageIndex + 1)
   }, [walking, results, pageIndex, readPage])
   const transfer = useRef<AbortController | null>(null)
-  const [exporting, setExporting] = useState(false)
-  const [notice, setNotice] = useState("")
-  const exportable = facts.verifyPage && !historyRetained && !walking && !!results
-  useLayoutEffect(() => {
-    setNotice("")
-    setExporting(false)
-    return () => {
+  const exportable = !!facts.verifyPage && !historyRetained && !walking && !!results
+  const scope = [
+    section,
+    cash,
+    view,
+    search,
+    cursor,
+    pageIndex,
+    facts.past,
+    facts.grant,
+    exportable,
+  ]
+  const [progress, setProgress] = useState<{
+    scope: typeof scope
+    pending: boolean
+    message: string
+  }>()
+  const notice = progress?.scope.every((value, i) => value === scope[i]) ? progress : undefined
+  if (progress && !notice) setProgress(undefined)
+  useLayoutEffect(
+    () => () => {
       transfer.current?.abort()
       transfer.current = null
-    }
-  }, [section, cash, view, search, cursor, pageIndex, facts.past, facts.grant, exportable])
+    },
+    [section, cash, view, search, cursor, pageIndex, facts.past, facts.grant, exportable]
+  )
   async function exportPage() {
     if (!section || !exportable || !facts.verifyPage || transfer.current) return
     const controller = new AbortController()
     transfer.current = controller
     const { signal } = controller
-    setExporting(true)
-    setNotice("Checking this page and account access…")
+    setProgress({ scope, pending: true, message: "Checking this page and account access…" })
     try {
       const report = {
         version: 3,
@@ -412,14 +426,20 @@ export function Statement({ facts, ref }: { facts: Facts; ref: Ref<(view: Invent
       signal.throwIfAborted()
       if (!navigator.onLine || performance.now() >= until) throw Error()
       download(file, "polysia-statement-page.json")
-      setNotice("Private page prepared. Keep it safe after removing the account.")
+      setProgress({
+        scope,
+        pending: false,
+        message: "Private page prepared. Keep it safe after removing the account.",
+      })
     } catch {
-      if (!signal.aborted) setNotice("No page downloaded. Check access and refresh the statement.")
+      if (!signal.aborted)
+        setProgress({
+          scope,
+          pending: false,
+          message: "No page downloaded. Check access and refresh the statement.",
+        })
     } finally {
-      if (transfer.current === controller) {
-        transfer.current = null
-        setExporting(false)
-      }
+      if (transfer.current === controller) transfer.current = null
     }
   }
   return (
@@ -662,7 +682,7 @@ export function Statement({ facts, ref }: { facts: Facts; ref: Ref<(view: Invent
         <div className="flex items-center flex-wrap gap-2">
           <Button
             variant="outline"
-            disabled={!exportable || exporting}
+            disabled={!exportable || notice?.pending}
             focusableWhenDisabled
             onClick={exportPage}
           >
@@ -674,7 +694,7 @@ export function Statement({ facts, ref }: { facts: Facts; ref: Ref<(view: Invent
           </span>
         </div>
       )}
-      {notice && <p role="status">{notice}</p>}
+      {notice && <p role="status">{notice.message}</p>}
       <ul className="divide-y [&>li]:py-3 wrap-anywhere tabular-nums [&_code]:select-all">
         {results?.slice(0, size)}
       </ul>
