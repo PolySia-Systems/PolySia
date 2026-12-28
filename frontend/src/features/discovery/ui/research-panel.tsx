@@ -1,11 +1,17 @@
 import { useState, type ReactNode } from "react"
-import { ids } from "../model/columns"
 import type { Board } from "../model/markets"
 import type { useSample } from "../state/use-sample"
 import type { Columns } from "../state/use-columns"
 import { Button } from "@/components/ui/button"
 import { Alert } from "@/components/ui/alert"
-import { ListFilter, Maximize, Minimize } from "lucide-react"
+import {
+  CalendarRange,
+  ChartNoAxesCombined,
+  ListFilter,
+  Maximize,
+  Minimize,
+  Trophy,
+} from "lucide-react"
 import { ColumnTools } from "./columns"
 import { SearchControls, BuyerPages } from "./search-controls"
 
@@ -42,18 +48,54 @@ export function ResearchPanel({
       className="mb-3 pt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 [@media(max-height:49rem)]:mb-2 [@media(max-height:49rem)]:pt-0 [@media(max-height:27rem)]:mb-0"
     >
       {!sample && (
-        <div className="grid gap-2 max-w-prose mt-4 mb-2">
-          <h2 className="font-semibold text-lg tracking-tight">
-            {discovery.pending ? "Opening buyer research…" : "Find buyers beyond the rankings"}
-          </h2>
-          <p className="text-sm text-muted-foreground">
-            Compare trader activity, exposure and simulated copy results across {ids.length}{" "}
-            columns. Open saved research under Scope and limits, or run a public check.
-          </p>
-          <p className="text-caption text-muted-foreground">
-            Each check compares up to 100 all-time and 100 weekly Predictions leaders with up to 500
-            public trades over 21 days. Three pages per check. No trading.
-          </p>
+        <div className="basis-full border-y py-5 @min-[46rem]:py-7 grid gap-5 @min-[57rem]:grid-cols-[3fr_2fr] @min-[57rem]:gap-10">
+          <div className="grid gap-2 content-center max-w-prose">
+            <h2 className="text-xl" aria-live="polite">
+              {discovery.pending
+                ? "Opening buyer research…"
+                : discovery.uncertain
+                  ? "Check the last request before searching again"
+                  : discovery.directoryFailed
+                    ? "Search history unavailable"
+                    : discovery.unopened
+                      ? "Choose another saved result"
+                      : discovery.error
+                        ? "Buyer search interrupted"
+                        : discovery.status && !discovery.status.can_start
+                          ? "Review existing searches"
+                          : "Find buyers beyond the rankings"}
+            </h2>
+            <p className="text-sm leading-relaxed text-muted-foreground">
+              Compare public activity with the Predictions leaderboard. Inspect any wallet to review
+              its evidence and simulated copy results when available.
+            </p>
+            <p className="text-caption font-medium">
+              This search places no orders and leaves your strategies unchanged.
+            </p>
+          </div>
+          <ul className="grid gap-3 text-caption text-muted-foreground @min-[57rem]:border-s @min-[57rem]:ps-8">
+            <li className="flex items-start gap-2.5">
+              <CalendarRange aria-hidden className="size-4 mt-0.5 shrink-0" />
+              <span>
+                <strong className="text-foreground font-semibold">21 days</strong> of activity, up
+                to 500 public trades
+              </span>
+            </li>
+            <li className="flex items-start gap-2.5">
+              <Trophy aria-hidden className="size-4 mt-0.5 shrink-0" />
+              <span>
+                Up to <strong className="text-foreground font-semibold">100 all-time</strong> and{" "}
+                <strong className="text-foreground font-semibold">100 weekly</strong> leaders
+              </span>
+            </li>
+            <li className="flex items-start gap-2.5">
+              <ChartNoAxesCombined aria-hidden className="size-4 mt-0.5 shrink-0" />
+              <span>
+                <strong className="text-foreground font-semibold">3 pages</strong> per check,
+                subject to your attempt limit
+              </span>
+            </li>
+          </ul>
         </div>
       )}
       {sample && board && (
@@ -101,7 +143,7 @@ export function ResearchPanel({
       <div
         className={
           sample && !discovery.uncertain && !discovery.error
-            ? "flex flex-wrap items-center max-w-full gap-x-1 text-xs has-[[aria-expanded=true]]:basis-full"
+            ? "flex flex-wrap items-center max-w-full gap-x-1 text-xs has-[[aria-expanded=true]]:basis-full @min-[57rem]:has-[[aria-describedby=one-check-limit]]:border-s @min-[57rem]:has-[[aria-describedby=one-check-limit]]:ps-3"
             : "flex items-center flex-wrap gap-2 basis-full text-xs"
         }
       >

@@ -208,18 +208,19 @@ export function BookmarkView({
           </>
         )}
       </div>
-      <Card className="p-4 @max-[24rem]:p-2.5 shadow-none">
+      <Card className="p-3 @max-[24rem]:p-2.5 shadow-none">
         <form
-          className="grid gap-3 min-w-0"
+          className="grid gap-2 min-w-0"
           onSubmit={(event) => {
             event.preventDefault()
             s.save()
           }}
         >
-          <Field>
+          <Field className="grid items-center grid-cols-[auto_minmax(0,1fr)] @max-[24rem]:grid-cols-1">
             <FieldLabel htmlFor={"label-" + r.family + r.address}>Label</FieldLabel>
             <Input
               id={"label-" + r.family + r.address}
+              name="bookmark-label"
               disabled={disabled}
               maxLength={80}
               autoComplete="off"
@@ -231,6 +232,8 @@ export function BookmarkView({
             <FieldLabel htmlFor={"note-" + r.family + r.address}>Private note</FieldLabel>
             <Textarea
               id={"note-" + r.family + r.address}
+              name="bookmark-note"
+              autoComplete="off"
               rows={3}
               maxLength={1000}
               disabled={disabled}
@@ -247,17 +250,22 @@ export function BookmarkView({
             />
             Show in saved research
           </Label>
-          <p className="text-muted-foreground">
-            Hidden records retain their notes, original evidence and drafts. Changes apply only
-            after saving.
+          <p className="text-muted-foreground text-caption">
+            Hiding keeps notes, evidence and drafts. Save to apply changes.
           </p>
           {s.changed && (
-            <div className="bg-muted rounded-lg p-3">
+            <div className="bg-muted rounded-control p-2 text-caption">
               <h3>
                 Confirmed revision {r.revision} · {r.visible ? "Visible" : "Hidden"}
               </h3>
-              <p>{r.label || "No label"}</p>
-              <p className="whitespace-pre-wrap">{r.note || "No note"}</p>
+              {r.label || r.note ? (
+                <>
+                  <p>{r.label || "No label"}</p>
+                  <p className="whitespace-pre-wrap">{r.note || "No note"}</p>
+                </>
+              ) : (
+                <p>No saved label or note</p>
+              )}
             </div>
           )}
           <EditActions
@@ -303,42 +311,63 @@ export function BookmarkSummary({
         : ""
   const family = r.family[0].toUpperCase() + r.family.slice(1)
   const revision = (change ? "Saved · Revision " : "Revision ") + r.revision
+  const study = r.evidence
+  const scope = study.category ?? study.standing_scope?.category ?? "Category unverified"
+  const measures = [
+    {
+      title: "First saved PnL",
+      value: study.pnl,
+      unit: study.definitions?.pnl.unit,
+      kind: "change",
+    },
+    { title: "Volume", value: study.volume, unit: study.definitions?.volume.unit, kind: "amount" },
+  ] as const
   return (
-    <CollapsibleTrigger className="w-full min-h-row flex-row-reverse gap-2 px-4 py-2.5 font-normal hover:bg-surface aria-expanded:bg-picked aria-expanded:shadow-current aria-expanded:mb-3 focus-visible:-outline-offset-2">
-      <span className="grid min-w-0 flex-1 items-center gap-x-3 gap-y-1.5 grid-cols-[minmax(0,1fr)_auto] @min-[64rem]:grid-cols-(--library-columns)">
-        <span className="min-w-0 grid gap-1">
-          <Identity compact nameOnly row={r} />
-          {r.label && <bdi className="text-caption text-muted-foreground">{r.label}</bdi>}
-        </span>
-        <span className="col-span-full row-start-3 @min-[64rem]:col-auto @min-[64rem]:row-auto">
-          <WalletReference address={r.address} wallets={identities} />
-        </span>
-        <span className="text-muted-foreground text-caption row-start-2 @min-[64rem]:row-auto @min-[64rem]:text-sm">
-          {family}
-        </span>
-        <span className="grid gap-1 text-caption text-muted-foreground col-start-2 row-start-1 @min-[64rem]:col-auto @min-[64rem]:row-auto @min-[64rem]:text-sm">
-          {revision}
-          {!r.visible && <span>Hidden</span>}
-          {change && <strong className="text-warning">{change}</strong>}
-        </span>
-        <span className="flex flex-wrap gap-x-1.5 items-baseline col-span-full text-caption tabular-nums @min-[64rem]:col-auto @min-[64rem]:grid @min-[64rem]:text-end">
-          <span className="@min-[64rem]:sr-only">First PnL rank</span>
-          <strong>{r.evidence.rank ?? "Unavailable"}</strong>
-          <span className="text-muted-foreground">
-            {r.evidence.stale && <span className="text-warning">Stale · </span>}
-            {r.evidence.period === "all" ? "All time" : r.evidence.period} ·{" "}
-            {r.evidence.category ?? r.evidence.standing_scope?.category ?? "Category unverified"}
+    <CollapsibleTrigger className="w-full min-h-adaptive-row flex-row-reverse gap-2 px-4 py-2 font-normal hover:bg-surface aria-expanded:bg-picked aria-expanded:shadow-current aria-expanded:mb-3 focus-visible:-outline-offset-2 @max-[32rem]:px-2">
+      <span className="grid min-w-0 flex-1 items-center gap-x-3 gap-y-2 grid-cols-2 @max-[19rem]:grid-cols-1 @min-[48rem]:grid-cols-(--library-columns)">
+        <span className="min-w-0 col-span-full grid gap-0.5 @min-[48rem]:col-auto">
+          <span className="flex items-center flex-wrap gap-x-3">
+            <Identity compact nameOnly row={r} />
+            <span className="text-compact text-muted-foreground">{revision}</span>
+            {!r.visible && <span className="text-caption">Hidden</span>}
+            {change && <strong className="text-warning text-caption">{change}</strong>}
+            {r.label && <bdi className="text-caption text-muted-foreground">{r.label}</bdi>}
+          </span>
+          <span className="[&_bdi]:text-xs">
+            <WalletReference address={r.address} wallets={identities} />
           </span>
         </span>
-        <span className="col-span-full flex items-baseline flex-wrap gap-x-1.5 text-caption tabular-nums @min-[64rem]:col-auto @min-[64rem]:grid @min-[64rem]:text-end">
-          <span className="@min-[64rem]:sr-only">First saved PnL</span>
-          <strong className="text-sm font-semibold">
-            <MetricValue kind="change" value={r.evidence.pnl} />
+        <span className="grid gap-0.5 text-caption text-body">
+          <span className="font-medium">{family}</span>
+          <span className="text-muted-foreground">
+            {study.stale && <span className="text-warning">Stale · </span>}
+            {study.period === "all" ? "All time" : study.period} · {scope}
+          </span>
+        </span>
+        <span className="grid gap-0.5 text-caption text-muted-foreground tabular-nums text-end @max-[19rem]:text-start">
+          <strong className="text-sm text-foreground">
+            <span className="@min-[48rem]:sr-only">First PnL rank </span>
+            {study.rank ?? "Unavailable"}
           </strong>
-          <span className="text-muted-foreground">
-            {r.evidence.definitions?.pnl.unit ?? "unit unverified"}
-          </span>
         </span>
+        {measures.map(({ title, value, unit, kind }) => (
+          <span
+            key={title}
+            className="grid gap-0.5 items-baseline text-caption tabular-nums last:@min-[19rem]:text-end @min-[48rem]:text-end"
+          >
+            <span className="text-muted-foreground @min-[48rem]:sr-only">{title}</span>
+            {kind === "amount" && r.family === "combos" ? (
+              <span className="text-muted-foreground">Not published</span>
+            ) : (
+              <>
+                <strong className="text-sm font-semibold">
+                  <MetricValue kind={kind} value={value} />
+                </strong>
+                <span className="text-muted-foreground">{unit ?? "unit unverified"}</span>
+              </>
+            )}
+          </span>
+        ))}
       </span>
     </CollapsibleTrigger>
   )

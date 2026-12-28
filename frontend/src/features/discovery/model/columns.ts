@@ -63,19 +63,45 @@ const presets: Record<Question, FieldId[]> = {
   risk: ["wallet", "opposite_inventory", "markets", "average_buy", "active_days", "profit_gap"],
   copy: ["wallet", "copy_net", "daily_copy", "copy_wins", "profit_gap", "profit_factor"],
 }
+// Adapt only the standard overview when the entire page lacks a replay.
+// Mixed coverage, paired Shadow evidence and personal views keep every field.
+export function missingReplays(board: Board, results?: OutcomesByWallet) {
+  const buyers = board.discovery?.buyers
+  if (!buyers?.length || results?.size) return
+  let capacity = 0
+  for (const buyer of buyers) {
+    if (buyer.study) return
+    const status = buyer.automatic?.copy_status
+    if (status === "capacity") capacity++
+    else if (status !== "no_replay") return
+  }
+  return { capacity, unrecorded: buyers.length - capacity }
+}
+
 // A simpler projection never resets the sort, selected wallets or evidence.
-export function overview(layout: TableLayout, enriched: boolean): TableLayout {
-  const keys: FieldId[] = enriched
+export function overview(layout: TableLayout, enriched: boolean, publicOnly = false): TableLayout {
+  const keys: FieldId[] = publicOnly
     ? [
-        ...leadFields,
-        "copy_wins",
-        "profit_gap",
-        "profit_factor",
+        "wallet",
+        "realized",
+        "leader_curve",
         "markets",
         "active_days",
+        "average_buy",
         "turnover_return",
+        "opposite_inventory",
       ]
-    : ["wallet", "realized", "markets", "active_days", "average_buy"]
+    : enriched
+      ? [
+          ...leadFields,
+          "copy_wins",
+          "profit_gap",
+          "profit_factor",
+          "markets",
+          "active_days",
+          "turnover_return",
+        ]
+      : ["wallet", "realized", "markets", "active_days", "average_buy"]
   return {
     ...layout,
     order: [...keys, ...ids.filter((k) => !keys.includes(k))],

@@ -1,4 +1,11 @@
-import { Eye, Search, ShieldCheck, Wallet as WalletIcon } from "lucide-react"
+import {
+  ChevronRight,
+  Eye,
+  Search,
+  ShieldCheck,
+  Wallet as WalletIcon,
+  RefreshCw,
+} from "lucide-react"
 import { PageHeading } from "@/workspace/page-tools"
 import { OrderWarning } from "@/workspace/overview"
 import { Connections } from "./ui/connections"
@@ -480,15 +487,27 @@ export default function Wallets({
           </div>
         </section>
       ))}
-      <div className="grid gap-5 grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] items-start @max-[52rem]:grid-cols-1">
-        <section className="grid gap-3 min-w-0 text-sm">
-          <h2
-            id="public-values"
-            tabIndex={-1}
-            className="bg-muted px-3 py-2 text-caption tracking-normal font-medium text-muted-foreground tabular-nums"
-          >
-            Watching · {rows?.length ?? (s.records.error ? "Unavailable" : "Checking")}
-          </h2>
+      <div className="grid gap-6 grid-cols-[minmax(0,1.12fr)_minmax(0,1fr)] items-start @max-[52rem]:grid-cols-1">
+        <section className="grid gap-2 min-w-0 text-sm">
+          <div className="flex flex-wrap items-center justify-between gap-x-3 bg-muted px-3 min-h-target">
+            <h2
+              id="public-values"
+              tabIndex={-1}
+              className="py-2 text-caption tracking-normal font-medium text-muted-foreground tabular-nums"
+            >
+              Watching · {rows?.length ?? (s.records.error ? "Unavailable" : "Checking")}
+            </h2>
+            {!!rows?.length && !s.totals.error && (
+              <Button
+                variant="ghost"
+                className="text-primary px-1"
+                disabled={s.totals.isFetching}
+                onClick={() => (s.page ? s.totals.refetch({ cancelRefetch: false }) : s.setPage(1))}
+              >
+                <RefreshCw aria-hidden /> Check public values
+              </Button>
+            )}
+          </div>
           {!rows?.length && rows && !s.records.error && !s.records.isFetching && (
             <Empty className="gap-2 px-2">
               <Eye aria-hidden className="size-5 mb-1 text-muted-foreground" />
@@ -497,15 +516,6 @@ export default function Wallets({
                 Paste a public address to verify a trading wallet, then choose a label and watch it.
               </EmptyDescription>
             </Empty>
-          )}
-          {!!rows?.length && !s.totals.error && (
-            <Button
-              variant="outline"
-              disabled={s.totals.isFetching}
-              onClick={() => (s.page ? s.totals.refetch({ cancelRefetch: false }) : s.setPage(1))}
-            >
-              Check public values
-            </Button>
           )}
           {s.totals.error && (
             <ReadFailure
@@ -571,7 +581,7 @@ export default function Wallets({
             <ToggleGroup
               aria-label="Watched wallets"
               orientation="vertical"
-              className="grid gap-0 w-full items-stretch rounded-none bg-transparent p-0"
+              className="grid gap-0 w-full items-stretch rounded-none bg-transparent p-0 @container"
               value={id ? [id] : []}
               onValueChange={(keys) => {
                 if (keys[0]) select(keys[0])
@@ -584,15 +594,34 @@ export default function Wallets({
                     value={w.id}
                     key={w.id}
                     variant="record"
-                    className="min-w-0 rounded-none bg-transparent border-x-0 border-t-0 last:border-b-0 hover:bg-surface hover:border-border px-3 py-3 focus-visible:-outline-offset-2"
+                    className="min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] gap-x-3 rounded-none bg-transparent border-x-0 border-t-0 last:border-b-0 hover:bg-surface hover:border-border px-3 py-2.5 focus-visible:-outline-offset-2 @max-[22rem]:grid-cols-1 @max-[22rem]:[&>*]:col-start-1"
                   >
-                    <strong className="text-foreground font-semibold">{w.label}</strong>
-                    {s.edits[w.id] && <span className="text-warning">Unsaved label</span>}
-                    <span className="text-muted-foreground font-mono text-caption">
+                    <WalletIcon
+                      aria-hidden
+                      className="row-span-2 self-center text-muted-foreground"
+                    />
+                    <strong dir="auto" className="text-foreground font-semibold">
+                      {w.label}
+                    </strong>
+                    <ChevronRight
+                      className="row-span-2 self-center text-muted-foreground rtl:rotate-180"
+                      aria-hidden
+                    />
+                    <bdi dir="ltr" className="text-muted-foreground font-mono text-caption">
                       {w.address}
-                    </span>
+                    </bdi>
+                    {s.edits[w.id] && (
+                      <span className="col-start-2 text-warning">Unsaved label</span>
+                    )}
                     {value && (
-                      <span className="tabular-nums text-caption">
+                      <span
+                        className={
+                          "col-start-2 tabular-nums text-caption " +
+                          (value.status === "fresh"
+                            ? "text-foreground font-semibold"
+                            : "text-warning")
+                        }
+                      >
                         {value.status}{" "}
                         {"usdc" in value &&
                           formatDecimal(value.usdc) + " USDC · " + utc(value.observed_at)}
@@ -636,14 +665,14 @@ export default function Wallets({
         ) : (
           <Card
             as="section"
-            className="grid gap-3 p-4 @max-[24rem]:p-3 text-sm bg-surface shadow-none"
+            className="grid gap-3 text-sm border-0 rounded-none! bg-transparent shadow-none @min-[52rem]:border-s @min-[52rem]:ps-6 @max-[52rem]:border-t @max-[52rem]:pt-3"
           >
             {id && rows && (
               <p role="status" tabIndex={-1} id={anchor}>
                 This watch is no longer available. Choose a current wallet.
               </p>
             )}
-            <h2 className="text-base flex items-center gap-2">
+            <h2 className="text-base flex items-center gap-2 min-h-target">
               <Search aria-hidden className="size-4 text-primary" />
               Find a trading wallet
             </h2>
@@ -652,6 +681,7 @@ export default function Wallets({
                 Public signer or profile address
                 <Input
                   name="watch-address"
+                  spellCheck={false}
                   value={text}
                   autoComplete="off"
                   placeholder="0x…"
@@ -666,13 +696,14 @@ export default function Wallets({
               <p>Use a full 0x address. Profile links and names can be checked in Discovery.</p>
             )}
             <Button
+              className="justify-self-start"
               disabled={!valid || s.check.isPending}
               onClick={async () => show(await s.check.run(address))}
             >
               Verify public address
             </Button>
             <p className="text-caption text-muted-foreground">
-              Watching a wallet leaves research and simulations unchanged.
+              Watching a wallet grants no account access. Research and simulations stay unchanged.
             </p>
             {s.check.error && <Alert>{s.check.error.message}</Alert>}
             {lookup && lookup.requested_address === address && (

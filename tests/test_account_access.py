@@ -696,6 +696,12 @@ class InstalledOwner(TestCase):
         # Six unfilled shares at 0.50 consume 3 of 12. The two sale assets
         # independently retain 2 - 1.25 and 0.75 - 0.25 uncommitted shares.
         self.assertEqual(Decimal(capacity["available"]),Decimal(9))
+        self.assertEqual(capacity["restriction"],"open")
+        for restriction in ("entries_paused","halted"):
+            with patch.object(desk.orders,"send_control",return_value=SimpleNamespace(state=restriction)):
+                held = statement(observation).json()["order_limits"]
+            self.assertEqual(held,dict(capacity,restriction=restriction,debit_limit=held["debit_limit"]))
+            self.assertEqual(Decimal(held["debit_limit"]),0)
         self.assertEqual((Decimal(capacity["debit_limit"]),Decimal(capacity["fee_limit"]),
                           capacity["instructions_left"]),(6,Decimal("0.10"),4))
         self.assertEqual({r["asset"]:Decimal(r["shares"]) for r in capacity["uncommitted_shares"]},
@@ -1507,10 +1513,18 @@ class InstalledOwner(TestCase):
         self.assertEqual(second["activity_window"]["changes"][0]["prior"],first["movements"][0])
         request = dict(self.subject(replacement),section="history",
                        page=dict(snapshot=second["activity_window"]["snapshot"],index=0))
-        with patch.object(public_sdk.auth,"fetch_api_keys",return_value=["fixture"]) as keys:
-            page = self.client.post("/api/account-section",json=request)
-            keys.assert_awaited_once()
+        def reviewed_page(keys):
+            # The first page carries signer evidence. A public wallet checkpoint
+            # alone cannot authorize exporting the signer slice.
+            with (patch.object(public_sdk.auth,"fetch_api_keys",side_effect=keys) as permission,
+                  patch.object(public_sdk,"trade_pages",wraps=trades) as signer):
+                page = self.client.post("/api/account-section",json=request)
+                self.assertEqual(permission.await_count,len(keys))
+                self.assertEqual(signer.call_count,len(keys)-1)
+                return page
+        page = reviewed_page([["fixture"],["fixture"]])
         self.assertEqual(page.status_code,200)
+        self.assertTrue(page.json()["signer_covered"])
         self.assertEqual(page.json()["movements"],second["movements"])
         interval = dict(operation=replacement["operation"],snapshot=second["activity_window"]["snapshot"],
                         start=int(observed.timestamp())-1,end=int(observed.timestamp())+1,search="deposit")
@@ -1530,8 +1544,7 @@ class InstalledOwner(TestCase):
         self.assertEqual([r["event"]["amount_usdc"] for r in report["entries"]],["3.01","2.50"])
         self.assertEqual(report["totals"][0]["amount_usdc"],"3.01")
         self.assertEqual(len(windows),2)
-        with patch.object(public_sdk.auth,"fetch_api_keys",return_value=[]):
-            revoked = self.client.post("/api/account-section",json=request)
+        revoked = reviewed_page([["fixture"],[]])
         self.assertEqual(revoked.status_code,409)
         self.assertNotIn("movements",revoked.json())
         self.assertNotIn(replacement["session"],self.peer._grants)
@@ -1540,8 +1553,14 @@ class InstalledOwner(TestCase):
         self.assertEqual(self.change(replacement,"remove").status_code,200)
         self.assertEqual(self.client.post("/api/account-section",json=request).status_code,409)
         successor = self.add(wallet)
-        self.assertEqual(statement(successor)["activity_window"]["changes"],[])
+        clean = statement(successor)
+        self.assertEqual(clean["activity_window"]["changes"],[])
         self.assertEqual(period(successor,operation=successor["operation"]).status_code,409)
+        request.update(self.subject(successor),page=dict(snapshot=clean["activity_window"]["snapshot"],index=0))
+        denied = reviewed_page([[]])
+        self.assertEqual(denied.status_code,409)
+        self.assertNotIn("movements",denied.json())
+        self.assertNotIn(successor["session"],self.peer._grants)
         self.assertEqual(windows[-1]["start"],1)
 
     def test_independent_funds_survive_timeout_only_after_renewed_scope_checks(self):

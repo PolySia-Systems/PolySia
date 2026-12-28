@@ -2,7 +2,16 @@ import type { VisitLink } from "@/workspace/navigation"
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible"
 import { ExactEvidence } from "@/financial/report"
 import { utc } from "@/platform/format/time"
-import { CircleHelp, CircleCheck, ShieldAlert, RefreshCw, Radio, Server, Globe } from "lucide-react"
+import {
+  CircleHelp,
+  CircleCheck,
+  ShieldAlert,
+  RefreshCw,
+  Radio,
+  Server,
+  Globe,
+  TriangleAlert,
+} from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Alert } from "@/components/ui/alert"
 import { nextAction } from "@/domain/signals"
@@ -39,6 +48,11 @@ export default function Operations({
   const incident =
     release === "failed" || release === "rollback_failed" || release === "rolling_back"
   const Icon = !s.fresh ? CircleHelp : geo?.blocked ? ShieldAlert : CircleCheck
+  const capacityWarning = s.limits.status.error
+    ? "Public capacity unknown"
+    : s.limits.state?.held
+      ? "Public reads on hold"
+      : undefined
   const issue = s.moved
     ? "Installation changed"
     : s.health.error
@@ -67,7 +81,18 @@ export default function Operations({
           <p className="text-caption text-muted-foreground mb-1">
             Operations · {health?.environment ?? "Workspace unknown"}
           </p>
-          <h1 className="text-page-heading">{issue}</h1>
+          <div className="flex flex-wrap gap-x-4 gap-y-1 items-center">
+            <h1 className="text-page-heading">{issue}</h1>
+            {!s.moved && capacityWarning && (
+              <span
+                role="status"
+                className="inline-flex items-center gap-2 text-warning text-sm font-medium"
+              >
+                <TriangleAlert className="size-4 shrink-0" aria-hidden />
+                {capacityWarning}
+              </span>
+            )}
+          </div>
           {!checkProgress && (
             <p className="text-caption text-muted-foreground mt-1">
               Check worker scans separately.
@@ -77,10 +102,12 @@ export default function Operations({
         <Button
           variant="outline"
           disabled={s.health.isFetching}
+          focusableWhenDisabled
           onClick={() => {
-            void s.health.refetch()
-            void s.slots.refetch()
-            void s.notice.refetch()
+            void s.health.refetch({ cancelRefetch: false })
+            void s.slots.refetch({ cancelRefetch: false })
+            void s.notice.refetch({ cancelRefetch: false })
+            if (!s.moved) void s.limits.status.refetch({ cancelRefetch: false })
           }}
         >
           <RefreshCw aria-hidden />
@@ -191,18 +218,22 @@ export default function Operations({
             </div>
           </section>
           <section className="grid gap-2 border-t pt-4">
-            <h2 className="flex items-center gap-2 text-base">
-              <Radio aria-hidden className="size-4 text-primary" />
-              Supervised reading
-            </h2>
-            {verified ? (
-              <>
+            <div className="flex flex-wrap justify-between items-center gap-2">
+              <h2 className="flex items-center gap-2 text-base">
+                <Radio aria-hidden className="size-4 text-primary" />
+                Supervised reading
+              </h2>
+              {verified && (
                 <p className="text-caption text-muted-foreground tabular-nums">
-                  <strong className="text-2xl tracking-tight font-semibold text-foreground">
+                  <strong className="text-lg tracking-tight font-semibold text-foreground">
                     {slots.occupied} of {slots.limit}
                   </strong>{" "}
                   reader slots in use
                 </p>
+              )}
+            </div>
+            {verified ? (
+              <>
                 <p className="text-caption text-muted-foreground tabular-nums">
                   {utc(slots.observed_ms)} · Checked {Math.floor((s.readerAge ?? 0) / 1000)} s ago
                   {s.slots.isFetching && " · Refreshing"} · Pausing entries can leave a reader in

@@ -21,6 +21,7 @@ import { ReadFailure } from "@/components/controls"
 import { WalletAddress } from "@/financial/identity"
 import { MetricValue } from "@/financial/values"
 import { formatDecimal } from "@/financial/decimal"
+import { buyCeiling } from "@/domain/capacity"
 import { scaled } from "@/domain/amounts"
 import { utc, observationTime } from "@/platform/format/time"
 import { useConnections, useAccount, useLocalName, type Access } from "../state/use-connections"
@@ -63,9 +64,10 @@ function ExistingAccount({ connection, adding }: { connection: Connection; addin
             Remove {row.label} and local access? Download any needed activity period before removal.
             This clears private readings and their local history. Reconnection can leave coverage
             gaps. Financial records stay for recovery. Open orders may still fill. Your Polymarket
-            account, upstream permissions and other installations are unchanged.
+            account, upstream permissions and other installations are unchanged. If this account has
+            an active isolated mandate, review Stop account in Account orders before removal.
           </p>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Button variant="outline" onClick={() => confirm(false)}>
               Keep account
             </Button>
@@ -317,7 +319,7 @@ function Cash({
       <div className="flex flex-wrap gap-1 items-baseline justify-between">
         <h3 className="text-base">
           {cash?.order_limits
-            ? "Available for debits"
+            ? "Cash after commitments"
             : cash?.closed_only !== undefined
               ? "After open orders"
               : "Available cash"}
@@ -325,11 +327,15 @@ function Cash({
         {cash?.source && (
           <span className="text-caption text-muted-foreground">Observed {utc(cash.observed)}</span>
         )}
-        {cash?.closed_only !== undefined && available != null && (
-          <Button variant="outline" disabled={facts.refreshingFunds} onClick={facts.retryFunds}>
-            {facts.refreshingFunds ? "Checking funds…" : "Check funds"}
-          </Button>
-        )}
+        <Button
+          variant="outline"
+          disabled={waiting || facts.refreshingFunds}
+          focusableWhenDisabled
+          aria-describedby={missing ? orderId + "-cash-warning" : undefined}
+          onClick={facts.retryFunds}
+        >
+          {waiting || facts.refreshingFunds ? "Checking funds…" : "Check funds"}
+        </Button>
       </div>
       {waiting ? (
         <Skeleton className="h-10 w-36 max-w-full" role="status" aria-label="Checking cash" />
@@ -338,7 +344,9 @@ function Cash({
       ) : (
         <div
           className="font-semibold tabular-nums leading-tight"
-          aria-label="Available cash in pUSD"
+          aria-label={
+            cash?.order_limits ? "Cash after commitments in pUSD" : "Available cash in pUSD"
+          }
           role="group"
         >
           <span
@@ -351,7 +359,13 @@ function Cash({
           <span className="text-lg font-medium text-muted-foreground">pUSD</span>
         </div>
       )}
-      {held?.portfolio_usdc != null && <p>Portfolio value · {held.portfolio_usdc} USDC</p>}
+      {cash?.closed_only !== undefined && <p>Next buy ceiling · {buyCeiling(cash.order_limits)}</p>}
+      {held?.portfolio_usdc != null && (
+        <p>
+          Provider position value · {held.portfolio_usdc} USDC. Inactive markets or combinations may
+          be missing. Full equity is unverified.
+        </p>
+      )}
       {cash?.closed_only === null && <p>Trading restrictions unavailable. Trading is off.</p>}
       {cash?.closed_only === false && cash.coverage === "complete" && available != null && (
         <p className="text-caption">
@@ -423,6 +437,7 @@ function Cash({
           <CircleAlert aria-hidden />
           <div
             role="status"
+            id={orderId + "-cash-warning"}
             className="grid gap-1 flex-1 min-w-[min(100%,8rem)] @max-[20rem]:min-w-[min(100%,7rem)]"
           >
             <strong>{missing ? "Available cash unknown" : "Equity unknown"}</strong>
@@ -438,15 +453,12 @@ function Cash({
             {historyMissing && <p>History missing. {missing && "Equity unknown."}</p>}
           </div>
           <div className="grid gap-1">
-            {missing && (
-              <Button variant="outline" disabled={facts.refreshingFunds} onClick={facts.retryFunds}>
-                {facts.refreshingFunds ? "Checking funds…" : "Check funds"}
-              </Button>
-            )}
+
             {(positionsMissing || valuationMissing) && (
               <Button
                 variant="outline"
                 disabled={facts.refreshingPositions}
+                focusableWhenDisabled
                 onClick={facts.retryPositions}
               >
                 Check positions
@@ -518,6 +530,46 @@ function LocalName({ row, connection }: { row: Access; connection: Connection })
   )
 }
 
+function ReadControls({ connection, row }: { connection: Connection; row: Access }) {
+  const { busy, change } = connection
+  const provider = connection.scope?.mode === "provider"
+  return (
+    <div className={provider ? "grid max-w-full gap-0.5" : "border-t mt-1 pt-1 grid gap-1"}>
+      <p className="flex gap-2 text-caption text-muted-foreground">
+        <ShieldCheck aria-hidden className="size-4 shrink-0 mt-0.5" />
+        {provider
+          ? "Pausing or disconnecting leaves orders open."
+          : "Pausing or revoking does not cancel open orders."}
+      </p>
+      <div className="flex flex-wrap gap-2 @max-[22rem]:grid @max-[22rem]:grid-cols-2 @max-[22rem]:gap-1 @max-[16rem]:grid-cols-1">
+        <Button
+          variant="outline"
+          className="@max-[22rem]:px-1.5"
+          disabled={busy}
+          focusableWhenDisabled
+          onClick={() => change(row.paused ? "resume" : "pause")}
+        >
+          {row.paused ? (
+            <Play aria-hidden data-icon="inline-start" />
+          ) : (
+            <Pause aria-hidden data-icon="inline-start" />
+          )}
+          {row.paused ? "Resume reading" : "Pause reading"}
+        </Button>
+        <Button
+          variant="ghost"
+          className="@max-[22rem]:px-1.5"
+          disabled={busy}
+          focusableWhenDisabled
+          onClick={() => change(provider ? "disconnect" : "revoke")}
+        >
+          {provider ? "Disconnect" : "Revoke read access"}
+        </Button>
+      </div>
+    </div>
+  )
+}
+
 function Account({
   connection,
   row,
@@ -527,14 +579,14 @@ function Account({
   row: Access
   lifetime: string
 }) {
-  const { busy, change } = connection
+  const { busy } = connection
   const [expanded, toggle] = useState(true)
   const orderId = useId()
   const inspect = useRef<(view: Inventory) => void>(null)
   const active = !busy && !row.paused
   const hasOrders = !!connection.scope?.order_reviews?.includes(row.wallet)
   const provider = connection.scope?.mode === "provider"
-  const facts = useAccount(lifetime, row, active)
+  const facts = useAccount(lifetime, row, active, connection)
   const show = active && !facts.blocked
   return (
     <PermissionLayout
@@ -562,39 +614,7 @@ function Account({
               </Button>
             </Alert>
           )}
-          <div className="border-t mt-1 pt-1 grid gap-1">
-            <p className="flex gap-2 text-caption text-muted-foreground">
-              <ShieldCheck aria-hidden className="size-4 shrink-0 mt-0.5" />
-              {provider
-                ? "Pausing or disconnecting leaves orders open."
-                : "Pausing or revoking does not cancel open orders."}
-            </p>
-            <div className="flex flex-wrap gap-2 @max-[22rem]:grid @max-[22rem]:grid-cols-2 @max-[22rem]:gap-1 @max-[16rem]:grid-cols-1">
-              <Button
-                variant="outline"
-                className="@max-[22rem]:px-1.5"
-                disabled={busy}
-                focusableWhenDisabled
-                onClick={() => change(row.paused ? "resume" : "pause")}
-              >
-                {row.paused ? (
-                  <Play aria-hidden data-icon="inline-start" />
-                ) : (
-                  <Pause aria-hidden data-icon="inline-start" />
-                )}
-                {row.paused ? "Resume reading" : "Pause reading"}
-              </Button>
-              <Button
-                variant="ghost"
-                className="@max-[22rem]:px-1.5"
-                disabled={busy}
-                focusableWhenDisabled
-                onClick={() => change(provider ? "disconnect" : "revoke")}
-              >
-                {provider ? "Disconnect" : "Revoke read access"}
-              </Button>
-            </div>
-          </div>
+          {!provider && <ReadControls connection={connection} row={row} />}
           <div className="flex flex-wrap gap-x-3 items-center justify-between">
             <Collapsible className="min-w-0">
               <CollapsibleTrigger>Access details</CollapsibleTrigger>
@@ -783,6 +803,13 @@ export function Connections({
               </div>
             </Alert>
           )}
+          {failed && !busy && row && (
+            <Alert className="m-4">
+              Reply unconfirmed. Verify the current access and any outstanding orders before
+              retrying. If removal was blocked, check for an active isolated mandate in Account
+              orders. Stopping a mandate does not cancel earlier orders.
+            </Alert>
+          )}
           {scope.mode === "provider" && (
             <ExistingAccount
               key={row?.session ?? "add"}
@@ -790,8 +817,8 @@ export function Connections({
               adding={adding && !wallet}
             />
           )}
-          <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2 bg-muted border-b px-3 py-1 @min-[42rem]:px-4">
-            <div className="flex flex-wrap max-w-full gap-x-2 @min-[49rem]:gap-x-6 gap-y-2 items-center justify-between @max-[49rem]:w-full @min-[49rem]:order-last">
+          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-2 bg-muted border-b px-3 py-1 @min-[42rem]:px-4">
+            <div className="flex flex-wrap max-w-full gap-x-2 @min-[49rem]:gap-x-3 gap-y-2 items-center justify-between @max-[49rem]:w-full @min-[49rem]:order-last">
               <span className="inline-flex items-center gap-1.5 text-caption font-medium">
                 <FlaskConical aria-hidden className="size-4 text-primary" />{" "}
                 {scope.mode !== "provider"
@@ -828,6 +855,9 @@ export function Connections({
                 </div>
               </div>
             )}
+            {scope.mode === "provider" && row?.status === "readable" && (
+              <ReadControls connection={connection} row={row} />
+            )}
           </div>
           <p className="sr-only" role="status">
             {busy ? "Verifying the same request" : row && row.label + " · " + status}
@@ -861,12 +891,6 @@ export function Connections({
             <Permission row={row} connection={connection} />
           )}
           {busy && <p className="px-4 pb-3">Checking the same connection…</p>}
-          {failed && row && (
-            <Alert className="m-4">
-              Reply unconfirmed. The access shown above comes from a separate check. Review the
-              original request before retrying.
-            </Alert>
-          )}
         </Card>
       )}
     </div>

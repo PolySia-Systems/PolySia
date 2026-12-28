@@ -4,8 +4,10 @@ import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/component
 import { formatDecimal } from "@/financial/decimal"
 import { Field, FieldSet, FieldLegend, focusIssue, InputField } from "@/components/ui/field"
 import { ArrowRight, Monitor, NotebookPen } from "lucide-react"
+import { Table, TableBody, TableCell, TableHead, TableRow } from "@/components/ui/table"
 import { Card } from "@/components/ui/card"
 import { ChoiceMenu, Segments } from "@/components/controls"
+import { moneyGuidance } from "@/domain/amounts"
 import { policies } from "@/domain/strategy"
 import type { useDefaults } from "../state/use-settings"
 import { EditActions } from "@/components/edit-actions"
@@ -17,6 +19,41 @@ import {
   spacingOptions,
   initialPreferences as baseline,
 } from "@/domain/preferences"
+type Key = (typeof editable)[number]
+const fields: Record<Key, string> = {
+  operations_refresh: '[aria-label="Operations refresh"]',
+  entry_usd: "#default-entry",
+  budget_usd: "#default-budget",
+  time_zone: "#zone",
+  period: '[aria-label="Default period"]',
+  policy: '[aria-label="Default holding policy"]',
+  appearance: '[aria-label="Default appearance"]',
+  table_spacing: '[aria-label="Table spacing"] [aria-pressed=true]',
+}
+export function focusSetting(form: HTMLElement, key: Key) {
+  form.querySelector<HTMLElement>(fields[key])?.focus()
+}
+
+export function limits(key: Key) {
+  switch (key) {
+    case "budget_usd":
+    case "entry_usd":
+      return moneyGuidance + " Entry including costs must fit the budget."
+    case "time_zone":
+      return "Use an IANA zone available on this device and server, such as UTC."
+    case "operations_refresh":
+      return Object.values(refreshRates).join(" or ")
+    case "appearance":
+      return Object.values(modes).join(", ")
+    case "policy":
+      return Object.values(policies).join(", ")
+    case "period":
+      return Object.values(periods).join(", ")
+    case "table_spacing":
+      return Object.values(spacingOptions).join(", ")
+  }
+}
+
 export function Preferences({ state: s }: { state: ReturnType<typeof useDefaults> }) {
   const p = s.input,
     period = p.period
@@ -43,22 +80,8 @@ export function Preferences({ state: s }: { state: ReturnType<typeof useDefaults
     table_spacing: "Table spacing",
     appearance: "Appearance",
   }
-  type Key = (typeof editable)[number]
   const changes = s.changedFields as Key[]
   const review = useRef<HTMLHeadingElement>(null)
-  const fields: Record<Key, string> = {
-    operations_refresh: '[aria-label="Operations refresh"]',
-    entry_usd: "#default-entry",
-    budget_usd: "#default-budget",
-    time_zone: "#zone",
-    period: '[aria-label="Default period"]',
-    policy: '[aria-label="Default holding policy"]',
-    appearance: '[aria-label="Default appearance"]',
-    table_spacing: '[aria-label="Table spacing"] [aria-pressed=true]',
-  }
-  function focus(form: HTMLFormElement, key: Key) {
-    form.querySelector<HTMLElement>(fields[key])?.focus()
-  }
   function value(source: typeof saved, key: Key) {
     switch (key) {
       case "entry_usd":
@@ -181,8 +204,8 @@ export function Preferences({ state: s }: { state: ReturnType<typeof useDefaults
                 onChange={(table_spacing) => s.update({ table_spacing })}
               />
               <p className="text-caption text-muted-foreground col-span-full">
-                Auto adjusts spacing to the table width. Narrow tables give controls and values more
-                room.
+                Auto fits more rows on shorter screens. Narrow tables give wallet names, exact
+                amounts and actions more room before tightening rows.
               </p>
               {changes.includes("table_spacing") && !disabled && (
                 <Button
@@ -250,7 +273,7 @@ export function Preferences({ state: s }: { state: ReturnType<typeof useDefaults
       </div>
       <Card
         className={
-          "p-4 gap-3 min-w-0 bg-surface shadow-none wrap-anywhere @max-[28rem]:p-3 @min-[49rem]:col-start-2 @min-[49rem]:row-start-1 @min-[49rem]:row-span-2 @min-[49rem]:sticky @min-[49rem]:top-4 " +
+          "gap-3 min-w-0 rounded-none! bg-transparent border-0 shadow-none wrap-anywhere @min-[49rem]:border-s @min-[49rem]:ps-6 @max-[49rem]:border-t @max-[49rem]:pt-3 @min-[49rem]:col-start-2 @min-[49rem]:row-start-1 @min-[49rem]:row-span-2 @min-[49rem]:sticky @min-[49rem]:top-4 " +
           (changes.length && changes.every((key) => impact(key) === "New drafts")
             ? "@max-[49rem]:row-start-2"
             : "")
@@ -317,32 +340,56 @@ export function Preferences({ state: s }: { state: ReturnType<typeof useDefaults
           title="Save defaults"
           valid={s.valid}
           labels={labels}
-          afterDiscard={(form) => focus(form, changes[0])}
+          afterDiscard={(form) => focusSetting(form, changes[0])}
         />
         {changes.includes("table_spacing") && !disabled && (
           <Button
             type="button"
             variant="ghost"
             className="@min-[49rem]/preferences:not-focus:hidden"
-            onClick={(event) => focus(event.currentTarget.form!, "table_spacing")}
+            onClick={(event) => focusSetting(event.currentTarget.form!, "table_spacing")}
           >
             Back to table spacing
           </Button>
         )}
-        <section className="border-t pt-4 grid gap-2">
-          <h3 className="font-medium">Saved display defaults</h3>
-          <dl className="grid grid-cols-2 gap-2 text-sm tabular-nums [&>dt]:text-muted-foreground [&>dd]:text-end [&>dd]:font-medium">
-            <dt>Appearance</dt>
-            <dd>{modes[saved.appearance]}</dd>
-            <dt>Table spacing</dt>
-            <dd>{spacingOptions[saved.table_spacing]}</dd>
-            <dt>Default period</dt>
-            <dd>{periods[saved.period]}</dd>
-            <dt>Time zone</dt>
-            <dd>{saved.time_zone}</dd>
-            <dt>Operations</dt>
-            <dd>{refreshRates[saved.operations_refresh]}</dd>
-          </dl>
+        <section className="border-t pt-4 grid min-w-0 gap-2 @container/sample">
+          <h3 className="font-semibold">Saved display defaults</h3>
+          <p className="text-caption text-muted-foreground">
+            This table uses{" "}
+            {saved.table_spacing === "standard" ? (
+              "Standard"
+            ) : (
+              <>
+                <span className="hidden @min-[18rem]/sample:inline">Compact</span>
+                <span className="@min-[18rem]/sample:hidden">Standard</span>
+              </>
+            )}{" "}
+            spacing at its current width.
+          </p>
+          <Table
+            aria-label="Saved display defaults"
+            density="records"
+            className="table-fixed tabular-nums text-caption"
+          >
+            <TableBody>
+              {(
+                [
+                  "appearance",
+                  "table_spacing",
+                  "period",
+                  "time_zone",
+                  "operations_refresh",
+                ] as const
+              ).map((key) => (
+                <TableRow key={key}>
+                  <TableHead scope="row" className="ps-0 font-normal w-1/2">
+                    {labels[key]}
+                  </TableHead>
+                  <TableCell className="text-end font-medium pe-0">{value(saved, key)}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
         </section>
       </Card>
     </form>

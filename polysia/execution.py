@@ -40,7 +40,7 @@ from polysia.shadow_evidence import SourceClock, SourceTrade, TwoSidedBook
 ApprovedAssets = Annotated[list[Asset], Field(min_length=1, max_length=64)]
 
 
-SendState = Literal["open", "entries_paused", "halted"]
+SendState = access.SendState
 
 
 class SendControl(Strict):

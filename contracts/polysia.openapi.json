@@ -3684,6 +3684,18 @@
             "title": "Accepted Us",
             "type": "integer"
           },
+          "admission_ms": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Admission Ms"
+          },
           "asset": {
             "pattern": "^[0-9]{1,78}$",
             "title": "Asset",
@@ -3699,6 +3711,9 @@
             "minimum": 1.0,
             "title": "Count",
             "type": "integer"
+          },
+          "fill_callbacks": {
+            "$ref": "#/components/schemas/FillCallbacks"
           },
           "first": {
             "format": "date-time",
@@ -3746,6 +3761,19 @@
             ],
             "title": "P95 Us"
           },
+          "prior_dispatches": {
+            "anyOf": [
+              {
+                "maximum": 255.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prior Dispatches"
+          },
           "side": {
             "enum": [
               "BUY",
@@ -3772,6 +3800,8 @@
           "median_us",
           "p95_us",
           "observation_ms",
+          "admission_ms",
+          "prior_dispatches",
           "side",
           "asset"
         ],
@@ -5947,6 +5977,28 @@
         "title": "Fill",
         "type": "object"
       },
+      "FillCallbacks": {
+        "additionalProperties": false,
+        "description": "First and last observed native fills, measured from the same local handoff.",
+        "properties": {
+          "first_us": {
+            "minimum": 0.0,
+            "title": "First Us",
+            "type": "integer"
+          },
+          "last_us": {
+            "minimum": 0.0,
+            "title": "Last Us",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "first_us",
+          "last_us"
+        ],
+        "title": "FillCallbacks",
+        "type": "object"
+      },
       "FixedPlan": {
         "additionalProperties": false,
         "properties": {
@@ -8004,6 +8056,9 @@
             "title": "Checks Us",
             "type": "integer"
           },
+          "fill_callbacks": {
+            "$ref": "#/components/schemas/FillCallbacks"
+          },
           "terminal_us": {
             "minimum": 0.0,
             "title": "Terminal Us",
@@ -8526,6 +8581,15 @@
             "title": "Mandate",
             "type": "string"
           },
+          "restriction": {
+            "enum": [
+              "open",
+              "entries_paused",
+              "halted"
+            ],
+            "title": "Restriction",
+            "type": "string"
+          },
           "revision": {
             "title": "Revision",
             "type": "integer"
@@ -8546,6 +8610,7 @@
         "required": [
           "mandate",
           "revision",
+          "restriction",
           "available",
           "unposted",
           "debit_limit",

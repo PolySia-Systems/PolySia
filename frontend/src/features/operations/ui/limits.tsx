@@ -22,11 +22,22 @@ export function Limits({ control: s }: { control: ReturnType<typeof useLimits> }
   const busy = submit.isPending || !!s.unknown
   if (!state || !draft)
     return (
-      <p role="status">
-        {s.status.isPending
-          ? "Checking public capacity…"
-          : "Public capacity unavailable. Check the workspace connection."}
-      </p>
+      <section className="grid gap-2 border-t pt-4">
+        <h2 className="flex items-center gap-2 text-base">
+          <Gauge aria-hidden className="size-4 text-primary" />
+          Public reads
+        </h2>
+        <p role="status" className="text-caption text-muted-foreground">
+          {s.status.isPending
+            ? "Checking public capacity…"
+            : "Public capacity unavailable. Check the workspace connection and refresh status."}
+        </p>
+        {s.unknown && (
+          <p className="text-warning">
+            Outcome unknown. Keep this tab open to check the original change when capacity returns.
+          </p>
+        )}
+      </section>
     )
   return (
     <section className="border-t pt-4 grid gap-2 tabular-nums">

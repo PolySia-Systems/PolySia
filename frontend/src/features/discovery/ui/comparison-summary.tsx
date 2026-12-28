@@ -56,13 +56,10 @@ export function ReplayWindow({ summary }: { summary: Summary }) {
   const dates = days[0].series
   const omit = view === "omit"
   return (
-    <section
-      aria-label="Recorded copy results"
-      className="rounded-lg border p-3 grid gap-3 @min-[40rem]:p-4"
-    >
+    <section aria-label="Recorded copy results" className="border-y py-2 grid gap-1">
       <div className="flex items-center justify-between flex-wrap gap-2">
         <div>
-          <h3 className="text-base font-semibold">Simulated copy PnL · USD</h3>
+          <h3 className="text-base font-semibold">Recorded replay · Simulated copy PnL · USD</h3>
           <p className="text-caption text-muted-foreground">
             {dates[0][0]} to {dates[13][0]} UTC
           </p>

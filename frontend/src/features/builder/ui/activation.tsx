@@ -28,7 +28,7 @@ export function ActivationReview({
   onKeyDown: React.KeyboardEventHandler
   action: Activation
   editor: BuilderState
-  reviewAccount: (wallet: string) => void
+  reviewAccount: (wallet: string, anchor: string) => void
   openRun: (id: string) => void
 }) {
   const step = action.stage
@@ -119,7 +119,12 @@ export function ActivationReview({
             <>
               <p>Review this member with the other allocations and the shared limit.</p>
               <WalletAddress compact address={existingWallet} />
-              <Button onClick={() => reviewAccount(existingWallet)}>Review orders</Button>
+              <Button
+                id="inspect-account-member"
+                onClick={(event) => reviewAccount(existingWallet, event.currentTarget.id)}
+              >
+                Review orders
+              </Button>
             </>
           )}
         </div>

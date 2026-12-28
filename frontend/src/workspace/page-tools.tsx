@@ -227,7 +227,7 @@ export function PageTools({
       {heading && (
         <div
           className={
-            source ? "flex items-center me-4 @max-[53rem]:me-1 @max-[32rem]:me-auto" : "me-auto"
+            source ? "flex items-center me-2 @max-[53rem]:me-1 @max-[32rem]:me-auto" : "me-auto"
           }
         >
           {heading}
@@ -342,7 +342,7 @@ export function PageHeading({
         id={id}
         ref={headingRef}
         tabIndex={-1}
-        className="text-page-heading leading-tight wrap-anywhere @max-[47rem]:text-xl @max-[47rem]:leading-tight @max-[22rem]:text-lg @max-[21rem]:text-base"
+        className="text-page-heading leading-tight focus-visible:outline-transparent focus-visible:underline focus-visible:decoration-primary focus-visible:decoration-2 focus-visible:underline-offset-[.2em] forced-colors:focus-visible:outline-current wrap-anywhere @max-[47rem]:text-xl @max-[47rem]:leading-tight @max-[22rem]:text-lg @max-[21rem]:text-base"
       >
         {title}
       </h1>

@@ -142,7 +142,7 @@ export default function Library({
           </Button>
         </div>
       )}
-      <section className="@container border-b text-sm [--library-columns:minmax(0,1fr)_20rem_5.5rem_5.5rem_7rem_8rem]">
+      <section className="@container border-b text-sm [--library-columns:minmax(0,2.4fr)_minmax(0,.92fr)_minmax(0,.8fr)_minmax(0,1fr)_minmax(0,1.05fr)]">
         <div className="flex flex-wrap gap-x-5 gap-y-1 items-center min-h-12">
           <h2 className="flex items-center gap-2 text-sm text-primary border-b-2 border-primary min-h-12 tabular-nums">
             <LibraryIcon aria-hidden className="size-4" />
@@ -151,7 +151,8 @@ export default function Library({
               (saved.error ? "Unavailable" : "Checking")}
           </h2>
           <p className="text-caption text-muted-foreground me-auto py-1">
-            Open a wallet to compare its standing or edit a private note.
+            Figures show the first saved standing. Open a wallet to check for changes or edit a
+            private note.
           </p>
           {hidden > 0 && (
             <Button
@@ -201,14 +202,13 @@ export default function Library({
         {shown > 0 && (
           <div
             aria-hidden
-            className="hidden @min-[64rem]:grid grid-cols-(--library-columns) gap-3 ps-4 pe-10 border-t bg-surface py-2.5 text-compact font-medium text-muted-foreground"
+            className="hidden @min-[48rem]:grid grid-cols-(--library-columns) gap-3 ps-4 pe-10 border-t bg-surface py-2.5 text-compact font-medium text-muted-foreground"
           >
             <span>Wallet</span>
-            <span>Address</span>
-            <span>Family</span>
-            <span>Revision</span>
-            <span className="text-end">First PnL rank</span>
+            <span>Market &amp; scope</span>
+            <span className="text-end">PnL rank</span>
             <span className="text-end">First saved PnL</span>
+            <span className="text-end">Volume</span>
           </div>
         )}
         {saved.data?.map((record) => (

@@ -265,12 +265,20 @@ export function FollowerCheck({
     <Pair pair={pair} dates={dates} addresses={addresses} action={action} />
   ) : (
     <>
-      <p className="text-caption text-muted-foreground">
-        Completed server days · {proposed.from} through {proposed.through} UTC
-      </p>
-      <Button variant="outline" onClick={() => check(proposed)}>
-        Compare 14 days of Shadow results
-      </Button>
+      <section
+        className="flex flex-wrap gap-2 justify-between items-center"
+        aria-label="Proposed Shadow comparison"
+      >
+        <div>
+          <h3>Proposed Independent Shadow check</h3>
+          <p className="text-caption text-muted-foreground">
+            Completed server days · {proposed.from} through {proposed.through} UTC
+          </p>
+        </div>
+        <Button variant="outline" onClick={() => check(proposed)}>
+          Compare 14 days of Shadow results
+        </Button>
+      </section>
       {action}
     </>
   )

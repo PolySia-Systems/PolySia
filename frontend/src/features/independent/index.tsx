@@ -15,6 +15,8 @@ import {
   ArrowRight,
   RefreshCw,
   Radio,
+  PauseCircle,
+  CircleDashed,
   History,
   FlaskConical,
   TriangleAlert,
@@ -60,9 +62,14 @@ function Directory({
   const matches = data?.runs.filter((r) =>
     [r.leader, r.name, r.id].some((value) => value.toLowerCase().includes(lookup))
   )
-  const gaps = matches?.filter((row) => row.gap || row.interrupted_ms !== undefined).length
+  // Filtering changes the visible rows, never the scope of the coverage warning.
+  const interruptedRuns = data?.runs.filter((row) => row.gap || row.interrupted_ms !== undefined)
+  const gaps = interruptedRuns?.length ?? 0
+  const shown = new Set(matches)
+  const hiddenGaps = interruptedRuns?.filter((row) => !shown.has(row)).length
+
   return (
-    <div className="grid gap-3 @container wrap-anywhere">
+    <div className="grid gap-2 @container wrap-anywhere">
       <div className="flex flex-wrap gap-3 justify-between items-center">
         <div className="grid gap-1">
           <PageHeading title="Independent Shadow" count={matches?.length} />
@@ -76,7 +83,7 @@ function Directory({
           label="Filter this page"
           containerClass="w-full @min-[49rem]:w-72 text-caption gap-1"
           type="search"
-          placeholder="Name, run ID or wallet"
+          placeholder="Name, run ID or wallet…"
           value={text}
           onChange={(e) => filter(e.target.value)}
         />
@@ -104,14 +111,31 @@ function Directory({
           {list.isPending
             ? "Reading simulations…"
             : data && !list.error
-              ? matches?.length + " matching simulations on this page"
+              ? matches?.length === 1
+                ? "1 matching simulation on this page"
+                : matches?.length + " matching simulations on this page"
               : "Simulations unavailable"}
         </p>
-        {!!gaps && !list.error && (
+        {!!gaps && (
           <span className="inline-flex items-center gap-1.5 ms-auto text-caption font-medium text-warning">
             <TriangleAlert aria-hidden className="size-4" />
-            {gaps} with interrupted reads or coverage gaps
+            {list.error && "Last verified · "}
+            {gaps} {gaps === 1 ? "run" : "runs"} with interrupted reads or coverage gaps on this
+            page
+            {!!hiddenGaps && " · " + hiddenGaps + " outside filter"}
           </span>
+        )}
+        {!!hiddenGaps && (!!matches?.length || !!list.error) && (
+          <Button
+            variant="ghost"
+            className="text-primary"
+            onClick={() => {
+              filter("")
+              filterInput.current?.focus()
+            }}
+          >
+            Show all runs
+          </Button>
         )}
       </div>
       {data && !list.error && !list.isFetching && !matches?.length && (
@@ -147,14 +171,14 @@ function Directory({
         </Button>
       )}
       {!!matches?.length && (
-        <Card className="overflow-clip border-x-0 border-t-0 rounded-none shadow-none gap-0 [--columns:minmax(0,2.3fr)_minmax(0,1fr)_minmax(0,1.2fr)_8.5rem_1.25rem]">
+        <Card className="overflow-clip border-x-0 border-t-0 rounded-none! shadow-none gap-0 [--columns:minmax(0,1.9fr)_minmax(0,0.95fr)_minmax(0,1.42fr)_8.5rem_1.25rem]">
           <div
             aria-hidden
             className="hidden @min-[55rem]:grid grid-cols-(--columns) gap-3 bg-muted px-4 py-2.5 text-compact font-medium text-muted-foreground border-b"
           >
             <span>Simulation and run ID</span>
             <span>Source &amp; leader</span>
-            <span>Entry status</span>
+            <span>Entries &amp; coverage</span>
             <span className="text-end">Started · UTC</span>
           </div>
           <ItemGroup className="gap-0 divide-y">
@@ -167,7 +191,7 @@ function Directory({
                     variant="plain"
                     id={"row-" + r.id}
                     onClick={() => open(r.id)}
-                    className="w-full min-h-row grid text-start grid-cols-[minmax(0,1fr)_auto] @min-[55rem]:grid-cols-(--columns) gap-x-3 gap-y-1 px-4 py-3 text-sm font-normal hover:bg-muted focus-visible:-outline-offset-2 whitespace-normal tabular-nums"
+                    className="w-full min-h-row grid text-start grid-cols-[minmax(0,1fr)_auto] @min-[55rem]:grid-cols-(--columns) gap-x-3 gap-y-1 px-4 py-2 text-sm font-normal hover:bg-muted focus-visible:-outline-offset-2 whitespace-normal tabular-nums"
                   >
                     <span className="grid gap-1 min-w-0">
                       <strong className="font-semibold">{r.name}</strong>
@@ -184,11 +208,23 @@ function Directory({
                       </span>
                     </span>
                     <span className="grid gap-1 col-start-1 @min-[55rem]:col-auto">
-                      <strong className="justify-self-start text-caption font-medium text-body">
-                        {entryStatus(r.paused, warning)}
+                      <strong className="inline-flex items-center gap-1.5 text-caption font-medium text-body">
+                        {r.paused ? (
+                          <PauseCircle aria-hidden />
+                        ) : (
+                          !warning && <CircleDashed aria-hidden />
+                        )}
+                        {entryStatus(r.paused, warning, "Not paused")}
                       </strong>
+                      {!warning && r.source === "public" && (
+                        <span className="text-compact text-muted-foreground">
+                          {r.last_poll_ms === null
+                            ? "No recorded poll"
+                            : "Last poll · " + utc(r.last_poll_ms)}
+                        </span>
+                      )}
                       {warning && (
-                        <span className="inline-flex items-center gap-1.5 text-warning font-medium">
+                        <span className="inline-flex items-center gap-1.5 text-caption text-warning font-medium">
                           <TriangleAlert aria-hidden className="shrink-0" />
                           {interrupted && "Read interrupted"}
                           {interrupted && r.gap && " · "}

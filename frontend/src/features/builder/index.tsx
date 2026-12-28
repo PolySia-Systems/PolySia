@@ -50,7 +50,7 @@ export default function Builder({
   returnLabel: string
   onReturn: () => void
   discover: (wallet?: string) => void
-  reviewAccount: (wallet: string) => void
+  reviewAccount: (wallet: string, anchor: string) => void
   openRun: (id: string) => void
 }) {
   const action = useActivation()
@@ -153,7 +153,15 @@ export default function Builder({
       )}
       <Workbench
         state={state}
-        timing={active && state.input.address && <TraderTiming leader={state.input.address} />}
+        timing={
+          active &&
+          state.input.address && (
+            <TraderTiming
+              leader={state.input.address}
+              draft={state.validRules ? state.input : null}
+            />
+          )
+        }
       >
         {state.readError && (
           <Alert>

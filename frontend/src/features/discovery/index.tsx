@@ -13,6 +13,8 @@ import { observationTime, providerTime } from "@/platform/format/time"
 import { lazy, Suspense, useCallback, useLayoutEffect, useState, useEffect, useRef } from "react"
 import {
   ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
   Trophy,
   Wallet,
   UserRoundPlus,
@@ -49,6 +51,7 @@ import {
   type PageFilter,
   type FieldId,
   overview,
+  missingReplays,
   readingOrder,
 } from "./model/columns"
 import { useColumns } from "./state/use-columns"
@@ -98,8 +101,10 @@ function InspectionSteps({
     const target = rows[index + delta]
     return (
       <Button
-        variant="outline"
-        className="flex-1 px-2"
+        variant="ghost"
+        size="icon"
+        title={delta < 0 ? "Previous trader" : "Next trader"}
+        aria-label={delta < 0 ? "Previous trader" : "Next trader"}
         disabled={!target}
         onPointerDown={() => {
           pressed.current = target
@@ -115,22 +120,27 @@ function InspectionSteps({
           pressed.current = undefined
         }}
       >
-        {delta < 0 ? "Previous trader" : "Next trader"}
+        {delta < 0 ? <ChevronLeft aria-hidden /> : <ChevronRight aria-hidden />}
       </Button>
     )
   }
   return (
-    <div className="grid gap-1">
-      <div className="flex flex-wrap gap-x-3 items-center justify-between">
-        <Button variant="plain" size="plain" onClick={close}>
-          <ArrowLeft aria-hidden /> Back to rankings
-        </Button>
-        <span role="status" className="text-caption text-muted-foreground tabular-nums">
-          {index + 1} of {rows.length} on this page
-          {gesture.feedback && <span className="block text-warning">{gesture.feedback}</span>}
-        </span>
-      </div>
-      <div className="flex flex-wrap gap-2">
+    <div className="flex flex-wrap items-center gap-x-2 pe-12 border-b pb-1">
+      <Button
+        variant="plain"
+        size="plain"
+        className="me-auto gap-1.5 hover:text-primary"
+        onClick={close}
+        title="Back to rankings"
+      >
+        <ArrowLeft aria-hidden /> <span className="@max-[22rem]:sr-only">Back to rankings</span>
+      </Button>
+      <span role="status" className="text-caption text-muted-foreground tabular-nums">
+        {index + 1} of {rows.length}
+        <span className="sr-only"> on this page</span>
+        {gesture.feedback && <span className="block text-warning">{gesture.feedback}</span>}
+      </span>
+      <div className="flex">
         {move(-1)}
         {move(1)}
       </div>
@@ -241,6 +251,7 @@ export function Discovery({
     paging,
     panel: requestedPanel,
     buyerInspected,
+    inspectedMetric,
     discardInspection,
     fullComparison,
     chartOnly,
@@ -265,10 +276,12 @@ export function Discovery({
     board
   )
   const sample = board?.discovery
+  const unavailable =
+    !advanced && board && sample ? missingReplays(board, columns.results) : undefined
   const layout = sample
     ? advanced
       ? columns.applied
-      : overview(columns.applied, enriched)
+      : overview(columns.applied, enriched, !!unavailable)
     : undefined
   const detailColumns = layout ? { ...columns, applied: layout, overview: !advanced } : undefined
   const sourceKey: "board" | "buyers" = buyerSource ? "buyers" : "board"
@@ -513,7 +526,7 @@ export function Discovery({
         options={{ standard: "Standard", advanced: "Advanced" }}
         onChange={(mode) => setMode(mode === "advanced")}
       />
-      {compareControl}
+      {hasRows && compareControl}
     </div>
   ) : (
     <div
@@ -565,6 +578,8 @@ export function Discovery({
       </span>
     </Alert>
   )
+  const inspectedSource =
+    board && active && panel === "trader" ? evidenceSource(board, active.address) : board
   const heading = (
     <PageHeading
       id="rankings-heading"
@@ -599,7 +614,7 @@ export function Discovery({
           heading={heading}
           end={focused ? null : rankingActions}
           label="Filter traders on this page"
-          placeholder="Filter by name or wallet…"
+          placeholder="Filter page by trader or wallet…"
           query={term}
           text={filterText}
           change={changeTerm}
@@ -611,10 +626,10 @@ export function Discovery({
                   showLabels ? (
                     <Segments
                       {...source}
-                      className="bg-transparent gap-1 p-0"
+                      className="bg-transparent gap-0.5 p-0 ps-3 rounded-none before:me-3 before:h-5 before:border-s before:border-divider"
                       itemClassName={
                         toolbar.option +
-                        " data-pressed:shadow-none! data-pressed:before:bg-control text-caption! hover:text-primary"
+                        " data-pressed:shadow-none! data-pressed:before:bg-picked data-pressed:text-primary text-caption! hover:text-primary"
                       }
                       icons={{ board: <Trophy />, buyers: <ScanSearch /> }}
                     />
@@ -632,7 +647,10 @@ export function Discovery({
               <SearchWallet research={research} zone={zone} />
               <Button
                 variant="ghost"
-                className={toolbar.field + " before:bg-surface before:border before:border-border"}
+                className={
+                  toolbar.field +
+                  " text-muted-foreground hover:text-foreground aria-expanded:text-primary"
+                }
                 aria-expanded={budgetOpen}
                 onClick={() => setBudgetOpen(!budgetOpen)}
               >
@@ -659,7 +677,9 @@ export function Discovery({
                   <RotateCcw />
                 </Button>
               )}
-              {(!sample || !hasRows) && <EvidenceSheet board={board} zone={zone} />}
+              {(!buyerSource || (sample && !hasRows)) && (
+                <EvidenceSheet board={board} zone={zone} />
+              )}
               {!buyerSource && (
                 <Button
                   size="icon"
@@ -725,6 +745,21 @@ export function Discovery({
           columns={detailColumns ?? columns}
           zone={zone}
         />
+      )}
+      {unavailable && (
+        <div
+          className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-muted-foreground"
+          role="status"
+        >
+          <strong className="text-foreground">No recorded copies for these buyers</strong>
+          {unavailable.capacity > 0 && (
+            <span>Replay batch full for {unavailable.capacity}. Check a later sample.</span>
+          )}
+          {unavailable.unrecorded > 0 && (
+            <span>{unavailable.unrecorded} without a recording. Run an independent replay.</span>
+          )}
+          <span>See My copy for each wallet.</span>
+        </div>
       )}
       {sample && (hasRows ? <AppliedFilters filter={filter} change={onFilter} /> : review)}
       <div
@@ -997,10 +1032,10 @@ export function Discovery({
                       ? undefined
                       : active?.address
                   }
-                  inspect={(row, trigger) => {
+                  inspect={(row, trigger, metric) => {
                     closePreview()
                     if (!narrow && !sample) setHidePanel(false)
-                    inspect(row, trigger)
+                    inspect(row, trigger, metric)
                   }}
                   sortBy={sortBy}
                   observeSort={observeSort}
@@ -1158,7 +1193,7 @@ export function Discovery({
                   ? "w-full gap-3"
                   : "w-full gap-3 max-[639px]:gap-1 max-[639px]:p-3 max-[420px]:p-3 " +
                     (rows.length === 0 ? "max-w-[30rem]" : "max-w-[68rem]")
-                : "w-full max-w-[30rem]"
+                : "w-full max-w-[32rem] gap-2 sm:p-6 sm:pt-3 pt-3"
             }
             side="right"
             initialFocus={
@@ -1211,23 +1246,6 @@ export function Discovery({
               />
             ) : (
               <>
-                <SheetHeader>
-                  <SheetTitle>Trader details</SheetTitle>
-                  <SheetDescription className="text-caption">
-                    {sample ? "Predictions" : rankingLabel(board)} ·{" "}
-                    {active ? evidenceSource(board, active.address).source : board.source}
-                    <br />
-                    Observed{" "}
-                    {observationTime(
-                      active
-                        ? evidenceSource(board, active.address).observed_at
-                        : board.observed_at,
-                      zone,
-                      true
-                    )}
-                    {!sample && " · " + providerTime(board.provider_at, zone)}
-                  </SheetDescription>
-                </SheetHeader>
                 {active && (
                   <InspectionSteps
                     gesture={activation("sheet")}
@@ -1237,11 +1255,29 @@ export function Discovery({
                     close={close}
                   />
                 )}
+                {!active && <SheetTitle>Trader details</SheetTitle>}
                 {freshness}
                 {active ? (
                   <TraderDetails
                     timing={<TraderTiming leader={active.address} />}
                     columns={detailColumns}
+                    metric={inspectedMetric}
+                    source={
+                      <SheetHeader className="gap-0 pe-0">
+                        <SheetTitle className="sr-only">Trader details</SheetTitle>
+                        <SheetDescription className="text-xs leading-relaxed">
+                          {sample ? "Predictions" : rankingLabel(board)} · {inspectedSource?.source}
+                          <br />
+                          Observed{" "}
+                          {observationTime(
+                            inspectedSource?.observed_at ?? board.observed_at,
+                            zone,
+                            true
+                          )}
+                          {!sample && " · " + providerTime(board.provider_at, zone)}
+                        </SheetDescription>
+                      </SheetHeader>
+                    }
                     findInBuyers={findInBuyers}
                     reviewTarget={restoreInspection === "standing-" + active.address}
                     tryBuy={panel === "trader" ? tryBuy : undefined}

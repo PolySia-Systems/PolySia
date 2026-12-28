@@ -1,4 +1,4 @@
-import { ReadingCursor } from "@/financial/reading-cursor"
+import { ReadingCursor, readingAt } from "@/financial/reading-cursor"
 import { differenceText, trySignedScale } from "@/domain/amounts"
 import { ChoiceMenu } from "@/components/controls"
 import { ArrowDown, ArrowDownUp, ChevronRight, GitCompareArrows, Plus, Star } from "lucide-react"
@@ -174,7 +174,7 @@ type Props = {
   board: Board
   selection: Selection
   active?: string
-  inspect: (row: Trader, trigger: HTMLButtonElement) => void
+  inspect: (row: Trader, trigger: HTMLButtonElement, metric?: FieldId) => void
   sortBy: (metric: Metric) => void
   observeSort?: (element: HTMLButtonElement) => () => void
 }
@@ -208,7 +208,7 @@ function heading(metric: Metric) {
         ref={observeSort}
         variant="sort"
         size="plain"
-        className="ms-auto text-xs font-medium hover:underline underline-offset-4"
+        className="ms-auto text-xs font-medium aria-disabled:bg-transparent! hover:underline underline-offset-4"
         aria-disabled={current}
         onClick={() => {
           if (!current) sortBy(metric)
@@ -328,7 +328,7 @@ function Inspect({ row }: { row: { original: Trader } }) {
       : undefined
   const spark = layout && chart && !layout.hidden.includes(chart) && read(row.original, chart)
   const buyer = board.discovery?.buyers.find((r) => r.address === row.original.address)
-  const pressed = useRef<Board | null>(null)
+  const pressed = useRef<{ board: Board; metric?: FieldId } | null>(null)
   return (
     <>
       <div className="flex items-center min-w-0">
@@ -338,19 +338,25 @@ function Inspect({ row }: { row: { original: Trader } }) {
           variant="plain"
           size="plain"
           className={
-            "flex items-center gap-1 min-h-target min-w-0 flex-1 justify-start text-start after:absolute after:inset-0 @max-[24rem]:flex-wrap group-hover:[&_b]:text-primary " +
+            "flex items-center gap-1 min-h-target min-w-0 flex-1 justify-start text-start active:translate-none! after:absolute after:inset-0 @max-[24rem]:flex-wrap group-hover:[&_b]:text-primary " +
             (layout ? "py-1 font-normal" : "")
           }
-          onPointerDown={() => {
-            pressed.current = board
+          onPointerDown={(event) => {
+            const tr = event.currentTarget.closest("tr")
+            const id = layout && tr && readingAt(tr, event.clientX, event.clientY)?.dataset.reading
+            pressed.current = { board, metric: ids.find((field) => field === id) }
           }}
           onPointerCancel={() => {
             pressed.current = null
           }}
           onClick={(event) => {
-            if (!event.detail || pressed.current === board) {
+            if (!event.detail || pressed.current?.board === board) {
               gesture.clearFeedback()
-              inspect(row.original, event.currentTarget)
+              inspect(
+                row.original,
+                event.currentTarget,
+                event.detail ? pressed.current?.metric : priority
+              )
             } else if (pressed.current) gesture.reject(row.original.address)
             pressed.current = null
           }}
@@ -556,7 +562,7 @@ function fieldTitle(id: FieldId) {
           variant="sort"
           size="plain"
           className={
-            "ms-auto w-full text-xs hover:underline underline-offset-4 gap-0 font-medium " +
+            "ms-auto w-full text-xs hover:underline underline-offset-4 gap-0.5 font-medium " +
             (centered.has(id) ? "justify-center text-center " : "") +
             (active ? "text-primary" : "text-muted-foreground")
           }
@@ -782,6 +788,9 @@ export const Rankings = memo(function Rankings(props: Props) {
               ? (header ? "px-1 text-xs " : "px-1.5 text-caption text-body font-medium ") +
                 "tracking-[-.012em] "
               : "") +
+          (props.overview && !header && view.dense
+            ? "@min-[70rem]/density:[&_[data-reading]]:text-sm @min-[70rem]/density:[&_[data-reading=priority]>span]:text-xs "
+            : "") +
           (center ? "text-center [&_[data-plot]]:mx-auto " : "text-end ") +
           (view.dense &&
           ["realized", "copy_net", "recent_net", "average_buy", "opposite_inventory"].includes(key)

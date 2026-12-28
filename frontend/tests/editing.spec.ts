@@ -940,6 +940,10 @@ test("statement continues position and signer pages independently", async ({ pag
     run = crypto.randomUUID(),
     draft = crypto.randomUUID()
   const pending = crypto.randomUUID()
+  const manualIntent = crypto.randomUUID(),
+    manualInstruction = crypto.randomUUID(),
+    saleIntent = crypto.randomUUID()
+  let pageFault: "cash" | "access" | "trade" | "subject" | undefined
   let attribution: "partial" | "mixed" | "corrected" = "partial"
   const snapshot = crypto.randomUUID()
   const movement = {
@@ -956,6 +960,7 @@ test("statement continues position and signer pages independently", async ({ pag
     shares: null,
     price: null,
   }
+  let damage: "lineage" | "total" | undefined
   let interruptPeriod = false
   let cashOnly = false
   let roundTrip = false
@@ -1084,24 +1089,37 @@ test("statement continues position and signer pages independently", async ({ pag
           complete: false,
           records: 1,
           corrections: 0,
-          entries: [{ version: 1, current: true, observed, event: movement }],
+          entries: [
+            { version: damage === "lineage" ? 2 : 1, current: true, observed, event: movement },
+          ],
           totals: [
-            { kind: movement.kind, side: null, records: 1, amount_usdc: movement.amount_usdc },
+            {
+              kind: movement.kind,
+              side: null,
+              records: 1,
+              amount_usdc: damage === "total" ? "-0.123456789012345679" : movement.amount_usdc,
+            },
           ],
         },
       },
     })
   })
   await page.route("**/api/account-section", async (route) => {
-    const { more, ...subject } = route.request().postDataJSON()
-    if (subject.section === "funds") return route.fallback()
+    const { more, page: window, ...subject } = route.request().postDataJSON()
+    if (window) expect(window).toEqual({ snapshot, index: 0 })
+    if (subject.section === "funds") {
+      if (pageFault === "cash") return route.fulfill({ status: 409, json: {} })
+      return route.fallback()
+    }
+    if (pageFault === "access") return route.fulfill({ status: 403, json: {} })
+    if (pageFault === "subject") subject.revision++
     const history = subject.section === "history"
     const link = history ? links.history : links.positions
     if (more) {
       expect(more).toEqual(link)
       continued.push(more.feed)
       if (expired) {
-        if (continued.length === 4) {
+        if (continued.length === 8) {
           delayed.resolve()
           await finish.promise
         }
@@ -1145,7 +1163,8 @@ test("statement continues position and signer pages independently", async ({ pag
           signer_covered: complete,
           trades: [
             {
-              trade: more ? "Signer final" : "Signer first",
+              trade:
+                pageFault === "trade" ? "Changed signer" : more ? "Signer final" : "Signer first",
               order: "order",
               transaction: null,
               role: "MAKER",
@@ -1194,7 +1213,12 @@ test("statement continues position and signer pages independently", async ({ pag
                             : {
                                 origin,
                                 execution: "live",
-                                intent: channel === "copy" ? opening : crypto.randomUUID(),
+                                intent:
+                                  channel === "copy"
+                                    ? opening
+                                    : channel === "sale"
+                                      ? saleIntent
+                                      : manualIntent,
                                 fee: "0.01",
                                 ...(origin === "copy"
                                   ? {
@@ -1205,7 +1229,7 @@ test("statement continues position and signer pages independently", async ({ pag
                                       opening,
                                       run,
                                     }
-                                  : { instruction: crypto.randomUUID() }),
+                                  : { instruction: manualInstruction }),
                               },
                     }
                   }
@@ -1281,8 +1305,18 @@ test("statement continues position and signer pages independently", async ({ pag
   await expect(statement).toContainText("Wallet activity")
   const details = page.getByText("Review and download an activity period", { exact: true })
   await details.click()
+  for (const defect of ["lineage", "total"] as const) {
+    damage = defect
+    const reply = page.waitForResponse("**/api/activity-period")
+    await button(page, "Review period").click()
+    await reply
+    await expect(statement).toContainText("No file created")
+    await expect(button(page, "Download reviewed period")).toHaveCount(0)
+  }
+  damage = undefined
   await button(page, "Review period").click()
   await expect(statement).toContainText("Partial coverage · continuing")
+  await button(page, "Download reviewed period").press("Enter")
   await expect(statement).toContainText(
     "live · 3 verified legs · Settled cash -2.03 pUSD · Fees 0.03 pUSD"
   )
@@ -1332,6 +1366,7 @@ test("statement continues position and signer pages independently", async ({ pag
   await button(page, "Review period").click()
   await expect(statement).toContainText("Period checked.")
   interruptPeriod = true
+  await button(page, "Download reviewed period").click()
   await button(page, "Download period JSON").click()
   await expect(statement).toContainText("No file created")
   expect(files).toBe(0)
@@ -1339,6 +1374,7 @@ test("statement continues position and signer pages independently", async ({ pag
   cashOnly = true
   await button(page, "Review period").click()
   await expect(statement).toContainText("Cash income after external flows · 2 USDC")
+  await button(page, "Download reviewed period").click()
   for (const format of ["JSON", "CSV"]) {
     const file = page.waitForEvent("download")
     await button(page, "Download period " + format).click()
@@ -1374,10 +1410,78 @@ test("statement continues position and signer pages independently", async ({ pag
       await button(page, "Review period").click()
       await expect(statement).toContainText("Period checked.")
       await expect(statement.getByText(/Realized 0.28 pUSD/)).toHaveCount(extra ? 0 : 1)
+      await button(page, "Download reviewed period").click()
     }
   }
   roundTrip = false
   await details.click()
+  const downloadPage = button(page, "Download statement page")
+  const cash = page.getByRole("group", { name: "Available cash in pUSD" })
+  const harbor = button(page, "Harbor")
+  async function expectHidden() {
+    await expect(statement).toHaveCount(0)
+    await expect(cash).toHaveCount(0)
+    await expect(inventory).toHaveCount(0)
+    await expect(downloadPage).toHaveCount(0)
+    await expect(page.getByText(movement.transaction, { exact: true })).toHaveCount(0)
+  }
+  async function rejectPage(fault: NonNullable<typeof pageFault>, view?: string) {
+    const count = files
+    const release = Promise.withResolvers<void>()
+    if (fault === "access") {
+      await page.route(
+        "**/api/connections",
+        async (r) => {
+          await release.promise
+          await r.fulfill({ json: scope })
+        },
+        { times: 1 }
+      )
+    }
+    pageFault = fault
+    await downloadPage.press("Enter")
+    if (fault === "trade") {
+      // Changed content, same grant. The prior page stays available for review.
+      await expect(statement).toContainText("No page downloaded.")
+      await expect(downloadPage).toBeEnabled()
+      pageFault = undefined
+    } else {
+      await expect(page.getByText(/No file downloaded. Private readings hidden/)).toBeVisible()
+      await expectHidden()
+      if (fault === "access") await expect(harbor).toBeDisabled()
+      pageFault = undefined
+      release.resolve()
+      await expect(harbor).toBeEnabled()
+      await expectHidden()
+      const before = firstReads
+      await harbor.click()
+      await expect(statement).toContainText(movement.transaction)
+      await expect(cash).toHaveText("126.20 pUSD")
+      expect(firstReads).toBeGreaterThan(before)
+      if (view) {
+        await statement.getByRole("combobox", { name: "Statement section" }).click()
+        await page.getByRole("option", { name: view, exact: true }).click()
+        if (fault === "subject") await statement.getByRole("button", { name: "Next page" }).click()
+      }
+      await expect(downloadPage).toBeEnabled()
+    }
+    expect(files).toBe(count)
+  }
+  await rejectPage("access")
+  const activityFile = page.waitForEvent("download")
+  await button(page, "Download statement page").click()
+  const pageData = JSON.parse(
+    Buffer.concat(await (await (await activityFile).createReadStream()).toArray()).toString()
+  )
+  expect(pageData).toMatchObject({
+    version: 3,
+    grant: account.operation,
+    snapshot,
+    rows: [movement],
+  })
+  expect(pageData.funds.cashAfterCommitments).toBeNull()
+  expect(pageData.funds.nextBuyCeilingIncludingFees).toBeNull()
+  expect(pageData.funds).not.toHaveProperty("availableForDebits")
   const readsAtSummary = firstReads
   await button(page, "Redeemable positions").click()
   await expect(statement).toContainText("REDEEMABLE · 12 shares")
@@ -1390,6 +1494,7 @@ test("statement continues position and signer pages independently", async ({ pag
     await statement.getByRole("combobox", { name: "Statement section" }).click()
     await page.getByRole("option", { name, exact: true }).click()
     await expect(statement).toContainText(kind + " first")
+    await rejectPage(kind === "Position" ? "cash" : "trade", name)
     if (kind === "Position") {
       await expect(statement).toContainText(
         "Manual 2.00 shares · Copy 3.00 shares · Outside this writer 0.00 shares · Settled PolySia fees 0.03 pUSD · Verified sales 1.00 shares"
@@ -1418,12 +1523,13 @@ test("statement continues position and signer pages independently", async ({ pag
     }
     await statement.getByRole("button", { name: "Next page" }).click()
     await expect(statement).toContainText(kind + " final")
+    await rejectPage("subject", name)
     await expect(statement).toContainText("End of this feed")
     await expect(statement).not.toContainText(kind + " first")
     await statement.getByRole("button", { name: "First page" }).click()
     await expect(statement).toContainText(kind + " first")
   }
-  expect(continued).toEqual(["OPEN", "trades"])
+  expect(continued).toEqual(["OPEN", "OPEN", "OPEN", "trades", "trades", "trades"])
   const before = firstReads
   expired = true
   await statement.getByRole("button", { name: "Next page" }).click()
@@ -1474,6 +1580,23 @@ test("statement continues position and signer pages independently", async ({ pag
   await button(page, "Harbor").click()
   await expect(page.getByText(/Private readings unavailable/)).toBeVisible()
   await expect(statement).toHaveCount(0)
+
+  // A grant can disappear between a valid page response and the final
+  // directory check. No earlier balance, statement or export may survive it.
+  revoked = false
+  attribution = "partial"
+  await button(page, "Bay").click()
+  await harbor.click()
+  await expect(statement).toContainText(movement.transaction)
+  await expect(cash).toHaveText("126.20 pUSD")
+  const count = files
+  await page.route("**/api/connections", (r) =>
+    r.fulfill({ json: { ...scope, accounts: [second] } })
+  )
+  await downloadPage.press("Enter")
+  await expect(harbor).toHaveCount(0)
+  await expectHidden()
+  expect(files).toBe(count)
 })
 
 test("manual order review is invalid after edits on either side of the response", async ({
@@ -1628,6 +1751,9 @@ test("manual order review is invalid after edits on either side of the response"
   await expect(approve).toBeEnabled()
   await expect(page.getByRole("region", { name: "Final order review" })).toContainText(
     account.wallet
+  )
+  await expect(page.getByRole("region", { name: "Final order review" })).toContainText(
+    "Wallet cash after commitments at review 9 pUSD · Per-order limit 6 pUSD"
   )
   await cap.fill("5.05")
   await expect(approve).toHaveCount(0)
@@ -1807,6 +1933,155 @@ test("manual order review is invalid after edits on either side of the response"
   await expect(background).toHaveCount(0)
 })
 
+test("the signed-in overview keeps only the selected grant when an older position read finishes", async ({
+  page,
+}) => {
+  const { scope, account, commands, reads } = await accountFixture(page)
+  const installation = scope.lifetime.replaceAll("-", "")
+  scope.accounts.push({
+    ...account,
+    label: "Bay",
+    wallet: "0x" + "9".repeat(40),
+    session: crypto.randomUUID(),
+    operation: crypto.randomUUID(),
+  })
+  await page.route(
+    "**/api/workspace",
+    (r) =>
+      r.fulfill({
+        status: 403,
+        headers: { "X-PolySia-Installation": installation },
+      }),
+    { times: 1 }
+  )
+  await page.route("**/api/sign-in", (r) =>
+    r.fulfill({
+      json: { installation, lifetime: 3600, version: "1.2.3", bearer: "b".repeat(64) },
+    })
+  )
+  const intent = crypto.randomUUID()
+  const observed = scope.verified_at
+  let attentionGate: Promise<void> | undefined
+  await page.route("**/api/order-attention", async (r) => {
+    if (attentionGate) await attentionGate
+    return r.fulfill({
+      json: {
+        pending: true,
+        snapshot: {
+          lifetime: scope.lifetime,
+          observed,
+          connections: 2,
+          blocked: 0,
+          supervised: 0,
+          restriction: "halted",
+          priority: { wallet: account.wallet, intent, status: "uncertain", reserve: "5.050000" },
+          work: [
+            {
+              wallet: account.wallet,
+              operation: account.operation,
+              revision: account.revision,
+              mode: "isolated",
+              status: "current",
+              strategies: 2,
+              leaders: 1,
+              through_ms: Date.parse(observed),
+              last_signal_ms: null,
+              recent: {
+                leader: account.signer,
+                accepted_us: 32000,
+                checks_us: 900,
+                terminal_us: 42000,
+                fill_callbacks: { first_us: 38210, last_us: 39220 },
+                intent: crypto.randomUUID(),
+                first: observed,
+                latest: observed,
+                count: 1,
+                median_us: "32000",
+                p95_us: null,
+                observation_ms: 800,
+                admission_ms: 1240,
+                prior_dispatches: 0,
+                side: "BUY",
+                asset: "8090",
+              },
+            },
+          ],
+        },
+      },
+    })
+  })
+  const started = Promise.withResolvers<void>(),
+    finish = Promise.withResolvers<void>()
+  await page.route("**/api/account-section", async (r) => {
+    const q = r.request().postDataJSON()
+    if (q.section === "positions") {
+      if (q.wallet !== account.wallet) return r.fulfill({ status: 429, json: {} })
+      started.resolve()
+      await finish.promise
+    }
+    await r.fallback()
+  })
+  await page.goto("/")
+  await page.getByLabel("One-time owner code").fill("a".repeat(16))
+  await button(page, "Sign in").press("Enter")
+  const overview = page.getByRole("region", { name: "Owner overview" })
+  const warning = overview.getByRole("region", { name: "Order requiring attention" })
+  await expect(warning).toContainText("5.050000 pUSD")
+  const inspectRisk = warning.getByRole("link", {
+    name: "5.050000 pUSD reserved. May still fill. Inspect obligations",
+    exact: true,
+  })
+  await expect(inspectRisk).toBeInViewport()
+  await expect(inspectRisk).toHaveAccessibleDescription(/Order wallet .*uncertain/)
+  const refresh = button(page, "Refresh overview")
+  await expect(refresh).toBeEnabled()
+  const gate = Promise.withResolvers<void>()
+  attentionGate = gate.promise
+  try {
+    await refresh.focus()
+    const requested = page.waitForRequest("**/api/order-attention")
+    await refresh.press("Enter")
+    await requested
+    await expect(refresh).toBeDisabled()
+    await expect(refresh).toBeFocused()
+  } finally {
+    attentionGate = undefined
+    gate.resolve()
+  }
+  await expect(refresh).toBeEnabled()
+  await expect(refresh).toBeFocused()
+  expect(reads).toEqual([])
+  await overview.getByText("Harbor", { exact: true }).click()
+  await started.promise
+  await overview.getByText(/Median 32000/).click()
+  await expect(overview).toContainText("Handoff to first fill callback · 38210")
+  await expect(overview).toContainText("1240 ms")
+  await expect(overview).toContainText("0 prior dispatches")
+  const track = overview.getByRole("meter", { name: "Handoff to acceptance in microseconds" })
+  await expect(track).toHaveAttribute("value", "32000")
+  await expect(track).toHaveAttribute("max", "42000")
+  await expect(overview).toContainText("23.80 pUSD")
+  await overview.getByText("Bay", { exact: true }).click()
+  finish.resolve()
+  await expect(overview).toContainText(scope.accounts[1].wallet)
+  await expect(overview).toContainText("126.20 pUSD")
+  await expect(overview.getByText("Cash balance", { exact: true })).toHaveCount(1)
+  await expect(overview).not.toContainText(/Checking balances|Median 32000|first fill callback/)
+  await expect(warning).toContainText("Another wallet")
+  await warning.getByRole("button", { name: /Another wallet/ }).press("Enter")
+  await expect(warning).toContainText(account.wallet)
+  await expect(warning).toContainText(intent)
+  await expect(inspectRisk).toHaveAccessibleDescription(/Another wallet .*uncertain/)
+  await expect(overview).toContainText("Withheld")
+  const inspect = overview.getByRole("button", { name: "Inspect this account" })
+  await inspect.press("Enter")
+  await expect(page.getByRole("region", { name: "Account permission" })).toContainText("Bay")
+  await page.goBack()
+  await expect(inspect).toBeFocused()
+  await expect(overview).toContainText(scope.accounts[1].wallet)
+  expect(commands).toEqual([])
+})
+
 test("local removal preserves the original unresolved order while a second wallet stays usable", async ({
   page,
 }) => {
@@ -1845,6 +2120,7 @@ test("local removal preserves the original unresolved order while a second walle
       action: "remove",
     })
     removals++
+    if (removals === 1) return route.fulfill({ status: 409, json: {} })
     scope.accounts = [other]
     await route.fulfill({ json: { ...account, revision: account.revision + 1, status: "revoked" } })
   })
@@ -1859,6 +2135,11 @@ test("local removal preserves the original unresolved order while a second walle
   await button(page, "Remove from PolySia").click()
   await expect(page.getByText(/Financial records stay for recovery/)).toBeVisible()
   await button(page, "Confirm removal").click()
+  await expect(page.getByText(/If removal was blocked/)).toBeVisible()
+  await expect(warning).toBeVisible()
+  expect(removals).toBe(1)
+  await button(page, "Remove from PolySia").press("Enter")
+  await button(page, "Confirm removal").press("Enter")
   await expect(page.getByText("Harbor", { exact: true })).toHaveCount(0)
   await page.getByText("Bay", { exact: true }).click()
   await expect(page.getByRole("heading", { name: "Bay", exact: true })).toBeVisible()
@@ -1882,7 +2163,7 @@ test("local removal preserves the original unresolved order while a second walle
   await button(page, "Hide account details").click()
   await expect.poll(() => checks).toBeGreaterThan(before)
   await expect(notice).toHaveCount(0)
-  expect(removals).toBe(1)
+  expect(removals).toBe(2)
   expect(commands).toHaveLength(0)
 })
 
@@ -1957,7 +2238,7 @@ test("private readings expire independently through clock changes and late recov
     if (body.section !== "funds") return route.fallback()
     const observed = scope.verified_at
     const orders = ++facts > 1
-    const complete = facts === 4
+    const complete = facts >= 4 && facts <= 7
     const balance = complete ? "12.000000" : "10.210000"
     return route.fulfill({
       json: {
@@ -1979,6 +2260,22 @@ test("private readings expire independently through clock changes and late recov
           : null,
         balance,
         available: complete ? "9.000000" : null,
+        ...(complete && facts > 4
+          ? {
+              order_limits: {
+                execution: "isolated",
+                mandate: scope.accounts[0].operation,
+                revision: 1,
+                available: "9.000000",
+                unposted: "0",
+                debit_limit: facts === 5 ? "6" : "0",
+                fee_limit: "0.1",
+                instructions_left: facts === 6 ? 0 : 4,
+                restriction: facts === 7 ? "halted" : "open",
+                uncommitted_shares: [],
+              },
+            }
+          : {}),
         ...(complete ? { allowances: { reported: 4, covering_cash: 4 } } : {}),
         closed_only: facts === 2 ? null : false,
         orders: complete
@@ -2023,8 +2320,26 @@ test("private readings expire independently through clock changes and late recov
   await button(page, "Check funds").click()
   await expect(cash).toHaveText("9.000000 pUSD")
   await expect(page.getByText(/Owner balance after open buys/)).toBeVisible()
-  await button(page, "Check funds").click()
+  await expect(page.getByText(/Next buy ceiling · Unknown/)).toBeVisible()
+  for (const limit of [
+    "6 pUSD including fees",
+    "0 pUSD · No instructions left",
+    "0 pUSD · All sends halted",
+  ]) {
+    await button(page, "Check funds").press("Enter")
+    await expect(page.getByRole("group", { name: "Cash after commitments in pUSD" })).toHaveText(
+      "9.000000 pUSD"
+    )
+    await expect(page.getByText("Next buy ceiling · " + limit).first()).toBeVisible()
+    await expect(button(page, "Check funds")).toBeFocused()
+    await expect(page.getByRole("region", { name: "Mandate limits" })).toContainText(
+      "Next buy ceiling · " + limit
+    )
+  }
+  await button(page, "Check funds").press("Enter")
   await expect(cash).toHaveCount(0)
+  await expect(button(page, "Check funds")).toBeFocused()
+  await expect(button(page, "Check funds")).toHaveAccessibleDescription(/Available cash unknown/)
   await expect(page.getByText(/Owner balance after open buys/)).toHaveCount(0)
   await expect(page.getByText("10.210000", { exact: true }).first()).toBeVisible()
   expect(commands).toHaveLength(0)

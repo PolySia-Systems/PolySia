@@ -9,6 +9,7 @@ import type {
 } from "@/generated/api/types.gen"
 import { policy, ReadError } from "@/platform/transport/client"
 import { identical } from "@/platform/transport/values"
+import { validFillClock } from "@/domain/instant"
 import { exact, scaled, unit } from "@/domain/amounts"
 
 export type { OrderBook, OrderReview, OrderRequest, Subject }
@@ -129,7 +130,9 @@ export function checkedOrders(subject: Subject, data: OrderBook) {
         verify(
           t.admitted_to_ms !== null &&
             !!t.acknowledged_at &&
-            [checks_us, terminal_us].every((v) => Number.isSafeInteger(v) && v >= 0) &&
+            validFillClock(t.native) &&
+            Number.isSafeInteger(checks_us) &&
+            checks_us >= 0 &&
             (accepted_us === null ||
               (Number.isSafeInteger(accepted_us) && accepted_us >= 0 && accepted_us <= terminal_us))
         )

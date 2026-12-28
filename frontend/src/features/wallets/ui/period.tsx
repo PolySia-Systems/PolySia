@@ -96,8 +96,9 @@ export function Period({ through, read, search }: { through: string; read: Read;
       <CollapsibleTrigger>Review and download an activity period</CollapsibleTrigger>
       <CollapsibleContent className="grid gap-3 text-sm wrap-anywhere">
         <p>
-          Wallet activity only · UTC · Up to 31 days and 512 record versions. Through {utc(through)}
-          . {search ? "Filter applied · " + search : "All activity types."}
+          Wallet activity and separate signer receipts · Displayed in UTC · Up to 31 days and 512
+          wallet record versions. Through {utc(through)}.{" "}
+          {search ? "Filter applied · " + search : "All activity types."}
         </p>
         <div className="flex flex-wrap gap-2">
           {[1, 7, 30].map((days) => (
@@ -151,7 +152,25 @@ export function Period({ through, read, search }: { through: string; read: Read;
                 : "Partial coverage · " + report.reason}{" "}
               · Cutoff {utc(report.through)}
             </p>
-            <p>Version {report.interval.snapshot} · Superseded amounts are excluded from totals.</p>
+            <p>
+              From {civil(report.interval.start)} inclusive to {civil(report.interval.end)}{" "}
+              exclusive · UTC. Superseded amounts are excluded from totals.
+            </p>
+            <Collapsible>
+              <CollapsibleTrigger>Report identity and version</CollapsibleTrigger>
+              <CollapsibleContent>
+                <p>
+                  Installation {review.data.lifetime} · Wallet {review.data.wallet}
+                </p>
+                <p>
+                  Signer {review.data.signer} · Access revision {review.data.revision} · Grant{" "}
+                  {report.interval.operation}
+                </p>
+                <p>
+                  Version {report.interval.snapshot} · Checked {utc(review.data.verified_at)}
+                </p>
+              </CollapsibleContent>
+            </Collapsible>
             {report.totals.map((t) => (
               <p className="tabular-nums" key={JSON.stringify([t.kind, t.side])}>
                 {t.kind} {t.side} · {t.records} records · Reported amount{" "}
@@ -207,6 +226,27 @@ export function Period({ through, read, search }: { through: string; read: Read;
               Unrealized result requires comparable position marks. See individual positions for the
               latest provider values.
             </p>
+            <Collapsible>
+              <CollapsibleTrigger>Download reviewed period</CollapsibleTrigger>
+              <CollapsibleContent className="grid gap-2">
+                <div
+                  role="group"
+                  aria-label="Period download format"
+                  className="flex gap-2 flex-wrap"
+                >
+                  <Button disabled={busy} onClick={() => void fetchPeriod("json")}>
+                    Download period JSON
+                  </Button>
+                  <Button variant="outline" disabled={busy} onClick={() => void fetchPeriod("csv")}>
+                    Download period CSV
+                  </Button>
+                </div>
+                <p>
+                  CSV uses a text prefix for spreadsheet import. JSON preserves exact source values.
+                  Each download rechecks the reviewed evidence.
+                </p>
+              </CollapsibleContent>
+            </Collapsible>
             <ol>
               {review.data.signer_evidence.legs.map((t) => (
                 <li key={JSON.stringify([t.order, t.trade])} className="border-t py-2">
@@ -214,7 +254,8 @@ export function Period({ through, read, search }: { through: string; read: Read;
                     {t.attribution} · {t.state} · {t.side} {t.shares} at {t.price} pUSD
                   </strong>
                   <p>
-                    {utc(t.matched)} · Order <bdi>{t.order}</bdi> · Trade <bdi>{t.trade}</bdi>
+                    Matched {utc(t.matched)} · Updated {utc(t.updated)} · Asset <bdi>{t.asset}</bdi>{" "}
+                    · Order <bdi>{t.order}</bdi> · Trade <bdi>{t.trade}</bdi>
                   </p>
                   <p>
                     Settled cash{" "}
@@ -237,18 +278,6 @@ export function Period({ through, read, search }: { through: string; read: Read;
                 </li>
               ))}
             </ol>
-            <div className="flex gap-2 flex-wrap">
-              <Button disabled={busy} onClick={() => void fetchPeriod("json")}>
-                Download period JSON
-              </Button>
-              <Button variant="outline" disabled={busy} onClick={() => void fetchPeriod("csv")}>
-                Download period CSV
-              </Button>
-            </div>
-            <p>
-              CSV cells use a text prefix for spreadsheet import. JSON preserves exact source
-              values.
-            </p>
             <ol className="grid gap-2">
               {report.entries.map(({ version, current, observed, event: e }) => (
                 <li className="border-t py-2" key={e.reference + "/" + version}>

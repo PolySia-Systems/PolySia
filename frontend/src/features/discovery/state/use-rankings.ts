@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query"
 import type { Board, Period } from "@/features/discovery/model/markets"
 import { defaultScope, search } from "../model/scope"
 import { fetchBoard } from "../data/board"
+import type { FieldId } from "../model/columns"
 import { useSample } from "./use-sample"
 import { useRankingPage } from "../navigation/use-ranking-page"
 import { useComparison } from "./comparison"
@@ -32,7 +33,11 @@ export function useRankings(
   const result = buyerSource ? sample : undefined
   // A buyer sheet belongs to the exact snapshot and wallet opened in this tab.
   // Restoring browser history alone cannot authorize a different row's actions.
-  const [openedBuyer, setOpenedBuyer] = useState<{ board: Board; address: string }>()
+  const [openedBuyer, setOpenedBuyer] = useState<{
+    board: Board
+    address: string
+    metric?: FieldId
+  }>()
   const board: Board | undefined = buyerSource ? result : query.data
   // A displayed default is an inspection too. Pin it to this history entry
   // before a refresh can transfer open evidence or a command to a new leader.
@@ -71,20 +76,21 @@ export function useRankings(
   const cycle = !!next && trail.includes(next)
   return {
     ...route,
+    inspectedMetric: openedBuyer?.metric,
     buyerInspected:
       !!result && openedBuyer?.board === result && openedBuyer.address === active?.address,
     page: buyerSource ? { ...defaultScope("all"), cursor: undefined } : page,
-    inspect(row: Board["rows"][number], trigger: HTMLButtonElement) {
+    inspect(row: Board["rows"][number], trigger: HTMLButtonElement, metric?: FieldId) {
       if (result) {
         setSubject(row.address)
-        setOpenedBuyer({ board: result, address: row.address })
+        setOpenedBuyer({ board: result, address: row.address, metric })
       }
       route.inspect(row, trigger, !!result)
     },
     step(row: Board["rows"][number]) {
       if (result) {
         setSubject(row.address)
-        setOpenedBuyer({ board: result, address: row.address })
+        setOpenedBuyer({ board: result, address: row.address, metric: openedBuyer?.metric })
       }
       route.step(row, !!result)
     },

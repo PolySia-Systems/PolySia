@@ -28,7 +28,7 @@ export function SearchWallet({ research, zone }: { research: Standing; zone: str
         render={
           <Button
             variant="ghost"
-            className={toolbar.field + " before:bg-surface before:border before:border-border"}
+            className={toolbar.field + " text-muted-foreground hover:text-foreground"}
             title="Search public profiles or paste an address"
           />
         }

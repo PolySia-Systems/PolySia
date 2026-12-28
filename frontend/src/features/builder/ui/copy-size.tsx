@@ -200,7 +200,7 @@ function DecisionLabel({ state: s, compact = false }: { state: BuilderState; com
             : "Cannot verify"}
         {cause && cause !== "rule" && <> · {reasons[cause]}</>}
       </strong>
-      <strong className={compact ? "" : "text-3xl tracking-tight"}>
+      <strong className={compact ? "" : "text-2xl tracking-tight @min-[26rem]:text-3xl"}>
         {decision.debit === null ? (
           "Debit unknown"
         ) : (
@@ -313,7 +313,14 @@ export function CopyPreview({ state: s, recap }: Pick<EffectPlacement, "state" |
               role="status"
               aria-atomic="true"
               aria-busy={!result.isError && !decision}
-              className="grid gap-0.5 min-h-20 content-start border-s-2 border-primary ps-3"
+              className={
+                "grid gap-0.5 min-h-20 content-start border-s-2 px-3 py-2 " +
+                (!decision && !result.isError
+                  ? "border-border bg-surface"
+                  : decision?.status === "copy"
+                    ? "border-primary bg-picked"
+                    : "border-warning bg-surface")
+              }
             >
               {result.isError ? (
                 <p className="text-warning">
@@ -381,11 +388,11 @@ export function CopyPreview({ state: s, recap }: Pick<EffectPlacement, "state" |
           {!result.isError && (
             <>
               <Table aria-label="Illustrative Shadow buys" className="@max-[18rem]:block">
-                <TableHeader className="@max-[18rem]:sr-only @max-[18rem]:[&_th]:sr-only @max-[18rem]:[&_tr]:sr-only">
+                <TableHeader className="bg-muted text-caption @max-[18rem]:sr-only @max-[18rem]:[&_th]:sr-only @max-[18rem]:[&_tr]:sr-only">
                   <TableRow>
-                    <TableHead className="ps-0 py-2">Trader</TableHead>
+                    <TableHead className="ps-1.5 py-2">Trader</TableHead>
                     <TableHead className="text-end px-1">Your target</TableHead>
-                    <TableHead className="pe-0 text-end">Debit · USD</TableHead>
+                    <TableHead className="pe-1.5 text-end">Debit · USD</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody className="@max-[18rem]:block">

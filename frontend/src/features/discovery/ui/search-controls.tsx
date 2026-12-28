@@ -478,6 +478,14 @@ export function SearchControls({
   const [open, setOpen] = useState(false)
   const rechecking = useRef(false)
   const disclosure = useRef<HTMLButtonElement>(null)
+  const history = useRef<HTMLHeadingElement>(null)
+  const visitHistory = useRef(false)
+  useLayoutEffect(() => {
+    if (!open || !visitHistory.current) return
+    visitHistory.current = false
+    history.current?.focus()
+    history.current?.scrollIntoView({ block: "start" })
+  }, [open])
   const compact =
     !!d.sample &&
     !open &&
@@ -636,6 +644,19 @@ export function SearchControls({
           )}
         </Alert>
       )}
+      {!d.sample && !open && !d.uncertain && !!status?.history.length && (
+        <Button
+          className="order-1"
+          variant="outline"
+          disabled={d.pending}
+          onClick={() => {
+            visitHistory.current = true
+            setOpen(true)
+          }}
+        >
+          <History aria-hidden /> Search history ({status.history.length})
+        </Button>
+      )}
       <Collapsible
         className={
           open
@@ -679,7 +700,9 @@ export function SearchControls({
               {limits.enrich && " · History"}
               {d.trial &&
                 (d.assessment?.plan ? " · " + terms(d.trial) : " · Check simulation amounts")}
-              {!!status?.history.length && " · Search history (" + status.history.length + ")"}
+              {d.sample &&
+                !!status?.history.length &&
+                " · Search history (" + status.history.length + ")"}
             </>
           )}
         </CollapsibleTrigger>
@@ -808,6 +831,9 @@ export function SearchControls({
             )}
             {!!status?.history.length && (
               <div className="divide-y border-y">
+                <h3 ref={history} tabIndex={-1} className="py-2 scroll-mt-4">
+                  Search history
+                </h3>
                 {status.history.map((g) => (
                   <div
                     key={g.search}

@@ -65,6 +65,7 @@ export function Assessment({ state: s, children }: { state: BuilderState; childr
   const capacity = data?.entry_capacity
   const candidate = !s.single && s.request?.picks.length === 1 ? s.request.picks[0] : undefined
   const budget = !!s.request && !s.single && !s.exampleVisible && s.fixed
+  const draftBesideSettings = s.rulesOpen || !s.exampleVisible
   const budgetGroup = useRef<HTMLDivElement>(null)
   const effect = useRef<HTMLParagraphElement>(null)
   const jump = useRef<HTMLButtonElement>(null)
@@ -102,13 +103,17 @@ export function Assessment({ state: s, children }: { state: BuilderState; childr
       className={
         budget
           ? "grid content-start gap-2 overflow-visible bg-surface p-4 shadow-none @min-[49rem]:row-span-2"
-          : "grid gap-1 overflow-visible rounded-none border-x-0 border-b-0 shadow-none pt-3"
+          : "grid gap-y-1 gap-x-3 items-center overflow-visible rounded-none! bg-transparent border-x-0 border-b-0 shadow-none pt-3 @min-[28rem]:grid-cols-[minmax(0,1fr)_auto]"
       }
     >
-      <h3 className="text-base @max-[49rem]:sr-only">What can this budget cover?</h3>
-      <p className="text-sm text-muted-foreground">
-        Sample recent Predictions buys in wallet order.
-      </p>
+      <div>
+        <h3 className={budget ? "text-base @max-[49rem]:sr-only" : "text-sm"}>
+          What can this budget cover?
+        </h3>
+        <p className="text-caption text-muted-foreground">
+          Sample recent Predictions buys in wallet order.
+        </p>
+      </div>
       <Button
         variant={budget ? "default" : "outline"}
         type="submit"
@@ -118,7 +123,11 @@ export function Assessment({ state: s, children }: { state: BuilderState; childr
         <ScanLine data-icon="inline-start" />
         {s.checking ? "Assessing…" : data ? "Assess again" : "Assess budget"}
       </Button>
-      <p ref={effect} className="text-muted-foreground text-caption" id="assessment-effect">
+      <p
+        ref={effect}
+        className="col-span-full text-muted-foreground text-caption"
+        id="assessment-effect"
+      >
         {!s.fixed
           ? "Recent-buy assessment supports simple fixed amounts only."
           : !addresses.length
@@ -134,7 +143,7 @@ export function Assessment({ state: s, children }: { state: BuilderState; childr
         id="assessment-answer"
         tabIndex={-1}
         aria-live="polite"
-        className="scroll-my-4"
+        className="scroll-my-4 col-span-full"
       >
         {s.checking && <p>Checking selected wallets…</p>}
         {s.assessError && (
@@ -185,17 +194,20 @@ export function Assessment({ state: s, children }: { state: BuilderState; childr
               From {s.request.origin.toLowerCase()}
             </p>
           ) : (
-            <Button
-              variant="default"
-              type="button"
-              onClick={
-                s.wallets.some((w) => w.visible)
-                  ? () => document.getElementById("saved-wallets")?.focus()
-                  : () => s.discover()
-              }
-            >
-              <Wallet aria-hidden /> Choose wallet
-            </Button>
+            <div className="flex items-center flex-wrap gap-2">
+              <p className="text-caption text-muted-foreground">No wallet selected</p>
+              <Button
+                variant="default"
+                type="button"
+                onClick={
+                  s.wallets.some((w) => w.visible)
+                    ? () => document.getElementById("saved-wallets")?.focus()
+                    : () => s.discover()
+                }
+              >
+                <Wallet aria-hidden /> Choose wallet
+              </Button>
+            </div>
           )}
         </div>
         {s.request?.search && s.assessment !== s.request.search.result && (
@@ -324,9 +336,9 @@ export function Assessment({ state: s, children }: { state: BuilderState; childr
           <Card
             className={
               budget
-                ? "order-2 overflow-visible rounded-none border-0 shadow-none @min-[49rem]:col-start-1"
-                : "overflow-visible shadow-none @max-[49rem]:border-0 @min-[49rem]:col-start-2 @min-[49rem]:row-start-1 @min-[49rem]:bg-surface @min-[49rem]:px-4 @min-[49rem]:py-2 " +
-                  (s.rulesOpen ? "" : "@min-[49rem]:sticky @min-[49rem]:top-3")
+                ? "order-2 overflow-visible rounded-none! border-0 shadow-none @min-[49rem]:col-start-1"
+                : "overflow-visible shadow-none rounded-none! border-0 bg-transparent @min-[49rem]:border-s @min-[49rem]:col-start-2 @min-[49rem]:row-start-1 @min-[49rem]:ps-6 " +
+                  (draftBesideSettings ? "" : "@min-[49rem]:sticky @min-[49rem]:top-3")
             }
           >
             <CopyPreview state={s} recap={recap} />
@@ -336,7 +348,7 @@ export function Assessment({ state: s, children }: { state: BuilderState; childr
               budget
                 ? "min-w-0 order-1 col-span-full @container"
                 : "grid min-w-0 gap-4 @container @min-[49rem]:col-start-1 @min-[49rem]:row-start-1 " +
-                  (s.rulesOpen ? "@min-[49rem]:row-span-2" : "")
+                  (draftBesideSettings ? "@min-[49rem]:row-span-2" : "")
             }
           >
             <form
@@ -428,7 +440,7 @@ export function Assessment({ state: s, children }: { state: BuilderState; childr
             className={
               budget
                 ? "min-w-0 order-3"
-                : s.rulesOpen
+                : draftBesideSettings
                   ? "min-w-0 @min-[49rem]:col-start-2 @min-[49rem]:sticky @min-[49rem]:top-3"
                   : "min-w-0 @min-[49rem]:col-start-1"
             }
