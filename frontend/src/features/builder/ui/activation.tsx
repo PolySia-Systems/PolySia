@@ -82,7 +82,7 @@ export function ActivationReview({
           {title}
         </h2>
         <span className={live ? "text-warning font-semibold" : "text-primary font-semibold"}>
-          {live ? "Live disabled" : "Simulation only"}
+          {live ? "Permission review" : "Simulation only"}
         </span>
       </div>
       <h3>
@@ -111,14 +111,13 @@ export function ActivationReview({
       >
         {heading}
         <div>
-          <p className="text-2xl tabular-nums font-semibold tracking-tight">0 USD authorized</p>
-          <p>No trading authorization. Saved terms only. Shadow stays unchanged.</p>
+          <p className="text-2xl tabular-nums font-semibold tracking-tight">
+            0 USD authorized by opening this review
+          </p>
+          <p>No trading authorization from a draft. Check current permissions in Accounts.</p>
           {existingWallet && (
             <>
-              <p>
-                Isolated execution · No real funds. Review this member with the other allocations
-                and the shared limit.
-              </p>
+              <p>Review this member with the other allocations and the shared limit.</p>
               <WalletAddress compact address={existingWallet} />
               <Button onClick={() => reviewAccount(existingWallet)}>Review orders</Button>
             </>

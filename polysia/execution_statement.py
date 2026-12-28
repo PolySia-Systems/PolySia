@@ -12,7 +12,8 @@ from psycopg.types.json import Jsonb
 from pydantic import Field, ValidationError
 
 from polysia.errors import Failure, WorkspaceError
-from polysia.execution_evidence import RouteCheck, valid_dispatch
+from polysia.execution_evidence import RouteCheck, valid_dispatch, postings, require
+from polysia.foundation import connect
 from polysia.public_sdk import PolymarketError, RequestRejectedError, activity_pages
 from polysia.lifetime import instance_stamp
 from polysia.strategy_terms import terms_id
@@ -363,6 +364,7 @@ def history_page(db, state, result, index=0):
 
 
 class CopyLink(Strict):
+    execution: Literal["isolated","live"] = "isolated"
     origin: Literal["copy"]
     opening: Identifier = None
     intent: Identifier
@@ -375,6 +377,7 @@ class CopyLink(Strict):
 
 
 class ManualLink(Strict):
+    execution: Literal["isolated","live"] = "isolated"
     origin: Literal["manual"]
     opening: Identifier = None
     run: Identifier = None
@@ -397,6 +400,54 @@ class TradeLeg(Strict):
     updated: Instant
     fee_rate_bps: Exact | None
     receipt: CopyLink | ManualLink | None = None
+    condition: Text | None = None
+    outside: Literal["resting_maker"] | None = None
+
+
+def resting_maker(leg, order, grant):
+    """A separately authenticated resting maker order cannot be this IOC-only writer."""
+    return (leg.role=="MAKER" and leg.state=="CONFIRMED" and leg.transaction
+            and order.id==leg.order and order.order_type in ("GTC","GTD")
+            and order.owner==grant.credentials.key and order.maker_address.lower()==grant.wallet
+            and order.status in ("LIVE","MATCHED","CANCELED")
+            and str(order.asset_id)==leg.asset and str(order.condition_id)==leg.condition
+            and order.side==leg.side and order.price==Decimal(leg.price)
+            and Decimal(leg.shares)<=order.size_matched<=order.original_size
+            and order.created_at<=datetime.fromisoformat(leg.matched)<=datetime.fromisoformat(leg.updated))
+
+
+def settlement_key(wallet, trade, order, asset, transaction, side, quantity, price):
+    """Compare exact provider evidence to the current posting without caching another ledger."""
+    if not transaction:
+        reject()
+    fields = [wallet, trade, order, asset, transaction, side,
+              str(Decimal(quantity).normalize()), str(Decimal(price).normalize())]
+    return sha256(json.dumps(fields,separators=(",",":")).encode()).hexdigest()
+
+
+def settled_evidence(wallet):
+    """Recompute the proof obligation from the same journal before giving a debit credit."""
+    with connect() as db:
+        history = postings(db,wallet)
+        if not history:
+            return {}
+        transactions = {key:(asset,mapping) for key,asset,mapping in db.execute("""
+            SELECT e.intent::text,i.approved#>>'{order,asset}',e.evidence->'transactions'
+            FROM execution_events e JOIN execution_intents i ON i.id=e.intent AND i.wallet=e.wallet
+            WHERE e.wallet=%s AND e.evidence->>'kind'='reconcile' AND e.evidence ? 'transactions'
+            ORDER BY e.seq""",(wallet,))}
+    result = {}
+    for identity,rows in history.items():
+        for trade,fill in rows.items():
+            if fill["kind"]!="settled":
+                continue
+            asset,tx = transactions.get(identity,(None,{}))
+            order = fill["venue_order"]
+            require(asset and tx.get(trade) and (trade,order) not in result, "Settlement identity unavailable")
+            digest = settlement_key(wallet,trade,order,asset,tx[trade],fill["side"],
+                                                  fill["quantity"],fill["price"])
+            result[trade,order] = digest,fill
+    return result
 
 
 def within_dispatch(leg, approved, dispatch):
@@ -451,6 +502,7 @@ def receipt_for(leg, wallet, lifetime, evidence):
         if fee < 0 or Decimal(settlement["cost"]) != (gross+fee if leg.side == "BUY" else gross-fee):
             return None
         action = approved["source_action"]
+        execution = "live" if approved.get("live") is True else "isolated"
         if approved["origin"] == "manual":
             instruction = approved["instruction"]
             if (instruction["id"] == action and instruction["wallet"] == wallet
@@ -459,7 +511,7 @@ def receipt_for(leg, wallet, lifetime, evidence):
                 if leg.side=="SELL" and (order["signed"].get("unit")!="shares"
                         or instruction["opening"]==identity or not approved.get("run")):
                     return None
-                return ManualLink(origin="manual", intent=identity, instruction=action, fee=exact(fee),
+                return ManualLink(origin="manual",execution=execution,intent=identity,instruction=action,fee=exact(fee),
                     **({"opening":instruction.get("opening",identity),"run":approved["run"]}
                        if approved.get("run") else {}))
         elif approved["origin"] == "copy":
@@ -470,7 +522,7 @@ def receipt_for(leg, wallet, lifetime, evidence):
             if (signal["id"] == action and signal["leader"] == draft["address"]
                     and draft["id"] == approved["draft"] and draft["revision"] == approved["revision"]
                     and terms_id(draft) == approved["terms_id"]):
-                return CopyLink(origin="copy", intent=identity, draft=draft["id"], revision=draft["revision"],
+                return CopyLink(origin="copy",execution=execution,intent=identity,draft=draft["id"],revision=draft["revision"],
                                 **({"opening":approved["position_id"]} if approved.get("position_id") else {}),
                                 leader=draft["address"], occurrence=action,
                                 run=approved.get("strategy_run",approved["run"]), fee=exact(fee))
@@ -514,8 +566,13 @@ def trace(db, wallet, lifetime, trades):
         settlement["transaction"] = transaction
         indexed[settlement["venue_order"], settlement["trade"]].append(
             (identity, approved, [review, dispatch, settlement]))
+    resting = [line.order for line in trades if line.outside]
+    disputed = {row[0] for row in db.execute("""SELECT evidence->>'venue_order' FROM execution_events
+        WHERE wallet=%s AND evidence->>'venue_order'=ANY(%s)""",(wallet,resting))} if resting else set()
     for line in trades:
         line.receipt = receipt_for(line, wallet, lifetime, indexed[line.order, line.trade])
+        if line.outside and (line.order in disputed or line.receipt):
+            line.outside = None
 
 
 def reject():
@@ -587,6 +644,7 @@ def legs(item, grant):
         if not 0 < leg.price < 1 or size <= 0 or (rate is not None and rate < 0):
             reject()
         yield TradeLeg(trade=item.id, order=order, transaction=item.transaction_hash, role=item.trader_side,
+                       condition=str(item.condition_id) if getattr(item,"condition_id",None) else None,
                        state=item.status, asset=str(leg.asset_id), side=leg.side, price=exact(leg.price),
                        shares=exact(size), matched=stamp(item.matched_at), updated=stamp(item.updated_at),
                        fee_rate_bps=exact(rate) if rate is not None else None)
@@ -617,7 +675,7 @@ async def collect(pages, check, project, identity, limit, prior=None):
     rows = list(window.remainder)
     seen, cursors = set(window.seen), set(window.cursors)
     gaps, cursor = window.gaps, window.cursor
-    if len(rows)<limit and (cursor or not prior):
+    if (limit is None or len(rows)<limit) and (cursor or not prior):
         try:
             async for page in pages:
                 check()
@@ -639,7 +697,7 @@ async def collect(pages, check, project, identity, limit, prior=None):
                     gaps, cursor = True, None
                     break
                 cursors.add(cursor)
-                if len(rows)>=limit or len(cursors)-len(window.cursors)>=8:
+                if (limit is not None and len(rows)>=limit) or len(cursors)-len(window.cursors)>=8:
                     break
             else:
                 gaps, cursor = True, None
@@ -654,12 +712,12 @@ async def collect(pages, check, project, identity, limit, prior=None):
                 raise
             gaps = True
     follow = None
-    if cursor or len(rows)>limit:
-        follow = Window(cursor,frozenset(cursors),frozenset(seen),tuple(rows[limit:]),gaps)
+    if cursor or limit is not None and len(rows)>limit:
+        follow = Window(cursor,frozenset(cursors),frozenset(seen),tuple(rows[limit:]) if limit else (),gaps)
     return rows[:limit], not gaps and not follow, follow
 
 
-async def wallet_pages(pages, check, wallet, *, state=None, prior=None):
+async def wallet_pages(pages, check, wallet, *, state=None, prior=None, inventory=False):
     def checked(item):
         if not item.wallet or item.wallet.lower() != wallet:
             reject()
@@ -672,5 +730,5 @@ async def wallet_pages(pages, check, wallet, *, state=None, prior=None):
         yield position(item) if state else movement(item)
 
     rows, complete, follow = await collect(pages, check, checked,
-        lambda row: row.asset if state else row.reference, 100 if state else 800, prior)
+        lambda row: row.asset if state else row.reference, None if inventory else 100 if state else 800, prior)
     return (rows,complete,follow) if state else (rows,complete)

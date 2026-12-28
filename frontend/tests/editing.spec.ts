@@ -936,6 +936,11 @@ test("statement continues position and signer pages independently", async ({ pag
     positions: { token: crypto.randomUUID(), feed: "OPEN", index: 1 },
   }
   const continued: string[] = []
+  const opening = crypto.randomUUID(),
+    run = crypto.randomUUID(),
+    draft = crypto.randomUUID()
+  const pending = crypto.randomUUID()
+  let attribution: "partial" | "mixed" | "corrected" = "partial"
   await page.route("**/api/account-section", async (route) => {
     const { more, ...subject } = route.request().postDataJSON()
     if (subject.section === "funds") return route.fallback()
@@ -969,10 +974,11 @@ test("statement continues position and signer pages independently", async ({ pag
       history_count: null,
       ...(more ? { resumed: more, reached_end: true } : { next_pages: [link] }),
     }
+    const complete = attribution !== "partial" && subject.wallet === account.wallet
     const line = history
       ? {
           movements: [],
-          signer_covered: false,
+          signer_covered: complete,
           trades: [
             {
               trade: more ? "Signer final" : "Signer first",
@@ -990,38 +996,56 @@ test("statement continues position and signer pages independently", async ({ pag
               receipt: null,
             },
             ...(!more && subject.wallet === account.wallet
-              ? ["copy", "manual", "sale"].map((channel) => {
-                  const origin = channel === "sale" ? "copy" : channel
-                  return {
-                    trade: channel,
-                    order: channel,
-                    transaction: null,
-                    role: "TAKER",
-                    state: "CONFIRMED",
-                    asset: "1",
-                    side: channel === "sale" ? "SELL" : "BUY",
-                    price: "0.5",
-                    shares: channel === "sale" ? "1" : origin === "copy" ? "3" : "2",
-                    matched: observed,
-                    updated: observed,
-                    fee_rate_bps: null,
-                    receipt: {
-                      origin,
-                      intent: crypto.randomUUID(),
-                      fee: "0.01",
-                      ...(origin === "copy"
-                        ? {
-                            draft: crypto.randomUUID(),
-                            revision: 1,
-                            leader: second.wallet,
-                            occurrence: "fragment",
-                            opening: crypto.randomUUID(),
-                            run: crypto.randomUUID(),
-                          }
-                        : { instruction: crypto.randomUUID() }),
-                    },
+              ? ["copy", "manual", "sale", ...(complete ? ["outside", "pending"] : [])].map(
+                  (channel) => {
+                    const origin = channel === "sale" ? "copy" : channel
+                    const unknown = channel === "pending" && attribution !== "corrected"
+                    return {
+                      trade: channel,
+                      order: channel,
+                      transaction: "transfer-" + channel,
+                      role: channel === "outside" ? "MAKER" : "TAKER",
+                      ...(channel === "outside"
+                        ? { condition: "condition", outside: "resting_maker" }
+                        : {}),
+                      state: "CONFIRMED",
+                      asset: "1",
+                      side: channel === "sale" ? "SELL" : "BUY",
+                      price: "0.5",
+                      shares: channel === "copy" ? "3" : channel === "manual" ? "2" : "1",
+                      matched: observed,
+                      updated: observed,
+                      fee_rate_bps: null,
+                      receipt:
+                        unknown || channel === "outside"
+                          ? null
+                          : channel === "pending"
+                            ? {
+                                origin: "manual",
+                                execution: "live",
+                                intent: pending,
+                                instruction: pending,
+                                fee: "0",
+                              }
+                            : {
+                                origin,
+                                execution: "live",
+                                intent: channel === "copy" ? opening : crypto.randomUUID(),
+                                fee: "0.01",
+                                ...(origin === "copy"
+                                  ? {
+                                      draft,
+                                      revision: 1,
+                                      leader: second.wallet,
+                                      occurrence: "fragment",
+                                      opening,
+                                      run,
+                                    }
+                                  : { instruction: crypto.randomUUID() }),
+                              },
+                    }
                   }
-                })
+                )
               : []),
           ],
         }
@@ -1040,7 +1064,7 @@ test("statement continues position and signer pages independently", async ({ pag
                     : "Position first",
               outcome: "Yes",
               state: "OPEN",
-              shares: "4",
+              shares: complete ? "6" : "4",
               average: "0.5",
               entry_cost: "0.5",
               entry_fees: "0.00",
@@ -1072,7 +1096,14 @@ test("statement continues position and signer pages independently", async ({ pag
               : []),
           ],
         }
-    await route.fulfill({ json: { ...base, ...line } })
+    const final = complete
+      ? {
+          next_pages: [],
+          ...(history ? { history_count: 0 } : { holdings: [{ asset: "1", shares: "6" }] }),
+          coverage: "complete",
+        }
+      : {}
+    await route.fulfill({ json: { ...base, ...line, ...final } })
   })
   await page.goto("/?tool=wallets")
   await button(page, "Check account access").click()
@@ -1097,7 +1128,7 @@ test("statement continues position and signer pages independently", async ({ pag
     await expect(statement).toContainText(kind + " first")
     if (kind === "Position") {
       await expect(statement).toContainText(
-        "Manual 2.00 shares · Copy 3.00 shares · Settled fees 0.03 pUSD · Verified sales 1.00 shares"
+        "Manual 2.00 shares · Copy 3.00 shares · Outside this writer 0.00 shares · Settled PolySia fees 0.03 pUSD · Verified sales 1.00 shares"
       )
       await expect(statement).toContainText("Partial signer history. Remaining shares unresolved.")
       const file = page.waitForEvent("download")
@@ -1145,6 +1176,36 @@ test("statement continues position and signer pages independently", async ({ pag
   await expect(statement).toContainText("Bay holding")
   await expect(statement).not.toContainText("Verified gross buys")
   await expect(statement).not.toContainText("Position first")
+  for (const phase of ["mixed", "corrected"] as const) {
+    attribution = phase
+    await button(page, "Harbor").click()
+    await statement.getByRole("combobox").click()
+    await page.getByRole("option", { name: "Open positions", exact: true }).click()
+    const manual = phase === "mixed" ? "2.00" : "3.00"
+    const unknown = phase === "mixed" ? "1.00" : "0.00"
+    await expect(statement).toContainText(
+      `Manual ${manual} shares · Copy 2.00 shares remaining · Outside this writer 1.00 · Unknown ${unknown}`
+    )
+    const file = page.waitForEvent("download")
+    await button(page, "Download statement page").click()
+    const data = JSON.parse(
+      Buffer.concat(await (await (await file).createReadStream()).toArray()).toString()
+    )
+    expect(data.rows[0]).toMatchObject({
+      shares: "6",
+      contributions: {
+        feesPusd: "0.03",
+        remaining: {
+          manual,
+          copy: "2.00",
+          outside: "1.00",
+          unknown,
+        },
+      },
+    })
+    await button(page, "Bay").click()
+    await expect(statement).not.toContainText("Reconciled receipts")
+  }
   revoked = true
   await button(page, "Harbor").click()
   await expect(page.getByText(/Private readings unavailable/)).toBeVisible()
@@ -1415,9 +1476,17 @@ test("manual order review is invalid after edits on either side of the response"
     entry: "2",
     held: false,
   }
+  const monitoring = {
+    status: "current",
+    since_ms: 1797206480000,
+    through_ms: 1797206500000,
+    attempted_ms: 1797206500000,
+    last_signal_ms: null,
+  }
   Object.assign(independent, {
     members: [member],
     automatic: true,
+    monitoring,
     allocation_residue: "0",
     observed: "2026-12-13T21:21:40+00:00",
   })
@@ -1434,11 +1503,18 @@ test("manual order review is invalid after edits on either side of the response"
   const desk = page.getByRole("region", { name: "Account orders" })
   const background = desk.getByText(/with the browser closed/)
   await expect(background).toBeVisible()
+  await expect(desk.getByText(/All leaders checked/)).toBeVisible()
+  await expect(desk.getByText(/Last eligible signal/)).toHaveCount(0)
   const revisit = async () => {
     await button(page, "Harbor").click()
     await expect(page.getByText(/Awaiting dispatch/)).toBeVisible()
     await button(page, "Bay").click()
   }
+  monitoring.status = "interrupted"
+  await revisit()
+  await expect(desk.getByText(/Leader check incomplete/)).toBeVisible()
+  await expect(background).toHaveCount(0)
+  monitoring.status = "current"
   independent.ready = false
   await revisit()
   await expect(desk.getByText(/Automatic copy unavailable/)).toBeVisible()

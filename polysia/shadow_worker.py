@@ -9,7 +9,7 @@ from time import monotonic, sleep
 
 import psycopg
 
-from polysia.foundation import MaintenanceActive, connect, require_nontrading
+from polysia.foundation import MaintenanceActive, connect
 from polysia import diagnostics, joint_forward, shadow_match_worker
 from polysia.shadow_public import poll
 from polysia.errors import EngineUnavailable, MatchConflict, MatchInterrupted
@@ -55,7 +55,6 @@ def scheduled_poll(row, deadline, stopping=None):
 
 
 def subscriptions():
-    require_nontrading()
     with connect() as db:
         return db.execute("SELECT id,(state->>'generation')::integer,false FROM shadow_runs "
                           "WHERE state->>'supervised'='true' UNION ALL "

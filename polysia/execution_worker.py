@@ -1,4 +1,4 @@
-"""One supervised immediate-order queue. This qualification transport cannot leave loopback."""
+"""One supervised immediate-order queue. Default execution cannot leave loopback."""
 from contextlib import contextmanager
 import os
 import socket
@@ -8,18 +8,21 @@ from threading import Event, Thread
 from uuid import uuid4
 
 from polysia import execution, execution_host as host
-from polysia.foundation import installed_release, require_nontrading
+from polysia.foundation import connect, installed_release, live_profile, order_capability
 
 
-def require_disconnected():
-    require_nontrading()
-    execution.require({name for _,name in socket.if_nameindex()}=={"lo"},
-                      "This release requires a disconnected network namespace")
+def require_transport():
+    if live_profile():
+        with connect() as db:
+            execution.require(order_capability(db),"Live binding changed. Return to Shadow.")
+    else:
+        execution.require({name for _,name in socket.if_nameindex()}=={"lo"},
+                          "Only an isolated rehearsal can run in Shadow")
 
 
-def native_node(grant,secret,quote):
-    """Reuse the admitted signer's client and instrument for its complete, limited lifetime."""
-    require_disconnected()
+def native_node(grant,secret,quotes):
+    """Reuse the admitted signer's client across the exact reviewed instruments."""
+    require_transport()
     from nautilus_trader.adapters import polymarket as p
     from nautilus_trader.live import LiveNode
     from nautilus_trader.common import Environment
@@ -30,21 +33,22 @@ def native_node(grant,secret,quote):
         private_key=secret,api_key=keys.key,api_secret=keys.secret,passphrase=keys.passphrase,
         funder=grant.wallet,signature_type=p.PolymarketSignatureType.Poly1271,
         signer_type=p.PolymarketSignerType.Owner,max_retries=0,heartbeat_enabled=False,http_timeout_secs=3)
-    instrument = InstrumentId.from_str(quote.condition+"-"+quote.asset+".POLYMARKET")
+    instruments = {q.asset:InstrumentId.from_str(q.condition+"-"+q.asset+".POLYMARKET") for q in quotes}
+    execution.require(instruments and len(instruments)==len(quotes),"Check authorized outcomes")
     data = p.PolymarketDataClientConfig(
-        instrument_config=p.PolymarketInstrumentProviderConfig(load_ids=[instrument]),
+        instrument_config=p.PolymarketInstrumentProviderConfig(load_ids=list(instruments.values())),
         resolve_poll_enabled=False, subscribe_new_markets=False, update_instruments_interval_mins=None, http_timeout_secs=3)
     builder = LiveNode.builder("PolySia",TraderId("POLYSIA-001"),Environment.LIVE)
     builder = builder.add_data_client("POLYMARKET",p.PolymarketDataClientFactory(),data)
     builder = builder.with_delay_post_stop_secs(0).with_timeout_connection_secs(4)
     builder = builder.with_timeout_disconnection_secs(1).with_reconciliation(False)
     node = builder.add_exec_client("POLYMARKET",p.PolymarketExecutionClientFactory(),cfg).build()
-    return node, instrument
+    return node, instruments
 
 
 def supervise(root, stopping):
     import fcntl
-    require_disconnected()
+    require_transport()
     with (root/"supervisor").open("a") as leader:
         fcntl.flock(leader,fcntl.LOCK_EX | fcntl.LOCK_NB)
         from nautilus_trader.adapters import polymarket
@@ -105,7 +109,7 @@ def supervision():
             print("Order worker held. Check network isolation, ownership and the locked image.",flush=True)
 
     worker = Thread(target=supervise_orders,daemon=True)
-    if host.installed() and {name for _,name in socket.if_nameindex()}=={"lo"}:
+    if host.installed() and (live_profile() or {name for _,name in socket.if_nameindex()}=={"lo"}):
         worker.start()
     try:
         yield
@@ -117,6 +121,6 @@ def supervision():
 
 if __name__=="__main__":
     from polysia.execution_session import serve
-    require_disconnected()
+    require_transport()
     with socket.socket(fileno=int(sys.argv[2])) as console:
         serve(console,sys.argv[1],native_node)

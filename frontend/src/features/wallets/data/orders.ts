@@ -65,10 +65,23 @@ function terms(book: OrderBook, order: OrderTerms) {
 export function checkedOrders(subject: Subject, data: OrderBook) {
   verify(
     identical(data.subject, subject) &&
-      data.execution === "isolated" &&
+      (data.execution === "isolated" || data.execution === "live") &&
       new Set(data.records.map((r) => r.intent)).size === data.records.length
   )
   if (data.members.length) {
+    const scan = data.monitoring
+    if (scan)
+      verify(
+        data.automatic &&
+          ["pending", "current", "interrupted", "gap"].includes(scan.status) &&
+          scan.since_ms > 0 &&
+          scan.since_ms < data.expires_ms &&
+          (scan.through_ms === null
+            ? scan.status !== "current"
+            : scan.since_ms <= scan.through_ms && scan.through_ms < data.expires_ms) &&
+          (scan.last_signal_ms === null ||
+            (scan.since_ms < scan.last_signal_ms && scan.last_signal_ms < data.expires_ms))
+      )
     verify(
       new Set(data.members.map((m) => m.draft)).size === data.members.length &&
         new Set(data.members.map((m) => m.leader)).size === data.members.length

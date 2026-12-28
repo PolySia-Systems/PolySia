@@ -3,7 +3,6 @@
 The browser never supplies a book, leader observation, signing scope or settlement.
 Historical execution journals remain independently verifiable after a writer change.
 """
-from collections import defaultdict
 from dataclasses import dataclass
 from decimal import Decimal as D
 from operator import is_none
@@ -12,16 +11,19 @@ from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 from psycopg.types.json import Jsonb
-from pydantic import Field, TypeAdapter
+from pydantic import Field
 
 from polysia import account_access as access, pricing, strategy_policy as policy
 from polysia.draft_records import reviewed_draft
 from polysia.errors import Failure, WorkspaceError
 from polysia import shadow_match_worker
 from polysia.errors import EngineUnavailable
-from polysia.foundation import connect, database_instance, installed_release, require_nontrading
+from polysia.foundation import connect, database_instance, installed_release, order_capability, require_nontrading
 from polysia.lifetime import instance_stamp
-from polysia.execution_evidence import RouteCheck, dispatch_deadline, valid_dispatch
+from polysia.execution_evidence import (
+    RouteCheck, dispatch_deadline, valid_dispatch, Withheld, require, canonical_id,
+    TradeId, VenueHash, posting_reference, postings,
+)
 from polysia.execution_report import (
     DecisionTrace, ExecutionProgress, PriceBasis, ShadowReference, price_basis, progress, traces,
 )
@@ -32,15 +34,6 @@ from polysia.strategy_terms import terms_id
 from polysia.strategy_models import DraftInput
 from polysia.value_types import Address, Asset, Identifier, Name, ObservationId, SavedRevision, Strict
 from polysia.shadow_evidence import SourceClock, SourceTrade, TwoSidedBook
-
-
-class Withheld(ValueError):
-    """No new isolated dispatch is permitted."""
-
-
-def require(value, reason):
-    if not value:
-        raise Withheld(reason)
 
 
 ApprovedAssets = Annotated[list[Asset], Field(min_length=1, max_length=64)]
@@ -89,9 +82,6 @@ class Venue(Strict):
 
 def stamp(value):
     return format(value,"f")
-
-
-VenueHash = Annotated[str, Field(pattern="^0x[0-9a-f]{64}$")]
 
 
 class PostedDebit(Strict):
@@ -213,6 +203,7 @@ def verify_ownership(a,identity,subject,owner,grant):
             "Different account or grant")
     if isinstance(grant,ImmediateMandate):
         require(a.get("environment")=="provider" and a.get("run")==grant.run
+                and a.get("live") is grant.live
                 and a["generation"]==grant.generation, "Different account or grant")
         if a["origin"]=="manual":
             require(grant.manual and "draft" not in a, "Different account or grant")
@@ -234,6 +225,8 @@ def replaceable_permission(db, peer, subject, row, maximum, mandate, run, next_g
     if stopped or policy_data.get("environment")!="provider":
         return None
     prior = ImmediateMandate.model_validate(policy_data)
+    if bool(prior.live)!=order_capability(db):
+        return None
     if (not paused and time_ns()//1_000_000 < prior.expires_ms
             or prior.session!=row.session or prior.signer!=row.signer or prior.wallet!=row.wallet
             or generation!=prior.generation or next_generation<=generation
@@ -270,16 +263,18 @@ def replaceable_permission(db, peer, subject, row, maximum, mandate, run, next_g
 
 
 def provision(peer,subject,*,verify=None,replaces=None):
-    require_nontrading()
     supplied = peer.mandate(subject)
     # A peer may return a previously validated model with a mutated asset list.
     if isinstance(supplied, ImmediateMandate):
         grant = ImmediateMandate.model_validate(supplied.model_dump())
         require(peer.ready_for_dispatch(subject, grant, installed_release()), "Writer qualification required")
     else:
+        require_nontrading()
         grant = Mandate.model_validate(supplied.model_dump() if isinstance(supplied, Mandate) else supplied)
     require(all(map(token_id, grant.assets)), "Invalid asset in isolated mandate")
     with connect() as db:
+        if isinstance(grant,ImmediateMandate):
+            require(bool(grant.live)==order_capability(db),"Different execution profile")
         row = authority(db,peer,subject,lock=True)
         require((grant.wallet,grant.signer,grant.session)==(row.wallet,row.signer,row.session)
                 and peer.owns(grant), "Separate isolated mandate required")
@@ -347,23 +342,6 @@ def usage(db,wallet):
     rows = db.execute("""SELECT id::text, draft::text, status, reserve, approved FROM execution_intents
                          WHERE wallet=%s AND status<>'withheld' ORDER BY id""",(wallet,)).fetchall()
     return rows, postings(db, wallet)
-
-
-def postings(db, wallet, intent=None):
-    """Last posting wins within the original intent and trade, in journal order."""
-    query = """SELECT intent::text,reference,evidence,
-                    (SELECT i.approved->>'environment' FROM execution_intents i WHERE i.id=e.intent)
-               FROM execution_events e
-               WHERE wallet=%s AND intent IS NOT NULL AND evidence->>'kind' IN ('fill','settled','void')"""
-    params = (wallet,)
-    if intent is not None:
-        query += " AND intent=%s"
-        params = (wallet, intent)
-    fills = defaultdict(dict)
-    for key, reference, event, environment in db.execute(query + " ORDER BY seq", params):
-        require(reference == posting_reference(event,provider=environment=="provider"), "Invalid posting reference")
-        fills[key][event["trade"]] = event
-    return fills
 
 
 def commitment(intent,reserve,fills):
@@ -729,6 +707,7 @@ def entry_opening(lots, asset, draft, digest, retained):
 class ImmediateMandate(Mandate):
     """Separate permission for spend-limited buys, never derived from account read access."""
     environment: Literal["provider"]
+    live: Literal[True] = Field(default=None, exclude_if=is_none)
     revision: Annotated[str, Field(pattern="^[0-9a-f]{40}$")]
     run: Identifier
     manual: bool
@@ -921,7 +900,7 @@ def journal_grants(db,subject,owner,grant):
             WHERE wallet=%s AND evidence->>'kind'='provision' AND evidence->>'grant_revision'=%s
             AND evidence ? 'previous' ORDER BY seq DESC""",(subject.wallet,owner.operation)):
         earlier = ImmediateMandate.model_validate(previous)
-        require(earlier.reference not in grants and earlier.generation<grant.generation and
+        require(earlier.live is grant.live and earlier.reference not in grants and earlier.generation<grant.generation and
                 (earlier.wallet,earlier.session,earlier.signer)==(owner.wallet,owner.session,owner.signer),
                 "Unverified previous permission")
         grants[earlier.reference] = earlier
@@ -1028,6 +1007,7 @@ def exit_terms(entries, fills, grant, key, signal, quote, prior=None):
 def immediate_approval(db, peer, subject, instruction, identity, private, *, prior=None, authorization=None):
     """Rebuild the reviewed facts after the wallet lock. Only local attestations inside this lock."""
     (revision, _, paused, generation, stopped), owner, grant = authorization or immediate_state(db,peer,subject)
+    require(bool(grant.live)==order_capability(db),"Different execution profile")
     sale = isinstance(instruction,ManualSell) or isinstance(instruction,CopyBuy) and instruction.signal.side!="BUY"
     check_order_permission(peer, subject, grant, sale, paused, stopped)
     require(grant.generation == generation == peer.generation, "Changed writer")
@@ -1038,7 +1018,8 @@ def immediate_approval(db, peer, subject, instruction, identity, private, *, pri
             "Unqualified route or artifact")
     require(not grant.monitor or grant.monitor==writer, "Monitor requires a new writer review")
     require(not prior or prior.get("writer")==writer, "Previous writer requires reconciliation")
-    quote = ImmediateQuote.model_validate(peer.admission_snapshot(identity))
+    selected = instruction.signal.asset if isinstance(instruction,CopyBuy) else instruction.asset
+    quote = ImmediateQuote.model_validate(peer.admission_snapshot(identity,selected))
     venue = quote.model_dump(exclude_unset=True)
     book = venue["book"]
     asset, condition = quote.asset, condition_key(quote.condition)
@@ -1171,6 +1152,8 @@ def immediate_approval(db, peer, subject, instruction, identity, private, *, pri
                  condition=condition,tick=book["tick"],minimum=book["minimum"],neg_risk=quote.neg_risk,
                  protocol=quote.protocol,fee_rate=quote.fee_rate,time_in_force="IOC",
                  signed=dict(unit="shares" if sale else "pUSD",amount=stamp(principal)))
+    if grant.live:
+        fields["live"] = True
     approved = dict(fields, mode="live", environment="provider", subject=subject.model_dump(), wallet=subject.wallet,
                     run=grant.run, grant_revision=owner.operation, mandate=grant.reference, control=revision,
                     mandate_expires_ms=grant.expires_ms, writer=writer,
@@ -1186,7 +1169,6 @@ def immediate_approval(db, peer, subject, instruction, identity, private, *, pri
 def review_immediate(peer, subject, instruction, identity, *, review=None, clock=None, active=None, mandate=None,
                      observed_orders=None, corroboration=None):
     """Only a separately provisioned execution peer can request or accept a review."""
-    require_nontrading()
     require(canonical_id(identity), "Invalid client order identity")
     private = facts(peer, subject, corroboration=corroboration)
     with connect() as db:
@@ -1320,32 +1302,6 @@ def commit_dispatch(db, approved, intent, client_id, size, price, evidence):
            generation=approved["generation"],quantity=size,price=price),client_id)
 
 
-TradeId = Annotated[str, Field(pattern=r"^[a-zA-Z0-9._:-]{1,120}$")]
-_trade = TypeAdapter(TradeId)
-_identifier = TypeAdapter(Identifier)
-
-
-def canonical_id(value):
-    try:
-        return _identifier.validate_python(value) == value
-    except ValueError:
-        return False
-
-
-def posting_reference(row, *, provider=False):
-    # Trade IDs may contain colons. Reconstruct the whole key without splitting it.
-    venue = row["venue_order"]
-    if provider:
-        TypeAdapter(VenueHash).validate_python(venue)
-    else:
-        require(canonical_id(venue), "Invalid venue order")
-    try:
-        trade = _trade.validate_python(row["trade"])
-    except ValueError as exc:
-        raise Withheld("Invalid posting reference") from exc
-    return f"{row['kind']}:{venue}:{trade}"
-
-
 class NativeFill(Strict):
     trade_id: TradeId
     size: access.Money
@@ -1436,13 +1392,15 @@ def acknowledgment(db, subject, identity):
     return row[0] if row else None
 
 
-def captured_link(db, subject, identity):
+def captured_link(db, subject, identity, *, read_pending=False):
     dispatch = db.execute("""SELECT evidence->'native_client' FROM execution_events
         WHERE wallet=%s AND intent=%s AND reference=%s""",
         (subject.wallet,identity,"dispatch:"+identity)).fetchone()
     if dispatch and dispatch[0]:
         ack = acknowledgment(db,subject,identity)
         link = latest_link(db,subject,identity)
+        if read_pending and ack and not link:
+            return ack
         require(ack and link and all(link.get(k)==v for k,v in ack.items()), "Native result still pending")
         return link
 
@@ -1607,6 +1565,13 @@ def native_fills(approved, receipt):
     expected.extend(["OrderFilled"] * len(fills))
     if cancelled:
         expected.append("OrderCanceled")
+    if "recovered" in result:
+        # A recovered report must never impersonate a lost native event stream.
+        require(result["recovered"]=="authenticated_fak" and not events
+                and approved.get("environment")=="provider"
+                and all(fee==recovered_fee(order,size,price) for size,price,fee in trades.values()),
+                "Unverified recovered execution")
+        expected = []
     require(len(trades) == len(fills)
             and sum(fee for _, _, fee in trades.values()) <= D(approved["max_fee"])
             and events == expected and receipt.get("cancelled") is cancelled
@@ -1615,6 +1580,12 @@ def native_fills(approved, receipt):
     for values in trades.values():
         trade_cost(order, *values)
     return trades
+
+
+def recovered_fee(order, size, price):
+    """Locked taker schedule at dispatch. Actual cash change must independently agree."""
+    charge = size * D(order["fee_rate"]) * price * (1-price)
+    return charge.quantize(D("0.00001"),rounding="ROUND_DOWN")
 
 
 def verify_coverage(native, posted, terminal):

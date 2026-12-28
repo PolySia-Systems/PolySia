@@ -61,7 +61,7 @@ class Receiver(Peer):
         assert self.controls(subject) and draft in self.grant.strategies
         return self.venue
 
-    def admission_snapshot(self,_):
+    def admission_snapshot(self,_,asset=None):
         return self.venue.model_dump(exclude_unset=True)
 
     def accepts(self,subject,identity,generation,receive):
@@ -218,6 +218,46 @@ def stopped_provider(mixed, settled=False, inspect_receipt=None):
 
 
 class SignedOrder(TestCase):
+    def test_leader_coverage_advances_without_orders_and_fences_a_gap(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from polysia import execution_session as session
+        grant = SimpleNamespace(activation_ms=START)
+        now = START+5_000
+        runner = session.Session.__new__(session.Session)
+        runner.continuity,runner.coverage = {},None
+        def scan():
+            return runner.scan(grant,{},[],set(),False)
+        with patch.object(session,"now",side_effect=lambda:now),patch.object(session,"signals") as signals, \
+                patch.object(session,"connect",side_effect=AssertionError("idle scan must not write")):
+            signals.return_value = {}
+            self.assertIsNone(runner.coverage)
+            for _ in range(2):
+                scan()
+                self.assertEqual((runner.coverage.status,runner.coverage.through_ms),("current",now))
+                self.assertIsNone(runner.coverage.last_signal_ms)
+                now += 5_000
+            for issue in (TimeoutError(),run.Withheld("Incomplete leader window")):
+                signals.side_effect = issue
+                with self.assertRaises(type(issue)):
+                    scan()
+                self.assertEqual((runner.coverage.status,runner.coverage.through_ms),("interrupted",START+10_000))
+                now += 5_000
+            signals.side_effect = None
+            signals.return_value = {"member":SimpleNamespace(source_ms=START+12_000)}
+            scan()
+            self.assertEqual(runner.coverage.last_signal_ms,START+12_000)
+            now += run.pricing.MAX_DELAY_MS
+            signals.return_value = {}
+            scan()
+            self.assertEqual((runner.coverage.through_ms,runner.coverage.last_signal_ms),(now,START+12_000))
+            now += run.pricing.MAX_DELAY_MS+1
+            for _ in range(2):
+                with self.assertRaises(run.Withheld):
+                    scan()
+                self.assertEqual(runner.coverage.status,"gap")
+            self.assertEqual(signals.await_count,6)
+
     def test_batch_selects_authorized_sale_before_a_paused_or_superseded_buy(self):
         from types import SimpleNamespace
         from polysia.execution_session import next_trade
@@ -1100,6 +1140,9 @@ class Execution(TestCase):
     def test_native_stream_repeats_a_trade_without_double_posting(self):
         self.native_settlement("stream")
 
+    def test_native_acknowledgment_survives_exit_before_terminal_capture(self):
+        self.native_settlement("interrupted")
+
     def native_settlement(self,response):
         from datetime import datetime
         import json
@@ -1124,16 +1167,22 @@ class Execution(TestCase):
         run.review_immediate(peer,subject,instruction,intent,review=proof)
         with TemporaryDirectory() as folder:
             output = Path(folder)/"receipt"
-            subprocess.run([sys.executable,"-m","tests.native_receiver",intent,response,str(output)],
-                           stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=22,check=True)
+            interrupted = response=="interrupted"
+            child = subprocess.run([sys.executable,"-m","tests.native_receiver",intent,response,str(output)],
+                                   stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=22)
+            self.assertEqual(child.returncode,79 if interrupted else 0)
             data = json.loads(output.read_text())
         self.assertEqual((len(data["attempts"]),data["readbacks"],data["unresolved"]),
-                         (1,1 if response=="recovered" else 0,False))
+                         (1,1 if response=="recovered" else 0,interrupted))
         with connect() as db:
             native = run.latest_link(db,subject,intent)
+            if interrupted:
+                self.assertIsNone(native)
+                native = run.acknowledgment(db,subject,intent)
             self.assertIsNotNone(native)
             self.assertEqual((native["review"],native["venue_order"]),(proof,data["venue"]))
-            self.assertEqual(run.native_fills(approved,native),{data["trade"]:(D(10),D(".50"),D(".025"))})
+            if not interrupted:
+                self.assertEqual(run.native_fills(approved,native),{data["trade"]:(D(10),D(".50"),D(".025"))})
             self.assertEqual(run.original(db,subject,intent)[0],"uncertain")
         # A native fee and fill are not proof of settlement. No second send on restart.
         with self.assertRaisesRegex(run.Withheld,"Unresolved"):
@@ -1160,6 +1209,8 @@ class Execution(TestCase):
             path = request.url.path
             if path=="/data/trades":
                 self.assertEqual(request.url.params.get("asset_id"),"8090")
+                self.assertLess(int(request.url.params["after"]),moment)
+                self.assertGreater(int(request.url.params["before"]),moment)
             return httpx.Response(200,json={
                 "/public-profile":dict(proxyWallet=wallet),
                 "/auth/derive-api-key":dict(apiKey="fixture",passphrase="fixture",secret="dGVzdA=="),
@@ -1201,6 +1252,8 @@ class Execution(TestCase):
                          action="reconcile",mandate=peer.grant.reference),provider=provider,active=lambda:True)
         for mode,expected in (("wrong","uncertain"),("old","uncertain"),("cash","settling"),
                               ("late","settling"),("complete","closed"),("repeat","closed")):
+            if interrupted and expected=="settling":
+                expected = "uncertain"
             with self.subTest(mode=mode):
                 if mode=="late" and response=="recovered":
                     changed = provider.change(access.Decision(**subject.model_dump(),operation=owner.operation,
@@ -1216,6 +1269,10 @@ class Execution(TestCase):
                     self.assertEqual(run.original(db,recorded,intent)[0],expected)
         with connect() as db:
             self.assertEqual(run.original(db,recorded,intent)[0],"closed")
+            if interrupted:
+                result = run.latest_link(db,subject,intent)["result"]
+                self.assertEqual((result["events"],result["recovered"]),([],"authenticated_fak"))
+                self.assertEqual(D(result["fills"][0]["fee"]),D("0.025"))
             self.assertEqual(run.postings(db,subject.wallet)[intent][data["trade"]]["kind"],"settled")
             self.assertEqual(db.execute("""SELECT evidence->>'kind',count(*) FROM execution_events
                 WHERE intent=%s AND evidence->>'kind' IN ('acknowledged','native','fill','settled')
@@ -1291,6 +1348,19 @@ class Execution(TestCase):
                 shares="2",matched=when,updated=when,fee_rate_bps="50")
         venue, manual, outside = ref(),ref(),ref()
         lines = [leg(venue),leg(venue,"leg-2"),leg(manual),leg(outside)]
+        from types import SimpleNamespace
+        from datetime import datetime
+        grant = SimpleNamespace(wallet=wallet,credentials=SimpleNamespace(key="owner"))
+        resting = lines[-1].model_copy(update=dict(role="MAKER",condition="market"))
+        proof = dict(id=outside,order_type="GTC",owner="owner",maker_address=wallet,
+            asset_id="77",side="BUY",price=D(".5"),size_matched=D(2),original_size=D(3),
+            condition_id="market",created_at=datetime.fromisoformat(when),status="LIVE")
+        self.assertTrue(ledger.resting_maker(resting,SimpleNamespace(**proof),grant))
+        for change in (dict(id=manual),dict(owner="other"),dict(maker_address="different"),
+                       dict(order_type="FAK"),dict(status="REJECTED"),dict(condition_id="another"),
+                       dict(price=D(".49")),dict(size_matched=D(1))):
+            self.assertFalse(ledger.resting_maker(resting,SimpleNamespace(**(proof|change)),grant))
+        self.assertFalse(ledger.resting_maker(lines[-1],SimpleNamespace(**proof),grant))
         draft = self.drafts[0]
         with connect() as db, db.transaction(force_rollback=True):
             for copy,order in ((True,venue),(False,manual)):

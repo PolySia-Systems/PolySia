@@ -9,11 +9,10 @@ import psycopg
 
 from polysia import execution as orders
 from polysia.errors import WorkspaceError
-from polysia.foundation import connect, database_instance, require_nontrading
+from polysia.foundation import connect, database_instance, live_profile, order_capability
 
 
 def supervise(target, operation, *, revision=None, installation=None, pause=False):
-    require_nontrading()
     with connect() as db:
         orders.intervention_lock(db)
         current = database_instance(db)
@@ -65,8 +64,11 @@ def prepare(options):
     from polysia import execution_host as host
     scope = host.Scope.model_validate(options)
     scope.check()
+    with connect() as db:
+        orders.require(order_capability(db)==live_profile(),"Check the installed execution profile")
     writer = host.writer_session(host.WRITER)
     orders.require(sys.stdin.isatty() and writer, "A protected worker terminal is required")
+    print("LIVE · Orders can spend real funds." if live_profile() else "ISOLATED · No external orders.")
     print("Private signing key controls funds. Existing owner only. No provider permission will be created.")
     print("The worker forgets the key on expiry or shutdown. An independent owner review is still required.")
     print(scope.model_dump_json())
@@ -88,6 +90,13 @@ def prepare(options):
 
 
 def main():
+    if sys.argv[1:]==["profile"]:
+        with connect() as db:
+            orders.require(not db.execute("""SELECT 1 FROM execution_accounts WHERE NOT stopped
+                UNION ALL SELECT 1 FROM execution_intents WHERE status NOT IN ('closed','withheld')
+                OR reserve<>0 LIMIT 1""").fetchone(),"Stop and reconcile the earlier account first")
+            print(database_instance(db))
+        return
     if sys.argv[1:2]==["prepare"]:
         parser = argparse.ArgumentParser(description="Prepare one short-lived owner signing scope in the worker.")
         for field in ("wallet","slug","asset","maximum","fees","per_order"):
@@ -96,7 +105,12 @@ def main():
             parser.add_argument("--"+field,type=int,required=True)
         for field in ("manual","automatic","reductions"):
             parser.add_argument("--"+field,action="store_true")
-        return prepare(vars(parser.parse_args(sys.argv[2:])))
+        parser.add_argument("--also",nargs=3,action="append",default=[],metavar=("SLUG","OUTCOME","ASSET"),
+                            help="Include another exact outcome under the same wallet ceilings. Up to seven.")
+        values = vars(parser.parse_args(sys.argv[2:]))
+        values["additional"] = [dict(slug=slug,outcome=int(outcome),asset=asset)
+                                for slug,outcome,asset in values.pop("also")]
+        return prepare(values)
     parser = argparse.ArgumentParser(description="Inspect or pause delegated entries. No trading rights.")
     parser.add_argument("action", choices=["inspect","pause"])
     parser.add_argument("--target", type=UUID, required=True, help="Mandate reference from Accounts.")

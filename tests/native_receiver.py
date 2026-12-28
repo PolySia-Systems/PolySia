@@ -182,7 +182,7 @@ def run(identity, response, path):
     with connect() as db:
         approval, = db.execute("SELECT approved FROM execution_intents WHERE id=%s", (identity,)).fetchone()
     with ThreadingHTTPServer(("127.0.0.1",0), Venue) as peer:
-        peer.identity, peer.response = identity, response
+        peer.identity, peer.response = identity, "stream" if response=="interrupted" else response
         peer.published = Event()
         peer.attempts, peer.closed, peer.readbacks = [], Event(), 0
         Thread(target=peer.serve_forever,daemon=True).start()
@@ -213,6 +213,14 @@ def run(identity, response, path):
         from polysia.errors import MatchConflict
         peer.refused = False
         class OneInstruction(ImmediateOrders):
+            def on_order_accepted(self,event):
+                super().on_order_accepted(event)
+                if response=="interrupted":
+                    import os
+                    Path(path).write_text(json.dumps(dict(attempts=peer.attempts,readbacks=peer.readbacks,
+                        venue=peer.accepted,trade=peer.trade,unresolved=True)))
+                    os._exit(79)
+
             def on_start(self):
                 try:
                     super().on_start()

@@ -55,7 +55,7 @@ export function useConnections(id: string | null, select: (id: string | null) =>
     [id]
   )
   const busy = checking || action.isPending
-  async function enroll(key: string, replacing: boolean, delegated: boolean) {
+  async function enroll(key: string, replacing: boolean, delegated: boolean, hours: 1 | 4) {
     if (busy || attempt.current || scope?.mode !== "provider" || (replacing && !row)) return
     const operation = crypto.randomUUID()
     attempt.current = operation
@@ -65,7 +65,7 @@ export function useConnections(id: string | null, select: (id: string | null) =>
     try {
       let duplicate: string | undefined
       const saved = await api
-        .connect(scope.lifetime, operation, key, replacing ? row : undefined, delegated)
+        .connect(scope.lifetime, operation, key, replacing ? row : undefined, delegated, hours)
         .catch((error: unknown) => {
           duplicate = api.duplicate(error)
           return undefined

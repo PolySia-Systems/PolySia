@@ -90,7 +90,7 @@ export function Orders({ subject }: { subject: Subject }) {
         ? "All leaders held. No new copy entries or exits."
         : book.paused
           ? "Entries paused. Only eligible exits under the original rules may run."
-          : book.observed
+          : book.observed && book.monitoring?.status === "current"
             ? "This worker can process eligible signals with the browser closed."
             : "Automatic copy requires a current wallet and signal snapshot."
   const waiting = unknown && !book.records.some((r) => r.intent === unknown)
@@ -143,14 +143,18 @@ export function Orders({ subject }: { subject: Subject }) {
       className="grid gap-4 p-4 border-t wrap-anywhere tabular-nums min-w-0 @min-[56rem]:col-span-2"
     >
       <div className="flex flex-wrap gap-3 justify-between items-center">
-        <h2>Account orders · No real funds</h2>
+        <h2>
+          Account orders · {book.execution === "live" ? "Live · Real funds" : "No real funds"}
+        </h2>
         <span className="text-warning font-semibold" role="status">
           {book.stopped
             ? "Account stopped"
             : book.paused
               ? "Account increases paused"
               : book.ready
-                ? "Isolated execution · Live off"
+                ? book.execution === "live"
+                  ? "Live · Permission active"
+                  : "Isolated execution · Live off"
                 : "Writer unavailable · Increases held"}
         </span>
       </div>
@@ -187,7 +191,7 @@ export function Orders({ subject }: { subject: Subject }) {
           className="w-fit"
           onClick={() => {
             const report = {
-              environment: "isolated",
+              environment: book.execution,
               currency: "pUSD",
               wallet: subject.wallet,
               installation: subject.lifetime,
@@ -199,6 +203,8 @@ export function Orders({ subject }: { subject: Subject }) {
               perOrder: book.per_order,
               lastSkipped: book.skipped ?? null,
               observed: book.observed ?? null,
+              workerReady: book.ready,
+              monitoring: book.monitoring ?? null,
               paused: book.paused,
               stopped: book.stopped,
               committed: incomplete ? null : book.committed,
@@ -248,12 +254,39 @@ export function Orders({ subject }: { subject: Subject }) {
             Builder.
           </p>
           {book.automatic && <p role="status">{copyStatus}</p>}
-          {book.automatic && !book.stopped && (!book.paused || book.observed) && (
-            <p>
-              {book.observed
-                ? "Last verified wallet and signal snapshot · " + book.observed
-                : "Current signal coverage unavailable. Check the worker and feed."}
-            </p>
+          {book.automatic && !book.stopped && (
+            <div>
+              <p>
+                {book.observed
+                  ? "Wallet checked · " + book.observed
+                  : "Current wallet snapshot unavailable."}
+              </p>
+              {book.monitoring?.through_ms && (
+                <p>
+                  All leaders checked from {time(book.monitoring.since_ms)} through{" "}
+                  {time(book.monitoring.through_ms)}.
+                </p>
+              )}
+              {book.monitoring?.last_signal_ms && (
+                <p>Last eligible signal · {time(book.monitoring.last_signal_ms)}</p>
+              )}
+              {book.monitoring?.status === "gap" ? (
+                <p role="alert">
+                  Monitoring gap since{" "}
+                  {time(book.monitoring.through_ms ?? book.monitoring.since_ms)}. No automatic
+                  catch-up. Check open orders, pause entries and review a new permission.
+                </p>
+              ) : book.monitoring?.status === "interrupted" ? (
+                <p role="status">
+                  Leader check incomplete. Waiting for all feeds to catch up. Check the worker
+                  before relying on coverage.
+                </p>
+              ) : (
+                !book.monitoring?.through_ms && (
+                  <p>Leader coverage unverified. Check the worker and feed.</p>
+                )
+              )}
+            </div>
           )}
           {book.skipped && (
             <p>
@@ -438,7 +471,10 @@ export function Orders({ subject }: { subject: Subject }) {
           </p>
           <p>
             Closing this page does not withdraw approval. A stop can release an unsent reservation
-            only before dispatch is committed. No real money is used.
+            only before dispatch is committed.{" "}
+            {book.execution === "live"
+              ? "Approval can spend real funds."
+              : "No real money is used."}
           </p>
           <div className="flex gap-2 flex-wrap">
             <Button
@@ -448,7 +484,7 @@ export function Orders({ subject }: { subject: Subject }) {
               }
               onClick={() => commit.run(proposal)}
             >
-              Approve order
+              {book.execution === "live" ? "Approve Live order" : "Approve order"}
             </Button>
             <Button variant="outline" onClick={() => discard()}>
               Discard review

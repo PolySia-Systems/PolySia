@@ -25,8 +25,8 @@ export function FundingReview(props: Props) {
           <h3>One account · One spending limit</h3>
           <p>
             Review fixed entries and saved exit rules for one or more leaders. Real trading requires
-            a qualified writer, verified funding, regional eligibility and a separate mandate. Live
-            is off. Shared Forward uses simulated cash and requires later-sale strategies.
+            a qualified writer, verified funding, regional eligibility and a separate mandate.
+            Shared Forward uses simulated cash and requires later-sale strategies.
           </p>
         </>
       )}
@@ -45,7 +45,7 @@ export function FundingReview(props: Props) {
             : "Review manual orders without a leader"}
       </Button>
       {opened && !props.saved && (
-        <p>Manual buys only. No leader or saved draft required. Live is off.</p>
+        <p>Manual orders require a separate review. No leader or saved draft required.</p>
       )}
       {opened && <Plan {...props} />}
     </section>
@@ -84,6 +84,22 @@ function Plan({ saved, drafts, reviewAccount }: Props) {
       />
       {s.wallet && !row && (
         <Alert>Access changed or expired. Check Accounts before continuing.</Alert>
+      )}
+      {row && s.capable && (
+        <div className="grid gap-2 rounded-lg border p-3">
+          <Label className="min-h-target">
+            <Checkbox checked={s.live} onCheckedChange={s.selectLive} />
+            Review Live permission for this wallet
+          </Label>
+          <p>
+            Owner signer <bdi>{row.signer}</bdi>
+          </p>
+          <p>
+            {s.live
+              ? "Live orders use real funds. Only the exact limits you confirm can apply."
+              : "Planning only. No new permission. Use Shadow to simulate with virtual funds."}
+          </p>
+        </div>
       )}
       {row && (
         <>
@@ -185,7 +201,8 @@ function Plan({ saved, drafts, reviewAccount }: Props) {
           {saved && (
             <Label className="min-h-target">
               <Checkbox checked={s.automatic} onCheckedChange={s.monitor} />
-              Copy new signals automatically · Isolated execution only
+              Copy new signals automatically ·{" "}
+              {s.live ? "Live" : s.capable ? "Plan only" : "Isolated execution only"}
             </Label>
           )}
           {!saved && (
@@ -222,8 +239,9 @@ function Plan({ saved, drafts, reviewAccount }: Props) {
           {evidence && (
             <div className="grid gap-2 rounded-lg border p-3" role="status">
               <strong>
-                Live disabled · {evidence.receipt.plan.maximum} pUSD proposed ·{" "}
-                {evidence.receipt.plan.fees} maximum fees
+                {s.live ? "Live review" : s.capable ? "Plan only" : "Live disabled"} ·{" "}
+                {evidence.receipt.plan.maximum} pUSD proposed · {evidence.receipt.plan.fees} maximum
+                fees
               </strong>
               {picks.map(({ saved: d, weight }) => (
                 <p key={d.id}>
@@ -255,13 +273,15 @@ function Plan({ saved, drafts, reviewAccount }: Props) {
                 <p>
                   Current wallet · {evidence.cash.order_limits.available} pUSD available after
                   commitments · Next buy capped at {evidence.cash.order_limits.debit_limit} pUSD
-                  including fees. Live is off.
+                  including fees.
                 </p>
               )}
               {!offer && !s.book && !accepted && !s.unresolved && (
                 <p>
                   No allocation reserved. No mandate or order created. A current host offer and an
                   available order worker are required.
+                  {s.live &&
+                    " Ask the host operator to verify the signer, selected market, limits and expiry."}
                 </p>
               )}
               <p>
@@ -271,7 +291,7 @@ function Plan({ saved, drafts, reviewAccount }: Props) {
           )}
           {accepted && original && (
             <section aria-label="Accepted mandate" className="grid gap-2 wrap-anywhere">
-              <strong>Order mandate accepted · Live off</strong>
+              <strong>Order mandate accepted · {original.live ? "Live" : "Live off"}</strong>
               <WalletAddress address={row.wallet} />
               <p>
                 Original decision · {accepted.plan.maximum} pUSD total · {accepted.plan.fees} pUSD
@@ -286,6 +306,11 @@ function Plan({ saved, drafts, reviewAccount }: Props) {
                   : "Manual only"}{" "}
                 · Expires {observationTime(original.expires_ms, "UTC", true)}
               </p>
+              {original.additional?.map((item) => (
+                <p key={item.asset}>
+                  {item.slug} · Outcome {item.outcome + 1} · Asset {item.asset}
+                </p>
+              ))}
               <p>
                 Version {original.generation} · Route {original.route} · Worker {original.writer} ·
                 Host pause {original.host_intervention ? "available" : "unavailable"}
@@ -358,7 +383,11 @@ function Plan({ saved, drafts, reviewAccount }: Props) {
               aria-label="Order mandate"
               className="grid gap-2 border-l-2 pl-3 wrap-anywhere"
             >
-              <h4>Isolated execution · No real funds</h4>
+              <h4>
+                {offer.live
+                  ? "Live permission · Real funds at risk"
+                  : "Isolated execution · No real funds"}
+              </h4>
               {offer.reductions && !offer.automatic && (
                 <p>
                   Each manual sale requires a separate approval. Only settled shares from a selected
@@ -392,6 +421,12 @@ function Plan({ saved, drafts, reviewAccount }: Props) {
                 Allow {saved ? (offer.manual ? "manual and copy" : "copy") : "manual"} buys of asset{" "}
                 {offer.asset} until {observationTime(offer.expires_ms, "UTC", true)}.
               </p>
+              {offer.additional?.map((item) => (
+                <p key={item.asset}>
+                  Same shared limits and expiry · {item.slug} · Outcome {item.outcome + 1} · Asset{" "}
+                  {item.asset}
+                </p>
+              ))}
               <p>
                 Version {offer.generation} · Route {offer.route} · Worker {offer.writer} · Host
                 pause {offer.host_intervention ? "available" : "unavailable"}
@@ -421,11 +456,15 @@ function Plan({ saved, drafts, reviewAccount }: Props) {
                   disabled={s.confirm.isPending || !s.canConfirm}
                   onClick={() => void s.confirm.run(evidence.receipt)}
                 >
-                  {offer.automatic
-                    ? "Confirm automatic copy"
-                    : evidence.receipt.replaces
-                      ? "Replace previous mandate"
-                      : "Confirm order mandate"}
+                  {offer.live
+                    ? offer.automatic
+                      ? "Confirm Live automatic copy"
+                      : "Confirm Live order mandate"
+                    : offer.automatic
+                      ? "Confirm automatic copy"
+                      : evidence.receipt.replaces
+                        ? "Replace previous mandate"
+                        : "Confirm order mandate"}
                 </Button>
               ) : (
                 <Alert>New buys held. Check restrictions and open orders in Accounts.</Alert>

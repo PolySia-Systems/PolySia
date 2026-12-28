@@ -471,7 +471,7 @@
             "items": {
               "$ref": "#/components/schemas/Holding"
             },
-            "maxItems": 100,
+            "maxItems": 520,
             "title": "Holdings",
             "type": "array"
           },
@@ -899,6 +899,11 @@
               }
             ],
             "title": "Groups"
+          },
+          "live": {
+            "const": true,
+            "title": "Live",
+            "type": "boolean"
           },
           "maximum": {
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
@@ -2547,6 +2552,15 @@
             "title": "Draft",
             "type": "string"
           },
+          "execution": {
+            "default": "isolated",
+            "enum": [
+              "isolated",
+              "live"
+            ],
+            "title": "Execution",
+            "type": "string"
+          },
           "fee": {
             "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
             "title": "Fee",
@@ -3937,6 +3951,23 @@
             "title": "Accounts",
             "type": "array"
           },
+          "execution": {
+            "anyOf": [
+              {
+                "enum": [
+                  "disabled",
+                  "isolated",
+                  "live",
+                  "unavailable"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Execution"
+          },
           "lifetime": {
             "format": "uuid",
             "title": "Lifetime",
@@ -5242,6 +5273,15 @@
             "title": "Delegated",
             "type": "boolean"
           },
+          "hours": {
+            "default": 1,
+            "enum": [
+              1,
+              4
+            ],
+            "title": "Hours",
+            "type": "integer"
+          },
           "key": {
             "maxLength": 66,
             "minLength": 64,
@@ -6188,6 +6228,36 @@
         "title": "InitialCapacity",
         "type": "object"
       },
+      "Instrument": {
+        "additionalProperties": false,
+        "properties": {
+          "asset": {
+            "pattern": "^[0-9]{1,78}$",
+            "title": "Asset",
+            "type": "string"
+          },
+          "outcome": {
+            "enum": [
+              0,
+              1
+            ],
+            "title": "Outcome",
+            "type": "integer"
+          },
+          "slug": {
+            "pattern": "^[a-z0-9][a-z0-9-]{0,159}$",
+            "title": "Slug",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "outcome",
+          "asset"
+        ],
+        "title": "Instrument",
+        "type": "object"
+      },
       "Inventory": {
         "additionalProperties": false,
         "properties": {
@@ -6611,6 +6681,15 @@
       "ManualLink": {
         "additionalProperties": false,
         "properties": {
+          "execution": {
+            "default": "isolated",
+            "enum": [
+              "isolated",
+              "live"
+            ],
+            "title": "Execution",
+            "type": "string"
+          },
           "fee": {
             "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
             "title": "Fee",
@@ -6962,6 +7041,67 @@
         "maximum": 4102444800000.0,
         "type": "integer"
       },
+      "Monitoring": {
+        "additionalProperties": false,
+        "properties": {
+          "attempted_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attempted Ms"
+          },
+          "last_signal_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Signal Ms"
+          },
+          "since_ms": {
+            "title": "Since Ms",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "current",
+              "interrupted",
+              "gap"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "through_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Through Ms"
+          }
+        },
+        "required": [
+          "status",
+          "since_ms",
+          "through_ms",
+          "last_signal_ms",
+          "attempted_ms"
+        ],
+        "title": "Monitoring",
+        "type": "object"
+      },
       "Movement": {
         "additionalProperties": false,
         "properties": {
@@ -7294,6 +7434,11 @@
             "title": "Original",
             "type": "string"
           },
+          "outside": {
+            "const": "resting_order",
+            "title": "Outside",
+            "type": "string"
+          },
           "price": {
             "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
             "title": "Price",
@@ -7425,7 +7570,10 @@
             "type": "string"
           },
           "execution": {
-            "const": "isolated",
+            "enum": [
+              "isolated",
+              "live"
+            ],
             "title": "Execution",
             "type": "string"
           },
@@ -7467,6 +7615,16 @@
             },
             "title": "Members",
             "type": "array"
+          },
+          "monitoring": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Monitoring"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "observed": {
             "anyOf": [
@@ -7558,7 +7716,7 @@
       },
       "OrderLimits": {
         "additionalProperties": false,
-        "description": "The isolated receiver attests cash, postings and inventory at a single version.",
+        "description": "The receiver attests cash, postings and inventory at a single version.",
         "properties": {
           "available": {
             "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
@@ -7568,6 +7726,15 @@
           "debit_limit": {
             "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
             "title": "Debit Limit",
+            "type": "string"
+          },
+          "execution": {
+            "default": "isolated",
+            "enum": [
+              "isolated",
+              "live"
+            ],
+            "title": "Execution",
             "type": "string"
           },
           "fee_limit": {
@@ -7593,7 +7760,7 @@
             "items": {
               "$ref": "#/components/schemas/Holding"
             },
-            "maxItems": 100,
+            "maxItems": 520,
             "title": "Uncommitted Shares",
             "type": "array"
           },
@@ -10175,7 +10342,6 @@
             "title": "Environment"
           },
           "live_enabled": {
-            "const": false,
             "title": "Live Enabled",
             "type": "boolean"
           },
@@ -10189,7 +10355,10 @@
             "type": "string"
           },
           "mode": {
-            "const": "shadow",
+            "enum": [
+              "shadow",
+              "live"
+            ],
             "title": "Mode",
             "type": "string"
           },
@@ -13219,8 +13388,17 @@
       },
       "SessionLimit": {
         "additionalProperties": false,
-        "description": "Expiring operator scope for one wallet session and instrument.",
+        "description": "Expiring operator scope for one wallet session and a finite list of outcomes.",
         "properties": {
+          "additional": {
+            "items": {
+              "$ref": "#/components/schemas/Instrument"
+            },
+            "maxItems": 7,
+            "minItems": 1,
+            "title": "Additional",
+            "type": "array"
+          },
           "asset": {
             "pattern": "^[0-9]{1,78}$",
             "title": "Asset",
@@ -13248,6 +13426,11 @@
           },
           "host_intervention": {
             "title": "Host Intervention",
+            "type": "boolean"
+          },
+          "live": {
+            "const": true,
+            "title": "Live",
             "type": "boolean"
           },
           "mandate": {
@@ -15365,6 +15548,19 @@
             "title": "Asset",
             "type": "string"
           },
+          "condition": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Condition"
+          },
           "fee_rate_bps": {
             "anyOf": [
               {
@@ -15387,6 +15583,18 @@
             "minLength": 1,
             "title": "Order",
             "type": "string"
+          },
+          "outside": {
+            "anyOf": [
+              {
+                "const": "resting_maker",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outside"
           },
           "price": {
             "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
@@ -15896,7 +16104,6 @@
             "type": "string"
           },
           "live_enabled": {
-            "const": false,
             "title": "Live Enabled",
             "type": "boolean"
           },
@@ -15910,7 +16117,10 @@
             "type": "string"
           },
           "mode": {
-            "const": "shadow",
+            "enum": [
+              "shadow",
+              "live"
+            ],
             "title": "Mode",
             "type": "string"
           },

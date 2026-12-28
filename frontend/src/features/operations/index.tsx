@@ -130,7 +130,13 @@ export default function Operations({
         <div className="grid gap-5 text-sm min-w-0 content-start">
           <Card as="section" className="grid gap-2 p-5">
             <h2>
-              {health && !s.health.error && !s.moved ? "Shadow · Live disabled" : "Mode unverified"}
+              {health && !s.health.error && !s.moved
+                ? health.live_enabled
+                  ? "Live available · Check account permissions"
+                  : health.mode === "live"
+                    ? "Live held · Verify the host and release"
+                    : "Shadow · Live disabled"
+                : "Mode unverified"}
             </h2>
             <p>
               {s.health.error ? "Last known revision" : "Running revision"} ·{" "}

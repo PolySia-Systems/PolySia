@@ -66,6 +66,9 @@ def commitment(row, events, venues):
                 orders.check_native_link(entry,approval,binding.venue_order)
                 require(not dispatched.get("native_client") or ack and ack.venue_order==binding.venue_order,
                         "Native order identity missing or changed")
+                if binding.result.recovered:
+                    require(ack and dispatched.get("native_client") and kind=="native",
+                            "Missing original adapter acceptance")
             native = orders.native_fills(approval, entry)
         elif kind in ("fill", "settled", "void"):
             trade = entry["trade"]
@@ -130,6 +133,9 @@ def commitment(row, events, venues):
     require(not correcting, "Missing dispute resolution.")
     require(native is not None and (latest or not fills), "Missing native or order receipt.")
     terminal = latest and latest["terminal"]
+    if binding and binding.result.recovered:
+        require(terminal and set(transactions)==set(native) and all(f["kind"]=="settled" for f in fills.values()),
+                "Incomplete recovered execution")
     require(not latest or (all(f["venue_order"] == latest["venue_order"] for f in fills.values())
             and D(latest["cumulative"]) == sum(D(f["quantity"]) for f in fills.values())),
             "Posted trades differ from order evidence.")

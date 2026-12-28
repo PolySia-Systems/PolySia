@@ -23,7 +23,8 @@ export async function connect(
   operation: string,
   key: string,
   replace?: Access,
-  delegated = false
+  delegated = false,
+  hours: 1 | 4 = 1
 ) {
   const { data } = await connectAccount({
     ...policy(),
@@ -32,6 +33,7 @@ export async function connect(
       operation,
       key,
       delegated,
+      ...(hours === 4 ? { hours } : {}),
       ...(replace
         ? {
             replace: {
@@ -206,9 +208,19 @@ export async function section(query: Query, signal: AbortSignal, expires: string
       )
     }
     for (const leg of trades) {
+      if (leg.outside)
+        verify(
+          leg.outside === "resting_maker" &&
+            leg.role === "MAKER" &&
+            leg.state === "CONFIRMED" &&
+            leg.transaction &&
+            leg.condition &&
+            !leg.receipt
+        )
       if (leg.receipt) {
         verify(
           leg.state === "CONFIRMED" &&
+            (leg.receipt.execution === "live" || leg.receipt.execution === "isolated") &&
             leg.role === "TAKER" &&
             (leg.side === "BUY" ||
               (!!leg.receipt.run &&
@@ -288,6 +300,10 @@ export async function section(query: Query, signal: AbortSignal, expires: string
       const sells = new Map<string, bigint>()
       let total = 0n
       for (const order of data.orders) {
+        if (order.outside)
+          verify(
+            order.outside === "resting_order" && ["GTC", "GTD"].includes(order.terms?.kind ?? "")
+          )
         const price = scaled(order.price),
           remaining = scaled(order.original) - scaled(order.matched)
         verify(price > 0n && price < sourceUnit && remaining > 0n)

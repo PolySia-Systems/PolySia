@@ -20,7 +20,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def nontrading_environment(environment):
     """Only deployment safety. This says nothing about a particular account or session."""
-    return (environment.get("POLYSIA_EXECUTION_MODE") in (None, "shadow")
+    return (not environment.get("POLYSIA_LIVE_BINDING")
+            and environment.get("POLYSIA_EXECUTION_MODE") in (None, "shadow")
             and environment.get("POLYSIA_LIVE_ENABLED", "false").lower() == "false")
 
 
@@ -269,7 +270,8 @@ def status_facts(state):
     revision = release.get("source_revision") if isinstance(release, dict) else None
     database = re.match(r"[0-9]+(?:\.[0-9]+)*", str(state.get("database", "")))
     schema = state.get("schema")
-    return [("Protection", "Shadow / Live disabled"),
+    return [("Protection", "Live capability · check wallet permissions" if state.get("live_enabled")
+             else "Live held" if state.get("mode")=="live" else "Shadow / Live disabled"),
             ("Database", f"PostgreSQL {database[0] if database else 'unknown'} / "
                          f"schema {schema if type(schema) is int else 'unknown'}"),
             ("Release", revision if isinstance(revision, str) and re.fullmatch(r"[a-f0-9]{40}", revision)
@@ -396,7 +398,7 @@ def _health_body(stream):
     return json.loads(raw)
 
 
-def status(project, port):
+def status(project, port, *, operational=False):
     connection = HTTPConnection("127.0.0.1", int(port), timeout=6)
     try:
         connection.request("GET", "/health")
@@ -411,11 +413,62 @@ def status(project, port):
     finally:
         connection.close()
     if (not isinstance(state, dict) or state.get("application") != "polysia"
-            or state.get("environment") != project or not nontrading_status(state)):
+            or state.get("environment") != project or not (nontrading_status(state) or
+                operational and state.get("mode")=="live" and type(state.get("live_enabled")) is bool)):
         return {"ready": False, "error": "unexpected_service"}
     if type(state.get("ready")) is not bool or state["ready"] != (response.status == 200):
         return {"ready": False, "error": "unexpected_http_response"}
     return state
+
+
+def select_profile(project,port,arguments):
+    """Recreate both runtime processes. No signing scope or consent is inherited."""
+    from workspace import preflight
+    if arguments not in (["live"],["shadow"]) or not sys.stdin.isatty():
+        raise InstallError("In a private host terminal choose execution profile live or execution profile shadow.")
+    live = arguments==["live"]
+    services = {}
+    preflight(project,"profile" if live else "reset",port,observed=services)
+    if not {"app","shadow-worker"}<=services.keys():
+        raise InstallError("Start the verified workspace before selecting a profile.")
+    mode, binding = arguments[0],""
+    if live:
+        if (re.search(r"(?:^|[-_])(?:ci|qa|dev|restore|test|sample|recovery)(?:$|[-_])",project)
+                or project.startswith("polysia-r-") or os.getenv("CI")
+                or any(k.startswith("POLYSIA_TEST_") for k in os.environ)):
+            raise InstallError("Live is unavailable in this environment.")
+        observed = status(project,port)
+        if not observed.get("ready") or not nontrading_status(observed):
+            raise InstallError("Start from a healthy Shadow installation.")
+        revision = (ROOT/"polysia/release.txt").read_text(encoding="ascii").strip()
+        if observed["release"]["source_revision"]!=revision:
+            raise InstallError("The installed release changed.")
+        lifetime = compose(project,"exec","-T","app","python","-m","polysia.execution_operator",
+                           "profile",capture=True,timeout=15).strip()
+        if not re.fullmatch(r"[a-f0-9-]{36}",lifetime):
+            raise InstallError("Unverified installation.")
+        binding = lifetime+"@"+revision
+        present("Live capability",f"{project} · {binding}. Requires separate financial authorization and approval.")
+        print("Switching restarts both services and ends active sessions. Reconnect only after verification.")
+        if input("Type the project and final eight installation characters to authorize this change: ") != (
+                project+" "+lifetime[-8:]):
+            raise InstallError("Cancelled. The profile was not changed.")
+    elif not services["db"]["State"]["Running"]:
+        # A stopped Live installation must be recoverable without starting its old writer.
+        compose(project,"up","-d","--wait","--no-recreate","--no-build","--pull","never","db")
+        preflight(project,"profile",port)
+    env = dict(os.environ,POLYSIA_EXECUTION_MODE=mode,POLYSIA_LIVE_ENABLED=str(live).lower(),
+               POLYSIA_LIVE_BINDING=binding)
+    # A failed switch must not leave the previous writer serving old sessions.
+    compose(project,"stop","shadow-worker")
+    subprocess.run([*compose_args(project,ROOT),"up","-d","--wait","--no-deps","--no-build",
+                    "--pull","never","--force-recreate","app","shadow-worker"],
+                   cwd=ROOT,env=env,timeout=180,check=True)
+    current = status(project,port,operational=True)
+    if not (current.get("ready") and current.get("mode")==mode and current.get("live_enabled") is live):
+        raise InstallError("Profile not verified. Stop the worker and return to Shadow.")
+    present("Profile",f"{mode}. No account was authorized. Review account access before continuing.")
+    return 0
 
 
 def main():
@@ -440,7 +493,7 @@ def main():
     owner = sub.add_parser("owner", help="Issue a one-time sign-in code or revoke workspace sessions.")
     owner.add_argument("operation", choices=("issue", "revoke"))
     monitoring.add_argument("operation", choices=("start", "stop"))
-    sub.add_parser("execution", add_help=False, help="Inspect, pause or prepare a disconnected worker scope.")
+    sub.add_parser("execution", add_help=False, help="Manage worker scopes or select profile live or shadow.")
     sub.add_parser("reads", add_help=False, help="Inspect and manage public read limits. Use reads --help.")
     shadow = sub.add_parser("shadow", add_help=False,
                             help="Manage persisted Shadow runs. Use shadow --help for commands.")
@@ -477,7 +530,7 @@ def dispatch(args, project, port):
         case "status":
             view = None if args.json else terminal(project)
             with view.phase("Read workspace health") if view else nullcontext():
-                state = status(project, port)
+                state = status(project, port,operational=True)
             if args.json:
                 print(json.dumps(state, sort_keys=True))
             elif view and state["ready"]:
@@ -485,7 +538,8 @@ def dispatch(args, project, port):
             elif state["ready"]:
                 database = re.match(r"[0-9]+(?:\.[0-9]+)*", str(state.get("database", "")))
                 schema = state.get("schema")
-                present("OK", f"HTTP ready | Shadow | PostgreSQL {database[0] if database else 'unknown'} "
+                mode = status_facts(state)[0][1] if state.get("mode")=="live" else "Shadow"
+                present("OK", f"HTTP ready | {mode} | PostgreSQL {database[0] if database else 'unknown'} "
                         f"| schema {schema if isinstance(schema, int) else 'unknown'}")
             else:
                 reason = state.get("error")
@@ -521,12 +575,20 @@ def dispatch(args, project, port):
                           *args.arguments, capture=True, timeout=30), end="")
         case "shadow" | "execution":
             from workspace import one_off, preflight
+            if args.action=="execution" and args.arguments[:1]==["profile"]:
+                return select_profile(project,port,args.arguments[1:])
             if args.action=="execution" and args.arguments[:1]==["prepare"]:
                 observed = {}
-                preflight(project,"running",port,observed=observed)
+                preflight(project,"prepare",port,observed=observed)
                 worker = observed["shadow-worker"]
-                if worker["HostConfig"]["NetworkMode"]!="none" or not sys.stdin.isatty():
-                    raise InstallError("Preparation requires a disconnected worker and a private terminal.")
+                live = "POLYSIA_LIVE_ENABLED=true" in worker["Config"]["Env"]
+                profiles = {tuple(sorted(v for v in observed[k]["Config"]["Env"]
+                            if v.startswith(("POLYSIA_EXECUTION_MODE=","POLYSIA_LIVE_"))))
+                            for k in ("app","shadow-worker")}
+                if (len(profiles)!=1 or not sys.stdin.isatty()
+                        or not live and worker["HostConfig"]["NetworkMode"]!="none"
+                        or live and status(project,port,operational=True).get("live_enabled") is not True):
+                    raise InstallError("Use a disconnected worker or the approved Live profile and a private terminal.")
                 subprocess.run(["docker","exec","-it",worker["Id"],"python","-m",
                                 "polysia.execution_operator",*args.arguments],cwd=ROOT,check=True,timeout=120)
                 return 0

@@ -14,7 +14,7 @@ from pydantic import Field
 from polysia import account_access as access, execution, execution_orders as orders
 from polysia.errors import WorkspaceError, unique_pairs
 from polysia.execution import require
-from polysia.foundation import connect, installed_release
+from polysia.foundation import connect, installed_release, live_profile
 from polysia.value_types import Address, Identifier, Strict
 
 
@@ -54,7 +54,7 @@ def installed():
 
 def read(key, section):
     """Query the process holding this session. There is no disk replay or writable command."""
-    require(execution.canonical_id(key) and section in ("permission","wallet"), "Invalid host reference")
+    require(execution.canonical_id(key) and section in ("permission","wallet","monitor"), "Invalid host reference")
     try:
         with socket.socket(socket.AF_UNIX) as channel:
             channel.settimeout(.25)
@@ -68,22 +68,26 @@ def read(key, section):
         raise ValueError("Current host evidence unavailable") from error
 
 
-class Scope(orders.MarketSelection):
+class Scope(orders.Instrument):
     """Local operator ceilings. The workspace owner still has to approve the exact mandate."""
     wallet: Address
-    asset: execution.Asset
+    additional: Annotated[list[orders.Instrument],Field(max_length=access.SCOPE_LIMIT-1)] = Field(default_factory=list)
     maximum: access.Money
     fees: access.Money
     per_order: access.Money
     entries: Annotated[int,Field(ge=1,le=64)]
-    minutes: Annotated[int,Field(ge=1,le=60)]
+    minutes: Annotated[int,Field(ge=1,le=240)]
     manual: bool
     automatic: bool
     reductions: bool
 
     def check(self):
+        instruments = [self,*self.additional]
         require((self.manual or self.automatic)
-                and execution.token_id(self.asset) and D(self.maximum)>=D(self.per_order)>0
+                and len({item.asset for item in instruments})==len(instruments)
+                and len({(item.slug,item.outcome) for item in instruments})==len(instruments)
+                and all(execution.token_id(item.asset) for item in instruments)
+                and D(self.maximum)>=D(self.per_order)>0
                 and D(self.fees)<=D(self.maximum),"Check instrument, actions and ceilings")
 
 
@@ -97,6 +101,15 @@ class Permission(Strict):
     maximum: access.Money
     fees: access.Money
     limit: orders.SessionLimit
+
+
+class Scan(Strict):
+    wallet: Address
+    operation: Identifier
+    writer: Identifier
+    mandate: Identifier
+    route: Identifier
+    coverage: orders.Monitoring
 
 
 class Observation(Strict):
@@ -114,11 +127,15 @@ class Observation(Strict):
     cash: access.Money
     usable: access.Money
     reserved: access.Money
-    orders: Annotated[list[access.OpenOrder], Field(max_length=512)]
-    holdings: Annotated[list[access.Holding], Field(max_length=100)]
+    orders: Annotated[list[access.OpenOrder], Field(max_length=access.OPEN_ORDER_LIMIT)]
+    holdings: access.DecisionHoldings
     debited: Annotated[list[execution.PostedDebit], Field(max_length=8192)]
     quote: execution.ImmediateQuote | None
+    additional: Annotated[list[execution.ImmediateQuote],Field(max_length=access.SCOPE_LIMIT-1)] = Field(default_factory=list)
     signals: dict[Identifier,execution.SourceTrade | execution.SourceClock]
+
+    def quotes(self):
+        return ([self.quote] if self.quote else []) + self.additional
 
 
 def permission(row, lifetime):
@@ -142,7 +159,8 @@ class Host:
     def offer(self,row,plan):
         try:
             proof = permission(row,plan.subject.lifetime)
-            if (D(plan.maximum)<=D(proof.maximum) and D(plan.fees)<=D(proof.fees)
+            if (plan.live is proof.limit.live and bool(plan.live)==live_profile()
+                    and D(plan.maximum)<=D(proof.maximum) and D(plan.fees)<=D(proof.fees)
                     and (proof.limit.automatic if plan.automatic else proof.limit.manual)
                     and (not plan.reductions or proof.limit.reductions)
                     and (not plan.automatic or plan.members)):
@@ -208,17 +226,36 @@ class Receiver:
             proof = permission(self.row,subject.lifetime)
             limit = proof.limit
             return (self.controls(subject) and self.owns(grant) and grant.revision==release["source_revision"]
+                    and grant.live is limit.live and bool(grant.live)==live_profile()
                     and (limit.automatic and grant.monitor==limit.writer if grant.monitor else limit.manual)
                     and ("reduce" not in grant.actions or limit.reductions)
                     and (not grant.manual or limit.manual and not grant.strategies)
                     and (limit.mandate,limit.run,limit.generation,limit.route,limit.entries,
-                         limit.expires_ms,[limit.asset])==
+                         limit.expires_ms,limit.assets())==
                         (grant.reference,grant.run,grant.generation,grant.route,grant.entries,
                          grant.expires_ms,grant.assets)
                     and D(grant.maximum)<=D(proof.maximum) and D(grant.fees)<=D(proof.fees)
                     and D(grant.per_order)<=D(limit.per_order))
         except ValueError:
             return False
+
+    def monitoring(self):
+        scan = Scan.model_validate(read(self.row.session,"monitor"))
+        grant = self.grant
+        proof = scan.coverage
+        now = time.time_ns()//1_000_000
+        start = proof.through_ms or proof.since_ms
+        require((scan.wallet,scan.operation,scan.writer,scan.mandate,scan.route)==
+                (self.row.wallet,self.row.operation,grant.monitor,grant.reference,grant.route)
+                and grant.monitor==self.writer_session() and self.permitted()
+                and grant.activation_ms==proof.since_ms<=start<=now<grant.expires_ms
+                and (proof.attempted_ms is None or start<=proof.attempted_ms<=now)
+                and (proof.last_signal_ms is None or proof.since_ms<proof.last_signal_ms<=now)
+                and (proof.status!="current" or proof.through_ms is not None),
+                "Leader coverage unavailable")
+        if now-start>execution.pricing.MAX_DELAY_MS:
+            return proof.model_copy(update={"status":"gap"})
+        return proof
 
     def observe(self):
         r = Observation.model_validate(read(self.row.session,"wallet"))
@@ -261,8 +298,10 @@ class Receiver:
         require(subject==self.subject and signal, "No qualifying leader action")
         return signal
 
-    def admission_snapshot(self,identity):
-        quote = self.observe().quote
+    def admission_snapshot(self,identity,asset):
+        quotes = [item for item in self.observe().quotes() if item.asset==asset]
+        require(len(quotes)==1, "Missing or ambiguous selected market")
+        quote = quotes[0]
         now = time.time_ns()//1_000_000
         require(quote and quote.earliest_ms<=quote.latest_ms<=now, "No current execution quote")
         return dict(quote.model_dump(exclude_unset=True),earliest_ms=now,latest_ms=now+1)

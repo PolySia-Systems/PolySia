@@ -258,7 +258,7 @@ export function StrategyRules({ state: s, recap, showRecap }: EffectPlacement) {
           <FieldLegend className="sr-only">Entry rules and protection</FieldLegend>
           <FieldDescription>
             {guidance.rules.timing} Custom rules require supplied Replay evidence. Public activity
-            cannot verify every trade, market clock or protective bid. Live stays off.
+            cannot verify every trade, market clock or protective bid. Rules alone cannot trade.
           </FieldDescription>
           {!r ? (
             <Button

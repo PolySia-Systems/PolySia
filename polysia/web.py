@@ -44,8 +44,8 @@ class Release(Strict):
 class Health(Strict):
     application: Literal["polysia"]
     environment: str | None
-    mode: Literal["shadow"]
-    live_enabled: Literal[False]
+    mode: Literal["shadow","live"]
+    live_enabled: bool
     python: str
     release: Release
     diagnostic: Diagnostic

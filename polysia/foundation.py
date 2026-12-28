@@ -17,11 +17,31 @@ from polysia.storage_schema import CATALOG_ISSUES, CONTROLS, SCHEMA_VERSION
 
 
 def require_nontrading():
-    """Reject funded deployment settings. Neither a simulation nor this check authorizes a writer."""
-    if os.getenv("POLYSIA_LIVE_ENABLED","false").lower()!="false":
-        raise ValueError("Funded operation is unavailable on this release.")
-    if os.getenv("POLYSIA_EXECUTION_MODE") not in (None,"shadow"):
-        raise ValueError("Remove the unsupported execution mode override before starting this release.")
+    """Maintenance, provisioning and restore never inherit the order capability."""
+    if live_profile():
+        raise ValueError("Disable Live before maintenance or recovery.")
+
+
+def live_profile():
+    """Validate a host capability. This grants no account access or right to send."""
+    mode = os.getenv("POLYSIA_EXECUTION_MODE","shadow")
+    enabled = os.getenv("POLYSIA_LIVE_ENABLED","false").lower()
+    binding = os.getenv("POLYSIA_LIVE_BINDING","")
+    if (mode,enabled,binding)==("shadow","false",""):
+        return False
+    project = os.getenv("POLYSIA_ENVIRONMENT_NAME","")
+    revision = installed_release()["source_revision"]
+    if ((mode,enabled)==("live","true") and revision and project
+            and not re.search(r"(?:^|[-_])(?:ci|qa|dev|restore|test|sample|recovery)(?:$|[-_])",project)
+            and not project.startswith("polysia-r-") and not os.getenv("CI")
+            and not any(k.startswith("POLYSIA_TEST_") for k in os.environ)
+            and re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}@"+revision,binding)):
+        return True
+    raise ValueError("Unverified execution settings. Return to Shadow and inspect the installation.")
+
+
+def order_capability(db):
+    return live_profile() and os.environ["POLYSIA_LIVE_BINDING"].split("@")[0]==database_instance(db)
 
 
 class MaintenanceActive(psycopg.OperationalError):
@@ -40,7 +60,7 @@ STATEMENT_TIMEOUT_MS = 5000
 
 
 def database():
-    require_nontrading()
+    live_profile()
     return psycopg.connect(connect_timeout=3, options=f"-c statement_timeout={STATEMENT_TIMEOUT_MS}")
 
 
@@ -129,9 +149,9 @@ MATCHING_OUTAGE = 81074048
 
 
 def status():
-    require_nontrading()
+    configured = live_profile()
     state = {"application": "polysia", "environment": os.getenv("POLYSIA_ENVIRONMENT_NAME"),
-             "mode": "shadow", "live_enabled": False, "python": platform.python_version(),
+             "mode": "live" if configured else "shadow", "live_enabled": False, "python": platform.python_version(),
              "release": installed_release()}
     missing = [name for name, installed in state["release"]["packages"].items() if not installed]
     try:
@@ -139,6 +159,8 @@ def status():
             db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
             state["database"] = db.info.parameter_status("server_version")
             storage = storage_status(db)
+            if configured and storage["ready"]:
+                state["live_enabled"] = order_capability(db)
             state["core_ready"] = storage["ready"] and "polymarket-client" not in missing
             if missing:
                 return dict(state, ready=False, error="runtime_package_missing", components=missing)

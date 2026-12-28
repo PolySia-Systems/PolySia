@@ -128,10 +128,10 @@ class ControlledPeer(SpendReceiver):
             raise ValueError("No current leader action")
         return self.signals[draft]
 
-    def admission_snapshot(self,identity):
+    def admission_snapshot(self,identity,asset=None):
         if not self.venue:
             raise ValueError("No current book")
-        quote = super().admission_snapshot(identity)
+        quote = super().admission_snapshot(identity,asset)
         if self.actor==access.Provider.actor:
             now = time.time_ns()//1_000_000
             quote.update(earliest_ms=now, latest_ms=now+1)

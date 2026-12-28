@@ -36,6 +36,12 @@ def connections(request: Request):
         if isinstance(peer, access.Provider):
             peer.obligations(db, directory)
         if venue := getattr(request.app.state, "order_host", None):
+            from polysia import execution_host
+            from polysia.foundation import live_profile, order_capability
+            if isinstance(venue,execution_host.Host):
+                writer = execution_host.writer_session(execution_host.WRITER)
+                directory.execution = ("live" if writer and order_capability(db) else "unavailable") if live_profile() else (
+                    "isolated" if writer else "disabled")
             directory.order_reviews = [row.wallet for row in directory.accounts
                 if row.status=="readable" and not row.paused and venue.bound(db,row)]
         return directory

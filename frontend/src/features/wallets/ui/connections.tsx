@@ -11,6 +11,8 @@ import {
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
+import { Checkbox } from "@/components/ui/checkbox"
+import { Label } from "@/components/ui/label"
 import { InputField } from "@/components/ui/field"
 import { Alert } from "@/components/ui/alert"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -87,7 +89,10 @@ function ExistingAccount({ connection, adding }: { connection: Connection; addin
             const key = input.value.trim()
             input.value = ""
             show(null)
-            void enroll(key, form !== "add", form === "session")
+            const duration = event.currentTarget.elements.namedItem(
+              "extended"
+            ) as HTMLInputElement | null
+            void enroll(key, form !== "add", form === "session", duration?.checked ? 4 : 1)
           }}
         >
           <h3>
@@ -113,8 +118,15 @@ function ExistingAccount({ connection, adding }: { connection: Connection; addin
           <p>
             This key controls funds. Use only your private installation. PolySia derives existing
             API credentials and reads your account. It cannot place orders here. The original key is
-            discarded. Local access ends within one hour or when the app restarts.
+            discarded. Local reads end after one hour by default or on app restart.
           </p>
+          {form !== "session" && (
+            <Label className="flex items-start gap-2">
+              <Checkbox name="extended" />
+              Keep read access in memory for up to four hours on this private installation. No order
+              permission or automatic renewal.
+            </Label>
+          )}
           <Collapsible>
             <CollapsibleTrigger>Which key do I need?</CollapsibleTrigger>
             <CollapsibleContent>
@@ -710,7 +722,7 @@ export function Connections({
               Check availability
             </Button>
             <p className="text-muted-foreground">
-              You can still watch public wallets without granting access. Live is off.
+              You can still watch public wallets without granting access.
             </p>
             <Button
               variant="plain"
@@ -776,7 +788,13 @@ export function Connections({
             <div className="flex flex-wrap max-w-full gap-x-2 @min-[49rem]:gap-x-6 gap-y-2 items-center justify-between @max-[49rem]:w-full @min-[49rem]:order-last">
               <span className="inline-flex items-center gap-1.5 text-caption font-medium">
                 <FlaskConical aria-hidden className="size-4 text-primary" />{" "}
-                {scope.mode === "provider" ? "Polymarket · Trading off" : "Simulation · Live off"}
+                {scope.mode !== "provider"
+                  ? "Simulation · Live off"
+                  : scope.execution === "live"
+                    ? "Polymarket · Live available · Check each account"
+                    : scope.execution === "unavailable"
+                      ? "Live held · Check worker in Operations"
+                      : "Polymarket · Trading off"}
               </span>
               {!!scope.accounts.length && (
                 <Picker
@@ -829,7 +847,7 @@ export function Connections({
             <Alert>
               Local access ended.{" "}
               {row.status === "expired" &&
-                "Private readings expire within one hour or when the app restarts. "}
+                "Private readings expire at the selected deadline or when the app restarts. "}
               Provider permissions are unverified. Orders may still fill. Check Polymarket or
               reconnect to verify the current account.
             </Alert>

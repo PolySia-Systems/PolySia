@@ -37,10 +37,10 @@ services:
       PGDATABASE: polysia
       PGUSER: nobody
       POLYSIA_ENVIRONMENT_NAME: ${COMPOSE_PROJECT_NAME}
-      # The default simulation mode is independent of per-wallet authority.
-      # Pass incompatible overrides through so every entry point refuses them.
+      # Only the protected host action binds a profile to this release and workspace.
       POLYSIA_EXECUTION_MODE: ${POLYSIA_EXECUTION_MODE-shadow}
       POLYSIA_LIVE_ENABLED: ${POLYSIA_LIVE_ENABLED-false}
+      POLYSIA_LIVE_BINDING: ${POLYSIA_LIVE_BINDING-}
     volumes:
       - socket:/var/run/postgresql:ro
       - update-state:/run/polysia-update/state:ro

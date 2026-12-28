@@ -11,11 +11,11 @@ from polysia.storage_schema import DEFAULT_READ_CAPS, INTENT_SCOPE, SCHEMA_VERSI
 
 
 def initialize_schema(*, upgrade=False):
-    require_nontrading()
     with database() as db:
         db.execute("SELECT pg_advisory_xact_lock(81074001)")
         if db.execute("SELECT to_regclass('public.schema_metadata')").fetchone()[0]:
             if upgrade:
+                require_nontrading()
                 # Only on a stopped, protected copy. Never upgrade from normal startup.
                 versions = db.execute("SELECT revision FROM schema_metadata FOR UPDATE").fetchall()
                 if versions != [(14,)]:
@@ -32,6 +32,7 @@ def initialize_schema(*, upgrade=False):
                     "Unsupported or incomplete workspace. Check the matching release and recovery tools."
                 )
             return
+        require_nontrading()
         if upgrade:
             raise RuntimeError("A previous workspace is required for the offline transition.")
         discovery_schema.create_schema(db)

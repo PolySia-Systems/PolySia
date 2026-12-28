@@ -123,6 +123,27 @@ class OperatorOwnership(unittest.TestCase):
             self.launch.assert_not_called()
             self.monitor.assert_not_called()
 
+    def test_qa_cannot_enable_live_and_stopped_runtime_can_only_reset_to_shadow(self):
+        shadow = dict(ready=True,mode="shadow",live_enabled=False)
+        with patch.dict(os.environ, {"POLYSIA_PROJECT":PROJECT},clear=True), \
+                patch.object(sys.stdin,"isatty",return_value=True), patch.object(ops,"status",return_value=shadow):
+            with self.assertRaisesRegex(ops.InstallError,"unavailable"):
+                ops.select_profile(PROJECT,"18765",["live"])
+            self.effects.assert_not_called()
+            self.launch.assert_not_called()
+            for entry in self.services.values():
+                entry["State"]["Running"] = False
+            def start_database(_, *args):
+                if args[0]=="up":
+                    self.assertEqual(args[-1],"db")
+                    self.services["db"]["State"]["Running"] = True
+            self.effects.side_effect = start_database
+            self.assertEqual(0,ops.select_profile(PROJECT,"18765",["shadow"]))
+            self.effects.assert_called_with(PROJECT,"stop","shadow-worker")
+            env = self.launch.call_args.kwargs["env"]
+            self.assertEqual((env["POLYSIA_EXECUTION_MODE"],env["POLYSIA_LIVE_ENABLED"],
+                              env["POLYSIA_LIVE_BINDING"]),("shadow","false",""))
+
     def test_prepare_requires_disconnected_verified_worker_and_private_terminal(self):
         worker = self.services["shadow-worker"]
         with patch.dict(os.environ, {"POLYSIA_PROJECT":PROJECT},clear=True), \

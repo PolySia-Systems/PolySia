@@ -82,6 +82,7 @@ function checked(body: AllocationRequest, data: AllocationReview) {
   if (
     data.decision !== (data.permission ? "review_required" : "disabled") ||
     (body.automatic && !body.members.length) ||
+    (data.permission && data.permission.live !== body.live) ||
     (data.permission && data.permission.automatic !== body.automatic) ||
     (body.reductions && body.members.length > 0 && !body.automatic) ||
     (data.permission && data.permission.reductions !== body.reductions) ||
@@ -100,6 +101,11 @@ function checked(body: AllocationRequest, data: AllocationReview) {
   if (used + exact(data.residue) !== cap) throw invalid()
   if (data.permission) {
     const perOrder = exact(data.permission.per_order)
+    const assets = [
+      data.permission.asset,
+      ...(data.permission.additional ?? []).map((item) => item.asset),
+    ]
+    if (new Set(assets).size !== assets.length || assets.length > 8) throw invalid()
     if (perOrder <= 0n || perOrder > cap || data.permission.expires_ms <= 0) throw invalid()
   }
   return data

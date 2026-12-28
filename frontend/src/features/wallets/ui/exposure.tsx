@@ -226,9 +226,7 @@ export function Exposure({
             <Table density="records" aria-label="Open orders" className={columns}>
               <TableHeader>
                 <TableRow>
-                  <TableHead>
-                    {orders.some((o) => o.terms) ? "Order · Origin unknown" : "Order"}
-                  </TableHead>
+                  <TableHead>{orders.some((o) => o.terms) ? "Order · Origin" : "Order"}</TableHead>
                   <TableHead>Shares filled</TableHead>
                   <TableHead>pUSD / share</TableHead>
                 </TableRow>
@@ -249,7 +247,7 @@ export function Exposure({
                     <TableCell>
                       {o.order_id && !o.terms && (
                         <p className="text-caption wrap-anywhere select-all">
-                          {o.order_id} · Origin unknown
+                          {o.order_id} · {o.outside ? "Outside this writer" : "Origin unknown"}
                         </p>
                       )}
                       <div className="flex items-center flex-wrap gap-x-1.5">
@@ -283,10 +281,13 @@ export function Exposure({
                             >
                               <SheetHeader>
                                 <SheetTitle>
-                                  Live · {o.side} · {o.terms.kind} · {o.terms.outcome}
+                                  Open · {o.side} · {o.terms.kind} · {o.terms.outcome}
                                 </SheetTitle>
                                 <SheetDescription>
-                                  Order <code>{o.order_id}</code> · Origin unknown
+                                  Order <code>{o.order_id}</code> ·{" "}
+                                  {o.outside
+                                    ? "Verified resting order outside this writer"
+                                    : "Origin unknown"}
                                 </SheetDescription>
                               </SheetHeader>
                               <p>

@@ -2,6 +2,7 @@
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from operator import is_none
+import re
 from threading import RLock, Timer
 from time import monotonic
 from uuid import uuid4
@@ -62,6 +63,7 @@ OUTSTANDING = """FROM execution_intents i JOIN execution_accounts a USING(wallet
 
 
 class Directory(Strict):
+    execution: Literal["disabled","isolated","live","unavailable"] | None = Field(default=None,exclude_if=is_none)
     verified_at: Time
     order_reviews: Annotated[list[Address], Field(max_length=16)] = None
     lifetime: Identifier
@@ -90,6 +92,7 @@ class ExistingAccount(Strict):
     key: Annotated[str, Field(min_length=64, max_length=66, repr=False, json_schema_extra={"writeOnly": True})]
     replace: Subject | None = None
     delegated: bool = False
+    hours: Literal[1,4] = 1
 
 
 class ConnectionReceipt(Strict):
@@ -113,6 +116,13 @@ class Holding(Strict):
     shares: Money
 
 
+# A decision needs at most one position per open sale plus its explicit scope.
+# This is independent of the display page size and the age of the account.
+OPEN_ORDER_LIMIT = 512
+SCOPE_LIMIT = 8
+DecisionHoldings = Annotated[list[Holding], Field(max_length=OPEN_ORDER_LIMIT+SCOPE_LIMIT)]
+
+
 class SectionEvidence(Strict):
     """The peer attests contiguous coverage through a terminal page."""
     wallet: Address
@@ -124,7 +134,7 @@ class SectionEvidence(Strict):
 
 class Positions(SectionEvidence):
     section: Literal["positions"]
-    holdings: Annotated[list[Holding], Field(max_length=100)]
+    holdings: DecisionHoldings
 
 
 class History(SectionEvidence):
@@ -144,6 +154,7 @@ class OrderTerms(Strict):
 
 
 class OpenOrder(Strict):
+    outside: Literal["resting_order"] = None
     order_id: Annotated[str, Field(min_length=1, max_length=256)] = None
     side: Literal["BUY","SELL"]
     asset: Asset
@@ -163,7 +174,8 @@ class Allowances(Strict):
 
 
 class OrderLimits(Strict):
-    """The isolated receiver attests cash, postings and inventory at a single version."""
+    """The receiver attests cash, postings and inventory at a single version."""
+    execution: Literal["isolated","live"] = "isolated"
     mandate: Identifier
     revision: int
     available: Money
@@ -171,10 +183,13 @@ class OrderLimits(Strict):
     debit_limit: Money
     fee_limit: Money
     instructions_left: Annotated[int, Field(ge=0)]
-    uncommitted_shares: Annotated[list[Holding], Field(max_length=100)]
+    uncommitted_shares: DecisionHoldings
 
 
 class AccountSection(Subject):
+    # Server-only decision evidence. A public partial projection may also mean a
+    # local reservation, which the locked wallet calculation handles separately.
+    _obligations: bool | None = None
     verified_at: Time
     section: Section
     observed: Time
@@ -183,8 +198,8 @@ class AccountSection(Subject):
     balance: Money | None
     available: Money | None
     sell_commitments: dict[str, Money] | None
-    orders: Annotated[list[OpenOrder], Field(max_length=512)] | None
-    holdings: Annotated[list[Holding], Field(max_length=100)]
+    orders: Annotated[list[OpenOrder], Field(max_length=OPEN_ORDER_LIMIT)] | None
+    holdings: DecisionHoldings
     history_count: Annotated[int, Field(ge=0)] | None
     portfolio_usdc: ledger.Exact | None = None
     positions: Annotated[list[ledger.PositionLine], Field(max_length=300)] = None
@@ -340,7 +355,7 @@ def page_commitments(pages, wallet, check, *, identified=None, details=False):
     for _ in range(16):
         check()
         page = next(pages, None)
-        if page is None or page.limit_reached or len(page.items) + len(seen) > 512:
+        if page is None or page.limit_reached or len(page.items) + len(seen) > OPEN_ORDER_LIMIT:
             return None
         for order in page.items:
             if order.maker_address.lower() != wallet:
@@ -488,7 +503,7 @@ class Provider:
 
     def remember(self, session, expires, grant):
         # Erase idle credentials even when no browser returns. Use both elapsed and wall time.
-        delay = min(3600, (expires - datetime.now(UTC)).total_seconds())
+        delay = min(4*3600, (expires - datetime.now(UTC)).total_seconds())
         if delay <= 0:
             conflict()
         with self._lock:
@@ -581,7 +596,7 @@ class Provider:
         except Exception:
             raise private_failure() from None
         now = datetime.now(UTC)
-        expires = now + timedelta(hours=1)
+        expires = now + timedelta(hours=body.hours)
         if verifier:
             expires = min(expires, grant.valid_until, datetime.fromisoformat(owner.expires))
             if expires <= now or grant.owner is not verifier:
@@ -618,7 +633,8 @@ class Provider:
                 if previous:
                     # Wallet activity is public and independent of the current signer.
                     # Never carry a signer-specific receipt or credential into this session.
-                    db.execute("""UPDATE account_access SET activity=(SELECT activity FROM account_access
+                    db.execute("""UPDATE account_access SET activity=(SELECT CASE WHEN activity ? 'snapshot'
+                        THEN activity-'signer_scan' END FROM account_access
                         WHERE operation=%s AND actor=%s AND lifetime=%s AND wallet=%s)
                         WHERE operation=%s""",
                         (previous.operation, self.actor, body.lifetime, grant.wallet, entry.operation))
@@ -709,7 +725,7 @@ class Provider:
             conflict()
         return current
 
-    def inspect_order(self, subject, revision, venue_order, active):
+    def inspect_order(self, subject, revision, venue_order, active, *, interval):
         """Only the admitted account can fetch a writer's private order. No client-supplied route."""
         row = self._current(subject,active)
         grant = self._grant(row)
@@ -722,7 +738,7 @@ class Provider:
                 conflict()
 
         try:
-            result = public_sdk.protected_read(order_evidence(grant,venue_order,check))
+            result = public_sdk.protected_read(order_evidence(grant,venue_order,check,interval))
         except public_sdk.AccountRefused:
             self.discard(row.session)
             conflict()
@@ -753,7 +769,8 @@ class Provider:
         previous = None
         if section == "history" and not more:
             with connect() as db:
-                record = db.execute("""SELECT activity FROM account_access a
+                record = db.execute("""SELECT CASE WHEN activity ? 'snapshot' THEN activity-'signer_scan' END
+                    FROM account_access a
                     WHERE actor=%s AND lifetime=%s AND wallet=%s AND operation=%s
                     AND (activity IS NULL OR EXISTS (SELECT FROM account_access p
                         WHERE p.operation::text=a.activity->>'origin'
@@ -792,7 +809,8 @@ class Provider:
             raise private_failure() from None
         if check() != row or not fresh(result["observed"]):
             conflict()
-        if section=="funds" and result.pop("_covered",False):
+        obligations = result.pop("_covered",False) if section=="funds" else None
+        if obligations:
             # A settled historical mandate is never a new spending permission.
             # An unsettled local debit must not disappear between the two provider reads.
             with connect() as db:
@@ -817,18 +835,23 @@ class Provider:
                 if current != row or not active() or not fresh(result["observed"]):
                     conflict()
                 if not db.execute("""SELECT 1 FROM account_access WHERE operation=%s
-                        AND activity IS NOT DISTINCT FROM %s FOR UPDATE""",
+                        AND (CASE WHEN activity ? 'snapshot' THEN activity-'signer_scan' END)
+                        IS NOT DISTINCT FROM %s FOR UPDATE""",
                         (row.operation,Jsonb(record[0]) if previous else None)).fetchone():
                     raise private_failure()
                 if batch:
                     ledger.apply_batch(db,batch)
-                    db.execute("UPDATE account_access SET activity=%s WHERE operation=%s",
+                    db.execute("""UPDATE account_access SET activity=%s ||
+                        CASE WHEN activity ? 'signer_scan' THEN jsonb_build_object('signer_scan',activity->'signer_scan')
+                        ELSE '{}'::jsonb END WHERE operation=%s""",
                                (Jsonb(batch.state.model_dump()),row.operation))
                 ledger.history_page(db,previous if page else batch.state,result,page.index if page else 0)
                 if not active() or not self._grant(row) or not fresh(result["observed"]):
                     conflict()
                 return AccountSection(**result, verified_at=datetime.now(UTC).isoformat())
-        return AccountSection(**result, verified_at=datetime.now(UTC).isoformat())
+        report = AccountSection(**result, verified_at=datetime.now(UTC).isoformat())
+        report._obligations = obligations
+        return report
 
 
 async def verified_statement(grant, section, row, check, result, previous):
@@ -857,7 +880,7 @@ def reported_allowances(balance):
 
 def collateral_verified(funds):
     """Every required spender must independently cover the cash in this observation."""
-    return bool(funds.source and funds.closed_only is False and funds.allowances
+    return bool(funds._obligations is True and funds.source and funds.closed_only is False and funds.allowances
                 and funds.allowances.covers and fresh(funds.observed))
 
 
@@ -874,7 +897,7 @@ async def optional_fact(read, service, check):
     return None
 
 
-async def order_evidence(grant, venue_order, check):
+async def order_evidence(grant, venue_order, check, interval):
     """Bracket custody and signer evidence with the exact order, outside the wallet lock."""
     await public_sdk.revalidate(grant,check,authenticated=True)
     async with public_sdk.account_reader(check,grant,venue_order=venue_order) as service:
@@ -890,13 +913,15 @@ async def order_evidence(grant, venue_order, check):
                     yield leg
 
         balance = await public_sdk.collateral(service)
-        pages = public_sdk.trade_pages(service,asset=asset)
+        # A late settlement cannot move the match outside its admitted IOC window.
+        start, end = interval
+        pages = public_sdk.trade_pages(service,asset=asset,after=str(start//1000-1),before=str(end//1000+1))
         legs, complete, _ = await ledger.collect(pages,check,matched,lambda leg:leg.trade,128)
         if not complete:
             raise private_failure()
         async with public_sdk.public_client() as client:
-            positions, covered = await position_window(client,grant.wallet,"OPEN",check,{})
-        if (not covered or order!=await public_sdk.order_receipt(service,venue_order)
+            positions = await inventory(client,grant.wallet,check,{asset:str(order.condition_id)})
+        if (order!=await public_sdk.order_receipt(service,venue_order)
                 or balance!=await public_sdk.collateral(service)):
             raise private_failure()
         await public_sdk.require_existing(service,grant)
@@ -904,24 +929,137 @@ async def order_evidence(grant, venue_order, check):
     return order,legs,Decimal(balance.balance).scaleb(-6),[p for p in positions if p.asset==asset]
 
 
-async def current_obligations(grant, service, check, balance, pages, *, confirmed=None):
+class SignerScan(Strict):
+    """Only traversal metadata. Never reuse cash, open orders or nonfinal activity."""
+    operation: Identifier
+    session: Identifier
+    after: Annotated[int, Field(ge=0)]
+    before: Annotated[int, Field(ge=0)]
+    cursor: Annotated[str, Field(min_length=1,max_length=4096)] | None
+    visited: Annotated[list[str],Field(max_length=128)]
+    attested: list[Annotated[str,Field(pattern=r"^[a-f0-9]{64}$")]] = Field(default_factory=list)
+
+
+def signer_progress(row):
+    with connect() as db:
+        data = db.execute("""SELECT activity->'signer_scan' FROM account_access
+            WHERE operation=%s AND wallet=%s AND NOT archived""",(row.operation,row.wallet)).fetchone()
+    if not data:
+        conflict()
+    if data[0]:
+        state = SignerScan.model_validate(data[0])
+        if (state.operation,state.session)!=(row.operation,row.session):
+            conflict()
+        return state
+
+
+def save_progress(row, previous, state):
+    # A history read and a wallet read may advance independently on the same connection.
+    with connect() as db:
+        saved = db.execute("""UPDATE account_access SET activity=COALESCE(activity,
+                jsonb_build_object('wallet',wallet,'origin',operation)) || %s
+            WHERE operation=%s AND wallet=%s AND NOT archived AND evidence=%s
+            AND activity->'signer_scan' IS NOT DISTINCT FROM %s""",
+            (Jsonb({"signer_scan":state.model_dump()}),row.operation,row.wallet,Jsonb(row.model_dump()),
+             Jsonb(previous.model_dump(exclude_unset=True)) if previous else None))
+        if not saved.rowcount:
+            current = db.execute("""SELECT activity->'signer_scan' FROM account_access
+                WHERE operation=%s AND wallet=%s AND NOT archived AND evidence=%s""",
+                (row.operation,row.wallet,Jsonb(row.model_dump()))).fetchone()
+            return bool(current and current[0]==state.model_dump())
+        return True
+
+
+async def terminal_window(grant, service, check, row):
+    """Visit up to eight physical pages. Only a terminal interval can become a lower bound."""
+    prior = signer_progress(row)
+    now = int(datetime.now(UTC).timestamp())
+    if prior and (prior.after>now or prior.cursor and prior.before>now+1):
+        return None
+    after = prior.after if prior else 0
+    before = prior.before if prior and prior.cursor else now+1
+    cursor = prior.cursor if prior else None
+    visits = set(prior.visited if prior else ())
+    pages = public_sdk.trade_pages(service,cursor,after=str(after) if after else None,before=str(before))
+    legs,complete,more = await ledger.collect(pages,check,lambda item:ledger.legs(item,grant),
+        lambda leg:(leg.trade,leg.order),None)
+    if any(leg.state not in ("CONFIRMED","FAILED") or leg.state=="CONFIRMED" and not leg.transaction
+           for leg in legs):
+        # A nonterminal match may progress. Never checkpoint past it.
+        return None
+    def progress(marker,end,token=None,seen=()):
+        return SignerScan(operation=row.operation,session=row.session,after=marker,before=end,
+                          cursor=token,visited=sorted(seen),attested=list(prior.attested) if prior else [])
+    if not complete:
+        if more and not more.gaps and more.cursor:
+            keys = {ledger.page_key(key) for key in more.cursors}
+            if None not in keys and not visits.intersection(keys) and len(visits|keys)<=128:
+                return prior,progress(after,before,more.cursor,visits|keys),None
+        # A repeated or broken continuation cannot certify the interval.
+        return prior,progress(after,0),None
+    # Match times are whole seconds. Re-read a trailing overlap even across a restart.
+    # After an interrupted pass, first verify all newer activity in a separate fresh read.
+    marker = max(after,before-31) if not prior or cursor or before-after>=46 else after
+    return prior,progress(marker,0),None if cursor else legs
+
+
+async def local_confirmations(grant,service,check,legs,progress):
+    """Verify a bounded batch of old receipts, then rotate one per fresh sample."""
+    required = ledger.settled_evidence(grant.wallet)
+    expected = {digest:pair for pair,(digest,_) in required.items()}
+    verified = dict.fromkeys(key for key in progress.attested if key in expected)
+    known = {(leg.trade,leg.order):leg for leg in legs}
+    def matches(leg,digest):
+        return (leg.state=="CONFIRMED" and leg.transaction and leg.role=="TAKER"
+                and ledger.settlement_key(grant.wallet,leg.trade,leg.order,leg.asset,leg.transaction,
+                                          leg.side,leg.shares,leg.price)==digest)
+    for pair,leg in known.items():
+        if pair in required:
+            digest = required[pair][0]
+            if not matches(leg,digest):
+                progress.attested = []
+                return None
+            verified[digest] = None
+    missing = [key for key in expected if key not in verified]
+    batch = missing[:8] if missing else [key for key in verified if expected[key] not in known][:1]
+    for digest in batch:
+        trade,order = expected[digest]
+        pages = public_sdk.trade_pages(service,trade=trade)
+        rows,complete,_ = await ledger.collect(pages,check,lambda item:ledger.legs(item,grant),
+            lambda leg:(leg.trade,leg.order),None)
+        verified.pop(digest,None)
+        if not complete or len(rows)!=1 or not matches(rows[0],digest):
+            progress.attested = list(verified)
+            return None
+        verified[digest] = None
+    progress.attested = list(verified)
+    return progress.attested if len(verified)==len(expected) else None
+
+
+async def current_obligations(grant, service, check, balance, pages, *, row, confirmed=None):
     """Bound a read-only observation to one owner and a stable, terminal order window."""
     if any(order.signer_address.lower()!=grant.address.lower() or order.owner!=grant.credentials.key
            or order.order_type not in ("GTC","GTD") for page in pages for order in page.items):
         return False
     if not await public_sdk.owner_only(grant,check):
         return False
-    legs,complete,_ = await ledger.collect(public_sdk.trade_pages(service),check,
-        lambda item:ledger.legs(item,grant),lambda leg:(leg.trade,leg.order),512)
-    if not complete or any(leg.state not in ("CONFIRMED","FAILED") or
-                           leg.state=="CONFIRMED" and not leg.transaction for leg in legs):
+    window = await terminal_window(grant,service,check,row)
+    if not window:
         return False
+    prior,progress,legs = window
+    if legs is not None:
+        legs = await local_confirmations(grant,service,check,legs,progress)
     if pages!=await public_sdk.wallet_orders(service) or balance!=await public_sdk.collateral(service):
         return False
     if not await public_sdk.owner_only(grant,check) or await public_sdk.closed_only(service):
         return False
+    check()
+    if prior!=progress and not save_progress(row,prior,progress):
+        return False
+    if legs is None:
+        return False
     if confirmed is not None:
-        confirmed.extend(leg for leg in legs if leg.state=="CONFIRMED")
+        confirmed.extend(legs)
     return True
 
 
@@ -938,7 +1076,7 @@ async def statement(grant, section, row, check, result, previous, *, confirmed=N
                     and fresh(result["observed"])):
                 try:
                     covered = await optional_fact(
-                        lambda reader:current_obligations(grant,reader,check,balance,pages,confirmed=confirmed),service,check)
+                        lambda reader:current_obligations(grant,reader,check,balance,pages,row=row,confirmed=confirmed),service,check)
                 except UnexpectedResponseError:
                     covered = False
                 keys = await public_sdk.require_existing(service,grant)
@@ -956,6 +1094,9 @@ async def statement(grant, section, row, check, result, previous, *, confirmed=N
                 result.pop("_covered",None)
                 return
             reserved = reserved.quantize(Decimal("0.000001"))
+            if result.get("_covered"):
+                for order in orders:
+                    order.outside = "resting_order"
             result.update(source=Funds(wallet=wallet, session=row.session, observed=result["observed"],
                                        cash=result["balance"], reserved=exact(reserved), currency="pUSD"),
                           orders=orders, sell_commitments={key: exact(amount) for key, amount in sells.items()})
@@ -994,30 +1135,80 @@ async def statement(grant, section, row, check, result, previous, *, confirmed=N
             return checkpoint
 
 
-async def execution_balance(grant, row, check):
+async def execution_balance(grant, row, check, markets):
     """The same complete wallet observation as Accounts, including signer coverage."""
     data = dict(observed=datetime.now(UTC).isoformat())
     confirmed = []
     await statement(grant,"funds",row,check,data,None,confirmed=confirmed)
     if not data.get("_covered") or not data.get("source"):
         raise private_failure()
+    assets = {market["asset"]:market["condition"] for market in markets}
+    if not assets or len(assets)!=len(markets):
+        raise private_failure()
+    for order in data["orders"]:
+        if order.side=="SELL" and assets.setdefault(order.asset,order.terms.market)!=order.terms.market:
+            raise private_failure()
     async with public_sdk.borrowed(public_sdk.public_client) as client:
-        positions, complete = await position_window(client,grant.wallet,"OPEN",check,{})
-    if not complete or any(p.archived for p in positions) or not fresh(data["observed"]):
+        positions = await inventory(client,grant.wallet,check,assets)
+    inventory_by_asset = {p.asset:Decimal(p.shares) for p in positions}
+    if any(inventory_by_asset.get(asset,Decimal(0))<Decimal(shares)
+           for asset,shares in data["sell_commitments"].items()):
+        raise private_failure()
+    if not fresh(data["observed"]):
         raise private_failure()
     await public_sdk.revalidate(grant,check)
     check()
     return data,positions,confirmed
 
 
-async def position_window(client,wallet,state,check,result,prior=None):
+async def inventory(client,wallet,check,assets):
+    """Only these instruments can affect the decision. Include every outstanding sale.
+
+    Seek directly by condition instead of walking unrelated positions on every quote.
+    Resume complete physical pages within this single fresh read. Never carry quantities
+    across different wallet observations or splice pages after a transport failure.
+    """
+    started = monotonic()
+    def valid():
+        check()
+        if monotonic()-started>=30:
+            raise private_failure()
+    selected = {}
+    conditions = sorted(set(assets.values()))
+    for offset in range(0,len(conditions),32):
+        subset = conditions[offset:offset+32]
+        prior = None
+        while True:
+            valid()
+            result = {}
+            rows,complete = await position_window(client,wallet,"OPEN",valid,result,prior,
+                                                  inventory=True,conditions=subset)
+            for line in rows:
+                if line.condition not in subset:
+                    raise private_failure()
+                if line.asset in assets:
+                    if line.archived or line.asset in selected or line.condition!=assets[line.asset]:
+                        raise private_failure()
+                    selected[line.asset] = line
+            if complete:
+                break
+            prior = result.get("_windows",{}).get("OPEN")
+            if not prior or prior.gaps or not prior.cursor:
+                raise private_failure()
+    valid()
+    return list(selected.values())
+
+
+async def position_window(client,wallet,state,check,result,prior=None,*,inventory=False,conditions=None):
     # Data API v2 rejects include_archived on CLOSED. Inactive markets can
     # still be absent, even at the end of each supported position feed.
     options = {} if state=="CLOSED" else dict(include_archived=True)
+    if conditions:
+        options["condition_id"] = conditions
     pages = client.list_positions(user=wallet,status=state,full_history=True,page_size=100,**options)
     if prior and prior.cursor:
         pages = pages.from_cursor(prior.cursor)
-    rows, complete, follow = await ledger.wallet_pages(pages,check,wallet,state=state,prior=prior)
+    rows, complete, follow = await ledger.wallet_pages(pages,check,wallet,state=state,prior=prior,inventory=inventory)
     if follow:
         result.setdefault("_windows",{})[state] = follow
     return rows,complete
@@ -1030,6 +1221,28 @@ async def signer_window(grant,check,result,prior=None):
                                                   lambda leg:(leg.trade,leg.order),512,prior)
     if follow:
         result.setdefault("_windows",{})["trades"] = follow
+    # Proof is optional and bounded per displayed page. Never convert an absent or
+    # unavailable receipt to a claim about a different application.
+    resting = {}
+    for leg in rows:
+        if (leg.role!="MAKER" or leg.state!="CONFIRMED" or not leg.transaction
+                or not re.fullmatch(r"0x[0-9a-f]{64}",leg.order)):
+            continue
+        if leg.order not in resting:
+            if len(resting)>=8:
+                continue
+            async with public_sdk.account_reader(check,grant,venue_order=leg.order) as service:
+                try:
+                    resting[leg.order] = await public_sdk.order_receipt(service,leg.order)
+                except RequestRejectedError as error:
+                    if error.status in (401,403):
+                        raise
+                    resting[leg.order] = None
+                except (TimeoutError,ConnectionError,public_sdk.PolymarketError):
+                    break
+        order = resting[leg.order]
+        if order and ledger.resting_maker(leg,order,grant):
+            leg.outside = "resting_maker"
     result.update(trades=rows,signer_covered=complete and not prior)
     return complete
 

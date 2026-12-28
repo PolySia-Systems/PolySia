@@ -297,9 +297,10 @@ def activity_pages(client, wallet, start, end, cursor):
     return pages.from_cursor(cursor) if cursor else pages
 
 
-async def trade_pages(service, cursor=None, *, asset=None):
+async def trade_pages(service, cursor=None, *, asset=None, after=None, before=None, trade=None):
     while True:
-        path, params = account.build_list_account_trades_request(cursor=cursor, asset_id=asset)
+        path, params = account.build_list_account_trades_request(
+            cursor=cursor, asset_id=asset, id=trade, after=after, before=before)
         raw = await service.get_json(path, params=params)
         page = account.parse_account_trades_page(raw)
         if not isinstance(raw.get("next_cursor"), str) or not raw["next_cursor"]:

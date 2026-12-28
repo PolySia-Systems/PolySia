@@ -133,6 +133,10 @@ export function useAllocation(saved: Saved | undefined, drafts: Saved[]) {
       )
   )
   const scopeId = JSON.stringify(subject)
+  const [selectedLive, selectLive] = useState("")
+  const capable = scope?.execution === "live"
+  const live = capable && !!subject && selectedLive === scopeId
+  if (selectedLive && !live) selectLive("")
   const automatic = !!subject && monitor === scopeId && picks.length > 0
   const manualSales = !!subject && !saved && saleScope === scopeId
   const reductions =
@@ -159,6 +163,7 @@ export function useAllocation(saved: Saved | undefined, drafts: Saved[]) {
     subject && !reason
       ? {
           subject,
+          ...(live ? { live: true as const } : {}),
           maximum: dollars(cap)!.value,
           fees,
           ...(automatic ? { automatic: true as const } : {}),
@@ -239,6 +244,9 @@ export function useAllocation(saved: Saved | undefined, drafts: Saved[]) {
   }
   return {
     directory,
+    capable,
+    live,
+    selectLive: (enabled: boolean) => edit(() => selectLive(enabled ? scopeId : "")),
     confirm,
     attempted: submitted && submitted === review.data?.receipt,
     rejected: refused(confirm.error),

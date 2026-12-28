@@ -143,7 +143,7 @@ class ImmediateOrders(QuoteOrders):
 
 
 class SessionOrders(ImmediateOrders):
-    """One native node per authorized wallet and instrument. Only its actor can submit."""
+    """One native node per authorized wallet. Only its actor can submit."""
     def on_start(self):
         if not getattr(self,"started",False):
             self.started = True
@@ -160,8 +160,12 @@ class SessionOrders(ImmediateOrders):
         identity = order["id"]
         if identity in self.pending:
             raise MatchConflict("The native client already owns this order")
+        instrument = self.instrument.allowed.get(order["asset"])
+        if not instrument or str(instrument)!=order["condition"]+"-"+order["asset"]+".POLYMARKET":
+            raise MatchConflict("Instrument outside the native session")
+        self.instrument.id = instrument
         self.orders,self.final = iter([order]),gate
-        self.pending[identity] = gate
+        self.pending[identity] = gate,instrument
         try:
             self.submit_approved()
         finally:
@@ -169,14 +173,17 @@ class SessionOrders(ImmediateOrders):
                 self.pending.pop(identity,None)
 
     def on_order_accepted(self,event):
-        gate = self.pending.get(str(event.client_order_id))
-        if gate:
+        pending = self.pending.get(str(event.client_order_id))
+        if pending:
+            gate,instrument = pending
+            if event.instrument_id!=instrument:
+                raise MatchConflict("Instrument changed before acknowledgement")
             gate.acknowledge(str(event.client_order_id),str(event.instrument_id),str(event.venue_order_id))
 
     def capture(self,event):
-        gate = self.pending.get(str(event.client_order_id))
-        if gate:
-            self.final = gate
+        pending = self.pending.get(str(event.client_order_id))
+        if pending:
+            self.final,self.instrument.id = pending
             super().capture(event)
 
     def on_stop(self):

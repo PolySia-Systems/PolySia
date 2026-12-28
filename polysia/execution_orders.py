@@ -11,7 +11,7 @@ from pydantic import Field
 from polysia import account_access as access, execution as orders
 from polysia.account_access import Subject, Money
 from polysia.execution import require, stamp
-from polysia.foundation import connect, installed_release, require_nontrading, workspace_operation
+from polysia.foundation import connect, installed_release, workspace_operation
 from polysia.lifetime import instance_stamp
 from polysia.value_types import Money as Budget
 from polysia.value_types import Address, Asset, Identifier, Name, ObservationId, SavedRevision, Strict
@@ -29,6 +29,7 @@ class WeightedSelection(CopySelection):
 
 
 class AllocationRequest(Strict):
+    live: Literal[True] = Field(default=None, exclude_if=is_none)
     subject: Subject
     maximum: Budget
     fees: Money
@@ -43,8 +44,13 @@ class MarketSelection(Strict):
     outcome: Literal[0,1]
 
 
+class Instrument(MarketSelection):
+    asset: Asset
+
+
 class SessionLimit(Strict):
-    """Expiring operator scope for one wallet session and instrument."""
+    """Expiring operator scope for one wallet session and a finite list of outcomes."""
+    live: Literal[True] = Field(default=None, exclude_if=is_none)
     mandate: Identifier
     run: Identifier
     writer: Identifier
@@ -52,6 +58,7 @@ class SessionLimit(Strict):
     generation: Annotated[int, Field(gt=0)]
     asset: Asset
     market: MarketSelection | None = Field(default=None, exclude_if=is_none)
+    additional: Annotated[list[Instrument],Field(min_length=1,max_length=access.SCOPE_LIMIT-1)] = Field(default=None,exclude_if=is_none)
     manual: bool
     host_intervention: bool
     expires_ms: int
@@ -59,6 +66,9 @@ class SessionLimit(Strict):
     per_order: Money
     automatic: Literal[True] = Field(default=None, exclude_if=is_none)
     reductions: Literal[True] = Field(default=None, exclude_if=is_none)
+
+    def assets(self):
+        return [self.asset]+[item.asset for item in self.additional or ()]
 
 
 class Retiring(Strict):
@@ -122,6 +132,7 @@ def checked_receipt(evidence, subject, owner, grant):
     plan, limit = review.plan, review.permission
     members = {m.draft: dict(leader=m.leader) for m in plan.members}
     require(limit and len(plan.members)==len(members)
+            and plan.live is limit.live is grant.live
             and plan.subject.model_copy(update={"revision":subject.revision})==subject
             and 0<plan.subject.revision<=subject.revision
             and (owner.operation,owner.wallet,owner.session,owner.signer)==
@@ -138,7 +149,7 @@ def checked_receipt(evidence, subject, owner, grant):
             and limit.mandate==grant.reference and limit.run==grant.run
             and limit.route==grant.route and limit.generation==grant.generation
             and limit.entries==grant.entries and limit.per_order==grant.per_order
-            and [limit.asset]==grant.assets and limit.manual==grant.manual
+            and limit.assets()==grant.assets and limit.manual==grant.manual
             and plan.automatic==limit.automatic
             and plan.reductions==limit.reductions
             and (not plan.reductions or plan.automatic or (not plan.members and limit.manual))
@@ -262,7 +273,8 @@ def allocation_review(peer, body, venue=None):
         offer = replaces = None
         if venue and (proposed := venue.offer(owner,body)):
             offer = SessionLimit.model_validate(proposed)
-            if offer.automatic!=body.automatic or offer.reductions!=body.reductions or not body.members and not offer.manual:
+            if (offer.live is not body.live or offer.automatic!=body.automatic
+                    or offer.reductions!=body.reductions or not body.members and not offer.manual):
                 offer = None
             if offer and db.execute("SELECT 1 FROM execution_accounts WHERE wallet=%s",(owner.wallet,)).fetchone():
                 previous = orders.replaceable_permission(db,peer,body.subject,owner,body.maximum,
@@ -315,6 +327,7 @@ def with_order_limits(provider, venue, subject, funds, active):
                 require(holdings.get(asset,D(0)) >= D(shares), "Unverified sale commitments")
                 holdings[asset] -= D(shares)
             funds.order_limits = access.OrderLimits(mandate=grant.reference, revision=revision,
+                execution="live" if grant.live else "isolated",
                 available=stamp(room.available), unposted=stamp(room.unposted),
                 debit_limit=stamp(room.debit),fee_limit=stamp(room.fee),instructions_left=room.remaining,
                 uncommitted_shares=[access.Holding(asset=k,shares=stamp(v)) for k,v in holdings.items()])
@@ -331,7 +344,6 @@ def with_order_limits(provider, venue, subject, funds, active):
 
 def activate(provider, venue, confirmation, active):
     """An identical retry returns the prior receipt without reopening the grant."""
-    require_nontrading()
     require(orders.canonical_id(confirmation.request), "A confirmation reference is required")
     def previous():
         old = allocation_result(provider,confirmation.plan.subject,active).accepted
@@ -379,9 +391,10 @@ def provision_allocation(provider, venue, confirmation, active):
     with connect() as db:
         owner = access.selected(provider, db, subject)
     grant = orders.ImmediateMandate(environment="provider",network=owner.network,wallet=owner.wallet,
+        **({"live":True} if plan.live else {}),
         signer=owner.signer,session=owner.session,reference=limit.mandate,run=limit.run,
         route=limit.route,generation=limit.generation,revision=installed_release()["source_revision"],
-        manual=limit.manual,host_intervention=limit.host_intervention,assets=[limit.asset],
+        manual=limit.manual,host_intervention=limit.host_intervention,assets=limit.assets(),
         entries=limit.entries,maximum=plan.maximum,per_order=limit.per_order,fees=plan.fees,
         turnover=plan.maximum,loss=plan.maximum,
         actions=["increase","reconcile","cancel"]+(["reduce"] if plan.reductions else []),
@@ -540,12 +553,20 @@ class SkippedCopy(Strict):
     reason: str
 
 
+class Monitoring(Strict):
+    status: Literal["pending","current","interrupted","gap"]
+    since_ms: int
+    through_ms: int | None
+    last_signal_ms: int | None
+    attempted_ms: int | None
+
+
 class OrderBook(Strict):
     subject: Subject
     mandate: Identifier
     run: Identifier
     revision: int
-    execution: Literal["isolated"]
+    execution: Literal["isolated","live"]
     host_intervention: bool
     refused_intent: Identifier = None
     manual_sales: bool = False
@@ -555,6 +576,7 @@ class OrderBook(Strict):
     manual: bool
     automatic: Literal[True] = Field(default=None, exclude_if=is_none)
     observed: access.Time | None = Field(default=None, exclude_if=is_none)
+    monitoring: Monitoring | None = Field(default=None, exclude_if=is_none)
     skipped: SkippedCopy | None = Field(default=None, exclude_if=is_none)
     expires_ms: int
     maximum: Money
@@ -599,8 +621,13 @@ def report(peer, subject):
         state, owner, grant = orders.immediate_state(db,peer,subject)
         revision, _, paused, _, stopped = state
         ready = peer.ready_for_dispatch(subject,grant,installed_release())
-        observed = skipped = None
+        observed = skipped = monitoring = None
         if grant.monitor:
+            if not stopped and (not paused or "reduce" in grant.actions) and hasattr(peer,"monitoring"):
+                try:
+                    monitoring = peer.monitoring()
+                except ValueError:
+                    pass
             if ready and not stopped and (not paused or "reduce" in grant.actions):
                 try:
                     sample = peer.observe()
@@ -646,9 +673,9 @@ def report(peer, subject):
                                        **(disputed_report(db,key,approved) if status=="disputed" else {})))
             used += orders.commitment(key,reserve,fills)
         return OrderBook(subject=subject,mandate=grant.reference,run=grant.run,revision=revision,
-            observed=observed,skipped=skipped,
+            observed=observed,skipped=skipped,monitoring=monitoring,
             **({"automatic":True} if grant.monitor else {}),
-            execution="isolated",host_intervention=grant.host_intervention,
+            execution="live" if grant.live else "isolated",host_intervention=grant.host_intervention,
             ready=ready,paused=paused,stopped=stopped,manual=grant.manual,
             manual_sales=grant.manual and "reduce" in grant.actions,
             expires_ms=grant.expires_ms,maximum=grant.maximum,per_order=grant.per_order,
@@ -663,7 +690,6 @@ def check_mandate(db,peer,body):
 
 
 def proposal(peer, body, active, *, corroboration=None):
-    require_nontrading()
     with connect() as db:
         _, _, grant = check_mandate(db,peer,body)
     instruction = body.instruction
@@ -685,6 +711,7 @@ class NativeResult(Strict):
     status: Literal["CANCELED","FILLED"]
     events: Annotated[list[str],Field(max_length=134)]
     fills: Annotated[list[orders.NativeFill],Field(max_length=128)]
+    recovered: Literal["authenticated_fak"] = Field(default=None, exclude_if=is_none)
 
 
 class NativeAcknowledgment(Strict):
@@ -739,12 +766,39 @@ class NativeAdmission(orders.ImmediateAdmission):
                     require(previous==link,"Native terminal receipt changed")
 
 
+def acknowledged_result(approved, dispatch, ack, report, legs):
+    """Reconcile a durable adapter acceptance, never infer a send from a wallet movement."""
+    order = approved["order"]
+    orders.check_native_link(ack.model_dump(),approved,report.id)
+    created = int(report.created_at.timestamp()*1000)
+    require(dispatch["at"]<=created+999 and created<min(approved["venue"]["expires_ms"],
+            approved["venue"]["route_expires_ms"],approved["mandate_expires_ms"])
+            and len(legs)<=128 and len({leg.trade for leg in legs})==len(legs)
+            and all(leg.state=="CONFIRMED" and leg.transaction and leg.role=="TAKER"
+                    and leg.order==report.id and leg.asset==order["asset"] and leg.side==order["side"]
+                    and access.ledger.within_dispatch(leg,approved,dispatch) for leg in legs),
+            "Incomplete authenticated IOC execution")
+    trades = {leg.trade:(D(leg.shares),D(leg.price),orders.recovered_fee(order,D(leg.shares),D(leg.price)))
+              for leg in legs}
+    cancelled = orders.remaining_signed(approved,trades)>0
+    require((cancelled and report.status in ("CANCELED","CANCELLED")
+             or not cancelled and report.status=="MATCHED")
+            and report.size_matched==sum((size for size,_,_ in trades.values()),D(0)),
+            "No conclusive terminal report for the native order")
+    result = NativeResult(status="CANCELED" if cancelled else "FILLED",events=[],recovered="authenticated_fak",
+        fills=[orders.NativeFill(trade_id=key,size=stamp(q),price=stamp(p),fee=stamp(f))
+               for key,(q,p,f) in sorted(trades.items())])
+    return NativeLink(**ack.model_dump(),cancelled=cancelled,result=result)
+
+
 def provider_result(provider, subject, approved, dispatch, native, active):
     """Reconcile the admitted IOC by venue ID. A change in wallet totals alone proves no fill."""
     order = approved["order"]
     key = native.venue_order
-    expected = orders.native_fills(approved,native.model_dump())
-    report, legs, cash, positions = provider.inspect_order(subject,approved["grant_revision"],key,active)
+    interval = dispatch["at"],min(approved["mandate_expires_ms"],approved["venue"]["expires_ms"],
+                                  approved["venue"]["route_expires_ms"])
+    report, legs, cash, positions = provider.inspect_order(subject,approved["grant_revision"],key,active,
+                                                          interval=interval)
     require(report.id==key and report.order_type=="FAK" and report.side==order["side"]
             and str(report.asset_id)==order["asset"] and orders.same_condition(str(report.condition_id),order["condition"])
             and report.price==D(order["limit"]) and report.original_size==D(order["size"])
@@ -754,6 +808,10 @@ def provider_result(provider, subject, approved, dispatch, native, active):
             "Unconfirmed order trades")
     require(len(positions)<=1 and all(orders.same_condition(p.condition,order["condition"])
             and not p.archived for p in positions), "Ambiguous inventory")
+    recovering = not isinstance(native,NativeLink)
+    if recovering:
+        native = acknowledged_result(approved,dispatch,native,report,legs)
+    expected = orders.native_fills(approved,native.model_dump())
     matches = []
     change = quantity = D(0)
     for leg in legs:
@@ -780,10 +838,12 @@ def provider_result(provider, subject, approved, dispatch, native, active):
             and shares==D(dispatch["shares"])+direction*quantity):
         for fill in matches:
             fill.balance_verified = fill.state=="confirmed"
+    elif recovering:
+        raise orders.Withheld("Await matching custody and cash for the acknowledged order")
     reply = orders.ProviderReadback(wallet=subject.wallet,session=subject.session,identity=order["id"],
         venue_order=key,asset=order["asset"],condition=order["condition"],currency="pUSD",
         terminal=True,complete=True,authoritative=True,cumulative=stamp(report.size_matched),fills=matches)
-    return reply,{leg.trade:leg.transaction for leg,fill in zip(legs,matches,strict=True) if fill.balance_verified}
+    return native,reply,{leg.trade:leg.transaction for leg,fill in zip(legs,matches,strict=True) if fill.balance_verified}
 
 
 def recover(peer, body, *, evidence=None, provider=None, active=None):
@@ -811,7 +871,7 @@ def reconcile(peer, subject, mandate, identity, *, operation=None, evidence=None
         approved = load(db)
         if operation is not None and orders.rechecked(db,subject,identity,operation):
             return
-        captured = orders.captured_link(db,subject,identity)
+        captured = orders.captured_link(db,subject,identity,read_pending=provider is not None and evidence is None)
         if operation is None:
             require(captured and provider is not None and active and active(),"Native receipt unavailable")
         if captured and provider is not None:
@@ -819,9 +879,11 @@ def reconcile(peer, subject, mandate, identity, *, operation=None, evidence=None
                 AND reference=%s""",(subject.wallet,identity,"dispatch:"+identity)).fetchone()
     if evidence is None:
         require(captured or hasattr(peer,"native_receipt"),"Native identity not established")
-        native = NativeLink.model_validate(captured or peer.native_receipt(subject,identity))
+        pending = captured and "result" not in captured
+        native = (NativeAcknowledgment if pending else NativeLink).model_validate(
+            captured or peer.native_receipt(subject,identity))
         if captured and provider is not None:
-            reply,transactions = provider_result(provider,subject,approved,dispatch,native,active)
+            native,reply,transactions = provider_result(provider,subject,approved,dispatch,native,active)
         else:
             require(hasattr(peer,"readback"),"Authenticated settlement evidence required")
             reply = orders.ProviderReadback.model_validate(peer.readback(subject,identity))
@@ -854,6 +916,18 @@ def reconcile(peer, subject, mandate, identity, *, operation=None, evidence=None
         # A local edit advances the read revision. Post against the immutable approval
         # only after validating the current grant again under the wallet lock.
         recorded = Subject.model_validate(approved["subject"])
+        if native.result.recovered:
+            require(provider is not None and record[1].get("native_client") is True
+                    and orders.acknowledgment(db,recorded,identity)==native.model_dump(exclude={"result","cancelled"}),
+                    "Missing original adapter acceptance")
+            previous = orders.latest_link(db,recorded,identity)
+            if not previous:
+                # Locked and atomic with independently checked posting. A late capture wins if already present.
+                orders.record(db,recorded.wallet,"native:"+identity,dict(kind="native",**native.model_dump()),identity)
+            elif previous!=native.model_dump():
+                require(orders.native_fills(approved,previous)==orders.native_fills(approved,native.model_dump()),
+                        "Conflicting late adapter receipt")
+                native = NativeLink.model_validate(previous)
         result = orders.post_readback(db,recorded,identity,approved,reply,operation,
                                       native=native.model_dump(),transactions=transactions)
     if isinstance(result,orders.Withheld):
@@ -904,7 +978,6 @@ def retire_approval(peer, body, active):
 
 
 def command(peer, body, active, *, corroboration=None, provider=None):
-    require_nontrading()
     refused = None
     if isinstance(body, OrderApproval):
         if not saved_approval(body):
@@ -945,7 +1018,6 @@ def command(peer, body, active, *, corroboration=None, provider=None):
 
 def follow(peer, draft, signal):
     """Use only the original reviewed monitoring authority, under the reservation lock."""
-    orders.require_nontrading()
     subject = peer.subject
     identity = orders.copy_identity(subject,peer.grant,draft,signal)
     private = orders.facts(peer,subject)
@@ -1001,7 +1073,6 @@ def pending_window(*, writer, after):
 
 def deliver(peer, identity, send):
     """One explicit IOC invocation. Reconstruct the entire admission from immutable local terms."""
-    require_nontrading()
     with workspace_operation():
         with connect() as db:
             row = db.execute("SELECT approved FROM execution_intents WHERE id=%s AND status='reserved'",

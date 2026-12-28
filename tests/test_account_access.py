@@ -573,7 +573,7 @@ class InstalledOwner(TestCase):
         def resolve(request):
             return self.client.post("/api/allocation-resolve",json=dict(subject=plan["subject"],request=request))
         approvals = account_access.Allowances(reported=4,covering_cash=4)
-        funds = SimpleNamespace(source=True,closed_only=True,observed=datetime.now(UTC).isoformat(),
+        funds = SimpleNamespace(source=True,_obligations=True,closed_only=True,observed=datetime.now(UTC).isoformat(),
                                 allowances=approvals)
         from threading import Event
         arrived, release = Event(), Event()
@@ -642,6 +642,8 @@ class InstalledOwner(TestCase):
         def statement(facts):
             with patch.object(self.peer,"read",return_value=facts.model_copy(deep=True)):
                 return self.client.post("/api/account-section",json=dict(plan["subject"],section="funds"))
+        self.assertNotIn("order_limits",statement(observation).json())
+        observation._obligations = True
         matched = statement(observation)
         self.assertEqual(matched.status_code,200)
         capacity = matched.json()["order_limits"]
@@ -796,7 +798,7 @@ class InstalledOwner(TestCase):
             return self.client.post("/api/allocation-review",json=plan).json()
         def confirm(review):
             body = dict(request=ref(),reference=review["reference"],plan=plan,mandate=review["permission"]["mandate"])
-            funds = SimpleNamespace(source=True,closed_only=False,observed=datetime.now(UTC).isoformat(),
+            funds = SimpleNamespace(source=True,_obligations=True,closed_only=False,observed=datetime.now(UTC).isoformat(),
                                     allowances=account_access.Allowances(reported=4,covering_cash=4))
             with patch.object(self.peer,"read",return_value=funds):
                 result = self.client.post("/api/allocation-confirm",json=body)
@@ -1257,6 +1259,9 @@ class InstalledOwner(TestCase):
                     yield page([])
                 elif not self.cursor:
                     yield page([item(i) for i in range(100)],"p100" if extra else None)
+                    if extra:
+                        calls.append(("OPEN","continued"))
+                        yield page([item(100)])
                 elif self.cursor=="p100":
                     yield page([item(100)])
                 else:
@@ -1286,6 +1291,10 @@ class InstalledOwner(TestCase):
                 patch.object(public_sdk,"trade_pages",trades), \
                 patch.object(public_sdk.auth,"fetch_api_keys",return_value=["fixture"]) as keys:
             for extra in (False,True):
+                calls.clear()
+                holdings,complete = public_sdk.protected_read(account_access.position_window(
+                    Record(list_positions=Positions),A,"OPEN",lambda:None,{},inventory=True))
+                self.assertEqual((complete,len(holdings),len(calls)),(True,100+extra,1+extra))
                 for section,feed,field,count in (("positions","OPEN","positions",100),("history","trades","trades",512)):
                     first = read(section)
                     self.assertEqual(first.status_code,200)
@@ -1463,25 +1472,78 @@ class InstalledOwner(TestCase):
             signer_address=signer.address,owner="fixture",side="BUY",price="0.50",original_size="6",
             size_matched="0",outcome="Yes",order_type="GTC",status="LIVE",created_at=1780000000,expiration="0")
         calls = []
+        visits = []
+        lookups, offsets = [],[]
+        venue = "0x"+"7"*64
+        tx = "0x"+"2"*64
         def wire(request):
             self.assertEqual(request.method,"GET")
             path = request.url.path
             calls.append(path)
             if path=="/v1/user/session-signers" and mode=="outage":
                 return httpx.Response(200,json={"signers":None})
+            if path=="/data/order/"+venue:
+                return httpx.Response(200,json=order|dict(id=venue,order_type="FAK",status="MATCHED",
+                    size_matched="1",original_size="1"))
+            if path=="/v2/positions":
+                query = request.url.params
+                self.assertIn(market,str(request.url))
+                offset = int(query.get("cursor",0))
+                offsets.append(offset)
+                total = 800 if mode=="eight" else 801
+                last = min(total,offset+100)
+                position = dict(proxy_wallet=wallet,condition_id=market,title="Market",outcome="Yes",
+                    current_size="2",avg_price="0.5",entry_cost_usdc="1",entry_fees_usdc="0.01",
+                    total_cost_usdc="1.01",current_price="0.6",current_value="1.2",total_size="2",
+                    realized_pnl="0",unrealized_pnl="0.2",total_pnl="0.2",percent_pnl="20",
+                    percent_realized_pnl="0",status="OPEN",redeemable=False,mergeable=False,
+                    negative_risk=False,archived=False,verified=True)
+                data = [position|dict(token_id="12" if i==total-1 else str(1000+i)) for i in range(offset,last)]
+                if offset==800 and mode=="duplicate":
+                    data[0]["token_id"] = "1000"
+                return httpx.Response(200,json=dict(data=data,pagination=dict(
+                    has_more=last<total,next_cursor=str(last) if last<total else None)))
             signers = [dict(address=A,scopes=["CLOB"],valid_until=2050000000)] if mode=="session" else []
             updated = mode=="changed" and calls.count(path)>1
             trade = dict(id="leg",market=market,asset_id="12",owner="fixture",maker_address=wallet,
                 taker_order_id="other",side="BUY",trader_side="TAKER",price="0.5",size="1",outcome="Yes",
                 status="MATCHED" if mode=="pending" else "CONFIRMED",fee_rate_bps="100",bucket_index=0,
                 transaction_hash="0x"+"2"*64,maker_orders=[],match_time="1780000000",last_update="1780000001")
+            if path=="/data/trades" and mode in ("archive","corrected","eight","duplicate","exact"):
+                key = request.url.params.get("id")
+                if key:
+                    lookups.append(key)
+                if mode=="exact":
+                    self.assertEqual(request.url.params["asset_id"],"12")
+                    key = "late"
+                data = [trade|dict(id=key,taker_order_id=venue,
+                    price="0.4" if mode=="corrected" else "0.5")] if key else []
+                return httpx.Response(200,json=dict(data=data,next_cursor="LTE=",limit=100,count=len(data)))
+            if path=="/data/trades" and mode in ("512","513","901","continued","repeat","gap"):
+                query = request.url.params
+                offset = int(query.get("next_cursor",0))
+                visits.append((offset,query.get("after")))
+                count = int(mode) if mode.isdecimal() else 901
+                if "after" in query:
+                    count = 0
+                rows = [trade|dict(id=f"leg-{n}") for n in range(offset,min(offset+100,count))]
+                cursor = str(offset+100) if offset+100<count else "LTE="
+                if mode=="gap":
+                    cursor="LTE="
+                    rows=[trade,trade]
+                return httpx.Response(200,json=dict(data=rows,next_cursor=cursor,limit=100,count=len(rows)))
+            offers = [order|dict(id="changed" if updated else "order",
+                signer_address=A if mode=="foreign" else signer.address)]
+            if mode in ("many-sales","uncovered-sale"):
+                offers += [order|dict(id="sale-"+asset,asset_id=asset,side="SELL",
+                    original_size="3" if mode=="uncovered-sale" and asset=="12" else "1")
+                    for asset in [*map(str,range(1000,1100)),"12"]]
             return httpx.Response(200,json={
                 "/public-profile":dict(proxyWallet=wallet),
                 "/auth/derive-api-key":dict(apiKey="fixture",passphrase="fixture",secret="dGVzdA=="),
                 "/auth/api-keys":dict(apiKeys=[] if mode=="revoked" else ["fixture"]),
                 "/balance-allowance":dict(balance="12000000",allowances={s:"12000000" for s in spenders}),
-                "/data/wallet-open-orders":dict(data=[order|dict(id="changed" if updated else "order",
-                    signer_address=A if mode=="foreign" else signer.address)],next_cursor=""),
+                "/data/wallet-open-orders":dict(data=offers,next_cursor=""),
                 "/v1/user/session-signers":dict(wallet=wallet,signers=signers),
                 "/data/trades":dict(data=[trade],next_cursor="LTE=",limit=100,count=1),
                 "/auth/ban-status/closed-only":dict(closed_only=mode=="closed"),
@@ -1494,7 +1556,74 @@ class InstalledOwner(TestCase):
                 operation=str(uuid4()),key=signer.key.hex()))
             self.assertEqual(result.status_code,200)
             body = dict(self.subject(result.json()["account"]),section="funds")
-            for mode in ("full","session","foreign","pending","changed","outage","closed","restored","revoked"):
+            for mode in ("512","513","901"):
+                with connect() as db:
+                    db.execute("UPDATE account_access SET activity=NULL WHERE actor=%s",(self.peer.actor,))
+                visits.clear()
+                initial = self.client.post("/api/account-section",json=body).json()
+                self.assertEqual((initial["available"],len(visits)),
+                                 (None,8) if mode=="901" else ("9.000000",6))
+                if mode=="901":
+                    mode = "continued"
+                    self.assertIsNone(self.client.post("/api/account-section",json=body).json()["available"])
+                    self.assertEqual(visits[-2:],[(800,None),(900,None)])
+                mode = "repeat"
+                visits.clear()
+                self.assertEqual(Decimal(self.client.post("/api/account-section",json=body).json()["available"]),9)
+                self.assertEqual(len(visits),1)
+                self.assertTrue(visits[0][1])
+            from polysia import execution_session
+            with connect() as db:
+                row = account_access.selected(self.peer,db,account_access.Subject(**self.subject(result.json()["account"])))
+            grant = self.peer._grant(row)
+            def sample():
+                return public_sdk.protected_read(account_access.execution_balance(grant,row,lambda:None,
+                    [dict(asset="12",condition=market)]))
+            mode = "archive"
+            for count in (64,65):
+                with connect() as db:
+                    db.execute("UPDATE account_access SET activity=NULL WHERE actor=%s",(self.peer.actor,))
+                lookups.clear()
+                expected = {(str(i),venue):(account_access.ledger.settlement_key(
+                    wallet,str(i),venue,"12",tx,"BUY","1.00","0.50"),dict(side="BUY",cost="0.51"))
+                    for i in range(count)}
+                with patch.object(account_access.ledger,"settled_evidence",return_value=expected):
+                    for _ in range((count-1)//8):
+                        with self.assertRaises(WorkspaceError):
+                            sample()
+                    offsets.clear()
+                    mode = "eight" if count==64 else "archive"
+                    funds,inventory,proofs = sample()
+                    self.assertEqual((len(lookups),len(set(lookups))),(count,count))
+                    self.assertEqual(offsets,list(range(0,800+(count==65),100)))
+                    self.assertEqual([(p.asset,p.shares) for p in inventory],[("12","2")])
+                    self.assertEqual(len(execution_session.posted(wallet,proofs)),count)
+                    self.assertEqual(Decimal(funds["balance"])-Decimal(funds["source"].reserved),9)
+                    self.assertEqual(self.client.post("/api/account-section",json=body).json()["available"],"9.000000")
+                    self.assertEqual(len(lookups),count+1)
+                    mode = "corrected"
+                    with self.assertRaises(WorkspaceError):
+                        sample()
+                    mode = "archive"
+                    self.assertEqual(len(sample()[2]),count)
+            mode = "many-sales"
+            offsets.clear()
+            funds,inventory,_ = sample()
+            self.assertEqual((len(funds["sell_commitments"]),len(inventory),inventory[-1].asset),(101,101,"12"))
+            self.assertEqual(offsets,list(range(0,801,100)))
+            mode = "uncovered-sale"
+            with self.assertRaises(WorkspaceError):
+                sample()
+            mode = "duplicate"
+            with self.assertRaises(WorkspaceError):
+                sample()
+            mode = "exact"
+            offsets.clear()
+            order_row,legs,_,inventory = public_sdk.protected_read(account_access.order_evidence(
+                grant,venue,lambda:None,(1780000000000,1780000001000)))
+            self.assertEqual((order_row.id,legs[0].trade,inventory[0].asset),(venue,"late","12"))
+            self.assertEqual(offsets,list(range(0,801,100)))
+            for mode in ("full","session","foreign","pending","gap","changed","outage","closed","restored","revoked"):
                 with self.subTest(mode=mode):
                     calls.clear()
                     result = self.client.post("/api/account-section",json=body)

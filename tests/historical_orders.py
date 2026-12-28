@@ -2,6 +2,7 @@
 
 This fixture has no external transport or credential access. It never ships in the image.
 """
+from collections import defaultdict
 from multiprocessing import Pipe
 from threading import current_thread, main_thread
 from time import monotonic
@@ -12,7 +13,7 @@ from polysia.execution import (
     RESTRICTION_SECONDS, Readback, RouteCheck, SaleHistory, SavedRevision, Strict, Venue, Withheld,
     WorkspaceError, access, approval_stamp, authorized_position, cancel, check_dispatch, check_limits,
     check_order_permission, check_private, check_venue, claim_source, commit_dispatch, commitment,
-    condition_key, connect, defaultdict, draft_terms, entry_cost, entry_opening, facts, intervene,
+    condition_key, connect, draft_terms, entry_cost, entry_opening, facts, intervene,
     inventory_by_opening, market_facts, original, policy, position, post_readback, price_basis,
     progress, rechecked, record, reduction_control, reduction_cost, reduction_lot, require,
     retained_reduction, shadow_match_worker, stamp, store_reservation, traces, turnover,

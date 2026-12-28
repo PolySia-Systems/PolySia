@@ -151,7 +151,7 @@ class Installation:
     def compose(self, release, *args):
         env = dict(PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
                    POLYSIA_PROJECT=self.project, POLYSIA_PORT=str(self.port),
-                   POLYSIA_EXECUTION_MODE="shadow", POLYSIA_LIVE_ENABLED="false")
+                   POLYSIA_EXECUTION_MODE="shadow", POLYSIA_LIVE_ENABLED="false", POLYSIA_LIVE_BINDING="")
         return command(*compose_args(self.project, release), *args, env=env, timeout=150)
 
     def image_revision(self, image):

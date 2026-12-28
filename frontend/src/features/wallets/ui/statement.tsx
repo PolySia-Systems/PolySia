@@ -13,10 +13,14 @@ type Facts = ReturnType<typeof useAccount>
 function contributions(facts: Facts, asset: string, shares: string) {
   const past = facts.historyRetained ? undefined : facts.past
   const legs = past?.trades?.filter((leg) => leg.asset === asset) ?? []
-  const sums = { manual: 0n, copy: 0n, fees: 0n, sold: 0n }
+  const sums = { manual: 0n, copy: 0n, outside: 0n, unknown: 0n, fees: 0n, sold: 0n }
   const reductions = { manual: 0n, copy: 0n }
   for (const leg of legs) {
-    if (!leg.receipt) continue
+    if (!leg.receipt) {
+      if (leg.side === "BUY" && leg.state === "CONFIRMED" && leg.transaction)
+        sums[leg.outside ? "outside" : "unknown"] += scaled(leg.shares)
+      continue
+    }
     if (leg.side === "BUY") sums[leg.receipt.origin] += scaled(leg.shares)
     else {
       sums.sold += scaled(leg.shares)
@@ -24,14 +28,15 @@ function contributions(facts: Facts, asset: string, shares: string) {
     }
     sums.fees += scaled(leg.receipt.fee)
   }
-  if (!sums.manual && !sums.copy && !sums.sold) return null
-  const difference = scaled(shares) - sums.manual - sums.copy
+  if (!sums.manual && !sums.copy && !sums.sold && !sums.outside && !sums.unknown) return null
+  const difference = scaled(shares) - sums.manual - sums.copy - sums.outside
   const sold = legs.filter((l) => l.side === "SELL")
   const linked =
     past?.signer_covered &&
     facts.held?.coverage === "complete" &&
-    legs.every((l) => l.receipt) &&
-    difference + sums.sold === 0n &&
+    legs.every((l) => l.state === "CONFIRMED" && l.transaction) &&
+    new Set(legs.flatMap((l) => (l.receipt ? [l.receipt.execution] : []))).size <= 1 &&
+    difference + sums.sold === sums.unknown &&
     sold.every((leg) => {
       const link = leg.receipt
       if (!link?.opening || !link.run) return false
@@ -55,12 +60,15 @@ function contributions(facts: Facts, asset: string, shares: string) {
   return {
     manualBuys: differenceText(sums.manual),
     copyBuys: differenceText(sums.copy),
+    outsideBuys: differenceText(sums.outside),
     feesPusd: differenceText(sums.fees),
     sales: differenceText(sums.sold),
     remaining: linked
       ? {
           manual: differenceText(sums.manual - reductions.manual),
           copy: differenceText(sums.copy - reductions.copy),
+          outside: differenceText(sums.outside),
+          unknown: differenceText(sums.unknown),
         }
       : null,
     signerObserved: past?.observed,
@@ -79,13 +87,15 @@ function Contributions({ summary }: { summary: ReturnType<typeof contributions> 
     <div>
       <p>
         Verified gross buys · Manual {summary.manualBuys} shares · Copy {summary.copyBuys} shares ·
-        Settled fees {summary.feesPusd} pUSD
+        Outside this writer {summary.outsideBuys} shares · Settled PolySia fees {summary.feesPusd}{" "}
+        pUSD
         {scaled(summary.sales) > 0n && <> · Verified sales {summary.sales} shares</>}
       </p>
       {summary.remaining ? (
         <p>
           Reconciled receipts · Manual {summary.remaining.manual} shares · Copy{" "}
-          {summary.remaining.copy} shares remaining
+          {summary.remaining.copy} shares remaining · Outside this writer{" "}
+          {summary.remaining.outside} · Unknown {summary.remaining.unknown}
         </p>
       ) : (
         <p>{summary.unresolved} Gross purchases cannot prove ownership of the remaining lots.</p>
@@ -225,7 +235,8 @@ export function Statement({ facts, ref }: { facts: Facts; ref: Ref<(view: Invent
                   </CollapsibleTrigger>
                   <CollapsibleContent>
                     <p>
-                      Intent <code>{t.receipt.intent}</code> · Settled fee {t.receipt.fee} pUSD
+                      {t.receipt.execution === "live" ? "Live" : "Isolated"} · Intent{" "}
+                      <code>{t.receipt.intent}</code> · Settled fee {t.receipt.fee} pUSD
                     </p>
                     {t.receipt.origin === "copy" ? (
                       <>
@@ -250,8 +261,12 @@ export function Statement({ facts, ref }: { facts: Facts; ref: Ref<(view: Invent
                     )}
                   </CollapsibleContent>
                 </Collapsible>
+              ) : t.outside ? (
+                <p>Outside this writer · Verified resting maker order. Platform and fee unknown.</p>
               ) : (
-                <p>Origin unknown · No unique settled receipt for this leg.</p>
+                <p>
+                  Origin unknown · No unique settled receipt or verified resting order for this leg.
+                </p>
               )}
               <p>
                 {t.shares} shares at {t.price} pUSD/share ·{" "}
@@ -344,6 +359,7 @@ export function Statement({ facts, ref }: { facts: Facts; ref: Ref<(view: Invent
             closedOnly: cash.closed_only,
             allowances: cash.allowances,
             orderLimits: cash.order_limits ?? null,
+            openOrders: cash.orders ?? null,
           }
         : null,
       rows: activity ?? trades ?? inventory,
@@ -410,7 +426,11 @@ export function Statement({ facts, ref }: { facts: Facts; ref: Ref<(view: Invent
       )}
       {cash?.order_limits && (
         <section aria-label="Mandate limits" className="grid gap-1">
-          <h3>Isolated execution · No real funds</h3>
+          <h3>
+            {cash.order_limits.execution === "live"
+              ? "Live · Real funds"
+              : "Isolated execution · No real funds"}
+          </h3>
           <p>
             Available for debits including fees {cash.order_limits.available} pUSD · Local
             commitments still to post {cash.order_limits.unposted} pUSD · {utc(cash.observed)}
