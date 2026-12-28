@@ -1175,6 +1175,9 @@ test("statement continues position and signer pages independently", async ({ pag
   await details.click()
   await button(page, "Review period").click()
   await expect(statement).toContainText("Partial coverage · continuing")
+  await expect(statement).toContainText(
+    "live · 3 verified legs · Settled cash -2.03 pUSD · Fees 0.03 pUSD"
+  )
   for (const format of ["JSON", "CSV"]) {
     const download = page.waitForEvent("download")
     await button(page, "Download period " + format).click()
@@ -1190,6 +1193,10 @@ test("statement continues position and signer pages independently", async ({ pag
       expect(data.report.totals[0].amount_usdc).toBe(movement.amount_usdc)
       expect(data.report.complete).toBe(false)
       expect(data.signer_evidence.complete).toBe(false)
+      expect(data.signer_evidence.unmatched).toBe(1)
+      expect(data.signer_evidence.subtotals).toEqual([
+        { execution: "live", records: 3, settled_cash_pusd: "-2.03", fee_pusd: "0.03" },
+      ])
       expect(
         data.signer_evidence.legs.map(
           (t: { settled_cash_pusd: string | null }) => t.settled_cash_pusd
@@ -1198,7 +1205,10 @@ test("statement continues position and signer pages independently", async ({ pag
     } else {
       expect(bytes).toContain('"\'=HYPERLINK(""test"",""x"")\\t"')
       expect(bytes).not.toContain("\t")
-      expect(bytes.split("\r\n")).toHaveLength(9)
+      expect(bytes.split("\r\n")).toHaveLength(10)
+      const subtotal = bytes.split("\r\n").find((l) => l.includes("'settled_subtotal"))
+      expect(subtotal).toContain("'-2.03")
+      expect(subtotal).toContain("'0.03")
       expect(bytes).toContain("'-1.51")
       expect(bytes).toContain("'0.49")
       expect(bytes).toContain("'signer_leg")

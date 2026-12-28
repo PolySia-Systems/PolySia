@@ -175,6 +175,16 @@ export function Period({ through, read, search }: { through: string; read: Read;
               · {utc(review.data.signer_evidence.observed)}. Matched in this period. Separate from
               wallet totals. Fees are already included in settled cash.
             </p>
+            <p>
+              {review.data.signer_evidence.unmatched} legs without verified cash. Excluded from
+              these subtotals.
+            </p>
+            {review.data.signer_evidence.subtotals.map((t) => (
+              <p key={t.execution} className="font-medium tabular-nums">
+                {t.execution} · {t.records} verified legs · Settled cash {t.settled_cash_pusd} pUSD
+                · Fees {t.fee_pusd} pUSD
+              </p>
+            ))}
             <ol>
               {review.data.signer_evidence.legs.map((t) => (
                 <li key={JSON.stringify([t.order, t.trade])} className="border-t py-2">

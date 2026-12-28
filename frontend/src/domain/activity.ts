@@ -17,12 +17,15 @@ function cell(value: unknown) {
   return '"' + "'" + text.replaceAll('"', '""') + '"'
 }
 
+function signed(value: bigint) {
+  return value < 0n ? "-" + decimal(-value) : decimal(value)
+}
 function effect(t: TradeLeg) {
   if (!t.receipt) return null
   const principal = exact(t.shares) * exact(t.price)
   if (principal % unit) return null
   const delta = (principal / unit) * (t.side === "BUY" ? -1n : 1n) - exact(t.receipt.fee)
-  return delta < 0n ? "-" + decimal(-delta) : decimal(delta)
+  return signed(delta)
 }
 
 // Keep signer receipts as a separate reconciliation view. A wallet movement
@@ -59,9 +62,31 @@ export function reviewedActivity(data: PeriodEvidence, history: AccountSection) 
       attribution: t.receipt?.origin ?? (t.outside ? "outside this writer" : "unknown"),
       settled_cash_pusd: effect(t),
     }))
+  // A verified leg has one settlement posting. Partition by execution environment
+  // before adding debit or credit. Never add the fee twice or count the wallet feed.
+  const groups = new Map<string, { count: number; cash: bigint; fees: bigint }>()
+  let unmatched = 0
+  for (const { receipt, settled_cash_pusd: cash } of legs) {
+    if (!receipt?.execution || cash === null) {
+      unmatched++
+      continue
+    }
+    const group = groups.get(receipt.execution) ?? { count: 0, cash: 0n, fees: 0n }
+    group.count++
+    group.cash += cash.startsWith("-") ? -exact(cash.slice(1)) : exact(cash)
+    group.fees += exact(receipt.fee)
+    groups.set(receipt.execution, group)
+  }
   return {
     ...data,
     signer_evidence: {
+      unmatched,
+      subtotals: Array.from(groups, ([execution, g]) => ({
+        execution,
+        records: g.count,
+        settled_cash_pusd: signed(g.cash),
+        fee_pusd: decimal(g.fees),
+      })),
       observed: history.observed,
       complete: history.signer_covered === true,
       coverage: "Authenticated signer read only. Matched in period. Separate from wallet totals.",
@@ -76,6 +101,7 @@ export function activityFile(data: ReturnType<typeof reviewedActivity>, format: 
   const scope = {
     version: 1,
     source,
+    mode: "provider",
     currency: "USDC",
     time: "UTC seconds, start inclusive and end exclusive",
     origin: "Unverified",
@@ -144,6 +170,8 @@ export function activityFile(data: ReturnType<typeof reviewedActivity>, format: 
     "signer_complete",
     "signer_scope",
     "subtotal_records",
+    "signer_unmatched",
+    "mode",
   ]
   const meta = [
     scope.version,
@@ -170,6 +198,8 @@ export function activityFile(data: ReturnType<typeof reviewedActivity>, format: 
     values[headers.indexOf("signer_observed")] = data.signer_evidence.observed
     values[headers.indexOf("signer_complete")] = data.signer_evidence.complete
     values[headers.indexOf("signer_scope")] = data.signer_evidence.coverage
+    values[headers.indexOf("signer_unmatched")] = data.signer_evidence.unmatched
+    values[headers.indexOf("mode")] = scope.mode
     lines.push(headers.map((_, i) => cell(values[i])).join(","))
   }
   append("scope", [])
@@ -234,6 +264,13 @@ export function activityFile(data: ReturnType<typeof reviewedActivity>, format: 
       r?.fee,
       leg.settled_cash_pusd,
     ])
+  }
+  for (const subtotal of data.signer_evidence.subtotals) {
+    const fields: unknown[] = []
+    for (const column of ["execution", "fee_pusd", "settled_cash_pusd"] as const)
+      fields[headers.indexOf(column) - meta.length - 1] = subtotal[column]
+    fields[headers.indexOf("subtotal_records") - meta.length - 1] = subtotal.records
+    append("settled_subtotal", fields)
   }
   return new Blob([lines.join("\r\n") + "\r\n"], { type: "text/csv;charset=utf-8" })
 }

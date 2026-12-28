@@ -1917,7 +1917,10 @@ class InstalledOwner(TestCase):
                 return httpx.Response(200, json=dict(data=dict(proxy_wallet=A, value="2.4")))
             self.assertEqual(request.url.path, "/v2/positions")
             due = position("REDEEMABLE", "19")
-            items = {"OPEN":[position("OPEN", "17"), due], "REDEEMABLE":[due], "CLOSED":[]}
+            self.assertFalse({"filterType","filterAmount","sizeThreshold"} & set(request.url.params))
+            small = [dict(position("OPEN", str(n)), current_size=size, total_size=size)
+                     for n,size in enumerate(("0.099","0.1","0.101"),20)]
+            items = {"OPEN":[position("OPEN", "17"), due, *small], "REDEEMABLE":[due], "CLOSED":[]}
             return httpx.Response(200, json=dict(data=items[feed], pagination=dict(has_more=False, next_cursor=None)))
 
         factory = httpx.AsyncClient
@@ -1944,7 +1947,8 @@ class InstalledOwner(TestCase):
                 self.assertTrue(body["redeemable_covered"])
                 self.assertEqual(body["closed_covered"], failed != "CLOSED")
                 self.assertEqual([(r["asset"], r["state"]) for r in body["positions"]],
-                                 [("17","OPEN"), ("19","REDEEMABLE")])
+                                 [("17","OPEN"), ("20","OPEN"), ("21","OPEN"), ("22","OPEN"), ("19","REDEEMABLE")])
+                self.assertEqual([r["shares"] for r in body["positions"][1:4]],["0.099","0.1","0.101"])
                 self.assertEqual(body.get("portfolio_usdc"), None if failed == "value" else "2.4")
 
     def test_existing_permission_uses_get_only_through_the_installed_operation(self):

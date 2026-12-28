@@ -416,7 +416,8 @@ export function Statement({ facts, ref }: { facts: Facts; ref: Ref<(view: Invent
       {held?.portfolio_usdc != null && (
         <p>
           Portfolio · <MetricValue value={held.portfolio_usdc} kind="amount" /> USDC ·{" "}
-          {utc(held.observed)}. Cash is shown separately in pUSD.
+          {utc(held.observed)}. Provider valuation. Cash is shown separately in pUSD. Inactive
+          markets or combinations may be missing. This is not a complete equity mark.
         </p>
       )}
       {cash?.source && (
