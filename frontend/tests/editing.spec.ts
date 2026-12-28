@@ -1918,7 +1918,12 @@ test("the signed-in overview keeps only the selected grant when an older positio
   const overview = page.getByRole("region", { name: "Owner overview" })
   const warning = overview.getByRole("region", { name: "Order requiring attention" })
   await expect(warning).toContainText("5.050000 pUSD")
-  await expect(warning.getByRole("link", { name: "Inspect obligations" })).toBeInViewport()
+  const inspectRisk = warning.getByRole("link", {
+    name: "5.050000 pUSD reserved. May still fill. Inspect obligations",
+    exact: true,
+  })
+  await expect(inspectRisk).toBeInViewport()
+  await expect(inspectRisk).toHaveAccessibleDescription(/Order wallet .*uncertain/)
   expect(reads).toEqual([])
   await overview.getByText("Harbor", { exact: true }).click()
   await started.promise
@@ -1935,7 +1940,14 @@ test("the signed-in overview keeps only the selected grant when an older positio
   await warning.getByRole("button", { name: /Another wallet/ }).press("Enter")
   await expect(warning).toContainText(account.wallet)
   await expect(warning).toContainText(intent)
+  await expect(inspectRisk).toHaveAccessibleDescription(/Another wallet .*uncertain/)
   await expect(overview).toContainText("Withheld")
+  const inspect = overview.getByRole("button", { name: "Inspect this account" })
+  await inspect.press("Enter")
+  await expect(page.getByRole("region", { name: "Account permission" })).toContainText("Bay")
+  await page.goBack()
+  await expect(inspect).toBeFocused()
+  await expect(overview).toContainText(scope.accounts[1].wallet)
   expect(commands).toEqual([])
 })
 
@@ -1977,6 +1989,7 @@ test("local removal preserves the original unresolved order while a second walle
       action: "remove",
     })
     removals++
+    if (removals === 1) return route.fulfill({ status: 409, json: {} })
     scope.accounts = [other]
     await route.fulfill({ json: { ...account, revision: account.revision + 1, status: "revoked" } })
   })
@@ -1991,6 +2004,11 @@ test("local removal preserves the original unresolved order while a second walle
   await button(page, "Remove from PolySia").click()
   await expect(page.getByText(/Financial records stay for recovery/)).toBeVisible()
   await button(page, "Confirm removal").click()
+  await expect(page.getByText(/If removal was blocked/)).toBeVisible()
+  await expect(warning).toBeVisible()
+  expect(removals).toBe(1)
+  await button(page, "Remove from PolySia").press("Enter")
+  await button(page, "Confirm removal").press("Enter")
   await expect(page.getByText("Harbor", { exact: true })).toHaveCount(0)
   await page.getByText("Bay", { exact: true }).click()
   await expect(page.getByRole("heading", { name: "Bay", exact: true })).toBeVisible()
@@ -2014,7 +2032,7 @@ test("local removal preserves the original unresolved order while a second walle
   await button(page, "Hide account details").click()
   await expect.poll(() => checks).toBeGreaterThan(before)
   await expect(notice).toHaveCount(0)
-  expect(removals).toBe(1)
+  expect(removals).toBe(2)
   expect(commands).toHaveLength(0)
 })
 

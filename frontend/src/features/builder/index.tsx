@@ -41,7 +41,7 @@ export default function Builder({
   returnLabel: string
   onReturn: () => void
   discover: (wallet?: string) => void
-  reviewAccount: (wallet: string) => void
+  reviewAccount: (wallet: string, anchor: string) => void
   openRun: (id: string) => void
 }) {
   const action = useActivation()

@@ -17,7 +17,7 @@ import { utc } from "@/platform/format/time"
 type Selection = {
   selected: string | null
   select: (wallet: string | null) => void
-  open: (wallet: string) => void
+  open: (wallet: string, anchor: string) => void
 }
 type Account = NonNullable<ReturnType<typeof useOverviewAccounts>["row"]>
 
@@ -136,7 +136,11 @@ function AccountSummary({
               Trading wallet <bdi>{row.wallet}</bdi> ·{" "}
               {readable ? "Read access" : row.paused ? "Paused" : "Verify access"}
             </p>
-            <Button variant="outline" onClick={() => open(row.wallet)}>
+            <Button
+              id="inspect-account-overview"
+              variant="outline"
+              onClick={(event) => open(row.wallet, event.currentTarget.id)}
+            >
               Inspect this account
             </Button>
           </div>
@@ -201,13 +205,9 @@ export function Overview({
       {urgent && (
         <section aria-label="Order requiring attention" className="grid gap-1">
           <div role="alert">
-            <a
-              {...accounts(item?.intent)}
-              aria-labelledby="inspect-obligation"
-              aria-describedby={item ? "order-risk order-wallet" : "order-risk"}
-            >
+            <a {...accounts(item?.intent)} aria-describedby={item ? "order-wallet" : undefined}>
               <span className="flex min-w-0 flex-wrap items-center gap-x-3 py-1 text-start">
-                <span id="order-risk" className="min-w-0">
+                <span className="min-w-0">
                   {pendingUnverified ? (
                     "Earlier order unresolved. Current status unknown."
                   ) : item ? (
@@ -227,9 +227,7 @@ export function Overview({
                     "Unresolved order. It may still fill."
                   )}
                 </span>
-                <span id="inspect-obligation" className="underline">
-                  Inspect obligations
-                </span>
+                <span className="underline">Inspect obligations</span>
               </span>
             </a>
           </div>

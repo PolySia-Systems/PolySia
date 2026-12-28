@@ -107,9 +107,9 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
   const origin = destinations.find((d) => d.id === previousVisit?.route && d.id !== route)?.label
   const [visited, setVisited] = useState(active)
   const [tradingWallet, chooseWallet] = useState<string | null>("")
-  function inspectAccount(wallet: string) {
+  function inspectAccount(wallet: string, anchor: string) {
     chooseWallet(wallet)
-    navigate("wallets", undefined, wallet ? "account-orders" : "connect-account")
+    navigate("wallets", undefined, anchor)
   }
   // A review can outlive its destination. Back may reopen it during a reconnect.
   const restoring = useWorkspaceReturn(visited.builder || visited.wallets, compact)
@@ -291,7 +291,10 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
         <Surface active={accountVisible}>
           <Wallets
             active={accountVisible}
-            accountEntry={previousVisit?.anchor === "connect-account"}
+            accountEntry={
+              previousVisit?.anchor === "connect-account" ||
+              previousVisit?.anchor === "connect-funding-account"
+            }
             tradingWallet={tradingWallet}
             chooseWallet={chooseWallet}
             priorityIntent={
@@ -299,9 +302,11 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
                 ? previousVisit.anchor.slice("obligation-".length)
                 : undefined
             }
-            reviewWallet={["account-orders", "overview-account", "account-controls"].includes(
-              previousVisit?.anchor ?? ""
-            )}
+            reviewWallet={
+              !!previousVisit?.anchor?.startsWith("inspect-account-") ||
+              previousVisit?.anchor === "overview-account" ||
+              previousVisit?.anchor === "account-controls"
+            }
             resume={() => navigate("wallets")}
             build={researchReady ? open : undefined}
             visit={key}

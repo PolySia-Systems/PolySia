@@ -63,9 +63,10 @@ function ExistingAccount({ connection, adding }: { connection: Connection; addin
             Remove {row.label} and local access? Download any needed activity period before removal.
             This clears private readings and their local history. Reconnection can leave coverage
             gaps. Financial records stay for recovery. Open orders may still fill. Your Polymarket
-            account, upstream permissions and other installations are unchanged.
+            account, upstream permissions and other installations are unchanged. If this account has
+            an active isolated mandate, review Stop account in Account orders before removal.
           </p>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Button variant="outline" onClick={() => confirm(false)}>
               Keep account
             </Button>
@@ -778,6 +779,13 @@ export function Connections({
               </div>
             </Alert>
           )}
+          {failed && !busy && row && (
+            <Alert className="m-4">
+              Reply unconfirmed. Verify the current access and any outstanding orders before
+              retrying. If removal was blocked, check for an active isolated mandate in Account
+              orders. Stopping a mandate does not cancel earlier orders.
+            </Alert>
+          )}
           {scope.mode === "provider" && (
             <ExistingAccount
               key={row?.session ?? "add"}
@@ -856,12 +864,6 @@ export function Connections({
             <Permission row={row} connection={connection} />
           )}
           {busy && <p className="px-4 pb-3">Checking the same connection…</p>}
-          {failed && row && (
-            <Alert className="m-4">
-              Reply unconfirmed. The access shown above comes from a separate check. Review the
-              original request before retrying.
-            </Alert>
-          )}
         </Card>
       )}
     </div>
