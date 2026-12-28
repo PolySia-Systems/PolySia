@@ -365,6 +365,9 @@ def execution_session():
         def send(order,gate):
             gate.authorize(order,identity,order["size"],order["limit"],native_client=True)
             instrument = order["condition"]+"-"+order["asset"]+".POLYMARKET"
+            enqueued = []
+            gate.handoff(lambda:enqueued.append(identity))
+            assert enqueued==[identity]
             gate.acknowledge(identity,instrument,venue)
             gate.capture(identity,instrument,venue,dict(status="CANCELED",
                 events=["OrderSubmitted","OrderAccepted","OrderFilled","OrderCanceled"],

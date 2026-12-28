@@ -61,10 +61,12 @@ def main():
     state = limits.inspect(host)
     action = args.action
     if action == "authorize":
-        authorize(args.fingerprint or "", state.lifetime)
+        with limits.locked(write=True) as (_, lifetime, *_):
+            authorize(args.fingerprint or "", lifetime)
         output = {"expires_in_seconds": DURATION, "scope": "public read limits"}
     elif action == "close":
-        MARKER.unlink(missing_ok=True)
+        with limits.locked(write=True):
+            MARKER.unlink(missing_ok=True)
         output = {"access": "closed"}
     elif action == "inspect":
         output = state.model_dump()

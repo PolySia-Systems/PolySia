@@ -69,6 +69,15 @@ export function Protection({ state: s }: Props) {
             <Button disabled={!s.ready || pending} onClick={() => command("open")}>
               Confirm resume
             </Button>
+            {current.state === "halted" && (
+              <Button
+                variant="outline"
+                disabled={!s.ready || pending}
+                onClick={() => command("entries_paused")}
+              >
+                Allow authorized reductions only
+              </Button>
+            )}
             <Button variant="outline" onClick={() => setReview(undefined)}>
               Keep hold
             </Button>
@@ -120,8 +129,9 @@ export function PrivateEvidence({ state: s }: Props) {
         <CollapsibleTrigger>Private host details</CollapsibleTrigger>
         <CollapsibleContent className="grid gap-2">
           <p>
-            Host default interface at private connection. Browser, loopback and execution egress can
-            differ. Reconnect to renew the sample.
+            Historical sample at private connection, valid only at the time shown. Routes may have
+            changed. Reconnect with the private launcher for a new observation. Browser and
+            execution egress can differ.
           </p>
           {host?.observed ? (
             <>
@@ -156,7 +166,7 @@ export function PrivateEvidence({ state: s }: Props) {
             disabled={s.host.isFetching}
             onClick={() => void s.host.refetch()}
           >
-            Refresh host details
+            Check saved observation
           </Button>
         </CollapsibleContent>
       </Collapsible>

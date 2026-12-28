@@ -216,6 +216,8 @@ class Operation(APIRoute):
                         response = PlainTextResponse("Page not found.", 404)
                     else:
                         response = problem(error.status_code, HTTPStatus(error.status_code).phrase)
+                        if error.status_code == 403 and getattr(request.state,"owner_denied",False):
+                            response.headers["X-PolySia-Installation"] = request.app.state.owner.installation
                 except RequestValidationError:
                     response = problem(400, "Check the request fields and values.")
                 except RunMissing, SharedAccountMissing:
@@ -252,6 +254,7 @@ def owner_commit(request, *, fresh=False):
         access = request.app.state.owner
         with locked(access.directory, write=False):
             if not access.verify(request.headers, fresh=fresh):
+                request.state.owner_denied = True
                 raise HTTPException(403)
             yield
     else:

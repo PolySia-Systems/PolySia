@@ -63,7 +63,9 @@ class OwnerAccess(TestCase):
             with authorize():
                 committed.append(fields)
         with patch.object(research.store, "update_settings", side_effect=change):
-            self.assertEqual(self.client.post("/api/settings", json=dict(period="day", revision=0)).status_code, 403)
+            denial = self.client.post("/api/settings", json=dict(period="day", revision=0))
+            self.assertEqual(denial.status_code,403)
+            self.assertEqual(denial.headers["X-PolySia-Installation"],self.app.state.owner.installation)
         self.assertEqual(committed, [])
         self.assertEqual(self.client.get("/api/host").status_code, 403)
         sample = self.directory / "host"
@@ -72,7 +74,7 @@ class OwnerAccess(TestCase):
         self.assertIsNone(owner.host_observation("b"*32,sample).observed)
         self.assertEqual(owner.host_observation("a"*32,sample).ipv4, "192.0.2.1")
         self.assertIsNone(owner.host_observation("a"*32,sample).ipv6)
-        with patch.object(owner, "time", return_value=owner.time()+3601):
+        with patch.object(owner, "time", return_value=owner.time()+121):
             self.assertIsNone(owner.host_observation("a"*32,sample).ipv4)
 
     def test_revoke_with_response_in_flight(self):

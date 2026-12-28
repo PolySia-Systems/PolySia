@@ -155,7 +155,7 @@ def host_observation(installation, path=HOST_SAMPLE):
     try:
         with path.open("rb") as stream:
             raw = json.loads(stream.read(1025))
-        if raw.pop("installation") == installation and 0 <= time()-raw["observed"] < 3600:
+        if raw.pop("installation") == installation and 0 <= time()-raw["observed"] < 120:
             for family in (4, 6):
                 value = raw["ipv" + str(family)]
                 if value is not None and ip_address(value).version != family:

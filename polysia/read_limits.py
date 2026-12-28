@@ -1,5 +1,5 @@
 """One installation-wide admission row. Never hold a transaction across provider I/O."""
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from enum import Enum
 import os
@@ -189,7 +189,7 @@ def inspect(authority):
                           window_ms=WINDOW_MS, observed_ms=now, reason=reason, routes=routes)
 
 
-def change(request, authority, *, commit=False):
+def change(request, authority, *, commit=False, authorize=nullcontext):
     with locked(write=commit) as (db, lifetime, rev, caps, traffic, held, now):
         if request.lifetime != lifetime or held or current(traffic, now)[1]:
             raise WorkspaceError(Failure.CONFLICT, "Installation changed or recovery is held.")
@@ -209,12 +209,14 @@ def change(request, authority, *, commit=False):
         receipt = LimitReceipt(request=request, before=caps, after=after, resulting_revision=target,
                                committed=commit, authority=grant if commit else None)
         if commit:
-            if authority(lifetime) != grant:
-                raise PermissionError
             db.execute("UPDATE read_policy SET caps=%s, revision=%s WHERE singleton",
                        (Jsonb(after.model_dump()), target))
             db.execute("INSERT INTO read_changes VALUES (%s,%s,%s)",
                        (request.reference, target, Jsonb(receipt.model_dump(exclude_unset=True))))
+            with authorize():
+                if authority(lifetime) != grant:
+                    raise PermissionError
+                db.commit()
         return receipt
 
 

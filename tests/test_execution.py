@@ -545,6 +545,60 @@ class Execution(TestCase):
             self.assertIsNone(db.execute("SELECT 1 FROM execution_events WHERE reference=%s",
                                          ("dispatch:"+key,)).fetchone())
 
+    def test_owner_revocation_between_verification_and_provision_rolls_back(self):
+        from unittest.mock import patch
+        peer = SpendReceiver()
+        self.addCleanup(self.cleanup,peer)
+        provision = run.provision
+        def ended():
+            raise PermissionError
+        with patch.object(run,"provision",side_effect=lambda p,s:provision(p,s,authorize=ended)):
+            with self.assertRaises(PermissionError):
+                peer.offer([])
+        with connect() as db:
+            for table in ("execution_accounts","execution_events"):
+                self.assertIsNone(db.execute("SELECT 1 FROM "+table+" WHERE wallet=%s",
+                                             (peer.accounts[0].wallet,)).fetchone())
+
+    def test_native_handoff_is_fenced_after_durable_dispatch(self):
+        from contextlib import nullcontext
+        from unittest.mock import patch
+        from polysia import execution_orders as desk
+        for halt_first in (True, False):
+            with self.subTest(halt_first=halt_first), connect() as db:
+                peer = SpendReceiver()
+                self.addCleanup(self.cleanup, peer)
+                subject = peer.offer([])
+                key, cmd = ref(),peer.manual("4")
+                _, proof = run.review_immediate(peer,subject,cmd,key)
+                run.review_immediate(peer,subject,cmd,key,review=proof)
+                db.execute("CREATE TEMP TABLE schema_metadata (LIKE public.schema_metadata INCLUDING ALL)")
+                db.execute("INSERT INTO schema_metadata SELECT * FROM public.schema_metadata")
+                request = run.ChangeSendControl(command=ref(),revision=run.send_control(db).revision,state="halted")
+                attempts = []
+                def halt():
+                    run.change_send_control(db,request,lambda **kw:nullcontext())
+                def send(order,gate):
+                    gate.authorize(order,key,order["size"],order["limit"],native_client=True)
+                    def submit():
+                        attempts.append(run.send_control(db).state)
+                    with patch.object(run,"connect",return_value=nullcontext(db)):
+                        if halt_first:
+                            halt()
+                            with self.assertRaises(run.Withheld):
+                                gate.handoff(submit)
+                        else:
+                            gate.handoff(submit)
+                            halt()
+                        with self.assertRaises(run.Withheld):
+                            gate.handoff(submit)
+                desk.deliver(peer,key,send)
+                self.assertEqual(attempts,[] if halt_first else ["open"])
+                with self.assertRaises(run.Withheld):
+                    desk.deliver(peer,key,send)
+                self.assertEqual(db.execute("SELECT status,reserve>0 FROM execution_intents WHERE id=%s",
+                                            (key,)).fetchone(),("uncertain",True))
+
     def dispatched_buy(self):
         from polysia import execution_orders as desk
         peer = SpendReceiver()
@@ -1467,6 +1521,42 @@ class Execution(TestCase):
         with self.assertRaises(run.Withheld):
             run.review_immediate(peer,subject,peer.manual("2"),ref())
         self.assertNotIn(intent,desk.pending())
+
+    def test_native_copy_before_and_after_a_halt_or_worker_exit(self):
+        import json
+        from pathlib import Path
+        import subprocess
+        import sys
+        from tempfile import TemporaryDirectory
+        from polysia import execution_orders as desk
+        for response in ("halt","worker_exit","lost"):
+            with self.subTest(response=response),TemporaryDirectory() as folder:
+                peer = SpendReceiver()
+                self.addCleanup(self.cleanup,peer)
+                draft=save_draft(dict(id=ref(),revision=0,name="Native copy",address=self.leader,
+                    budget_usd="12.00",entry_usd="5.05",policy="hold_to_resolution"))
+                subject=peer.offer([draft],weights={draft["id"]:"100"})
+                signal=action(START+240000,id=ref(),leader=self.leader,asset="8090",price="0.50",
+                              complete=True,outcome_index=0)
+                instruction=run.CopyBuy(draft=draft["id"],signal=signal)
+                key=ref()
+                approval,proof=run.review_immediate(peer,subject,instruction,key)
+                run.review_immediate(peer,subject,instruction,key,review=proof)
+                path=Path(folder)/"receipt"
+                result=subprocess.run([sys.executable,"-m","tests.native_receiver",key,response,str(path)],
+                    stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,timeout=22)
+                self.assertEqual(result.returncode,79 if response=="worker_exit" else 0)
+                evidence=json.loads(path.read_text())
+                self.assertEqual(len(evidence["attempts"]),int(response=="lost"))
+                if response=="halt":
+                    self.assertTrue(evidence["refused"])
+                with connect() as db:
+                    self.assertEqual(run.original(db,subject,key),("uncertain",approval))
+                    timing=desk.receipt_timing(approval,desk.receipt_times(db,subject.wallet)[key])
+                    self.assertEqual(timing.observed_ms,signal["received_ms"])
+                    self.assertIsNone(timing.acknowledged_at)
+                with self.assertRaises(run.Withheld):
+                    desk.deliver(peer,key,lambda *_:self.fail("Second invocation"))
 
     def test_native_signed_ioc_one_post_after_425_429_server_error_or_disconnect(self):
         import json
