@@ -726,6 +726,57 @@
         "title": "Activation",
         "type": "object"
       },
+      "AlertStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "destination": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]{3}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Destination"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/Incident"
+            },
+            "maxItems": 6,
+            "title": "Events",
+            "type": "array"
+          },
+          "mode": {
+            "enum": [
+              "off",
+              "enabled",
+              "unverified"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "observed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observed"
+          }
+        },
+        "required": [
+          "mode",
+          "events"
+        ],
+        "title": "AlertStatus",
+        "type": "object"
+      },
       "Allocation": {
         "additionalProperties": false,
         "properties": {
@@ -6300,6 +6351,60 @@
         "title": "IgnoredSale",
         "type": "object"
       },
+      "Incident": {
+        "additionalProperties": false,
+        "properties": {
+          "acknowledged": {
+            "title": "Acknowledged",
+            "type": "boolean"
+          },
+          "active": {
+            "title": "Active",
+            "type": "boolean"
+          },
+          "category": {
+            "enum": [
+              "worker",
+              "application",
+              "storage",
+              "orders",
+              "access",
+              "maintenance"
+            ],
+            "title": "Category",
+            "type": "string"
+          },
+          "reference": {
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Reference",
+            "type": "string"
+          },
+          "result": {
+            "enum": [
+              "pending",
+              "unknown",
+              "accepted",
+              "failed"
+            ],
+            "title": "Result",
+            "type": "string"
+          },
+          "since": {
+            "title": "Since",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "category",
+          "active",
+          "since",
+          "reference",
+          "result",
+          "acknowledged"
+        ],
+        "title": "Incident",
+        "type": "object"
+      },
       "InitialCapacity": {
         "additionalProperties": false,
         "properties": {
@@ -10561,12 +10666,16 @@
             "title": "Entries",
             "type": "array"
           },
+          "notifications": {
+            "$ref": "#/components/schemas/AlertStatus"
+          },
           "truncated": {
             "title": "Truncated",
             "type": "boolean"
           }
         },
         "required": [
+          "notifications",
           "entries",
           "truncated",
           "degraded"

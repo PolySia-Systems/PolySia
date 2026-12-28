@@ -21,7 +21,7 @@ export function Protection({ state: s }: Props) {
   return (
     <Card as="section" className="p-5 gap-2 text-sm" aria-label="Installation controls">
       <h2 className="font-semibold">
-        All accounts �{" "}
+        All accounts ·{" "}
         {current?.state === "halted"
           ? "Live halted"
           : current?.state === "entries_paused"
@@ -32,7 +32,8 @@ export function Protection({ state: s }: Props) {
       </h2>
       <p>
         Halt blocks new Live orders, including exits. Earlier orders can still fill. Shadow and
-        account checks continue.
+        account checks continue. To stop the workspace, keep Live halted and review shutdown on the
+        private host.
       </p>
       <div className="flex gap-2 flex-wrap">
         {current?.state !== "halted" && (
@@ -76,7 +77,7 @@ export function Protection({ state: s }: Props) {
       )}
       <p role="status">
         {pending
-          ? "Checking the requested change�"
+          ? "Checking the requested change…"
           : s.attempted && current?.command === s.attempted.command
             ? "Confirmed revision " + current.revision
             : s.attempted
@@ -97,6 +98,7 @@ export function PrivateEvidence({ state: s }: Props) {
   const [copied, say] = useState("")
   const host = s.host.error || s.host.isFetching ? undefined : s.host.data
   const history = s.history.error ? undefined : s.history.data
+  const notifications = history?.notifications
   const entries = history?.entries.filter((e) =>
     [e.reference, e.reason, e.scope].some((value) => value.includes(filter.trim()))
   )
@@ -124,10 +126,10 @@ export function PrivateEvidence({ state: s }: Props) {
           {host?.observed ? (
             <>
               <p>
-                {utc(host.observed * 1000)} � Worker revision {host.worker_revision}
+                {utc(host.observed * 1000)} · Worker revision {host.worker_revision}
               </p>
               <p>
-                Uptime {host.uptime_seconds} s � Free disk {host.disk_free} bytes � Available memory{" "}
+                Uptime {host.uptime_seconds} s · Free disk {host.disk_free} bytes · Available memory{" "}
                 {host.memory_available} bytes
               </p>
               {[
@@ -135,7 +137,7 @@ export function PrivateEvidence({ state: s }: Props) {
                 ["IPv6", host.ipv6],
               ].map(([label, address]) => (
                 <div key={label}>
-                  {label} � <bdi>{address ?? "Unknown"}</bdi>{" "}
+                  {label} · <bdi>{address ?? "Unknown"}</bdi>{" "}
                   {address && (
                     <Button variant="outline" onClick={() => void copy(address)}>
                       Copy {label}
@@ -146,7 +148,7 @@ export function PrivateEvidence({ state: s }: Props) {
             </>
           ) : (
             <p>
-              {s.host.isFetching ? "Checking�" : "No recent host sample. IPv4 and IPv6 unknown."}
+              {s.host.isFetching ? "Checking…" : "No recent host sample. IPv4 and IPv6 unknown."}
             </p>
           )}
           <Button
@@ -163,8 +165,32 @@ export function PrivateEvidence({ state: s }: Props) {
           if (open) void s.history.refetch()
         }}
       >
-        <CollapsibleTrigger>Recent application problems</CollapsibleTrigger>
+        <CollapsibleTrigger>Recent application problems and alerts</CollapsibleTrigger>
         <CollapsibleContent className="grid gap-2">
+          <h3>Private alerts</h3>
+          <p>
+            {notifications?.mode === "enabled"
+              ? "Telegram ending " + notifications.destination
+              : notifications?.mode === "off"
+                ? "Off · Use the private host guide to test and confirm one destination."
+                : "Alert coverage unverified."}{" "}
+            A host outage can stop delivery. Acceptance does not confirm that you saw the message.
+          </p>
+          {notifications?.events.map((event) => (
+            <div className="grid gap-1 border-t pt-2" key={event.reference}>
+              <strong>
+                {event.category} · {event.active ? "Needs attention" : "Recovered"}
+              </strong>
+              <p>
+                {utc(event.since * 1000)} · Notification {event.result}
+                {event.acknowledged && " · Acknowledged"}
+              </p>
+              <code className="wrap-anywhere">{event.reference}</code>
+              <Button variant="outline" onClick={() => void copy(event.reference)}>
+                Copy alert reference
+              </Button>
+            </div>
+          ))}
           <p>Last 64 local events since app startup. Worker logs are separate.</p>
           <InputField
             id="incident-filter"
@@ -183,7 +209,7 @@ export function PrivateEvidence({ state: s }: Props) {
           {history?.truncated && <p>Older events expired.</p>}
           {history?.degraded && <p>Some logs could not be delivered.</p>}
           {!entries ? (
-            <p>{s.history.isFetching ? "Checking�" : "History unavailable."}</p>
+            <p>{s.history.isFetching ? "Checking…" : "History unavailable."}</p>
           ) : !entries.length ? (
             <p>No matching recent problems.</p>
           ) : (
@@ -212,7 +238,7 @@ export function PrivateEvidence({ state: s }: Props) {
               {entries.map((event, i) => (
                 <div key={event.reference + i} className="border-t pt-2">
                   <p>
-                    {utc(event.observed_at)} � {event.scope} � {event.reason.replaceAll("_", " ")}
+                    {utc(event.observed_at)} · {event.scope} · {event.reason.replaceAll("_", " ")}
                   </p>
                   <p>{event.next_action}</p>
                   <code>{event.reference}</code>

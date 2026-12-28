@@ -27,7 +27,7 @@ done
 
 ## Open gates
 
-The [installed product qualification](acceptance.md#installed-product-qualification) is on hold. Owner sign-in, existing-account reads and funding plans grant no execution rights. Keep operational Live disabled. The [operator procedure](../README.md) separates installation capability, temporary signing scope and owner approval. Qualify changes using synthetic accounts with external effects blocked. The initial stable upgrade rehearsal uses a schema 15 bootstrap and a patch version with identical protected files. See [the stable channel](recovery.md#install-the-stable-channel) before preparing an installation. No public release has been qualified here.
+The [installed product qualification](acceptance.md#installed-product-qualification) is on hold. Owner sign-in, existing-account reads and funding plans grant no execution rights. Keep operational Live disabled. The [operator procedure](../README.md) separates installation capability, temporary signing scope and owner approval. Qualify changes using synthetic accounts with external effects blocked. The schema 16 candidate changes protected files. Application-only rehearsals require a matching schema 16 bootstrap. The previous schema 15 installation requires a separate held transition. See [the stable channel](recovery.md#install-the-stable-channel) before preparing an installation. No public release has been qualified here.
 
 | Gate | Due proof / authority |
 | --- | --- |

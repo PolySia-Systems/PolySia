@@ -25,7 +25,7 @@ export default function Settings({
   theme: DisplayAppearance
   inspect: (tool: "operations" | "builder" | "shared") => VisitLink
 }) {
-  const defaults = useDefaults()
+  const defaults = useDefaults(active)
   const Icon = theme.shown === "dark" ? Moon : Sun
   const form = useRef<HTMLDivElement>(null)
   if (!active)
@@ -91,7 +91,7 @@ export default function Settings({
       <Card as="section" className="p-5">
         <Collapsible
           onOpenChange={(open) => {
-            if (open && !defaults.changeRecord) void defaults.refresh()
+            if (open && !defaults.changeRecord) void defaults.readHistory()
           }}
         >
           <CollapsibleTrigger>Advanced · Saved settings and recovery</CollapsibleTrigger>

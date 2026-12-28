@@ -22,7 +22,7 @@ Separate read/analysis/simulation/config/financial grants; external agent interf
 
 | Research limit | Current behavior |
 | --- | --- |
-| Schedule | Fresh schema 15: 3–2,160 checks, grant ≤90 days and 12,960 physical attempts. For N checks: ≥3N attempts and 2N−1 minutes. ≥90 seconds between checks; skip missed slots; resume no earlier than current/original due; expiry stops acquisition; retry uses same grant/counters. One/two checks retain original 24 h grace; scheduled history 90 days after expiry or explicit retirement; saved decisions own evidence. |
+| Schedule | Fresh schema 16: 3–2,160 checks, grant ≤90 days and 12,960 physical attempts. For N checks: ≥3N attempts and 2N−1 minutes. ≥90 seconds between checks; skip missed slots; resume no earlier than current/original due; expiry stops acquisition; retry uses same grant/counters. One/two checks retain original 24 h grace; scheduled history 90 days after expiry or explicit retirement; saved decisions own evidence. |
 | Optional data | Only `enrich` permission plus spare attempts; one outside buyer missing/hour-old standing/monthly PnL per check, three attempts reserved per future check; outcomes up to 20 markets in spare attempts, undisputed binary at cutoff, receipt reuse <1 h. Preserve original times, spend, changes and overlap. Rolling activity ≤21 observed days; ambiguity withholds dependent amounts; pages cannot establish completeness. |
 | Local recording and study | [Opt-in recording](acceptance.md#automatic-copy-checks) and [supplied study](acceptance.md#supplied-predictions-study) have bounded local inputs and separate permissions; study is projection only, with no running effect or authority. Keep simulation and public signals distinct. |
 
@@ -82,7 +82,7 @@ Verify pure rule, minimal-host component, actual consumer, wire producer/consume
 | Wallet identity and local address bookmarks | [Wallet lookup response schema](../contracts/wallet-lookup-v1.schema.json), [Wallets workspace response schemas](../contracts/wallet-workspace-v1.schema.json) | [Bookmarks](../polysia/wallet_bookmarks.py), [wallet reads](../polysia/watch_accounts.py) |
 | Wallet position pages | [Position page response schema](../contracts/wallet-position-page-v1.schema.json) | [Wallet positions](../polysia/wallet_positions.py) |
 
-Schemas change with real producer and consumer/failure verification. [Receipts and UI checks](product-interaction-requirements.md#receipt-and-failure-controls). Fresh PostgreSQL schema 15; backup v1 and compatible application update require representative fixture proof; [recovery](recovery.md). Original code project-wide license still owner-deferred; public repository is not a license grant. Preserve third-party notices.
+Schemas change with real producer and consumer/failure verification. [Receipts and UI checks](product-interaction-requirements.md#receipt-and-failure-controls). Fresh PostgreSQL schema 16 stores the installation send restriction, its revision and the most recent defaults change. Backup v1 and compatible application updates require representative [recovery](recovery.md) evidence. Original code project-wide license still owner-deferred; public repository is not a license grant. Preserve third-party notices.
 
 ## Shadow execution and reporting
 

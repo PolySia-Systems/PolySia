@@ -170,6 +170,36 @@ class OperatorOwnership(unittest.TestCase):
                 ops.main()
             self.launch.assert_called_once()
 
+    def test_notification_restarts_do_not_duplicate_an_uncertain_attempt(self):
+        import alerts
+        state = dict(destination={"chat":"12345"},observed=0,incidents={})
+        commits = []
+        def persist():
+            commits.append(json.dumps(state))
+        with patch("alerts.deliver",side_effect=["unknown","accepted"]) as send:
+            alerts.advance(state, {"worker":True}, 1, persist)
+            self.assertFalse(send.called)
+            alerts.advance(state, {"worker":True}, 61, persist)
+            state = json.loads(commits[-1])
+            alerts.advance(state, {"worker":True}, 200, persist)
+            alerts.advance(state, {}, 230, persist)
+            self.assertEqual(send.call_count,1)
+            alerts.advance(state, {"worker":False}, 260, persist)
+            self.assertEqual(send.call_count,2)
+            onset,resolved = send.call_args_list
+            self.assertEqual(onset.args[3], resolved.args[3])
+            self.assertEqual((onset.args[2],resolved.args[2]), ("alert","resolved"))
+            self.assertNotIn("12345",json.dumps(alerts.summary(state)))
+
+    def test_notification_retry_is_bounded_and_access_does_not_depend_on_telemetry(self):
+        import alerts
+        state = dict(destination={},observed=0,incidents={})
+        with patch("alerts.deliver",return_value="failed") as send:
+            for t in (0,1,599,1200,2400):
+                alerts.advance(state, {"orders":True}, t, lambda:None)
+            self.assertEqual(send.call_count,3)
+            self.assertEqual(state["incidents"]["orders"]["result"],"failed")
+
     def test_private_return_checks_stopped_marker_and_database_before_start(self):
         target = "a" * 32
         self.services["app"]["State"]["Running"] = False
@@ -186,6 +216,26 @@ class OperatorOwnership(unittest.TestCase):
             self.read.side_effect = lambda *args: target if "instance_id" in args[-1] else self.docker(*args)
             ops.return_to_installation(PROJECT, "18765", target)
             start.assert_called_once_with(PROJECT, "18765", None)
+
+    def test_stop_checks_the_hold_and_the_review_before_any_effect(self):
+        target = "a"*32
+        row = target+"|3|9|22"
+        with patch("ops.status", return_value={"mode":"shadow","live_enabled":False}), \
+                patch("workspace.preflight", side_effect=lambda *a,observed: observed.update(self.services)), \
+                patch("workspace.docker", side_effect=["",row,row,row.replace("|3|","|4|"),row,row,
+                                                        "exited","exited","exited"]), \
+                patch("ops.present") as message:
+            with self.assertRaisesRegex(ops.InstallError, "Halt Live"):
+                ops.review_stop(PROJECT, "18765", None, None)
+            self.assertFalse(ops.review_stop(PROJECT, "18765", None, None))
+            token = message.call_args.args[1].split("--confirm ")[1].split(".")[0]
+            with self.assertRaisesRegex(ops.InstallError, "review changed"):
+                ops.review_stop(PROJECT, "18765", "unknown", None)
+            with self.assertRaisesRegex(ops.InstallError, "review changed"):
+                ops.review_stop(PROJECT, "18765", token, None)
+            self.effects.assert_not_called()
+            self.assertTrue(ops.review_stop(PROJECT, "18765", token, None))
+            self.assertEqual(self.effects.call_count, 2)
 
     def test_partial_or_unowned_storage_precedes_build_and_start(self):
         self.services.clear()
@@ -644,7 +694,7 @@ class UpdaterOwnership(unittest.TestCase):
         self.assertEqual(set(workspace.COMPATIBLE), {
             "compose.yaml", "deploy/001-owner.sql", "deploy/monitoring/compose.yaml",
             ".dockerignore", "Dockerfile", "pyproject.toml", "uv.lock", "tools/sync.py",
-            "tools/ops.py", "tools/maintenance.py", "tools/monitor.py", "tools/release_update.py", "tools/workspace.py",
+            "tools/ops.py", "tools/maintenance.py", "tools/monitor.py", "tools/alerts.py", "tools/release_update.py", "tools/workspace.py",
             "tools/release_supply.py",
             *("polysia/" + name + ".py" for name in (
                 "__init__", "initialize", "foundation", "storage_schema", "projections", "errors",

@@ -128,7 +128,16 @@ python3 tools/ops.py start
 python3 tools/ops.py status --json
 ```
 
-`python3 tools/ops.py stop` retains data. Diagnose with `docker compose ps`, `docker compose logs --tail 60 app` or `python3 tools/ops.py --help`. Set `NO_COLOR=1` for plain output. Verify the embedded revision and service identity; a working-copy build is unversioned. For monitoring see [diagnostics](docs/operations/monitoring.md).
+### Protect the workspace and return
+
+Use **Operations → Halt Live** before shutdown. New submissions including exits are blocked at admission. Earlier orders may still fill. Review orders, pause supervision and reconcile obligations. **Pause entries everywhere** leaves separately authorized reductions available. **Review resume** removes only the installation hold. Never use it to resolve a lost reply.
+
+On the protected host, `python3 tools/ops.py stop` reviews the target without stopping it. Read the scope and run the printed confirmation to stop the app, worker and database. An unverified handover blocks shutdown. Leaving the review retains the hold. Data stays in the project. Open the saved private shortcut and choose Start if the app is down. Check identity, supervision and outstanding orders before resuming. Sign-out alone leaves independently authorized work running.
+
+**Settings → Advanced** shows saved and shipped defaults and the last change. Review the previous defaults before saving a new revision. The display download omits accounts, money and credentials. Operations refresh affects the visible display only. **Operations → Private host details** shows a short-lived host sample from the launcher. Reconnect for a new observation. The host interface does not establish execution egress or trading eligibility.
+
+### Diagnose problems
+ Diagnose with `docker compose ps`, `docker compose logs --tail 60 app` or `python3 tools/ops.py --help`. Set `NO_COLOR=1` for plain output. Verify the embedded revision and service identity; a working-copy build is unversioned. For monitoring see [diagnostics](docs/operations/monitoring.md).
 
 For public wallet bookmarks, run `python3 tools/import_watch.py --file PATH` on the authorized tunnel with a local JSON object containing only `trading_wallet` and `label`. Match the suffix and use a new one-time owner code at the masked prompt. Verify the exact bookmark before retrying an unconfirmed write. The importer never retries a write.
 

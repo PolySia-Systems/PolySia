@@ -3,6 +3,7 @@
 The browser never supplies a book, leader observation, signing scope or settlement.
 Historical execution journals remain independently verifiable after a writer change.
 """
+from contextlib import nullcontext
 from dataclasses import dataclass
 from decimal import Decimal as D
 from operator import is_none
@@ -1269,7 +1270,7 @@ def immediate_approval(db, peer, subject, instruction, identity, private, *, pri
 
 
 def review_immediate(peer, subject, instruction, identity, *, review=None, clock=None, active=None, mandate=None,
-                     observed_orders=None, corroboration=None):
+                     observed_orders=None, corroboration=None, authorize=nullcontext):
     """Only a separately provisioned execution peer can request or accept a review."""
     require(canonical_id(identity), "Invalid client order identity")
     private = facts(peer, subject, corroboration=corroboration)
@@ -1292,7 +1293,9 @@ def review_immediate(peer, subject, instruction, identity, *, review=None, clock
             if active is not None:
                 require(active(), "Owner access expired")
             require(peer.writer_session()==approval["writer"], "Writer no longer qualified")
-            store_reservation(db, approval, proof)
+            with authorize():
+                store_reservation(db, approval, proof)
+                db.commit()
         return approval, proof
 
 

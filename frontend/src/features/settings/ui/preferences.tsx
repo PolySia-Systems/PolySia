@@ -198,6 +198,16 @@ export function Preferences({ state: s }: { state: ReturnType<typeof useDefaults
                 </Button>
               )}
             </Field>
+            <InputField
+              label="Time zone · IANA"
+              id="zone"
+              disabled={disabled}
+              required
+              value={p.time_zone}
+              issue={s.zone ? undefined : "Use an IANA time zone such as Europe/Helsinki or UTC."}
+              description="Display times use this zone. Report dates stay in UTC."
+              onChange={(e) => s.update({ time_zone: e.target.value })}
+            />
             <Field>
               Operations refresh
               <ChoiceMenu
@@ -211,16 +221,6 @@ export function Preferences({ state: s }: { state: ReturnType<typeof useDefaults
                 Updates status while Operations is open. Server work continues at its own rate.
               </p>
             </Field>
-            <InputField
-              label="Time zone · IANA"
-              id="zone"
-              disabled={disabled}
-              required
-              value={p.time_zone}
-              issue={s.zone ? undefined : "Use an IANA time zone such as Europe/Helsinki or UTC."}
-              description="Display times use this zone. Report dates stay in UTC."
-              onChange={(e) => s.update({ time_zone: e.target.value })}
-            />
           </FieldSet>
         </div>
         <Collapsible>
@@ -247,7 +247,7 @@ export function Preferences({ state: s }: { state: ReturnType<typeof useDefaults
       </Card>
       <Card
         className={
-          "p-5 gap-4 min-w-0 wrap-anywhere @max-[28rem]:p-4 @min-[49rem]:col-start-2 @min-[49rem]:row-start-1 @min-[49rem]:row-span-2 " +
+          "p-5 gap-4 min-w-0 wrap-anywhere @max-[28rem]:p-4 @min-[49rem]:col-start-2 @min-[49rem]:row-start-1 @min-[49rem]:row-span-2 @min-[49rem]:sticky @min-[49rem]:top-4 " +
           (changes.length && changes.every((key) => impact(key) === "New drafts")
             ? "@max-[49rem]:row-start-2"
             : "")
@@ -329,6 +329,8 @@ export function Preferences({ state: s }: { state: ReturnType<typeof useDefaults
             <dd>{modes[saved.appearance]}</dd>
             <dt>Table spacing</dt>
             <dd>{spacingOptions[saved.table_spacing]}</dd>
+            <dt>Operations</dt>
+            <dd>{refreshRates[saved.operations_refresh]}</dd>
           </dl>
         </section>
       </Card>

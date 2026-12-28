@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import os
+import shutil
 from pathlib import Path
 import re
 import stat
@@ -122,6 +123,8 @@ def backup(project, path, view=None):
     if os.path.lexists(path):
         raise ValueError("The destination exists. Choose a new backup filename.")
     image = preflight(project, "backup")
+    if shutil.disk_usage(path.parent).free <= OPERATOR_MAX_BYTES:
+        raise ValueError("Insufficient space for the operator archive. Keep the previous recovery point.")
     with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".backup-", mode="w+b") as staging:
         with phase(view, "Take a consistent PostgreSQL snapshot"), one_off(
                 project, image, "backup", "--receipt") as command, tempfile.TemporaryFile(dir=path.parent) as errors:

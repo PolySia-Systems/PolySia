@@ -71,8 +71,10 @@ def maintenance_holds(db):
             OR state->>'pending' IS NOT NULL OR state->>'poll_token' IS NOT NULL)
         OR EXISTS(SELECT FROM shadow_shared_accounts WHERE state->>'supervised'='true'
             OR state->>'pending' IS NOT NULL OR state->>'poll_token' IS NOT NULL),
-        EXISTS(SELECT FROM execution_accounts WHERE NOT stopped)
-        OR EXISTS(SELECT FROM execution_intents WHERE status NOT IN ('closed','withheld'))""").fetchone()
+        EXISTS(SELECT FROM execution_accounts WHERE NOT stopped OR NOT paused
+            OR (policy->>'environment'='provider' AND
+                (SELECT send_state FROM schema_metadata) IS DISTINCT FROM 'halted'))
+        OR EXISTS(SELECT FROM execution_intents WHERE status NOT IN ('closed','withheld') OR reserve<>0)""").fetchone()
     return [reason for reason,held in (("shadow",shadow),("execution",orders)) if held]
 
 

@@ -518,6 +518,7 @@ test("a restored snapshot without the linked run cannot turn a review into a new
   // A scoped settings receipt cannot verify an unrelated draft or its missing run.
   const snapshot = await (await page.request.get("/api/workspace")).json()
   await page.route("**/api/settings", (route) => {
+    if (route.request().method() === "GET") return route.continue()
     const body = route.request().postDataJSON()
     expect(Object.keys(body.preferences)).toEqual(["time_zone"])
     return route.fulfill({
@@ -534,7 +535,7 @@ test("a restored snapshot without the linked run cannot turn a review into a new
   const zone = page.getByLabel("Time zone · IANA")
   await zone.fill((await zone.inputValue()) === "UTC" ? "Europe/Helsinki" : "UTC")
   await button("Save defaults").click()
-  await expect(page.getByText(/Save unconfirmed/)).toBeVisible()
+  await expect(page.getByText(/Saved. Confirmed revision/)).toBeVisible()
   await menu.click()
   await page.getByRole("link", { name: "Builder", exact: true }).click()
   await expect(recovery).toBeVisible()

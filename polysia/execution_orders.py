@@ -1,4 +1,5 @@
 """Spend-limited instructions. Only a host-bound, qualified receiver can provide market or fill evidence."""
+from contextlib import nullcontext
 from datetime import datetime
 from decimal import Decimal as D
 from operator import is_none
@@ -689,7 +690,7 @@ def check_mandate(db,peer,body):
     return state, owner, grant
 
 
-def proposal(peer, body, active, *, corroboration=None):
+def proposal(peer, body, active, *, corroboration=None, authorize=nullcontext):
     with connect() as db:
         _, _, grant = check_mandate(db,peer,body)
     instruction = body.instruction
@@ -702,7 +703,7 @@ def proposal(peer, body, active, *, corroboration=None):
     approved, proof = orders.review_immediate(peer,body.subject,instruction,body.intent,
         clock=body.clock if isinstance(body,OrderApproval) else None,
         review=body.review if isinstance(body,OrderApproval) else None,active=active,mandate=body.mandate,
-        observed_orders=body.observed_orders,corroboration=corroboration)
+        observed_orders=body.observed_orders,corroboration=corroboration,authorize=authorize)
     return OrderReview(**describe(approved),subject=body.subject,mandate=body.mandate,review=proof,
                        clock=orders.ReviewTime.from_venue(approved["venue"]))
 
@@ -998,12 +999,12 @@ def retire_approval(peer, body, active):
         return body.intent
 
 
-def command(peer, body, active, *, corroboration=None, provider=None):
+def command(peer, body, active, *, corroboration=None, provider=None, authorize=nullcontext):
     refused = None
     if isinstance(body, OrderApproval):
         if not saved_approval(body):
             try:
-                proposal(peer,body,active,corroboration=corroboration)
+                proposal(peer,body,active,corroboration=corroboration,authorize=authorize)
             except ValueError:
                 # Another request may have won the same intent while this
                 # request was collecting its private evidence.

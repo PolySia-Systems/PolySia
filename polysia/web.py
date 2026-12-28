@@ -166,7 +166,43 @@ def restriction(refresh: Literal["1"] = None):
                 checked_at=datetime.now(UTC).isoformat())
 
 
+class Incident(Strict):
+    category: Literal["worker","application","storage","orders","access","maintenance"]
+    active: bool
+    since: int
+    reference: Annotated[str, Field(pattern="^[a-f0-9]{32}$")]
+    result: Literal["pending","unknown","accepted","failed"]
+    acknowledged: bool
+
+
+class AlertStatus(Strict):
+    mode: Literal["off","enabled","unverified"]
+    destination: Annotated[str, Field(pattern="^[0-9]{3}$")] | None = None
+    observed: int | None = None
+    events: Annotated[list[Incident], Field(max_length=6)]
+
+
+def alert_status(installation):
+    import json
+    from time import time
+    try:
+        with (release_request.ROOT/"state"/"alerts.json").open("rb") as stream:
+            payload = json.loads(stream.read(4097))
+        identity = payload.pop("installation")
+        status = AlertStatus.model_validate(payload)
+        if status.mode=="off" and identity is None and not status.events:
+            return status
+        if status.mode=="enabled" and identity==installation and 0<=time()-status.observed<180:
+            return status
+    except FileNotFoundError:
+        return AlertStatus(mode="off",events=[])
+    except (OSError,ValueError,TypeError,KeyError,AttributeError,RecursionError):
+        pass
+    return AlertStatus(mode="unverified",events=[])
+
+
 class RecentDiagnostics(Strict):
+    notifications: AlertStatus
     entries: list[Diagnostic]
     truncated: bool
     degraded: bool
@@ -176,7 +212,7 @@ class RecentDiagnostics(Strict):
 def recent_diagnostics(request: Request):
     if not request.app.state.installed:
         raise Refusal(403)
-    return diagnostics.recent()
+    return dict(diagnostics.recent(),notifications=alert_status(request.app.state.owner.installation))
 
 
 @operations.get("/api/host", **operation("hostObservation", response_model=owner.HostObservation))

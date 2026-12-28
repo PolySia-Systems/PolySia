@@ -306,7 +306,7 @@ export default function Operations({
             </Collapsible>
           </Card>
           {!s.moved && <Limits control={s.limits} />}
-          {installed && !s.moved && <PrivateEvidence state={s} />}
+          {installed && active && !s.moved && <PrivateEvidence state={s} />}
           <Maintenance state={s} />
         </div>
       </div>

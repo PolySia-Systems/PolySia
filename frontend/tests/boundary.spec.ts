@@ -86,7 +86,13 @@ const original = {
 const initial: Workspace = {
   revision: 0,
   period: "week",
-  preferences: { ...plan, time_zone: "UTC", appearance: "system", table_spacing: "auto" },
+  preferences: {
+    ...plan,
+    time_zone: "UTC",
+    appearance: "system",
+    table_spacing: "auto",
+    operations_refresh: "normal",
+  },
   linked_runs: [],
   selections: [original],
   drafts: [],

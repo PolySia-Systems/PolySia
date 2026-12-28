@@ -126,6 +126,27 @@ class OwnerAccess(TestCase):
         self.assertEqual(request().json()["phase"], "requested")
         self.assertEqual(list(inbox.iterdir()), [inbox / body["id"]])
 
+    def test_incident_summary_excludes_delivery_secrets_and_wrong_installations(self):
+        from time import time
+        self.sign_in()
+        with patch.object(web.release_request, "ROOT", self.directory):
+            path = self.directory/"state"/"alerts.json"
+            path.parent.mkdir()
+            def read():
+                response = self.client.get("/api/diagnostics")
+                self.assertEqual(response.status_code,200)
+                return response.json()["notifications"]
+            self.assertEqual(read()["mode"],"off")
+            status = dict(installation="a"*32,mode="enabled",destination="234",events=[],
+                          observed=int(time()))
+            path.write_text(json.dumps(status))
+            self.assertEqual(read()["destination"],"234")
+            for changes in (dict(installation="b"*32),dict(observed=1),dict(token="never-export")):
+                path.write_text(json.dumps(status|changes))
+                self.assertEqual(read()["mode"],"unverified")
+            owner.issue(self.directory, reset=True)
+            self.assertEqual(self.client.get("/api/diagnostics").status_code,403)
+
     def test_expiry_duplicate_headers_and_restart(self):
         self.sign_in()
         self.assertEqual(self.client.get("/api/workspace", headers=[

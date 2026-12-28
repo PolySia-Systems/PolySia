@@ -170,7 +170,8 @@ export function Navigation<T extends string>({
             <br />
             NautilusTrader {service?.release.packages["nautilus-trader"] ?? "unknown"}
             <br />
-            Matching {service?.matching ?? "unverified"} · Details
+            Matching {runtime.isStale ? "unverified" : (service?.matching ?? "unverified")} ·
+            Details
           </a>
         )}
         {session.active && (

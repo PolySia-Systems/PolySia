@@ -347,6 +347,48 @@ def inspect_services(project):
     return f"From this release directory run docker compose --project-name {project} ps --all."
 
 
+def review_stop(project, port, confirmation, view):
+    """Review is read only. Halt must already be effective, even when leaving the review."""
+    from hashlib import sha256
+    from release_update import QUIET
+    from workspace import preflight, require, docker
+    services = {}
+    preflight(project, "prepare", port, observed=services)
+    require(nontrading_status(status(project, port, operational=True)),
+            "Return to the verified Shadow profile before stopping the workspace.")
+    # A local settlement alone does not establish external custody or a safe handover.
+    query = f"""SELECT replace(instance_id::text,'-',''),send_revision,
+        (SELECT coalesce(max(seq),0) FROM execution_events),
+        (SELECT coalesce(max(version),0) FROM account_history)
+        FROM schema_metadata WHERE send_state='halted' AND ({QUIET})
+        AND NOT EXISTS(SELECT FROM account_access WHERE NOT archived)
+        AND NOT EXISTS(SELECT FROM execution_accounts WHERE policy->>'environment'='provider')"""
+
+    def review():
+        row = docker("exec", "--user", "nobody", services["db"]["Id"], "psql", "-XqAt",
+                     "-v", "ON_ERROR_STOP=1", "-d", "polysia", "-c", query)
+        require(re.fullmatch(r"[a-f0-9]{32}([|][0-9]+){3}", row),
+                "Keep services running. Halt Live in Operations, pause supervision and reconcile "
+                "all activity. Account custody without a verified handover blocks shutdown.")
+        scope = [project, port, row, *(services[k]["Id"] for k in ("app","shadow-worker","db"))]
+        return row[:32], sha256(json.dumps(scope).encode()).hexdigest()[:24]
+
+    target, token = review()
+    if not confirmation:
+        present("Review", f"{project} | installation {target} | Live halted. Stopping ends app, worker "
+                f"supervision and database access. Data stays here. To proceed run python3 tools/ops.py "
+                f"stop --confirm {token}. Leaving keeps services running and Live halted.")
+        return False
+    require(confirmation == token, "Shutdown review changed. Review again. No stop requested.")
+    compose(project, "stop", "app", "shadow-worker", quiet=bool(view))
+    require(review() == (target, token), "Activity changed. Keep the installation held and inspect recovery.")
+    compose(project, "stop", "db", quiet=bool(view))
+    for service in services.values():
+        require(docker("inspect", "-f", "{{.State.Status}}", service["Id"]) == "exited",
+                "Stop unverified. Inspect the remaining service before starting.")
+    return True
+
+
 def returning_command(args, project, port):
     view = terminal(project)
     repair = inspect_services(project)
@@ -372,10 +414,9 @@ def returning_command(args, project, port):
             setup(project, view)
             title, action = "Storage initialized", "Run python3 tools/ops.py start."
         elif args.action == "stop":
-            with phase(view, "Stop workspace services"):
-                from workspace import preflight
-                preflight(project, "stop", port)
-                compose(project, "stop", quiet=bool(view))
+            with phase(view, "Check shutdown and retained hold"):
+                if not review_stop(project, port, args.confirm, view):
+                    return
             title, action = "Workspace stopped", "Resume with python3 tools/ops.py start."
             facts.append(("Storage", "Database volume retained"))
         else:
@@ -555,10 +596,15 @@ def main():
         if name == "install":
             command.add_argument("--stable", action="store_true",
                 help="Enable host-managed stable discovery on the selected root-controlled systemd installation.")
+        if name == "stop":
+            command.add_argument("--confirm", help="Confirm the installation and hold from this stop review.")
         if name == "start":
             command.add_argument("--installation", help="Require the saved private shortcut identity before starting.")
         if name == "status":
             command.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
+    alerts = sub.add_parser("alerts", help="Manage one private Telegram destination on the protected host.")
+    alerts.add_argument("operation", choices=("status","enroll","check","ack","off"))
+    alerts.add_argument("--reference", help="Acknowledge this incident without clearing its cause.")
     observe = sub.add_parser("observe", help="Refresh private host details for the named installation.")
     observe.add_argument("installation")
     monitoring = sub.add_parser("monitoring", help="Operate the private Grafana companion.")
@@ -584,6 +630,9 @@ def main():
         parser.error("Remove execution mode overrides and keep POLYSIA_LIVE_ENABLED=false.")
 
     # The separately installed updater imports status from this file alone.
+    if args.action == "alerts":
+        import alerts as notifications
+        return notifications.run(project, port, args)
     if args.action == "status":
         return dispatch(args, project, port)
     if args.action == "install" and args.stable:

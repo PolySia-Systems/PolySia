@@ -14,7 +14,7 @@ export function useRuntime(active: boolean) {
     queryFn: ({ signal }) => readiness(signal),
     enabled: active,
     retry: false,
-    staleTime: 30000,
+    staleTime: 60000,
     refetchOnWindowFocus: "always",
     refetchOnReconnect: "always",
   })

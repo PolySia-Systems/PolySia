@@ -241,6 +241,9 @@ export function publishPreferences(client: QueryClient, value: Defaults) {
   checkDefaults(client, value, client.getQueryData(preferencesQuery.queryKey))
   checkDefaults(client, value, client.getQueryData(workspaceQuery.queryKey))
   if (client.getQueryState(workspaceQuery.queryKey)?.status !== "success") {
+    // Only the independent reader may adopt a scoped receipt while research is disputed.
+    if (!client.getQueryData(preferencesQuery.queryKey))
+      throw new ReadError("Read the current settings separately.")
     client.setQueryData(preferencesQuery.queryKey, value)
     return value
   }

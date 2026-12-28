@@ -23,10 +23,13 @@ type Defaults = ReturnType<typeof options>
 function settings({ period, revision, ...preferences }: Defaults) {
   return { period, revision, preferences }
 }
-export function useDefaults() {
+export function useDefaults(active: boolean) {
   const client = useQueryClient()
   const full = useQuery({ ...workspaceQuery, enabled: false })
-  const narrow = useQuery({ ...preferencesQuery, enabled: false })
+  const narrow = useQuery({
+    ...preferencesQuery,
+    enabled: active && full.isError && !disputedPreferences(client),
+  })
   const records =
     narrow.data && (!full.data || narrow.data.revision >= full.data.revision) ? narrow : full
   const current = options(records.data!)
@@ -41,7 +44,7 @@ export function useDefaults() {
     async (value) =>
       options(publishPreferences(client, await saveOptions(settings(value), settings(current)))),
     options,
-    read
+    narrow.data ? read : undefined
   )
   const blocked = disputedPreferences(client)
   const change = narrow.data?.revision === current.revision ? narrow.data.change : undefined
@@ -54,7 +57,8 @@ export function useDefaults() {
     amounts,
     valid: !!normalized && zone && !blocked,
     readError: blocked,
-    refresh: () => narrow.refetch(),
+    refresh: () => (narrow.data ? narrow.refetch() : full.refetch()),
+    readHistory: () => narrow.refetch(),
     changeRecord: change,
     restoring: narrow.isFetching,
     recall: () => {

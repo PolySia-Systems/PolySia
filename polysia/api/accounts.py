@@ -200,9 +200,13 @@ def order_operation(request, body, operation):
         if isinstance(provider, access.Provider) and isinstance(body,orders.OrderRequest):
             if not isinstance(body,orders.OrderApproval) or not orders.saved_approval(body):
                 funds = orders.verified_funds(provider,subject,request.state.owner_active)
-                return operation(peer,body,request.state.owner_active,corroboration=funds)
+                return operation(peer,body,request.state.owner_active,corroboration=funds,
+                                 authorize=partial(owner_commit, request, fresh=True))
         if operation is orders.report:
             return operation(peer,subject)
+        if isinstance(body,orders.OrderApproval):
+            return operation(peer,body,request.state.owner_active,
+                             authorize=partial(owner_commit,request,fresh=True))
         return operation(peer,body,request.state.owner_active)
     except orders.UnknownOutcome:
         return problem(503,"Command outcome unknown. Check the original instruction.",unknown=True)

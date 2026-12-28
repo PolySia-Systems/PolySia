@@ -1,10 +1,15 @@
 import { settings as callSettings } from "@/generated/api/sdk.gen"
 import { policy, ReadError } from "@/platform/transport/client"
+import { initialPreferences } from "@/domain/preferences"
 import { amounts } from "@/domain/strategy"
 import { identical } from "@/platform/transport/values"
 export type Options = import("@/generated/api/types.gen").SettingsResponse
+const values = (record: Options) => ({
+  operations_refresh: initialPreferences.operations_refresh,
+  ...record.preferences,
+})
 const sameSettings = (a: Options, b: Options) =>
-  a.period === b.period && identical(a.preferences, b.preferences)
+  a.period === b.period && identical(values(a), values(b))
 export async function saveOptions(body: Options, current: Options) {
   const plan = amounts(body.preferences)
   if (!plan) throw new ReadError("Check budget and allowance.", 0)

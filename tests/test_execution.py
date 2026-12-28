@@ -515,6 +515,36 @@ class Execution(TestCase):
             self.assertEqual(run.enforce_send_control(db, False, None, None), reopened.revision)
             self.assertEqual(calls, [False,False,True])
 
+    def test_halt_during_final_admission_keeps_native_attempt_count_zero(self):
+        from contextlib import nullcontext
+        from unittest.mock import patch
+        from polysia import execution_orders as desk
+        peer = SpendReceiver()
+        self.addCleanup(self.cleanup, peer)
+        subject = peer.offer([])
+        key, cmd = ref(),peer.manual("4")
+        _, proof = run.review_immediate(peer,subject,cmd,key)
+        run.review_immediate(peer,subject,cmd,key,review=proof)
+        attempts = []
+        def send(order,gate):
+            gate.authorize(order,key,order["size"],order["limit"])
+            attempts.append(key)
+        with connect() as db:
+            # Isolate only the installation singleton. Keep real reservations, wallet and receipts.
+            db.execute("CREATE TEMP TABLE schema_metadata (LIKE public.schema_metadata INCLUDING ALL)")
+            db.execute("INSERT INTO schema_metadata SELECT * FROM public.schema_metadata")
+            current = run.send_control(db)
+            request = run.ChangeSendControl(command=ref(), revision=current.revision, state="halted")
+            peer.after = lambda:run.change_send_control(db,request,lambda **kw:nullcontext())
+            with patch.object(run,"connect",return_value=nullcontext(db)),self.assertRaises(run.Withheld):
+                desk.deliver(peer,key,send)
+            self.assertEqual(run.send_control(db).state,"halted")
+            self.assertEqual((attempts,peer.admissions),([],[]))
+            self.assertEqual(db.execute("SELECT status FROM execution_intents WHERE id=%s",(key,)).fetchone(),
+                             ("reserved",))
+            self.assertIsNone(db.execute("SELECT 1 FROM execution_events WHERE reference=%s",
+                                         ("dispatch:"+key,)).fetchone())
+
     def dispatched_buy(self):
         from polysia import execution_orders as desk
         peer = SpendReceiver()

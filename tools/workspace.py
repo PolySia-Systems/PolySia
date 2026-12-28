@@ -23,7 +23,7 @@ AGENT_FILES = ("ops.py", "workspace.py", "release_update.py", "release_supply.py
 COMPATIBLE = (
     "compose.yaml", "deploy/001-owner.sql", "deploy/monitoring/compose.yaml",
     ".dockerignore", "Dockerfile", "pyproject.toml", "uv.lock", "tools/sync.py",
-    "tools/maintenance.py", "tools/monitor.py", *("tools/" + name for name in AGENT_FILES),
+    "tools/maintenance.py", "tools/monitor.py", "tools/alerts.py", *("tools/" + name for name in AGENT_FILES),
     *("polysia/" + name + ".py" for name in (
         "__init__", "foundation", "initialize", "storage_schema", "projections", "errors",
         "value_types", "clock", "lifetime", "operating", "search_contract", "strategy_models",

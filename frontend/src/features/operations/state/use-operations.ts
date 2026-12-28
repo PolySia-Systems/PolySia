@@ -1,6 +1,6 @@
 import { useLimits } from "./use-limits"
 import { useEffect, useRef, useState } from "react"
-import { useQuery } from "@tanstack/react-query"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useAction, refused } from "@/platform/workspace/action"
 import { nextAction, scanSeconds } from "@/domain/signals"
 import { readers } from "@/platform/workspace/readers"
@@ -48,6 +48,10 @@ export function useOperations(active: boolean, reduced: boolean, installed: bool
     queryFn: ({ signal }) => readControl(signal),
     refetchInterval: interval,
   })
+  const client = useQueryClient()
+  useEffect(() => {
+    if (!active) void client.resetQueries({ queryKey: ["host-details"], exact: true })
+  }, [active, client])
   const host = useQuery({
     enabled: false,
     queryKey: ["host-details"],
