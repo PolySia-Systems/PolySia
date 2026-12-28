@@ -111,6 +111,56 @@ export async function period(
         signedScale(cash.change_usdc) - signedScale(cash.external_usdc) === scaled(cash.income_usdc)
     )
   }
+  const valuation = report.valuation
+  if (valuation) {
+    const v = valuation
+    verifyContent(
+      !cash &&
+        report.complete &&
+        !report.corrections &&
+        !interval.search.trim() &&
+        data.signer_covered &&
+        data.trades.every((leg) => leg.state === "CONFIRMED" && leg.side === "BUY") &&
+        BigInt(interval.end - 1) * 1000000000n === through &&
+        v.basis === "unchanged_open_inventory" &&
+        v.opening_records > v.holdings.length &&
+        v.holdings.length > 0 &&
+        v.holdings.length <= 4 &&
+        new Set(v.holdings.map((h) => h.asset)).size === v.holdings.length
+    )
+    let opening = scaled(v.opening_cash_usdc) * sourceUnit
+    let closing = scaled(v.closing_cash_usdc) * sourceUnit
+    for (const h of v.holdings) {
+      const shares = scaled(h.shares)
+      verifyContent(
+        shares > 0n &&
+          scaled(h.entry_cost_usdc) > 0n &&
+          scaled(h.entry_fees_usdc) >= 0n &&
+          scaled(h.opening_price) <= sourceUnit &&
+          scaled(h.closing_price) <= sourceUnit
+      )
+      opening += shares * scaled(h.opening_price)
+      closing += shares * scaled(h.closing_price)
+    }
+    let external = 0n
+    let income = 0n
+    for (const { event } of entries) {
+      verifyContent(event.amount_usdc !== null && !event.side && !event.asset && !event.condition)
+      const amount = scaled(event.amount_usdc)
+      if (event.kind === "DEPOSIT") external += amount
+      else if (event.kind === "WITHDRAWAL") external -= amount
+      else income += amount
+    }
+    verifyContent(
+      external === signedScale(v.external_usdc) &&
+        income === scaled(v.income_usdc) &&
+        scaled(v.closing_cash_usdc) - scaled(v.opening_cash_usdc) === external + income &&
+        opening === scaled(v.opening_usdc) * sourceUnit &&
+        closing === scaled(v.closing_usdc) * sourceUnit &&
+        closing - opening === (external + signedScale(v.net_usdc)) * sourceUnit &&
+        signedScale(v.net_usdc) === income + signedScale(v.unrealized_change_usdc)
+    )
+  }
   const versions = new Map<string, number>()
   const totals = new Map<string, { records: number; amount: bigint | null }>()
   for (const entry of entries) {

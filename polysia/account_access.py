@@ -1,7 +1,7 @@
 """Nontrading account evidence. Only a separately verified peer can attest an identity."""
 from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from operator import is_none
 import re
 from threading import RLock, Timer
@@ -858,6 +858,22 @@ class Provider:
         check()
         return result
 
+    def _period(self,subject,row,previous,page,result):
+        """Read one immutable account snapshot before any optional price queries."""
+        with connect() as db:
+            db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+            db.execute("SET LOCAL statement_timeout='2s'")
+            if not db.execute("""SELECT 1 FROM account_access
+                    WHERE actor=%s AND lifetime=%s AND wallet=%s AND operation=%s AND NOT archived
+                    AND activity->>'snapshot'=%s AND activity->>'origin'=%s""",
+                    (self.actor,subject.lifetime,row.wallet,row.operation,page.snapshot,previous.origin)).fetchone():
+                conflict()
+            report = ledger.period_report(db,previous,page,current_operation=row.operation)
+            ledger.trace(db,row.wallet,subject.lifetime,result["trades"])
+            basis = (ledger.prepare_valuation(db,previous,report,result["trades"])
+                     if result["signer_covered"] else None)
+        return report,basis
+
     def read(self, subject, section, active, *, page=None, more=None):
         def check():
             return self._current(subject,active)
@@ -907,6 +923,12 @@ class Provider:
                     # Never use the browser's earlier receipt as proof of settlement.
                     signer_observed = datetime.now(UTC).isoformat()
                     public_sdk.protected_read(signer_window(grant,check,result))
+                    if check()!=row or not fresh(previous.observed):
+                        conflict()
+                    report,basis = self._period(subject,row,previous,page,result)
+                    if basis:
+                        report.valuation = public_sdk.protected_read(period_marks(check,row,page,basis))
+                        public_sdk.protected_read(public_sdk.revalidate(grant,check))
                 batch = None
             else:
                 batch = public_sdk.protected_read(verified_statement(grant, section, row, check, result, previous))
@@ -944,19 +966,6 @@ class Provider:
             if check() != row or not fresh(result["observed"]):
                 conflict()
         if isinstance(page,ledger.PeriodRequest):
-            if page.operation!=row.operation or previous.wallet!=row.wallet:
-                conflict()
-            with connect() as db:
-                db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-                db.execute("SET LOCAL statement_timeout='2s'")
-                if not db.execute("""SELECT 1 FROM account_access
-                        WHERE actor=%s AND lifetime=%s AND wallet=%s AND operation=%s AND NOT archived
-                        AND activity->>'snapshot'=%s AND activity->>'origin'=%s""",
-                        (self.actor,subject.lifetime,row.wallet,row.operation,page.snapshot,previous.origin)).fetchone():
-                    conflict()
-                report = ledger.period_report(db,previous,page,current_operation=row.operation,
-                    cash_only=result["signer_covered"] and not result["trades"])
-                ledger.trace(db,row.wallet,subject.lifetime,result["trades"])
             if (check()!=row or not self._grant(row) or not active() or not fresh(previous.observed)):
                 conflict()
             with connect() as db:
@@ -1447,6 +1456,57 @@ async def inventory(client,wallet,check,assets):
                 raise private_failure()
     valid()
     return list(selected.values())
+
+
+async def period_marks(check, row, interval, basis):
+    """At most one inventory page and two point reads per held asset, outside SQL."""
+    def current():
+        if check()!=row:
+            conflict()
+
+    async def page(pages):
+        result = await optional_fact(lambda p:p.first_page(),pages,current)
+        current()
+        if result is None or result.limit_reached or result.has_more or result.next_cursor:
+            return None
+        return result.items
+
+    async with public_sdk.public_client() as client:
+        rows = await page(client.list_positions(user=row.wallet,status="OPEN",
+                                               full_history=True,include_archived=True,page_size=100))
+        if not rows or len(rows)!=len(basis.buys):
+            return None
+        by_asset = {str(item.asset_id):item for item in rows}
+        if by_asset.keys()!=basis.buys.keys():
+            return None
+        holdings = []
+        for asset in sorted(by_asset):
+            item = by_asset[asset]
+            if (item.wallet.lower()!=row.wallet or item.status!="OPEN" or item.archived
+                    or item.redeemable or item.current_size!=item.total_size):
+                return None
+            prices = []
+            for boundary in (interval.start,interval.end):
+                # Query the last included UTC second. A bucket or stale tick
+                # cannot stand in for the price at an exclusive boundary.
+                points = await page(client.list_price_history(asset_id=asset,as_of=boundary-1))
+                if (not points or len(points)!=1 or points[0].resolution_seconds!=0
+                        or points[0].timestamp!=datetime.fromtimestamp(boundary-1,UTC)):
+                    return None
+                prices.append(points[0].price)
+            try:
+                holdings.append(ledger.MarkedHolding(asset=asset,condition=str(item.condition_id),
+                    shares=exact(item.current_size),entry_cost_usdc=exact(item.entry_cost_usdc),
+                    entry_fees_usdc=exact(item.entry_fees_usdc),opening_price=exact(prices[0]),
+                    closing_price=exact(prices[1])))
+            except (ValidationError,WorkspaceError):
+                return None
+    with localcontext() as precision:
+        precision.prec = 84
+        try:
+            return ledger.marked_period(basis,holdings)
+        except (ValidationError,WorkspaceError):
+            return None
 
 
 async def position_window(client,wallet,state,check,result,prior=None,*,inventory=False,conditions=None):

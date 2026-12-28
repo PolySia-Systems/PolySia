@@ -3,7 +3,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from uuid import uuid4
 from datetime import UTC, datetime
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from hashlib import sha256
 import json
 from typing import Annotated, Literal
@@ -374,9 +374,40 @@ class CashPeriod(Strict):
     opening_records: int
 
 
-def cash_period(db, state, interval, entries):
-    # A missing opening observation, trade, transfer with unknown direction, position
-    # or unclassified fee prevents a result. Never equate this ledger with wallet equity.
+class MarkedHolding(Strict):
+    asset: Asset
+    condition: Text
+    shares: Exact
+    entry_cost_usdc: Exact
+    entry_fees_usdc: Exact
+    opening_price: Exact
+    closing_price: Exact
+
+
+class MarkedPeriod(Strict):
+    """The reported USDC ledger, never a mark of the owner's entire wallet."""
+    basis: Literal["unchanged_open_inventory"]
+    opening_records: int
+    opening_cash_usdc: Exact
+    closing_cash_usdc: Exact
+    opening_usdc: Exact
+    closing_usdc: Exact
+    external_usdc: Exact
+    income_usdc: Exact
+    unrealized_change_usdc: Exact
+    net_usdc: Exact
+    holdings: Annotated[list[MarkedHolding], Field(min_length=1, max_length=4)]
+
+
+@dataclass
+class InventoryBasis:
+    cash: CashPeriod
+    buys: dict[str, list[Movement]]
+
+
+def period_basis(db, state, interval, entries, trades):
+    # The only eligible inventory is already open at the first boundary, with
+    # every acquisition in the same journal. Never impute proceeds or average fees.
     if state.reason!="terminal" or interval.search.strip() or not 0<state.records<=512:
         return None
     prior = db.execute("""SELECT event FROM account_history
@@ -387,6 +418,7 @@ def cash_period(db, state, interval, entries):
     rows = [Movement.model_validate(event) for event, in prior]
     if rows[0].kind!="DEPOSIT":
         return None
+    buys = defaultdict(list)
     opening = external = income = balance = Decimal(0)
     current = [e.event for e in reversed(entries) if e.current]
     if len(rows)+len(current)>state.records:
@@ -394,12 +426,19 @@ def cash_period(db, state, interval, entries):
     if interval.end==state.end+1 and len(rows)+len(current)!=state.records:
         return None
     for i, event in enumerate(rows+current):
-        if (event.side or event.asset or event.shares is not None or event.condition or
-                event.price is not None or event.amount_usdc is None):
+        if event.amount_usdc is None:
             return None
         amount = Decimal(event.amount_usdc)
-        if amount<0 or event.kind not in ("DEPOSIT","WITHDRAWAL","REWARD","YIELD","MAKER_REBATE",
-                                          "TAKER_REBATE","REFERRAL_REWARD"):
+        if event.kind=="TRADE":
+            if (i>=len(rows) or event.side!="BUY" or not event.asset or not event.condition
+                    or not event.shares or not event.price or Decimal(event.shares)<=0
+                    or not 0<Decimal(event.price)<=1 or amount<=0):
+                return None
+            buys[event.asset].append(event)
+            amount = -amount
+        elif (event.side or event.asset or event.shares is not None or event.condition
+              or event.price is not None or amount<0 or event.kind not in (
+                  "DEPOSIT","WITHDRAWAL","REWARD","YIELD","MAKER_REBATE","TAKER_REBATE","REFERRAL_REWARD")):
             return None
         if event.kind=="WITHDRAWAL":
             amount = -amount
@@ -414,12 +453,57 @@ def cash_period(db, state, interval, entries):
             income += amount
     if balance-opening-external!=income or max(abs(external),income)>=10**20:
         return None
-    return CashPeriod(basis="reported_cash_only",opening_usdc=exact(opening),closing_usdc=exact(balance),
+    if trades and not buys:
+        return None
+    if buys:
+        if (len(buys)>4 or interval.end!=state.end+1 or interval.operation!=state.origin
+                or state.cursor or state.witness or state.corrections):
+            return None
+        # A signer is a separate source. A conflicting or pending leg prevents
+        # valuation. It can never supply an extra movement in the wallet book.
+        for leg in trades:
+            if (leg.state!="CONFIRMED" or not leg.transaction or leg.side!="BUY"
+                    or epoch(leg.matched)>=interval.start or not any(
+                        leg.transaction.lower()==event.transaction.lower()
+                        and leg.condition==event.condition and Decimal(leg.shares)==Decimal(event.shares)
+                        and Decimal(leg.price)==Decimal(event.price) for event in buys.get(leg.asset,()))):
+                return None
+    cash = CashPeriod(basis="reported_cash_only",opening_usdc=exact(opening),closing_usdc=exact(balance),
         external_usdc=exact(external),change_usdc=exact(balance-opening),income_usdc=exact(income),
         opening_records=len(prior))
+    return InventoryBasis(cash,dict(buys)) if buys else cash
+
+
+def marked_period(basis, holdings):
+    """Validate the join before valuing either boundary. All amounts are USDC."""
+    if len(holdings)!=len(basis.buys) or {h.asset for h in holdings}!=basis.buys.keys():
+        return None
+    cash = basis.cash
+    opening,closing = Decimal(cash.opening_usdc),Decimal(cash.closing_usdc)
+    for h in holdings:
+        rows = basis.buys[h.asset]
+        size = Decimal(h.shares)
+        cost,fees = Decimal(h.entry_cost_usdc),Decimal(h.entry_fees_usdc)
+        if (any(r.condition!=h.condition for r in rows) or fees<0 or cost<=0
+                or sum(Decimal(r.shares) for r in rows)!=size
+                or sum(Decimal(r.shares)*Decimal(r.price) for r in rows)!=cost
+                or sum(Decimal(r.amount_usdc) for r in rows)!=cost+fees
+                or not 0<=Decimal(h.opening_price)<=1 or not 0<=Decimal(h.closing_price)<=1):
+            return None
+        # Acquisition cash already includes the disclosed fee. No second charge.
+        opening += size*Decimal(h.opening_price)
+        closing += size*Decimal(h.closing_price)
+    net = closing-opening-Decimal(cash.external_usdc)
+    change = net-Decimal(cash.income_usdc)
+    return MarkedPeriod(basis="unchanged_open_inventory",opening_records=cash.opening_records,
+        opening_cash_usdc=cash.opening_usdc,closing_cash_usdc=cash.closing_usdc,
+        opening_usdc=exact(opening),closing_usdc=exact(closing),external_usdc=cash.external_usdc,
+        income_usdc=cash.income_usdc,unrealized_change_usdc=exact(change),net_usdc=exact(net),
+        holdings=holdings)
 
 
 class ActivityPeriod(Strict):
+    valuation: MarkedPeriod | None = None
     cash: CashPeriod | None = None
     interval: PeriodRequest
     through: Instant
@@ -432,9 +516,18 @@ class ActivityPeriod(Strict):
     totals: list[ActivityTotal]
 
 
-def period_report(db, state, interval, *, current_operation=None, cash_only=False):
+def prepare_valuation(db, state, report, trades):
+    with localcontext() as precision:
+        precision.prec = 84
+        basis = period_basis(db,state,report.interval,report.entries,trades)
+    if isinstance(basis,InventoryBasis):
+        return basis
+    report.cash = basis
+    return None
+
+
+def period_report(db, state, interval, *, current_operation=None):
     """One indexed grant and cutoff. Never join signer trades or sum superseded versions."""
-    from decimal import localcontext
     # A renewed grant may own the retained public checkpoint. Only the authenticated
     # access reader can supply that grant. Storage always uses the checkpoint's origin.
     grant = state.origin if current_operation is None else current_operation
@@ -480,8 +573,7 @@ def period_report(db, state, interval, *, current_operation=None, cash_only=Fals
         for (kind,side),values in groups.items():
             total = None if None in values else exact(sum(map(Decimal,values),Decimal(0)))
             totals.append(ActivityTotal(kind=kind,side=side,records=len(values),amount_usdc=total))
-        cash = cash_period(db,state,interval,entries) if cash_only else None
-    return ActivityPeriod(interval=interval,cash=cash,through=stamp(datetime.fromtimestamp(state.end,UTC)),
+    return ActivityPeriod(interval=interval,through=stamp(datetime.fromtimestamp(state.end,UTC)),
         observed=state.observed,reason=state.reason,complete=state.reason=="terminal",
         records=len(matched),corrections=len(entries)-len(matched),entries=entries,totals=totals)
 

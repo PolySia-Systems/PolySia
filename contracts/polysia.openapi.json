@@ -900,6 +900,16 @@
             },
             "title": "Totals",
             "type": "array"
+          },
+          "valuation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MarkedPeriod"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -7567,6 +7577,137 @@
           "maximum_fee"
         ],
         "title": "ManualSell",
+        "type": "object"
+      },
+      "MarkedHolding": {
+        "additionalProperties": false,
+        "properties": {
+          "asset": {
+            "pattern": "^[0-9]{1,78}$",
+            "title": "Asset",
+            "type": "string"
+          },
+          "closing_price": {
+            "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+            "title": "Closing Price",
+            "type": "string"
+          },
+          "condition": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Condition",
+            "type": "string"
+          },
+          "entry_cost_usdc": {
+            "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+            "title": "Entry Cost Usdc",
+            "type": "string"
+          },
+          "entry_fees_usdc": {
+            "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+            "title": "Entry Fees Usdc",
+            "type": "string"
+          },
+          "opening_price": {
+            "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+            "title": "Opening Price",
+            "type": "string"
+          },
+          "shares": {
+            "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+            "title": "Shares",
+            "type": "string"
+          }
+        },
+        "required": [
+          "asset",
+          "condition",
+          "shares",
+          "entry_cost_usdc",
+          "entry_fees_usdc",
+          "opening_price",
+          "closing_price"
+        ],
+        "title": "MarkedHolding",
+        "type": "object"
+      },
+      "MarkedPeriod": {
+        "additionalProperties": false,
+        "description": "The reported USDC ledger, never a mark of the owner's entire wallet.",
+        "properties": {
+          "basis": {
+            "const": "unchanged_open_inventory",
+            "title": "Basis",
+            "type": "string"
+          },
+          "closing_cash_usdc": {
+            "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+            "title": "Closing Cash Usdc",
+            "type": "string"
+          },
+          "closing_usdc": {
+            "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+            "title": "Closing Usdc",
+            "type": "string"
+          },
+          "external_usdc": {
+            "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+            "title": "External Usdc",
+            "type": "string"
+          },
+          "holdings": {
+            "items": {
+              "$ref": "#/components/schemas/MarkedHolding"
+            },
+            "maxItems": 4,
+            "minItems": 1,
+            "title": "Holdings",
+            "type": "array"
+          },
+          "income_usdc": {
+            "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+            "title": "Income Usdc",
+            "type": "string"
+          },
+          "net_usdc": {
+            "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+            "title": "Net Usdc",
+            "type": "string"
+          },
+          "opening_cash_usdc": {
+            "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+            "title": "Opening Cash Usdc",
+            "type": "string"
+          },
+          "opening_records": {
+            "title": "Opening Records",
+            "type": "integer"
+          },
+          "opening_usdc": {
+            "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+            "title": "Opening Usdc",
+            "type": "string"
+          },
+          "unrealized_change_usdc": {
+            "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+            "title": "Unrealized Change Usdc",
+            "type": "string"
+          }
+        },
+        "required": [
+          "basis",
+          "opening_records",
+          "opening_cash_usdc",
+          "closing_cash_usdc",
+          "opening_usdc",
+          "closing_usdc",
+          "external_usdc",
+          "income_usdc",
+          "unrealized_change_usdc",
+          "net_usdc",
+          "holdings"
+        ],
+        "title": "MarkedPeriod",
         "type": "object"
       },
       "Market": {

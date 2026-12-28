@@ -963,6 +963,7 @@ test("statement continues position and signer pages independently", async ({ pag
   let damage: "lineage" | "total" | undefined
   let interruptPeriod = false
   let cashOnly = false
+  let marked: "verified" | "changed" | undefined
   let roundTrip = false
   let outsidePeriod = false
   let verification = 0
@@ -1029,7 +1030,7 @@ test("statement continues position and signer pages independently", async ({ pag
       })
     }
     if (cashOnly) {
-      const current = ["DEPOSIT", "REWARD"].map((kind, i) => ({
+      const current = (marked ? ["DEPOSIT"] : ["DEPOSIT", "REWARD"]).map((kind, i) => ({
         ...movement,
         kind,
         reference: String(i + 1).repeat(64),
@@ -1051,17 +1052,44 @@ test("statement continues position and signer pages independently", async ({ pag
             observed,
             reason: "terminal",
             complete: true,
-            records: 2,
+            records: current.length,
             corrections: 0,
-            cash: {
-              basis: "reported_cash_only",
-              opening_usdc: "100",
-              closing_usdc: "112",
-              external_usdc: "10",
-              change_usdc: "12",
-              income_usdc: "2",
-              opening_records: 1,
-            },
+            valuation: marked
+              ? {
+                  basis: "unchanged_open_inventory",
+                  opening_records: 2,
+                  opening_cash_usdc: "90",
+                  closing_cash_usdc: "100",
+                  opening_usdc: "100",
+                  closing_usdc: "112",
+                  external_usdc: "10",
+                  income_usdc: "0",
+                  unrealized_change_usdc: "2",
+                  net_usdc: "2",
+                  holdings: [
+                    {
+                      asset: "12",
+                      condition: "0x" + "7".repeat(64),
+                      shares: "20",
+                      entry_cost_usdc: "10",
+                      entry_fees_usdc: "1",
+                      opening_price: "0.50",
+                      closing_price: marked === "changed" ? "0.59" : "0.60",
+                    },
+                  ],
+                }
+              : null,
+            cash: marked
+              ? null
+              : {
+                  basis: "reported_cash_only",
+                  opening_usdc: "100",
+                  closing_usdc: "112",
+                  external_usdc: "10",
+                  change_usdc: "12",
+                  income_usdc: "2",
+                  opening_records: 1,
+                },
             entries: current.map((event) => ({ version: 1, current: true, observed, event })),
             totals: current.map(({ kind, amount_usdc }) => ({
               kind,
@@ -1391,11 +1419,39 @@ test("statement continues position and signer pages independently", async ({ pag
         `"'reported_cash_only","'1","'100","'112","'12","'10","'2"`
       )
   }
+  marked = "verified"
+  await button(page, "Review period").click()
+  const valued = statement.getByRole("region", { name: "Marked period result" })
+  await expect(valued).toContainText("Net change after external flows · 2 USDC")
+  await expect(valued).toContainText("Price 0.50 → 0.60 USDC")
+  await expect(button(page, "Download period JSON")).toBeVisible()
+  for (const format of ["JSON", "CSV"]) {
+    const file = page.waitForEvent("download")
+    await button(page, "Download period " + format).click()
+    const saved = Buffer.concat(await (await (await file).createReadStream()).toArray()).toString()
+    if (format === "JSON")
+      expect(JSON.parse(saved)).toMatchObject({
+        version: 2,
+        report: { valuation: { net_usdc: "2", holdings: [{ entry_fees_usdc: "1" }] } },
+      })
+    else {
+      expect(saved).toContain("valuation_net_usdc")
+      expect(saved).toContain("open_holding")
+      expect(saved).toContain(`"'20","'10","'1","'0.50","'0.60"`)
+    }
+  }
+  const countBefore = files
+  marked = "changed"
+  await button(page, "Download period JSON").click()
+  await expect(statement).toContainText("No file created")
+  expect(files).toBe(countBefore)
+  marked = undefined
   cashOnly = false
   roundTrip = true
   await button(page, "Review period").click()
   await expect(statement).toContainText("Realized 0.28 pUSD after 0.02 fees")
   await expect(statement).not.toContainText("Cash income after external flows")
+  await button(page, "Download reviewed period").click()
   for (const format of ["CSV", "JSON"]) {
     const file = page.waitForEvent("download")
     await button(page, "Download period " + format).click()

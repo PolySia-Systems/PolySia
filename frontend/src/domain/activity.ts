@@ -179,7 +179,7 @@ export function activityFile(data: ReturnType<typeof reviewedActivity>, format: 
   const { report: r } = data
   const source = "Polymarket wallet activity"
   const scope = {
-    version: 1,
+    version: r.valuation ? 2 : 1,
     source,
     mode: "provider",
     currency: "USDC",
@@ -203,6 +203,27 @@ export function activityFile(data: ReturnType<typeof reviewedActivity>, format: 
     "change_usdc",
     "external_usdc",
     "income_usdc",
+  ] as const
+  const valueFields = [
+    "basis",
+    "opening_records",
+    "opening_cash_usdc",
+    "closing_cash_usdc",
+    "opening_usdc",
+    "closing_usdc",
+    "external_usdc",
+    "income_usdc",
+    "unrealized_change_usdc",
+    "net_usdc",
+  ] as const
+  const markFields = [
+    "asset",
+    "condition",
+    "shares",
+    "entry_cost_usdc",
+    "entry_fees_usdc",
+    "opening_price",
+    "closing_price",
   ] as const
   const headers = [
     "row",
@@ -263,6 +284,8 @@ export function activityFile(data: ReturnType<typeof reviewedActivity>, format: 
     "mode",
     "realized_pusd",
     ...cashFields.map((key) => "cash_ledger_" + key),
+    ...(r.valuation ? valueFields.map((key) => "valuation_" + key) : []),
+    ...(r.valuation ? markFields.map((key) => "holding_" + key) : []),
   ]
   const meta = [
     scope.version,
@@ -293,9 +316,17 @@ export function activityFile(data: ReturnType<typeof reviewedActivity>, format: 
     values[headers.indexOf("mode")] = scope.mode
     if (type === "scope" && r.cash)
       for (const key of cashFields) values[headers.indexOf("cash_ledger_" + key)] = r.cash[key]
+    if (type === "scope" && r.valuation)
+      for (const key of valueFields) values[headers.indexOf("valuation_" + key)] = r.valuation[key]
     lines.push(headers.map((_, i) => cell(values[i])).join(","))
   }
   append("scope", [])
+  for (const h of r.valuation?.holdings ?? []) {
+    const fields: unknown[] = []
+    for (const key of markFields)
+      fields[headers.indexOf("holding_" + key) - meta.length - 1] = h[key]
+    append("open_holding", fields)
+  }
   for (const { version, current, observed, event: e } of r.entries)
     append("activity", [
       version,

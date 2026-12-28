@@ -1449,7 +1449,9 @@ class InstalledOwner(TestCase):
             ledger.apply_batch(db,ledger.Batch(state,items,[],False))
             q=ledger.PeriodRequest(operation=row["operation"],snapshot=state.snapshot,start=end-2,end=end+1,search="")
             def result(request=q, checkpoint=state):
-                return ledger.period_report(db,checkpoint,request,cash_only=True)
+                report = ledger.period_report(db,checkpoint,request)
+                ledger.prepare_valuation(db,checkpoint,report,[])
+                return report
             full=result()
             self.assertEqual(full.cash.model_dump(),dict(basis="reported_cash_only",opening_usdc="100",
                 closing_usdc="112",external_usdc="10",change_usdc="12",income_usdc="2",opening_records=1))
@@ -1464,6 +1466,93 @@ class InstalledOwner(TestCase):
             changed=result(q.model_copy(update={"snapshot":state.snapshot}))
             self.assertIsNone(changed.cash)
             self.assertEqual(changed.totals,full.totals)
+
+    def test_open_inventory_needs_exact_marks_and_fee_inclusive_funding(self):
+        from contextlib import asynccontextmanager
+        from types import SimpleNamespace as Record
+        from polysia import public_sdk
+
+        wallet = "0xaa111111"+uuid4().hex
+        row = self.add(wallet)
+        subject = self.subject(row)
+        start = int(datetime.now(UTC).timestamp())-600
+        condition = "0x"+"7"*64
+        def event(at,kind,amount,**facts):
+            return Record(wallet=wallet,type=kind,timestamp=datetime.fromtimestamp(at,UTC),
+                          transaction_hash="0x"+format(at,"064x"),amount=Decimal(amount),**facts)
+        # 101 deposited, 10 principal and 1 already-paid fee. 90 cash + 10 marked.
+        items = [event(start,"DEPOSIT","10"),
+                 event(start-5,"TRADE","11",asset_id="12",condition_id=condition,
+                       shares=Decimal(20),side="BUY",price=Decimal(".50")),
+                 event(start-10,"DEPOSIT","101")]
+        position = Record(asset_id="12",condition_id=condition,wallet=wallet,status="OPEN",
+                          archived=False,redeemable=False,current_size=Decimal(20),
+                          total_size=Decimal(20),entry_cost_usdc=Decimal(10),entry_fees_usdc=Decimal(1))
+        def page(rows):
+            return Record(items=rows,limit_reached=False,has_more=False,next_cursor=None)
+        async def activity(**query):
+            self.assertEqual(query["user"],wallet)
+            yield page(items)
+        async def trades(_):
+            yield page([])
+        def pages(rows):
+            async def first_page():
+                return page(rows)
+            return Record(first_page=first_page)
+        def positions(**query):
+            self.assertEqual(query,dict(user=wallet,status="OPEN",include_archived=True,
+                                        page_size=100,full_history=True))
+            return pages([position])
+        calls = []
+        defect = None
+        def prices(*,asset_id,as_of):
+            self.assertEqual(asset_id,"12")
+            calls.append(as_of)
+            opening = as_of==start-1
+            if defect=="missing" and opening:
+                return pages([])
+            return pages([Record(timestamp=datetime.fromtimestamp(as_of-int(defect=="stale"),UTC),
+                                 price=Decimal(".50" if opening else ".60"),
+                                 resolution_seconds=60 if defect=="bucket" else 0)])
+        @asynccontextmanager
+        async def service(*args):
+            yield Record(list_activity=activity,list_positions=positions,list_price_history=prices)
+        with (patch.object(public_sdk,"public_client",service),patch.object(public_sdk,"account_reader",service),
+              patch.object(public_sdk,"trade_pages",trades),
+              patch.object(public_sdk.auth,"fetch_api_keys",return_value=["fixture"])):
+            snapshot = self.client.post("/api/account-section",json=dict(subject,section="history"))
+            self.assertEqual(snapshot.status_code,200)
+            window = snapshot.json()["activity_window"]
+            stop=int(datetime.fromisoformat(window["through"]).timestamp())+1
+            interval=dict(operation=row["operation"],snapshot=window["snapshot"],start=start,end=stop,search="")
+            def result(**change):
+                reply=self.client.post("/api/activity-period",json=dict(subject,interval={**interval,**change}))
+                self.assertEqual(reply.status_code,200)
+                return reply.json()["report"]
+            complete=result()
+            self.assertEqual(calls,[start-1,stop-1])
+            self.assertIsNone(complete.get("cash"))
+            valuation=complete["valuation"]
+            self.assertEqual([Decimal(valuation[key+"_usdc"]) for key in
+                              ("opening_cash","opening","closing_cash","closing","external","net")],
+                             [90,100,100,112,10,2])
+            self.assertEqual(valuation["holdings"][0]["entry_fees_usdc"],"1")
+            for defect in ("missing","bucket","stale"):
+                withheld=result()
+                self.assertIsNone(withheld.get("valuation"))
+                self.assertEqual(withheld["entries"],complete["entries"])
+            defect=None
+            position.entry_fees_usdc=Decimal(0)
+            self.assertIsNone(result().get("valuation"))
+            position.entry_fees_usdc=Decimal(1)
+            position.wallet=C
+            self.assertIsNone(result().get("valuation"))
+            position.wallet=wallet
+            calls.clear()
+            self.assertIsNone(result(search="deposit").get("valuation"))
+            self.assertIsNone(result(end=start+1).get("valuation"))
+            self.assertEqual(calls,[])
+            self.assertEqual(result()["valuation"],valuation)
 
     def test_wallet_checkpoint_survives_reentry_but_never_removal(self):
         from contextlib import asynccontextmanager

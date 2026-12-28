@@ -177,7 +177,32 @@ export function Period({ through, read, search }: { through: string; read: Read;
                 {t.amount_usdc === null ? "unknown" : t.amount_usdc + " USDC"}
               </p>
             ))}
-            {report.cash ? (
+            {report.valuation ? (
+              <section aria-label="Marked period result" className="grid gap-1">
+                <h4>Net change after external flows · {report.valuation.net_usdc} USDC</h4>
+                <p>
+                  Opening {report.valuation.opening_usdc} · Closing {report.valuation.closing_usdc}{" "}
+                  · Net deposits less withdrawals {report.valuation.external_usdc} USDC.
+                </p>
+                <p>
+                  Cash {report.valuation.opening_cash_usdc} → {report.valuation.closing_cash_usdc}{" "}
+                  USDC · Income {report.valuation.income_usdc} USDC · Unrealized change{" "}
+                  {report.valuation.unrealized_change_usdc} USDC · No sales in this period.
+                </p>
+                <p>
+                  Reported USDC activity and unchanged open positions only. Unreported assets and
+                  balances are outside this result. Prices use the last second before each UTC
+                  boundary. Entry fees were paid before this period.
+                </p>
+                {report.valuation.holdings.map((h) => (
+                  <p key={h.asset} className="wrap-anywhere">
+                    Asset {h.asset} · {h.shares} shares · Price {h.opening_price} →{" "}
+                    {h.closing_price} USDC · Entry cost {h.entry_cost_usdc} USDC · Fees already paid{" "}
+                    {h.entry_fees_usdc} USDC
+                  </p>
+                ))}
+              </section>
+            ) : report.cash ? (
               <section aria-label="Reported cash result">
                 <h4>Cash income after external flows · {report.cash.income_usdc} USDC</h4>
                 <p>
@@ -222,10 +247,12 @@ export function Period({ through, read, search }: { through: string; read: Read;
                 signer cash.
               </p>
             ))}
-            <p>
-              Unrealized result requires comparable position marks. See individual positions for the
-              latest provider values.
-            </p>
+            {!report.valuation && (
+              <p>
+                Unrealized result requires comparable position marks. See individual positions for
+                the latest provider values.
+              </p>
+            )}
             <Collapsible>
               <CollapsibleTrigger>Download reviewed period</CollapsibleTrigger>
               <CollapsibleContent className="grid gap-2">
