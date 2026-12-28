@@ -225,6 +225,13 @@ class Archive(unittest.TestCase):
             initial = owner.settings_recovery(db)
             self.assertEqual(initial["replace"],["discovery_layout","operations_refresh"])
             self.assertNotIn("invalid",json.dumps(initial))
+            layout = dict(order=["wallet"],hidden=[],widths={},pinned=None,sort=None,descending=True)
+            saved = dict(previous["preferences"],discovery_layout=dict(predictions_advanced=layout))
+            broken = dict(damaged,discovery_layout=dict(predictions_advanced=dict(layout,descending=1)))
+            db.execute("UPDATE discovery_settings SET preferences=%s,change_record=%s",
+                       (Jsonb(broken),Jsonb(dict(change,previous=dict(previous,preferences=saved)))))
+            self.assertEqual(owner.settings_recovery(db)["replace"],["discovery_layout","operations_refresh"])
+            db.execute("UPDATE discovery_settings SET preferences=%s,change_record=%s",(Jsonb(damaged),Jsonb(change)))
             self.assertEqual(settings(db)["revision"],7)
             db.execute("UPDATE discovery_settings SET preferences=preferences-'time_zone'")
             with self.assertRaises(ValueError):

@@ -12,7 +12,7 @@ import { editable, guidance, initialPreferences, refreshRates } from "@/domain/p
 import { download } from "@/platform/format/download"
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible"
 import { utc } from "@/platform/format/time"
-import { Preferences } from "./ui/preferences"
+import { Preferences, focusSetting, limits } from "./ui/preferences"
 
 export default function Settings({
   active,
@@ -97,7 +97,10 @@ export default function Settings({
           <CollapsibleTrigger>Advanced · Saved settings and recovery</CollapsibleTrigger>
           <CollapsibleContent className="grid gap-3 text-sm wrap-anywhere">
             <p>
-              Workspace revision {defaults.current.revision}. This tab uses {theme.shown}
+              {defaults.readError ? "Last verified workspace" : "Workspace"} revision{" "}
+              {defaults.current.revision}. Saved workspace defaults apply at the time shown for each
+              setting. Existing drafts and active runs keep their reviewed values. This tab uses{" "}
+              {theme.shown}
               {theme.override
                 ? " from a tab override"
                 : defaults.current.appearance === "system"
@@ -123,8 +126,32 @@ export default function Settings({
                       {meta.timing}
                     </dd>
                     <dd>
+                      {key === "appearance"
+                        ? "This tab uses " +
+                          theme.shown +
+                          (theme.override
+                            ? " from this tab"
+                            : defaults.current.appearance === "system"
+                              ? " from the operating system"
+                              : " from the workspace")
+                        : "Workspace default · " +
+                          (key === "operations_refresh"
+                            ? refreshRates[defaults.current.operations_refresh]
+                            : defaults.current[key])}
+                    </dd>
+                    <dd>{limits(key)}</dd>
+                    <dd>
+                      <Button
+                        variant="outline"
+                        disabled={defaults.busy || !!defaults.pending || defaults.discard}
+                        onClick={() => form.current && focusSetting(form.current, key)}
+                      >
+                        Edit {meta.unit}
+                      </Button>
+                    </dd>
+                    <dd>
                       {defaults.changeRecord?.keys.includes(key)
-                        ? "Changed in this revision"
+                        ? "Changed in this revision · " + utc(defaults.changeRecord.changed_at)
                         : defaults.current.revision === 0
                           ? "Initial workspace"
                           : "Earlier value · original source unverified"}
@@ -163,6 +190,8 @@ export default function Settings({
                     value: defaults.current[key],
                     shipped: initialPreferences[key],
                     meaning: guidance(key).unit,
+                    limits: limits(key),
+                    applies: guidance(key).timing,
                   }))
                   download(
                     new Blob(

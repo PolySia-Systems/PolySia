@@ -6,6 +6,7 @@ import { Field, FieldSet, FieldLegend, focusIssue, InputField } from "@/componen
 import { ArrowRight, Monitor, NotebookPen } from "lucide-react"
 import { Card } from "@/components/ui/card"
 import { ChoiceMenu, Segments } from "@/components/controls"
+import { moneyGuidance } from "@/domain/amounts"
 import { policies } from "@/domain/strategy"
 import type { useDefaults } from "../state/use-settings"
 import { EditActions } from "@/components/edit-actions"
@@ -17,6 +18,41 @@ import {
   spacingOptions,
   initialPreferences as baseline,
 } from "@/domain/preferences"
+type Key = (typeof editable)[number]
+const fields: Record<Key, string> = {
+  operations_refresh: '[aria-label="Operations refresh"]',
+  entry_usd: "#default-entry",
+  budget_usd: "#default-budget",
+  time_zone: "#zone",
+  period: '[aria-label="Default period"]',
+  policy: '[aria-label="Default holding policy"]',
+  appearance: '[aria-label="Default appearance"]',
+  table_spacing: '[aria-label="Table spacing"] [aria-pressed=true]',
+}
+export function focusSetting(form: HTMLElement, key: Key) {
+  form.querySelector<HTMLElement>(fields[key])?.focus()
+}
+
+export function limits(key: Key) {
+  switch (key) {
+    case "budget_usd":
+    case "entry_usd":
+      return moneyGuidance + " Entry including costs must fit the budget."
+    case "time_zone":
+      return "Use an IANA zone available on this device and server, such as UTC."
+    case "operations_refresh":
+      return Object.values(refreshRates).join(" or ")
+    case "appearance":
+      return Object.values(modes).join(", ")
+    case "policy":
+      return Object.values(policies).join(", ")
+    case "period":
+      return Object.values(periods).join(", ")
+    case "table_spacing":
+      return Object.values(spacingOptions).join(", ")
+  }
+}
+
 export function Preferences({ state: s }: { state: ReturnType<typeof useDefaults> }) {
   const p = s.input,
     period = p.period
@@ -43,22 +79,8 @@ export function Preferences({ state: s }: { state: ReturnType<typeof useDefaults
     table_spacing: "Table spacing",
     appearance: "Appearance",
   }
-  type Key = (typeof editable)[number]
   const changes = s.changedFields as Key[]
   const review = useRef<HTMLHeadingElement>(null)
-  const fields: Record<Key, string> = {
-    operations_refresh: '[aria-label="Operations refresh"]',
-    entry_usd: "#default-entry",
-    budget_usd: "#default-budget",
-    time_zone: "#zone",
-    period: '[aria-label="Default period"]',
-    policy: '[aria-label="Default holding policy"]',
-    appearance: '[aria-label="Default appearance"]',
-    table_spacing: '[aria-label="Table spacing"] [aria-pressed=true]',
-  }
-  function focus(form: HTMLFormElement, key: Key) {
-    form.querySelector<HTMLElement>(fields[key])?.focus()
-  }
   function value(source: typeof saved, key: Key) {
     switch (key) {
       case "entry_usd":
@@ -310,14 +332,14 @@ export function Preferences({ state: s }: { state: ReturnType<typeof useDefaults
           title="Save defaults"
           valid={s.valid}
           labels={labels}
-          afterDiscard={(form) => focus(form, changes[0])}
+          afterDiscard={(form) => focusSetting(form, changes[0])}
         />
         {changes.includes("table_spacing") && !disabled && (
           <Button
             type="button"
             variant="ghost"
             className="@min-[49rem]:not-focus:hidden"
-            onClick={(event) => focus(event.currentTarget.form!, "table_spacing")}
+            onClick={(event) => focusSetting(event.currentTarget.form!, "table_spacing")}
           >
             Back to table spacing
           </Button>

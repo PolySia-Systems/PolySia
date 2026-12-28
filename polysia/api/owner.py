@@ -220,9 +220,10 @@ def settings_recovery(db, confirmation=None):
     restore = change["previous"]["preferences"]
     if prior.revision+1!=revision or revision>=2147483647 or not valid(restore):
         raise ValueError("No compatible checkpoint")
-    absent = object()
+    # JSON booleans and numbers can compare equal in Python, even inside a layout.
     changes = sorted(key for key in preferences.keys()|restore.keys()
-                     if preferences.get(key,absent)!=restore.get(key,absent))
+                     if key not in preferences or key not in restore or
+                     json.dumps(preferences[key],sort_keys=True)!=json.dumps(restore[key],sort_keys=True))
     if prior.period!=period:
         changes.append("period")
     review = foundation.control_stamp(db,"settings-recovery",revision,[release,period,preferences,change])
