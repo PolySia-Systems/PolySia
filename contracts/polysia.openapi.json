@@ -17540,6 +17540,9 @@
       "Workspace": {
         "additionalProperties": false,
         "properties": {
+          "change": {
+            "$ref": "#/components/schemas/SettingsChange"
+          },
           "command": {
             "format": "uuid",
             "title": "Command",

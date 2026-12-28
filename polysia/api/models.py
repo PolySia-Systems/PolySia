@@ -588,7 +588,7 @@ class SettingsRead(Settings):
     change: SettingsChange = None
 
 
-class Workspace(Settings):
+class Workspace(SettingsRead):
     selections: list[Selection]
     drafts: list[PersistedDraft]
     linked_runs: list[LinkedRun]

@@ -20,7 +20,7 @@ export function useBookmark(record: Selection) {
       const saved = w.selections.find(
         (r) => r.address === record.address && r.family === record.family
       )
-      return saved && fields(saved)
+      return { current: saved && fields(saved) }
     }
   )
   const [show, setShow] = useState(false)

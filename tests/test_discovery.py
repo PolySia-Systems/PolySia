@@ -222,6 +222,7 @@ class PostgresTests(unittest.TestCase):
                 self.assertEqual(recovered["change"]["previous"]["revision"],2)
                 self.assertNotIn("change", recovered["change"]["previous"])
             workspace = store.workspace()
+            self.assertEqual({k:workspace[k] for k in recovered}, recovered)
             self.assertEqual(workspace["period"], "day")
             self.assertEqual([{k:s["evidence"][k] for k in first} for s in workspace["selections"]], [first])
             self.assertEqual(len(workspace["drafts"]), 1)

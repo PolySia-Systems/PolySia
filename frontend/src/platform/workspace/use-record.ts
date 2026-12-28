@@ -8,9 +8,8 @@ export function useRecord<T extends { revision: number; receipt?: string }>(
   current: T,
   fields: readonly (keyof T)[],
   send: (input: T, command: string) => Promise<T | void>,
-  select: (data: ResearchWorkspace) => T | undefined,
-  read?: () => Promise<T>,
-  previous?: () => Promise<T | undefined>
+  select: (data: ResearchWorkspace) => { current: T | undefined; previous?: T },
+  read?: () => Promise<{ current: T; previous?: T }>
 ) {
   const client = useQueryClient()
   const [edit, setEdit] = useState<{ base: T; typed: T }>()
@@ -50,7 +49,11 @@ export function useRecord<T extends { revision: number; receipt?: string }>(
       denied ? "Revision conflict. Loading the saved values…" : "Checking the saved record…"
     )
     try {
-      const actual = verified ?? (read ? await read() : select(await readBack(client)))
+      const { current: actual, previous } = verified
+        ? { current: verified, previous: undefined }
+        : read
+          ? await read()
+          : select(await readBack(client))
       if (!actual || actual.revision < value.revision) throw new Error()
       const same = fields.every((key) => actual[key] === value[key])
       if (actual.revision === value.revision) {
@@ -62,35 +65,32 @@ export function useRecord<T extends { revision: number; receipt?: string }>(
         )
         return
       }
-      if (interrupted && !denied && previous && actual.revision === value.revision + 2) {
-        const prior = await previous()
-        if (
-          prior?.revision === value.revision + 1 &&
-          prior.receipt === command &&
-          fields.every((key) => prior[key] === value[key])
-        ) {
-          setPending(undefined)
+      setPending(undefined)
+      if (interrupted && "receipt" in value) {
+        const receipt = [actual, previous].find(
+          (entry) =>
+            entry?.revision === value.revision + 1 &&
+            entry.receipt === command &&
+            fields.every((key) => entry[key] === value[key])
+        )
+        if (receipt) {
+          if (same) setEdit(undefined)
           setMessage(
-            "Your request was confirmed at revision " +
-              prior.revision +
-              ". A later edit is saved. Review both versions before changing your draft."
+            (same ? "Matching values found. " : "") +
+              "Your request was confirmed at revision " +
+              receipt.revision +
+              "." +
+              (receipt === actual ? "" : " A later edit is saved.") +
+              (same ? "" : " Review both versions before changing your draft.")
           )
           return
         }
-      }
-      setPending(undefined)
-      if (same && interrupted && "receipt" in value) {
-        if (actual.receipt === command && actual.revision === value.revision + 1) {
-          setEdit(undefined)
-          setMessage(
-            "Matching values found. Your request was confirmed at revision " + actual.revision + "."
-          )
-        } else {
+        if (same) {
           setMessage(
             "Matching values found. The original request cannot be identified. Review the saved revision before discarding your draft."
           )
+          return
         }
-        return
       }
       if (same) {
         setEdit(undefined)

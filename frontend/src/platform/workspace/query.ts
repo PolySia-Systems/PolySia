@@ -251,6 +251,7 @@ export function publishPreferences(client: QueryClient, value: Defaults) {
     ...current,
     period: value.period,
     command: value.command,
+    change: undefined,
     preferences: value.preferences,
     revision: value.revision,
   }))

@@ -4,7 +4,7 @@ import type { Board } from "../model/markets"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useRecord } from "@/platform/workspace/use-record"
 import { workspaceQuery, publishPreferences, disputedPreferences } from "@/platform/workspace/query"
-import { saveOptions, type Options } from "@/platform/workspace/options"
+import { optionSnapshot, saveOptions, type Options } from "@/platform/workspace/options"
 import {
   orderHeld,
   preset,
@@ -84,7 +84,7 @@ export function useColumns(
       )
       return selection(publishPreferences(client, result))
     },
-    selection
+    (data) => optionSnapshot(data, selection)
   )
   const [chosen, setQuestion] = useState<Question>()
   const [ordering, setOrdering] = useState<Pick<TableLayout, "sort" | "descending">>()

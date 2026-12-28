@@ -2060,6 +2060,58 @@ test("a concurrent default already saved is not a change to save again", async (
   await expect(choice("Compact")).toHaveAttribute("aria-pressed", "true")
   await expect(page.getByLabel("Time zone · IANA")).toHaveValue("UTC")
   expect(changes).toHaveLength(3)
+  await page.unroute("**/api/settings")
+  for (const own of [true, false]) {
+    const first = data.revision
+    const command = crypto.randomUUID()
+    let submitted = ""
+    let attempts = 0
+    await page.route("**/api/settings", async (r) => {
+      const body = r.request().postDataJSON()
+      expect(body.revision).toBe(first)
+      if (++attempts === 1) {
+        submitted = body.command
+        return r.abort("connectionreset")
+      }
+      expect(body.command).toBe(submitted)
+      const prior = { ...data.preferences, time_zone: "UTC" }
+      const next = crypto.randomUUID()
+      Object.assign(data, {
+        revision: first + 2,
+        command: next,
+        change: {
+          command: next,
+          keys: ["time_zone"],
+          changed_at: new Date().toISOString(),
+          previous: {
+            revision: first + 1,
+            period: data.period,
+            preferences: prior,
+            command: own ? submitted : command,
+          },
+        },
+      })
+      const json = rejection("settings", "Settings revision changed.")
+      return r.fulfill({
+        status: 409,
+        headers: { "X-PolySia-Reference": json.diagnostic.reference },
+        json,
+      })
+    })
+    await save.click()
+    await button(page, "Retry identical edit").click()
+    await expect(
+      page.getByText(
+        own
+          ? /Your request was confirmed at revision .*A later edit is saved/
+          : /Revision conflict.*Review the saved record/
+      )
+    ).toBeVisible()
+    await expect(page.getByLabel("Time zone · IANA")).toHaveValue("UTC")
+    expect(attempts).toBe(2)
+    if (own) await button(page, "Combine independent changes").click()
+    await page.unroute("**/api/settings")
+  }
 })
 test("one visible shell preserves a dirty private edit through both independent and overlapping changes", async ({
   page,

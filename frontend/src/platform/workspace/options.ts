@@ -4,6 +4,17 @@ import { initialPreferences } from "@/domain/preferences"
 import { amounts } from "@/domain/strategy"
 import { identical } from "@/platform/transport/values"
 export type Options = import("@/generated/api/types.gen").SettingsResponse
+// A retry conflict describes this attempt. Only the server snapshot can identify
+// an earlier commit. Never combine a current record and a separately fetched prior.
+export function optionSnapshot<T>(
+  data: import("@/generated/api/types.gen").SettingsRead,
+  project: (value: Options) => T
+) {
+  const prior = data.change?.previous
+  if (prior && (prior.revision + 1 !== data.revision || data.change?.command !== data.command))
+    throw new ReadError("Inconsistent settings checkpoint.")
+  return { current: project(data), previous: prior && project(prior) }
+}
 const values = (record: Options) => ({
   operations_refresh: initialPreferences.operations_refresh,
   ...record.preferences,

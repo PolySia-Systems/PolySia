@@ -2677,7 +2677,24 @@ async function exerciseColumns(
       preferences: { ...current.preferences, ...body.preferences },
     }
     Object.assign(current, { command: body.command })
-    if (writes === 1) return route.abort()
+    if (writes === 1) {
+      // The response disappears and another tab changes an unrelated preference.
+      const { revision, period, preferences, command } = current
+      const next = crypto.randomUUID()
+      current = {
+        ...current,
+        revision: revision + 1,
+        command: next,
+        preferences: { ...preferences, time_zone: "Europe/Helsinki" },
+        change: {
+          command: next,
+          previous: { revision, period, preferences, command },
+          keys: ["time_zone"],
+          changed_at: new Date().toISOString(),
+        },
+      }
+      return route.abort()
+    }
     return route.fulfill({
       json: {
         period: current.period,
@@ -2747,6 +2764,9 @@ async function exerciseColumns(
   await option(page, "Markets traded width", "224 px")
   await button(page, "Apply layout").click()
   await expect(editor).toContainText("Matching values found")
+  await expect(editor).toContainText(
+    /Your request was confirmed at revision .*A later edit is saved/
+  )
   await button(page, "Done").click()
   await expect(grid.getByRole("columnheader")).toHaveCount(18)
   // An active Shadow cohort must never inherit either gap from a different study.

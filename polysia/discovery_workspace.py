@@ -59,21 +59,23 @@ def saved_selections(db):
 
 
 def settings(db):
-    period, revision, prefs, command = db.execute("SELECT period,revision,preferences,change_record->>'command' FROM discovery_settings "
+    period, revision, prefs, change = db.execute("SELECT period,revision,preferences,change_record FROM discovery_settings "
                                          "WHERE singleton").fetchone()
     if "discovery_layout" in prefs:
         prefs["discovery_layout"] = stored_layout(prefs["discovery_layout"])
-    return dict(period=period, revision=revision, preferences=prefs, **({"command":command} if command else {}))
+    # Both reads carry the same bounded checkpoint from the same row version.
+    result = dict(period=period, revision=revision, preferences=prefs)
+    if change:
+        result["change"] = change
+        if change.get("command"):
+            result["command"] = change["command"]
+    return result
 
 
 def read_settings():
     with connect() as db:
-        db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-        current = settings(db)
-        change, = db.execute("SELECT change_record FROM discovery_settings WHERE singleton").fetchone()
-        if change:
-            current["change"] = change
-        return current
+        db.execute("SET TRANSACTION READ ONLY")
+        return settings(db)
 
 
 def workspace():
