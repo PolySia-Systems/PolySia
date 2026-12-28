@@ -3240,7 +3240,7 @@ print(json.dumps([report.model_dump(),quote.model_dump()]))
         reply["terminal"] = True
         historical.control(other,account,ref(),1,"stop")
         from polysia.release_request import maintenance_holds
-        def maintenance_blocked():
+        def maintenance_blocked(*, include_access=False):
             with connect() as db:
                 # The installed check is global. Project this wallet alone so the
                 # unrelated active sibling cannot mask accidental clearance.
@@ -3249,7 +3249,16 @@ print(json.dumps([report.model_dump(),quote.model_dump()]))
                            WHERE wallet=current_setting('polysia.fixture_wallet')""")
                 db.execute("""CREATE TEMP VIEW execution_intents AS SELECT * FROM public.execution_intents
                            WHERE wallet=current_setting('polysia.fixture_wallet')""")
-                self.assertEqual(db.execute("SELECT stopped FROM execution_accounts").fetchall(),[(True,)])
+                # Exercise the execution hold independently of the read grant, then
+                # restore that grant to the projection to test its own veto.
+                db.execute("SELECT set_config('polysia.fixture_access',%s,true)",
+                           ("on" if include_access else "off",))
+                db.execute("""CREATE TEMP VIEW account_access AS SELECT * FROM public.account_access
+                           WHERE wallet=current_setting('polysia.fixture_wallet')
+                           AND current_setting('polysia.fixture_access')='on'""")
+                self.assertEqual(db.execute("SELECT stopped,paused FROM execution_accounts").fetchall(),[(True,True)])
+                self.assertEqual(db.execute("SELECT count(*) FROM account_access WHERE NOT archived").fetchone(),
+                                 (int(include_access),))
                 return "execution" in maintenance_holds(db)
         for state in ("mined","retrying","confirmed"):
             reply["fills"][0]["state"] = state
@@ -3264,6 +3273,7 @@ print(json.dumps([report.model_dump(),quote.model_dump()]))
         self.assertEqual(historical.reconcile(other,account,key)["status"],"closed")
         self.assertEqual(historical.inspect(other,account,activity=True).progress.outstanding,0)
         self.assertFalse(maintenance_blocked())
+        self.assertTrue(maintenance_blocked(include_access=True))
         self.assertEqual(D(historical.inspect(other,account)["confirmed"]["77"]),D(2))
         self.assertEqual(D(historical.inspect(other,account)["committed"]),1)
         self.assertEqual(other.admissions,[key])
