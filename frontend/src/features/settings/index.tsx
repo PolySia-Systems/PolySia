@@ -1,5 +1,5 @@
 import type { VisitLink } from "@/workspace/navigation"
-import { useRef } from "react"
+import { useRef, useState } from "react"
 import { WorkspaceNotice } from "@/workspace/shell"
 import { Alert } from "@/components/ui/alert"
 import { PageHeading } from "@/workspace/page-tools"
@@ -25,7 +25,8 @@ export default function Settings({
   theme: DisplayAppearance
   inspect: (tool: "operations" | "builder" | "shared") => VisitLink
 }) {
-  const defaults = useDefaults(active)
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const defaults = useDefaults(active, historyOpen)
   const Icon = theme.shown === "dark" ? Moon : Sun
   const form = useRef<HTMLDivElement>(null)
   if (!active)
@@ -99,11 +100,7 @@ export default function Settings({
       )}
       <Preferences state={defaults} />
       <section className="border-y py-1 text-sm">
-        <Collapsible
-          onOpenChange={(open) => {
-            if (open && !defaults.changeRecord) void defaults.readHistory()
-          }}
-        >
+        <Collapsible open={historyOpen} onOpenChange={setHistoryOpen}>
           <CollapsibleTrigger className="w-full">
             Advanced · Saved settings and recovery
           </CollapsibleTrigger>

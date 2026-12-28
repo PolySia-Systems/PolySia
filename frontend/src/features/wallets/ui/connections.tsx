@@ -588,17 +588,34 @@ function ReadControls({ connection, row }: { connection: Connection; row: Access
   )
 }
 
-function Account({
-  connection,
-  row,
-  lifetime,
-}: {
+type AccountProps = {
   connection: Connection
   row: Access
   lifetime: string
-}) {
-  const { busy } = connection
+}
+
+function Account(props: AccountProps) {
+  const { row } = props
+  // Only the disclosure preference survives a new revision of this session.
   const [expanded, toggle] = useState(true)
+  return (
+    <AccountReading
+      key={JSON.stringify([row.operation, row.expires, row.revision])}
+      {...props}
+      expanded={expanded}
+      toggle={toggle}
+    />
+  )
+}
+
+function AccountReading({
+  connection,
+  row,
+  lifetime,
+  expanded,
+  toggle,
+}: AccountProps & { expanded: boolean; toggle: (open: boolean) => void }) {
+  const { busy } = connection
   const [area, navigate] = useState<AccountArea>("overview")
   const focusAfterNavigation = useRef<string | null>(null)
   const orderId = useId()
@@ -1010,15 +1027,7 @@ export function Connections({
             </Alert>
           ) : row.status === "readable" ? (
             <Account
-              key={JSON.stringify([
-                scope.lifetime,
-                row.wallet,
-                row.session,
-                row.operation,
-                row.signer,
-                row.expires,
-                row.revision,
-              ])}
+              key={JSON.stringify([scope.lifetime, row.wallet, row.session, row.signer])}
               row={row}
               lifetime={scope.lifetime}
               connection={connection}

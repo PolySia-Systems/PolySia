@@ -1,3 +1,4 @@
+import { useEffect } from "react"
 import { editable } from "@/domain/preferences"
 import { validZone } from "@/domain/instant"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
@@ -24,7 +25,7 @@ type Defaults = ReturnType<typeof options>
 function settings({ period, revision, receipt, ...preferences }: Defaults) {
   return { period, revision, preferences, command: receipt }
 }
-export function useDefaults(active: boolean) {
+export function useDefaults(active: boolean, historyOpen: boolean) {
   const client = useQueryClient()
   const full = useQuery({ ...workspaceQuery, enabled: false })
   const narrow = useQuery({
@@ -51,6 +52,11 @@ export function useDefaults(active: boolean) {
   )
   const blocked = disputedPreferences(client)
   const change = narrow.data?.revision === current.revision ? narrow.data.change : undefined
+  const { refetch } = narrow
+  useEffect(() => {
+    // A save receipt confirms the new revision but omits its recovery record.
+    if (active && historyOpen && !change) void refetch()
+  }, [active, historyOpen, current.revision, change, refetch])
   const amounts = assessAmounts(editor.input)
   const normalized = amounts.plan
   const zone = validZone(editor.input.time_zone)
@@ -61,7 +67,6 @@ export function useDefaults(active: boolean) {
     valid: !!normalized && zone && !blocked,
     readError: blocked,
     refresh: () => (narrow.data ? narrow.refetch() : full.refetch()),
-    readHistory: () => narrow.refetch(),
     changeRecord: change,
     restoring: narrow.isFetching,
     recall: () => {

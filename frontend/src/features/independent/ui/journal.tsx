@@ -242,7 +242,6 @@ function Evidence({
       ) : null}
       <div className="text-caption text-muted-foreground">
         Recorded · {utc(row.occurred_ms)}
-        <ExactEvidence value={{ row, event }} />
         <Button
           variant="ghost"
           className="text-primary mt-2"
@@ -250,6 +249,7 @@ function Evidence({
         >
           Back to record #{row.seq}
         </Button>
+        <ExactEvidence value={{ row, event }} />
       </div>
     </div>
   )
