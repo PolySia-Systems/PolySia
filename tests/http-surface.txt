@@ -36,6 +36,7 @@ POST /api/allocation-confirm
 POST /api/allocation-resolve
 POST /api/allocation-result
 POST /api/allocation-review
+POST /api/check-stable
 POST /api/connect-account
 POST /api/connection
 POST /api/draft

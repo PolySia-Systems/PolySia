@@ -8,6 +8,7 @@ import { readiness } from "@/platform/workspace/readiness"
 import { readControl } from "@/platform/workspace/connections"
 import {
   changeControl,
+  discover,
   hostDetails,
   incidents,
   type SendCommand,
@@ -118,6 +119,25 @@ export function useOperations(active: boolean, reduced: boolean, installed: bool
     age < geo.data.valid_seconds * 1000
   const [result, setResult] = useState("")
   const [attempt, identify] = useState<string>()
+  const [discovery, explain] = useState("")
+  const checkStable = useAction(async () => {
+    if (!(await sameInstallation())) {
+      explain("Installation unverified. No check requested.")
+      return
+    }
+    try {
+      const result = await discover()
+      explain(
+        result === "recent"
+          ? "Checked within the last minute."
+          : "Check requested. The host limits retries after a failure. Check the timestamp before deciding."
+      )
+    } catch {
+      explain("Check unconfirmed. Verify private access and the stable channel.")
+    } finally {
+      await notice.refetch()
+    }
+  })
   const submit = useAction(async (offer: Parameters<typeof request>[0]) => {
     identify(offer.id)
     setResult("Checking the reviewed installation…")
@@ -236,6 +256,8 @@ export function useOperations(active: boolean, reduced: boolean, installed: bool
     moved,
     ready,
     submit,
+    checkStable,
+    discovery,
     result:
       !moved && notice.data && "id" in notice.data && notice.data.id === attempt
         ? result

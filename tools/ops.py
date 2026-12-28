@@ -386,9 +386,7 @@ def review_stop(project, port, confirmation, view):
     query = f"""SELECT replace(instance_id::text,'-',''),send_revision,
         (SELECT coalesce(max(seq),0) FROM execution_events),
         (SELECT coalesce(max(version),0) FROM account_history)
-        FROM schema_metadata WHERE send_state='halted' AND ({QUIET})
-        AND NOT EXISTS(SELECT FROM account_access WHERE NOT archived)
-        AND NOT EXISTS(SELECT FROM execution_accounts WHERE policy->>'environment'='provider')"""
+        FROM schema_metadata WHERE send_state='halted' AND ({QUIET})"""
 
     def review():
         row = docker("exec", "--user", "nobody", services["db"]["Id"], "psql", "-XqAt",
@@ -616,7 +614,7 @@ def select_profile(project,port,arguments):
             safe = docker("exec","--user","nobody",services["db"]["Id"],"psql","-XqAt","-v",
                           "ON_ERROR_STOP=1","-d","polysia","-c",
                           QUIET+" AND (SELECT send_state FROM schema_metadata)='halted'")
-            require(safe=="t","Halt Live, pause supervision and reconcile obligations before changing profile.")
+            require(safe=="t","Halt Live and verify supervision, custody and obligations before changing profile.")
             compose(project,"stop","shadow-worker","app")
     else:
         compose(project,"stop","shadow-worker")

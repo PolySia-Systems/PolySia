@@ -501,16 +501,33 @@ class Provider:
 
     actor = "workspace-owner"
 
-    def __init__(self, *, fence=None):
+    def __init__(self, *, fence=None, health=None):
         self.fence = fence
+        self.health = health
         self._grants = {}
         self._windows = {}
         self._timers = {}
         self._lock = RLock()
+        self._report_access()
+
+    def _report_access(self):
+        # Ephemeral equality witness for the local notifier. A process restart
+        # publishes the empty set. Never transfer keys or session IDs to the host.
+        if self.health is None:
+            return
+        from hashlib import sha256
+        try:
+            self.health.unlink(missing_ok=True)
+            data = ",".join(sorted(self._grants)).encode("ascii")
+            self.health.write_text(sha256(data).hexdigest(),encoding="ascii")
+        except OSError:
+            # Notification diagnostics must never prevent revocation or execution.
+            pass
 
     def discard(self, session):
         with self._lock:
-            self._grants.pop(session, None)
+            if self._grants.pop(session, None) is not None:
+                self._report_access()
             self._windows.pop(session, None)
             timer = self._timers.pop(session, None)
             if timer:
@@ -532,6 +549,7 @@ class Provider:
             self._grants[session] = (expires, grant, monotonic()+delay)
             self._timers[session] = timer
             timer.start()
+            self._report_access()
 
     def permitted(self):
         return True

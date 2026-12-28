@@ -32,8 +32,8 @@ AND NOT EXISTS(SELECT FROM shadow_shared_accounts WHERE state->>'pending' IS NOT
 OR state->>'supervised' = 'true' OR state->>'poll_token' IS NOT NULL)
 AND NOT EXISTS(SELECT FROM execution_accounts WHERE NOT stopped OR NOT paused)
 AND NOT EXISTS(SELECT FROM execution_intents WHERE status NOT IN ('closed','withheld') OR reserve<>0)
-AND NOT EXISTS(SELECT FROM execution_accounts WHERE policy->>'environment'='provider'
-               AND (SELECT send_state FROM schema_metadata) IS DISTINCT FROM 'halted')"""
+AND NOT EXISTS(SELECT FROM account_access WHERE NOT archived)
+AND NOT EXISTS(SELECT FROM execution_accounts WHERE policy->>'environment'='provider')"""
 
 
 class UpdateError(Exception):
@@ -363,7 +363,7 @@ WantedBy=multi-user.target
         with self.admission():
             # The timer may not have run after the previous terminal publication.
             allowed = {last["id"]} if last else set()
-            check(all(p.name in allowed for p in self.inbox.iterdir()), "Inspect unrelated update requests.")
+            check(all(p.name in allowed or p.name=="check-stable" for p in self.inbox.iterdir()), "Inspect unrelated update requests.")
             if last:
                 self.verify_job(last)
                 self.reconcile_notice(last, verified=True)
@@ -432,13 +432,13 @@ WantedBy=multi-user.target
         access = read("return.json",reason)
         now = int(time.time())
         check(type(access.get("checked")) is int and 0<=now-access["checked"]<=900,reason)
-        reason = "Create and retain a current protected operator archive before updating."
-        receipt = read("recovery.json",reason)
         current = self.compose(old,"exec","-T","--user","nobody","db","psql","-XqAt",
             "-v","ON_ERROR_STOP=1","-d","polysia","-c",
             "SELECT replace(instance_id::text,'-','') FROM schema_metadata")
-        check(re.fullmatch("[a-f0-9]{32}",current) and current==access.get("installation")
-              and current==receipt.get("installation") and receipt.get("source")==self.project
+        check(re.fullmatch("[a-f0-9]{32}",current) and current==access.get("installation"), reason)
+        reason = "Create and retain a current protected operator archive before updating."
+        receipt = read("recovery.json",reason)
+        check(current==receipt.get("installation") and receipt.get("source")==self.project
               and type(receipt.get("cutoff")) is int and 0<=now-receipt["cutoff"]<=86400
               and type(receipt.get("bytes")) is int and receipt["bytes"]>0,reason)
         try:
@@ -464,7 +464,7 @@ WantedBy=multi-user.target
         self.publish(dict(job,phase="rolling_back" if rollback else "applying",detail=""))
         if self.compose(old,"exec","-T","--user","nobody","db","psql","-XqAt","-v","ON_ERROR_STOP=1",
                         "-d","polysia","-c",QUIET) != "t":
-            raise UpdateError("Pause supervision, stop isolated execution and reconcile pending orders and settlements before retrying.")
+            raise UpdateError("Keep services running. Check supervision, account custody, orders and settlements before retrying.")
         # The workspace is offline during the second check, which fences API and worker writes.
         write_json(self.state/"workspace-hold.json", {"id":job["id"]}, 0o644)
         self.compose(old,"stop",*reversed(SERVICES))
@@ -506,7 +506,7 @@ WantedBy=multi-user.target
         if not verified:
             self.verify_job(job)
         if job["phase"] == "staged":
-            check(not any(self.inbox.iterdir()), "Accepted request and release notice disagree. Inspect the installation.")
+            check(not any(p.name!="check-stable" for p in self.inbox.iterdir()), "Accepted request and release notice disagree. Inspect the installation.")
             # A lost notice cannot prove which target a delayed request saw.
             job = dict(job, id=uuid4().hex)
         elif published is not None and (self.inbox / job["id"]).exists():
@@ -522,8 +522,21 @@ WantedBy=multi-user.target
         self.loaded_units(active=True)
         cache = self.control / "stable.json"
         previous = json.loads(cache.read_text()) if cache.exists() else {}
+        if not previous:
+            # Bootstrap browser checks only when the host enables the stable channel.
+            os.chown(self.inbox, 65534, 65534)
+            os.chmod(self.inbox, 0o700)
         now = int(time.time())
-        if previous.get("next", 0) > now:
+        manual = False
+        try:
+            # Empty, fixed-name directory only. Never accept a URL, ref or asset from a browser.
+            (self.inbox/"check-stable").rmdir()
+            manual = True
+        except FileNotFoundError:
+            pass
+        cooldown = min(60 * 2**previous.get("failures",0), 900)
+        due = previous.get("checked",0) + cooldown if manual else previous.get("next",0)
+        if due > now:
             return
         job = json.loads(self.manifest.read_text()) if self.manifest.exists() else {}
         if job.get("phase") not in (None, "verified", "rolled_back", "withdrawn", "staged"):

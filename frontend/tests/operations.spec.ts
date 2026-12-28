@@ -1061,6 +1061,9 @@ test("staged approval is withdrawn on a different offer or running revision", as
   versioned = true
   await button(page, "Check release").click()
   await expect(page.getByText(/Stable releases · available/)).toBeVisible()
+  await page.route("**/api/check-stable", (route) => route.fulfill({ json: "requested" }))
+  await button(page, "Check stable releases now").click()
+  await expect(page.getByText(/Check requested. The host limits/)).toBeVisible()
   await review.click()
   await expect(button(page, "Update to v0.2.0")).toBeVisible()
   versioned = false
@@ -1082,7 +1085,7 @@ test("staged approval is withdrawn on a different offer or running revision", as
   await expect(page.getByRole("heading", { name: "Installation changed" })).toBeVisible()
   await expect(confirm).toHaveCount(0)
   await expect(review).toHaveCount(0)
-  expect(writes).toHaveLength(0)
+  expect(writes.map((url) => new URL(url).pathname)).toEqual(["/api/check-stable"])
 })
 
 test("application readiness leaves old polls and diagnostic loss visible", async ({ page }) => {

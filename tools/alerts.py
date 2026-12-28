@@ -71,6 +71,19 @@ def progressing(container):
         return False
 
 
+def missing_access(app, expected):
+    if not expected:
+        return False
+    if not re.fullmatch("[a-f0-9]{64}",expected) or not app["State"]["Running"] or app["State"].get("Paused"):
+        return True
+    import subprocess
+    try:
+        actual = workspace.docker("exec",app["Id"],"cat","/tmp/polysia-owner/read-grants")
+        return actual!=expected
+    except (OSError,ValueError,subprocess.SubprocessError):
+        return True
+
+
 def observe(project, port, bound=None):
     """Only local, bounded observations. A failed read cannot clear a previous incident."""
     workspace.local_docker()
@@ -96,14 +109,20 @@ def observe(project, port, bound=None):
     facts = workspace.docker("exec","--user","nobody",db["Id"],"psql","-XqAt","-v","ON_ERROR_STOP=1",
         "-d","polysia","-c","""SELECT replace(instance_id::text,'-',''),
         EXISTS(SELECT FROM execution_intents WHERE status NOT IN ('closed','withheld','reserved')),
-        EXISTS(SELECT FROM account_access WHERE NOT archived AND evidence->>'status' IN
-               ('changed','expired','revoking')) FROM schema_metadata""").split("|")
-    if len(facts)!=3 or not re.fullmatch("[a-f0-9]{32}",facts[0]) or not set(facts[1:]) <= {"t","f"}:
+        EXISTS(SELECT FROM account_access WHERE NOT archived AND
+            (evidence->>'status' IN ('changed','expired','revoking') OR
+            (evidence->>'status'='readable' AND (evidence->>'expires')::timestamptz<=now()))),
+        (SELECT encode(sha256(convert_to(string_agg(evidence->>'session',','
+                ORDER BY (evidence->>'session') COLLATE "C"),'UTF8')),'hex')
+         FROM account_access WHERE NOT archived AND actor='workspace-owner'
+            AND lifetime=instance_id AND evidence->>'status'='readable')
+        FROM schema_metadata""").split("|")
+    if len(facts)!=4 or not re.fullmatch("[a-f0-9]{32}",facts[0]) or not set(facts[1:3]) <= {"t","f"}:
         raise ops.InstallError("Cannot verify alert scope.")
     identity = dict(database=db["Id"],installation=facts[0])
     if bound and identity!=bound:
         raise ops.InstallError("Installation changed. Rebind alerts after recovery.")
-    active.update(orders=facts[1]=="t",access=facts[2]=="t")
+    active.update(orders=facts[1]=="t",access=facts[2]=="t" or missing_access(containers["app"],facts[3]))
     return identity,active
 
 

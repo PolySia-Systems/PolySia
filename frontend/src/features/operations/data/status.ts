@@ -1,5 +1,6 @@
 import {
   changeSendControl,
+  checkStable,
   recentDiagnostics,
   hostObservation,
   restriction,
@@ -17,6 +18,7 @@ export async function locationCheck(signal: AbortSignal, refresh: boolean) {
     throw new ReadError("Unverified restriction evidence.")
   return { ...data, age, started: t }
 }
+export const discover = async () => (await checkStable(policy())).data
 export const release = async (signal?: AbortSignal) => (await releaseStatus(policy(signal))).data
 export async function request(offer: Notice) {
   const current = await release()

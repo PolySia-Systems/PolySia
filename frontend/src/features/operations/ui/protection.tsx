@@ -180,7 +180,7 @@ export function PrivateEvidence({ state: s }: Props) {
           <h3>Private alerts</h3>
           <p>
             {notifications?.mode === "enabled"
-              ? "Telegram ending " + notifications.destination
+              ? "Telegram ending " + notifications.destination + "."
               : notifications?.mode === "off"
                 ? "Off · Use the private host guide to test and confirm one destination."
                 : "Alert coverage unverified."}{" "}

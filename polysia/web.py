@@ -237,6 +237,11 @@ def release_status():
     return dict(data,holds=maintenance_holds() if data["phase"]=="staged" else [])
 
 
+@operations.post("/api/check-stable", **operation("checkStable", "save", response_model=Literal["recent","requested"], limit=0))
+def check_stable(request: Request):
+    return release_request.check_stable(partial(owner_commit, request, fresh=True))
+
+
 @operations.post("/api/release-request", **operation("requestRelease", "save", response_model=AcceptedRequest))
 def request_release(body: ReleaseRequest, request: Request):
     return release_request.request(body.model_dump(), check=maintenance_holds,
@@ -335,7 +340,8 @@ def application(*, installed=False, provider=None, assets_root=graphical.ROOT, s
             from polysia.execution_host import installed as order_host
             if not sample and project != "polysia-ci" and "qa" not in project.split("-"):
                 app.state.order_host = order_host()
-                app.state.account_peer = accounts.access.Provider(fence=accounts.execution.restrict_connection)
+                app.state.account_peer = accounts.access.Provider(
+                    fence=accounts.execution.restrict_connection, health=app.state.owner.directory/"read-grants")
         app.state.public = (asyncio.get_running_loop(), public_sdk.public_client()) if installed else None
         app.state.perps = perps.PublicPerps() if provider is None and not sample else None
         try:

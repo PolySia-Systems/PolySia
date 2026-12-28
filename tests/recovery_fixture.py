@@ -35,8 +35,8 @@ def maintenance_matrix(host_query):
         db.execute("CREATE TEMP TABLE shadow_shared_accounts(state jsonb)")
         db.execute("CREATE TEMP TABLE execution_accounts(stopped boolean,paused boolean,policy jsonb)")
         db.execute("CREATE TEMP TABLE execution_intents(status text,reserve numeric)")
-        db.execute("CREATE TEMP TABLE schema_metadata(send_state text)")
-        db.execute("INSERT INTO pg_temp.schema_metadata VALUES ('halted')")
+        db.execute("CREATE TEMP TABLE account_access(archived boolean)")
+        db.execute("INSERT INTO pg_temp.account_access VALUES (true)")
         for mask in range(128):
             db.execute("TRUNCATE pg_temp.shadow_runs, pg_temp.shadow_shared_accounts, "
                        "pg_temp.execution_accounts, pg_temp.execution_intents")
@@ -44,15 +44,21 @@ def maintenance_matrix(host_query):
                        (bool(mask & 1),))
             db.execute("INSERT INTO pg_temp.shadow_shared_accounts VALUES "
                        "(jsonb_build_object('pending', %s::text))", ("review" if mask & 2 else None,))
-            db.execute("UPDATE pg_temp.schema_metadata SET send_state=%s",
-                       ("open" if mask & 64 else "halted",))
+            unknown_custody = bool(mask & 64)
+            db.execute("UPDATE pg_temp.account_access SET archived=%s", (not unknown_custody,))
             db.execute("""INSERT INTO pg_temp.execution_accounts VALUES
-                (%s,%s,jsonb_build_object('environment','provider'))""",(not mask & 4,not mask & 16))
+                (%s,%s,jsonb_build_object('environment','isolated'))""",(not mask & 4,not mask & 16))
             db.execute("INSERT INTO pg_temp.execution_intents VALUES (%s, %s), ('withheld',0)",
                        ("open" if mask & 8 else "closed",int(bool(mask & 32))))
             expected = (["shadow"] if mask & 3 else []) + (["execution"] if mask & 124 else [])
             if maintenance_holds(db) != expected or db.execute(host_query).fetchone() != (mask == 0,):
                 raise AssertionError(f"Maintenance decision differs for mask {mask}")
+        db.execute("TRUNCATE pg_temp.shadow_runs, pg_temp.shadow_shared_accounts, pg_temp.execution_intents")
+        db.execute("UPDATE pg_temp.account_access SET archived=true")
+        db.execute("""UPDATE pg_temp.execution_accounts SET stopped=true,paused=true,
+                      policy=jsonb_build_object('environment','provider')""")
+        if maintenance_holds(db)!=["execution"] or db.execute(host_query).fetchone()!=(False,):
+            raise AssertionError("A stopped mandate cannot establish external custody.")
     return True
 
 

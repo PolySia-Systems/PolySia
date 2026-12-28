@@ -97,6 +97,33 @@ class OwnerAccess(TestCase):
         self.assertNotIn("preferences", response.text)
         self.assertEqual(response.json()["outcome"], "unknown")
 
+    def test_stable_check_only_queues_discovery_after_owner_authorization(self):
+        from time import time
+        root=self.directory.parent
+        (root/"state").mkdir()
+        inbox=root/"inbox"
+        inbox.mkdir()
+        self.enterContext(patch.object(web.release_request, "ROOT", root))
+        channel=root/"state/channel.json"
+        channel.write_text(json.dumps(dict(checked=int(time())-120,status="current")))
+        def check():
+            return self.client.post("/api/check-stable")
+        self.sign_in()
+        def revoked():
+            owner.issue(self.directory,reset=True)
+            return dict(phase="unconfigured")
+        with patch.object(web.release_request,"notice",revoked):
+            self.assertEqual(check().status_code,403)
+        self.assertEqual(list(inbox.iterdir()),[])
+        self.sign_in()
+        for _ in range(2):
+            self.assertEqual(check().json(),"requested")
+        self.assertEqual(list(inbox.iterdir()),[inbox/"check-stable"])
+        (inbox/"check-stable").rmdir()
+        channel.write_text(json.dumps(dict(checked=int(time()),status="current")))
+        self.assertEqual(check().json(),"recent")
+        self.assertFalse(any(inbox.iterdir()))
+
     def test_release_commits_only_under_current_fresh_authority(self):
         root = self.directory.parent
         (root / "state").mkdir()

@@ -181,6 +181,16 @@ class OperatorOwnership(unittest.TestCase):
                 side_effect=["", "0", "110","201",subprocess.TimeoutExpired("cat",5),"199"]):
             self.assertEqual([alerts.progressing(worker) for _ in range(6)],[False]*5+[True])
 
+    def test_process_loss_cannot_substitute_a_durable_grant_for_memory(self):
+        import alerts
+        app = dict(Id="app",State={"Running":True})
+        with patch("workspace.docker", side_effect=["a"*64, "b"*64, subprocess.TimeoutExpired("cat",5)]) as read:
+            self.assertFalse(alerts.missing_access(app,""))
+            self.assertFalse(alerts.missing_access(app,"a"*64))
+            self.assertTrue(alerts.missing_access(app,"a"*64))
+            self.assertTrue(alerts.missing_access(app,"a"*64))
+            self.assertEqual(read.call_count,3)
+
     def test_notification_restarts_do_not_duplicate_an_uncertain_attempt(self):
         import alerts
         state = dict(destination={"chat":"12345"},observed=0,incidents={})
@@ -678,6 +688,26 @@ class UpdaterOwnership(unittest.TestCase):
         self.compose = self.enterContext(patch.object(install, "compose", side_effect=self.run_compose))
         self.readiness = self.enterContext(patch.object(install, "recovery_ready"))
 
+    def test_an_explicit_stable_check_respects_restarts_and_failure_backoff(self):
+        site = self.install
+        (self.old/"polysia/version.txt").write_text("0.2.19")
+        cache = site.control/"stable.json"
+        cache.write_text(json.dumps(dict(next=30000, checked=1000, failures=0)))
+        self.hold.side_effect=lambda path, value, mode:path.write_text(json.dumps(value))
+        marker=site.inbox/"check-stable"
+        with patch.object(self.agent.time,"time",return_value=1200) as now, patch.object(
+                self.agent.supply,"latest",side_effect=[OSError(),dict(revision=REVISION,version="0.2.19")]) as latest:
+            site.refresh()
+            latest.assert_not_called()
+            for at in (1200,1201,1319,1320):
+                now.return_value=at
+                marker.mkdir()
+                site.refresh()
+                self.assertFalse(marker.exists())
+                self.assertEqual(latest.call_count,1 if at<1320 else 2)
+            self.assertEqual(json.loads(cache.read_bytes())["status"],"current")
+            self.publish.assert_not_called()
+
     def test_missing_recovery_and_wrong_private_target_precede_applying(self):
         job = self.stage()
         for message in ("independent SSH return","protected operator archive"):
@@ -707,6 +737,10 @@ class UpdaterOwnership(unittest.TestCase):
             lstat,fstat = Path.lstat,os.fstat
             with patch.object(Path,"lstat",lambda p:private(lstat(p))),patch.object(os,"fstat",lambda fd:private(fstat(fd))):
                 ready(self.install,job,self.old)
+                self.compose.return_value = "b"*32
+                with self.assertRaisesRegex(self.agent.UpdateError,"independent SSH return"):
+                    ready(self.install,job,self.old)
+                self.compose.return_value = binding["installation"]
                 archive.write_bytes(b"changed")
                 with self.assertRaisesRegex(self.agent.UpdateError,"operator archive"):
                     ready(self.install,job,self.old)
