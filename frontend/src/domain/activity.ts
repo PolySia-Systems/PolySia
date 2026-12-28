@@ -154,6 +154,27 @@ export function reviewedActivity(data: PeriodEvidence, history: AccountSection) 
   }
 }
 
+// Compare the entire reviewed result. A later authorization check can have a new
+// timestamp, while coverage, closed lots and every financial term must still agree.
+export function sameActivity(
+  a: ReturnType<typeof reviewedActivity>,
+  b: ReturnType<typeof reviewedActivity>
+) {
+  const comparable = (data: typeof a) =>
+    JSON.stringify({
+      ...data,
+      verified_at: undefined,
+      signer_observed: undefined,
+      signer_evidence: { ...data.signer_evidence, observed: undefined },
+    })
+  for (const key of ["verified_at", "signer_observed"] as const) {
+    const latest = instant(a[key])
+    const reviewed = instant(b[key])
+    if (latest === undefined || reviewed === undefined || latest < reviewed) return false
+  }
+  return comparable(a) === comparable(b)
+}
+
 export function activityFile(data: ReturnType<typeof reviewedActivity>, format: "json" | "csv") {
   const { report: r } = data
   const source = "Polymarket wallet activity"

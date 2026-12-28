@@ -549,6 +549,7 @@ class InstalledOwner(TestCase):
         self.assertEqual(len(self.directory()["outstanding"]), 2)
         overview = self.client.get("/api/order-attention").json()
         self.assertTrue(overview["pending"])
+        self.assertEqual(overview["snapshot"]["lifetime"],self.lifetime)
         self.assertEqual(overview["snapshot"]["priority"],dict(wallet=wallet,intent=keys["uncertain"],
                          status="uncertain",reserve="4.000000"))
         self.assertEqual(overview["snapshot"]["connections"],2)

@@ -9,11 +9,19 @@ import {
 } from "@/generated/api/sdk.gen"
 import type { AccountSectionData, Decision, Access } from "@/generated/api/types.gen"
 import { policy, ReadError, UnverifiedScope } from "@/platform/transport/client"
+import { snapshot } from "@/platform/transport/session"
 import { instant, displayDeadline } from "@/domain/instant"
 import { scaled, sourceUnit, signedScale } from "@/domain/amounts"
 
 export type { Access, Decision }
 export type Query = AccountSectionData["body"]
+
+// The installed owner authenticates the normalized database instance. Echoing a
+// foreign subject consistently across several endpoints does not prove that binding.
+function verifyInstallation(lifetime?: string) {
+  const session = snapshot()
+  if (session.active) verify(!!session.target && lifetime?.replaceAll("-", "") === session.target)
+}
 
 function verifyLegs(
   trades: NonNullable<import("@/generated/api/types.gen").AccountSection["trades"]>
@@ -54,8 +62,10 @@ export async function period(
   row: Access
 ) {
   const started = performance.now()
+  verifyInstallation(body.lifetime)
   const { data } = await activityPeriod({ ...policy(signal), body })
   signal.throwIfAborted()
+  verifyInstallation(data.lifetime)
   const report = data.report
   const { interval, entries } = report
   const observed = instant(report.observed),
@@ -133,6 +143,7 @@ export async function readControl(signal: AbortSignal) {
 export async function outstanding(signal: AbortSignal) {
   const started = performance.now()
   const { data } = await orderAttention(policy(signal))
+  verifyInstallation(data.snapshot?.lifetime)
   verify(!data.snapshot || data.pending === !!data.snapshot.priority)
   const work = data.snapshot?.work ?? []
   verify(new Set(work.map((row) => row.wallet)).size === work.length)
@@ -215,6 +226,7 @@ function verify(ok: unknown): asserts ok {
 export async function offers(signal: AbortSignal) {
   const started = performance.now()
   const { data } = await connections(policy(signal))
+  verifyInstallation(data.lifetime)
   verify(new Set(data.accounts.map((a) => a.wallet)).size === data.accounts.length)
   if (data.outstanding || data.more_outstanding !== undefined) {
     verify(data.mode === "provider" && data.outstanding && data.more_outstanding !== undefined)
@@ -254,7 +266,9 @@ export async function decide(body: Decision) {
 }
 export async function section(query: Query, signal: AbortSignal, expires: string) {
   const started = performance.now()
+  verifyInstallation(query.lifetime)
   const { data } = await accountSection({ ...policy(signal), body: query })
+  verifyInstallation(data.lifetime)
   verify(
     data.wallet === query.wallet &&
       data.lifetime === query.lifetime &&

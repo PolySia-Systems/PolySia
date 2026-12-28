@@ -84,6 +84,7 @@ class AccountWork(Strict):
 
 
 class AttentionSnapshot(Strict):
+    lifetime: Identifier
     observed: Time
     restriction: Literal["open","entries_paused","halted"]
     connections: int
@@ -625,7 +626,7 @@ class Provider:
         blocked = sum(row.status!="readable" or row.paused for row in scope.accounts)
         work = host.account_work(db,scope) if hasattr(host,'account_work') else []
         return OrderAttention(pending=bool(item),snapshot=AttentionSnapshot(
-            observed=scope.verified_at,restriction=state,supervised=running,work=work,
+            lifetime=scope.lifetime,observed=scope.verified_at,restriction=state,supervised=running,work=work,
             connections=len(scope.accounts),blocked=blocked,priority=item))
 
     def obligations(self, db, scope):

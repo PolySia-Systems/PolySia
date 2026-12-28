@@ -1654,6 +1654,11 @@
             "title": "Connections",
             "type": "integer"
           },
+          "lifetime": {
+            "format": "uuid",
+            "title": "Lifetime",
+            "type": "string"
+          },
           "observed": {
             "format": "date-time",
             "title": "Observed",
@@ -1692,6 +1697,7 @@
           }
         },
         "required": [
+          "lifetime",
           "observed",
           "restriction",
           "connections",

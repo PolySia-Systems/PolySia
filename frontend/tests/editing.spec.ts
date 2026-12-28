@@ -959,6 +959,8 @@ test("statement continues position and signer pages independently", async ({ pag
   let interruptPeriod = false
   let cashOnly = false
   let roundTrip = false
+  let outsidePeriod = false
+  let verification = 0
   let voided = false
   let signerLegs: unknown[] = []
   await page.route("**/api/activity-period", async (route) => {
@@ -974,14 +976,20 @@ test("statement continues position and signer pages independently", async ({ pag
         shares: "3",
         price: i ? "0.6" : "0.5",
       }))
+      const at = new Date(Date.parse(observed) + ++verification).toISOString()
+      const older = {
+        ...pair[0],
+        trade: "Earlier",
+        matched: new Date((interval.start - 1) * 1000).toISOString(),
+      }
       return route.fulfill({
         json: {
           ...subject,
           signer: account.signer,
-          verified_at: observed,
-          signer_observed: observed,
+          verified_at: at,
+          signer_observed: at,
           signer_covered: true,
-          trades: pair,
+          trades: outsidePeriod ? [...pair, older] : pair,
           report: {
             interval,
             through: observed,
@@ -1352,6 +1360,22 @@ test("statement continues position and signer pages independently", async ({ pag
   await button(page, "Review period").click()
   await expect(statement).toContainText("Realized 0.28 pUSD after 0.02 fees")
   await expect(statement).not.toContainText("Cash income after external flows")
+  for (const format of ["CSV", "JSON"]) {
+    const file = page.waitForEvent("download")
+    await button(page, "Download period " + format).click()
+    const bytes = Buffer.concat(await (await (await file).createReadStream()).toArray()).toString()
+    expect(bytes).toContain("0.28")
+    for (const extra of [true, false]) {
+      const before = files
+      outsidePeriod = extra
+      await button(page, "Download period " + format).click()
+      await expect(statement).toContainText("Activity or coverage changed")
+      expect(files).toBe(before)
+      await button(page, "Review period").click()
+      await expect(statement).toContainText("Period checked.")
+      await expect(statement.getByText(/Realized 0.28 pUSD/)).toHaveCount(extra ? 0 : 1)
+    }
+  }
   roundTrip = false
   await details.click()
   const readsAtSummary = firstReads

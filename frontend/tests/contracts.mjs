@@ -232,7 +232,7 @@ test("wire identities, status variants and independently owned representations s
   assert.notEqual(digest(edited), actual)
   assert.equal(
     actual,
-    "9192a153320e1811d9b15a67e3cc3cb2f8e41451706d464d09bf2fb6c2695dbc",
+    "6ffb59756bb459e8f4d6ddd4ba302413026c391555a69c78fd56b5fd001cc153",
     "Review changed fields with git diff <reviewed-revision> -- contracts/ before accepting a new fingerprint"
   )
   // Wallet coverage is independent of the display window.
@@ -493,8 +493,10 @@ async function controlledServer() {
       {
         name: "controlled-test-transport",
         load(id) {
+          if (id.endsWith("/platform/transport/session.ts"))
+            return 'export const snapshot=()=>({active:true,target:"a".repeat(32)})'
           if (id.endsWith("/platform/transport/client.ts"))
-            return "export class ReadError extends Error {} export const replies=[]; export const policy=()=>({client:{get:()=>replies.shift(),post:()=>replies.shift()}})"
+            return "export class ReadError extends Error {} export class UnverifiedScope extends ReadError {} export const replies=[]; export const policy=()=>({client:{get:()=>replies.shift(),post:()=>replies.shift()}})"
         },
       },
     ],
@@ -588,6 +590,34 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
   }
   const server = await controlledServer()
   try {
+    await check("account evidence must belong to the signed-in installation", async () => {
+      const { offers, outstanding, period, section } = await server.ssrLoadModule(
+        "/src/platform/workspace/connections.ts"
+      )
+      const { replies, UnverifiedScope } = await server.ssrLoadModule(
+        "/src/platform/transport/client.ts"
+      )
+      const signal = new AbortController().signal
+      const lifetime = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+      const other = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+      const directory = { lifetime, accounts: [], verified_at: "2026-12-01T00:00:00Z" }
+      const attention = { pending: false, snapshot: { lifetime, priority: null } }
+      replies.push(
+        { data: directory },
+        { data: attention },
+        { data: { ...directory, lifetime: other } },
+        { data: { pending: false, snapshot: { lifetime: other } } },
+        { data: { pending: true } }
+      )
+      assert.equal((await offers(signal)).lifetime, lifetime)
+      assert.equal((await outstanding(signal)).pending, false)
+      await assert.rejects(offers(signal), UnverifiedScope)
+      await assert.rejects(outstanding(signal), UnverifiedScope)
+      await assert.rejects(outstanding(signal), UnverifiedScope)
+      await assert.rejects(period({ lifetime: other }, signal, {}), UnverifiedScope)
+      await assert.rejects(section({ lifetime: other }, signal, ""), UnverifiedScope)
+      assert.equal(replies.length, 0)
+    })
     await check("readback covers only the acknowledged selection", async () => {
       const { coversSelection } = await server.ssrLoadModule("/src/platform/workspace/evidence.ts")
       const { decisionState } = await server.ssrLoadModule("/src/features/builder/data/budget.ts")

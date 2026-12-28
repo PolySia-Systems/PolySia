@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { utc } from "@/platform/format/time"
 import { download } from "@/platform/format/download"
-import { activityFile, civil, seconds } from "@/domain/activity"
+import { activityFile, civil, sameActivity, seconds } from "@/domain/activity"
 import type { useAccount } from "../state/use-connections"
 
 type Read = NonNullable<ReturnType<typeof useAccount>["period"]>
@@ -62,14 +62,7 @@ export function Period({ through, read, search }: { through: string; read: Read;
         say("Period checked.")
         return
       }
-      if (
-        !review ||
-        review.until <= performance.now() ||
-        JSON.stringify(latest.data.report) !== JSON.stringify(review.data.report) ||
-        latest.data.signer_evidence.complete !== review.data.signer_evidence.complete ||
-        JSON.stringify(latest.data.signer_evidence.legs) !==
-          JSON.stringify(review.data.signer_evidence.legs)
-      ) {
+      if (!review || review.until <= performance.now() || !sameActivity(latest.data, review.data)) {
         show(undefined)
         say("Activity or coverage changed. Review the period again.")
         return
