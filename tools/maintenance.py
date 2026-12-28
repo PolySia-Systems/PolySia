@@ -119,6 +119,22 @@ def limit_dump_size():
 
 
 def backup(project, path, view=None):
+    from workspace import INSTALLATIONS
+    if ROOT.parent != INSTALLATIONS/project/"releases":
+        return export_archive(project,path,view)
+    from release_update import Installation, write_json
+    site = Installation(project,int(os.getenv("POLYSIA_PORT","18765")))
+    if (site.root/"current").resolve()!=ROOT:
+        raise ValueError("Use the selected installation for protected recovery.")
+    failure = site.control/"archive-failed"
+    failure.touch(mode=0o600)
+    receipt = dict(export_archive(project,path,view),revision=ROOT.name)
+    write_json(site.control/"recovery.json",receipt,0o600)
+    failure.unlink()
+    return receipt
+
+
+def export_archive(project, path, view=None):
     path = private_path(path)
     if os.path.lexists(path):
         raise ValueError("The destination exists. Choose a new backup filename.")
@@ -141,7 +157,9 @@ def backup(project, path, view=None):
         checksum = digest(staging)
         # Compose may add progress lines on stderr. Require one exact producer receipt.
         receipts = [line for line in diagnostics.splitlines() if line.startswith(b"PolySia-Backup ")]
-        if len(diagnostics) > 16384 or receipts != [f"PolySia-Backup {size} {checksum}".encode()]:
+        matched = len(receipts)==1 and re.fullmatch(
+            f"PolySia-Backup {size} {checksum} ([a-f0-9]{{32}}) ([1-9][0-9]{{8,11}})".encode(),receipts[0])
+        if len(diagnostics) > 16384 or not matched:
             raise ValueError("Backup producer receipt missing or mismatched. Verify the release and retry.")
         os.fsync(staging.fileno())
         os.link(staging.name, path)
@@ -153,7 +171,8 @@ def backup(project, path, view=None):
     warning = capacity_warning(size, operator=True)
     if warning:
         print(warning, file=sys.stderr, flush=True)
-    return dict(backup=str(path), sha256=checksum, bytes=size, source=project)
+    return dict(backup=str(path), sha256=checksum, bytes=size, source=project,
+                installation=matched[1].decode(),cutoff=int(matched[2]))
 
 
 def restore(path, expected, view=None, *, installation=False):

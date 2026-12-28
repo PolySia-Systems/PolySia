@@ -1,5 +1,5 @@
 """Private, installation-bound Telegram notifications. No browser token or incoming commands."""
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from getpass import getpass
 from http.client import HTTPSConnection, HTTPException
 import json
@@ -16,7 +16,8 @@ import release_update as host
 import workspace
 
 ACTIONS = {
-    "worker": "Check worker and supervision in Operations.",
+    "worker": "Check worker scans and provider coverage in Operations.",
+    "backup": "Inspect the last protected recovery point before maintenance.",
     "application": "Check private access and application status.",
     "storage": "Check host free space and database status.",
     "orders": "Review unresolved orders. Do not retry.",
@@ -34,7 +35,7 @@ def deliver(destination, category, event, reference, at):
             or not re.fullmatch(r"[1-9][0-9]{4,15}", destination["chat"])
             or not re.fullmatch(r"[0-9]{5,16}:[a-zA-Z0-9_-]{30,60}", destination["token"])):
         raise ops.InstallError("Invalid private Telegram destination. Check the owner settings.")
-    stamp = datetime.fromtimestamp(at, UTC).isoformat(timespec="seconds")
+    stamp = datetime.fromtimestamp(at, timezone.utc).isoformat(timespec="seconds")
     text = "\n".join([destination["label"], event.upper()+" / "+category, stamp, reference, ACTIONS[category]])
     http = HTTPSConnection("api.telegram.org", timeout=5)
     try:
@@ -59,6 +60,17 @@ def deliver(destination, category, event, reference, at):
     return "unknown"
 
 
+def progressing(container):
+    """A running container with no recent completed scans cannot resolve an incident."""
+    from time import monotonic
+    import subprocess
+    try:
+        value = workspace.docker("exec",container["Id"],"cat","/dev/shm/polysia-scan")
+        return value.isdecimal() and len(value)<=15 and 0 < int(value) and 0 <= monotonic()-int(value) < 90
+    except (OSError,ValueError,subprocess.SubprocessError):
+        return False
+
+
 def observe(project, port, bound=None):
     """Only local, bounded observations. A failed read cannot clear a previous incident."""
     workspace.local_docker()
@@ -74,7 +86,7 @@ def observe(project, port, bound=None):
     if bound and db["Id"] != bound["database"]:
         raise ops.InstallError("Database replaced. Rebind alerts after verifying the installation.")
     running = {k:v["State"]["Running"] and not v["State"].get("Paused") for k,v in containers.items()}
-    active = dict(worker=not running["shadow-worker"],
+    active = dict(worker=not running["shadow-worker"] or not running["db"] or not progressing(containers["shadow-worker"]),
                   application=not running["app"] or not ops.status(project,port,operational=True).get("ready"),
                   storage=not running["db"] or shutil.disk_usage(workspace.INSTALLATIONS/project).free < 512*1024**2)
     if not running["db"]:
@@ -217,6 +229,10 @@ def operate(project, port, args):
             _, observed = observe(project,port,state["binding"])
             if site.manifest.exists():
                 observed["maintenance"]=json.loads(site.manifest.read_bytes())["phase"] in ("failed","rollback_failed")
+            if (site.control/"archive-failed").is_file():
+                observed["backup"]=True
+            elif (site.control/"recovery.json").is_file():
+                observed["backup"]=False
             advance(state,observed,int(time()),persist)
         elif args.operation=="ack":
             for item in state.get("incidents",{}).values():

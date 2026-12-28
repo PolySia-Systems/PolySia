@@ -270,12 +270,26 @@ class RollingPolling(unittest.TestCase):
         self.assertEqual(wait.call_count, 4)
         attempt.assert_called_once_with(row)
 
+    def test_scan_distinguishes_quiet_from_incomplete_and_previous_subscription(self):
+        from pathlib import Path
+        row = ("one",1,False)
+        successes = {}
+        with patch.object(Path,"write_text") as output,patch("os.replace"):
+            def progress(rows,results,now):
+                shadow_worker.publish_progress(rows,results,successes,now)
+                return int(output.call_args.args[0])
+            self.assertEqual(progress([],[],100),100)
+            self.assertEqual(progress([row],[(row,dict(error="failure"))],110),0)
+            self.assertEqual(progress([row],[(row,dict(observed=0))],120),120)
+            self.assertEqual(progress([row],[(row,dict(observed=2,clipped=True))],130),120)
+            self.assertEqual(progress([("one",2,False)],[(row,dict(observed=1))],140),0)
+
     def test_supervision_never_writes_to_a_full_stdout(self):
         stopping = Mock()
         stopping.is_set.side_effect = [False, False, True]
         with (patch.object(shadow_worker, "subscriptions", side_effect=[psycopg.OperationalError(), []]),
               patch.object(shadow_worker.shadow_match_worker, "available", return_value=True),
-              patch("builtins.print", side_effect=BlockingIOError()) as output):
+              patch.object(shadow_worker,"print",create=True,side_effect=BlockingIOError()) as output):
             shadow_worker.run(stopping=stopping)
         output.assert_not_called()
         self.assertEqual(stopping.wait.call_count, 2)

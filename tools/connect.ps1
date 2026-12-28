@@ -100,6 +100,10 @@ try {
         throw 'The installation changed. Verify the destination before reconnecting.'
     }
     if ($VerifyOnly) {
+        if ($Project -cmatch '\A[a-z0-9][a-z0-9_-]{0,40}\z') {
+            & $ssh @common -o ClearAllForwardings=yes $Server env "POLYSIA_PROJECT=$Project" "POLYSIA_PORT=$Port" python3 "/opt/$Project/current/tools/ops.py" observe $target *> $null
+            if ($LASTEXITCODE -ne 0) { throw 'Private host observation failed.' }
+        }
         Write-Output "Verified private workspace $($target.Substring(24)). No owner code issued."
         return
     }

@@ -414,9 +414,53 @@ WantedBy=multi-user.target
             self.publish(failed)
             raise
 
+    def recovery_ready(self, job, old):
+        """Check the exact protected export and a recent independent private return."""
+        def read(name, reason):
+            path = self.control / name
+            try:
+                info = path.lstat()
+                check(stat.S_ISREG(info.st_mode) and info.st_uid==0 and info.st_nlink==1
+                      and not info.st_mode & 0o077 and info.st_size<=8192, reason)
+                data = json.loads(path.read_bytes())
+                check(isinstance(data,dict) and data.get("revision")==job["base"], reason)
+                return data
+            except (OSError,ValueError):
+                raise UpdateError(reason) from None
+
+        reason = "Verify independent SSH return with the private launcher before updating."
+        access = read("return.json",reason)
+        now = int(time.time())
+        check(type(access.get("checked")) is int and 0<=now-access["checked"]<=900,reason)
+        reason = "Create and retain a current protected operator archive before updating."
+        receipt = read("recovery.json",reason)
+        current = self.compose(old,"exec","-T","--user","nobody","db","psql","-XqAt",
+            "-v","ON_ERROR_STOP=1","-d","polysia","-c",
+            "SELECT replace(instance_id::text,'-','') FROM schema_metadata")
+        check(re.fullmatch("[a-f0-9]{32}",current) and current==access.get("installation")
+              and current==receipt.get("installation") and receipt.get("source")==self.project
+              and type(receipt.get("cutoff")) is int and 0<=now-receipt["cutoff"]<=86400
+              and type(receipt.get("bytes")) is int and receipt["bytes"]>0,reason)
+        try:
+            path = Path(receipt["backup"])
+            check(path.is_absolute() and path.resolve()==path,reason)
+            with os.fdopen(os.open(path,os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK),"rb") as stream:
+                info = os.fstat(stream.fileno())
+                check(stat.S_ISREG(info.st_mode) and info.st_uid==0 and info.st_nlink==1
+                      and not info.st_mode & 0o077 and info.st_size==receipt["bytes"],reason)
+                digest = hashlib.sha256()
+                for block in iter(lambda:stream.read(1024*1024),b""):
+                    digest.update(block)
+                check(digest.hexdigest()==receipt.get("sha256")
+                      and os.fstat(stream.fileno()).st_mtime_ns==info.st_mtime_ns,reason)
+        except (OSError,KeyError,ValueError,TypeError):
+            raise UpdateError(reason) from None
+
     def rollout(self, job, old, target, rollback):
         destination, image, revision = (old, job["before"], job["base"]) if rollback else (target, job["image"], job["target"])
         check(self.image_revision(image) == revision, "Recovery image identity mismatch.")
+        if not rollback and not (self.state/"workspace-hold.json").exists():
+            self.recovery_ready(job,old)
         self.publish(dict(job,phase="rolling_back" if rollback else "applying",detail=""))
         if self.compose(old,"exec","-T","--user","nobody","db","psql","-XqAt","-v","ON_ERROR_STOP=1",
                         "-d","polysia","-c",QUIET) != "t":

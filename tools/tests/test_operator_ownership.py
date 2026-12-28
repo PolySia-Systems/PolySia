@@ -94,6 +94,7 @@ class OperatorOwnership(unittest.TestCase):
         replace("workspace.compose", return_value=json.dumps({"services": {
             name: {"image": DB_REF if name == "db" else PROJECT + "-app"} for name in self.services}}))
         replace("workspace.claim")
+        replace("ops.maintenance_window")
         replace("pathlib.Path.read_text", return_value=REVISION)
         replace("ops.check_install", return_value=REVISION)
         self.effects = replace("ops.compose")
@@ -129,6 +130,9 @@ class OperatorOwnership(unittest.TestCase):
                 patch.object(sys.stdin,"isatty",return_value=True), patch.object(ops,"status",return_value=shadow):
             with self.assertRaisesRegex(ops.InstallError,"unavailable"):
                 ops.select_profile(PROJECT,"18765",["live"])
+            self.effects.assert_not_called()
+            self.launch.assert_not_called()
+            self.assertEqual(0,ops.select_profile(PROJECT,"18765",["shadow"]))
             self.effects.assert_not_called()
             self.launch.assert_not_called()
             for entry in self.services.values():
@@ -169,6 +173,13 @@ class OperatorOwnership(unittest.TestCase):
             with self.assertRaises(ops.InstallError):
                 ops.main()
             self.launch.assert_called_once()
+
+    def test_a_restarted_worker_cannot_resolve_without_recent_progress(self):
+        import alerts
+        worker = dict(Id="worker")
+        with patch("time.monotonic",return_value=200),patch("workspace.docker",
+                side_effect=["", "0", "110","201",subprocess.TimeoutExpired("cat",5),"199"]):
+            self.assertEqual([alerts.progressing(worker) for _ in range(6)],[False]*5+[True])
 
     def test_notification_restarts_do_not_duplicate_an_uncertain_attempt(self):
         import alerts
@@ -222,7 +233,7 @@ class OperatorOwnership(unittest.TestCase):
         row = target+"|3|9|22"
         with patch("ops.status", return_value={"mode":"shadow","live_enabled":False}), \
                 patch("workspace.preflight", side_effect=lambda *a,observed: observed.update(self.services)), \
-                patch("workspace.docker", side_effect=["",row,row,row.replace("|3|","|4|"),row,row,
+                patch("workspace.docker", side_effect=["",row,row,row.replace("|3|","|4|"),row,row,row.replace("|9|","|10|"),target,"",row,row,row,
                                                         "exited","exited","exited"]), \
                 patch("ops.present") as message:
             with self.assertRaisesRegex(ops.InstallError, "Halt Live"):
@@ -234,6 +245,10 @@ class OperatorOwnership(unittest.TestCase):
             with self.assertRaisesRegex(ops.InstallError, "review changed"):
                 ops.review_stop(PROJECT, "18765", token, None)
             self.effects.assert_not_called()
+            with self.assertRaisesRegex(ops.InstallError,"Original services restarted"):
+                ops.review_stop(PROJECT,"18765",token,None)
+            self.effects.assert_called_once_with(PROJECT,"stop","app","shadow-worker",quiet=False)
+            self.effects.reset_mock()
             self.assertTrue(ops.review_stop(PROJECT, "18765", token, None))
             self.assertEqual(self.effects.call_count, 2)
 
@@ -661,6 +676,40 @@ class UpdaterOwnership(unittest.TestCase):
         self.chown = self.enterContext(patch.object(os, "chown", create=True))
         self.enterContext(patch.object(os, "chmod"))
         self.compose = self.enterContext(patch.object(install, "compose", side_effect=self.run_compose))
+        self.readiness = self.enterContext(patch.object(install, "recovery_ready"))
+
+    def test_missing_recovery_and_wrong_private_target_precede_applying(self):
+        job = self.stage()
+        for message in ("independent SSH return","protected operator archive"):
+            self.readiness.side_effect = self.agent.UpdateError(message)
+            with self.assertRaisesRegex(self.agent.UpdateError,message):
+                self.install.replace_services(job)
+            self.assertFalse(any(c.args[1] in ("stop","up") for c in self.compose.call_args_list))
+            self.hold.assert_not_called()
+        ready = self.agent.Installation.recovery_ready
+        with self.assertRaisesRegex(self.agent.UpdateError,"independent SSH return"):
+            ready(self.install,job,self.old)
+        if sys.platform=="linux":
+            import time
+            now = int(time.time())
+            archive = self.install.control/"point"
+            archive.write_bytes(b"synthetic recovery point")
+            binding = dict(installation="c"*32, revision=job["base"])
+            (self.install.control/"return.json").write_text(json.dumps(dict(binding,checked=now)))
+            receipt = dict(binding,backup=str(archive),bytes=archive.stat().st_size,source=PROJECT,
+                           cutoff=now,sha256=hashlib.sha256(archive.read_bytes()).hexdigest())
+            (self.install.control/"recovery.json").write_text(json.dumps(receipt))
+            self.compose.side_effect = None
+            self.compose.return_value = binding["installation"]
+            def private(info):
+                return Mock(st_uid=0,st_mode=info.st_mode & ~0o077,st_nlink=info.st_nlink,
+                            st_size=info.st_size,st_mtime_ns=info.st_mtime_ns)
+            lstat,fstat = Path.lstat,os.fstat
+            with patch.object(Path,"lstat",lambda p:private(lstat(p))),patch.object(os,"fstat",lambda fd:private(fstat(fd))):
+                ready(self.install,job,self.old)
+                archive.write_bytes(b"changed")
+                with self.assertRaisesRegex(self.agent.UpdateError,"operator archive"):
+                    ready(self.install,job,self.old)
 
     def run_compose(self, directory, action, *args):
         if action == "config":

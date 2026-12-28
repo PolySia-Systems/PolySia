@@ -51,7 +51,7 @@ class ArchiveCapacity(unittest.TestCase):
                 stdout.write(op.HEADER)
                 stdout.flush()
                 stdout.truncate(size)
-                stderr.write(f"PolySia-Backup {size} {'a'*64}\n".encode())
+                stderr.write(f"PolySia-Backup {size} {'a'*64} {'b'*32} 1798430000\n".encode())
 
             self.command.side_effect = write
             warnings = StringIO()
@@ -80,7 +80,7 @@ class ArchiveCapacity(unittest.TestCase):
     def test_short_write_interruption_timeout_and_corruption_preserve_last_good_copy(self):
         op = self.maintenance
         content = op.HEADER + b"SELECT 1;\n"
-        stamp = f"PolySia-Backup {len(content)} {hashlib.sha256(content).hexdigest()}\n".encode()
+        stamp = f"PolySia-Backup {len(content)} {hashlib.sha256(content).hexdigest()} {'b'*32} 1798430000\n".encode()
 
         def produce(*args, stdout, stderr, **kwargs):
             os.write(stdout.fileno(), payload)

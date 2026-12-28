@@ -33,19 +33,24 @@ def maintenance_matrix(host_query):
     with connect() as db:
         db.execute("CREATE TEMP TABLE shadow_runs(state jsonb)")
         db.execute("CREATE TEMP TABLE shadow_shared_accounts(state jsonb)")
-        db.execute("CREATE TEMP TABLE execution_accounts(stopped boolean)")
-        db.execute("CREATE TEMP TABLE execution_intents(status text)")
-        for mask in range(16):
+        db.execute("CREATE TEMP TABLE execution_accounts(stopped boolean,paused boolean,policy jsonb)")
+        db.execute("CREATE TEMP TABLE execution_intents(status text,reserve numeric)")
+        db.execute("CREATE TEMP TABLE schema_metadata(send_state text)")
+        db.execute("INSERT INTO pg_temp.schema_metadata VALUES ('halted')")
+        for mask in range(128):
             db.execute("TRUNCATE pg_temp.shadow_runs, pg_temp.shadow_shared_accounts, "
                        "pg_temp.execution_accounts, pg_temp.execution_intents")
             db.execute("INSERT INTO pg_temp.shadow_runs VALUES (jsonb_build_object('supervised', %s))",
                        (bool(mask & 1),))
             db.execute("INSERT INTO pg_temp.shadow_shared_accounts VALUES "
                        "(jsonb_build_object('pending', %s::text))", ("review" if mask & 2 else None,))
-            db.execute("INSERT INTO pg_temp.execution_accounts VALUES (%s)", (not mask & 4,))
-            db.execute("INSERT INTO pg_temp.execution_intents VALUES (%s), ('withheld')",
-                       ("open" if mask & 8 else "closed",))
-            expected = (["shadow"] if mask & 3 else []) + (["execution"] if mask & 12 else [])
+            db.execute("UPDATE pg_temp.schema_metadata SET send_state=%s",
+                       ("open" if mask & 64 else "halted",))
+            db.execute("""INSERT INTO pg_temp.execution_accounts VALUES
+                (%s,%s,jsonb_build_object('environment','provider'))""",(not mask & 4,not mask & 16))
+            db.execute("INSERT INTO pg_temp.execution_intents VALUES (%s, %s), ('withheld',0)",
+                       ("open" if mask & 8 else "closed",int(bool(mask & 32))))
+            expected = (["shadow"] if mask & 3 else []) + (["execution"] if mask & 124 else [])
             if maintenance_holds(db) != expected or db.execute(host_query).fetchone() != (mask == 0,):
                 raise AssertionError(f"Maintenance decision differs for mask {mask}")
     return True

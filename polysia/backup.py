@@ -31,7 +31,7 @@ def check_dump(output, size):
 
 
 @contextmanager
-def archive(*, operator=False):
+def archive(*, operator=False, receipt=None):
     require_nontrading()
     limit = OPERATOR_MAX_BYTES if operator else MAX_BYTES
     with tempfile.TemporaryFile(mode="w+b") as output:
@@ -46,6 +46,12 @@ def archive(*, operator=False):
             if operator and db.execute("SELECT 1 FROM execution_accounts WHERE policy->>'environment'='provider' LIMIT 1").fetchone():
                 from polysia.read_recovery import verify_archive
                 verify_archive(db)
+            if receipt is not None:
+                # The start of this repeatable-read transaction is a conservative
+                # cutoff, never the later time at which the dump finished.
+                receipt["installation"],receipt["cutoff"] = db.execute("""
+                    SELECT replace(instance_id::text,'-',''),floor(extract(epoch FROM transaction_timestamp()))::bigint
+                    FROM schema_metadata""").fetchone()
             snapshot = db.execute("SELECT pg_export_snapshot()").fetchone()[0]
             args = ["prlimit", f"--fsize={limit}", "--", "/opt/pgclient/pg_dump",
                     "--dbname=polysia", "--no-owner", "--no-privileges", "--strict-names",
@@ -65,7 +71,8 @@ def archive(*, operator=False):
 
 if __name__ == "__main__":
     try:
-        with archive(operator=True) as (stream, size):
+        receipt = {}
+        with archive(operator=True,receipt=receipt) as (stream, size):
             checksum = hashlib.sha256()
             for block in iter(lambda: stream.read(1024 * 1024), b""):
                 checksum.update(block)
@@ -75,6 +82,7 @@ if __name__ == "__main__":
             if stream.tell() != size:
                 raise OSError("Short archive read")
             if sys.argv[1:] == ["--receipt"]:
-                print(f"PolySia-Backup {size} {checksum.hexdigest()}", file=sys.stderr, flush=True)
+                print(f"PolySia-Backup {size} {checksum.hexdigest()} {receipt['installation']} {receipt['cutoff']}",
+                      file=sys.stderr, flush=True)
     except (OSError, ValueError, RuntimeError, psycopg.Error, subprocess.SubprocessError) as error:
         sys.exit(f"Backup unavailable ({type(error).__name__}). Check readiness, space and the {OPERATOR_MAX_BYTES // MIB} MiB operator limit.")

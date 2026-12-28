@@ -286,6 +286,12 @@ def host_sample(project, port, target):
             continue
     subprocess.run(["docker","exec","-i",app,"python","-m","polysia.api.owner","observe"],
                    input=json.dumps(facts).encode(), timeout=10, check=True)
+    from workspace import INSTALLATIONS
+    if os.getenv("SSH_CONNECTION") and ROOT.parent==INSTALLATIONS/project/"releases":
+        from release_update import Installation,write_json
+        site = Installation(project,int(port))
+        write_json(site.control/"return.json",
+                   dict(installation=target,revision=ROOT.name,checked=int(time())),0o600)
 
 
 def return_to_installation(project, port, target):
@@ -347,6 +353,26 @@ def inspect_services(project):
     return f"From this release directory run docker compose --project-name {project} ps --all."
 
 
+@contextmanager
+def maintenance_window(services):
+    """Use the same nonblocking exclusion as the updater and every workspace operation."""
+    import fcntl
+    from workspace import require
+    state = next((Path(m["Source"]) for m in services["app"]["Mounts"]
+                  if m["Destination"]=="/run/polysia-update/state"),None)
+    require(state and state.is_absolute() and state.resolve()==state, "Cannot verify the maintenance volume.")
+    fd = os.open(state,os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        try:
+            fcntl.flock(fd,fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise InstallError("Work is still in progress. Inspect obligations and review again.") from None
+        require(not os.path.lexists(state/"workspace-hold.json"), "Check maintenance before stopping.")
+        yield
+    finally:
+        os.close(fd)
+
+
 def review_stop(project, port, confirmation, view):
     """Review is read only. Halt must already be effective, even when leaving the review."""
     from hashlib import sha256
@@ -380,9 +406,19 @@ def review_stop(project, port, confirmation, view):
                 f"stop --confirm {token}. Leaving keeps services running and Live halted.")
         return False
     require(confirmation == token, "Shutdown review changed. Review again. No stop requested.")
-    compose(project, "stop", "app", "shadow-worker", quiet=bool(view))
-    require(review() == (target, token), "Activity changed. Keep the installation held and inspect recovery.")
-    compose(project, "stop", "db", quiet=bool(view))
+    with maintenance_window(services):
+        require(review()==(target,token),"Shutdown review changed. Services remain running.")
+        try:
+            compose(project, "stop", "app", "shadow-worker", quiet=bool(view))
+            require(review()==(target,token),"Shutdown review changed after interruption.")
+        except (InstallError,subprocess.SubprocessError,OSError) as exc:
+            # Only the original nontrading pair may be recovered on the original held database.
+            same = docker("exec","--user","nobody",services["db"]["Id"],"psql","-XqAt",
+                          "-d","polysia","-c","SELECT replace(instance_id::text,'-','') FROM schema_metadata WHERE send_state='halted'")
+            require(same==target,"Keep the workspace held. Verify database identity before independent Start.")
+            docker("start",services["app"]["Id"],services["shadow-worker"]["Id"])
+            raise InstallError("Shutdown interrupted. Original services restarted under Halt. Verify status.") from exc
+        compose(project, "stop", "db", quiet=bool(view))
     for service in services.values():
         require(docker("inspect", "-f", "{{.State.Status}}", service["Id"]) == "exited",
                 "Stop unverified. Inspect the remaining service before starting.")
@@ -568,8 +604,22 @@ def select_profile(project,port,arguments):
         preflight(project,"profile",port)
     env = dict(os.environ,POLYSIA_EXECUTION_MODE=mode,POLYSIA_LIVE_ENABLED=str(live).lower(),
                POLYSIA_LIVE_BINDING=binding)
-    # A failed switch must not leave the previous writer serving old sessions.
-    compose(project,"stop","shadow-worker")
+    # Emergency recovery of an already stopped pair never boots its old writer.
+    if any(services[k]["State"]["Running"] for k in ("app","shadow-worker")):
+        from release_update import QUIET
+        from workspace import docker,require
+        if not live and all("POLYSIA_LIVE_ENABLED=false" in services[k]["Config"]["Env"]
+                            and services[k]["State"]["Running"] for k in ("app","shadow-worker")):
+            present("Profile","Shadow is already selected. No services were restarted.")
+            return 0
+        with maintenance_window(services):
+            safe = docker("exec","--user","nobody",services["db"]["Id"],"psql","-XqAt","-v",
+                          "ON_ERROR_STOP=1","-d","polysia","-c",
+                          QUIET+" AND (SELECT send_state FROM schema_metadata)='halted'")
+            require(safe=="t","Halt Live, pause supervision and reconcile obligations before changing profile.")
+            compose(project,"stop","shadow-worker","app")
+    else:
+        compose(project,"stop","shadow-worker")
     subprocess.run([*compose_args(project,ROOT),"up","-d","--wait","--no-deps","--no-build",
                     "--pull","never","--force-recreate","app","shadow-worker"],
                    cwd=ROOT,env=env,timeout=180,check=True)
