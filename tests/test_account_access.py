@@ -696,6 +696,12 @@ class InstalledOwner(TestCase):
         # Six unfilled shares at 0.50 consume 3 of 12. The two sale assets
         # independently retain 2 - 1.25 and 0.75 - 0.25 uncommitted shares.
         self.assertEqual(Decimal(capacity["available"]),Decimal(9))
+        self.assertEqual(capacity["restriction"],"open")
+        for restriction in ("entries_paused","halted"):
+            with patch.object(desk.orders,"send_control",return_value=SimpleNamespace(state=restriction)):
+                held = statement(observation).json()["order_limits"]
+            self.assertEqual(held,dict(capacity,restriction=restriction,debit_limit=held["debit_limit"]))
+            self.assertEqual(Decimal(held["debit_limit"]),0)
         self.assertEqual((Decimal(capacity["debit_limit"]),Decimal(capacity["fee_limit"]),
                           capacity["instructions_left"]),(6,Decimal("0.10"),4))
         self.assertEqual({r["asset"]:Decimal(r["shares"]) for r in capacity["uncommitted_shares"]},

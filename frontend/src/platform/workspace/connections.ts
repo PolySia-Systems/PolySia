@@ -186,7 +186,10 @@ export async function outstanding(signal: AbortSignal) {
           Date.parse(sample.latest) >= Date.parse(sample.first) &&
           sample.count >= 20 === (sample.p95_us !== null) &&
           /^[0-9]+(?:[.]5)?$/.test(sample.median_us) &&
-          (sample.observation_ms === null || sample.observation_ms >= 0)
+          (sample.prior_dispatches !== null || sample.count === 1) &&
+          (sample.observation_ms === null || sample.observation_ms >= 0) &&
+          (sample.admission_ms === null ||
+            (sample.observation_ms !== null && sample.admission_ms >= sample.observation_ms))
       )
   }
   return { ...data, validUntil: started + 30000 }
@@ -431,7 +434,8 @@ export async function section(query: Query, signal: AbortSignal, expires: string
         scaled(capacity.available) + scaled(capacity.unposted) + scaled(source.reserved) ===
           scaled(source.cash) &&
         scaled(capacity.debit_limit) <= scaled(capacity.available) &&
-        (capacity.instructions_left > 0 || scaled(capacity.debit_limit) === 0n) &&
+        ((capacity.instructions_left > 0 && capacity.restriction === "open") ||
+          scaled(capacity.debit_limit) === 0n) &&
         new Set(capacity.uncommitted_shares.map((r) => r.asset)).size ===
           capacity.uncommitted_shares.length &&
         capacity.uncommitted_shares.every((r) => scaled(r.shares) >= 0n)
@@ -514,6 +518,98 @@ export async function section(query: Query, signal: AbortSignal, expires: string
     )
   return { ...data, validUntil }
 }
+
+// Reopen just the reviewed page. Generated continuation tokens and verification
+// timestamps can change, while the statement, cutoff and attribution must agree.
+type Reading = Awaited<ReturnType<typeof section>>
+function evidence(reading: Reading, part: "funds" | "positions" | "trades" | "activity") {
+  const links = reading.next_pages?.map(({ feed, index }) => [feed, index])
+  if (part === "activity")
+    return [reading.coverage, reading.history_count, reading.activity_window, reading.movements]
+  if (part === "trades") return [reading.signer_covered, reading.trades, reading.reached_end, links]
+  if (part === "positions")
+    return [
+      reading.coverage,
+      reading.holdings,
+      reading.positions,
+      reading.closed_covered,
+      reading.redeemable_covered,
+      reading.portfolio_usdc,
+      reading.reached_end,
+      links,
+    ]
+  return [
+    reading.coverage,
+    reading.balance,
+    reading.source?.cash,
+    reading.source?.reserved,
+    reading.available,
+    reading.closed_only,
+    reading.allowances,
+    reading.order_limits,
+    reading.orders,
+    reading.sell_commitments,
+  ]
+}
+
+export async function verifyPage(
+  row: Access,
+  current: Reading,
+  part: "positions" | "trades" | "activity",
+  cash: Reading | undefined,
+  attribution: Reading | undefined,
+  signal: AbortSignal
+) {
+  const { lifetime, wallet, revision, session } = current
+  const subject = { lifetime, wallet, revision, session }
+  verify(
+    row.operation &&
+      row.wallet === wallet &&
+      row.revision === revision &&
+      row.session === session &&
+      !row.paused &&
+      row.status === "readable"
+  )
+  const until: number[] = []
+  async function check(prior: Reading, kind: Parameters<typeof evidence>[1]) {
+    const { section: name, resumed, activity_window: window } = prior
+    verify(
+      prior.lifetime === lifetime &&
+        prior.session === session &&
+        prior.revision === revision &&
+        prior.wallet === wallet &&
+        prior.validUntil > performance.now()
+    )
+    const query: Query = { ...subject, section: name }
+    if (resumed) query.more = resumed
+    else if (window) query.page = { snapshot: window.snapshot, index: window.index }
+    const latest = await section(query, signal, row.expires)
+    signal.throwIfAborted()
+    verify(JSON.stringify(evidence(latest, kind)) === JSON.stringify(evidence(prior, kind)))
+    until.push(prior.validUntil, latest.validUntil)
+  }
+  // Serialize bounded reads. A later directory check also catches local revocation
+  // or replacement while the final private response was in flight.
+  await check(current, part)
+  if (attribution) await check(attribution, "trades")
+  if (cash) await check(cash, "funds")
+  const directory = await offers(signal)
+  signal.throwIfAborted()
+  const owner = directory.accounts.find((entry) => entry.wallet === wallet)
+  verify(
+    directory.mode === "provider" &&
+      directory.lifetime === lifetime &&
+      owner?.status === "readable" &&
+      !owner.paused &&
+      owner.operation === row.operation &&
+      owner.session === session &&
+      owner.signer === row.signer &&
+      owner.revision === revision &&
+      owner.expires === row.expires
+  )
+  return Math.min(owner.deadline, ...until)
+}
+
 export function unsupported(error: unknown) {
   return (
     error instanceof ReadError &&

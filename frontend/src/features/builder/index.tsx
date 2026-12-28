@@ -141,7 +141,15 @@ export default function Builder({
       )}
       <Workbench
         state={state}
-        timing={active && state.input.address && <TraderTiming leader={state.input.address} />}
+        timing={
+          active &&
+          state.input.address && (
+            <TraderTiming
+              leader={state.input.address}
+              draft={state.validRules ? state.input : null}
+            />
+          )
+        }
       >
         {state.readError && (
           <Alert>

@@ -3684,6 +3684,18 @@
             "title": "Accepted Us",
             "type": "integer"
           },
+          "admission_ms": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Admission Ms"
+          },
           "asset": {
             "pattern": "^[0-9]{1,78}$",
             "title": "Asset",
@@ -3749,6 +3761,19 @@
             ],
             "title": "P95 Us"
           },
+          "prior_dispatches": {
+            "anyOf": [
+              {
+                "maximum": 255.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prior Dispatches"
+          },
           "side": {
             "enum": [
               "BUY",
@@ -3775,6 +3800,8 @@
           "median_us",
           "p95_us",
           "observation_ms",
+          "admission_ms",
+          "prior_dispatches",
           "side",
           "asset"
         ],
@@ -8554,6 +8581,15 @@
             "title": "Mandate",
             "type": "string"
           },
+          "restriction": {
+            "enum": [
+              "open",
+              "entries_paused",
+              "halted"
+            ],
+            "title": "Restriction",
+            "type": "string"
+          },
           "revision": {
             "title": "Revision",
             "type": "integer"
@@ -8574,6 +8610,7 @@
         "required": [
           "mandate",
           "revision",
+          "restriction",
           "available",
           "unposted",
           "debit_limit",

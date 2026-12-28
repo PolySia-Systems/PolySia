@@ -1343,11 +1343,20 @@ class Execution(TestCase):
                 if copy:
                     at, = db.execute("SELECT booked_at FROM execution_events WHERE reference=%s",
                                      ("native:"+intent,)).fetchone()
-                    samples = [(at,intent,approved,native)]
+                    receipt = desk.receipt_times(db,wallet)[intent]["dispatch"]
+                    samples = [(at,intent,approved,native,receipt,0)]
                     measured = desk.copy_sample(samples,peer.grant,approved["grant_revision"])
                     self.assertEqual((measured.intent,measured.count,measured.p95_us),(intent,1,None))
                     self.assertEqual(int(measured.median_us),timing.native.accepted_us)
                     self.assertEqual(measured.leader,self.leader)
+                    self.assertEqual(measured.admission_ms,receipt["at"]-signal["source_ms"])
+                    self.assertEqual(measured.prior_dispatches,0)
+                    busy = (at,intent,approved,native,receipt,1)
+                    self.assertEqual(desk.copy_sample(samples+[busy],peer.grant,approved["grant_revision"]).count,1)
+                    missing = (at,intent,approved,native,None,None)
+                    unpaired = desk.copy_sample([missing,busy],peer.grant,approved["grant_revision"])
+                    self.assertIsNone(unpaired.admission_ms)
+                    self.assertEqual(unpaired.count,1)
                     self.assertEqual(measured.fill_callbacks,callbacks)
                     gate=desk.NativeAdmission(peer,subject,instruction,approved)
                     gate.handed=1_000_000

@@ -8,6 +8,7 @@ import { Alert } from "@/components/ui/alert"
 import { MetricValue } from "@/financial/values"
 import { WalletAddress } from "@/financial/identity"
 import { observationTime, utc } from "@/platform/format/time"
+import { buyCeiling } from "@/domain/capacity"
 import { exact } from "@/domain/amounts"
 import { useAllocation, type Saved } from "../state/use-allocation"
 
@@ -284,17 +285,16 @@ function Plan({ saved, drafts, reviewAccount }: Props) {
               )}
               <p>
                 Cash {evidence.cash.balance ?? "unknown"} · Reported reserve{" "}
-                {evidence.cash.source?.reserved ?? "unknown"} · Available{" "}
+                {evidence.cash.source?.reserved ?? "unknown"} · After open buys{" "}
                 {evidence.cash.available ?? "unknown"} pUSD · {utc(evidence.cash.observed)}
               </p>
               {evidence.cash.closed_only && <p>Account limited to closing positions.</p>}
-              {evidence.cash.order_limits && (
-                <p>
-                  Current wallet · {evidence.cash.order_limits.available} pUSD available after
-                  commitments · Next buy capped at {evidence.cash.order_limits.debit_limit} pUSD
-                  including fees.
-                </p>
-              )}
+              <p>
+                {evidence.cash.order_limits && (
+                  <>Cash after commitments {evidence.cash.order_limits.available} pUSD · </>
+                )}
+                Next buy ceiling · {buyCeiling(evidence.cash.order_limits)}
+              </p>
               {!offer && !s.book && !accepted && !s.unresolved && (
                 <p>
                   No allocation reserved. No mandate or order created. A current host offer and an

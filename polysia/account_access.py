@@ -22,6 +22,7 @@ from polysia.value_types import Address, Asset, Identifier, Name, Revision, Stri
 Money = Annotated[str, Field(pattern=r"^[0-9]{1,14}(?:\.[0-9]{1,6})?$")]
 Time = Annotated[str, Field(json_schema_extra={"format": "date-time"})]
 Section = Literal["funds", "positions", "history"]
+SendState = Literal["open","entries_paused","halted"]
 
 
 class Identity(Strict):
@@ -73,6 +74,8 @@ class CopySample(Strict):
     median_us: str
     p95_us: int | None
     observation_ms: int | None
+    admission_ms: Annotated[int, Field(ge=0)] | None
+    prior_dispatches: Annotated[int, Field(ge=0,le=255)] | None
     side: Literal["BUY","SELL"]
     asset: Asset
 
@@ -93,7 +96,7 @@ class AccountWork(Strict):
 class AttentionSnapshot(Strict):
     lifetime: Identifier
     observed: Time
-    restriction: Literal["open","entries_paused","halted"]
+    restriction: SendState
     connections: int
     blocked: int
     supervised: int
@@ -228,6 +231,7 @@ class OrderLimits(Strict):
     execution: Literal["isolated","live"] = "isolated"
     mandate: Identifier
     revision: int
+    restriction: SendState
     available: Money
     unposted: Money
     debit_limit: Money
@@ -892,6 +896,10 @@ class Provider:
                     conflict()
                 public_sdk.protected_read(public_sdk.revalidate(grant, check))
                 result.update(observed=previous.observed, trades=[], signer_covered=False)
+                if isinstance(page,ledger.HistoryPage) and page.index==0:
+                    # Recheck the first signer slice without moving the wallet checkpoint.
+                    public_sdk.protected_read(signer_window(grant,check,result))
+                    public_sdk.protected_read(public_sdk.revalidate(grant,check))
                 if isinstance(page,ledger.PeriodRequest):
                     if page.operation!=row.operation or previous.wallet!=row.wallet:
                         conflict()

@@ -1,10 +1,19 @@
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
-import { useEffect, useId, useImperativeHandle, useState, type Ref } from "react"
+import {
+  useEffect,
+  useId,
+  useImperativeHandle,
+  useState,
+  useLayoutEffect,
+  useRef,
+  type Ref,
+} from "react"
 import { Button } from "@/components/ui/button"
 import { InputField } from "@/components/ui/field"
 import { ChoiceMenu } from "@/components/controls"
 import { MetricValue } from "@/financial/values"
 import { utc } from "@/platform/format/time"
+import { buyCeiling } from "@/domain/capacity"
 import { Period } from "./period"
 import { download } from "@/platform/format/download"
 import { differenceText, scaled } from "@/domain/amounts"
@@ -328,56 +337,90 @@ export function Statement({ facts, ref }: { facts: Facts; ref: Ref<(view: Invent
   useEffect(() => {
     if (walking && results) readPage(pageIndex + 1)
   }, [walking, results, pageIndex, readPage])
-  function exportPage() {
-    if (!section || walking || !results) return
-    const report = {
-      version: 2,
-      mode: "provider",
-      wallet: section.wallet,
-      installation: section.lifetime,
-      revision: section.revision,
-      signer: facts.signer,
-      grant: facts.grant,
-      filter: search,
-      source:
-        view === "trades" ? "Polymarket CLOB · current signer" : "Polymarket Data API · wallet",
-      view,
-      observed: section.observed,
-      verifiedAt: section.verified_at,
-      retained: !positions && historyRetained,
-      page: view === "activity" ? pageIndex + 1 : (cursor?.index ?? 0) + 1,
-      scope: "Matching rows on this page only",
-      filtered: !!search,
-      reachedEnd: !!complete && !next && (view !== "activity" || pageIndex + 1 >= total),
-      ...(view === "activity" && past?.activity_window
-        ? {
-            coverage: past.activity_window.reason,
-            cutoff: past.activity_window.through,
-            snapshot: past.activity_window.snapshot,
-            pageCorrections: past.activity_window.changes,
-          }
-        : {}),
-      funds: cash
-        ? {
-            currency: "pUSD",
-            observed: cash.observed,
-            coverage: cash.coverage,
-            balance: cash.balance,
-            reserved: cash.source?.reserved ?? null,
-            afterOpenOrders: cash.available,
-            availableForDebits: cash.order_limits?.available ?? null,
-            closedOnly: cash.closed_only,
-            allowances: cash.allowances,
-            orderLimits: cash.order_limits ?? null,
-            openOrders: cash.orders ?? null,
-          }
-        : null,
-      rows: activity ?? trades ?? inventory,
+  const transfer = useRef<AbortController | null>(null)
+  const [exporting, setExporting] = useState(false)
+  const [notice, setNotice] = useState("")
+  const exportable = facts.verifyPage && !historyRetained && !walking && !!results
+  useLayoutEffect(() => {
+    setNotice("")
+    setExporting(false)
+    return () => {
+      transfer.current?.abort()
+      transfer.current = null
     }
-    download(
-      new Blob([JSON.stringify(report, null, 2)], { type: "application/json" }),
-      "polysia-statement-page.json"
-    )
+  }, [section, cash, view, search, cursor, pageIndex, facts.past, facts.grant, exportable])
+  async function exportPage() {
+    if (!section || !exportable || !facts.verifyPage || transfer.current) return
+    const controller = new AbortController()
+    transfer.current = controller
+    const { signal } = controller
+    setExporting(true)
+    setNotice("Checking this page and account access…")
+    try {
+      const report = {
+        version: 3,
+        mode: "provider",
+        wallet: section.wallet,
+        installation: section.lifetime,
+        revision: section.revision,
+        signer: facts.signer,
+        grant: facts.grant,
+        filter: search,
+        source:
+          view === "trades" ? "Polymarket CLOB · current signer" : "Polymarket Data API · wallet",
+        view,
+        observed: section.observed,
+        verifiedAt: section.verified_at,
+        retained: !positions && historyRetained,
+        page: view === "activity" ? pageIndex + 1 : (cursor?.index ?? 0) + 1,
+        scope: "Matching rows on this page only",
+        filtered: !!search,
+        reachedEnd: !!complete && !next && (view !== "activity" || pageIndex + 1 >= total),
+        ...(view === "activity" && past?.activity_window
+          ? {
+              coverage: past.activity_window.reason,
+              cutoff: past.activity_window.through,
+              snapshot: past.activity_window.snapshot,
+              pageCorrections: past.activity_window.changes,
+            }
+          : {}),
+        funds: cash
+          ? {
+              currency: "pUSD",
+              observed: cash.observed,
+              coverage: cash.coverage,
+              balance: cash.balance,
+              reserved: cash.source?.reserved ?? null,
+              afterOpenOrders: cash.available,
+              cashAfterCommitments: cash.order_limits?.available ?? null,
+              nextBuyCeilingIncludingFees: cash.order_limits?.debit_limit ?? null,
+              closedOnly: cash.closed_only,
+              allowances: cash.allowances,
+              orderLimits: cash.order_limits ?? null,
+              openOrders: cash.orders ?? null,
+            }
+          : null,
+        rows: activity ?? trades ?? inventory,
+      }
+      const file = new Blob([JSON.stringify(report, null, 2)], { type: "application/json" })
+      const until = await facts.verifyPage(
+        section,
+        positions ? "positions" : view === "trades" ? "trades" : "activity",
+        view === "open" && !!facts.past,
+        signal
+      )
+      signal.throwIfAborted()
+      if (!navigator.onLine || performance.now() >= until) throw Error()
+      download(file, "polysia-statement-page.json")
+      setNotice("Private page prepared. Keep it safe after removing the account.")
+    } catch {
+      if (!signal.aborted) setNotice("No page downloaded. Check access and refresh the statement.")
+    } finally {
+      if (transfer.current === controller) {
+        transfer.current = null
+        setExporting(false)
+      }
+    }
   }
   return (
     <section
@@ -443,14 +486,13 @@ export function Statement({ facts, ref }: { facts: Facts; ref: Ref<(view: Invent
               : "Isolated execution · No real funds"}
           </h3>
           <p>
-            Available for debits including fees {cash.order_limits.available} pUSD · Local
-            commitments still to post {cash.order_limits.unposted} pUSD · {utc(cash.observed)}
+            Cash after commitments {cash.order_limits.available} pUSD · Local commitments still to
+            post {cash.order_limits.unposted} pUSD · {utc(cash.observed)}
           </p>
           <p>
-            Mandate ceiling before installation restrictions {cash.order_limits.debit_limit} pUSD
-            including fees · Fee budget remaining {cash.order_limits.fee_limit} pUSD · Instructions
-            remaining {cash.order_limits.instructions_left}. Each order still needs a current price
-            and permission check.
+            Next buy ceiling · {buyCeiling(cash.order_limits)}. Fee budget remaining{" "}
+            {cash.order_limits.fee_limit} pUSD · Instructions remaining{" "}
+            {cash.order_limits.instructions_left}.
           </p>
           {cash.order_limits.uncommitted_shares.map(({ asset, shares }) => (
             <p key={asset}>
@@ -618,14 +660,21 @@ export function Statement({ facts, ref }: { facts: Facts; ref: Ref<(view: Invent
       )}
       {section && results && !walking && (
         <div className="flex items-center flex-wrap gap-2">
-          <Button variant="outline" onClick={exportPage}>
+          <Button
+            variant="outline"
+            disabled={!exportable || exporting}
+            focusableWhenDisabled
+            onClick={exportPage}
+          >
             Download statement page
           </Button>
           <span className="text-caption text-muted-foreground">
             Private JSON · Matching rows, page corrections and current funds.
+            {historyRetained && " Refresh history to verify access before downloading."}
           </span>
         </div>
       )}
+      {notice && <p role="status">{notice}</p>}
       <ul className="divide-y [&>li]:py-3 wrap-anywhere tabular-nums [&_code]:select-all">
         {results?.slice(0, size)}
       </ul>

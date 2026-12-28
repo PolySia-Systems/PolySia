@@ -252,6 +252,23 @@ export function useAccount(lifetime: string, row: api.Access, enabled: boolean) 
     retryAccess: () => retry((n) => n + 1),
     returned,
     cash: latest(funds, freshFunds),
+    verifyPage:
+      enabled && !blocked && !funds.isPaused && !history.isPaused && !positions.isPaused
+        ? (
+            section: NonNullable<typeof funds.data>,
+            view: "positions" | "activity" | "trades",
+            withAttribution: boolean,
+            signal: AbortSignal
+          ) =>
+            api.verifyPage(
+              row,
+              section,
+              view,
+              latest(funds, freshFunds),
+              withAttribution ? latest(history, freshHistory) : undefined,
+              signal
+            )
+        : undefined,
     held: latest(positions, freshPositions),
     more,
     readMore: (next: api.Query["more"]) => {

@@ -1,3 +1,4 @@
+import { NativeStages } from "@/components/native-stages"
 import { Button } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { InputField } from "@/components/ui/field"
@@ -152,35 +153,7 @@ function Timing({ order }: { order: Extract<OrderTerms, { status: string }> }) {
             ? observationTime(cue.last_settlement_recorded_at, "UTC", true)
             : "· unknown"}
         </p>
-        {cue.native && (
-          <div className="grid gap-1">
-            <h4>Native execution · One monotonic clock</h4>
-            {[
-              ["Final checks to handoff", cue.native.checks_us],
-              ["Handoff to acceptance", cue.native.accepted_us],
-              ["Handoff to first fill callback", cue.native.fill_callbacks?.first_us],
-              ["Handoff to last fill callback", cue.native.fill_callbacks?.last_us],
-              ["Handoff to terminal update", cue.native.terminal_us],
-            ].map(([label, elapsed]) => (
-              <div key={String(label)}>
-                <p>
-                  {label} · {typeof elapsed === "number" ? elapsed + " µs" : "unknown"}
-                </p>
-                {typeof elapsed === "number" && (
-                  <meter
-                    aria-label={String(label) + " in microseconds"}
-                    max={Math.max(1, cue.native!.checks_us, cue.native!.terminal_us)}
-                    value={elapsed}
-                  />
-                )}
-              </div>
-            ))}
-            <p>
-              All callback times start at handoff and overlap. A native fill still requires
-              independent settlement.
-            </p>
-          </div>
-        )}
+        {cue.native && <NativeStages timing={cue.native} />}
         <p>
           Journal times show when evidence arrived here. Venue and network delays cannot be
           separated.
@@ -626,8 +599,8 @@ export function Orders({ subject }: { subject: Subject }) {
           {wallet}
           <Terms order={proposal.result} />
           <p>
-            Mandate limits available {proposal.result.available} pUSD · Expires{" "}
-            {time(proposal.result.expires_ms)}.{" "}
+            Wallet cash after commitments at review {proposal.result.available} pUSD · Per-order
+            limit {book.per_order} pUSD · Expires {time(proposal.result.expires_ms)}.{" "}
             {proposal.result.unit === "shares"
               ? "The sale cannot exceed the signed shares."
               : "A better price can deliver more shares."}{" "}
@@ -714,7 +687,10 @@ export function Orders({ subject }: { subject: Subject }) {
               Earlier run · <bdi>{r.run}</bdi> · Included in account limits
             </p>
           )}
-          <p>Available at review {r.available} pUSD. Check funds for a current reading.</p>
+          <p>
+            Wallet cash after commitments at review {r.available} pUSD. Check funds and current
+            limits before a new order.
+          </p>
           {r.status === "reserved" && (
             <p>
               Awaiting dispatch. A replacement writer cannot send an earlier reservation.{" "}

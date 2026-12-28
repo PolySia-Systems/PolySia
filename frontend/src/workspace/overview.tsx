@@ -1,3 +1,4 @@
+import { buyCeiling } from "@/domain/capacity"
 import { Fragment } from "react"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { CopyProgress, CopyTiming } from "./copy-progress"
@@ -42,8 +43,12 @@ function Funds({
           <dd className="font-semibold">{value(cash?.balance, "pUSD")}</dd>
         </div>
         <div>
-          <dt>Available for debits</dt>
-          <dd>{restricted ? "Withheld" : value(cash?.order_limits?.available, "pUSD")}</dd>
+          <dt>{cash?.order_limits ? "Cash after commitments" : "After open buys"}</dt>
+          <dd>{value(cash?.order_limits?.available ?? cash?.available, "pUSD")}</dd>
+        </div>
+        <div>
+          <dt>Next buy ceiling</dt>
+          <dd>{buyCeiling(cash?.order_limits, restricted)}</dd>
         </div>
         <div>
           <dt>Open buy commitments</dt>
@@ -62,14 +67,10 @@ function Funds({
           <dd>{value(held?.portfolio_usdc, "USDC")}</dd>
         </div>
       </dl>
-      {cash && !cash.order_limits && cash.available != null && (
-        <p>After open buys {value(cash.available, "pUSD")} · Local debit capacity unverified.</p>
-      )}
       {cash?.order_limits && (
         <p>
-          Local commitments {cash.order_limits.unposted} pUSD · Mandate ceiling before installation
-          restrictions {cash.order_limits.debit_limit} pUSD including fees ·{" "}
-          {cash.order_limits.execution}
+          Local commitments {cash.order_limits.unposted} pUSD · Fee budget left{" "}
+          {cash.order_limits.fee_limit} pUSD · {cash.order_limits.execution}
         </p>
       )}
       <p className="text-muted-foreground" role="status">

@@ -21,6 +21,7 @@ import { ReadFailure } from "@/components/controls"
 import { WalletAddress } from "@/financial/identity"
 import { MetricValue } from "@/financial/values"
 import { formatDecimal } from "@/financial/decimal"
+import { buyCeiling } from "@/domain/capacity"
 import { scaled } from "@/domain/amounts"
 import { utc, observationTime } from "@/platform/format/time"
 import { useConnections, useAccount, useLocalName, type Access } from "../state/use-connections"
@@ -318,7 +319,7 @@ function Cash({
       <div className="flex flex-wrap gap-1 items-baseline justify-between">
         <h3 className="text-base">
           {cash?.order_limits
-            ? "Available for debits"
+            ? "Cash after commitments"
             : cash?.closed_only !== undefined
               ? "After open orders"
               : "Available cash"}
@@ -339,7 +340,9 @@ function Cash({
       ) : (
         <div
           className="font-semibold tabular-nums leading-tight"
-          aria-label="Available cash in pUSD"
+          aria-label={
+            cash?.order_limits ? "Cash after commitments in pUSD" : "Available cash in pUSD"
+          }
           role="group"
         >
           <span
@@ -352,6 +355,7 @@ function Cash({
           <span className="text-lg font-medium text-muted-foreground">pUSD</span>
         </div>
       )}
+      {cash?.closed_only !== undefined && <p>Next buy ceiling · {buyCeiling(cash.order_limits)}</p>}
       {held?.portfolio_usdc != null && (
         <p>
           Provider position value · {held.portfolio_usdc} USDC. Inactive markets or combinations may

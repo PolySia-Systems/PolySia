@@ -330,10 +330,15 @@ def with_order_limits(provider, venue, subject, funds, active):
             for asset, shares in private[0].sell_commitments.items():
                 require(holdings.get(asset,D(0)) >= D(shares), "Unverified sale commitments")
                 holdings[asset] -= D(shares)
+            # Keep cash distinct from the single-buy ceiling. Sample the installation
+            # after slow reads, under the same restriction lock as final admission.
+            restriction = orders.send_control(db).state
             funds.order_limits = access.OrderLimits(mandate=grant.reference, revision=revision,
+                restriction=restriction,
                 execution="live" if grant.live else "isolated",
                 available=stamp(room.available), unposted=stamp(room.unposted),
-                debit_limit=stamp(room.debit),fee_limit=stamp(room.fee),instructions_left=room.remaining,
+                debit_limit=stamp(room.debit if restriction=="open" else D(0)),
+                fee_limit=stamp(room.fee),instructions_left=room.remaining,
                 uncommitted_shares=[access.Holding(asset=k,shares=stamp(v)) for k,v in holdings.items()])
     except (ValueError,TimeoutError,ConnectionError):
         # A partial receiver must not conceal independently verified provider cash.
@@ -590,15 +595,20 @@ def receipt_times(db, wallet):
     return result
 
 
-def receipt_timing(approval, events):
+def checked_dispatch(approval,dispatch):
     from polysia.execution_evidence import RouteCheck, valid_dispatch
+    require(dispatch["client_id"]==approval["order"]["id"] and dispatch["generation"]==approval["generation"]
+            and valid_dispatch(approval["venue"],dispatch["earliest"],dispatch["at"],
+                               RouteCheck.model_validate(dispatch["route_check"])),
+            "Unverified dispatch window")
+    return dispatch
+
+
+def receipt_timing(approval, events):
     venue, order = approval["venue"],approval["order"]
     dispatch = events.get("dispatch")
     if dispatch:
-        require(dispatch["client_id"]==order["id"] and dispatch["generation"]==approval["generation"]
-                and valid_dispatch(venue,dispatch["earliest"],dispatch["at"],
-                                   RouteCheck.model_validate(dispatch["route_check"])),
-                "Unverified dispatch window")
+        checked_dispatch(approval,dispatch)
     return ReceiptTiming(native=events.get("native"),
         basis=price_basis(approval) if approval["origin"]=="copy" else None,
         observed_ms=(venue.get("signal") or {}).get("received_ms"),
@@ -702,7 +712,7 @@ def copy_sample(rows, grant, operation):
     from polysia.clock import duration_statistics
     cohort = sample = None
     durations = []
-    for at, identity, approval, native in rows:
+    for at, identity, approval, native, dispatch, workload in rows:
         if (approval["mandate"]!=grant.reference or approval["grant_revision"]!=operation
                 or approval["generation"]!=grant.generation or approval["origin"]!="copy"
                 or approval["release"]["source_revision"]!=grant.revision
@@ -718,13 +728,20 @@ def copy_sample(rows, grant, operation):
             continue
         order, venue = approval["order"], approval["venue"]
         book, signal = order["book"],venue["signal"]
+        # A missing workload boundary cannot form a comparable group with any other send.
+        burden = workload if workload is not None else identity
         key = (approval["draft"],signal["leader"],venue["route"],order["asset"],order["side"],
+               order["fee_rate"],burden,
                order["signed"],order["size"],order["limit"],book["bid"],book["ask"],
                book["bid_size"],book["ask_size"],order["protocol"])
         if cohort is None:
             cohort = key
             age = signal["received_ms"]-signal["source_ms"]
+            latest = dispatch and checked_dispatch(approval,dispatch)["at"]
             sample = dict(intent=identity,leader=signal["leader"],latest=at.isoformat(),
+                          prior_dispatches=workload,
+                          admission_ms=(latest-signal["source_ms"] if latest is not None and
+                              latest>=signal["received_ms"] and age>=0 else None),
                           **({"fill_callbacks":timing.fill_callbacks} if timing.fill_callbacks else {}),
                           checks_us=timing.checks_us,accepted_us=timing.accepted_us,terminal_us=timing.terminal_us,
                           side=order["side"],asset=order["asset"],
@@ -743,14 +760,25 @@ def account_work(db,actor,scope,receiver):
     if not visible:
         return []
     recent = {}
-    for wallet,at,identity,approval,native in db.execute("""WITH tail AS MATERIALIZED (
+    # Measure recent admission pressure from the same bounded journal window.
+    # A truncated second or missing dispatch leaves the last observation unpooled.
+    for wallet,at,identity,approval,native,dispatch,workload in db.execute("""WITH tail AS MATERIALIZED (
             SELECT seq,booked_at,wallet,intent,evidence FROM execution_events ORDER BY seq DESC LIMIT 256)
-            SELECT t.wallet,t.booked_at,t.intent::text,i.approved,t.evidence FROM tail t
-            JOIN execution_intents i ON i.id=t.intent AND i.wallet=t.wallet
+            SELECT t.wallet,t.booked_at,t.intent::text,i.approved,t.evidence,d.evidence,
+                CASE WHEN d.seq IS NOT NULL AND (
+                    (SELECT count(*) FROM tail)<256 OR
+                    (SELECT booked_at FROM tail ORDER BY seq LIMIT 1)<d.booked_at-interval '1 second')
+                    AND NOT EXISTS (SELECT 1 FROM tail p WHERE p.seq<d.seq AND p.booked_at>d.booked_at)
+                THEN (SELECT count(*) FROM tail p WHERE p.wallet=t.wallet AND p.seq<d.seq
+                    AND p.booked_at>=d.booked_at-interval '1 second' AND p.evidence->>'kind'='dispatch'
+                    AND p.evidence->>'generation'=d.evidence->>'generation') END
+            FROM tail t JOIN execution_intents i ON i.id=t.intent AND i.wallet=t.wallet
+            LEFT JOIN tail d ON d.intent=t.intent AND d.wallet=t.wallet AND d.seq<t.seq
+                AND d.evidence->>'kind'='dispatch'
             WHERE t.wallet=ANY(%s) AND t.evidence->>'kind'='native'
                 AND i.approved->>'origin'='copy' AND t.evidence#>'{result,elapsed}' IS NOT NULL
             ORDER BY t.seq DESC""",(list(visible),)):
-        recent.setdefault(wallet,[]).append((at,identity,approval,native))
+        recent.setdefault(wallet,[]).append((at,identity,approval,native,dispatch,workload))
     result = []
     for wallet,policy,paused,stopped,generation,operation in db.execute("""SELECT a.wallet,a.policy,a.paused,
             a.stopped,a.generation,p.evidence->>'grant_revision' FROM execution_accounts a
