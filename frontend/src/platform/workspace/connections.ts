@@ -3,6 +3,7 @@ import {
   activityPeriod,
   connections,
   orderAttention,
+  sendControl,
   changeConnection,
   connectAccount,
 } from "@/generated/api/sdk.gen"
@@ -72,6 +73,8 @@ export async function period(
   )
   return { data, until }
 }
+
+export const readControl = async (signal: AbortSignal) => (await sendControl(policy(signal))).data
 
 export async function outstanding(signal: AbortSignal) {
   const { data } = await orderAttention(policy(signal))

@@ -5,8 +5,8 @@ import { useAction, refused } from "@/platform/workspace/action"
 import { nextAction, scanSeconds } from "@/domain/signals"
 import { readers } from "@/platform/workspace/readers"
 import { readiness } from "@/platform/workspace/readiness"
+import { readControl } from "@/platform/workspace/connections"
 import {
-  readControl,
   changeControl,
   hostDetails,
   incidents,

@@ -1,40 +1,45 @@
 import { Alert } from "@/components/ui/alert"
-import { useOrderAttention } from "@/platform/preferences/attention"
+import { useOrderAttention, useOverview } from "@/platform/preferences/attention"
 import { Button } from "@/components/ui/button"
 import type { VisitLink } from "./navigation"
 import { utc } from "@/platform/format/time"
 
 export function Overview({ accounts, operations }: { accounts: VisitLink; operations: VisitLink }) {
-  const attention = useOrderAttention()
-  const record =
-    attention.isError || attention.isPaused || attention.isFetching ? undefined : attention.data
+  const { record, fallback, checking, refresh } = useOverview()
   const summary = record?.snapshot
+  const state = summary?.restriction ?? fallback?.state
   const item = summary?.priority
   return (
     <section aria-label="Owner overview" className="grid gap-2 border-b pb-3 text-sm wrap-anywhere">
       <div className="flex flex-wrap gap-x-4 gap-y-1 items-baseline">
         <h2>
-          {summary
-            ? summary.restriction === "halted"
+          {state
+            ? state === "halted"
               ? "Live halted"
-              : summary.restriction === "entries_paused"
+              : state === "entries_paused"
                 ? "Entries paused"
                 : "No installation hold"
-            : attention.isFetching
-              ? "Checking restrictionsâ€¦"
+            : checking
+              ? "Checking restrictions…"
               : "Restrictions unverified"}
         </h2>
         {summary && (
-          <span>As of {utc(summary.observed)} Â· Separate trading permission required</span>
+          <span>As of {utc(summary.observed)} · Separate trading permission required</span>
         )}
       </div>
+      {fallback && (
+        <p>
+          Installation revision {fallback.revision} · Account access and outstanding orders
+          unverified.
+        </p>
+      )}
       {record?.pending && (
         <p role="alert" className="font-medium">
-          Unresolved order Â· Check before acting again.{" "}
+          Unresolved order · Check before acting again.{" "}
           {item && (
             <>
-              {item.status} Â· {item.reserve} pUSD reserved for this instruction Â· Wallet{" "}
-              <bdi>{item.wallet}</bdi> Â· Intent <bdi>{item.intent}</bdi>
+              {item.status} · {item.reserve} pUSD reserved for this instruction · Wallet{" "}
+              <bdi>{item.wallet}</bdi> · Intent <bdi>{item.intent}</bdi>
             </>
           )}
         </p>
@@ -45,11 +50,11 @@ export function Overview({ accounts, operations }: { accounts: VisitLink; operat
             <p>
               {summary.connections
                 ? summary.connections +
-                  " connections Â· " +
+                  " connections · " +
                   summary.blocked +
                   " paused or unavailable"
                 : "No connected account"}{" "}
-              Â· {summary.supervised} Shadow subscriptions
+              · {summary.supervised} Shadow subscriptions
             </p>
           )}
           <p className="text-muted-foreground">
@@ -62,11 +67,7 @@ export function Overview({ accounts, operations }: { accounts: VisitLink; operat
         <div className="flex flex-wrap gap-2">
           <a {...accounts}>{record?.pending ? "Inspect obligations" : "Account access"}</a>
           <a {...operations}>Controls and alerts</a>
-          <Button
-            variant="ghost"
-            disabled={attention.isFetching}
-            onClick={() => void attention.refetch()}
-          >
+          <Button variant="ghost" disabled={checking} onClick={() => void refresh()}>
             Refresh overview
           </Button>
         </div>

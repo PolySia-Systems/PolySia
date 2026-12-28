@@ -1,5 +1,4 @@
 import {
-  sendControl,
   changeSendControl,
   recentDiagnostics,
   hostObservation,
@@ -43,7 +42,6 @@ export function diagnostic(error: unknown): Diagnostic | undefined {
   return error instanceof ReadError ? error.diagnostic : undefined
 }
 
-export const readControl = async (signal: AbortSignal) => (await sendControl(policy(signal))).data
 export const hostDetails = async (signal: AbortSignal) =>
   (await hostObservation(policy(signal))).data
 export const incidents = async (signal: AbortSignal) =>
