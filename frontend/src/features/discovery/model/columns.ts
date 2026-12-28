@@ -66,14 +66,30 @@ const presets: Record<Question, FieldId[]> = {
 // Adapt only the standard overview when the entire page lacks a replay.
 // Mixed coverage, paired Shadow evidence and personal views keep every field.
 export function missingReplays(board: Board, results?: OutcomesByWallet) {
-  const buyers = board.discovery?.buyers
-  if (!buyers?.length || results?.size) return
+  const sample = board.discovery
+  if (!sample?.buyers.length) return
+  const addresses = new Set(board.rows.map((row) => row.address))
+  const buyers = sample.buyers.filter((buyer) => addresses.has(buyer.address))
+  if (!buyers.length) return
+  // The result map also retains public history and standing reads. Only
+  // copy evidence displayed for a current wallet can change this projection.
+  for (const row of board.rows) {
+    for (const id of ids) {
+      if (fields[id][1] !== 3) continue
+      const reading = suppliedReading(board, row, id, results)
+      if (
+        reading?.value !== undefined ||
+        reading?.series?.some(([, value]) => trySignedScale(value.replace(/^\+/, "")) !== undefined)
+      )
+        return
+    }
+  }
   let capacity = 0
   for (const buyer of buyers) {
     if (buyer.study) return
-    const status = buyer.automatic?.copy_status
+    const status = captureFor(buyer, sample.revision)?.copy_status
     if (status === "capacity") capacity++
-    else if (status !== "no_replay") return
+    else if (status !== "no_replay") return // Unknown is not evidence of no recording.
   }
   return { capacity, unrecorded: buyers.length - capacity }
 }
@@ -248,6 +264,11 @@ export function observeRows(board: Board, results?: OutcomesByWallet) {
 export function observed(board: Board, row: Trader, id: FieldId, results?: OutcomesByWallet) {
   return readField(board, row, id, results)
 }
+function suppliedReading(board: Board, row: Trader, id: FieldId, results?: OutcomesByWallet) {
+  const reading = results?.get(row.address)?.[id]
+  if (reading && (!reading.revision || reading.revision === board.discovery?.revision))
+    return reading
+}
 function readField(
   board: Board,
   row: Trader,
@@ -255,8 +276,8 @@ function readField(
   results?: OutcomesByWallet,
   cache?: Map<string, ReturnType<typeof studyReadings>>
 ): Reading {
-  const known = results?.get(row.address)?.[id]
-  if (known && (!known.revision || known.revision === board.discovery?.revision)) return known
+  const known = suppliedReading(board, row, id, results)
+  if (known) return known
   const buyer = board.discovery?.buyers.find((r) => r.address === row.address)
   if ((buyer?.study || buyer?.automatic) && board.discovery && board.family === "predictions") {
     const { revision, basis, issuedMs } = board.discovery

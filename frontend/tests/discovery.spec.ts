@@ -2653,6 +2653,150 @@ test("recover a running allowance and reopen the frozen pair across sample pages
     checkFrozenPair(page, ranked, workspace))
 })
 
+test("retained public history cannot hide missing copy reasons; buyer research returns to the same selection", async ({
+  page,
+}) => {
+  const ranked = await sampleLeaders(page)
+  const { buyer, revision } = frozenPair
+  const observed_at = ranked.observed_at
+  const buyers = ["capacity", "no_replay"].map((copy_status, i) => {
+    const address = "0x" + (i + 7101).toString(16).padStart(40, "0")
+    return {
+      ...buyer,
+      name: "Replay gap " + (i + 1),
+      address,
+      at: observed_at,
+      automatic: {
+        address,
+        revision,
+        copy_status,
+        public: { address, captured_at: observed_at, standing_at: observed_at, realized: "0" },
+      },
+    }
+  })
+  const frame = {
+    ranked,
+    revision,
+    basis: {
+      method: "overall-buyers.v1",
+      observed_at,
+      participants: 2,
+      buyers: 2,
+      additional: 2,
+      overlap: 0,
+      rejected: 0,
+      more: false,
+      boards: ["all", "week"].map((period) => ({
+        period,
+        observed_at,
+        size: ranked.rows.length,
+        more: false,
+      })),
+    },
+    window: { page: 1, order: "seed", total: 2 },
+    buyers,
+  }
+  const searches = await searchReplies(page, () => frame)
+  let historyReads = 0
+  await page.route("**/api/explore-detail?*", (route) => {
+    const query = new URL(route.request().url()).searchParams
+    expect(query.get("panel")).toBe("history")
+    const address = query.get("address")
+    expect(address).toBe(buyers[0].address)
+    historyReads++
+    return route.fulfill({
+      json: {
+        address,
+        family: "predictions",
+        panel: "history",
+        observed_at,
+        next_cursor: null,
+        reason: null,
+        stale: false,
+        coverage: "Retained public history only",
+        source: "Polymarket Predictions Data API v2",
+        rows: [
+          { at: new Date(Date.parse(observed_at) - 86400000).toISOString(), value: "5" },
+          { at: observed_at, value: "7" },
+        ].map(({ at, value }) => ({
+          at,
+          value,
+          label: "Cumulative PnL",
+          unit: "USDC",
+          market: null,
+          action: null,
+        })),
+      },
+    })
+  })
+  await page.setViewportSize({ width: 1440, height: 980 })
+  await page.goto("/")
+  await option(page, "Data source", "Buyer research")
+  await button(page, "Search once").click()
+  const grid = page.getByRole("table", { name: "Traders in the sample" })
+  const notice = page.getByRole("status").filter({ hasText: "No recorded copies for these buyers" })
+  async function missing() {
+    await expect(notice).toContainText("Replay batch full for 1")
+    await expect(notice).toContainText("1 without a recording")
+    await expect(grid.locator("[data-reading=copy_net]")).toHaveCount(0)
+  }
+  await expect(grid).toBeVisible()
+  await missing()
+  await button(page, "Advanced").press("Enter")
+  await option(page, "Research view", "My copy")
+  const row = grid.locator("tbody tr").filter({ hasText: buyers[0].name })
+  await row.getByRole("checkbox").check()
+  await row.getByRole("button", { name: /^Inspect/ }).press("Enter")
+  const details = page.getByRole("dialog", { name: "Trader details" })
+  await details.getByRole("button", { name: "Standing & public profile" }).press("Enter")
+  await details.getByRole("button", { name: "Public profile & positions" }).press("Enter")
+  const profile = page.getByRole("dialog", { name: /Predictions profile/ })
+  await profile.getByRole("button", { name: "PnL history" }).press("Enter")
+  await expect(profile.getByRole("heading", { name: "PnL history · 2 on this page" })).toBeVisible()
+  await expect(profile.getByText(/Change .*2.* USDC/).first()).toBeVisible()
+  await page.keyboard.press("Escape")
+  await details.getByRole("button", { name: "Back to rankings" }).press("Enter")
+  await button(page, "Standard").press("Enter")
+  await missing()
+  await expect(row.getByRole("checkbox")).toBeChecked()
+  expect(historyReads).toBe(1)
+  await row.getByRole("checkbox").uncheck()
+
+  // Use the existing action, without changing its eligibility or the selected leaderboard context.
+  await option(page, "Data source", "Leaderboard")
+  const leader = table(page).locator("tbody tr").filter({ hasText: "Quasar" }).first()
+  await leader.getByRole("button", { name: /^Inspect/ }).press("Enter")
+  await leader.getByRole("checkbox").check()
+  const wallet = (await leader.locator("[id^=inspect-]").getAttribute("id"))!.slice(
+    "inspect-".length
+  )
+  await button(page, "Differences").press("Enter")
+  const find = button(page, "Find in buyer research")
+  await expect(find).toBeVisible()
+  await expect(
+    page.getByText("Check activity, PnL history and simulated copy results when available.")
+  ).toBeVisible()
+  await find.press("Enter")
+  await expect(button(page, "Advanced")).toHaveAttribute("aria-pressed", "true")
+  await expect(page.getByRole("textbox", { name: "Filter traders on this page" })).toHaveValue(
+    wallet
+  )
+  await expect(grid.locator('[id="inspect-' + wallet + '"]')).toBeVisible()
+  await expect(page.getByRole("region", { name: "Sample information" })).toContainText("USD sim.")
+  await option(page, "Data source", "Leaderboard")
+  await expect(leader.getByRole("checkbox")).toBeChecked()
+  await expect(leader).toHaveAttribute("aria-current", "true")
+  await page.setViewportSize({ width: 390, height: 844 })
+  await leader.getByRole("button", { name: /^Inspect/ }).press("Enter")
+  await expect(find).toBeVisible()
+  await find.press("Enter")
+  await expect(button(page, "Advanced")).toHaveAttribute("aria-pressed", "true")
+  await expect(grid.locator('[id="inspect-' + wallet + '"]')).toBeVisible()
+  await option(page, "Data source", "Leaderboard")
+  await expect(leader.getByRole("checkbox")).toBeChecked()
+  expect(searches.writes).toEqual(["start"])
+})
+
 async function exerciseColumns(
   page: Page,
   info: TestInfo,

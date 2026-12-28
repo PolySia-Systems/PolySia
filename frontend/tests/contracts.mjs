@@ -805,7 +805,10 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
       dailyWindow,
       replayWindows,
       observed,
+      observeRows,
+      priorityPlaces,
       readingOrder,
+      missingReplays,
       overview,
       preset,
       visible,
@@ -834,6 +837,21 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
         ])
       )
       assert.deepEqual(sort(true, fractions), [5, 4, 3, 2, 1, 0])
+      const priorityRows = Array.from({ length: 5 }, (_, i) => ({ address: String(i) }))
+      const ranked = { rows: priorityRows }
+      const exact = new Map(
+        [
+          [200n, 3n, "66.67"],
+          [400n, 6n, "66.67"],
+          [100n, 3n, "33.33"],
+          [33333n, 1000n, "33.33"],
+        ].map(([n, d, value], i) => [String(i), { priority: { value, fraction: [n, d] } }])
+      )
+      const places = priorityPlaces(priorityRows, observeRows(ranked, exact))
+      assert.deepEqual(
+        priorityRows.map((row) => places.get(row.address)),
+        [1, 1, 3, 4, undefined]
+      )
     })
     // An enriched summary must explain priority without opening Advanced.
     const allFields = { ...preset("all"), sort: "priority", descending: true }
@@ -1053,6 +1071,77 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
         ambiguous: 0,
       },
     }
+    await check("missing copy explanations use only current, applicable evidence", async () => {
+      const capacity = { address: alice, automatic: { ...dated } }
+      const absent = {
+        address: bob,
+        automatic: { ...dated, address: bob, copy_status: "no_replay" },
+      }
+      const current = {
+        ...board,
+        family: "predictions",
+        discovery: { revision, buyers: [capacity, absent] },
+      }
+      const reasons = { capacity: 1, unrecorded: 1 }
+      assert.deepEqual(missingReplays(current), reasons)
+      const publicRead = { detail: "Public only", value: "0" }
+      const net = { detail: "Verified Shadow", value: "0.00" }
+      for (const result of [
+        new Map([[alice, { leader_curve: publicRead }]]),
+        new Map([[bob, { realized: { ...publicRead, revision } }]]),
+        new Map([[outsider, { copy_net: net }]]),
+        new Map([[alice, { copy_net: { ...net, revision: "d".repeat(64) } }]]),
+        new Map([[alice, { copy_net: { detail: "Unknown" } }]]),
+        new Map([
+          [alice, { daily_copy: { detail: "Missing", series: [["2026-01-01", "Missing"]] } }],
+        ]),
+      ]) {
+        assert.deepEqual(missingReplays(current, result), reasons)
+        assert.equal(
+          visible(overview(preset("all"), true, !!missingReplays(current, result))).includes(
+            "copy_net"
+          ),
+          false
+        )
+      }
+      for (const result of [
+        new Map([[alice, { copy_net: net }]]),
+        new Map([[bob, { copy_net: { ...net, revision } }]]),
+        new Map([[alice, { daily_copy: { detail: "Partial", series: [["2026-01-01", "0"]] } }]]),
+      ]) {
+        assert.equal(missingReplays(current, result), undefined)
+        assert.ok(
+          visible(overview(preset("all"), true, !!missingReplays(current, result))).includes(
+            "copy_net"
+          )
+        )
+      }
+      for (const change of [
+        { address: outsider },
+        { revision: "d".repeat(64) },
+        { copy_status: "incomplete_replay" },
+        { copy_status: "recorded_replay" },
+      ]) {
+        assert.equal(
+          missingReplays({
+            ...current,
+            discovery: {
+              revision,
+              buyers: [{ ...capacity, automatic: { ...dated, ...change } }, absent],
+            },
+          }),
+          undefined
+        )
+      }
+      assert.equal(
+        missingReplays({
+          ...current,
+          discovery: { revision, buyers: [{ ...capacity, study: buyers[0].study }, absent] },
+        }),
+        undefined
+      )
+      assert.equal(visible(preset("all")).length, 17)
+    })
     const captured = (change = {}, key = "realized", panels) =>
       observed(
         {
