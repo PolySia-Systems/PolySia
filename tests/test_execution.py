@@ -1143,7 +1143,13 @@ class Execution(TestCase):
     def test_native_acknowledgment_survives_exit_before_terminal_capture(self):
         self.native_settlement("interrupted")
 
-    def native_settlement(self,response):
+    def test_acknowledged_order_disputes_new_terminal_trade(self):
+        self.native_settlement("interrupted",initially_empty=True)
+
+    def test_acknowledged_order_disputes_missing_terminal_trade(self):
+        self.native_settlement("interrupted",initially_empty=False)
+
+    def native_settlement(self,response,*,initially_empty=None):
         from datetime import datetime
         import json
         import httpx
@@ -1211,16 +1217,19 @@ class Execution(TestCase):
                 self.assertEqual(request.url.params.get("asset_id"),"8090")
                 self.assertLess(int(request.url.params["after"]),moment)
                 self.assertGreater(int(request.url.params["before"]),moment)
+            empty = mode in ("empty","inconsistent")
+            balance = "12000000" if mode=="empty" else "6976000" if mode=="cash" else "6975000"
+            receipt = order|dict(status="CANCELED",size_matched="0") if empty else order
             return httpx.Response(200,json={
                 "/public-profile":dict(proxyWallet=wallet),
                 "/auth/derive-api-key":dict(apiKey="fixture",passphrase="fixture",secret="dGVzdA=="),
                 "/auth/api-keys":dict(apiKeys=["fixture"]),
-                "/balance-allowance":dict(balance="6976000" if mode=="cash" else "6975000",allowances={}),
-                "/data/order/"+venue:order|dict(id="0x"+"7"*64 if mode=="wrong" else venue),
-                "/data/trades":dict(data=[trade|dict(match_time=str(moment-9) if mode=="old" else str(moment),
+                "/balance-allowance":dict(balance=balance,allowances={}),
+                "/data/order/"+venue:receipt|dict(id="0x"+"7"*64 if mode=="wrong" else venue),
+                "/data/trades":dict(data=[] if empty else [trade|dict(match_time=str(moment-9) if mode=="old" else str(moment),
                                                         price="0.49" if mode=="corrected" else "0.50")],
-                                    next_cursor="LTE=",limit=100,count=1),
-                "/v2/positions":dict(data=[] if mode=="late" else [position],
+                                    next_cursor="LTE=",limit=100,count=0 if empty else 1),
+                "/v2/positions":dict(data=[] if empty or mode=="late" else [position],
                                     pagination=dict(has_more=False,next_cursor=None)),
             }[path])
         factory = httpx.AsyncClient
@@ -1250,6 +1259,39 @@ class Execution(TestCase):
                 return worker.reconcile(execution_host.Host().receiver(worker.subject),intent)
             desk.recover(peer,desk.ReconcileOrder(subject=subject,intent=intent,operation=ref(),
                          action="reconcile",mandate=peer.grant.reference),provider=provider,active=lambda:True)
+        if initially_empty is not None:
+            from polysia import execution_recovery
+            initial = "empty" if initially_empty else "complete"
+            for mode in (initial,initial):
+                reload()
+            with connect() as db:
+                original = run.latest_link(db,subject,intent)
+                self.assertEqual(run.original(db,recorded,intent)[0],"closed")
+                self.assertEqual(len(original["result"]["fills"]),int(not initially_empty))
+            # An unrelated id or a contradictory balance cannot corroborate a new terminal set.
+            for mode in ("wrong", "cash" if initially_empty else "inconsistent"):
+                with self.assertRaises((run.Withheld,run.WorkspaceError)):
+                    reload()
+                with connect() as db:
+                    self.assertEqual(run.original(db,recorded,intent)[0],"closed")
+            mode = "complete" if initially_empty else "empty"
+            for _ in range(2):
+                with self.assertRaises(run.Withheld):
+                    reload()
+            with connect() as db:
+                self.assertEqual(run.original(db,recorded,intent)[0],"disputed")
+                self.assertTrue(run.check_conflict(run.conflict(db,intent),approved))
+                self.assertEqual(run.latest_link(db,subject,intent),original)
+                item, = [v for v in execution_recovery.ledger(db)["intents"] if v["id"]==intent]
+                events = [v for v, in db.execute("""SELECT evidence FROM execution_events
+                    WHERE intent=%s AND evidence->>'kind'<>'approved' ORDER BY seq""",(intent,))]
+            for kind,n in (("dispatch",1),("native",1),("conflict",1),("settled",int(not initially_empty))):
+                self.assertEqual(sum(e["kind"]==kind for e in events),n)
+            self.assertEqual(execution_recovery.commitment(item,events,{})[0],"disputed")
+            with self.assertRaises(run.Withheld):
+                run.review_immediate(peer,subject,peer.manual("2"),ref())
+            self.assertNotIn(intent,desk.pending())
+            return
         for mode,expected in (("wrong","uncertain"),("old","uncertain"),("cash","settling"),
                               ("late","settling"),("complete","closed"),("repeat","closed")):
             if interrupted and expected=="settling":

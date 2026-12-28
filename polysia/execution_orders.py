@@ -808,10 +808,14 @@ def provider_result(provider, subject, approved, dispatch, native, active):
             "Unconfirmed order trades")
     require(len(positions)<=1 and all(orders.same_condition(p.condition,order["condition"])
             and not p.archived for p in positions), "Ambiguous inventory")
-    recovering = not isinstance(native,NativeLink)
+    # A complete correction can add, replace or remove every previously known fill.
+    # Authenticate that alternative independently, then compare under the wallet lock.
+    expected = orders.native_fills(approved,native.model_dump()) if isinstance(native,NativeLink) else None
+    recovering = expected is None or expected.keys()!={leg.trade for leg in legs}
     if recovering:
-        native = acknowledged_result(approved,dispatch,native,report,legs)
-    expected = orders.native_fills(approved,native.model_dump())
+        ack = NativeAcknowledgment.model_validate(native.model_dump(exclude={"result","cancelled"}))
+        native = acknowledged_result(approved,dispatch,ack,report,legs)
+        expected = orders.native_fills(approved,native.model_dump())
     matches = []
     change = quantity = D(0)
     for leg in legs:
@@ -924,10 +928,10 @@ def reconcile(peer, subject, mandate, identity, *, operation=None, evidence=None
             if not previous:
                 # Locked and atomic with independently checked posting. A late capture wins if already present.
                 orders.record(db,recorded.wallet,"native:"+identity,dict(kind="native",**native.model_dump()),identity)
-            elif previous!=native.model_dump():
-                require(orders.native_fills(approved,previous)==orders.native_fills(approved,native.model_dump()),
-                        "Conflicting late adapter receipt")
+            elif orders.native_fills(approved,previous)==orders.native_fills(approved,native.model_dump()):
                 native = NativeLink.model_validate(previous)
+            # A different authenticated terminal set must reach post_readback. Its
+            # savepoint preserves the original and commits a hard dispute on conflict.
         result = orders.post_readback(db,recorded,identity,approved,reply,operation,
                                       native=native.model_dump(),transactions=transactions)
     if isinstance(result,orders.Withheld):

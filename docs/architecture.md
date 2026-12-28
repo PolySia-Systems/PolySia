@@ -140,7 +140,7 @@ Position ledger folds settled activity by original grant/wallet/reviewed revisio
 
 Account labels may change while a receipt is outstanding. Reconciliation checks the current readable connection against the original wallet, lifetime, session, operation and mandate under the wallet lock. A later local revision on that grant may read the result. Post against the original approval. New dispatch still requires the reviewed revision. Only a proven expired, unsent reservation in the same writer generation can retire through this check.
 
-[Stopped recovery](recovery.md): old authority inert; verify original grant/control sequence/route/clock and applicable ceiling at approval/dispatch, later tightening preserves obligations, small settlement doesn't excuse excess reservation. Only delegated host pause, blocks increases not permitted reductions/reconciliation; verify original postings/prior restores, preserve holds and isolate siblings. Supplied release no signing/funded path.
+[Stopped recovery](recovery.md) keeps old authority inert. Verify the original grant, control sequence, route, clock and applicable ceiling at approval and dispatch. Later tightening preserves obligations. A small settlement cannot excuse an excessive reservation. A delegated host pause blocks increases and preserves permitted reductions and reconciliation. Verify original postings and prior restores, preserve holds and isolate siblings. The native signing path requires a separately bound Live installation, a prepared signer and fresh owner approval. A restore grants none of these.
 
 ## Decision rights
 
