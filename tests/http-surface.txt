@@ -1,10 +1,12 @@
 GET /api/connections
+GET /api/diagnostics
 GET /api/draft-receipt
 GET /api/explore-board
 GET /api/explore-detail
 GET /api/explore-sample
 GET /api/explore-search
 GET /api/explore-wallet
+GET /api/host
 GET /api/joint-list
 GET /api/joint-period
 GET /api/joint-report
@@ -19,6 +21,8 @@ GET /api/run
 GET /api/run-export
 GET /api/runs
 GET /api/selection-review
+GET /api/send-control
+GET /api/settings
 GET /api/supervision
 GET /api/watch-positions
 GET /api/watch-view
@@ -60,6 +64,7 @@ POST /api/resume
 POST /api/selection
 POST /api/selection-budget
 POST /api/selection-edit
+POST /api/send-control
 POST /api/settings
 POST /api/sign-in
 POST /api/sign-out

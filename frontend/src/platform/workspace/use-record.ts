@@ -8,7 +8,8 @@ export function useRecord<T extends { revision: number }>(
   current: T,
   fields: readonly (keyof T)[],
   send: (input: T) => Promise<T | void>,
-  select: (data: ResearchWorkspace) => T | undefined
+  select: (data: ResearchWorkspace) => T | undefined,
+  read?: () => Promise<T>
 ) {
   const client = useQueryClient()
   const [edit, setEdit] = useState<{ base: T; typed: T }>()
@@ -42,7 +43,7 @@ export function useRecord<T extends { revision: number }>(
       denied ? "Revision conflict. Loading the saved values…" : "Checking the saved record…"
     )
     try {
-      const actual = verified ?? select(await readBack(client))
+      const actual = verified ?? (read ? await read() : select(await readBack(client)))
       if (!actual || actual.revision < value.revision) throw new Error()
       const same = fields.every((key) => actual[key] === value[key])
       if (actual.revision === value.revision) {

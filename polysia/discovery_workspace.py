@@ -1,6 +1,7 @@
 """Saved selections, preferences and consistent workspace readback."""
 
-from datetime import datetime
+from contextlib import nullcontext
+from datetime import UTC, datetime
 import re
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -57,11 +58,28 @@ def saved_selections(db):
     return result
 
 
+def settings(db):
+    period, revision, prefs = db.execute("SELECT period,revision,preferences FROM discovery_settings "
+                                         "WHERE singleton").fetchone()
+    if "discovery_layout" in prefs:
+        prefs["discovery_layout"] = stored_layout(prefs["discovery_layout"])
+    return dict(period=period, revision=revision, preferences=prefs)
+
+
+def read_settings():
+    with connect() as db:
+        db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        current = settings(db)
+        change, = db.execute("SELECT change_record FROM discovery_settings WHERE singleton").fetchone()
+        if change:
+            current["change"] = change
+        return current
+
+
 def workspace():
     with connect() as db:
         db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-        period, settings_revision, prefs = db.execute("SELECT period,revision,preferences FROM discovery_settings "
-                                                       "WHERE singleton").fetchone()
+        defaults = settings(db)
         instance = database_instance(db)
         drafts = saved_drafts(db, instance)
         linked_runs = list(projected(db, LinkedRun, """
@@ -73,9 +91,7 @@ def workspace():
             WHERE r.config->>'mode'='shadow' AND r.config->>'source' IN ('public','replay')
             ORDER BY start_ms DESC, r.id
         """))
-        if "discovery_layout" in prefs:
-            prefs["discovery_layout"] = stored_layout(prefs["discovery_layout"])
-        return dict(period=period, revision=settings_revision, preferences=prefs, selections=saved_selections(db),
+        return dict(**defaults, selections=saved_selections(db),
                     drafts=drafts, linked_runs=linked_runs)
 
 
@@ -185,7 +201,7 @@ def edit_selection(body):
         return row
 
 
-def update_settings(body):
+def update_settings(body, *, authorize=nullcontext):
     if set(body) - {"period","preferences","revision"} or not ("period" in body or "preferences" in body):
         raise WorkspaceError(Failure.INVALID, "Supply the changed preferences and current revision.")
     revision = revision_value(body.get("revision"))
@@ -207,6 +223,8 @@ def update_settings(body):
         if "discovery_layout" in prefs:
             views = stored_layout(current[1].get("discovery_layout"))
             prefs["discovery_layout"] = stored_layout(views | updates.get("discovery_layout", {}))
+        if prefs["operations_refresh"] not in ("normal", "reduced"):
+            raise WorkspaceError(Failure.INVALID, "Choose an Operations refresh interval.")
         if prefs["table_spacing"] not in ("auto", "standard", "compact"):
             raise WorkspaceError(Failure.INVALID, "Choose a supported table spacing.")
         for field in ("budget_usd","entry_usd"):
@@ -219,6 +237,15 @@ def update_settings(body):
             ZoneInfo(prefs["time_zone"])
         except (ValueError,TypeError,ZoneInfoNotFoundError):
             raise WorkspaceError(Failure.INVALID, "Choose a recognized IANA display time zone.")
-        db.execute("UPDATE discovery_settings SET period=%s,preferences=%s,revision=revision+1 WHERE singleton",
-                   (period,Jsonb(prefs)))
+        keys = [key for key, value in prefs.items() if current[1].get(key) != value]
+        if period != current[0]:
+            keys.append("period")
+        if not keys:
+            return dict(period=period, revision=revision, preferences=prefs)
+        previous = dict(period=current[0], revision=revision, preferences=current[1])
+        with authorize():
+            change = dict(previous=previous, keys=sorted(keys), changed_at=datetime.now(UTC).isoformat())
+            db.execute("""UPDATE discovery_settings SET period=%s,preferences=%s,revision=revision+1,
+                       change_record=%s WHERE singleton""", (period,Jsonb(prefs),Jsonb(change)))
+            db.commit()
         return dict(period=period,revision=revision+1,preferences=prefs)

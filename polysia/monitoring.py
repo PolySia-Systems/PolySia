@@ -1,4 +1,4 @@
-"""Optional OTLP composition for the two long-lived processes in a Shadow installation."""
+"""Optional OTLP composition for the two long-lived processes in an installation."""
 
 import json
 import os
@@ -40,8 +40,9 @@ def enable(service):
         from opentelemetry.sdk.trace import TracerProvider
         from opentelemetry.sdk.trace.export import BatchSpanProcessor
 
+        from polysia.foundation import live_profile
         resource = Resource({"service.name": service, "service.version": diagnostics.RELEASE or "working-copy",
-                             "deployment.environment.name": config["project"], "polysia.mode": "shadow"})
+                             "deployment.environment.name": config["project"], "polysia.mode": "live" if live_profile() else "shadow"})
         # The local operator marker chooses no destination, HTTP headers, resource attributes or scope.
         base = "http://polysia-otlp:4318/v1/"
         options = dict(max_queue_size=128, max_export_batch_size=32, schedule_delay_millis=2000)

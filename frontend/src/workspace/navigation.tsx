@@ -1,6 +1,6 @@
 import { ThemeSwitch } from "./page-tools"
 import { Button, buttonVariants } from "@/components/ui/button"
-import { exitWorkspace, useSession } from "@/platform/preferences/session"
+import { exitWorkspace, useSession, useRuntime } from "@/platform/preferences/session"
 import signal from "../../../brand/signal.svg"
 import type { LucideIcon } from "lucide-react"
 import { useLayoutEffect, type MouseEvent } from "react"
@@ -95,6 +95,9 @@ export function Navigation<T extends string>({
 }) {
   const { mode, collapsed, setOpen } = useSidebar()
   const session = useSession()
+  const runtime = useRuntime(session.active)
+  const service = runtime.isError ? undefined : runtime.data
+  const operations = items.find((item) => item.id === "operations")
   const themeInHeader = !tabSettings && !hasTools
   const location = items.find((item) => item.id === route)!.label
   useLayoutEffect(() => setOpen(false), [route, setOpen])
@@ -157,10 +160,18 @@ export function Navigation<T extends string>({
         {group("Research")}
         {group("Simulations")}
         {group("Workspace")}
-        {session.active && (
-          <p className="text-caption text-muted-foreground">
+        {session.active && operations && (
+          <a
+            className="text-caption text-muted-foreground wrap-anywhere min-h-target"
+            href={href(operations.id)}
+            onClick={(event) => follow(event, () => navigate(operations.id))}
+          >
             PolySia v{session.version} · {session.target?.slice(-8)}
-          </p>
+            <br />
+            NautilusTrader {service?.release.packages["nautilus-trader"] ?? "unknown"}
+            <br />
+            Matching {service?.matching ?? "unverified"} · Details
+          </a>
         )}
         {session.active && (
           <Button

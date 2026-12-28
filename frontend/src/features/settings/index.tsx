@@ -8,6 +8,10 @@ import { useDefaults } from "./state/use-settings"
 import { modes, type DisplayAppearance } from "@/domain/preferences"
 import { ChoiceMenu } from "@/components/controls"
 import { Sun, Moon } from "lucide-react"
+import { editable, guidance, initialPreferences, refreshRates } from "@/domain/preferences"
+import { download } from "@/platform/format/download"
+import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible"
+import { utc } from "@/platform/format/time"
 import { Preferences } from "./ui/preferences"
 
 export default function Settings({
@@ -84,6 +88,109 @@ export default function Settings({
         </Alert>
       )}
       <Preferences state={defaults} />
+      <Card as="section" className="p-5">
+        <Collapsible
+          onOpenChange={(open) => {
+            if (open && !defaults.changeRecord) void defaults.refresh()
+          }}
+        >
+          <CollapsibleTrigger>Advanced · Saved settings and recovery</CollapsibleTrigger>
+          <CollapsibleContent className="grid gap-3 text-sm wrap-anywhere">
+            <p>
+              Workspace revision {defaults.current.revision}. This tab uses {theme.shown}
+              {theme.override
+                ? " from a tab override"
+                : defaults.current.appearance === "system"
+                  ? " from the operating system"
+                  : " from the workspace"}
+              . Operations refreshes every {refreshRates[defaults.current.operations_refresh]} while
+              open.
+            </p>
+            {defaults.changeRecord && (
+              <p>
+                Last change {utc(defaults.changeRecord.changed_at)} ·{" "}
+                {defaults.changeRecord.keys.join(", ")}
+              </p>
+            )}
+            <dl className="grid gap-2">
+              {editable.map((key) => {
+                const meta = guidance(key)
+                return (
+                  <div key={key} className="border-t py-2 grid gap-1">
+                    <dt className="font-medium">{meta.unit}</dt>
+                    <dd>
+                      Saved {defaults.current[key]} · Shipped {initialPreferences[key]} ·{" "}
+                      {meta.timing}
+                    </dd>
+                    <dd>
+                      {defaults.changeRecord?.keys.includes(key)
+                        ? "Changed in this revision"
+                        : defaults.current.revision === 0
+                          ? "Initial workspace"
+                          : "Earlier value · original source unverified"}
+                    </dd>
+                  </div>
+                )
+              })}
+            </dl>
+            <p>
+              Restoring fills this form for review. Saved research columns, existing drafts, limits
+              and active terms stay unchanged.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                variant="outline"
+                disabled={
+                  !defaults.changeRecord || defaults.dirty || defaults.busy || defaults.restoring
+                }
+                onClick={defaults.recall}
+              >
+                Review previous defaults
+              </Button>
+              <Button
+                variant="outline"
+                onClick={() => {
+                  const values = (
+                    [
+                      "appearance",
+                      "operations_refresh",
+                      "period",
+                      "table_spacing",
+                      "time_zone",
+                    ] as const
+                  ).map((key) => ({
+                    key,
+                    value: defaults.current[key],
+                    shipped: initialPreferences[key],
+                    meaning: guidance(key).unit,
+                  }))
+                  download(
+                    new Blob(
+                      [
+                        JSON.stringify(
+                          {
+                            version: 1,
+                            scope: "Display and rankings",
+                            revision: defaults.current.revision,
+                            edit: "Settings > Display & rankings",
+                            values,
+                          },
+                          null,
+                          2
+                        ),
+                      ],
+                      { type: "application/json" }
+                    ),
+                    "polysia-settings.json"
+                  )
+                }}
+              >
+                Download display settings
+              </Button>
+            </div>
+          </CollapsibleContent>
+        </Collapsible>
+      </Card>
       <section className="grid gap-3">
         <h2>Reviewed choices</h2>
         <p>Changes apply to new runs after review. Active strategies keep their original terms.</p>

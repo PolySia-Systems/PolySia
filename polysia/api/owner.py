@@ -7,13 +7,14 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 import fcntl
 import hashlib
+from ipaddress import ip_address
 import json
 import os
 from pathlib import Path
 import re
 import secrets
 from tempfile import NamedTemporaryFile
-from time import monotonic
+from time import monotonic, time
 from typing import Annotated, Literal
 
 from pydantic import Field
@@ -90,6 +91,10 @@ class Owner:
         self.directory = directory
         self.sessions = {}
         with locked(directory) as state:
+            # The protected launcher can inspect this non-secret marker while stopped.
+            with NamedTemporaryFile(dir=directory, delete=False) as marker:
+                marker.write(installation.encode("ascii"))
+            os.replace(marker.name, directory / "installation")
             state.clear()
             state.update(installation=installation, generation=secrets.token_hex(16))
 
@@ -133,10 +138,52 @@ class Owner:
         self.sessions.clear()
 
 
+class HostObservation(Strict):
+    observed: int | None
+    ipv4: str | None
+    ipv6: str | None
+    worker_revision: str | None
+    uptime_seconds: int | None
+    disk_free: int | None
+    memory_available: int | None
+
+
+HOST_SAMPLE = Path("/dev/shm/polysia-host")
+
+
+def host_observation(installation, path=HOST_SAMPLE):
+    try:
+        with path.open("rb") as stream:
+            raw = json.loads(stream.read(1025))
+        if raw.pop("installation") == installation and 0 <= time()-raw["observed"] < 3600:
+            for family in (4, 6):
+                value = raw["ipv" + str(family)]
+                if value is not None and ip_address(value).version != family:
+                    raise ValueError
+            return HostObservation.model_validate(raw)
+    except (OSError, KeyError, TypeError, ValueError):
+        pass
+    return HostObservation(observed=None, ipv4=None, ipv6=None, worker_revision=None,
+                           uptime_seconds=None, disk_free=None, memory_available=None)
+
+
+def publish_host(data):
+    target = data.pop("installation")
+    with locked(DIRECTORY, write=False) as state:
+        if state.get("installation") != target:
+            raise ValueError("Host observation is for another installation.")
+        sample = HostObservation.model_validate(data)
+        with NamedTemporaryFile(dir=HOST_SAMPLE.parent, delete=False) as file:
+            file.write(json.dumps(dict(sample.model_dump(), installation=target)).encode())
+        os.replace(file.name, HOST_SAMPLE)
+
+
 if __name__ == "__main__":
     import sys
 
-    if sys.argv[1:] == ["revoke"]:
+    if sys.argv[1:] == ["observe"]:
+        publish_host(json.loads(sys.stdin.buffer.read(1025)))
+    elif sys.argv[1:] == ["revoke"]:
         issue(reset=True)
         print("Workspace sessions revoked. Trading grants and pending orders are unchanged.")
     elif sys.argv[1:] == ["issue"]:

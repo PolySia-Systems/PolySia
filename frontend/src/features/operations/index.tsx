@@ -9,20 +9,25 @@ import { Alert } from "@/components/ui/alert"
 import { nextAction } from "@/domain/signals"
 import { useOperations } from "./state/use-operations"
 import { Limits } from "./ui/limits"
+import { Protection, PrivateEvidence } from "./ui/protection"
 import { Maintenance } from "./ui/maintenance"
 
 export default function Operations({
   active,
+  reduced = false,
+  installed = false,
   openRun,
   openShared,
   wallets,
 }: {
   wallets: VisitLink
   active: boolean
+  reduced?: boolean
+  installed?: boolean
   openRun: (id: string) => void
   openShared: (id: string) => void
 }) {
-  const s = useOperations(active)
+  const s = useOperations(active, reduced, installed)
   const health = s.health.data
   const geo = s.geo.data
   const slots = s.slots.data
@@ -80,6 +85,7 @@ export default function Operations({
           Refresh status
         </Button>
       </div>
+      {installed && !s.moved && <Protection state={s} />}
       {s.degraded && (
         <Alert>
           Some application diagnostics may be missing. Check collection and the worker separately.
@@ -300,6 +306,7 @@ export default function Operations({
             </Collapsible>
           </Card>
           {!s.moved && <Limits control={s.limits} />}
+          {installed && !s.moved && <PrivateEvidence state={s} />}
           <Maintenance state={s} />
         </div>
       </div>

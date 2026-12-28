@@ -2,7 +2,8 @@
 
 import asyncio
 import os
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import asynccontextmanager
+from functools import partial
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, FastAPI, Request, Response, HTTPException as Refusal
@@ -25,7 +26,7 @@ from polysia import (
 from polysia.api import accounts, models, owner, read_controls, research, runs, shared, wallets
 from polysia import shadow_match_worker
 from polysia.errors import EngineUnavailable
-from polysia.api.boundary import Diagnostic, ERRORS, Operation, operation, unmatched
+from polysia.api.boundary import Diagnostic, ERRORS, Operation, operation, owner_commit, unmatched
 from polysia.initialize import initialize_schema
 from polysia.value_types import Strict
 
@@ -165,6 +166,26 @@ def restriction(refresh: Literal["1"] = None):
                 checked_at=datetime.now(UTC).isoformat())
 
 
+class RecentDiagnostics(Strict):
+    entries: list[Diagnostic]
+    truncated: bool
+    degraded: bool
+
+
+@operations.get("/api/diagnostics", **operation("recentDiagnostics", response_model=RecentDiagnostics))
+def recent_diagnostics(request: Request):
+    if not request.app.state.installed:
+        raise Refusal(403)
+    return diagnostics.recent()
+
+
+@operations.get("/api/host", **operation("hostObservation", response_model=owner.HostObservation))
+def host_observation(request: Request):
+    if not request.app.state.installed:
+        raise Refusal(403)
+    return owner.host_observation(request.app.state.owner.installation)
+
+
 def maintenance_holds():
     with foundation.connect() as db:
         return release_request.maintenance_holds(db)
@@ -182,18 +203,8 @@ def release_status():
 
 @operations.post("/api/release-request", **operation("requestRelease", "save", response_model=AcceptedRequest))
 def request_release(body: ReleaseRequest, request: Request):
-    @contextmanager
-    def authorize():
-        if not request.app.state.installed:
-            yield
-            return
-        access = request.app.state.owner
-        with owner.locked(access.directory, write=False):
-            if not access.verify(request.headers, fresh=True):
-                raise Refusal(403)
-            yield
-
-    return release_request.request(body.model_dump(), check=maintenance_holds, authorize=authorize)
+    return release_request.request(body.model_dump(), check=maintenance_holds,
+                                   authorize=partial(owner_commit, request, fresh=True))
 
 
 @operations.post(

@@ -4,10 +4,22 @@ import { useQuery } from "@tanstack/react-query"
 import { useAction, refused } from "@/platform/workspace/action"
 import { nextAction, scanSeconds } from "@/domain/signals"
 import { readers } from "@/platform/workspace/readers"
-import { readiness, release, request, locationCheck, diagnostic } from "../data/status"
+import { readiness } from "@/platform/workspace/readiness"
+import {
+  readControl,
+  changeControl,
+  hostDetails,
+  incidents,
+  type SendCommand,
+  release,
+  request,
+  locationCheck,
+  diagnostic,
+} from "../data/status"
 import { transfer } from "../data/transfer"
 
-export function useOperations(active: boolean) {
+export function useOperations(active: boolean, reduced: boolean, installed: boolean) {
+  const interval = reduced ? 60000 : 30000
   const limits = useLimits(active)
   const [tick, update] = useState(() => performance.now())
   useEffect(() => {
@@ -27,15 +39,44 @@ export function useOperations(active: boolean) {
     ...shared,
     queryKey: ["health"],
     queryFn: ({ signal }) => readiness(signal),
-    refetchInterval: 30000,
+    refetchInterval: interval,
+  })
+  const control = useQuery({
+    ...shared,
+    enabled: active && installed,
+    queryKey: ["send-control"],
+    queryFn: ({ signal }) => readControl(signal),
+    refetchInterval: interval,
+  })
+  const host = useQuery({
+    enabled: false,
+    queryKey: ["host-details"],
+    gcTime: 0,
+    queryFn: ({ signal }) => hostDetails(signal),
+    retry: false,
+  })
+  const history = useQuery({
+    enabled: false,
+    queryKey: ["recent-diagnostics"],
+    queryFn: ({ signal }) => incidents(signal),
+    retry: false,
+  })
+  const [attempted, setAttempted] = useState<SendCommand>()
+  const protect = useAction(async (change: SendCommand) => {
+    setAttempted(change)
+    try {
+      await changeControl(change)
+    } finally {
+      await control.refetch()
+    }
   })
   const notice = useQuery({
     ...shared,
     queryKey: ["releaseStatus"],
     queryFn: ({ signal }) => release(signal),
-    refetchInterval: 30000,
+    refetchInterval: interval,
   })
-  const slots = useQuery({ ...readers, enabled: active, refetchInterval: 30000 })
+  const slots = useQuery({ ...readers, enabled: active, refetchInterval: interval })
   const geo = useQuery({
     ...shared,
     queryKey: ["restriction"],
@@ -171,6 +212,11 @@ export function useOperations(active: boolean) {
     }
   })
   return {
+    control,
+    attempted,
+    protect,
+    host,
+    history,
     limits,
     health,
     notice,

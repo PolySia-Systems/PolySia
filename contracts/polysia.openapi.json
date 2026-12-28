@@ -1988,6 +1988,37 @@
         "title": "ChangeSearch",
         "type": "object"
       },
+      "ChangeSendControl": {
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "format": "uuid",
+            "title": "Command",
+            "type": "string"
+          },
+          "revision": {
+            "minimum": 0.0,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "state": {
+            "enum": [
+              "open",
+              "entries_paused",
+              "halted"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "revision",
+          "command"
+        ],
+        "title": "ChangeSendControl",
+        "type": "object"
+      },
       "Channel": {
         "additionalProperties": false,
         "properties": {
@@ -6025,6 +6056,99 @@
         "title": "Holding",
         "type": "object"
       },
+      "HostObservation": {
+        "additionalProperties": false,
+        "properties": {
+          "disk_free": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disk Free"
+          },
+          "ipv4": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ipv4"
+          },
+          "ipv6": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ipv6"
+          },
+          "memory_available": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Available"
+          },
+          "observed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observed"
+          },
+          "uptime_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uptime Seconds"
+          },
+          "worker_revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Worker Revision"
+          }
+        },
+        "required": [
+          "observed",
+          "ipv4",
+          "ipv6",
+          "worker_revision",
+          "uptime_seconds",
+          "disk_free",
+          "memory_available"
+        ],
+        "title": "HostObservation",
+        "type": "object"
+      },
       "IgnoredSale": {
         "additionalProperties": false,
         "description": "Frozen replay notice for a leader followed only by hold strategies.",
@@ -9099,6 +9223,23 @@
               "unit": "USD per entry including costs"
             }
           },
+          "operations_refresh": {
+            "enum": [
+              "normal",
+              "reduced"
+            ],
+            "title": "Operations Refresh",
+            "type": "string",
+            "x-setting": {
+              "category": "preference",
+              "default": "Unchanged",
+              "operation": "apply preference",
+              "owner": "Settings",
+              "scope": "workspace",
+              "timing": "After save",
+              "unit": "Operations refresh interval"
+            }
+          },
           "policy": {
             "enum": [
               "hold_to_resolution",
@@ -9174,6 +9315,15 @@
           "entry_usd": {
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
             "title": "Entry Usd",
+            "type": "string"
+          },
+          "operations_refresh": {
+            "default": "normal",
+            "enum": [
+              "normal",
+              "reduced"
+            ],
+            "title": "Operations Refresh",
             "type": "string"
           },
           "policy": {
@@ -10396,6 +10546,33 @@
         "exclusiveMaximum": 3900000000000.0,
         "exclusiveMinimum": 0.0,
         "type": "integer"
+      },
+      "RecentDiagnostics": {
+        "additionalProperties": false,
+        "properties": {
+          "degraded": {
+            "title": "Degraded",
+            "type": "boolean"
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/Diagnostic"
+            },
+            "title": "Entries",
+            "type": "array"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "entries",
+          "truncated",
+          "degraded"
+        ],
+        "title": "RecentDiagnostics",
+        "type": "object"
       },
       "ReconcileOrder": {
         "additionalProperties": false,
@@ -13383,6 +13560,50 @@
         "title": "SelectionReceipt",
         "type": "object"
       },
+      "SendControl": {
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Command"
+          },
+          "revision": {
+            "minimum": 0.0,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "since_ms": {
+            "minimum": 0.0,
+            "title": "Since Ms",
+            "type": "integer"
+          },
+          "state": {
+            "enum": [
+              "open",
+              "entries_paused",
+              "halted"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "revision",
+          "command",
+          "since_ms"
+        ],
+        "title": "SendControl",
+        "type": "object"
+      },
       "SessionLimit": {
         "additionalProperties": false,
         "description": "Expiring operator scope for one wallet session and a finite list of outcomes.",
@@ -13520,6 +13741,66 @@
           "preferences"
         ],
         "title": "Settings",
+        "type": "object"
+      },
+      "SettingsChange": {
+        "additionalProperties": false,
+        "properties": {
+          "changed_at": {
+            "title": "Changed At",
+            "type": "string"
+          },
+          "keys": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Keys",
+            "type": "array"
+          },
+          "previous": {
+            "$ref": "#/components/schemas/Settings"
+          }
+        },
+        "required": [
+          "previous",
+          "changed_at",
+          "keys"
+        ],
+        "title": "SettingsChange",
+        "type": "object"
+      },
+      "SettingsRead": {
+        "additionalProperties": false,
+        "properties": {
+          "change": {
+            "$ref": "#/components/schemas/SettingsChange"
+          },
+          "period": {
+            "enum": [
+              "day",
+              "week",
+              "month",
+              "all"
+            ],
+            "title": "Period",
+            "type": "string"
+          },
+          "preferences": {
+            "$ref": "#/components/schemas/Preferences"
+          },
+          "revision": {
+            "maximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "period",
+          "revision",
+          "preferences"
+        ],
+        "title": "SettingsRead",
         "type": "object"
       },
       "ShadowBook": {
@@ -17236,6 +17517,70 @@
         "x-effect": "read"
       }
     },
+    "/api/diagnostics": {
+      "get": {
+        "operationId": "recentDiagnostics",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecentDiagnostics"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-PolySia-Reference": {
+                "$ref": "#/components/headers/Reference"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "414": {
+            "$ref": "#/components/responses/Problem414"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Problem502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "Recent Diagnostics",
+        "tags": [
+          "Browser"
+        ],
+        "x-access": "loopback",
+        "x-effect": "read"
+      }
+    },
     "/api/draft": {
       "post": {
         "operationId": "draft",
@@ -18144,6 +18489,70 @@
         ],
         "x-access": "loopback",
         "x-effect": "capture"
+      }
+    },
+    "/api/host": {
+      "get": {
+        "operationId": "hostObservation",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostObservation"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-PolySia-Reference": {
+                "$ref": "#/components/headers/Reference"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "414": {
+            "$ref": "#/components/responses/Problem414"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Problem502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "Host Observation",
+        "tags": [
+          "Browser"
+        ],
+        "x-access": "loopback",
+        "x-effect": "read"
       }
     },
     "/api/joint-forward-start": {
@@ -21174,7 +21583,208 @@
         "x-effect": "read"
       }
     },
+    "/api/send-control": {
+      "get": {
+        "operationId": "sendControl",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SendControl"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-PolySia-Reference": {
+                "$ref": "#/components/headers/Reference"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "414": {
+            "$ref": "#/components/responses/Problem414"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Problem502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "Send Control",
+        "tags": [
+          "Accounts",
+          "Browser"
+        ],
+        "x-access": "loopback",
+        "x-effect": "read"
+      },
+      "post": {
+        "operationId": "changeSendControl",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeSendControl"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SendControl"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-PolySia-Reference": {
+                "$ref": "#/components/headers/Reference"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "414": {
+            "$ref": "#/components/responses/Problem414"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Problem502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "Change Send Control",
+        "tags": [
+          "Accounts",
+          "Browser"
+        ],
+        "x-access": "same-origin",
+        "x-effect": "save"
+      }
+    },
     "/api/settings": {
+      "get": {
+        "operationId": "readPreferences",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsRead"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-PolySia-Reference": {
+                "$ref": "#/components/headers/Reference"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "414": {
+            "$ref": "#/components/responses/Problem414"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Problem502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "Read Preferences",
+        "tags": [
+          "Research",
+          "Browser"
+        ],
+        "x-access": "loopback",
+        "x-effect": "read"
+      },
       "post": {
         "operationId": "settings",
         "requestBody": {
@@ -22467,6 +23077,7 @@
     "appearance": "system",
     "budget_usd": "50.00",
     "entry_usd": "5.00",
+    "operations_refresh": "normal",
     "period": "week",
     "policy": "hold_to_resolution",
     "table_spacing": "auto",

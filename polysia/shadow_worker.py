@@ -87,7 +87,10 @@ def run(cycles=1, *, stopping=None, discretionary=None):
     if not 1 <= cycles <= 24:
         raise ValueError("Choose between one and 24 worker cycles")
     def log(result):
-        print(json.dumps(result, sort_keys=True), flush=True)
+        # Continuous supervision already emits bounded diagnostics. A blocked
+        # stdout must never delay the next scan or the shutdown path.
+        if stopping is None:
+            print(json.dumps(result, sort_keys=True), flush=True)
 
     def observe_research(future):
         try:

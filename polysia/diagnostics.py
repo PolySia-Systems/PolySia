@@ -1,5 +1,6 @@
 """Local request/worker diagnostics. Domain results and durable receipts own correctness."""
 
+from collections import deque
 from contextlib import contextmanager, ExitStack
 from contextvars import ContextVar
 from datetime import UTC, datetime
@@ -64,6 +65,29 @@ ACTIONS = {
 }
 _current = ContextVar("polysia_operation", default=None)
 _queue = Queue(maxsize=128)
+_recent = deque(maxlen=64)
+_history_lock = Lock()
+_evicted = 0
+
+
+def recent():
+    with _history_lock:
+        return dict(entries=list(reversed(_recent)), truncated=bool(_evicted), degraded=_degraded)
+
+
+def remember(sample):
+    global _evicted
+    if sample.reason in {"ok", "idle", "coalesced", "cache_hit"} or sample.scope == "recentDiagnostics":
+        return
+    record = dict(scope=sample.scope, reason=sample.reason, reference=sample.reference,
+                  observed_at=_now(), next_action=ACTIONS[sample.reason])
+    with _history_lock:
+        if len(_recent) == _recent.maxlen:
+            _evicted += 1
+        _recent.append(record)
+
+
+
 _lock = Lock()
 _writer = None
 _degraded = False
@@ -278,5 +302,6 @@ def operation(kind, scope):
         # Frequent successful readiness probes provide no actionable local log.
         if not (sample.scope == "health" and sample.reason == "ok" or
                 sample.scope == "subscription_scan" and sample.reason in {"idle", "ok"}):
+            remember(sample)
             _enqueue(dict(labels, observed_at=_now(), reference=sample.reference,
                           release=RELEASE, elapsed_ms=round(elapsed * 1000, 3), **sample.details, **ids))

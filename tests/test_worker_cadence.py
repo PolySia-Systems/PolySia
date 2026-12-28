@@ -3,7 +3,7 @@ from io import StringIO
 import json
 from threading import Event
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import psycopg
 
@@ -269,6 +269,16 @@ class RollingPolling(unittest.TestCase):
         self.assertEqual(scan.call_count, 5)
         self.assertEqual(wait.call_count, 4)
         attempt.assert_called_once_with(row)
+
+    def test_supervision_never_writes_to_a_full_stdout(self):
+        stopping = Mock()
+        stopping.is_set.side_effect = [False, False, True]
+        with (patch.object(shadow_worker, "subscriptions", side_effect=[psycopg.OperationalError(), []]),
+              patch.object(shadow_worker.shadow_match_worker, "available", return_value=True),
+              patch("builtins.print", side_effect=BlockingIOError()) as output):
+            shadow_worker.run(stopping=stopping)
+        output.assert_not_called()
+        self.assertEqual(stopping.wait.call_count, 2)
 
     def test_invalid_scan_is_not_treated_as_transient(self):
         with (patch.object(shadow_worker, "subscriptions", side_effect=psycopg.ProgrammingError("invalid query")),

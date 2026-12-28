@@ -11,6 +11,8 @@ import type { useDefaults } from "../state/use-settings"
 import { EditActions } from "@/components/edit-actions"
 import {
   periods,
+  refreshRates,
+  editable,
   modes,
   spacingOptions,
   initialPreferences as baseline,
@@ -20,6 +22,7 @@ export function Preferences({ state: s }: { state: ReturnType<typeof useDefaults
     period = p.period
   const saved = s.current
   const resetLabels = {
+    operations_refresh: "Operations refresh · " + refreshRates[baseline.operations_refresh],
     period: "Period · " + periods[baseline.period],
     table_spacing: "Table spacing · " + spacingOptions[baseline.table_spacing],
     appearance: "Appearance · " + modes[baseline.appearance],
@@ -31,6 +34,7 @@ export function Preferences({ state: s }: { state: ReturnType<typeof useDefaults
   const disabled = s.busy || !!s.pending || s.discard
 
   const labels = {
+    operations_refresh: "Operations refresh",
     entry_usd: "Per entry · USD",
     budget_usd: "Budget · USD",
     policy: "Exit",
@@ -39,10 +43,11 @@ export function Preferences({ state: s }: { state: ReturnType<typeof useDefaults
     table_spacing: "Table spacing",
     appearance: "Appearance",
   }
-  type Key = keyof typeof labels
+  type Key = (typeof editable)[number]
   const changes = s.changedFields as Key[]
   const review = useRef<HTMLHeadingElement>(null)
   const fields: Record<Key, string> = {
+    operations_refresh: '[aria-label="Operations refresh"]',
     entry_usd: "#default-entry",
     budget_usd: "#default-budget",
     time_zone: "#zone",
@@ -59,6 +64,8 @@ export function Preferences({ state: s }: { state: ReturnType<typeof useDefaults
       case "entry_usd":
       case "budget_usd":
         return source === p ? (s.amounts.plan?.[key] ?? source[key]) : source[key]
+      case "operations_refresh":
+        return refreshRates[source.operations_refresh]
       case "period":
         return periods[source.period]
       case "policy":
@@ -74,7 +81,7 @@ export function Preferences({ state: s }: { state: ReturnType<typeof useDefaults
   const impact = (key: Key) =>
     key === "appearance"
       ? "Workspace default"
-      : key === "time_zone" || key === "table_spacing"
+      : key === "time_zone" || key === "table_spacing" || key === "operations_refresh"
         ? "Display only"
         : key === "period"
           ? "New rankings"
@@ -190,6 +197,19 @@ export function Preferences({ state: s }: { state: ReturnType<typeof useDefaults
                   Review changes
                 </Button>
               )}
+            </Field>
+            <Field>
+              Operations refresh
+              <ChoiceMenu
+                label="Operations refresh"
+                value={p.operations_refresh}
+                options={refreshRates}
+                disabled={disabled}
+                onChange={(operations_refresh) => s.update({ operations_refresh })}
+              />
+              <p className="text-caption text-muted-foreground">
+                Updates status while Operations is open. Server work continues at its own rate.
+              </p>
             </Field>
             <InputField
               label="Time zone · IANA"

@@ -170,6 +170,23 @@ class OperatorOwnership(unittest.TestCase):
                 ops.main()
             self.launch.assert_called_once()
 
+    def test_private_return_checks_stopped_marker_and_database_before_start(self):
+        target = "a" * 32
+        self.services["app"]["State"]["Running"] = False
+        self.services["shadow-worker"]["State"]["Running"] = False
+        with patch("workspace.small_file", side_effect=lambda cid, path:
+                   target if path.endswith("installation") else self.version if cid == "db" else REVISION), \
+                patch("ops.start") as start:
+            with self.assertRaisesRegex(ops.InstallError, "saved installation"):
+                ops.return_to_installation(PROJECT, "18765", "b" * 32)
+            with self.assertRaisesRegex(ops.InstallError, "Database identity"):
+                ops.return_to_installation(PROJECT, "18765", target)
+            start.assert_not_called()
+            self.effects.assert_not_called()
+            self.read.side_effect = lambda *args: target if "instance_id" in args[-1] else self.docker(*args)
+            ops.return_to_installation(PROJECT, "18765", target)
+            start.assert_called_once_with(PROJECT, "18765", None)
+
     def test_partial_or_unowned_storage_precedes_build_and_start(self):
         self.services.clear()
         self.image = ""
@@ -694,7 +711,7 @@ class UpdaterOwnership(unittest.TestCase):
         (self.old/"polysia/version.txt").write_text("0.1.0")
         files = {key:dict(bytes=1,sha256="0"*64) for key in supply.LIMIT if key!="polysia.json"}
         package = dict(repository=supply.REPOSITORY,version="0.2.0",revision=self.target,
-                       image=self.candidate,protocol=2,schema=15,impact="application-only",files=files)
+                       image=self.candidate,protocol=2,schema=16,impact="application-only",files=files)
         package["from"] = [REVISION]
         supply.validate(package,head,self.old)
         for invalid in (dict(repository="someone/PolySia"), {"from":[self.target]},dict(protocol=1),

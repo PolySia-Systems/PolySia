@@ -361,7 +361,7 @@ def preflight(project, action, port=None, *, observed=None):
         require(image, "The application image is unavailable. Use setup from the matching release.")
     if action in ("setup", "start","prepare","profile","reset"):
         check_update_hold(project, image, services, volumes)
-    if action in ("setup", "running","prepare","profile","reset") and observed is not None:
+    if action in ("setup", "start", "running","prepare","profile","reset") and observed is not None:
         observed.update(services)
     return image
 

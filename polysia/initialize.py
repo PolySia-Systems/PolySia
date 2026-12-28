@@ -7,7 +7,7 @@ from psycopg.types.json import Jsonb
 
 from polysia import discovery_schema, joint_shadow, shadow_store, wallet_bookmarks
 from polysia.foundation import database, storage_status, require_nontrading
-from polysia.storage_schema import DEFAULT_READ_CAPS, INTENT_SCOPE, SCHEMA_VERSION
+from polysia.storage_schema import DEFAULT_READ_CAPS, INTENT_SCOPE, OWNER_CONTROLS, SCHEMA_VERSION, SETTINGS_RECORD
 
 
 def initialize_schema(*, upgrade=False):
@@ -18,15 +18,21 @@ def initialize_schema(*, upgrade=False):
                 require_nontrading()
                 # Only on a stopped, protected copy. Never upgrade from normal startup.
                 versions = db.execute("SELECT revision FROM schema_metadata FOR UPDATE").fetchall()
-                if versions != [(14,)]:
-                    raise RuntimeError("The offline transition requires schema 14.")
+                source = 14 if upgrade is True else upgrade
+                if source not in (14, 15) or versions != [(source,)]:
+                    raise RuntimeError("The offline transition requires the selected source schema.")
                 db.execute("LOCK TABLE account_access, execution_accounts, execution_intents IN ACCESS EXCLUSIVE MODE NOWAIT")
                 if db.execute("""SELECT 1 FROM execution_accounts WHERE NOT stopped
                               UNION ALL SELECT 1 FROM execution_intents
                               WHERE status NOT IN ('closed','withheld') OR reserve<>0 LIMIT 1""").fetchone():
                     raise RuntimeError("Stop execution and reconcile existing work before upgrading.")
-                db.execute(INTENT_SCOPE)
-                db.execute("UPDATE schema_metadata SET revision=%s", (SCHEMA_VERSION,))
+                if source == 14:
+                    db.execute(INTENT_SCOPE)
+                db.execute(SETTINGS_RECORD)
+                db.execute(OWNER_CONTROLS)
+                db.execute("""UPDATE discovery_settings SET preferences =
+                    '{"operations_refresh":"normal"}'::jsonb || preferences""")
+                db.execute("UPDATE schema_metadata SET revision=%s, send_state='halted'", (SCHEMA_VERSION,))
             if not storage_status(db)["ready"]:
                 raise RuntimeError(
                     "Unsupported or incomplete workspace. Check the matching release and recovery tools."
@@ -75,14 +81,15 @@ def initialize_schema(*, upgrade=False):
         shadow_store.create_schema(db)
         joint_shadow.create_schema(db)
         db.execute("CREATE TABLE schema_metadata (revision integer PRIMARY KEY, instance_id uuid NOT NULL DEFAULT gen_random_uuid())")
+        db.execute(OWNER_CONTROLS)
         db.execute("INSERT INTO schema_metadata(revision) VALUES (%s)", (SCHEMA_VERSION,))
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] not in ([], ["--upgrade-from-14"]):
-        sys.exit("Usage: python -m polysia.initialize [--upgrade-from-14]")
+    if sys.argv[1:] not in ([], ["--upgrade-from-14"], ["--upgrade-from-15"]):
+        sys.exit("Usage: python -m polysia.initialize [--upgrade-from-14 | --upgrade-from-15]")
     try:
-        initialize_schema(upgrade=bool(sys.argv[1:]))
+        initialize_schema(upgrade=int(sys.argv[1].split("-")[-1]) if sys.argv[1:] else False)
     except psycopg.Error as error:
         sys.exit(f"Database operation failed ({error.sqlstate or 'connection'}). Check service status and retry.")
     except (ValueError, RuntimeError) as error:

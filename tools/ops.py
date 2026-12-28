@@ -250,6 +250,71 @@ def start(project, port, view):
             "--wait", "--wait-timeout", "90", quiet=bool(view))
 
 
+def host_sample(project, port, target):
+    """Report one local kernel observation over the protected launcher path."""
+    from ipaddress import ip_address
+    from time import time
+    from workspace import preflight, require, small_file
+    services = {}
+    preflight(project, "prepare", port, observed=services)
+    app = services["app"]["Id"]
+    require(re.fullmatch("[a-f0-9]{32}", target) and
+            small_file(app, "/tmp/polysia-owner/installation") == target, "Wrong installation.")
+    facts = dict(installation=target, observed=int(time()), ipv4=None, ipv6=None,
+                 worker_revision=small_file(services["shadow-worker"]["Id"], "/app/polysia/release.txt"),
+                 disk_free=shutil.disk_usage(ROOT).free,
+                 uptime_seconds=int(float(Path("/proc/uptime").read_text().split()[0])),
+                 memory_available=next((int(line.split()[1])*1024 for line in
+                     Path("/proc/meminfo").read_text().splitlines() if line.startswith("MemAvailable:")), None))
+    for family in (4, 6):
+        # Do not probe a remote endpoint or guess among multiple default interfaces.
+        try:
+            def local(*args):
+                return json.loads(subprocess.check_output(["ip", "-j", "-"+str(family), *args],
+                                  timeout=2, stderr=subprocess.DEVNULL))
+            devices = {r["dev"] for r in local("route","show","default") if "dev" in r}
+            if len(devices) != 1:
+                continue
+            addresses = {ip_address(a["local"]) for row in local("address","show","dev",devices.pop())
+                         for a in row["addr_info"] if a.get("scope")=="global"
+                         and not any(a.get(k) for k in ("deprecated","tentative","temporary"))}
+            if len(addresses) == 1:
+                address = addresses.pop()
+                if address.version == family:
+                    facts["ipv"+str(family)] = str(address)
+        except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+            continue
+    subprocess.run(["docker","exec","-i",app,"python","-m","polysia.api.owner","observe"],
+                   input=json.dumps(facts).encode(), timeout=10, check=True)
+
+
+def return_to_installation(project, port, target):
+    """Called under the project claim. Only a previously enrolled Shadow stack may start."""
+    from workspace import preflight, require, small_file, docker
+
+    services = {}
+    preflight(project, "start", port, observed=services)
+    require(re.fullmatch("[a-f0-9]{32}", target) and set(services) == {"db", "app", "shadow-worker"},
+            "Use the original installation shortcut or check the matching release on the host.")
+    app, worker, db = (services[key] for key in ("app", "shadow-worker", "db"))
+    require(small_file(app["Id"], "/tmp/polysia-owner/installation") == target,
+            "The saved installation differs. Check the original host before starting.")
+    require(not app["State"]["Running"] and all(not any(s["State"].get(k)
+            for k in ("Paused", "Restarting", "Dead")) for s in services.values()),
+            "Check the running services and recovery status. No restart requested.")
+    if not db["State"]["Running"]:
+        require(not worker["State"]["Running"], "Inspect the running worker before recovery.")
+        compose(project, "up", "-d", "--no-recreate", "--wait", "--wait-timeout", "90", "db")
+    def verify_database():
+        actual = docker("exec", "--user", "postgres", db["Id"], "psql", "-XqAt",
+                        "-v", "ON_ERROR_STOP=1", "-d", "polysia", "-c",
+                        "SELECT replace(instance_id::text,'-','') FROM public.schema_metadata")
+        require(actual == target, "Database identity differs. Keep the app stopped and inspect recovery.")
+    verify_database()
+    start(project, port, None)
+    verify_database()
+
+
 def verify_install(project, port, revision, state=None):
     from workspace import preflight
     if state is None:
@@ -316,7 +381,10 @@ def returning_command(args, project, port):
         else:
             with phase(view, "Start services and wait for readiness"):
                 revision = check_install(project, port)
-                start(project, port, view)
+                if getattr(args, "installation", None) is not None:
+                    return_to_installation(project, port, args.installation)
+                else:
+                    start(project, port, view)
             with phase(view, "Read workspace identity and protection"):
                 state = status(project, port)
                 if not state["ready"]:
@@ -487,8 +555,12 @@ def main():
         if name == "install":
             command.add_argument("--stable", action="store_true",
                 help="Enable host-managed stable discovery on the selected root-controlled systemd installation.")
+        if name == "start":
+            command.add_argument("--installation", help="Require the saved private shortcut identity before starting.")
         if name == "status":
             command.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
+    observe = sub.add_parser("observe", help="Refresh private host details for the named installation.")
+    observe.add_argument("installation")
     monitoring = sub.add_parser("monitoring", help="Operate the private Grafana companion.")
     owner = sub.add_parser("owner", help="Issue a one-time sign-in code or revoke workspace sessions.")
     owner.add_argument("operation", choices=("issue", "revoke"))
@@ -553,6 +625,9 @@ def dispatch(args, project, port):
                     for label, value in evidence:
                         print(f"{label}  {value}")
             return int(not state["ready"])
+        case "observe":
+            host_sample(project, port, args.installation)
+            present("OK", "Host observation refreshed. Inspect Operations privately.")
         case "owner":
             from workspace import preflight
             preflight(project, "owner", port)

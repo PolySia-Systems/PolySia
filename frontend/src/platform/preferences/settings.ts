@@ -3,14 +3,22 @@ import { useCallback, useLayoutEffect, useState, useRef } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import {
   displayPreferences,
+  preferencesQuery,
   readBack,
   workspaceQuery,
   type ResearchWorkspace,
 } from "@/platform/workspace/query"
 
 type Appearance = ResearchWorkspace["preferences"]["appearance"]
-export function usePreferences() {
-  return useQuery({ ...workspaceQuery, select: displayPreferences })
+export function usePreferences(compact = false) {
+  const full = useQuery({ ...workspaceQuery, enabled: !compact })
+  const narrow = useQuery({ ...preferencesQuery, enabled: compact })
+  const current =
+    narrow.data && (!full.data || narrow.data.revision > full.data.revision)
+      ? narrow.data
+      : full.data
+  const result = compact ? narrow : full
+  return { ...result, data: current && displayPreferences(current) }
 }
 
 function tabAppearance(): Appearance | undefined {
@@ -55,7 +63,7 @@ export function useTabAppearance(data: ReturnType<typeof usePreferences>["data"]
 
 // Do not accept a pre-suspension response as evidence for the returning editor.
 // Background refreshes in an uninterrupted tab stay non-blocking.
-export function useWorkspaceReturn(protectedView: boolean) {
+export function useWorkspaceReturn(protectedView: boolean, compact: boolean) {
   const client = useQueryClient()
   const [state, setState] = useState<"ready" | "checking" | Error>("ready")
   const epoch = useRef(0)
@@ -67,7 +75,11 @@ export function useWorkspaceReturn(protectedView: boolean) {
     pending.current = true
     away.current = false
     setState("checking")
-    void readBack(client).then(
+    const read =
+      compact && !protectedView
+        ? client.fetchQuery({ ...preferencesQuery, staleTime: 0 })
+        : readBack(client)
+    void read.then(
       () => finish("ready"),
       () => finish(new Error("Workspace access could not be verified. Your review is hidden."))
     )
@@ -76,7 +88,7 @@ export function useWorkspaceReturn(protectedView: boolean) {
       pending.current = false
       setState(next)
     }
-  }, [client])
+  }, [client, compact, protectedView])
   useLayoutEffect(() => {
     function suspend() {
       if (away.current) return

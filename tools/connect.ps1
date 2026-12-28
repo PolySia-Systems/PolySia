@@ -78,7 +78,24 @@ try {
     if ($tunnel.HasExited -or !$listener -or $listener.OwningProcess -ne $tunnel.Id) {
         throw 'The verified SSH connection is unavailable.'
     }
-    $target = Get-WorkspaceIdentity
+    try {
+        $target = Get-WorkspaceIdentity
+    } catch {
+        if ($VerifyOnly -or !$Installation -or $tunnel.HasExited -or
+            $Project -cnotmatch '\A[a-z0-9][a-z0-9_-]{0,40}\z' -or
+            $Installation -cnotmatch '\A[0-9a-f]{32}\z') { throw }
+        $choice = [Windows.Forms.MessageBox]::Show(
+            "Cannot reach workspace $($Installation.Substring(24)) on $Server. Try starting its stopped Shadow services? " +
+            "This can resume supervised simulations. Live stays disabled. Choose No to leave services unchanged.",
+            'Recover private access', 'YesNo', 'Warning', 'Button2')
+        if ($choice -ne 'Yes') { return }
+        $command = "cd /opt/$Project/current && POLYSIA_PROJECT=$Project POLYSIA_PORT=$Port python3 tools/ops.py start --installation $Installation"
+        & $ssh @common -o ClearAllForwardings=yes $Server $command
+        if ($LASTEXITCODE -ne 0 -or $tunnel.HasExited) {
+            throw 'Start unconfirmed. Check Operations or the protected host status before retrying.'
+        }
+        $target = Get-WorkspaceIdentity
+    }
     if ($target -cnotmatch '^[a-f0-9]{32}$' -or ($Installation -and $target -cne $Installation)) {
         throw 'The installation changed. Verify the destination before reconnecting.'
     }
@@ -101,6 +118,10 @@ try {
     do {
         if ($tunnel.HasExited -or (Get-WorkspaceIdentity) -cne $target) {
             throw 'The verified tunnel ended. Reopen the original private connection.'
+        }
+        if ($Project -cmatch '\A[a-z0-9][a-z0-9_-]{0,40}\z') {
+            # Host facts are optional and cannot prevent sign-in.
+            & $ssh @common -o ClearAllForwardings=yes $Server env "POLYSIA_PROJECT=$Project" "POLYSIA_PORT=$Port" python3 "/opt/$Project/current/tools/ops.py" observe $target *> $null
         }
         $issued = & $ssh @common -o ClearAllForwardings=yes $Server docker exec "$Project-app-1" python -m polysia.api.owner issue
         if ($LASTEXITCODE -ne 0 -or $issued -isnot [string] -or $issued -cnotmatch "^$target ([0-9a-f]{16})$") {

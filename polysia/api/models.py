@@ -531,7 +531,11 @@ class Selection(SelectionReceipt):
     first_budget_review: BudgetEvidence = None
 
 
+RefreshRate = Literal["normal", "reduced"]
+
+
 class Preferences(Allocation):
+    operations_refresh: RefreshRate = "normal"
     discovery_layout: DiscoveryLayout = None
     appearance: Appearance
     table_spacing: TableSpacing
@@ -539,6 +543,7 @@ class Preferences(Allocation):
 
 
 class PreferenceChanges(Strict):
+    operations_refresh: RefreshRate = choice("Operations refresh interval", "Unchanged", owner="Settings")
     discovery_layout: DiscoveryLayout = choice("research columns", "Unchanged", owner="Settings")
     budget_usd: Money = choice("USD per strategy", "Unchanged", owner="Settings", timing="New draft defaults after save")
     entry_usd: Money = choice("USD per entry including costs", "Unchanged", owner="Settings", timing="New draft defaults after save")
@@ -566,6 +571,16 @@ class Settings(Strict):
     period: Period
     revision: Annotated[int, Field(ge=0, le=2147483647)]
     preferences: Preferences
+
+
+class SettingsChange(Strict):
+    previous: Settings
+    changed_at: str
+    keys: list[str]
+
+
+class SettingsRead(Settings):
+    change: SettingsChange = None
 
 
 class Workspace(Settings):

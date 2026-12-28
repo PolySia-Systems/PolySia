@@ -484,6 +484,37 @@ class Execution(TestCase):
         self.peer.venue = observation(self.peer,self.leader)
         return historical.reserve(self.peer,self.subject,self.key,self.peer.venue)
 
+    def test_installation_hold_rejects_stale_resume_and_queued_increases(self):
+        from contextlib import nullcontext
+        from polysia.errors import WorkspaceError
+        with connect() as db:
+            db.execute("CREATE TEMP TABLE schema_metadata (LIKE public.schema_metadata INCLUDING ALL)")
+            db.execute("INSERT INTO schema_metadata SELECT * FROM public.schema_metadata")
+            db.execute("CREATE TEMP TABLE execution_intents AS SELECT * FROM public.execution_intents LIMIT 0")
+            def change(revision, state):
+                return run.ChangeSendControl(command=ref(), revision=revision, state=state)
+            calls = []
+            def authorize(*, fresh):
+                calls.append(fresh)
+                return nullcontext()
+            initial = run.send_control(db)
+            pause = change(initial.revision, "entries_paused")
+            receipt = run.change_send_control(db, pause, authorize)
+            self.assertEqual(run.change_send_control(db, pause, authorize), receipt)
+            with self.assertRaises(run.Withheld):
+                run.enforce_send_control(db, False, None, None)
+            self.assertEqual(run.enforce_send_control(db, True, None, None),receipt.revision)
+            halt = run.change_send_control(db, change(receipt.revision, "halted"), authorize)
+            with self.assertRaises(run.Withheld):
+                run.enforce_send_control(db, True, None, None)
+            with self.assertRaises(WorkspaceError):
+                run.change_send_control(db, change(receipt.revision, "open"), authorize)
+            reopened = run.change_send_control(db, change(halt.revision, "open"), authorize)
+            with self.assertRaises(run.Withheld):
+                run.enforce_send_control(db, False, None, {"send_revision":initial.revision})
+            self.assertEqual(run.enforce_send_control(db, False, None, None), reopened.revision)
+            self.assertEqual(calls, [False,False,True])
+
     def dispatched_buy(self):
         from polysia import execution_orders as desk
         peer = SpendReceiver()

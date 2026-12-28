@@ -1,7 +1,9 @@
+import { editable } from "@/domain/preferences"
 import { validZone } from "@/domain/instant"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import {
   disputedPreferences,
+  preferencesQuery,
   publishPreferences,
   workspaceQuery,
   type ResearchWorkspace,
@@ -14,6 +16,7 @@ function options({ period, revision, preferences }: ResearchWorkspace | Options)
     period,
     revision,
     ...preferences,
+    operations_refresh: preferences.operations_refresh ?? "normal",
   }
 }
 type Defaults = ReturnType<typeof options>
@@ -22,17 +25,26 @@ function settings({ period, revision, ...preferences }: Defaults) {
 }
 export function useDefaults() {
   const client = useQueryClient()
-  const records = useQuery({ ...workspaceQuery, select: options })
+  const full = useQuery({ ...workspaceQuery, enabled: false })
+  const narrow = useQuery({ ...preferencesQuery, enabled: false })
+  const records =
+    narrow.data && (!full.data || narrow.data.revision >= full.data.revision) ? narrow : full
+  const current = options(records.data!)
+  const read = async () => {
+    const { data, error } = await narrow.refetch()
+    if (!data || error) throw error
+    return options(data)
+  }
   const editor = useRecord(
-    records.data!,
-    ["period", "policy", "appearance", "table_spacing", "time_zone", "budget_usd", "entry_usd"],
+    current,
+    editable,
     async (value) =>
-      options(
-        publishPreferences(client, await saveOptions(settings(value), settings(records.data!)))
-      ),
-    options
+      options(publishPreferences(client, await saveOptions(settings(value), settings(current)))),
+    options,
+    read
   )
-  const blocked = records.isError && disputedPreferences(client)
+  const blocked = disputedPreferences(client)
+  const change = narrow.data?.revision === current.revision ? narrow.data.change : undefined
   const amounts = assessAmounts(editor.input)
   const normalized = amounts.plan
   const zone = validZone(editor.input.time_zone)
@@ -42,7 +54,17 @@ export function useDefaults() {
     amounts,
     valid: !!normalized && zone && !blocked,
     readError: blocked,
-    refresh: () => records.refetch(),
+    refresh: () => narrow.refetch(),
+    changeRecord: change,
+    restoring: narrow.isFetching,
+    recall: () => {
+      if (!change || change.previous.revision + 1 !== current.revision || editor.dirty) return
+      const previous = options(change.previous)
+      editor.change({
+        ...current,
+        ...Object.fromEntries(editable.map((key) => [key, previous[key]])),
+      })
+    },
     pending: editor.pending && { ...editor.pending, retry: editor.pending.retry && !blocked },
     retry: () => !disputedPreferences(client) && editor.retry(),
     update: (fields: Partial<Defaults>) => editor.change({ ...editor.input, ...fields }),

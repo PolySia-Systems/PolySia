@@ -186,7 +186,7 @@ class Archive(unittest.TestCase):
             db.execute(backup_contract.CHECK)
             for table, field, keys in (
                 ("discovery_settings", "preferences",
-                 ("budget_usd", "entry_usd", "policy", "appearance", "time_zone", "table_spacing")),
+                 ("budget_usd", "entry_usd", "policy", "appearance", "time_zone", "table_spacing", "operations_refresh")),
                 ("read_policy", "caps", ("concurrency", "budget")),
             ):
                 for key in (None, *keys):
@@ -216,7 +216,7 @@ class Archive(unittest.TestCase):
             self.assertEqual(code, 200)
             state = json.loads(raw)
             self.assertTrue(state["ready"])
-            self.assertEqual(state["schema"], 15)
+            self.assertEqual(state["schema"], 16)
             self.assertEqual(state["schema"], foundation.SCHEMA_VERSION)
             self.assertEqual(state["diagnostic"]["reason"], "ok")
             code, raw = request(port, "/api/release-status")

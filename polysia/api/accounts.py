@@ -1,13 +1,31 @@
 """Private reads are denied unless the hosting application supplies a scoped peer."""
+from functools import partial
+
 from fastapi import APIRouter, HTTPException, Request
 
 from polysia import account_access as access, execution, execution_orders as orders
-from polysia.api.boundary import ERRORS, Operation, operation, problem
+from polysia.api.boundary import ERRORS, Operation, operation, owner_commit, problem
 from polysia.errors import WorkspaceError
 from polysia.foundation import connect
 
 
 router = APIRouter(prefix="/api", route_class=Operation, responses=ERRORS, tags=["Accounts", "Browser"])
+
+
+@router.get("/send-control", **operation("sendControl", response_model=execution.SendControl))
+def send_control(request: Request):
+    if not request.app.state.installed:
+        raise HTTPException(403)
+    with connect() as db:
+        return execution.send_control(db)
+
+
+@router.post("/send-control", **operation("changeSendControl", "save", response_model=execution.SendControl))
+def change_send_control(request: Request, body: execution.ChangeSendControl):
+    if not request.app.state.installed:
+        raise HTTPException(403)
+    with connect() as db:
+        return execution.change_send_control(db, body, partial(owner_commit, request))
 
 
 def authorized(request):

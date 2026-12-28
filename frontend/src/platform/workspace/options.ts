@@ -1,15 +1,10 @@
 import { settings as callSettings } from "@/generated/api/sdk.gen"
 import { policy, ReadError } from "@/platform/transport/client"
-import { amounts, samePlan } from "@/domain/strategy"
+import { amounts } from "@/domain/strategy"
 import { identical } from "@/platform/transport/values"
 export type Options = import("@/generated/api/types.gen").SettingsResponse
 const sameSettings = (a: Options, b: Options) =>
-  a.period === b.period &&
-  samePlan(a.preferences, b.preferences) &&
-  identical(a.preferences.discovery_layout, b.preferences.discovery_layout) &&
-  a.preferences.appearance === b.preferences.appearance &&
-  a.preferences.table_spacing === b.preferences.table_spacing &&
-  a.preferences.time_zone === b.preferences.time_zone
+  a.period === b.period && identical(a.preferences, b.preferences)
 export async function saveOptions(body: Options, current: Options) {
   const plan = amounts(body.preferences)
   if (!plan) throw new ReadError("Check budget and allowance.", 0)
@@ -19,6 +14,7 @@ export async function saveOptions(body: Options, current: Options) {
       ([key, value]) => !identical(current.preferences[key as keyof Options["preferences"]], value)
     )
   )
+  if (!Object.keys(changes).length && body.period === current.period) return current
   const request =
     body.period === current.period
       ? { revision: body.revision, preferences: changes }

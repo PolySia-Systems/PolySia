@@ -39,6 +39,61 @@ from polysia.shadow_evidence import SourceClock, SourceTrade, TwoSidedBook
 ApprovedAssets = Annotated[list[Asset], Field(min_length=1, max_length=64)]
 
 
+SendState = Literal["open", "entries_paused", "halted"]
+
+
+class SendControl(Strict):
+    state: SendState
+    revision: Annotated[int, Field(ge=0)]
+    command: Identifier | None
+    since_ms: Annotated[int, Field(ge=0)]
+
+
+class ChangeSendControl(Strict):
+    state: SendState
+    revision: Annotated[int, Field(ge=0)]
+    command: Identifier
+
+
+def send_control(db, *, changing=False):
+    # The same singleton fences newly connected wallets and all queued work.
+    row = db.execute("""SELECT send_state,send_revision,send_command::text,send_since
+        FROM schema_metadata """ + ("FOR UPDATE" if changing else "FOR SHARE")).fetchone()
+    if not row:
+        raise WorkspaceError(Failure.UNAVAILABLE, "Check the installation before resuming.")
+    return SendControl(state=row[0], revision=row[1], command=row[2], since_ms=row[3])
+
+
+def change_send_control(db, body, authorize):
+    current = send_control(db, changing=True)
+    if current.command == body.command and current.revision == body.revision + 1 and current.state == body.state:
+        return current
+    if current.command == body.command or current.revision != body.revision or current.state == body.state:
+        raise WorkspaceError(Failure.CONFLICT, "Send restrictions changed. Review the current installation.")
+    lifting = current.state == "halted" or body.state == "open"
+    if lifting and db.execute("""SELECT 1 FROM execution_intents
+            WHERE status NOT IN ('closed','withheld') OR reserve<>0 LIMIT 1""").fetchone():
+        raise WorkspaceError(Failure.CONFLICT, "Reconcile outstanding orders before lifting a restriction.")
+    with authorize(fresh=lifting):
+        db.execute("""UPDATE schema_metadata SET send_state=%s, send_command=%s,
+            send_revision=send_revision+1, send_since=greatest(send_since,
+            floor(extract(epoch FROM clock_timestamp())*1000)::bigint)""", (body.state,body.command))
+        result = send_control(db)
+        db.commit()
+    return result
+
+
+def enforce_send_control(db, sale, instruction, prior):
+    control = send_control(db)
+    require(control.state == "open" or control.state == "entries_paused" and sale,
+            "Installation send restriction")
+    require(not prior or prior.get("send_revision", 0) == control.revision,
+            "Installation restrictions changed after reservation")
+    if isinstance(instruction, CopyBuy):
+        require(instruction.signal.source_ms > control.since_ms, "Signal predates current send permission")
+    return control.revision
+
+
 class Mandate(Strict):
     environment: Literal["isolated"]
     network: Literal["Polygon"]
@@ -1054,6 +1109,7 @@ def immediate_approval(db, peer, subject, instruction, identity, private, *, pri
     require(bool(grant.live)==order_capability(db),"Different execution profile")
     sale = isinstance(instruction,ManualSell) or isinstance(instruction,CopyBuy) and instruction.signal.side!="BUY"
     check_order_permission(peer, subject, grant, sale, paused, stopped)
+    send_revision = enforce_send_control(db, sale, instruction, prior)
     require(grant.generation == generation == peer.generation, "Changed writer")
     release = installed_release()
     writer = peer.writer_session()
@@ -1196,6 +1252,8 @@ def immediate_approval(db, peer, subject, instruction, identity, private, *, pri
                  condition=condition,tick=book["tick"],minimum=book["minimum"],neg_risk=quote.neg_risk,
                  protocol=quote.protocol,fee_rate=quote.fee_rate,time_in_force="IOC",
                  signed=dict(unit="shares" if sale else "pUSD",amount=stamp(principal)))
+    if send_revision:
+        fields["send_revision"] = send_revision
     if grant.live:
         fields["live"] = True
     approved = dict(fields, mode="live", environment="provider", subject=subject.model_dump(), wallet=subject.wallet,

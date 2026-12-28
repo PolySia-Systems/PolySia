@@ -66,8 +66,6 @@ function Opening() {
   return loading
 }
 export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
-  const settings = usePreferences()
-  const appearance = useTabAppearance(settings.data)
   const { entry, push, back } = useLocation()
   const params = new URLSearchParams(entry.search)
   const route: Destination = destinations.find((item) => item.id === params.get("tool"))?.id ?? home
@@ -91,6 +89,9 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
     independent,
     discovery: discovering,
   } = active
+  const compact = signedIn && (preferences || operations || independent || shared)
+  const settings = usePreferences(compact)
+  const appearance = useTabAppearance(settings.data)
   const key: string = entry.state.visit
   const {
     current,
@@ -106,7 +107,7 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
   const [visited, setVisited] = useState(active)
   const [reviewWallet, setReviewWallet] = useState<string>()
   // A review can outlive its destination. Back may reopen it during a reconnect.
-  const restoring = useWorkspaceReturn(visited.builder || visited.wallets)
+  const restoring = useWorkspaceReturn(visited.builder || visited.wallets, compact)
   const shield = restoring.state !== "ready"
   const accountVisible = wallets && restoring.state !== "checking"
   const researchReady = !!settings.data && !settings.isError && !shield
@@ -220,6 +221,8 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
       {(visited.operations || operations) && (
         <Surface active={operations}>
           <Operations
+            reduced={settings.data?.refresh === "reduced"}
+            installed={signedIn}
             active={operations}
             openRun={openRun}
             openShared={openShared}
@@ -234,7 +237,7 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
         (settings.isPending ? (
           <Opening />
         ) : (
-          <ReadFailure error={settings.error} retry={() => settings.refetch()} />
+          <ReadFailure error={settings.error ?? new Error("Check saved settings.")} retry={() => settings.refetch()} />
         ))}
       {(visited.shared || shared) && (
         <Surface active={shared}>
@@ -296,11 +299,11 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
       {settings.data && (
         <>
           {(visited.settings || preferences) && (
-            <Surface active={preferences && !shield}>
+            <Surface active={preferences && (!shield || restoring.state instanceof Error)}>
               <Settings
                 theme={appearance}
                 inspect={link}
-                active={preferences && !shield}
+                active={preferences && (!shield || restoring.state instanceof Error)}
                 resume={() => navigate("settings")}
               />
             </Surface>

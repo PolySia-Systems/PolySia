@@ -74,6 +74,10 @@ test("reviewed fields retain their owner across module moves and reject unclassi
       schema.properties.rules.$ref = "#/components/schemas/MovedRules"
   }
   delete schemas.CopyRules
+  const extra = structuredClone(valid)
+  extra.components.schemas.PreferenceChanges.properties.unconsumed =
+    extra.components.schemas.PreferenceChanges.properties.time_zone
+  assert.throws(() => reviewedSettings(extra), /Unconsumed writable preference/)
   const actual = reviewedSettings(valid)
   const limits = inputLimits(valid, actual)
   for (const [name, facts] of Object.entries(limits))
@@ -228,7 +232,7 @@ test("wire identities, status variants and independently owned representations s
   assert.notEqual(digest(edited), actual)
   assert.equal(
     actual,
-    "2695fe82efad9a849c2bc883f331db2cba50101e68509702293abeef98ea5a7b",
+    "add1f1fea14100dbd0a3b67dea86dafb3ae9fb88ad2fea9ddd25f7d98f501418",
     "Review changed fields with git diff <reviewed-revision> -- contracts/ before accepting a new fingerprint"
   )
   // Wallet coverage is independent of the display window.

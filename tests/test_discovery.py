@@ -200,6 +200,17 @@ class PostgresTests(unittest.TestCase):
             self.assertEqual(store.update_settings({"period":"day", "revision":0}), {"period": "day", "revision": 1, "preferences":store.DEFAULT_PREFERENCES})
             with self.assertRaises(WorkspaceError):
                 store.update_settings({"period":"all","revision":0})
+            with patch.object(store, "saved_drafts", side_effect=ValueError("broken draft")):
+                with self.assertRaises(ValueError):
+                    store.workspace()
+                current = store.read_settings()
+                self.assertEqual(current["change"]["previous"]["period"], "week")
+                self.assertEqual(store.update_settings(dict(revision=1,period="day"))["revision"], 1)
+                store.update_settings(dict(revision=1,preferences={"operations_refresh":"reduced"}))
+                change = store.read_settings()["change"]
+                self.assertEqual(change["keys"], ["operations_refresh"])
+                store.update_settings(dict(revision=2,preferences=change["previous"]["preferences"]))
+                self.assertEqual(store.read_settings()["preferences"]["operations_refresh"],"normal")
             workspace = store.workspace()
             self.assertEqual(workspace["period"], "day")
             self.assertEqual([{k:s["evidence"][k] for k in first} for s in workspace["selections"]], [first])

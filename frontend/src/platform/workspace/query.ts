@@ -1,5 +1,5 @@
 import { validDecision } from "@/domain/decision"
-import { workspace as callWorkspace } from "@/generated/api/sdk.gen"
+import { workspace as callWorkspace, readPreferences } from "@/generated/api/sdk.gen"
 import { identical } from "@/platform/transport/values"
 import { checkEvidence } from "./evidence"
 import { observation } from "@/domain/observation"
@@ -12,7 +12,7 @@ import { instant, validZone } from "@/domain/instant"
 export type ResearchWorkspace = import("@/generated/api/types.gen").WorkspaceResponse
 type Stored = ResearchWorkspace["drafts"][number]
 export type Selection = ResearchWorkspace["selections"][number]
-type Defaults = Pick<ResearchWorkspace, "period" | "revision" | "preferences">
+export type Defaults = Pick<ResearchWorkspace, "period" | "revision" | "preferences">
 const key = (r: Selection) => r.family + ":" + r.address
 const positive = (v: number) => Number.isSafeInteger(v) && v > 0
 function version(s: Selection) {
@@ -87,9 +87,7 @@ const disputed = new WeakSet<QueryClient>()
 export function disputedPreferences(client: QueryClient) {
   return disputed.has(client)
 }
-function checkSnapshot(client: QueryClient, data: ResearchWorkspace, previous?: ResearchWorkspace) {
-  const drafts = new Map(data.drafts.map((d) => [d.id, d]))
-  const selections = new Map(data.selections.map((s) => [key(s), s]))
+function checkDefaults(client: QueryClient, data: Defaults, previous?: Defaults) {
   if (
     previous &&
     (previous.revision > data.revision ||
@@ -99,10 +97,32 @@ function checkSnapshot(client: QueryClient, data: ResearchWorkspace, previous?: 
     disputed.add(client)
     throw new ReadError("The saved settings revision changed unexpectedly.")
   }
+  if (!amounts(data.preferences) || data.revision < 0 || !Number.isSafeInteger(data.revision))
+    throw new ReadError("Check saved amounts and revision.")
+}
+
+export const preferencesQuery = queryOptions({
+  queryKey: ["preferences"] as const,
+  queryFn: async ({ signal, client }) => {
+    const { data } = await readPreferences(policy(signal))
+    signal.throwIfAborted()
+    checkDefaults(client, data, client.getQueryData<Defaults>(["preferences"]))
+    checkDefaults(client, data, client.getQueryData<ResearchWorkspace>(["workspace"]))
+    disputed.delete(client)
+    return data
+  },
+  retry: false,
+  staleTime: Infinity,
+  refetchOnWindowFocus: "always",
+  refetchOnReconnect: "always",
+  networkMode: "always",
+})
+function checkSnapshot(client: QueryClient, data: ResearchWorkspace, previous?: ResearchWorkspace) {
+  checkDefaults(client, data, previous)
+  checkDefaults(client, data, client.getQueryData(preferencesQuery.queryKey))
+  const drafts = new Map(data.drafts.map((d) => [d.id, d]))
+  const selections = new Map(data.selections.map((s) => [key(s), s]))
   if (
-    !amounts(data.preferences) ||
-    data.revision < 0 ||
-    !Number.isSafeInteger(data.revision) ||
     drafts.size !== data.drafts.length ||
     !validLinks(data, drafts, previous) ||
     selections.size !== data.selections.length ||
@@ -218,12 +238,20 @@ function publishReceipt(
   return client.setQueryData(workspaceQuery.queryKey, data)!
 }
 export function publishPreferences(client: QueryClient, value: Defaults) {
+  checkDefaults(client, value, client.getQueryData(preferencesQuery.queryKey))
+  checkDefaults(client, value, client.getQueryData(workspaceQuery.queryKey))
+  if (client.getQueryState(workspaceQuery.queryKey)?.status !== "success") {
+    client.setQueryData(preferencesQuery.queryKey, value)
+    return value
+  }
   const data = publishReceipt(client, (current) => ({
     ...current,
     period: value.period,
     preferences: value.preferences,
     revision: value.revision,
   }))
+  if (client.getQueryData(preferencesQuery.queryKey))
+    client.setQueryData(preferencesQuery.queryKey, value)
   return { period: data.period, preferences: data.preferences, revision: data.revision }
 }
 export function publishDraft(client: QueryClient, draft: Stored) {
@@ -234,12 +262,13 @@ export function publishDraft(client: QueryClient, draft: Stored) {
   return data.drafts.find((d) => d.id === draft.id)
 }
 
-export function displayPreferences({ period, preferences }: ResearchWorkspace) {
+export function displayPreferences({ period, preferences }: Defaults) {
   const supported = validZone(preferences.time_zone)
   return {
     period,
     appearance: preferences.appearance,
     tableSpacing: preferences.table_spacing,
+    refresh: preferences.operations_refresh,
     zone: supported ? preferences.time_zone : "UTC",
     unsupportedZone: supported ? undefined : preferences.time_zone,
   }

@@ -55,6 +55,26 @@ class OwnerAccess(TestCase):
         self.assertEqual(self.client.post("/api/sign-out", content=b"").status_code, 200)
         self.assertEqual(self.client.get("/api/workspace").status_code, 403)
 
+    def test_private_settings_commit_and_host_observation_are_installation_bound(self):
+        self.sign_in()
+        committed = []
+        def change(fields, *, authorize):
+            owner.issue(self.directory, reset=True)
+            with authorize():
+                committed.append(fields)
+        with patch.object(research.store, "update_settings", side_effect=change):
+            self.assertEqual(self.client.post("/api/settings", json=dict(period="day", revision=0)).status_code, 403)
+        self.assertEqual(committed, [])
+        self.assertEqual(self.client.get("/api/host").status_code, 403)
+        sample = self.directory / "host"
+        sample.write_text(json.dumps(dict(installation="a"*32, observed=int(owner.time()), ipv4="192.0.2.1",
+            ipv6=None, worker_revision=None, uptime_seconds=45, disk_free=98, memory_available=87)))
+        self.assertIsNone(owner.host_observation("b"*32,sample).observed)
+        self.assertEqual(owner.host_observation("a"*32,sample).ipv4, "192.0.2.1")
+        self.assertIsNone(owner.host_observation("a"*32,sample).ipv6)
+        with patch.object(owner, "time", return_value=owner.time()+3601):
+            self.assertIsNone(owner.host_observation("a"*32,sample).ipv4)
+
     def test_revoke_with_response_in_flight(self):
         entered, release = Event(), Event()
 
