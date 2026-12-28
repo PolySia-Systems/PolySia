@@ -1,4 +1,6 @@
-import { useLayoutEffect, useRef, useState } from "react"
+import { CalendarRange, Download, FileChartColumn } from "lucide-react"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import { useCallback, useLayoutEffect, useRef, useState } from "react"
 import { InputField } from "@/components/ui/field"
 import { Button } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
@@ -6,19 +8,55 @@ import { utc } from "@/platform/format/time"
 import { download } from "@/platform/format/download"
 import { activityFile, civil, sameActivity, seconds } from "@/domain/activity"
 import type { useAccount } from "../state/use-connections"
+import { MetricValue } from "@/financial/values"
+import type { AccountArea } from "./permission-layout"
+import { PeriodReport } from "./period-report"
 
 type Read = NonNullable<ReturnType<typeof useAccount>["period"]>
 type Evidence = Awaited<ReturnType<Read>>
-export function Period({ through, read, search }: { through: string; read: Read; search: string }) {
-  const limit = Math.floor(Date.parse(through) / 1000) + 1
-  const [start, from] = useState(() => civil(limit - 86400))
-  const [end, to] = useState(() => civil(limit))
+// Only editable UTC boundaries and the editor mode survive temporary revalidation.
+export function usePeriodDates(through?: string) {
+  const limit = through ? Math.floor(Date.parse(through) / 1000) + 1 : undefined
+  const [dates, setDates] = useState<{ start: string; end: string }>()
+  const [custom, setCustom] = useState(false)
+  if (!dates && limit) setDates({ start: civil(limit - 86400), end: civil(limit) })
+  return { dates, setDates, custom, setCustom }
+}
+export function Period({
+  editor,
+  through,
+  snapshot,
+  read,
+  area,
+  label,
+  open,
+  retry,
+  refreshing,
+}: {
+  editor: ReturnType<typeof usePeriodDates>
+  through: string | undefined
+  snapshot: string | undefined
+  read: Read | undefined
+  area: AccountArea
+  label: string
+  open: () => void
+  retry: () => unknown
+  refreshing: boolean
+}) {
+  const [query, filter] = useState<string>()
+  const search = (query ?? "").trim().toLowerCase()
+  const panel = useRef<HTMLDivElement>(null)
+  const inReport = area === "reports"
+  const limit = through ? Math.floor(Date.parse(through) / 1000) + 1 : undefined
+  const { dates, setDates, custom, setCustom } = editor
+  const { start = "", end = "" } = dates ?? {}
   const a = seconds(start),
     b = seconds(end)
   const valid =
     Number.isSafeInteger(a) &&
     Number.isSafeInteger(b) &&
     a > 0 &&
+    limit !== undefined &&
     b <= limit &&
     b > a &&
     b - a <= 31 * 86400 &&
@@ -27,15 +65,38 @@ export function Period({ through, read, search }: { through: string; read: Read;
   const [message, say] = useState("")
   const [busy, wait] = useState(false)
   const pending = useRef<AbortController | null>(null)
-  const scope = JSON.stringify([start, end, search])
-  const [last, remember] = useState(scope)
-  if (last !== scope) {
-    remember(scope)
+  const reviewButton = useRef<HTMLButtonElement>(null)
+  const restoreFocus = useCallback((panel: HTMLDivElement | null) => {
+    if (!panel) return
+    return () => {
+      if (panel.contains(document.activeElement)) reviewButton.current?.focus()
+    }
+  }, [])
+  // Keep the chosen UTC boundaries when history advances. Only the evidence expires.
+  const scope = JSON.stringify([snapshot, !!read, start, end, search])
+  const [last, remember] = useState({ scope, snapshot })
+  if (last.scope !== scope) {
+    remember({ scope, snapshot })
     show(undefined)
-    say("")
+    say(
+      !review && !busy
+        ? ""
+        : last.snapshot !== snapshot
+          ? "Wallet history changed. Review the period again."
+          : "Dates or filter changed. Review the period again."
+    )
     wait(false)
   }
-  useLayoutEffect(() => () => pending.current?.abort(), [scope])
+  useLayoutEffect(() => () => pending.current?.abort(), [scope, inReport])
+  if (!inReport && busy) {
+    wait(false)
+    say("")
+  }
+  useLayoutEffect(() => {
+    if (review && reviewButton.current && document.activeElement === reviewButton.current) {
+      panel.current?.scrollIntoView({ block: "start", behavior: "instant" })
+    }
+  }, [review])
   useLayoutEffect(() => {
     if (!review) return
     const timeout = setTimeout(
@@ -48,7 +109,7 @@ export function Period({ through, read, search }: { through: string; read: Read;
     return () => clearTimeout(timeout)
   }, [review])
   async function fetchPeriod(format?: "csv" | "json") {
-    if (!valid || busy) return
+    if (!inReport || !read || !valid || busy) return
     const controller = new AbortController()
     pending.current = controller
     const { signal } = controller
@@ -59,7 +120,7 @@ export function Period({ through, read, search }: { through: string; read: Read;
       signal.throwIfAborted()
       if (!format) {
         show(latest)
-        say("Period checked.")
+        say("")
         return
       }
       if (!review || review.until <= performance.now() || !sameActivity(latest.data, review.data)) {
@@ -75,53 +136,109 @@ export function Period({ through, read, search }: { through: string; read: Read;
     } catch {
       if (!signal.aborted) {
         show(undefined)
-        say("No file created. Check access and refresh history, or choose a shorter period.")
+        say(
+          (format ? "No file created." : "Period unavailable.") +
+            " Check access and refresh history, or choose a shorter period."
+        )
       }
     } finally {
       if (!signal.aborted) wait(false)
     }
   }
-  const report = review?.data.report
-  return (
-    <Collapsible
-      onOpenChange={(open) => {
-        if (!open) {
-          pending.current?.abort()
-          wait(false)
-          show(undefined)
-          say("")
-        }
-      }}
-    >
-      <CollapsibleTrigger>Review and download an activity period</CollapsibleTrigger>
-      <CollapsibleContent className="grid gap-3 text-sm wrap-anywhere">
-        <p>
-          Wallet activity and separate signer receipts · Displayed in UTC · Up to 31 days and 512
-          wallet record versions. Through {utc(through)}.{" "}
-          {search ? "Filter applied · " + search : "All activity types."}
-        </p>
-        <div className="flex flex-wrap gap-2">
-          {[1, 7, 30].map((days) => (
-            <Button
-              variant="outline"
-              key={days}
-              onClick={() => {
-                from(civil(limit - days * 86400))
-                to(civil(limit))
-              }}
-            >
-              Last {days} {days === 1 ? "day" : "days"}
-            </Button>
-          ))}
+  const days = [1, 7, 30].find((n) => b === limit && b - a === n * 86400)
+  const range = review?.data.report.interval
+  const status = read ? message : "Review paused until wallet history refreshes successfully."
+  if (area === "overview") {
+    const report = review?.data.report
+    const net = report?.valuation?.net_usdc ?? report?.cash?.income_usdc
+    return (
+      <div className="flex items-center justify-between gap-3 flex-wrap text-sm">
+        <div className="grid gap-1">
+          <h3>Financial report</h3>
+          {report && range ? (
+            <>
+              <div className="text-muted-foreground">
+                {civil(range.start).replace("T", " ")} to {civil(range.end).replace("T", " ")} UTC
+                {search && (
+                  <>
+                    {" "}
+                    · Filtered by <bdi>{search}</bdi>
+                  </>
+                )}
+              </div>
+              {net != null ? (
+                <strong>
+                  {report.valuation ? "Net change" : "Cash income"} after external flows ·{" "}
+                  <MetricValue kind="change" value={net} /> USDC
+                </strong>
+              ) : (
+                "Reported amounts only. Net performance is unavailable."
+              )}
+            </>
+          ) : (
+            <p className="text-muted-foreground">
+              {status || "Separate deposits and withdrawals from your result for a chosen period."}
+            </p>
+          )}
         </div>
-        <div className="grid gap-3 @min-[40rem]:grid-cols-2">
+        <Button variant="outline" onClick={open}>
+          <FileChartColumn aria-hidden />
+          {report ? "Explain this result" : "Open report"}
+        </Button>
+      </div>
+    )
+  }
+  if (!inReport) return null
+  return (
+    <div ref={panel} className="@container min-w-0 text-sm wrap-anywhere scroll-mt-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-2 mb-3">
+        <h3 className="text-lg">Financial report</h3>
+        <strong>
+          <bdi>{label}</bdi> · Wallet history
+        </strong>
+      </div>
+      <Collapsible open={custom} onOpenChange={setCustom} className="grid gap-3">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <ToggleGroup
+            aria-label="Period ending at the last observation"
+            className="@max-[35rem]:w-full"
+            value={days ? [String(days)] : []}
+            onValueChange={([choice]) => {
+              if (choice && limit) {
+                setDates({ start: civil(limit - Number(choice) * 86400), end: civil(limit) })
+                setCustom(false)
+              }
+            }}
+          >
+            {[1, 7, 30].map((n) => (
+              <ToggleGroupItem
+                key={n}
+                value={String(n)}
+                aria-disabled={!limit}
+                className="px-3 aria-disabled:opacity-50 data-pressed:inset-ring data-pressed:inset-ring-primary"
+              >
+                {n === 1 ? "24 hours" : n + " days"}
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
+          <CollapsibleTrigger className="text-primary">Custom dates</CollapsibleTrigger>
+          <Button
+            className="ms-auto"
+            variant="ghost"
+            aria-expanded={query !== undefined}
+            onClick={() => filter(query === undefined ? "" : undefined)}
+          >
+            {query === undefined ? "Filter report" : "Clear report filter"}
+          </Button>
+        </div>
+        <CollapsibleContent className="grid gap-3 @min-[38rem]:grid-cols-2">
           <InputField
             name="period-start"
             label="From · UTC inclusive"
             type="datetime-local"
             step="1"
             value={start}
-            onChange={(e) => from(e.target.value)}
+            onChange={(e) => setDates({ start: e.target.value, end })}
           />
           <InputField
             name="period-end"
@@ -129,205 +246,105 @@ export function Period({ through, read, search }: { through: string; read: Read;
             type="datetime-local"
             step="1"
             value={end}
-            onChange={(e) => to(e.target.value)}
+            onChange={(e) => setDates({ start, end: e.target.value })}
           />
-        </div>
-        {!valid && (
-          <p role="alert">
-            Choose a valid period through the last observation and a filter up to 64 characters.
+        </CollapsibleContent>
+        {query !== undefined && (
+          <InputField
+            name="report-filter"
+            label="Filter report records only"
+            value={query}
+            onChange={(e) => filter(e.target.value)}
+          />
+        )}
+        {through && !valid && (
+          <p role="alert" className="text-destructive">
+            {search.length > 64
+              ? "Shorten the report filter to 64 characters or fewer."
+              : "Choose a start before the end, within 31 days. The last observation is the limit."}
           </p>
         )}
-        <Button variant="outline" disabled={!valid || busy} onClick={() => void fetchPeriod()}>
-          Review period
-        </Button>
-        <p role="status">{message}</p>
-        {report && (
-          <>
-            <h3>
-              {report.records} current records · {report.corrections} earlier versions
-            </h3>
-            <p>
-              {report.complete
-                ? "Wallet feed reached its end"
-                : "Partial coverage · " + report.reason}{" "}
-              · Cutoff {utc(report.through)}
-            </p>
-            <p>
-              From {civil(report.interval.start)} inclusive to {civil(report.interval.end)}{" "}
-              exclusive · UTC. Superseded amounts are excluded from totals.
-            </p>
-            <Collapsible>
-              <CollapsibleTrigger>Report identity and version</CollapsibleTrigger>
-              <CollapsibleContent>
-                <p>
-                  Installation {review.data.lifetime} · Wallet {review.data.wallet}
-                </p>
-                <p>
-                  Signer {review.data.signer} · Access revision {review.data.revision} · Grant{" "}
-                  {report.interval.operation}
-                </p>
-                <p>
-                  Version {report.interval.snapshot} · Checked {utc(review.data.verified_at)}
-                </p>
-              </CollapsibleContent>
-            </Collapsible>
-            {report.totals.map((t) => (
-              <p className="tabular-nums" key={JSON.stringify([t.kind, t.side])}>
-                {t.kind} {t.side} · {t.records} records · Reported amount{" "}
-                {t.amount_usdc === null ? "unknown" : t.amount_usdc + " USDC"}
-              </p>
-            ))}
-            {report.valuation ? (
-              <section aria-label="Marked period result" className="grid gap-1">
-                <h4>Net change after external flows · {report.valuation.net_usdc} USDC</h4>
-                <p>
-                  Opening {report.valuation.opening_usdc} · Closing {report.valuation.closing_usdc}{" "}
-                  · Net deposits less withdrawals {report.valuation.external_usdc} USDC.
-                </p>
-                <p>
-                  Cash {report.valuation.opening_cash_usdc} → {report.valuation.closing_cash_usdc}{" "}
-                  USDC · Income {report.valuation.income_usdc} USDC · Unrealized change{" "}
-                  {report.valuation.unrealized_change_usdc} USDC · No sales in this period.
-                </p>
-                <p>
-                  Reported USDC activity and unchanged open positions only. Unreported assets and
-                  balances are outside this result. Prices use the last second before each UTC
-                  boundary. Entry fees were paid before this period.
-                </p>
-                {report.valuation.holdings.map((h) => (
-                  <p key={h.asset} className="wrap-anywhere">
-                    Asset {h.asset} · {h.shares} shares · Price {h.opening_price} →{" "}
-                    {h.closing_price} USDC · Entry cost {h.entry_cost_usdc} USDC · Fees already paid{" "}
-                    {h.entry_fees_usdc} USDC
-                  </p>
-                ))}
-              </section>
-            ) : report.cash ? (
-              <section aria-label="Reported cash result">
-                <h4>Cash income after external flows · {report.cash.income_usdc} USDC</h4>
-                <p>
-                  Opening {report.cash.opening_usdc} · Closing {report.cash.closing_usdc} · Cash
-                  change {report.cash.change_usdc} · Net deposits less withdrawals{" "}
-                  {report.cash.external_usdc} USDC.
-                </p>
-                <p>
-                  Reported cash ledger only. Opening includes {report.cash.opening_records} earlier
-                  records. No trade or position events in scope. This excludes unreported balances
-                  and cannot establish total wallet equity.
-                </p>
-              </section>
-            ) : (
-              <p>
-                Reported amounts only. Net performance needs complete flows, opening and closing
-                values, position basis and verified fees. Keep signer cash separate.
-              </p>
-            )}
-            <h4>Signer fills · {review.data.signer_evidence.legs.length} matching legs</h4>
-            <p>
-              {review.data.signer_evidence.complete
-                ? "Signer feed reached its end"
-                : "Partial signer coverage"}{" "}
-              · {utc(review.data.signer_evidence.observed)}. Matched in this period. Separate from
-              wallet totals. Fees are already included in settled cash.
-            </p>
-            <p>
-              {review.data.signer_evidence.unmatched} legs without verified cash. Excluded from
-              these subtotals.
-            </p>
-            {review.data.signer_evidence.subtotals.map((t) => (
-              <p key={t.execution} className="font-medium tabular-nums">
-                {t.execution} · {t.records} verified legs · Settled cash {t.settled_cash_pusd} pUSD
-                · Fees {t.fee_pusd} pUSD
-              </p>
-            ))}
-            {review.data.signer_evidence.closed.map((lot) => (
-              <p key={lot.opening}>
-                {lot.execution} · Realized {lot.realized_pusd} pUSD after {lot.fee_pusd} fees ·
-                Fully closed {lot.shares} shares of {lot.asset} · Opening {lot.opening}. Included in
-                signer cash.
-              </p>
-            ))}
-            {!report.valuation && (
-              <p>
-                Unrealized result requires comparable position marks. See individual positions for
-                the latest provider values.
-              </p>
-            )}
-            <Collapsible>
-              <CollapsibleTrigger>Download reviewed period</CollapsibleTrigger>
-              <CollapsibleContent className="grid gap-2">
-                <div
-                  role="group"
-                  aria-label="Period download format"
-                  className="flex gap-2 flex-wrap"
-                >
-                  <Button disabled={busy} onClick={() => void fetchPeriod("json")}>
-                    Download period JSON
-                  </Button>
-                  <Button variant="outline" disabled={busy} onClick={() => void fetchPeriod("csv")}>
-                    Download period CSV
-                  </Button>
-                </div>
-                <p>
-                  CSV uses a text prefix for spreadsheet import. JSON preserves exact source values.
-                  Each download rechecks the reviewed evidence.
-                </p>
-              </CollapsibleContent>
-            </Collapsible>
-            <ol>
-              {review.data.signer_evidence.legs.map((t) => (
-                <li key={JSON.stringify([t.order, t.trade])} className="border-t py-2">
-                  <strong>
-                    {t.attribution} · {t.state} · {t.side} {t.shares} at {t.price} pUSD
-                  </strong>
-                  <p>
-                    Matched {utc(t.matched)} · Updated {utc(t.updated)} · Asset <bdi>{t.asset}</bdi>{" "}
-                    · Order <bdi>{t.order}</bdi> · Trade <bdi>{t.trade}</bdi>
-                  </p>
-                  <p>
-                    Settled cash{" "}
-                    {t.settled_cash_pusd === null ? "unknown" : t.settled_cash_pusd + " pUSD"} · Fee{" "}
-                    {t.receipt ? t.receipt.fee + " pUSD" : "unknown"}
-                  </p>
-                  {t.receipt && (
-                    <p>
-                      {t.receipt.execution} · Intent {t.receipt.intent} ·{" "}
-                      {t.receipt.origin === "copy" ? (
-                        <>
-                          Leader {t.receipt.leader} · Strategy {t.receipt.draft} r
-                          {t.receipt.revision} · Run {t.receipt.run}
-                        </>
-                      ) : (
-                        <>Manual instruction {t.receipt.instruction}</>
-                      )}
-                    </p>
-                  )}
-                </li>
-              ))}
-            </ol>
-            <ol className="grid gap-2">
-              {report.entries.map(({ version, current, observed, event: e }) => (
-                <li className="border-t py-2" key={e.reference + "/" + version}>
-                  <strong>
-                    {current ? "Current" : "Superseded"} · v{version} · {e.kind} {e.side}
-                  </strong>
-                  <p>
-                    {utc(e.occurred)} · Learned {utc(observed)}
-                  </p>
-                  <p>
-                    {e.market} {e.outcome} ·{" "}
-                    {e.amount_usdc === null ? "Amount unknown" : e.amount_usdc + " USDC"} ·{" "}
-                    {e.shares ?? "Unknown"} shares
-                  </p>
-                  <p>
-                    Transaction <bdi>{e.transaction}</bdi>
-                  </p>
-                </li>
-              ))}
-            </ol>
-          </>
+        {(!custom || range) && valid && (
+          <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
+            <span>From {civil(range?.start ?? a).replace("T", " ")} UTC inclusive</span>
+            <span>Until {civil(range?.end ?? b).replace("T", " ")} UTC exclusive</span>
+          </p>
         )}
-      </CollapsibleContent>
-    </Collapsible>
+        {through && (!range || custom) && (
+          <p className="text-muted-foreground">
+            Up to 31 days and 512 wallet record versions · Through{" "}
+            <span className="inline-block max-w-full">{utc(through)}</span>
+          </p>
+        )}
+        {search && (
+          <p className="font-medium">
+            Filter applied · <bdi>{search}</bdi>
+          </p>
+        )}
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            ref={reviewButton}
+            disabled={!read || !valid || busy}
+            focusableWhenDisabled
+            onClick={() => void fetchPeriod()}
+          >
+            <CalendarRange aria-hidden />
+            Review period
+          </Button>
+          {!read && (
+            <Button variant="outline" disabled={refreshing} onClick={() => void retry()}>
+              {refreshing ? "Checking history…" : "Retry history"}
+            </Button>
+          )}
+          <p
+            role="status"
+            className={
+              !status ? "sr-only" : busy || review ? "font-medium" : "font-medium text-warning"
+            }
+          >
+            {status ||
+              (review &&
+                (review.data.report.complete ? "Period checked." : "Partial wallet coverage."))}
+          </p>
+        </div>
+      </Collapsible>
+      {review && (
+        <PeriodReport data={review.data} ref={restoreFocus}>
+          <Collapsible className="min-w-0">
+            <CollapsibleTrigger className="text-primary">
+              <Download aria-hidden className="size-4 shrink-0" />
+              Download reviewed period
+            </CollapsibleTrigger>
+            <CollapsibleContent className="grid gap-3 pb-3">
+              <p className="text-muted-foreground max-w-prose">
+                Private files. Each download rechecks the reviewed evidence. JSON keeps exact source
+                values. CSV adds a text prefix for spreadsheet import.
+              </p>
+              <div
+                role="group"
+                aria-label="Period download format"
+                className="flex gap-2 flex-wrap"
+              >
+                <Button
+                  disabled={busy}
+                  focusableWhenDisabled
+                  onClick={() => void fetchPeriod("json")}
+                >
+                  Download period JSON
+                </Button>
+                <Button
+                  variant="outline"
+                  disabled={busy}
+                  focusableWhenDisabled
+                  onClick={() => void fetchPeriod("csv")}
+                >
+                  Download period CSV
+                </Button>
+              </div>
+            </CollapsibleContent>
+          </Collapsible>
+        </PeriodReport>
+      )}
+    </div>
   )
 }

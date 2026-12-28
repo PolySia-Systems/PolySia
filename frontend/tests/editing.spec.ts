@@ -916,6 +916,7 @@ test("a verified changed preview preserves typed inputs and requires review agai
 
 test("statement continues position and signer pages independently", async ({ page }) => {
   await setup(page)
+  await page.clock.install()
   const { scope, account } = await accountFixture(page)
   scope.mode = "provider"
   const second = {
@@ -943,9 +944,10 @@ test("statement continues position and signer pages independently", async ({ pag
   const manualIntent = crypto.randomUUID(),
     manualInstruction = crypto.randomUUID(),
     saleIntent = crypto.randomUUID()
-  let pageFault: "cash" | "access" | "trade" | "subject" | undefined
+  let pageFault: "cash" | "access" | "trade" | "subject" | "history" | undefined
   let attribution: "partial" | "mixed" | "corrected" = "partial"
-  const snapshot = crypto.randomUUID()
+  let snapshot = crypto.randomUUID()
+  let periodDays = 1
   const movement = {
     reference: "b".repeat(64),
     transaction: "1234567890123456789012345",
@@ -963,7 +965,7 @@ test("statement continues position and signer pages independently", async ({ pag
   let damage: "lineage" | "total" | undefined
   let interruptPeriod = false
   let cashOnly = false
-  let marked: "verified" | "changed" | "conflict" | undefined
+  let marked: "verified" | "changed" | "conflict" | "loss" | undefined
   let roundTrip = false
   let outsidePeriod = false
   let verification = 0
@@ -975,7 +977,8 @@ test("statement continues position and signer pages independently", async ({ pag
     const { interval, ...subject } = route.request().postDataJSON()
     expect(interval.operation).toBe(account.operation)
     expect(interval.snapshot).toBe(snapshot)
-    expect(interval.end - interval.start).toBe(86400)
+    expect(interval.end - interval.start).toBe(periodDays * 86400)
+    expect(interval.search).toBe("")
     const observed = scope.verified_at
     // The response below still belongs to the reviewed interval. Only the
     // directory can reveal a replacement during the pending request.
@@ -1037,13 +1040,14 @@ test("statement continues position and signer pages independently", async ({ pag
       })
     }
     if (cashOnly) {
-      const current = (marked ? ["DEPOSIT"] : ["DEPOSIT", "REWARD"]).map((kind, i) => ({
+      const loss = marked === "loss"
+      const current = (marked && !loss ? ["DEPOSIT"] : ["DEPOSIT", "REWARD"]).map((kind, i) => ({
         ...movement,
         kind,
         reference: String(i + 1).repeat(64),
         market: null,
         transaction: "credit-" + i,
-        amount_usdc: i === 0 ? "10" : "2",
+        amount_usdc: i === 0 ? "10" : loss ? "1" : "2",
       }))
       return route.fulfill({
         json: {
@@ -1067,13 +1071,13 @@ test("statement continues position and signer pages independently", async ({ pag
                     basis: "unchanged_open_inventory",
                     opening_records: 2,
                     opening_cash_usdc: "90",
-                    closing_cash_usdc: "100",
+                    closing_cash_usdc: loss ? "101" : "100",
                     opening_usdc: "100",
-                    closing_usdc: "112",
+                    closing_usdc: loss ? "109" : "112",
                     external_usdc: "10",
-                    income_usdc: "0",
-                    unrealized_change_usdc: "2",
-                    net_usdc: "2",
+                    income_usdc: loss ? "1" : "0",
+                    unrealized_change_usdc: loss ? "-2" : "2",
+                    net_usdc: loss ? "-1" : "2",
                     holdings: [
                       {
                         asset: "12",
@@ -1082,7 +1086,7 @@ test("statement continues position and signer pages independently", async ({ pag
                         entry_cost_usdc: "10",
                         entry_fees_usdc: "1",
                         opening_price: "0.50",
-                        closing_price: marked === "changed" ? "0.59" : "0.60",
+                        closing_price: marked === "changed" ? "0.59" : loss ? "0.40" : "0.60",
                       },
                     ],
                   }
@@ -1150,12 +1154,13 @@ test("statement continues position and signer pages independently", async ({ pag
     if (pageFault === "access") return route.fulfill({ status: 403, json: {} })
     if (pageFault === "subject") subject.revision++
     const history = subject.section === "history"
+    if (history && pageFault === "history") return route.fulfill({ status: 429, json: {} })
     const link = history ? links.history : links.positions
     if (more) {
       expect(more).toEqual(link)
       continued.push(more.feed)
       if (expired) {
-        if (continued.length === 8) {
+        if (continued.length === 9) {
           delayed.resolve()
           await finish.promise
         }
@@ -1338,30 +1343,185 @@ test("statement continues position and signer pages independently", async ({ pag
   await expect(inventory).toContainText("#19")
   await expect(page.getByText(/Incomplete positions/)).toBeVisible()
   await expect(page.getByText(/^No positions/)).toHaveCount(0)
+  await button(page, "Activity").click()
   await expect(statement).toContainText("Wallet activity")
-  const details = page.getByText("Review and download an activity period", { exact: true })
+  const details = button(page, "Financial reports")
   await details.click()
+  await expect(button(page, "24 hours")).toHaveAttribute("aria-pressed", "true")
+  await button(page, "24 hours").press("ArrowRight")
+  await expect(button(page, "7 days")).toBeFocused()
+  await page.keyboard.press("Space")
+  await expect(button(page, "7 days")).toHaveAttribute("aria-pressed", "true")
+  const firstReviewReads = firstReads
+  periodDays = 7
+  await button(page, "Review period").press("Enter")
+  await expect(button(page, "Download reviewed period")).toBeVisible()
+  await button(page, "Positions").press("Enter")
+  await expect(statement).toContainText("Position first")
+  const sectionMenu = statement.getByRole("combobox", { name: "Statement section" })
+  const recordsFilter = statement.getByLabel("Filter these records")
+  await expect(sectionMenu).toContainText("Open positions")
+  await button(page, "Activity").press("Enter")
+  await recordsFilter.fill("transfer")
+  const returns = []
+  for (const [view, query] of [
+    ["Closed positions", "harbor"],
+    ["Redeemable positions", "redeem"],
+  ] as const) {
+    await button(page, "Positions").press("Enter")
+    await sectionMenu.click()
+    await page.getByRole("option", { name: view, exact: true }).click()
+    await recordsFilter.fill(query)
+    for (const via of [details, button(page, "Activity")]) {
+      await via.press("Enter")
+      if (via === details)
+        await expect(button(page, "7 days")).toHaveAttribute("aria-pressed", "true")
+      else await expect(recordsFilter).toHaveValue("transfer")
+      await button(page, "Positions").press("Enter")
+      await expect(button(page, "Positions")).toHaveAttribute("aria-pressed", "true")
+      returns.push([await sectionMenu.innerText(), await recordsFilter.inputValue()])
+    }
+  }
+  expect(returns).toEqual([
+    ["Closed positions", "harbor"],
+    ["Closed positions", "harbor"],
+    ["Redeemable positions", "redeem"],
+    ["Redeemable positions", "redeem"],
+  ])
+  for (const view of ["Open positions", "Redeemable positions"]) {
+    await button(page, "Overview").press("Enter")
+    await button(page, view).press("Enter")
+    await expect(sectionMenu).toContainText(view)
+    await expect(recordsFilter).toHaveValue(view === "Open positions" ? "" : "redeem")
+  }
+  await recordsFilter.fill("")
+  await details.press("Enter")
+  await expect(button(page, "7 days")).toHaveAttribute("aria-pressed", "true")
+  await expect(button(page, "Filter report")).toHaveAttribute("aria-expanded", "false")
+  await expect(button(page, "Download reviewed period")).toBeVisible()
+  await expect(statement).toContainText("Partial wallet coverage")
+  periodDays = 1
+  expect(firstReads).toBe(firstReviewReads)
+  await button(page, "Custom dates").press("Enter")
+  const start = statement.getByLabel("From · UTC inclusive")
+  await start.fill("")
+  await expect(button(page, "Review period")).toBeDisabled()
+  await button(page, "24 hours").click()
+  await expect(start).toBeHidden()
   for (const defect of ["lineage", "total"] as const) {
     damage = defect
     const reply = page.waitForResponse("**/api/activity-period")
     await button(page, "Review period").click()
     await reply
-    await expect(statement).toContainText("No file created")
+    await expect(statement).toContainText("Period unavailable.")
     await expect(button(page, "Download reviewed period")).toHaveCount(0)
   }
   damage = undefined
   await button(page, "Review period").click()
-  await expect(statement).toContainText("Partial coverage · continuing")
-  await button(page, "Download reviewed period").press("Enter")
-  await expect(statement).toContainText(
-    "live · 3 verified legs · Settled cash -2.03 pUSD · Fees 0.03 pUSD"
+  await expect(statement.getByText("Partial wallet coverage · More history needed")).toBeVisible()
+  await expect(statement.getByText(/History refreshes automatically/)).toBeVisible()
+  await expect(statement).not.toContainText("Period checked.")
+  await expect(statement.getByText("Reported amounts only")).toBeVisible()
+  await expect(statement.getByText(/Wallet activity may be missing/)).toBeVisible()
+  await button(page, "7 days").click()
+  await expect(statement).toContainText("Dates or filter changed")
+  await expect(button(page, "Download reviewed period")).toHaveCount(0)
+  await expect(statement.getByText("Reported amounts only")).toHaveCount(0)
+  // A new history snapshot invalidates evidence without discarding the user's
+  // interval or leaving focus inside an export that can no longer finish.
+  await button(page, "Custom dates").click()
+  await start.fill("2026-12-11T00:00:04")
+  await button(page, "Orders").click()
+  await details.click()
+  await expect(start).toHaveValue("2026-12-11T00:00:04")
+  periodDays = 3
+  await button(page, "Review period").click()
+  const exportControl = button(page, "Download reviewed period")
+  await exportControl.click()
+  const heldExport = Promise.withResolvers<void>()
+  const releaseExport = Promise.withResolvers<void>()
+  await page.route(
+    "**/api/activity-period",
+    async (route) => {
+      heldExport.resolve()
+      await releaseExport.promise
+      await route.abort()
+    },
+    { times: 1 }
   )
+  const cancelled = page.waitForEvent("requestfailed", (request) =>
+    request.url().endsWith("/api/activity-period")
+  )
+  const csv = button(page, "Download period CSV")
+  await csv.press("Enter")
+  await heldExport.promise
+  await expect(csv).toBeDisabled()
+  await expect(csv).toBeFocused()
+  snapshot = crypto.randomUUID()
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")))
+  await expect(statement).toContainText("Wallet history changed.")
+  await expect(button(page, "Review period")).toBeFocused()
+  await expect(start).toHaveValue("2026-12-11T00:00:04")
+  await expect(exportControl).toHaveCount(0)
+  await expect(statement.getByText("Reported amounts only")).toHaveCount(0)
+  await cancelled
+  releaseExport.resolve()
+  await button(page, "Review period").click()
+  await expect(exportControl).toBeVisible()
+  await start.focus()
+  pageFault = "history"
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")))
+  await expect(statement).toContainText("Review paused until wallet history refreshes")
+  await expect(button(page, "Review period")).toBeDisabled()
+  await expect(exportControl).toHaveCount(0)
+  await expect(start).toBeFocused()
+  // The granted account stays selected even when its last history reading expires.
+  const expiredHistory = page.waitForResponse(
+    (response) => response.url().endsWith("/api/account-section") && response.status() === 429
+  )
+  await page.clock.fastForward(31000)
+  await expiredHistory
+  await expect(statement).not.toContainText(movement.transaction)
+  await expect(statement).not.toContainText("Statement cutoff")
+  await expect(start).toBeFocused()
+  await expect(start).toHaveValue("2026-12-11T00:00:04")
+  await expect(button(page, "Review period")).toBeDisabled()
+  pageFault = undefined
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")))
+  await expect(button(page, "Review period")).toBeEnabled()
+  await expect(start).toBeFocused()
+  await expect(start).toHaveValue("2026-12-11T00:00:04")
+  await expect(exportControl).toHaveCount(0)
+  await button(page, "Review period").press("Enter")
+  await expect(exportControl).toBeVisible()
+  periodDays = 1
+  await button(page, "24 hours").click()
+  await button(page, "Review period").click()
+  const signer = statement.getByRole("region", { name: "Signer fills in period" })
+  await expect(signer).toContainText("Partial signer coverage")
+  await expect(signer).toContainText("1 leg without verified cash excluded")
+  await expect(signer.getByRole("heading", { name: "Live · 3 verified legs" })).toBeVisible()
+  await expect(signer.getByText("Settled cash", { exact: true }).locator("..")).toContainText(
+    "−2.03 pUSD"
+  )
+  await expect(signer.getByText("Fees included", { exact: true }).locator("..")).toContainText(
+    "0.03 pUSD"
+  )
+  const records = statement.getByRole("region", { name: "Wallet activity in period" })
+  await expect(records).toContainText("−0.123456789012345678 USDC")
+  await records.getByRole("button", { name: /Wallet records and versions/ }).press("Enter")
+  await expect(records.getByText(movement.transaction)).toBeVisible()
+  await signer.getByRole("button", { name: /Matching fills and receipts/ }).press("Enter")
+  await expect(signer).toContainText("Settled cash unknown")
+  await button(page, "Download reviewed period").press("Enter")
   for (const format of ["JSON", "CSV"]) {
     const download = page.waitForEvent("download")
-    await button(page, "Download period " + format).click()
+    const save = button(page, "Download period " + format)
+    await save.press("Enter")
     const bytes = Buffer.concat(
       await (await (await download).createReadStream()).toArray()
     ).toString()
+    await expect(save).toBeFocused()
     expect(bytes).not.toContain(account.session)
     expect(bytes).toContain(movement.transaction)
     expect(bytes).toContain(movement.amount_usdc)
@@ -1400,7 +1560,7 @@ test("statement continues position and signer pages independently", async ({ pag
   expect(files).toBe(0)
   voided = false
   await button(page, "Review period").click()
-  await expect(statement).toContainText("Period checked.")
+  await expect(statement.getByText("Partial wallet coverage · More history needed")).toBeVisible()
   interruptPeriod = true
   await button(page, "Download reviewed period").click()
   await button(page, "Download period JSON").click()
@@ -1409,7 +1569,19 @@ test("statement continues position and signer pages independently", async ({ pag
   interruptPeriod = false
   cashOnly = true
   await button(page, "Review period").click()
-  await expect(statement).toContainText("Cash income after external flows · 2 USDC")
+  const cashReport = statement.getByRole("region", { name: "Reported cash result" })
+  await expect(statement.getByRole("heading", { name: "Reported cash only · USDC" })).toBeVisible()
+  await expect(
+    cashReport.getByRole("heading", { name: "Cash income after external flows" })
+  ).toBeVisible()
+  await expect(cashReport.getByRole("definition")).toHaveText([
+    "100 USDC",
+    "+10 USDC",
+    "+2 USDC",
+    "112 USDC",
+  ])
+  await expect(cashReport.getByRole("figure")).toHaveCount(0)
+  await expect(cashReport).toContainText("total wallet equity is unknown")
   await button(page, "Download reviewed period").click()
   for (const format of ["JSON", "CSV"]) {
     const file = page.waitForEvent("download")
@@ -1427,10 +1599,34 @@ test("statement continues position and signer pages independently", async ({ pag
         `"'reported_cash_only","'1","'100","'112","'12","'10","'2"`
       )
   }
+  const valued = statement.getByRole("region", { name: "Marked period result" })
+  marked = "loss"
+  await button(page, "Review period").click()
+  await expect(valued.getByRole("definition")).toHaveText([
+    "100 USDC",
+    "+10 USDC",
+    "−1 USDC",
+    "109 USDC",
+  ])
+  const drivers = valued.getByRole("figure", { name: "Sources of net change in USDC" })
+  await expect(drivers).toContainText("Cash income +1 USDC")
+  await expect(drivers).toContainText("Unrealized change −2 USDC")
+  await expect(drivers.getByText("0", { exact: true })).toBeVisible()
+  await expect(valued.getByRole("paragraph").filter({ hasText: "−1 USDC" })).toBeVisible()
   marked = "verified"
   await button(page, "Review period").click()
-  const valued = statement.getByRole("region", { name: "Marked period result" })
-  await expect(valued).toContainText("Net change after external flows · 2 USDC")
+  await expect(cashReport).toHaveCount(0)
+  await expect(
+    valued.getByRole("heading", { name: "Net change after external flows" })
+  ).toBeVisible()
+  await expect(valued.getByRole("definition")).toHaveText([
+    "100 USDC",
+    "+10 USDC",
+    "+2 USDC",
+    "112 USDC",
+  ])
+  await expect(drivers).toContainText("Unrealized change +2 USDC")
+  await valued.getByRole("button", { name: /Open positions/ }).press("Enter")
   await expect(valued).toContainText("Price 0.50 → 0.60 USDC")
   await expect(button(page, "Download period JSON")).toBeVisible()
   for (const format of ["JSON", "CSV"]) {
@@ -1455,8 +1651,10 @@ test("statement continues position and signer pages independently", async ({ pag
     await expect(statement).toContainText("Activity or coverage changed")
     await expect(valued).toHaveCount(0)
     await button(page, "Review period").click()
-    await expect(statement).toContainText("Net performance needs")
-    await expect(statement).toContainText("credit-0")
+    await expect(statement).toContainText("Net performance requires complete flows")
+    await expect(statement.getByText(/records do not establish net performance/)).toBeVisible()
+    await records.getByRole("button", { name: /Wallet records and versions/ }).click()
+    await expect(records.getByText("credit-0", { exact: true })).toBeVisible()
     await expect(valued).toHaveCount(0)
     expect(files).toBe(countBefore)
     marked = "verified"
@@ -1532,6 +1730,7 @@ test("statement continues position and signer pages independently", async ({ pag
       await expectHidden()
       const before = firstReads
       await harbor.click()
+      await button(page, "Activity").click()
       await expect(statement).toContainText(movement.transaction)
       await expect(cash).toHaveText("126.20 pUSD")
       expect(firstReads).toBeGreaterThan(before)
@@ -1552,6 +1751,7 @@ test("statement continues position and signer pages independently", async ({ pag
   expect(replaceGrant).toBe(false)
   roundTrip = false
   await harbor.click()
+  await button(page, "Activity").click()
   await expect(statement).toContainText(movement.transaction)
   await expect(downloadPage).toBeEnabled()
   await rejectPage("access")
@@ -1570,6 +1770,7 @@ test("statement continues position and signer pages independently", async ({ pag
   expect(pageData.funds.nextBuyCeilingIncludingFees).toBeNull()
   expect(pageData.funds).not.toHaveProperty("availableForDebits")
   const readsAtSummary = firstReads
+  await button(page, "Overview").click()
   await button(page, "Redeemable positions").click()
   await expect(statement).toContainText("REDEEMABLE · 12 shares")
   await expect(statement.getByRole("heading", { name: "Account statement" })).toBeFocused()
@@ -1622,12 +1823,26 @@ test("statement continues position and signer pages independently", async ({ pag
   await statement.getByRole("button", { name: "Next page" }).click()
   await expect(statement).toContainText("Page expired. Access checked again.")
   expect(firstReads).toBeGreaterThan(before)
+  await expect(statement).toContainText("Signer first")
+  await details.click()
+  await button(page, "7 days").click()
+  await button(page, "Activity").click()
   await statement.getByRole("combobox").click()
   await page.getByRole("option", { name: "Open positions", exact: true }).click()
+  await statement.getByRole("button", { name: "Next page" }).click()
+  await expect(statement).toContainText("Page expired. Access checked again.")
+  await expect(statement).toContainText("Position first")
+  await expect(button(page, "Positions")).toHaveAttribute("aria-pressed", "true")
+  await expect(statement.getByRole("combobox")).toContainText("Open positions")
+  await details.click()
+  await expect(button(page, "7 days")).toHaveAttribute("aria-pressed", "true")
+  await expect(button(page, "Download reviewed period")).toHaveCount(0)
+  await button(page, "Positions").click()
   await statement.getByRole("button", { name: "Next page" }).click()
   await delayed.promise
   await button(page, "Bay").click()
   finish.resolve()
+  await button(page, "Activity").click()
   await statement.getByRole("combobox").click()
   await page.getByRole("option", { name: "Open positions", exact: true }).click()
   await expect(statement).toContainText("Bay holding")
@@ -1636,6 +1851,7 @@ test("statement continues position and signer pages independently", async ({ pag
   for (const phase of ["mixed", "corrected"] as const) {
     attribution = phase
     await button(page, "Harbor").click()
+    await button(page, "Activity").click()
     await statement.getByRole("combobox").click()
     await page.getByRole("option", { name: "Open positions", exact: true }).click()
     const manual = phase === "mixed" ? "2.00" : "3.00"
@@ -1661,6 +1877,8 @@ test("statement continues position and signer pages independently", async ({ pag
       },
     })
     await button(page, "Bay").click()
+    await button(page, "Positions").click()
+    await expect(statement).toContainText("Bay holding")
     await expect(statement).not.toContainText("Reconciled receipts")
   }
   revoked = true
@@ -1674,6 +1892,7 @@ test("statement continues position and signer pages independently", async ({ pag
   attribution = "partial"
   await button(page, "Bay").click()
   await harbor.click()
+  await button(page, "Activity").click()
   await expect(statement).toContainText(movement.transaction)
   await expect(cash).toHaveText("126.20 pUSD")
   const count = files
@@ -2168,11 +2387,23 @@ test("the signed-in overview keeps only the selected grant when an older positio
   await expect(inspectRisk).toHaveAccessibleDescription(/Another wallet .*uncertain/)
   await expect(overview).toContainText("Withheld")
   const inspect = overview.getByRole("button", { name: "Inspect this account" })
+  await page.evaluate(() =>
+    document.documentElement.style.setProperty("font-size", "200%", "important")
+  )
   await inspect.press("Enter")
   await expect(page.getByRole("region", { name: "Account permission" })).toContainText("Bay")
+  const available = page.getByRole("group", { name: "Available cash in pUSD" })
+  await expect(available).toHaveText("126.20 pUSD")
+  await expect(available).toBeInViewport({ ratio: 1 })
+  await expect(button(page, "Retry history")).toBeVisible()
+  await expect(button(page, "Review open orders")).toBeVisible()
   await page.goBack()
   await expect(inspect).toBeFocused()
   await expect(overview).toContainText(scope.accounts[1].wallet)
+  await inspectRisk.press("Enter")
+  await expect(page.getByText(/The original instruction is no longer in this list/)).toBeVisible()
+  await page.goBack()
+  await expect(inspectRisk).toBeFocused()
   expect(commands).toEqual([])
 })
 
@@ -2226,6 +2457,7 @@ test("local removal preserves the original unresolved order while a second walle
   const warning = page.getByText("Order status unknown. It may still fill.", { exact: true })
   await expect(warning).toBeVisible()
   await page.getByText("Harbor", { exact: true }).click()
+  await button(page, "Manage accounts").click()
   await button(page, "Remove from PolySia").click()
   await expect(page.getByText(/Financial records stay for recovery/)).toBeVisible()
   await button(page, "Confirm removal").click()

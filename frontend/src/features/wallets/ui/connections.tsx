@@ -17,7 +17,7 @@ import { InputField } from "@/components/ui/field"
 import { Alert } from "@/components/ui/alert"
 import { Skeleton } from "@/components/ui/skeleton"
 import { TradingWallet } from "@/components/trading-wallet"
-import { ReadFailure } from "@/components/controls"
+import { ReadFailure, Segments } from "@/components/controls"
 import { WalletAddress } from "@/financial/identity"
 import { MetricValue } from "@/financial/values"
 import { formatDecimal } from "@/financial/decimal"
@@ -25,9 +25,9 @@ import { buyCeiling } from "@/domain/capacity"
 import { scaled } from "@/domain/amounts"
 import { utc, observationTime } from "@/platform/format/time"
 import { useConnections, useAccount, useLocalName, type Access } from "../state/use-connections"
-import { PermissionLayout } from "./permission-layout"
+import { PermissionLayout, type AccountArea } from "./permission-layout"
 import { Exposure } from "./exposure"
-import { Statement, type Inventory } from "./statement"
+import { Statement, useStatementSelection, type Inventory } from "./statement"
 import { Orders } from "./orders"
 
 type Connection = ReturnType<typeof useConnections>
@@ -36,28 +36,42 @@ function ExistingAccount({ connection, adding }: { connection: Connection; addin
   const { row, busy, enroll, issue } = connection
   const [form, show] = useState<"add" | "replace" | "session" | null>(adding ? "add" : null)
   const [remove, confirm] = useState(false)
+  const [managing, manage] = useState(false)
+  const expanded = !row || row.status !== "readable" || managing || !!form || remove
   return (
-    <section className="grid gap-3 px-4 py-2 border-b">
-      <div className="flex flex-wrap gap-2">
-        <Button disabled={busy} onClick={() => show("add")}>
-          Add Polymarket account
+    <section className="grid gap-2 px-4 py-1 border-b">
+      {row?.status === "readable" && !form && !remove && (
+        <Button
+          variant="ghost"
+          className="justify-self-start text-primary"
+          aria-expanded={expanded}
+          onClick={() => manage(!managing)}
+        >
+          {managing ? "Close account management" : "Manage accounts"}
         </Button>
-        {row && (
-          <>
-            {row.status === "readable" && !row.delegation && !row.paused && (
-              <Button variant="outline" disabled={busy} onClick={() => show("session")}>
-                Use an existing session key
+      )}
+      {expanded && (
+        <div className="flex flex-wrap gap-2">
+          <Button variant={row ? "outline" : "default"} disabled={busy} onClick={() => show("add")}>
+            Add Polymarket account
+          </Button>
+          {row && (
+            <>
+              {row.status === "readable" && !row.delegation && !row.paused && (
+                <Button variant="outline" disabled={busy} onClick={() => show("session")}>
+                  Use an existing session key
+                </Button>
+              )}
+              <Button variant="outline" disabled={busy} onClick={() => show("replace")}>
+                {row.status === "readable" ? "Replace access" : "Reconnect"} · {row.label}
               </Button>
-            )}
-            <Button variant="outline" disabled={busy} onClick={() => show("replace")}>
-              {row.status === "readable" ? "Replace access" : "Reconnect"} · {row.label}
-            </Button>
-            <Button variant="ghost" disabled={busy} onClick={() => confirm(true)}>
-              Remove from PolySia
-            </Button>
-          </>
-        )}
-      </div>
+              <Button variant="ghost" disabled={busy} onClick={() => confirm(true)}>
+                Remove from PolySia
+              </Button>
+            </>
+          )}
+        </div>
+      )}
       {row && remove && (
         <div className="grid gap-2">
           <p>
@@ -316,9 +330,9 @@ function Cash({
   }, [historyMissing])
   return (
     <>
-      <div className="contents @max-[30rem]:order-first @max-[30rem]:flex @max-[30rem]:flex-wrap @max-[30rem]:gap-x-2 @max-[30rem]:items-baseline">
+      <div className="contents @max-[42rem]:order-first @max-[42rem]:flex @max-[42rem]:flex-wrap @max-[42rem]:gap-x-2 @max-[42rem]:items-baseline">
         <div className="flex flex-wrap gap-1 items-baseline justify-between @max-[30rem]:contents">
-          <h3 className="text-base @max-[30rem]:order-first">
+          <h3 className="text-base @max-[42rem]:order-first">
             {cash?.order_limits
               ? "Cash after commitments"
               : cash?.closed_only !== undefined
@@ -343,13 +357,13 @@ function Cash({
         {waiting ? (
           <Skeleton className="h-10 w-36 max-w-full" role="status" aria-label="Checking cash" />
         ) : available == null ? (
-          <strong data-entry-end="" className="text-2xl @max-[30rem]:order-first">
+          <strong data-entry-end="" className="text-2xl @max-[42rem]:order-first">
             Unknown
           </strong>
         ) : (
           <div
             data-entry-end=""
-            className="font-semibold tabular-nums leading-tight @max-[30rem]:order-first @max-[30rem]:[&>span]:text-base"
+            className="font-semibold tabular-nums leading-tight @max-[42rem]:order-first @max-[30rem]:[&>span]:text-base"
             aria-label={
               cash?.order_limits ? "Cash after commitments in pUSD" : "Available cash in pUSD"
             }
@@ -439,7 +453,7 @@ function Cash({
       {(missing || historyMissing || positionsMissing || valuationMissing) && (
         <Alert
           role="group"
-          className="mt-1 mb-0 items-center flex-wrap px-3 py-2 gap-2 @max-[30rem]:order-first @max-[20rem]:px-2 @max-[20rem]:gap-1"
+          className="mt-1 mb-0 items-center flex-wrap px-3 py-2 gap-2 @max-[42rem]:order-first @max-[20rem]:px-2 @max-[20rem]:gap-1"
         >
           <CircleAlert aria-hidden />
           <div
@@ -585,6 +599,8 @@ function Account({
 }) {
   const { busy } = connection
   const [expanded, toggle] = useState(true)
+  const [area, navigate] = useState<AccountArea>("overview")
+  const focusAfterNavigation = useRef<string | null>(null)
   const orderId = useId()
   const inspect = useRef<(view: Inventory) => void>(null)
   const active = !busy && !row.paused
@@ -592,67 +608,169 @@ function Account({
   const provider = connection.scope?.mode === "provider"
   const facts = useAccount(lifetime, row, active, connection)
   const show = active && !facts.blocked
+  const selection = useStatementSelection(
+    show && provider ? facts.past?.activity_window?.through : undefined
+  )
+  const overview = area === "overview"
+  const compact = show && provider && !overview && area !== "orders"
+  const cash = facts.cash
+  const available = cash?.order_limits?.available ?? cash?.available
+  function select(next: AccountArea) {
+    navigate(next)
+    if (next === "orders") toggle(true)
+    if (next === "positions" || next === "activity")
+      inspect.current?.(next === "positions" ? selection.position : "activity")
+  }
+  useLayoutEffect(() => {
+    const id = focusAfterNavigation.current
+    focusAfterNavigation.current = null
+    if (id && show) document.getElementById(id)?.focus()
+  }, [area, expanded, show])
+  function reviewOrders() {
+    if (expanded && (!provider || area === "orders")) {
+      document.getElementById(orderId)?.focus()
+      return
+    }
+    focusAfterNavigation.current = orderId
+    toggle(true)
+    if (provider) navigate("orders")
+  }
   return (
     <PermissionLayout
-      cash={
-        <div className="grid content-start gap-1 min-w-0 py-2 px-3 @min-[42rem]:px-4 @max-[30rem]:px-1 @max-[30rem]:py-1">
-          {show ? (
-            <Cash
-              facts={facts}
-              hasOrders={hasOrders}
-              orderId={orderId}
-              review={() => {
-                toggle(true)
-                document.getElementById(orderId)?.focus()
+      compact={compact}
+      navigation={
+        show &&
+        provider && (
+          <div className="min-w-0 border-b px-3 py-1 @min-[56rem]:col-span-2 @min-[42rem]:px-4 @max-[42rem]:order-1">
+            <Segments<AccountArea>
+              label="Account sections"
+              value={area}
+              onChange={select}
+              className="w-full justify-start gap-x-3 bg-transparent p-0 @max-[38rem]:gap-x-1"
+              itemClassName="flex-none px-2 rounded-none border-b-2 border-transparent data-pressed:border-primary data-pressed:shadow-none data-pressed:bg-transparent @max-[38rem]:flex-auto"
+              options={{
+                overview: "Overview",
+                positions: "Positions",
+                orders: "Orders",
+                activity: "Activity",
+                ...(facts.grant ? { reports: "Financial reports" } : {}),
               }}
             />
-          ) : busy ? (
-            <Skeleton className="h-12" />
-          ) : row.paused ? (
-            <p>Private readings are hidden. Resume to verify current amounts.</p>
-          ) : (
-            <Alert className="mb-0">
-              Private readings unavailable. Checking current access. No trade can start.
-              <Button variant="outline" onClick={facts.retryAccess}>
-                Check access again
-              </Button>
-            </Alert>
-          )}
-          <div className="flex flex-wrap gap-x-3 items-center justify-between">
-            <Collapsible className="min-w-0">
-              <CollapsibleTrigger>Access details</CollapsibleTrigger>
-              <CollapsibleContent className="grid gap-1">
-                <p>
-                  {provider
-                    ? row.delegation
-                      ? "Existing session access. Verify revocation, open orders and completion at Polymarket."
-                      : "Existing owner access. Local expiry does not revoke the provider grant."
-                    : "Simulated reads only, at no cost. No trading, cancellation or withdrawals."}
-                </p>
-                {show && facts.cash?.allowances && (
-                  <p>
-                    Polymarket reported {facts.cash.allowances.reported} of 4 pUSD allowances.{" "}
-                    {facts.cash.balance !== null && scaled(facts.cash.balance) > 0n && (
-                      <>{facts.cash.allowances.covering_cash} cover the full cash balance. </>
-                    )}
-                    An allowance alone cannot establish buying power. Verify fees, settlement and
-                    outcome-token permissions at Polymarket.
-                  </p>
-                )}
-                <Details row={row} facts={show ? facts : undefined} />
-                {provider && <LocalName key={row.revision} row={row} connection={connection} />}
-              </CollapsibleContent>
-            </Collapsible>
-            <p className="text-caption text-muted-foreground">
-              Expires {observationTime(row.expires, "UTC")}
-            </p>
           </div>
-        </div>
+        )
+      }
+      cash={
+        compact ? (
+          <div className="flex flex-wrap gap-x-5 gap-y-1 px-4 py-2 items-center text-sm border-b">
+            <span>
+              {cash?.order_limits ? "Cash after commitments" : "Available cash"}{" "}
+              <strong
+                role="group"
+                aria-label={
+                  cash?.order_limits ? "Cash after commitments in pUSD" : "Available cash in pUSD"
+                }
+              >
+                {available == null ? (
+                  "Unknown"
+                ) : (
+                  <>
+                    <MetricValue kind="amount" value={available} /> pUSD
+                  </>
+                )}
+              </strong>
+            </span>
+            <span>
+              {cash?.coverage === "complete" ? "Reserved to buy" : "Reported reserve"}{" "}
+              {cash?.source ? (
+                <>
+                  <MetricValue kind="amount" value={cash.source.reserved} /> pUSD
+                </>
+              ) : (
+                "Unknown"
+              )}
+            </span>
+            {!hasOrders && <span>New buys disabled.</span>}
+            {!cash?.orders ? (
+              <strong className="text-warning">Open orders unverified</strong>
+            ) : (
+              cash.orders.length > 0 && (
+                <Button variant="outline" onClick={reviewOrders}>
+                  {cash.orders.length} open {cash.orders.length === 1 ? "order" : "orders"} may
+                  still fill
+                </Button>
+              )
+            )}
+            {available == null && (
+              <Button variant="outline" disabled={facts.refreshingFunds} onClick={facts.retryFunds}>
+                Check funds
+              </Button>
+            )}
+            {facts.held?.portfolio_usdc == null && (
+              <span className="text-warning">Equity unknown</span>
+            )}
+          </div>
+        ) : (
+          <div className="grid content-start gap-1 min-w-0 py-2 px-3 @min-[42rem]:px-4 @max-[30rem]:px-1 @max-[30rem]:py-1">
+            {show ? (
+              <Cash facts={facts} hasOrders={hasOrders} orderId={orderId} review={reviewOrders} />
+            ) : busy ? (
+              <Skeleton className="h-12" />
+            ) : row.paused ? (
+              <p>Private readings are hidden. Resume to verify current amounts.</p>
+            ) : (
+              <Alert className="mb-0">
+                Private readings unavailable. Checking current access. No trade can start.
+                <Button variant="outline" onClick={facts.retryAccess}>
+                  Check access again
+                </Button>
+              </Alert>
+            )}
+            <div className="flex flex-wrap gap-x-3 items-center justify-between">
+              <Collapsible className="min-w-0">
+                <CollapsibleTrigger>Access details</CollapsibleTrigger>
+                <CollapsibleContent className="grid gap-1">
+                  <p>
+                    {provider
+                      ? row.delegation
+                        ? "Existing session access. Verify revocation, open orders and completion at Polymarket."
+                        : "Existing owner access. Local expiry does not revoke the provider grant."
+                      : "Simulated reads only, at no cost. No trading, cancellation or withdrawals."}
+                  </p>
+                  {show && facts.cash?.allowances && (
+                    <p>
+                      Polymarket reported {facts.cash.allowances.reported} of 4 pUSD allowances.{" "}
+                      {facts.cash.balance !== null && scaled(facts.cash.balance) > 0n && (
+                        <>{facts.cash.allowances.covering_cash} cover the full cash balance. </>
+                      )}
+                      An allowance alone cannot establish buying power. Verify fees, settlement and
+                      outcome-token permissions at Polymarket.
+                    </p>
+                  )}
+                  <Details row={row} facts={show ? facts : undefined} />
+                  {provider && <LocalName key={row.revision} row={row} connection={connection} />}
+                </CollapsibleContent>
+              </Collapsible>
+              <p className="text-caption text-muted-foreground">
+                Expires {observationTime(row.expires, "UTC")}
+              </p>
+            </div>
+          </div>
+        )
       }
       exposure={
-        show && (
+        show &&
+        !compact && (
           <Exposure
-            inspect={provider ? (v) => inspect.current?.(v) : undefined}
+            ordersOnly={area === "orders"}
+            inspect={
+              provider
+                ? (v) => {
+                    navigate("positions")
+                    inspect.current?.(v)
+                    focusAfterNavigation.current = orderId + "-statement"
+                  }
+                : undefined
+            }
             facts={facts}
             orderId={orderId}
             open={expanded}
@@ -662,7 +780,17 @@ function Account({
       }
       decisions={
         <>
-          {show && provider && <Statement facts={facts} ref={inspect} />}
+          {show && provider && (
+            <Statement
+              selection={selection}
+              facts={facts}
+              ref={inspect}
+              area={area}
+              navigate={navigate}
+              label={row.label}
+              headingId={orderId + "-statement"}
+            />
+          )}
           {show && hasOrders && (
             <Orders
               key={row.wallet + row.session + row.revision}
@@ -882,7 +1010,15 @@ export function Connections({
             </Alert>
           ) : row.status === "readable" ? (
             <Account
-              key={scope.lifetime + row.wallet + row.session}
+              key={JSON.stringify([
+                scope.lifetime,
+                row.wallet,
+                row.session,
+                row.operation,
+                row.signer,
+                row.expires,
+                row.revision,
+              ])}
               row={row}
               lifetime={scope.lifetime}
               connection={connection}

@@ -1,20 +1,13 @@
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
-import {
-  useEffect,
-  useId,
-  useImperativeHandle,
-  useState,
-  useLayoutEffect,
-  useRef,
-  type Ref,
-} from "react"
+import { useEffect, useImperativeHandle, useState, useLayoutEffect, useRef, type Ref } from "react"
 import { Button } from "@/components/ui/button"
 import { InputField } from "@/components/ui/field"
 import { ChoiceMenu } from "@/components/controls"
 import { MetricValue } from "@/financial/values"
 import { utc } from "@/platform/format/time"
 import { buyCeiling } from "@/domain/capacity"
-import { Period } from "./period"
+import { Period, usePeriodDates } from "./period"
+import type { AccountArea } from "./permission-layout"
 import { download } from "@/platform/format/download"
 import { differenceText, scaled } from "@/domain/amounts"
 import type { useAccount } from "../state/use-connections"
@@ -129,30 +122,62 @@ const views = {
   closed: "Closed positions",
 }
 
-export type Inventory = "open" | "redeemable"
-export function Statement({ facts, ref }: { facts: Facts; ref: Ref<(view: Inventory) => void> }) {
+type PositionView = "open" | "redeemable" | "closed"
+export type Inventory = PositionView | "activity"
+export function useStatementSelection(through?: string) {
+  const [{ position, history }, setSelection] = useState<{
+    position: PositionView
+    history?: "activity" | "trades"
+  }>({ position: "open", history: "activity" })
+  function choose(view: keyof typeof views) {
+    setSelection(
+      view === "activity" || view === "trades" ? { position, history: view } : { position: view }
+    )
+  }
+  return { view: history ?? position, position, choose, editor: usePeriodDates(through) }
+}
+export function Statement({
+  selection,
+  facts,
+  ref,
+  area,
+  navigate,
+  label,
+  headingId: id,
+}: {
+  selection: ReturnType<typeof useStatementSelection>
+  facts: Facts
+  ref: Ref<(view: Inventory) => void>
+  area: AccountArea
+  navigate: (area: AccountArea) => void
+  label: string
+  headingId: string
+}) {
+  const listing = area === "activity" || area === "positions"
   const { cash, held, historyRetained, pageIndex, older, pageFailed, readPage } = facts
-  const [view, choose] = useState<keyof typeof views>("activity")
+  const { view, choose, editor } = selection
   const feed = view === "trades" ? "trades" : view.toUpperCase()
   const cursor = facts.more?.feed === feed ? facts.more : undefined
   const past = view === "activity" && pageIndex ? older : cursor ? facts.continued : facts.past
   const summary = facts.past?.activity_window
   const total = summary ? Math.ceil(Math.max(summary.records, summary.corrections) / 100) : 0
-  const [query, filter] = useState("")
+  const [queries, changeQuery] = useState<Partial<Record<keyof typeof views, string>>>({})
+  const query = queries[view] ?? ""
+  const filter = (value: string) => changeQuery({ ...queries, [view]: value })
   const [scan, setScan] = useState<{ snapshot: string; first: number; end: number }>()
   const [size, more] = useState(8)
-  const id = useId()
   function select(v: keyof typeof views) {
+    navigate(v === "activity" || v === "trades" ? "activity" : "positions")
+    if (v === view) return
     if (scan) readPage(0)
     setScan(undefined)
     choose(v)
     facts.readMore(undefined)
     more(8)
-    filter("")
   }
   useImperativeHandle(ref, () => (v) => {
+    if (v === "activity" && view === "trades") return
     select(v)
-    document.getElementById(id)?.focus()
   })
   const search = query.trim().toLowerCase()
   function page(index: number) {
@@ -176,7 +201,7 @@ export function Statement({ facts, ref }: { facts: Facts; ref: Ref<(view: Invent
           ? held?.closed_covered
           : section?.coverage === "complete"
   const activity =
-    view === "activity"
+    listing && view === "activity"
       ? past?.movements?.filter((m) =>
           includes(
             m.kind,
@@ -191,50 +216,74 @@ export function Statement({ facts, ref }: { facts: Facts; ref: Ref<(view: Invent
         )
       : undefined
   const trades =
-    view === "trades"
+    listing && view === "trades"
       ? past?.trades?.filter((t) =>
           includes(t.side, t.trade, t.order, t.transaction, t.asset, t.state, t.matched)
         )
       : undefined
-  const inventory = positions
-    ? section?.positions
-        ?.filter(
-          (r) =>
-            r.state === view.toUpperCase() && includes(r.asset, r.market, r.condition, r.outcome)
-        )
-        .map((r) => ({
-          ...r,
-          ...(r.state === "OPEN" ? { contributions: contributions(facts, r.asset, r.shares) } : {}),
-        }))
-    : undefined
-  const results =
-    view === "activity"
+  const inventory =
+    listing && positions
+      ? section?.positions
+          ?.filter(
+            (r) =>
+              r.state === view.toUpperCase() && includes(r.asset, r.market, r.condition, r.outcome)
+          )
+          .map((r) => ({
+            ...r,
+            ...(r.state === "OPEN"
+              ? { contributions: contributions(facts, r.asset, r.shares) }
+              : {}),
+          }))
+      : undefined
+  const missingPositions = positions && !cursor && !held && !facts.reading
+  const missingHistory =
+    !positions && !cursor && (!facts.past || historyRetained) && !facts.checking
+  const results = !listing
+    ? undefined
+    : view === "activity"
       ? activity?.map((m) => (
-          <li key={m.reference}>
-            <strong>
-              {m.kind} {m.side} · {utc(m.occurred)}
-            </strong>
-            <p>
-              {m.market} {m.outcome}
-            </p>
-            <p>
-              {m.shares !== null && <>{m.shares} shares · </>}
-              {m.price !== null && <>{m.price} USDC/share · </>}
-              {m.amount_usdc !== null ? m.amount_usdc + " USDC" : "No collateral amount reported"}
-            </p>
-            <p>
-              Transaction <code>{m.transaction}</code>
-            </p>
-            {m.asset && (
+          <li key={m.reference} className="grid gap-1">
+            <div className="flex flex-wrap justify-between items-baseline gap-x-4 gap-y-1">
               <p>
-                Asset <code>{m.asset}</code>
+                <strong>
+                  {m.kind} {m.side}
+                </strong>{" "}
+                <span className="text-muted-foreground">· {utc(m.occurred)}</span>
+              </p>
+              {m.amount_usdc !== null ? (
+                <strong className="text-base">
+                  <MetricValue kind="amount" value={m.amount_usdc} /> USDC
+                </strong>
+              ) : (
+                <span>No collateral amount reported</span>
+              )}
+            </div>
+            {(m.market || m.outcome || m.shares !== null || m.price !== null) && (
+              <p className="flex flex-wrap gap-x-4">
+                {(m.market || m.outcome) && (
+                  <span>
+                    {m.market} {m.outcome}
+                  </span>
+                )}
+                {m.shares !== null && <span>{m.shares} shares</span>}
+                {m.price !== null && <span>{m.price} USDC/share</span>}
               </p>
             )}
+            <div className="text-muted-foreground">
+              <p>
+                Transaction <code>{m.transaction}</code>
+              </p>
+              {m.asset && (
+                <p>
+                  Asset <code>{m.asset}</code>
+                </p>
+              )}
+            </div>
           </li>
         ))
       : view === "trades"
         ? trades?.map((t) => (
-            <li key={JSON.stringify([t.trade, t.order])}>
+            <li key={JSON.stringify([t.trade, t.order])} className="grid gap-1">
               <strong>
                 {t.side} · {t.role} · {t.state}
               </strong>
@@ -284,7 +333,7 @@ export function Statement({ facts, ref }: { facts: Facts; ref: Ref<(view: Invent
                   ? "Fee rate unavailable"
                   : "Rate " + t.fee_rate_bps + " bps"}
               </p>
-              <p>
+              <p className="text-muted-foreground">
                 Order <code>{t.order}</code> · Trade <code>{t.trade}</code>
               </p>
               <p>
@@ -301,7 +350,7 @@ export function Statement({ facts, ref }: { facts: Facts; ref: Ref<(view: Invent
             </li>
           ))
         : inventory?.map((r) => (
-            <li key={r.asset}>
+            <li key={r.asset} className="grid gap-1">
               <strong>
                 {r.market || r.condition} · {r.outcome ?? "Unknown outcome"}
               </strong>
@@ -314,8 +363,13 @@ export function Statement({ facts, ref }: { facts: Facts; ref: Ref<(view: Invent
                 Entry cost {r.entry_cost} USDC before fees · Entry fees {r.entry_fees} USDC ·
                 Current value {r.current_value} USDC
               </p>
-              <p>
-                Realized {r.realized} USDC · Unrealized {r.unrealized} USDC
+              <p className="flex flex-wrap gap-x-4 font-medium">
+                <span>
+                  Realized <MetricValue kind="change" value={r.realized} /> USDC
+                </span>
+                <span>
+                  Unrealized <MetricValue kind="change" value={r.unrealized} /> USDC
+                </span>
               </p>
               {r.state === "OPEN" && <Contributions summary={r.contributions ?? null} />}
               <p>
@@ -333,7 +387,8 @@ export function Statement({ facts, ref }: { facts: Facts; ref: Ref<(view: Invent
     pageIndex <= scan.end &&
     !pageFailed &&
     !historyRetained
-  const walking = !!searching && (!results || (results.length === 0 && pageIndex < scan.end))
+  const walking =
+    listing && !!searching && (!results || (results.length === 0 && pageIndex < scan.end))
   useEffect(() => {
     if (walking && results) readPage(pageIndex + 1)
   }, [walking, results, pageIndex, readPage])
@@ -444,59 +499,25 @@ export function Statement({ facts, ref }: { facts: Facts; ref: Ref<(view: Invent
   }
   return (
     <section
-      className="grid gap-3 p-4 border-t @min-[56rem]:col-span-2 min-w-0"
+      className="grid gap-3 p-4 border-t @min-[56rem]:col-span-2 @max-[42rem]:order-2 min-w-0 wrap-anywhere"
+      hidden={area === "orders" && !cash?.order_limits}
       aria-labelledby={id}
     >
-      <h2 id={id} tabIndex={-1}>
+      <h2 id={id} tabIndex={-1} className={listing ? undefined : "sr-only"}>
         Account statement
       </h2>
-      {positions && (
-        <p>
-          Polymarket can exclude inactive markets. Redeemable shares appear separately from open
-          shares.
-        </p>
-      )}
-      {facts.returned && (
-        <p role="status">Page expired. Access checked again. Showing the first page.</p>
-      )}
-      {view === "activity" && summary && total > 1 && (
-        <div className="flex items-center flex-wrap gap-2">
-          <Button variant="outline" disabled={!pageIndex} onClick={() => page(pageIndex - 1)}>
-            Newer
-          </Button>
-          <p>
-            Page {pageIndex + 1} of {total} · {summary.records} records · {summary.corrections}{" "}
-            corrections
-          </p>
-          <Button
-            variant="outline"
-            disabled={pageIndex + 1 >= total}
-            onClick={() => page(pageIndex + 1)}
-          >
-            Older
-          </Button>
-          {!!pageIndex && (
-            <Button variant="ghost" onClick={() => page(0)}>
-              Latest activity
-            </Button>
-          )}
-          {pageFailed && (
-            <p role="alert">Page unavailable. Return to latest activity and refresh.</p>
-          )}
-        </div>
-      )}
-      {held?.portfolio_usdc != null && (
-        <p>
-          Portfolio · <MetricValue value={held.portfolio_usdc} kind="amount" /> USDC ·{" "}
-          {utc(held.observed)}. Provider valuation. Cash is shown separately in pUSD. Inactive
-          markets or combinations may be missing. This is not a complete equity mark.
-        </p>
-      )}
-      {cash?.source && (
-        <p>
-          Wallet-wide orders as of {utc(cash.observed)}. Check Polymarket for cancellation and
-          settlement.
-        </p>
+      {facts.grant && (
+        <Period
+          editor={editor}
+          through={summary?.through}
+          snapshot={summary?.snapshot}
+          read={facts.period}
+          area={area}
+          label={label}
+          retry={facts.retryHistory}
+          refreshing={facts.refreshingHistory}
+          open={() => navigate("reports")}
+        />
       )}
       {cash?.order_limits && (
         <section aria-label="Mandate limits" className="grid gap-1">
@@ -521,187 +542,267 @@ export function Statement({ facts, ref }: { facts: Facts; ref: Ref<(view: Invent
           ))}
         </section>
       )}
-      <div className="flex flex-wrap gap-3 items-end">
-        <ChoiceMenu label="Statement section" options={views} value={view} onChange={select} />
-        <InputField
-          name="statement-filter"
-          label="Filter these records"
-          autoComplete="off"
-          value={query}
-          onChange={(e) => {
-            if (walking) readPage(0)
-            setScan(undefined)
-            filter(e.target.value)
-            more(8)
-          }}
-        />
-        {view === "activity" &&
-          search &&
-          summary &&
-          total > 1 &&
-          (walking ? (
-            <Button variant="outline" onClick={() => page(0)}>
-              Cancel search
-            </Button>
-          ) : (
-            <Button
-              variant="outline"
-              disabled={!results || historyRetained || pageFailed || pageIndex + 1 >= total}
-              onClick={() => {
-                const step = pageIndex + 1
-                setScan({
-                  snapshot: summary.snapshot,
-                  first: results?.length ? step : searching ? scan.first : pageIndex,
-                  end: Math.min(pageIndex + 5, total - 1),
-                })
-                more(8)
-                readPage(step)
-              }}
-            >
-              Search older records
-            </Button>
-          ))}
-      </div>
-      {view === "activity" && !!search && summary && (
-        <p role="status">
-          {walking
-            ? "Searching older activity, up to five pages…"
-            : !results || historyRetained || pageFailed
-              ? "Search incomplete. Check the latest activity."
-              : results.length
-                ? "Matches on page " +
-                  (pageIndex + 1) +
-                  ". Earlier or later pages may contain more."
-                : complete &&
-                    pageIndex + 1 === total &&
-                    (total === 1 || (searching && scan.first === 0))
-                  ? "No matching activity in this complete wallet feed."
-                  : "Search incomplete. No match on this page."}{" "}
-          Search covers current activity. Review corrections separately.
-        </p>
-      )}
-      {(cursor || next) && (
-        <div className="flex flex-wrap gap-2 items-center">
-          <p>Page {(cursor?.index ?? 0) + 1} · Filter applies to this page</p>
-          {cursor && (
-            <Button
-              variant="outline"
-              onClick={() => {
-                facts.readMore(undefined)
-                more(8)
-              }}
-            >
-              First page
-            </Button>
-          )}
-          {next && (
-            <Button
-              variant="outline"
-              onClick={() => {
-                facts.readMore(next)
-                more(8)
-              }}
-            >
-              Next page
-            </Button>
-          )}
-          {cursor && facts.continuationFailed && (
-            <p role="alert">Page unavailable. Return to the first page for current records.</p>
-          )}
-        </div>
-      )}
-      <div className="text-caption text-muted-foreground grid gap-1">
-        <p>
-          {view === "trades"
-            ? "Polymarket CLOB · Current signer only"
-            : "Polymarket Data API · Selected wallet"}{" "}
-          {section && "· Read " + utc(section.observed)}
-        </p>
-        <p>
-          Wallet activity and signer trades can describe the same transaction. Do not add them
-          together. Origin and actual fees remain unverified without a settled receipt.
-        </p>
-        {historyRetained && !positions && <p>Refresh failed. Showing the last verified report.</p>}
-        {view === "activity" && past?.activity_window && (
-          <>
+      {listing && (
+        <>
+          {positions && (
             <p>
-              Query cutoff {utc(past.activity_window.through)} ·{" "}
-              {coverage[past.activity_window.reason]}
+              Polymarket can exclude inactive markets. Redeemable shares appear separately from open
+              shares.
             </p>
-            {!!past.activity_window.changes.length && (
-              <Collapsible>
-                <CollapsibleTrigger>
-                  Review wallet corrections ({past.activity_window.changes.length})
-                </CollapsibleTrigger>
-                <CollapsibleContent className="wrap-anywhere grid gap-2">
-                  {past.activity_window.changes.map(({ observed, prior, current }) => (
-                    <div key={observed + current.reference}>
-                      <p>
-                        {utc(observed)} · {current.kind} · {current.transaction}
-                      </p>
-                      <p>
-                        Previously {prior.amount_usdc ?? "unknown"} USDC ·{" "}
-                        {prior.shares ?? "unknown"} shares · Price {prior.price ?? "unknown"}
-                      </p>
-                      <p>
-                        Revised to {current.amount_usdc ?? "unknown"} USDC ·{" "}
-                        {current.shares ?? "unknown"} shares · Price {current.price ?? "unknown"}
-                      </p>
-                    </div>
-                  ))}
-                </CollapsibleContent>
-              </Collapsible>
+          )}
+          {facts.returned && (
+            <p role="status">Page expired. Access checked again. Showing the first page.</p>
+          )}
+          {view === "activity" && summary && total > 1 && (
+            <div className="flex items-center flex-wrap gap-2">
+              <Button variant="outline" disabled={!pageIndex} onClick={() => page(pageIndex - 1)}>
+                Newer
+              </Button>
+              <p>
+                Page {pageIndex + 1} of {total} · {summary.records} records · {summary.corrections}{" "}
+                corrections
+              </p>
+              <Button
+                variant="outline"
+                disabled={pageIndex + 1 >= total}
+                onClick={() => page(pageIndex + 1)}
+              >
+                Older
+              </Button>
+              {!!pageIndex && (
+                <Button variant="ghost" onClick={() => page(0)}>
+                  Latest activity
+                </Button>
+              )}
+              {pageFailed && (
+                <p role="alert">Page unavailable. Return to latest activity and refresh.</p>
+              )}
+            </div>
+          )}
+          {held?.portfolio_usdc != null && (
+            <p>
+              Portfolio · <MetricValue value={held.portfolio_usdc} kind="amount" /> USDC ·{" "}
+              {utc(held.observed)}. Provider valuation. Cash is shown separately in pUSD. Inactive
+              markets or combinations may be missing. This is not a complete equity mark.
+            </p>
+          )}
+          {cash?.source && (
+            <p>
+              Wallet-wide orders as of {utc(cash.observed)}. Check Polymarket for cancellation and
+              settlement.
+            </p>
+          )}
+          <div className="flex flex-wrap gap-3 items-end">
+            <ChoiceMenu label="Statement section" options={views} value={view} onChange={select} />
+            <InputField
+              name="statement-filter"
+              containerClass="flex-1 basis-64"
+              label="Filter these records"
+              placeholder="Search this list…"
+              autoComplete="off"
+              value={query}
+              onChange={(e) => {
+                if (walking) readPage(0)
+                setScan(undefined)
+                filter(e.target.value)
+                more(8)
+              }}
+            />
+            {view === "activity" &&
+              search &&
+              summary &&
+              total > 1 &&
+              (walking ? (
+                <Button variant="outline" onClick={() => page(0)}>
+                  Cancel search
+                </Button>
+              ) : (
+                <Button
+                  variant="outline"
+                  disabled={!results || historyRetained || pageFailed || pageIndex + 1 >= total}
+                  onClick={() => {
+                    const step = pageIndex + 1
+                    setScan({
+                      snapshot: summary.snapshot,
+                      first: results?.length ? step : searching ? scan.first : pageIndex,
+                      end: Math.min(pageIndex + 5, total - 1),
+                    })
+                    more(8)
+                    readPage(step)
+                  }}
+                >
+                  Search older records
+                </Button>
+              ))}
+          </div>
+          {view === "activity" && !!search && summary && (
+            <p role="status">
+              {walking
+                ? "Searching older activity, up to five pages…"
+                : !results || historyRetained || pageFailed
+                  ? "Search incomplete. Check the latest activity."
+                  : results.length
+                    ? "Matches on page " +
+                      (pageIndex + 1) +
+                      ". Earlier or later pages may contain more."
+                    : complete &&
+                        pageIndex + 1 === total &&
+                        (total === 1 || (searching && scan.first === 0))
+                      ? "No matching activity in this complete wallet feed."
+                      : "Search incomplete. No match on this page."}{" "}
+              Search covers current activity. Review corrections separately.
+            </p>
+          )}
+          {(cursor || next) && (
+            <div className="flex flex-wrap gap-2 items-center">
+              <p>Page {(cursor?.index ?? 0) + 1} · Filter applies to this page</p>
+              {cursor && (
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    facts.readMore(undefined)
+                    more(8)
+                  }}
+                >
+                  First page
+                </Button>
+              )}
+              {next && (
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    facts.readMore(next)
+                    more(8)
+                  }}
+                >
+                  Next page
+                </Button>
+              )}
+              {cursor && facts.continuationFailed && (
+                <p role="alert">Page unavailable. Return to the first page for current records.</p>
+              )}
+            </div>
+          )}
+          <div className="text-muted-foreground grid gap-1">
+            <p className="font-medium text-body">
+              {view === "trades"
+                ? "Polymarket CLOB · Current signer only"
+                : "Polymarket Data API · Selected wallet"}{" "}
+              {section && "· Read " + utc(section.observed)}
+            </p>
+            <p className="max-w-prose">
+              Wallet activity and signer trades can show the same transaction. Keep their totals
+              separate. Only a settled receipt verifies origin and actual fees.
+            </p>
+            {historyRetained && !positions && (
+              <p>Refresh failed. Showing the last verified report.</p>
             )}
-          </>
-        )}
-      </div>
-      <p role="status">
-        {!results
-          ? "Waiting for verified records."
-          : results.length +
-            (view === "activity" && total > 1
-              ? " matching records on this page · "
-              : " matching records · ") +
-            (next
-              ? "More pages available"
-              : complete
-                ? view === "activity" && pageIndex + 1 < total
-                  ? "More pages available"
-                  : "End of this feed"
-                : "Partial coverage. Additional or ambiguous events may be missing.")}
-      </p>
-      {view === "activity" && summary && facts.period && (
-        <Period
-          key={summary.snapshot}
-          through={summary.through}
-          read={facts.period}
-          search={search}
-        />
-      )}
-      {section && results && !walking && (
-        <div className="flex items-center flex-wrap gap-2">
-          <Button
-            variant="outline"
-            disabled={!exportable || notice?.pending}
-            focusableWhenDisabled
-            onClick={exportPage}
-          >
-            Download statement page
-          </Button>
-          <span className="text-caption text-muted-foreground">
-            Private JSON · Matching rows, page corrections and current funds.
-            {historyRetained && " Refresh history to verify access before downloading."}
-          </span>
-        </div>
-      )}
-      {notice && <p role="status">{notice.message}</p>}
-      <ul className="divide-y [&>li]:py-3 wrap-anywhere tabular-nums [&_code]:select-all">
-        {results?.slice(0, size)}
-      </ul>
-      {results && results.length > size && (
-        <Button variant="outline" onClick={() => more(size + 8)}>
-          Show more records
-        </Button>
+            {view === "activity" && past?.activity_window && (
+              <>
+                <p>
+                  Statement cutoff {utc(past.activity_window.through)} ·{" "}
+                  {coverage[past.activity_window.reason]}
+                </p>
+                {!!past.activity_window.changes.length && (
+                  <Collapsible>
+                    <CollapsibleTrigger>
+                      Review wallet corrections ({past.activity_window.changes.length})
+                    </CollapsibleTrigger>
+                    <CollapsibleContent className="wrap-anywhere grid gap-2">
+                      {past.activity_window.changes.map(({ observed, prior, current }) => (
+                        <div key={observed + current.reference}>
+                          <p>
+                            {utc(observed)} · {current.kind} · {current.transaction}
+                          </p>
+                          <p>
+                            Previously {prior.amount_usdc ?? "unknown"} USDC ·{" "}
+                            {prior.shares ?? "unknown"} shares · Price {prior.price ?? "unknown"}
+                          </p>
+                          <p>
+                            Revised to {current.amount_usdc ?? "unknown"} USDC ·{" "}
+                            {current.shares ?? "unknown"} shares · Price{" "}
+                            {current.price ?? "unknown"}
+                          </p>
+                        </div>
+                      ))}
+                    </CollapsibleContent>
+                  </Collapsible>
+                )}
+              </>
+            )}
+          </div>
+          {missingPositions && (
+            <div className="flex items-center flex-wrap gap-2">
+              <strong className="text-warning">Positions unavailable.</strong>
+              <Button
+                variant="outline"
+                disabled={facts.refreshingPositions}
+                onClick={() => void facts.retryPositions()}
+              >
+                Check positions
+              </Button>
+            </div>
+          )}
+          {missingHistory && (
+            <div className="flex items-center flex-wrap gap-2">
+              <strong className="text-warning">
+                {historyRetained
+                  ? "History refresh failed. Showing the previous reading."
+                  : "History unavailable."}
+              </strong>
+              <Button
+                variant="outline"
+                disabled={facts.refreshingHistory}
+                onClick={() => void facts.retryHistory()}
+              >
+                Retry history
+              </Button>
+            </div>
+          )}
+          <p role="status" className="font-medium">
+            {!results &&
+            (missingHistory || missingPositions || pageFailed || facts.continuationFailed)
+              ? "No verified page to export."
+              : !results
+                ? "Waiting for verified records."
+                : "This page · " +
+                  results.length +
+                  (results.length === 1 ? " matching record" : " matching records") +
+                  " · " +
+                  (next
+                    ? "More pages available"
+                    : complete
+                      ? view === "activity" && pageIndex + 1 < total
+                        ? "More pages available"
+                        : "End of this feed"
+                      : "Partial coverage. Additional or ambiguous events may be missing.")}
+          </p>
+          {section && results && !walking && (
+            <div className="flex items-center flex-wrap gap-2">
+              <Button
+                variant="outline"
+                disabled={!exportable || notice?.pending}
+                focusableWhenDisabled
+                onClick={exportPage}
+              >
+                Download statement page
+              </Button>
+              <span className="text-caption text-muted-foreground">
+                Private JSON · Matching rows, page corrections and current funds.
+                {historyRetained && " Refresh history to verify access before downloading."}
+              </span>
+            </div>
+          )}
+          {notice && <p role="status">{notice.message}</p>}
+          <ul className="divide-y [&>li]:py-3 wrap-anywhere tabular-nums [&_code]:select-all">
+            {results?.slice(0, size)}
+          </ul>
+          {results && results.length > size && (
+            <Button variant="outline" onClick={() => more(size + 8)}>
+              Show more records
+            </Button>
+          )}
+        </>
       )}
     </section>
   )
