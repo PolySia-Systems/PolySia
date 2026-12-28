@@ -65,9 +65,8 @@ export function Period({ through, read, search }: { through: string; read: Read;
       if (
         !review ||
         review.until <= performance.now() ||
-        latest.data.report.reason !== review.data.report.reason ||
-        JSON.stringify(latest.data.report.entries) !== JSON.stringify(review.data.report.entries) ||
-        JSON.stringify(latest.data.report.totals) !== JSON.stringify(review.data.report.totals)
+        JSON.stringify(latest.data.report) !== JSON.stringify(review.data.report) ||
+        JSON.stringify(latest.data.signer_evidence) !== JSON.stringify(review.data.signer_evidence)
       ) {
         show(undefined)
         say("Activity or coverage changed. Review the period again.")
@@ -166,9 +165,46 @@ export function Period({ through, read, search }: { through: string; read: Read;
             ))}
             <p>
               These are feed amounts. Net performance is unavailable without comparable opening and
-              closing values, external flows and verified fees. Review signer trades separately for
-              order attribution.
+              closing values, external flows and verified fees.
             </p>
+            <h4>Signer fills · {review.data.signer_evidence.legs.length} matching legs</h4>
+            <p>
+              {review.data.signer_evidence.complete
+                ? "Signer feed reached its end"
+                : "Partial signer coverage"}{" "}
+              · {utc(review.data.signer_evidence.observed)}. Matched in this period. Separate from
+              wallet totals. Fees are already included in settled cash.
+            </p>
+            <ol>
+              {review.data.signer_evidence.legs.map((t) => (
+                <li key={JSON.stringify([t.order, t.trade])} className="border-t py-2">
+                  <strong>
+                    {t.attribution} · {t.state} · {t.side} {t.shares} at {t.price} pUSD
+                  </strong>
+                  <p>
+                    {utc(t.matched)} · Order <bdi>{t.order}</bdi> · Trade <bdi>{t.trade}</bdi>
+                  </p>
+                  <p>
+                    Settled cash{" "}
+                    {t.settled_cash_pusd === null ? "unknown" : t.settled_cash_pusd + " pUSD"} · Fee{" "}
+                    {t.receipt ? t.receipt.fee + " pUSD" : "unknown"}
+                  </p>
+                  {t.receipt && (
+                    <p>
+                      {t.receipt.execution} · Intent {t.receipt.intent} ·{" "}
+                      {t.receipt.origin === "copy" ? (
+                        <>
+                          Leader {t.receipt.leader} · Strategy {t.receipt.draft} r
+                          {t.receipt.revision} · Run {t.receipt.run}
+                        </>
+                      ) : (
+                        <>Manual instruction {t.receipt.instruction}</>
+                      )}
+                    </p>
+                  )}
+                </li>
+              ))}
+            </ol>
             <div className="flex gap-2 flex-wrap">
               <Button disabled={busy} onClick={() => void fetchPeriod("json")}>
                 Download period JSON

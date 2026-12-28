@@ -202,6 +202,16 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
             {"timing" in proposal && proposal.timing ? (
               <section aria-label="Historical timing" className="my-3 space-y-1">
                 <h4>Timing of {proposal.timing.total} recorded purchases · supplied Replay</h4>
+                {proposal.timing.arrivals && (
+                  <p>
+                    In-window source to observation · {proposal.timing.arrivals.count} timed
+                    purchases. Median {proposal.timing.arrivals.median_ms} ms ·{" "}
+                    {proposal.timing.arrivals.p95_ms === null
+                      ? "p95 requires 20 observations"
+                      : "p95 " + proposal.timing.arrivals.p95_ms + " ms"}
+                    . Submission and fill delays are separate.
+                  </p>
+                )}
                 <p className="tabular-nums">
                   In window {proposal.timing.inside} · Outside window {proposal.timing.outside} ·
                   Timing unknown {proposal.timing.unknown}

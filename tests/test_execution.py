@@ -1554,6 +1554,9 @@ class Execution(TestCase):
                     self.assertEqual(run.original(db,subject,key),("uncertain",approval))
                     timing=desk.receipt_timing(approval,desk.receipt_times(db,subject.wallet)[key])
                     self.assertEqual(timing.observed_ms,signal["received_ms"])
+                    self.assertEqual(timing.basis.reference,timing.bid_or_ask)
+                    self.assertEqual(timing.basis.source_kind,signal["side"])
+                    self.assertIsNone(timing.last_fill_recorded_at)
                     self.assertIsNone(timing.acknowledged_at)
                 with self.assertRaises(run.Withheld):
                     desk.deliver(peer,key,lambda *_:self.fail("Second invocation"))

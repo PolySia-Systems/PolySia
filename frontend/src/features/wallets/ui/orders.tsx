@@ -5,7 +5,7 @@ import { Alert } from "@/components/ui/alert"
 import { ChoiceMenu } from "@/components/controls"
 import { useOrders, type Subject, type OrderTerms } from "../state/use-orders"
 
-import { decimal, exact } from "@/domain/amounts"
+import { decimal, exact, scaled, unit } from "@/domain/amounts"
 import { observationTime } from "@/platform/format/time"
 import { download } from "@/platform/format/download"
 
@@ -62,6 +62,35 @@ function Timing({ order }: { order: Extract<OrderTerms, { status: string }> }) {
     observed === null || cue.admitted_to_ms === null ? null : cue.admitted_to_ms - observed
   const comparable = lower !== null && upper !== null && lower >= 0 && upper >= lower
   const maximum = Math.max(1, age ?? 0, comparable ? upper : 0)
+  const basis = cue.basis
+  function priceChange() {
+    if (basis?.source_kind === "TICK") return "Exit trigger · No leader execution to compare."
+    if (
+      !basis?.source_gross ||
+      !basis.source_shares ||
+      basis.source_kind !== (order.unit === "shares" ? "SELL" : "BUY")
+    )
+      return "Leader price comparison unavailable."
+    const shares = scaled(basis.source_shares)
+    const gap =
+      (exact(basis.reference) * shares - scaled(basis.source_gross) * unit) *
+      (order.unit === "shares" ? -1n : 1n)
+    const amount = gap < 0n ? -gap : gap
+    return (
+      <>
+        Leader {basis.source_kind} · {basis.source_shares} shares for {basis.source_gross} pUSD.
+        Quote{" "}
+        {gap === 0n
+          ? "unchanged"
+          : (gap > 0n ? "worse" : "better") +
+            " by " +
+            (amount % shares ? "≈ " : "") +
+            decimal(amount / shares) +
+            " pUSD per share"}
+        .
+      </>
+    )
+  }
   const fills = order.fills.filter((f) => f.kind !== "void")
   const quantity = fills.reduce((n, f) => n + exact(f.quantity), 0n)
   const paid = fills.reduce((n, f) => n + exact(f.quantity) * exact(f.price), 0n)
@@ -74,6 +103,7 @@ function Timing({ order }: { order: Extract<OrderTerms, { status: string }> }) {
       <CollapsibleContent className="grid gap-2 text-sm tabular-nums">
         {order.origin === "copy" && (
           <>
+            <p>{priceChange()}</p>
             <p>Leader to observation · {age === null ? "Timing unverified" : age + " ms"}</p>
             {age !== null && (
               <meter aria-label="Leader to observation in milliseconds" max={maximum} value={age} />
@@ -112,6 +142,10 @@ function Timing({ order }: { order: Extract<OrderTerms, { status: string }> }) {
           First fill recorded{" "}
           {cue.first_fill_recorded_at
             ? observationTime(cue.first_fill_recorded_at, "UTC", true)
+            : "· unknown"}{" "}
+          · Latest fill recorded{" "}
+          {cue.last_fill_recorded_at
+            ? observationTime(cue.last_fill_recorded_at, "UTC", true)
             : "· unknown"}{" "}
           · Last settlement posting{" "}
           {cue.last_settlement_recorded_at

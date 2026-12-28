@@ -249,6 +249,16 @@ function Buyer({
               {p.expires_with_extra_second ?? "unknown"}.
             </p>
           )}
+          {p.arrivals && (
+            <p>
+              Replay · {p.arrivals.count} linked entries, source to observation. Median{" "}
+              {p.arrivals.median_ms} ms ·{" "}
+              {p.arrivals.p95_ms === null
+                ? "p95 requires 20 observations"
+                : "p95 " + p.arrivals.p95_ms + " ms"}
+              . This sample cannot establish submission speed or coverage between events.
+            </p>
+          )}
           {p.copy_contexts.map((x, i) => (
             <p key={i}>
               {x.tags.join(" · ") || "No verified category"} · {x.gains} gains in {x.events} events

@@ -41,8 +41,9 @@ export function useVisits(route: Destination, key: string, expected: boolean) {
     book.remember(key, current)
     const { anchor, editorField, scroll } = current
     const reset = (row?: HTMLElement) => {
-      if (scroll !== undefined) window.scrollTo(0, scroll)
-      else if (route !== "discovery") window.scrollTo(0, 0)
+      // New visits start at the overview. History and explicit return anchors
+      // retain their own reading position, including Discovery.
+      window.scrollTo(0, scroll ?? 0)
       if (row) {
         row.focus({ preventScroll: true })
         row.scrollIntoView({ block: "nearest" })

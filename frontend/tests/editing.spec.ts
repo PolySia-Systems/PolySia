@@ -1189,10 +1189,19 @@ test("statement continues position and signer pages independently", async ({ pag
       expect(data.report.entries[0].event).toEqual(movement)
       expect(data.report.totals[0].amount_usdc).toBe(movement.amount_usdc)
       expect(data.report.complete).toBe(false)
+      expect(data.signer_evidence.complete).toBe(false)
+      expect(
+        data.signer_evidence.legs.map(
+          (t: { settled_cash_pusd: string | null }) => t.settled_cash_pusd
+        )
+      ).toEqual([null, "-1.51", "-1.01", "0.49"])
     } else {
       expect(bytes).toContain('"\'=HYPERLINK(""test"",""x"")\\t"')
       expect(bytes).not.toContain("\t")
-      expect(bytes.split("\r\n")).toHaveLength(5)
+      expect(bytes.split("\r\n")).toHaveLength(9)
+      expect(bytes).toContain("'-1.51")
+      expect(bytes).toContain("'0.49")
+      expect(bytes).toContain("'signer_leg")
     }
   }
   interruptPeriod = true

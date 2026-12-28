@@ -26,7 +26,9 @@ type ReturnToWatch = Browse & { visit: string; anchor?: string }
 type Props = ReturnToWatch & {
   active: boolean
   accountEntry?: boolean
-  reviewWallet?: string
+  tradingWallet: string | null
+  chooseWallet: (id: string | null) => void
+  reviewWallet: boolean
   resume: () => void
   build?: (p: Target) => void
 }
@@ -314,6 +316,8 @@ export default function Wallets({
   active,
   accountEntry,
   reviewWallet,
+  tradingWallet,
+  chooseWallet,
   resume,
   build,
   visit,
@@ -325,12 +329,10 @@ export default function Wallets({
   const [connecting, connect] = useState(false)
   const [adding, add] = useState(false)
   const [opened, markOpened] = useState<string>()
-  const [tradingWallet, chooseWallet] = useState<string | null>("")
   if (active && (accountEntry || reviewWallet) && opened !== visit) {
     markOpened(visit)
     connect(true)
     add(!!accountEntry && !reviewWallet)
-    if (reviewWallet) chooseWallet(reviewWallet)
   }
   const restored = directory?.watch
   const [choice, setChoice] = useState({ visit, watch: restored })

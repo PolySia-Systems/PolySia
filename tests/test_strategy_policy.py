@@ -34,6 +34,15 @@ class Strategy(TestCase):
         for entry, budget in product(values, repeat=2):
             self.assertEqual(policy.affordable(entry, budget), int(entry.replace(".", "")) <= int(budget.replace(".", "")))
 
+    def test_arrival_samples_keep_observation_and_submission_distinct(self):
+        from polysia.discovery_copy import arrival_sample
+        self.assertIsNone(arrival_sample([-1, None, False]))
+        pair = arrival_sample([1, 2, -3])
+        self.assertEqual((pair.count, pair.median_ms, pair.p95_ms), (2, "1.5", None))
+        self.assertIsNone(arrival_sample(range(19)).p95_ms)
+        self.assertEqual(arrival_sample(range(1, 21)).p95_ms, 19)
+        self.assertEqual(arrival_sample(range(1, 22)).p95_ms, 20)
+
     def test_retained_timing_preserves_the_economic_denominator(self):
         from polysia.discovery_timing import counts
         leaders = ["0x" + str(i)*40 for i in range(10)]

@@ -1332,6 +1332,36 @@
         "title": "AppliedSearch",
         "type": "object"
       },
+      "ArrivalSample": {
+        "additionalProperties": false,
+        "properties": {
+          "count": {
+            "$ref": "#/components/schemas/Count"
+          },
+          "median_ms": {
+            "title": "Median Ms",
+            "type": "string"
+          },
+          "p95_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P95 Ms"
+          }
+        },
+        "required": [
+          "count",
+          "median_ms",
+          "p95_ms"
+        ],
+        "title": "ArrivalSample",
+        "type": "object"
+      },
       "AskOnlyBook": {
         "additionalProperties": false,
         "description": "Snapshot with only an ask.",
@@ -6113,6 +6143,16 @@
             "title": "Address",
             "type": "string"
           },
+          "arrivals": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArrivalSample"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "clock": {
             "enum": [
               "recorded",
@@ -10017,6 +10057,102 @@
         "title": "Preview",
         "type": "object"
       },
+      "PriceBasis": {
+        "additionalProperties": false,
+        "properties": {
+          "adverse_cents": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Adverse Cents"
+          },
+          "book_ms": {
+            "title": "Book Ms",
+            "type": "integer"
+          },
+          "reference": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Reference",
+            "type": "string"
+          },
+          "slippage_cents": {
+            "title": "Slippage Cents",
+            "type": "string"
+          },
+          "source_gross": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Gross"
+          },
+          "source_kind": {
+            "enum": [
+              "BUY",
+              "SELL",
+              "TICK"
+            ],
+            "title": "Source Kind",
+            "type": "string"
+          },
+          "source_shares": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Shares"
+          },
+          "taker_rate": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Taker Rate",
+            "type": "string"
+          },
+          "tick": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Tick",
+            "type": "string"
+          },
+          "trigger_bid": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trigger Bid"
+          }
+        },
+        "required": [
+          "source_kind",
+          "source_gross",
+          "source_shares",
+          "reference",
+          "book_ms",
+          "tick",
+          "adverse_cents",
+          "slippage_cents",
+          "taker_rate",
+          "trigger_bid"
+        ],
+        "title": "PriceBasis",
+        "type": "object"
+      },
       "Problem": {
         "additionalProperties": false,
         "properties": {
@@ -11035,6 +11171,16 @@
             ],
             "title": "Admitted To Ms"
           },
+          "basis": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PriceBasis"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "bid_or_ask": {
             "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
             "title": "Bid Or Ask",
@@ -11050,6 +11196,17 @@
               }
             ],
             "title": "First Fill Recorded At"
+          },
+          "last_fill_recorded_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Fill Recorded At"
           },
           "last_settlement_recorded_at": {
             "anyOf": [
@@ -11092,6 +11249,7 @@
           }
         },
         "required": [
+          "basis",
           "observed_ms",
           "reviewed_from_ms",
           "reviewed_to_ms",
@@ -11102,6 +11260,7 @@
           "admitted_to_ms",
           "acknowledged_at",
           "first_fill_recorded_at",
+          "last_fill_recorded_at",
           "last_settlement_recorded_at"
         ],
         "title": "ReceiptTiming",
@@ -11595,6 +11754,9 @@
           "arrival_max_ms": {
             "title": "Arrival Max Ms",
             "type": "integer"
+          },
+          "arrivals": {
+            "$ref": "#/components/schemas/ArrivalSample"
           },
           "contexts": {
             "items": {
@@ -16569,6 +16731,16 @@
             ],
             "title": "Arrival Max Ms"
           },
+          "arrivals": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArrivalSample"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "board_rank": {
             "anyOf": [
               {
@@ -17958,6 +18130,76 @@
         "x-access": "same-origin",
         "x-body-limit": 8192,
         "x-effect": "private-read"
+      }
+    },
+    "/api/check-stable": {
+      "post": {
+        "operationId": "checkStable",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "enum": [
+                    "recent",
+                    "requested"
+                  ],
+                  "title": "Response Checkstable",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-PolySia-Reference": {
+                "$ref": "#/components/headers/Reference"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "414": {
+            "$ref": "#/components/responses/Problem414"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Problem502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "Check Stable",
+        "tags": [
+          "Browser"
+        ],
+        "x-access": "same-origin",
+        "x-body-limit": 0,
+        "x-effect": "save"
       }
     },
     "/api/connect-account": {

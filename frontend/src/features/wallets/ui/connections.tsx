@@ -16,7 +16,8 @@ import { Label } from "@/components/ui/label"
 import { InputField } from "@/components/ui/field"
 import { Alert } from "@/components/ui/alert"
 import { Skeleton } from "@/components/ui/skeleton"
-import { ChoiceMenu, ReadFailure, Segments } from "@/components/controls"
+import { TradingWallet } from "@/components/trading-wallet"
+import { ReadFailure } from "@/components/controls"
 import { WalletAddress } from "@/financial/identity"
 import { MetricValue } from "@/financial/values"
 import { formatDecimal } from "@/financial/decimal"
@@ -188,29 +189,6 @@ const states = {
   changed: "Session changed",
 }
 
-function Picker({
-  accounts,
-  value,
-  choose,
-  busy,
-}: {
-  accounts: Access[]
-  value: string
-  choose: (wallet: string) => void
-  busy: boolean
-}) {
-  const unique = new Set(accounts.map((a) => a.label.trim().toLowerCase())).size === accounts.length
-  const options = Object.fromEntries(
-    accounts.map((a) => [a.wallet, unique ? a.label : a.label + " · " + a.wallet])
-  )
-  const props = { label: "Trading wallet", options, value, onChange: choose, disabled: busy }
-  return accounts.length > 3 || !unique ? (
-    <ChoiceMenu {...props} placeholder="Choose a wallet" className="w-full max-w-sm" />
-  ) : (
-    <Segments {...props} icons={{ [value]: <span aria-hidden>✓</span> }} />
-  )
-}
-
 function Details({ row, facts }: { row: Access; facts?: Facts }) {
   return (
     <div className="grid gap-1 text-caption text-muted-foreground">
@@ -226,8 +204,8 @@ function Details({ row, facts }: { row: Access; facts?: Facts }) {
       <p>Local access · Expires · {utc(row.expires)}</p>
       {row.delegation && row.upstream_expiry && (
         <p>
-          Provider session · {row.delegation} · expires {utc(row.upstream_expiry)}. No local trading
-          mandate. A pause leaves this grant in place.
+          Provider session · {row.delegation} · expires {utc(row.upstream_expiry)}. No local
+          trading mandate. A pause leaves this grant in place.
         </p>
       )}
       {row.operation && (
@@ -799,7 +777,7 @@ export function Connections({
                       : "Polymarket · Trading off"}
               </span>
               {!!scope.accounts.length && (
-                <Picker
+                <TradingWallet
                   accounts={scope.accounts}
                   value={row?.wallet ?? ""}
                   busy={busy}

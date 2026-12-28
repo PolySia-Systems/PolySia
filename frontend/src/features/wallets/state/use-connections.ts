@@ -1,9 +1,10 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { useQueryClient } from "@tanstack/react-query"
 import { useState, useEffect, useLayoutEffect, useRef } from "react"
+import { reviewedActivity } from "@/domain/activity"
 import { usePage } from "@/platform/workspace/paging"
 import { useAction } from "@/platform/workspace/action"
 export { usePublicText as useLocalName } from "@/platform/workspace/action"
-import { useCurrent, useDirectory } from "@/platform/workspace/use-directory"
+import { useCurrent, useDirectory, useSection } from "@/platform/workspace/use-directory"
 import * as api from "@/platform/workspace/connections"
 
 export function useConnections(id: string | null, select: (id: string | null) => void) {
@@ -152,33 +153,6 @@ export function useConnections(id: string | null, select: (id: string | null) =>
   }
 }
 
-function useSection(
-  scope: string,
-  row: api.Access,
-  section: api.Query["section"],
-  enabled: boolean,
-  page?: api.Query["page"],
-  more?: api.Query["more"]
-) {
-  const query = {
-    lifetime: scope,
-    revision: row.revision,
-    session: row.session,
-    wallet: row.wallet,
-    section,
-    ...(page ? { page } : {}),
-    ...(more ? { more } : {}),
-  }
-  return useQuery({
-    enabled,
-    queryKey: ["account-section", query, row.signer, row.operation, row.expires],
-    queryFn: ({ signal }) => api.section(query, signal, row.expires),
-    gcTime: 0,
-    retry: false,
-    refetchInterval: more ? false : 15000,
-    refetchOnWindowFocus: !more,
-  })
-}
 export function useAccount(lifetime: string, row: api.Access, enabled: boolean) {
   const client = useQueryClient()
   const funds = useSection(lifetime, row, "funds", enabled)
@@ -288,8 +262,10 @@ export function useAccount(lifetime: string, row: api.Access, enabled: boolean) 
     past: enabled && freshHistory && !blocked ? history.data : undefined,
     period:
       enabled && freshHistory && !blocked && !history.error && row.operation && snapshot
-        ? (start: number, end: number, search: string, signal: AbortSignal) =>
-            api.period(
+        ? async (start: number, end: number, search: string, signal: AbortSignal) => {
+            const evidence = history.data
+            if (!evidence) throw Error()
+            const result = await api.period(
               {
                 lifetime,
                 wallet: row.wallet,
@@ -300,6 +276,10 @@ export function useAccount(lifetime: string, row: api.Access, enabled: boolean) 
               signal,
               row
             )
+            const until = Math.min(evidence.validUntil, result.until)
+            if (performance.now() >= until) throw Error()
+            return { data: reviewedActivity(result.data, evidence), until }
+          }
         : undefined,
     pageIndex: page?.index ?? 0,
     older: page && freshHistory ? latest(archive, freshArchive) : undefined,

@@ -1,6 +1,6 @@
 import { createContext, useSyncExternalStore } from "react"
 import { useQuery } from "@tanstack/react-query"
-import { offers, unsupported } from "./connections"
+import * as api from "./connections"
 
 export const ApprovalReference = createContext<{
   subscribe: (listener: () => void) => () => void
@@ -30,9 +30,37 @@ export function useCurrent(deadline?: number) {
 export function useDirectory() {
   return useQuery({
     queryKey: ["connections"],
-    queryFn: ({ signal }) => offers(signal),
+    queryFn: ({ signal }) => api.offers(signal),
     gcTime: 0,
     retry: false,
-    refetchInterval: (query) => (unsupported(query.state.error) ? false : 5000),
+    refetchInterval: (query) => (api.unsupported(query.state.error) ? false : 5000),
+  })
+}
+
+export function useSection(
+  scope: string,
+  row: api.Access,
+  section: api.Query["section"],
+  enabled: boolean,
+  page?: api.Query["page"],
+  more?: api.Query["more"]
+) {
+  const query = {
+    lifetime: scope,
+    revision: row.revision,
+    session: row.session,
+    wallet: row.wallet,
+    section,
+    ...(page ? { page } : {}),
+    ...(more ? { more } : {}),
+  }
+  return useQuery({
+    enabled,
+    queryKey: ["account-section", query, row.signer, row.operation, row.expires],
+    queryFn: ({ signal }) => api.section(query, signal, row.expires),
+    gcTime: 0,
+    retry: false,
+    refetchInterval: more ? false : 15000,
+    refetchOnWindowFocus: !more,
   })
 }

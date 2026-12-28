@@ -8,6 +8,7 @@ from pydantic import Field, StringConstraints, field_validator
 from polysia.api.query_types import AddressQuery
 from polysia.discovery_measures import Evidence, Measures
 from polysia.discovery_capture import Automatic, ComparisonPanel
+from polysia.discovery_copy import ArrivalSample
 from polysia.discovery_review import DecisionLink, Later, Publication, Suggestion
 from polysia.search_contract import ATTEMPTS_PER_CHECK, METHOD, MAX_ATTEMPTS, MAX_CYCLES, MAX_MINUTES
 from polysia.pricing import MAX_DELAY_MS, MAX_INTENTS
@@ -692,6 +693,7 @@ class HistoricalTiming(Strict):
     unknown: TapeCount
     unlinked: TapeCount
     expired_on_arrival: TapeCount
+    arrivals: ArrivalSample | None = None
 
 
 class Preview(Strict):

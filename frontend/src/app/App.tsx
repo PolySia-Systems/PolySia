@@ -106,7 +106,11 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
   const { run, target } = current
   const origin = destinations.find((d) => d.id === previousVisit?.route && d.id !== route)?.label
   const [visited, setVisited] = useState(active)
-  const [reviewWallet, setReviewWallet] = useState<string>()
+  const [tradingWallet, chooseWallet] = useState<string | null>("")
+  function inspectAccount(wallet: string) {
+    chooseWallet(wallet)
+    navigate("wallets", undefined, wallet ? "account-orders" : "connect-account")
+  }
   // A review can outlive its destination. Back may reopen it during a reconnect.
   const restoring = useWorkspaceReturn(visited.builder || visited.wallets, compact)
   const shield = restoring.state !== "ready"
@@ -212,6 +216,9 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
         ))}
       {signedIn && discovering && !shield && (
         <Overview
+          selected={tradingWallet}
+          select={chooseWallet}
+          open={inspectAccount}
           accounts={link("wallets", "overview-account")}
           operations={link("operations", "overview-operations")}
         />
@@ -283,7 +290,9 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
           <Wallets
             active={accountVisible}
             accountEntry={previousVisit?.anchor === "connect-account"}
-            reviewWallet={previousVisit?.anchor === "account-orders" ? reviewWallet : undefined}
+            tradingWallet={tradingWallet}
+            chooseWallet={chooseWallet}
+            reviewWallet={previousVisit?.anchor === "account-orders"}
             resume={() => navigate("wallets")}
             build={researchReady ? open : undefined}
             visit={key}
@@ -354,10 +363,7 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
               rememberEditor={building && !shield ? rememberEditor : undefined}
             >
               <Builder
-                reviewAccount={(wallet: string) => {
-                  setReviewWallet(wallet)
-                  navigate("wallets", undefined, wallet ? "account-orders" : "connect-account")
-                }}
+                reviewAccount={inspectAccount}
                 zone={settings.data.zone}
                 resume={() => navigate("builder")}
                 unavailable={!!current.expired}

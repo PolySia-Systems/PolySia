@@ -372,6 +372,32 @@ class InstalledOwner(TestCase):
     def change(self, row, action):
         return self.client.post("/api/connection", json=dict(self.subject(row), operation=row["operation"], action=action))
 
+    def test_notifier_witness_requires_the_same_process_and_exact_active_grants(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from tests.account_peer import B
+        self.peer.health=Path(self.enterContext(TemporaryDirectory()))/"read-grants"
+        first,other = self.add(A),self.add(B)
+
+        def observed():
+            with connect() as db:
+                return db.execute("""SELECT encode(sha256(convert_to(string_agg(evidence->>'session',','
+                    ORDER BY (evidence->>'session') COLLATE "C"),'UTF8')),'hex')
+                    FROM account_access WHERE NOT archived AND actor=%s AND lifetime=%s
+                        AND evidence->>'status'='readable'""",(self.peer.actor,self.lifetime)).fetchone()[0]
+
+        before=observed()
+        self.assertEqual(self.peer.health.read_text(),before)
+        self.peer.discard(first["session"])
+        self.assertNotEqual(self.peer.health.read_text(),observed())
+        self.assertEqual(next(r for r in self.directory()["accounts"] if r["wallet"]==first["wallet"])["status"],"expired")
+        renewed=self.add(A,replace=self.subject(first))
+        self.assertNotEqual(renewed["session"],first["session"])
+        self.assertNotEqual(observed(),before)
+        self.assertEqual(self.peer.health.read_text(),observed())
+        self.peer.close()
+        self.assertNotEqual(self.peer.health.read_text(),observed())
+
     def test_commit_denial_clears_the_session_and_leaves_no_grant(self):
         from polysia.api import accounts,owner
         from tests.account_peer import B
@@ -1274,6 +1300,15 @@ class InstalledOwner(TestCase):
             report = ledger.period_report(db,state,period)
             self.assertEqual((report.records,report.corrections,len(report.entries)),(2,1,3))
             self.assertEqual(report.totals[0].amount_usdc,"2.01")
+            self.assertEqual([x.version for x in report.entries if x.event.reference==legacy.reference],[2,1])
+            empty=ledger.period_report(db,state,period.model_copy(update=dict(search="no match")))
+            self.assertTrue(empty.complete)
+            self.assertEqual((empty.records,empty.entries,empty.totals),(0,[],[]))
+            partial=ledger.period_report(db,state.model_copy(update=dict(reason="interrupted")),period)
+            self.assertFalse(partial.complete)
+            self.assertEqual(partial.totals,report.totals)
+            with self.assertRaises(ledger.WorkspaceError):
+                ledger.period_report(db,state,period.model_copy(update=dict(snapshot=str(uuid4()))))
             prior = period.model_copy(update=dict(start=state.end-1,end=state.end))
             self.assertEqual(ledger.period_report(db,state,prior).entries,[])
             with self.assertRaises(ledger.WorkspaceError):

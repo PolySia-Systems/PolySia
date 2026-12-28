@@ -5,7 +5,7 @@ from polysia import discovery_copy, discovery_models, strategy_policy as policy
 from polysia.public_identity import outcome_key, token_id
 
 
-def counts(rules, leaders, observations):
+def counts(rules, leaders, observations, *, arrivals=None):
     # Reject both actions on a fragment collision, independent of delivery order.
     candidates, owners, disputed = {}, defaultdict(set), set()
     tally = dict(inside=0, outside=0, unknown=0, unlinked=0, expired_on_arrival=0)
@@ -47,6 +47,9 @@ def counts(rules, leaders, observations):
         tally["inside"] += 1
         arrival = event.get("received_ms")
         if arrival is not None:
+            source = event.get("source_ms")
+            if arrivals is not None and type(source) is int and type(arrival) is int and arrival >= source:
+                arrivals.append(arrival - source)
             _, failure = policy.entry_window(rules, event, arrival, arrival)
             if failure in ("signal expired before dispatch", policy.OUTSIDE_WINDOW):
                 tally["expired_on_arrival"] += 1
@@ -106,5 +109,7 @@ def retained(db, draft, terms_id, *, selection=None):
                 or (pin["start_ms"],pin["through_ms"]) != (start,end)
                 or not pin.get("proof") or pin["proof"]["observations"] != discovery_copy.source_stamp(dict(rows))):
         return
-    return dict(counts(rules, {address}, dict(rows).values()), address=address, terms_id=terms_id,
+    ages = []
+    summary = counts(rules, {address}, dict(rows).values(), arrivals=ages)
+    return dict(summary, arrivals=discovery_copy.arrival_sample(ages), address=address, terms_id=terms_id,
                 run=run, cutoff=str(cutoff), start_ms=start, through_ms=end, clock=rules["clock"])

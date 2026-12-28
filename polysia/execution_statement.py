@@ -381,12 +381,21 @@ def period_report(db, state, interval):
     if (interval.operation!=state.origin or interval.snapshot!=state.snapshot
             or not 0 < interval.end-interval.start <= 31*86400 or interval.end>state.end+1):
         reject()
-    rows = db.execute("""SELECT reference,version,observed,current,event FROM account_history
-        WHERE origin=%s AND occurred>=%s AND occurred<%s
-        ORDER BY occurred DESC,reference,version DESC LIMIT 513""",
+    # Use history_page for the interval, then the primary key for those revisions only.
+    # Bound materialization before fetching event bodies, including superseded evidence.
+    heads = db.execute("""SELECT reference,version FROM account_history
+        WHERE origin=%s AND current AND occurred>=%s AND occurred<%s
+        ORDER BY occurred DESC,reference LIMIT 513""",
         (state.origin,interval.start,interval.end)).fetchall()
-    if len(rows)>512:
+    expected = sum(version for _,version in heads)
+    if expected>512:
         raise WorkspaceError(Failure.CONFLICT, "More than 512 activity versions. Choose a shorter period.")
+    rows = db.execute("""SELECT reference,version,observed,current,event FROM account_history
+        WHERE origin=%s AND reference=ANY(%s)
+        ORDER BY occurred DESC,reference,version DESC LIMIT 513""",
+        (state.origin,[ref for ref,_ in heads])).fetchall() if heads else []
+    if len(rows)!=expected:
+        reject()
     versions, entries, matched = {}, [], set()
     groups = defaultdict(list)
     needle = interval.search.strip().casefold()

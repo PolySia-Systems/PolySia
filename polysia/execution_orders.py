@@ -12,6 +12,7 @@ from pydantic import Field
 from polysia import account_access as access, execution as orders
 from polysia.account_access import Subject, Money
 from polysia.execution import require, stamp
+from polysia.execution_report import PriceBasis, price_basis
 from polysia.foundation import connect, installed_release, workspace_operation
 from polysia.lifetime import instance_stamp
 from polysia.value_types import Money as Budget
@@ -540,6 +541,7 @@ class DisputedReport(Strict):
 
 class ReceiptTiming(Strict):
     """Server journal timestamps are receipt times, never the physical outbound instant."""
+    basis: PriceBasis | None
     observed_ms: int | None
     reviewed_from_ms: int
     reviewed_to_ms: int
@@ -550,6 +552,7 @@ class ReceiptTiming(Strict):
     admitted_to_ms: int | None
     acknowledged_at: str | None
     first_fill_recorded_at: str | None
+    last_fill_recorded_at: str | None
     last_settlement_recorded_at: str | None
 
 
@@ -561,6 +564,8 @@ def receipt_times(db, wallet):
             ORDER BY seq""",(wallet,)):
         record = result.setdefault(key,{})
         kind = event["kind"]
+        if kind=="fill":
+            record["last_fill"]=at.isoformat()
         if kind=="settled":
             record[kind]=at.isoformat()
         elif kind=="dispatch":
@@ -580,13 +585,14 @@ def receipt_timing(approval, events):
                 and valid_dispatch(venue,dispatch["earliest"],dispatch["at"],
                                    RouteCheck.model_validate(dispatch["route_check"])),
                 "Unverified dispatch window")
-    return ReceiptTiming(observed_ms=(venue.get("signal") or {}).get("received_ms"),
+    return ReceiptTiming(basis=price_basis(approval) if approval["origin"]=="copy" else None,
+        observed_ms=(venue.get("signal") or {}).get("received_ms"),
         reviewed_from_ms=venue["earliest_ms"],reviewed_to_ms=venue["latest_ms"],
         bid_or_ask=order["book"]["ask" if order["side"]=="BUY" else "bid"],
         release=approval["release"]["source_revision"],reserved_at=events["approved"],
         admitted_from_ms=dispatch and dispatch["earliest"],admitted_to_ms=dispatch and dispatch["at"],
         acknowledged_at=events.get("acknowledged"),first_fill_recorded_at=events.get("fill"),
-        last_settlement_recorded_at=events.get("settled"))
+        last_fill_recorded_at=events.get("last_fill"),last_settlement_recorded_at=events.get("settled"))
 
 
 class OrderRecord(OrderTerms):
