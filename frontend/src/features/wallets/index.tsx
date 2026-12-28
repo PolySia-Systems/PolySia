@@ -1,3 +1,4 @@
+import { Eye, Wallet as WalletIcon } from "lucide-react"
 import { OrderWarning } from "@/workspace/overview"
 import { Connections } from "./ui/connections"
 import { Field, FieldLabel } from "@/components/ui/field"
@@ -224,10 +225,13 @@ function Detail({
     s.research.data?.find((r) => r.visible && r.address === w.address && r.family === "predictions")
   const busy = s.blocked(w.address)
   return (
-    <section className="grid gap-4 min-w-0 content-start text-sm">
-      <h2>{w.label} · View only</h2>
+    <Card as="section" className="grid gap-3 p-4 @max-[24rem]:p-3 content-start text-sm">
+      <h2 className="flex items-center gap-2 text-base border-b pb-3">
+        <Eye className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+        {w.label} · View only
+      </h2>
       <WalletAddress address={w.address} />
-      <p>
+      <p className="text-caption text-muted-foreground tabular-nums">
         Watch {w.id} · revision {w.revision}
       </p>
       <Field>
@@ -309,7 +313,7 @@ function Detail({
             }))
         }
       />
-    </section>
+    </Card>
   )
 }
 
@@ -368,9 +372,9 @@ export default function Wallets({
       </WorkspaceNotice>
     ) : null
   return (
-    <div className="grid gap-4 wrap-anywhere">
+    <div className="grid gap-3 wrap-anywhere">
       <div className="flex flex-wrap gap-3 items-center justify-between">
-        <h1>Accounts</h1>
+        <h1 className="text-page-heading">Accounts</h1>
         <div className="flex flex-wrap gap-2">
           {!connecting && (
             <Button
@@ -380,7 +384,7 @@ export default function Wallets({
                 connect(true)
               }}
             >
-              Connect Polymarket account
+              <WalletIcon aria-hidden /> Connect Polymarket account
             </Button>
           )}
           <Button
@@ -404,9 +408,15 @@ export default function Wallets({
           adding={adding}
         />
       )}
-      <h2 id="public-wallets" tabIndex={-1}>
-        Public wallets
-      </h2>
+      <div className="pt-2">
+        <h2 id="public-wallets" tabIndex={-1} className="text-base">
+          Public wallets
+        </h2>
+        <p className="mt-1 text-sm text-muted-foreground">
+          Watch a public address · Public holdings do not prove ownership or available cash.
+          Watching a wallet leaves research and simulations unchanged.
+        </p>
+      </div>
       {rows &&
         edits
           .filter((e) => !ids.has(e.original.id))
@@ -418,10 +428,6 @@ export default function Wallets({
               </Button>
             </Alert>
           ))}
-      <p>
-        Watch a public address · Public holdings do not prove ownership or available cash. Watching
-        a wallet leaves research and simulations unchanged.
-      </p>
       {s.records.error && (
         <ReadFailure
           retained={!!rows}
@@ -469,13 +475,13 @@ export default function Wallets({
           </div>
         </section>
       ))}
-      <div className="grid gap-6 grid-cols-2 items-start @max-[52rem]:grid-cols-1">
-        <div className="grid gap-4 min-w-0 text-sm">
-          <h2 id="public-values" tabIndex={-1}>
+      <div className="grid gap-4 grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] items-start @max-[52rem]:grid-cols-1">
+        <Card as="section" className="grid gap-3 p-4 @max-[24rem]:p-3 min-w-0 text-sm">
+          <h2 id="public-values" tabIndex={-1} className="border-b pb-3 text-base tabular-nums">
             Watching · {rows?.length ?? (s.records.error ? "Unavailable" : "Checking")}
           </h2>
           {!rows?.length && rows && !s.records.error && !s.records.isFetching && (
-            <Empty className="gap-2 border">
+            <Empty className="gap-2">
               <EmptyTitle>No watched wallets</EmptyTitle>
               <EmptyDescription>
                 Paste a public address to verify a trading wallet, then choose a label and watch it.
@@ -513,8 +519,8 @@ export default function Wallets({
             <Alert>The valuation covers a different watch list. Check public values again.</Alert>
           )}
           {totals && (
-            <div className="grid gap-2">
-              <h3>
+            <div className="grid gap-2 rounded-control bg-surface border p-3 text-caption tabular-nums">
+              <h3 className="text-lg tracking-tight">
                 {totals.subtotal_usdc === null ? (
                   "No fresh valuation"
                 ) : (
@@ -555,7 +561,7 @@ export default function Wallets({
             <ToggleGroup
               aria-label="Watched wallets"
               orientation="vertical"
-              className="grid gap-3 w-full items-stretch bg-transparent p-0"
+              className="grid gap-0 w-full items-stretch rounded-none bg-transparent p-0"
               value={id ? [id] : []}
               onValueChange={(keys) => {
                 if (keys[0]) select(keys[0])
@@ -564,12 +570,19 @@ export default function Wallets({
               {rows.map((w) => {
                 const value = s.reading?.values.get(w.id)
                 return (
-                  <ToggleGroupItem value={w.id} key={w.id} variant="record">
-                    <strong>{w.label}</strong>
-                    {s.edits[w.id] && <span>Unsaved label</span>}
-                    <span>{w.address}</span>
+                  <ToggleGroupItem
+                    value={w.id}
+                    key={w.id}
+                    variant="record"
+                    className="min-w-0 rounded-none bg-transparent border-x-0 border-t-0 last:border-b-0 hover:bg-surface hover:border-border px-3 py-3 focus-visible:-outline-offset-2"
+                  >
+                    <strong className="text-foreground font-semibold">{w.label}</strong>
+                    {s.edits[w.id] && <span className="text-warning">Unsaved label</span>}
+                    <span className="text-muted-foreground font-mono text-caption">
+                      {w.address}
+                    </span>
                     {value && (
-                      <span>
+                      <span className="tabular-nums text-caption">
                         {value.status}{" "}
                         {"usdc" in value &&
                           formatDecimal(value.usdc) + " USDC · " + utc(value.observed_at)}
@@ -585,7 +598,7 @@ export default function Wallets({
               Watch a public address
             </Button>
           )}
-        </div>
+        </Card>
         {item ? (
           <Detail
             key={visit + item.id + item.address + item.revision}
@@ -611,13 +624,13 @@ export default function Wallets({
             }}
           />
         ) : (
-          <Card as="section" className="grid gap-3 p-5 text-sm">
+          <Card as="section" className="grid gap-3 p-4 @max-[24rem]:p-3 text-sm">
             {id && rows && (
               <p role="status" tabIndex={-1} id={anchor}>
                 This watch is no longer available. Choose a current wallet.
               </p>
             )}
-            <h2>Find a trading wallet</h2>
+            <h2 className="text-base border-b pb-3">Find a trading wallet</h2>
             <Field>
               <FieldLabel stacked>
                 Public signer or profile address

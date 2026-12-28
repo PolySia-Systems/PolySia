@@ -30,7 +30,7 @@ function SelectTrigger({ className, children, ...props }: SelectPrimitive.Trigge
     <SelectPrimitive.Trigger
       data-slot="select-trigger"
       className={cn(
-        "flex min-h-target min-w-target w-fit items-center justify-between gap-2.5 rounded-control border bg-surface px-3.5 py-2 text-sm whitespace-normal max-w-full shadow-panel transition-colors select-none hover:bg-muted disabled:opacity-50 aria-invalid:border-destructive data-placeholder:text-muted-foreground [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground",
+        "flex min-h-target min-w-target w-fit items-center justify-between gap-2 rounded-control border border-divider bg-surface px-3 py-1.5 text-caption font-[555] whitespace-normal max-w-full transition-colors select-none hover:bg-control hover:border-input disabled:opacity-50 aria-invalid:border-destructive data-placeholder:text-muted-foreground [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground",
         className
       )}
       {...props}

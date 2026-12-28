@@ -14,14 +14,16 @@ export function Workbench({
   timing?: ReactNode
 }) {
   return (
-    <div className="@container/workbench grid gap-6">
+    <div className="@container/workbench grid gap-4">
       <DraftRecovery state={state} />
-      <Card className="p-5 @max-[36rem]:p-4 @max-[24rem]:px-2.5 overflow-visible">
+      <Card className="p-4 @max-[24rem]:px-2.5 overflow-visible">
         <Assessment state={state}>
           <DraftEditor state={state} timing={timing} />
         </Assessment>
       </Card>
-      <div className="grid gap-6 min-w-0 items-start @min-[57rem]:grid-cols-2">{children}</div>
+      <div className="grid gap-4 min-w-0 items-start @min-[57rem]:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
+        {children}
+      </div>
     </div>
   )
 }

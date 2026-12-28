@@ -139,7 +139,7 @@ function TraderEvidence({
           className={
             action
               ? "grid gap-x-3 grid-cols-2 @max-[18rem]:grid-cols-1 @min-[54rem]:grid-cols-1 @min-[54rem]:divide-y"
-              : "grid gap-2 mt-1 mb-3 rounded-lg border border-primary/10 bg-picked text-foreground p-3 @min-[24rem]:p-4"
+              : "grid gap-2 my-2 border-y py-2.5 text-foreground"
           }
         >
           {rankedMetrics(board).map((metric) => {
@@ -154,7 +154,7 @@ function TraderEvidence({
                     ? "min-w-0 @min-[54rem]:py-3"
                     : metric === board.sort
                       ? "min-w-0"
-                      : "flex items-baseline gap-1 flex-wrap justify-between border-t border-primary/15 pt-2 min-w-0"
+                      : "flex items-baseline gap-1 flex-wrap justify-between min-w-0"
                 }
               >
                 <dt className="text-caption text-muted-foreground">
@@ -163,7 +163,7 @@ function TraderEvidence({
                 <dd
                   className={
                     leading
-                      ? "font-semibold tabular-nums text-2xl @min-[20rem]:text-3xl @min-[24rem]:text-4xl tracking-tight wrap-anywhere"
+                      ? "font-semibold tabular-nums text-2xl tracking-tight wrap-anywhere"
                       : "font-semibold text-base tabular-nums wrap-anywhere @min-[54rem]:text-2xl"
                   }
                 >
@@ -283,13 +283,19 @@ export function TraderDetails({
         </Button>
       </div>
       {findInBuyers && (
-        <Button
-          variant="ghost"
-          className="self-start px-2 text-primary text-caption"
-          onClick={findInBuyers}
-        >
-          Find in buyer research <ArrowUpRight aria-hidden />
-        </Button>
+        <div className="mt-2 border-b pb-2">
+          <Button
+            variant="plain"
+            size="plain"
+            className="text-primary text-caption gap-1.5"
+            onClick={findInBuyers}
+          >
+            Find in buyer research <ArrowUpRight aria-hidden />
+          </Button>
+          <p className="text-xs text-muted-foreground">
+            Check activity, PnL history and simulated copy results when available.
+          </p>
+        </div>
       )}
       <Profile
         key={research.scope.family + row.address}

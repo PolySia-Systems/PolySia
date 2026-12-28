@@ -81,7 +81,7 @@ function Table({
             spacing !== "standard" &&
             "@min-[18rem]/density:[&>:is(thead,tbody,tfoot)>tr]:h-record",
           density === "rankings" &&
-            "[&>tbody>tr>td]:h-row [&>thead]:relative [&>thead]:z-10 [&>thead]:bg-surface [&>thead]:shadow-[0_1px_0_var(--border)]",
+            "[&>tbody>tr>td]:h-row [&>thead]:relative [&>thead]:z-10 [&>thead]:bg-muted [&>thead]:shadow-[0_1px_0_var(--border)]",
           contained && "[&>thead]:sticky [&>thead]:top-0",
           density === "rankings" &&
             spacing !== "standard" &&
@@ -125,7 +125,7 @@ function TableRow({ className, ...props }: React.ComponentProps<"tr">) {
     <tr
       data-slot="table-row"
       className={cn(
-        "border-b transition-colors data-[current]:hover:bg-primary/5 data-[current=true]:bg-picked data-[current=true]:shadow-current forced-colors:data-[current=true]:outline-2 has-[button:focus-visible]:outline-2 has-[button:focus-visible]:-outline-offset-2 has-[button:focus-visible]:outline-ring",
+        "border-b transition-colors data-[current=false]:hover:bg-primary/5 data-[current=true]:bg-picked data-[current=true]:shadow-current forced-colors:data-[current=true]:outline-2 has-[button:focus-visible]:outline-2 has-[button:focus-visible]:-outline-offset-2 has-[button:focus-visible]:outline-ring",
         className
       )}
       {...props}

@@ -1,5 +1,6 @@
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible"
-import { WalletAddress } from "@/financial/identity"
+import { walletSet } from "@/domain/wallet"
+import { WalletAddress, WalletReference } from "@/financial/identity"
 import { MetricValue } from "@/financial/values"
 import { formatDecimal } from "@/financial/decimal"
 import { utc } from "@/platform/format/time"
@@ -42,14 +43,15 @@ function Directory({ open, ...restore }: Browse & { open: (id: string) => void }
   const filterInput = useRef<HTMLInputElement>(null)
   const list = useDirectory(paging.cursor)
   const data = list.data
+  const leaders = walletSet(data?.runs.map((run) => run.leader) ?? [])
   const matches = data?.runs.filter((r) =>
     [r.leader, r.name, r.id].some((value) => value.toLowerCase().includes(lookup))
   )
   return (
-    <div className="grid gap-3 @container">
+    <div className="grid gap-3 @container wrap-anywhere">
       <div className="flex flex-wrap gap-3 justify-between items-end">
         <div className="grid gap-1">
-          <h1>Independent Shadow</h1>
+          <h1 className="text-page-heading">Independent Shadow</h1>
           <p className="text-sm text-muted-foreground">
             Separate cash per simulation · Open a run to review activity and controls.
           </p>
@@ -58,7 +60,7 @@ function Directory({ open, ...restore }: Browse & { open: (id: string) => void }
           ref={filterInput}
           name="run-filter"
           label="Filter this page"
-          containerClass="max-w-sm text-sm gap-1"
+          containerClass="w-full @min-[49rem]:w-72 text-sm gap-1"
           type="search"
           placeholder="Name, run ID or wallet"
           value={text}
@@ -111,15 +113,15 @@ function Directory({ open, ...restore }: Browse & { open: (id: string) => void }
         </Button>
       )}
       {!!matches?.length && (
-        <Card className="overflow-clip gap-0 [--columns:minmax(0,2.1fr)_minmax(0,0.9fr)_minmax(0,1.1fr)_9rem_1.25rem]">
+        <Card className="overflow-clip gap-0 [--columns:minmax(0,2.3fr)_minmax(0,1fr)_minmax(0,1.2fr)_8.5rem_1.25rem]">
           <div
             aria-hidden
-            className="hidden @min-[55rem]:grid grid-cols-(--columns) gap-3 bg-muted px-4 py-3 text-caption font-medium text-muted-foreground border-b"
+            className="hidden @min-[55rem]:grid grid-cols-(--columns) gap-3 bg-surface px-4 py-2.5 text-compact font-medium text-muted-foreground border-b"
           >
             <span>Simulation and run ID</span>
-            <span>Source</span>
+            <span>Source &amp; leader</span>
             <span>Entry status</span>
-            <span>Started · UTC</span>
+            <span className="text-end">Started · UTC</span>
           </div>
           <ItemGroup className="gap-0 divide-y">
             {matches.map((r) => {
@@ -134,15 +136,23 @@ function Directory({ open, ...restore }: Browse & { open: (id: string) => void }
                     className="w-full grid text-start grid-cols-[1fr_auto] @min-[55rem]:grid-cols-(--columns) gap-x-3 gap-y-1 px-4 py-3 text-sm font-normal hover:bg-muted focus-visible:-outline-offset-2 whitespace-normal tabular-nums"
                   >
                     <span className="grid gap-1 min-w-0">
-                      <strong className="text-base font-semibold">{r.name}</strong>
+                      <strong className="font-semibold">{r.name}</strong>
                       <bdi className="text-caption text-muted-foreground">Run {r.id}</bdi>
                     </span>
-                    <span className="col-start-1 @min-[55rem]:col-auto">
-                      <span className="sr-only">Source · </span>
-                      {r.source === "public" ? "Public reading" : "Recorded Replay"}
+                    <span className="grid gap-1 min-w-0 col-start-1 @min-[55rem]:col-auto">
+                      <span>
+                        <span className="sr-only">Source · </span>
+                        {r.source === "public" ? "Public reading" : "Recorded Replay"}
+                      </span>
+                      <span>
+                        <span className="sr-only">Leader · </span>
+                        <WalletReference address={r.leader} wallets={leaders} abbreviate />
+                      </span>
                     </span>
                     <span className="grid gap-1 col-start-1 @min-[55rem]:col-auto">
-                      <strong className="font-medium">{entryStatus(r.paused, warning)}</strong>
+                      <strong className="justify-self-start rounded-md border bg-surface px-2 py-0.5 text-caption font-medium">
+                        {entryStatus(r.paused, warning)}
+                      </strong>
                       {warning && (
                         <span className="inline-flex items-center gap-1.5 text-warning font-medium">
                           <TriangleAlert aria-hidden className="shrink-0" />
@@ -152,7 +162,7 @@ function Directory({ open, ...restore }: Browse & { open: (id: string) => void }
                         </span>
                       )}
                     </span>
-                    <span className="flex flex-wrap gap-x-1 @min-[55rem]:grid col-start-1 @min-[55rem]:col-auto text-caption text-muted-foreground">
+                    <span className="flex flex-wrap gap-x-1 @min-[55rem]:grid @min-[55rem]:text-end col-start-1 @min-[55rem]:col-auto text-caption text-muted-foreground">
                       <span className="@min-[55rem]:sr-only">Started</span>
                       <span className="text-foreground text-sm">
                         {utc(r.started_ms).slice(0, 10)}
@@ -270,7 +280,7 @@ function Detail({ id, activity }: { id: string; activity: ControlActivity }) {
   const fixed = (config.sizing?.mode ?? "fixed") === "fixed"
   const short = fixed && capacity.cash_allowances === 0
   return (
-    <div className="grid gap-6 @max-[36rem]:gap-4 wrap-anywhere">
+    <div className="grid gap-4 wrap-anywhere">
       {offline && <OfflineReport />}
       {active.error && (
         <ReadFailure
@@ -293,6 +303,7 @@ function Detail({ id, activity }: { id: string; activity: ControlActivity }) {
           Independent Shadow · Simulation only
         </p>
         <h1
+          className="text-page-heading"
           id={"independent-" + id}
           tabIndex={-1}
           ref={focusHeading}
@@ -315,7 +326,7 @@ function Detail({ id, activity }: { id: string; activity: ControlActivity }) {
       </div>
       <Card
         as="section"
-        className="p-6 @max-[36rem]:p-4 grid grid-cols-[1fr_1.2fr_1fr] @max-[49rem]:grid-cols-1 gap-5 @max-[36rem]:gap-3 items-center"
+        className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_minmax(0,1fr)] @max-[49rem]:grid-cols-1 @min-[49rem]:divide-x @max-[49rem]:divide-y [&>div]:p-4 @max-[36rem]:[&>div]:p-3 [&>div]:content-center"
       >
         <div>
           <p className="text-sm font-medium text-muted-foreground">
@@ -326,7 +337,7 @@ function Detail({ id, activity }: { id: string; activity: ControlActivity }) {
                 : "Available now"}{" "}
             · Simulated USD
           </p>
-          <p className="text-4xl font-semibold tracking-tight tabular-nums mt-1">
+          <p className="text-3xl @max-[24rem]:text-xl font-semibold tracking-tight tabular-nums mt-1">
             <MetricValue value={cash} kind="amount" />
           </p>
           <p className="text-caption text-muted-foreground mt-1">
@@ -360,7 +371,7 @@ function Detail({ id, activity }: { id: string; activity: ControlActivity }) {
             )}
           </p>
         </div>
-        <div className="text-sm border-s ps-5 @max-[49rem]:border-s-0 @max-[49rem]:ps-0">
+        <div className="text-sm bg-surface">
           <p className="flex gap-2 items-center font-semibold">
             <Radio className="size-4 shrink-0" aria-hidden />
             {config.source === "replay"
@@ -536,7 +547,7 @@ export default function Independent({
         (!id ? (
           <Directory key={visit} open={open} directory={directory} remember={remember} />
         ) : (
-          <div className="max-w-6xl mx-auto">
+          <div>
             <Button variant="ghost" className="mb-3" onClick={back}>
               <ArrowLeft className="rtl:-scale-x-100" aria-hidden />
               Back to {origin ?? "simulations"}

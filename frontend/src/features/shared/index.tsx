@@ -1,3 +1,5 @@
+import { ArrowLeft, ChevronRight, Plus } from "lucide-react"
+import { Card } from "@/components/ui/card"
 import { memberSummary } from "@/domain/run"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { memberLabel, pairName } from "./model/decision"
@@ -98,7 +100,7 @@ export default function Shared({
   const state = useStart(active && !id)
   const steps = useStepHistory()
   return (
-    <div hidden={!active} className="max-w-6xl mx-auto wrap-anywhere">
+    <div hidden={!active} className="wrap-anywhere">
       <ControlNotices activity={steps.activity} mode="Shared" visible={id} open={open} />
       {state.pending && (!active || id) && !state.commit.isPending && (
         <WorkspaceNotice>
@@ -121,17 +123,23 @@ export default function Shared({
       )}
       {active && id && (
         <>
-          <Button variant="ghost" className="mb-4" onClick={back}>
+          <Button variant="ghost" className="mb-3" onClick={back}>
+            <ArrowLeft aria-hidden className="rtl:-scale-x-100" />
             Back to {origin ?? "shared accounts"}
           </Button>
           <Account key={id} id={id} steps={steps} verifiedStart={state.found === id} />
         </>
       )}
       <div hidden={!!id}>
-        <h1 className="mb-6">Forward & Replay</h1>
-        <div className="grid gap-8 grid-cols-2 items-start @max-[58rem]:grid-cols-1">
-          <section className="grid gap-3 content-start text-sm min-w-0">
-            <h2>Shared accounts</h2>
+        <div className="mb-4">
+          <h1 className="text-page-heading">Forward &amp; Replay</h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Shadow · Review monitoring in Forward or step through a recorded Replay.
+          </p>
+        </div>
+        <div className="grid gap-4 grid-cols-2 items-start @max-[58rem]:grid-cols-1">
+          <Card as="section" className="grid gap-3 content-start p-4 @max-[24rem]:p-3">
+            <h2 className="border-b pb-3 text-base">Shared accounts</h2>
             {active && !id && offline && (
               <Alert>
                 Offline. Account states may be out of date. Reconnect to verify accounts and saved
@@ -150,7 +158,7 @@ export default function Shared({
                 if (exact) open(lookup)
               }}
             >
-              <Field className="grow">
+              <Field className="min-w-0">
                 <FieldLabel stacked>
                   Shared account ID or name on this page · Wallet
                   <Input
@@ -167,14 +175,15 @@ export default function Shared({
               <Button type="submit" variant="outline" disabled={!exact}>
                 Open account
               </Button>
+              <Button
+                type="button"
+                className="text-primary"
+                variant="ghost"
+                onClick={() => document.getElementById("shared-start")?.focus()}
+              >
+                <Plus aria-hidden /> New simulation
+              </Button>
             </form>
-            <Button
-              className="justify-self-start"
-              variant="ghost"
-              onClick={() => document.getElementById("shared-start")?.focus()}
-            >
-              New simulation
-            </Button>
             {list.error && (
               <ReadFailure
                 error={list.error}
@@ -211,20 +220,21 @@ export default function Shared({
               </EmptyPage>
             )}
             {!!matches?.length && (
-              <ItemGroup>
+              <ItemGroup className="gap-0 divide-y border-y">
                 {matches.map((row) => (
                   <Item key={row.id}>
                     <Button
-                      variant="record"
-                      className="w-full"
+                      variant="plain"
+                      className="w-full grid grid-cols-[minmax(0,1fr)_auto] gap-x-2 gap-y-1 px-2 py-3 hover:bg-surface text-start font-normal focus-visible:-outline-offset-2"
                       id={"row-" + row.id}
                       onClick={() => open(row.id)}
                     >
-                      <strong>
+                      <strong className="font-semibold">
                         {row.mode === "joint_shadow_forward" ? "Forward" : "Replay"} ·{" "}
                         {pairName(row.members)}
                       </strong>
-                      <span>
+                      <ChevronRight className="text-primary rtl:-scale-x-100" aria-hidden />
+                      <span className="col-span-full text-caption text-muted-foreground tabular-nums">
                         Shadow · {utc(row.start_ms)} ·{" "}
                         {row.restore_hold
                           ? "Restore hold"
@@ -235,13 +245,15 @@ export default function Shared({
                               : "Monitoring off"}
                       </span>
                       {Object.entries(row.members).map(([key, member]) => (
-                        <span key={key}>
+                        <span key={key} className="col-span-full text-caption">
                           {memberLabel(key, row.members)} ·{" "}
                           <WalletReference wallets={wallets} address={member.leader} abbreviate /> ·{" "}
                           {memberSummary(row, key)}
                         </span>
                       ))}
-                      <span className="text-caption text-muted-foreground">{row.id}</span>
+                      <span className="col-span-full text-caption text-muted-foreground tabular-nums">
+                        {row.id}
+                      </span>
                     </Button>
                   </Item>
                 ))}
@@ -253,7 +265,7 @@ export default function Shared({
               next={list.data?.next_cursor}
               labels={["Previous page", "Next page"]}
             />
-          </section>
+          </Card>
           <Start s={state} open={open} />
         </div>
       </div>

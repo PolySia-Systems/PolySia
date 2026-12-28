@@ -117,7 +117,7 @@ export default function Builder({
     <>
       <div className="flex items-center flex-wrap justify-between gap-2 mb-4">
         <div>
-          <h1 ref={title} tabIndex={-1}>
+          <h1 ref={title} tabIndex={-1} className="text-page-heading">
             Strategy Builder
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">
@@ -125,7 +125,11 @@ export default function Builder({
           </p>
         </div>
         <div className="flex items-center flex-wrap gap-2 @max-[36rem]:w-full @max-[36rem]:justify-between">
-          <Button variant="ghost" onClick={() => document.getElementById("saved-drafts")?.focus()}>
+          <Button
+            variant="ghost"
+            className="text-primary tabular-nums"
+            onClick={() => document.getElementById("saved-drafts")?.focus()}
+          >
             Saved drafts ({state.drafts.length})
           </Button>
           <Button variant="outline" onClick={onReturn}>
@@ -165,7 +169,7 @@ export default function Builder({
           id="activation-answer"
           ref={review}
           tabIndex={-1}
-          className="empty:hidden"
+          className="empty:hidden col-span-full"
           onFocusCapture={() => {
             inReview.current = true
           }}
@@ -187,9 +191,9 @@ export default function Builder({
           tabIndex={-1}
           className="@container min-w-0 text-sm wrap-anywhere"
         >
-          <div className="px-4 pt-3 pb-4">
+          <div className="px-4 pt-2 pb-3 bg-surface">
             <div className="flex flex-wrap items-center gap-2 justify-between">
-              <h2>Saved drafts · {state.drafts.length}</h2>
+              <h2 className="text-base tabular-nums">Saved drafts · {state.drafts.length}</h2>
               <Button variant="ghost" disabled={state.busy} onClick={() => state.open()}>
                 <Plus data-icon="inline-start" /> New draft
               </Button>
@@ -199,6 +203,11 @@ export default function Builder({
             </p>
             <FundingReview drafts={[]} reviewAccount={reviewAccount} />
           </div>
+          {!state.readError && !state.drafts.length && (
+            <p className="border-t p-4 text-muted-foreground">
+              Preview a draft and save it here to review Shadow or Live separately.
+            </p>
+          )}
           <ItemGroup role="group" aria-label="Saved strategies" className="gap-0">
             {state.drafts.map((d) => (
               <Item
@@ -211,7 +220,7 @@ export default function Builder({
                   d.address,
                   d.id,
                 ].join(" · ")}
-                className="grid border-t px-4 pt-4 pb-2"
+                className="grid border-t px-4 pt-4 pb-2 focus-within:bg-surface"
               >
                 <ItemContent className="gap-2">
                   <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2 @max-[19rem]:grid-cols-1">
@@ -320,10 +329,17 @@ export default function Builder({
             ))}
           </ItemGroup>
         </Card>
-        <section className="min-w-0 text-sm">
-          <h2 className="mb-3" id="saved-wallets" tabIndex={-1}>
-            Saved Predictions wallets
-          </h2>
+        <Card as="section" className="min-w-0 text-sm">
+          <div className="px-4 pt-2 pb-3 bg-surface">
+            <h2
+              className="text-base flex items-center min-h-target"
+              id="saved-wallets"
+              tabIndex={-1}
+            >
+              Saved Predictions wallets
+            </h2>
+            <p className="text-caption text-muted-foreground">Choose the wallet for this draft.</p>
+          </div>
           {state.wallets
             .filter((w) => w.visible)
             .map((w) => (
@@ -331,7 +347,7 @@ export default function Builder({
                 key={w.address}
                 role="group"
                 aria-label={"Saved wallet · " + state.identities.name(w)}
-                className="flex flex-wrap gap-2 items-center justify-between py-2 border-t"
+                className="flex flex-wrap gap-2 items-center justify-between px-4 py-2 border-t hover:bg-surface focus-within:bg-surface"
               >
                 <Identity compact row={w} wallets={state.identities} />
                 <Button
@@ -348,9 +364,11 @@ export default function Builder({
               </div>
             ))}
           {!state.wallets.some((w) => w.visible) && (
-            <p className="text-muted-foreground">Save a wallet’s ranking in Discovery.</p>
+            <p className="border-t p-4 text-muted-foreground">
+              Save a wallet’s ranking in Discovery.
+            </p>
           )}
-        </section>
+        </Card>
       </Workbench>
     </>
   )

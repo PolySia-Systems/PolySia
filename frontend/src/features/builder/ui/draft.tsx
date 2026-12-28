@@ -55,9 +55,11 @@ export function DraftEditor({
     else if (!receipt && (base !== prior.base || prior.discard)) name.current?.focus()
   }, [base, discard, receipt])
   return (
-    <section className="grid min-w-0 border-t pt-4 gap-2 wrap-anywhere">
+    <section className="grid min-w-0 border-t pt-3 gap-2 wrap-anywhere">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2>{input.revision ? "Edit inactive draft" : "New inactive draft"}</h2>
+        <h2 className="text-base">
+          {input.revision ? "Edit inactive draft" : "New inactive draft"}
+        </h2>
         {s.rulesOpen ? (
           <Button
             variant="ghost"

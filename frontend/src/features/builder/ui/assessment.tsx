@@ -2,6 +2,7 @@ import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/component
 import { formatDecimal } from "@/financial/decimal"
 import type { BuilderState } from "../state/use-builder"
 import { ResearchAdvice } from "@/financial/research-advice"
+import { Card } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Alert } from "@/components/ui/alert"
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react"
@@ -95,16 +96,16 @@ export function Assessment({ state: s, children }: { state: BuilderState; childr
   }, [budget])
   const saved = candidate && s.byAddress.get(candidate.address)
   const check = (
-    <div
+    <Card
       id="budget-check"
       tabIndex={-1}
       className={
         budget
-          ? "grid gap-2 min-w-0 @min-[49rem]:border-s @min-[49rem]:ps-6 @min-[49rem]:row-span-2"
-          : "grid gap-1 min-w-0 border-t pt-3"
+          ? "grid content-start gap-2 overflow-visible bg-surface p-3 shadow-none @min-[49rem]:row-span-2"
+          : "grid gap-1 overflow-visible rounded-none border-x-0 border-b-0 shadow-none pt-3"
       }
     >
-      <h3 className="text-xl @max-[49rem]:sr-only">What can this budget cover?</h3>
+      <h3 className="text-base @max-[49rem]:sr-only">What can this budget cover?</h3>
       <p className="text-sm text-muted-foreground">
         Sample recent Predictions buys in wallet order.
       </p>
@@ -163,13 +164,13 @@ export function Assessment({ state: s, children }: { state: BuilderState; childr
           </div>
         )}
       </div>
-    </div>
+    </Card>
   )
   return (
     <section className="min-w-0 grid gap-5">
       <div ref={budgetGroup} className="grid gap-2 @min-[49rem]:gap-3 min-w-0 @container">
         <div className="flex items-center justify-between gap-2 flex-wrap">
-          <h2>{budget ? "Budget check" : "Copy settings"}</h2>
+          <h2 className="text-base">{budget ? "Budget check" : "Copy settings"}</h2>
           {s.single ? (
             <Identity
               compact
@@ -317,16 +318,16 @@ export function Assessment({ state: s, children }: { state: BuilderState; childr
           </Button>
         )}
         <div className="grid gap-3 @min-[49rem]:grid-rows-[auto_1fr] @min-[49rem]:grid-cols-[minmax(0,1.08fr)_minmax(0,1fr)] @min-[49rem]:gap-6 items-start">
-          <div
+          <Card
             className={
               budget
-                ? "min-w-0 order-2 @min-[49rem]:col-start-1"
-                : "min-w-0 @min-[49rem]:col-start-2 @min-[49rem]:row-start-1 @min-[49rem]:border-s @min-[49rem]:ps-6 " +
+                ? "order-2 overflow-visible rounded-none border-0 shadow-none @min-[49rem]:col-start-1"
+                : "overflow-visible shadow-none @max-[49rem]:border-0 @min-[49rem]:col-start-2 @min-[49rem]:row-start-1 @min-[49rem]:bg-surface @min-[49rem]:px-3 @min-[49rem]:py-2 " +
                   (s.rulesOpen ? "" : "@min-[49rem]:sticky @min-[49rem]:top-3")
             }
           >
             <CopyPreview state={s} recap={recap} />
-          </div>
+          </Card>
           <div
             className={
               budget
@@ -364,7 +365,7 @@ export function Assessment({ state: s, children }: { state: BuilderState; childr
                       id="budget"
                       required
                       disabled={s.locked}
-                      className="font-semibold tabular-nums"
+                      className="font-semibold tabular-nums text-base"
                       issue={s.amounts.budget}
                       value={input.budget_usd}
                       onDecimalChange={(budget_usd) => s.change({ budget_usd })}
@@ -374,7 +375,7 @@ export function Assessment({ state: s, children }: { state: BuilderState; childr
                       id="entry"
                       required
                       disabled={s.locked}
-                      className="font-semibold tabular-nums"
+                      className="font-semibold tabular-nums text-base"
                       issue={s.amounts.entry}
                       value={input.entry_usd}
                       onDecimalChange={(entry_usd) => s.change({ entry_usd })}
@@ -434,8 +435,8 @@ export function Assessment({ state: s, children }: { state: BuilderState; childr
         </div>
       </div>
       {!!addresses.length && (
-        <div>
-          <h2>Selected wallets</h2>
+        <div className="border-t pt-4">
+          <h2 className="text-base">Selected wallets</h2>
           <p className="mt-1 text-sm text-muted-foreground">
             Review the observation behind each wallet. A saved standing is required to save a draft.
           </p>

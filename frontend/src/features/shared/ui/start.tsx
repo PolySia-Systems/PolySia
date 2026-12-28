@@ -129,17 +129,17 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
     void s.review.run({ request, pair: [a, b] as Pair })
   }
   return (
-    <section className="grid gap-4 text-sm min-w-0">
-      <h2 id="shared-start" tabIndex={-1}>
+    <Card as="section" className="grid gap-3 min-w-0 p-4 @max-[24rem]:p-3">
+      <h2 id="shared-start" tabIndex={-1} className="border-b pb-3 text-base scroll-mt-3">
         Create a shared simulation
       </h2>
-      <p>
+      <p className="text-muted-foreground">
         Two saved drafts draw from one pool of simulated USD. Separate independent runs are
         excluded.
       </p>
       <FieldSet
         disabled={locked || !!reviewed}
-        className="grid gap-4 min-w-0"
+        className="grid gap-3 min-w-0"
         onChange={() => warn("")}
       >
         <FieldLegend className="sr-only">Simulation and funding assumptions</FieldLegend>
@@ -153,39 +153,43 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
             warn("")
           }}
         />
-        {[0, 1].map((i) => (
-          <div key={i} className="grid gap-1 min-w-0">
-            <span>Member {i + 1}</span>
-            <ChoiceMenu
-              className="w-full"
-              label={"Member " + (i + 1)}
-              value={chosen[i]}
-              placeholder="Choose a saved draft"
-              disabled={locked || !!reviewed}
-              options={draftLabels}
-              unavailable={(id) =>
-                unsupported.has(id) ||
-                id === chosen[1 - i] ||
-                (forward && draftsById.get(id)?.policy !== "exit_on_later_sale")
-              }
-              onChange={(id) => {
-                select(chosen.map((value, k) => (k === i ? id : value)))
-                warn("")
-              }}
-            />
-            {pair[i] && (
-              <p>
-                {pair[i].address} · {exitLabel(pair[i])} · {formatDecimal(pair[i].budget_usd)} USD
-                budget
-              </p>
-            )}
-          </div>
-        ))}
+        <div className="grid gap-3 @min-[38rem]:grid-cols-2">
+          {[0, 1].map((i) => (
+            <div key={i} className="grid gap-1 min-w-0">
+              <span className="font-medium">Member {i + 1}</span>
+              <ChoiceMenu
+                className="w-full"
+                label={"Member " + (i + 1)}
+                value={chosen[i]}
+                placeholder="Choose a saved draft"
+                disabled={locked || !!reviewed}
+                options={draftLabels}
+                unavailable={(id) =>
+                  unsupported.has(id) ||
+                  id === chosen[1 - i] ||
+                  (forward && draftsById.get(id)?.policy !== "exit_on_later_sale")
+                }
+                onChange={(id) => {
+                  select(chosen.map((value, k) => (k === i ? id : value)))
+                  warn("")
+                }}
+              />
+              {pair[i] && (
+                <p className="text-caption text-muted-foreground tabular-nums">
+                  {pair[i].address} · {exitLabel(pair[i])} · {formatDecimal(pair[i].budget_usd)} USD
+                  budget
+                </p>
+              )}
+            </div>
+          ))}
+        </div>
         {incompatible && !reviewed && <Alert>{suppliedReplayReason}</Alert>}
         {forward && (
-          <p>Forward needs two later-sale drafts. Create or duplicate drafts in Builder.</p>
+          <p className="text-caption text-muted-foreground">
+            Forward needs two later-sale drafts. Create or duplicate drafts in Builder.
+          </p>
         )}
-        <div className="grid grid-cols-2 gap-3 @max-[32rem]:grid-cols-1">
+        <div className="grid grid-cols-2 gap-3 @max-[25rem]:grid-cols-1 border-t pt-3">
           <Field>
             <FieldLabel stacked>
               Shared cash · USD
@@ -263,7 +267,7 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
         )}
         {mode !== "recorded" && (
           <>
-            <p>
+            <p className="border-t pt-3 text-caption text-muted-foreground">
               Optional allocation · Two different leaders can split shared cash. Leave both blank to
               compete for the same pool. Unused slices stay separate.
             </p>
@@ -433,6 +437,6 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
         </Card>
       )}
       {s.status && <p role="status">{s.status}</p>}
-    </section>
+    </Card>
   )
 }

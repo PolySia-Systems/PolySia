@@ -1,5 +1,7 @@
+import { useLayoutEffect, useRef, useState } from "react"
 import {
   TableProperties,
+  LayoutGrid,
   Layers,
   ChartNoAxesCombined,
   ShieldCheck,
@@ -44,6 +46,11 @@ import type { Board, Trader } from "../model/markets"
 import { WalletReference } from "@/financial/identity"
 import { walletSet } from "@/domain/wallet"
 
+type ViewMode = {
+  advanced: boolean
+  change: (advanced: boolean) => void
+}
+
 function QuestionMenu({
   columns,
   boards,
@@ -51,24 +58,80 @@ function QuestionMenu({
 }: {
   columns: Columns
   boards: Board[]
-  toolbar?: boolean
+  toolbar?: ViewMode
 }) {
   const hasStudy = boards.some((b) => b.discovery?.buyers.some((buyer) => buyer.study))
+  type View = Question | "overview"
   const options = {
+    ...(toolbar && { overview: "Overview" }),
     ...questions,
     ...((hasStudy || columns.question === "study") && { study: "Test simulation" }),
   }
   const extended = "study" in options
+  const responsive = !!toolbar
+  const value = toolbar && !toolbar.advanced ? "overview" : columns.question
+  // Keep the focus owner mounted until a measured breakpoint changes.
+  // A portalled menu belongs to its trigger, so resizing an open menu
+  // also returns focus to the selected view.
+  const probe = useRef<HTMLSpanElement>(null)
+  const controls = useRef<HTMLDivElement>(null)
+  const transfer = useRef(false)
+  const [wide, setWide] = useState(true)
+  useLayoutEffect(() => {
+    const marker = probe.current
+    if (!marker) return
+    let previous = marker.getBoundingClientRect().width > 0
+    setWide(previous)
+    const measure = () => {
+      const next = marker.getBoundingClientRect().width > 0
+      if (next === previous) return
+      const group = controls.current
+      const popup = group?.querySelector('[aria-expanded="true"]')?.getAttribute("aria-controls")
+      const active = document.activeElement
+      transfer.current =
+        !!group?.contains(active) || (!!popup && !!document.getElementById(popup)?.contains(active))
+      previous = next
+      setWide(next)
+    }
+    const observer = new ResizeObserver(measure)
+    observer.observe(marker)
+    return () => observer.disconnect()
+  }, [extended, responsive])
+  useLayoutEffect(() => {
+    if (!transfer.current) return
+    transfer.current = false
+    const frame = requestAnimationFrame(() => {
+      const group = controls.current
+      const active = document.activeElement
+      if (active !== document.body && !group?.contains(active)) return
+      group?.querySelector<HTMLElement>('[aria-pressed="true"], [role=combobox]')?.focus()
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [wide])
+  // Overview is a projection. Never overwrite the user's saved order when
+  // returning to it, and keep the last research view available in Advanced.
+  function choose(view: View) {
+    if (view !== "overview") columns.choose(view)
+    toolbar?.change(view !== "overview")
+  }
   return (
-    <>
+    <div className="contents" ref={controls}>
       {toolbar && (
-        <Segments<Question>
-          label="Research view"
+        <span
+          ref={probe}
+          aria-hidden
           className={
-            "bg-transparent p-0 gap-0.5 " +
-            (extended ? "@max-[78rem]:hidden" : "@max-[69rem]:hidden")
+            "absolute pointer-events-none size-0 " +
+            (extended ? "@min-[78rem]:w-px" : "@min-[69rem]:w-px")
           }
+        />
+      )}
+      {toolbar && wide ? (
+        <Segments<View>
+          label="Research view"
+          className="bg-transparent p-0 gap-0.5"
           icons={{
+            overview: <LayoutGrid aria-hidden />,
             all: <TableProperties aria-hidden />,
             trader: <ChartNoAxesCombined aria-hidden />,
             copy: <Layers aria-hidden />,
@@ -78,32 +141,29 @@ function QuestionMenu({
           }}
           itemClassName="text-caption! gap-1.5 px-2 text-muted-foreground rounded-none border-b-2 border-transparent data-pressed:border-primary data-pressed:text-primary data-pressed:bg-transparent data-pressed:font-semibold data-pressed:shadow-none! hover:bg-muted"
           options={options}
-          value={columns.question}
-          onChange={columns.choose}
+          value={value}
+          onChange={choose}
+        />
+      ) : (
+        <ChoiceMenu<View>
+          className={
+            toolbar ? toolbarStyle.field + " @max-[36rem]:[&>svg:first-child]:hidden" : undefined
+          }
+          icon={
+            toolbar ? (
+              <>
+                <TableProperties />
+                <span className="@max-[57rem]:hidden text-muted-foreground">View</span>
+              </>
+            ) : undefined
+          }
+          label="Research view"
+          onChange={choose}
+          value={value}
+          options={options as Record<View, string>}
         />
       )}
-      <ChoiceMenu<Question>
-        className={
-          toolbar
-            ? (extended ? "@min-[78rem]:hidden " : "@min-[69rem]:hidden ") +
-              toolbarStyle.field +
-              " @max-[36rem]:[&>svg:first-child]:hidden"
-            : undefined
-        }
-        icon={
-          toolbar ? (
-            <>
-              <TableProperties />
-              <span className="@max-[57rem]:hidden text-muted-foreground">View</span>
-            </>
-          ) : undefined
-        }
-        label="Research view"
-        onChange={columns.choose}
-        value={columns.question}
-        options={options as Record<Question, string>}
-      />
-    </>
+    </div>
   )
 }
 function EditField({ id, index, columns }: { id: FieldId; index: number; columns: Columns }) {
@@ -200,10 +260,12 @@ export function ColumnTools({
   columns: c,
   board,
   count,
+  mode,
 }: {
   columns: Columns
   board: Board
   count: number
+  mode: ViewMode
 }) {
   const { staged: t, editor: e } = c
   const selected = visible(t)
@@ -219,8 +281,14 @@ export function ColumnTools({
         sortOptions[key] = fields[key][0] + (inactive(key) ? " · Inactive" : "")
   return (
     <div className="flex flex-wrap min-w-0 items-center gap-1 @min-[57rem]:flex-auto">
-      <QuestionMenu toolbar columns={c} boards={[board]} />
-      <Sheet open={c.open} onOpenChange={(open) => (open ? c.customize() : c.close())}>
+      <QuestionMenu toolbar={mode} columns={c} boards={[board]} />
+      <Sheet
+        open={c.open}
+        onOpenChange={(open) => {
+          if (open) c.customize(c.applied)
+          else c.close()
+        }}
+      >
         <SheetTrigger
           render={
             <Button
@@ -342,7 +410,13 @@ export function ColumnTools({
                 </>
               ) : (
                 <>
-                  <Button disabled={held || c.blocked || e.conflict} onClick={c.apply}>
+                  <Button
+                    disabled={held || c.blocked || e.conflict}
+                    onClick={() => {
+                      mode.change(true)
+                      return c.apply()
+                    }}
+                  >
                     {e.busy ? "Saving…" : !e.changed && e.message ? "Done" : "Apply layout"}
                   </Button>
                   <Button variant="outline" disabled={held} onClick={c.close}>

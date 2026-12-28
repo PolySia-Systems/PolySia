@@ -1,5 +1,6 @@
 import { isWalletAddress } from "@/domain/wallet"
 import { possibleSecret } from "@/platform/workspace/action"
+export { usePublicText as useFilterText } from "@/platform/workspace/action"
 import { usePage } from "@/platform/workspace/paging"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState, useSyncExternalStore } from "react"

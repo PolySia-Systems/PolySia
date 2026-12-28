@@ -20,39 +20,39 @@
 /* Raw values. Tailwind supplies the standard spacing, font scale and geometry. */
 :root {
   --base-white: #fff;
-  --base-mist: #f6f8fc;
-  --base-silver: #aab9cf;
-  --base-slate: #53637b;
-  --base-cloud: #f3f6fb;
-  --base-haze: #dde3eb;
+  --base-mist: #f7f9fc;
+  --base-silver: #9ba8ba;
+  --base-slate: #536177;
+  --base-cloud: #f4f7fb;
+  --base-haze: #e4e9f1;
   --base-fog: #798798;
   --base-steel: #77869b;
-  --base-graphite: #252e3b;
-  --base-ink: #101d35;
+  --base-graphite: #232a35;
+  --base-ink: #101c32;
   --base-night: #11151c;
   --base-black: #000;
   --base-midnight: #0e1117;
-  --base-charcoal: #161c26;
-  --base-blue-700: #1d55cd;
-  --base-blue-650: #2659dd;
-  --base-blue-300: #82aeff;
+  --base-charcoal: #151a22;
+  --base-blue-700: #1c54ca;
+  --base-blue-650: #3266e4;
+  --base-blue-300: #77aaff;
   --base-blue-950: #07142b;
-  --base-blue-900: #16294a;
-  --base-blue-50: #eaf1ff;
+  --base-blue-900: #182946;
+  --base-blue-50: #e6efff;
   --base-blue-500: #6187cc;
   --base-blue-600: #4a78ca;
   --base-jade-700: #007256;
-  --base-jade-300: #3ce1b6;
-  --base-rose-700: #b32645;
-  --base-rose-300: #ff758f;
+  --base-jade-300: #32dbac;
+  --base-rose-700: #c22944;
+  --base-rose-300: #ff7786;
   --base-amber-800: #884c0c;
-  --base-amber-300: #f4c677;
+  --base-amber-300: #f9bb4a;
   --base-pastel: 0.92 0.076;
   --base-saturated: 0.39 0.105;
   --base-deep: 0.29 0.09;
   --base-bright: 0.87 0.15;
   --base-sans: "Inter Variable", sans-serif;
-  --base-heading: clamp(1.375rem, 1.8vw, 1.75rem);
+  --base-heading: clamp(1.5rem, 1.86vw, 2rem);
   --base-small: 0.8125rem;
   --base-caption: 0.78125rem;
   --base-36: 2.25rem;
@@ -62,8 +62,18 @@
   --base-62: 3.875rem;
   --base-22: 1.375rem;
   --base-curve: 0.5rem;
-  --base-soft: 0 2px 4px #0f244406;
+  --base-soft: 0 1px 2px #18305508;
   --base-flat: none;
+  --base-canvas-ink: #26334b;
+  --base-night-ink: #dce1eb;
+  --base-frost: #f0f3f9;
+  --base-pearl: #edf1f7;
+  --base-coal: #1a202a;
+  --base-light-line: #d4dce8;
+  --base-dark-line: #303949;
+  --base-masthead: 3.625rem;
+  --base-rail: 4.125rem;
+  --base-sidebar: 12.625rem;
 }
 
 /* Roles shared by the shell, domain blocks and portals. */
@@ -82,6 +92,12 @@
   --radius: var(--base-curve);
   --background: var(--base-white);
   --foreground: var(--base-ink);
+  --body-ink: var(--base-canvas-ink);
+  --control: var(--base-pearl);
+  --divider: var(--base-light-line);
+  --masthead: var(--base-masthead);
+  --rail: var(--base-rail);
+  --sidebar-width: var(--base-sidebar);
   --surface: var(--base-mist);
   --overlay: var(--base-white);
   --scrim: var(--base-black);
@@ -113,12 +129,15 @@
 .dark {
   color-scheme: dark;
   --background: var(--base-midnight);
-  --foreground: var(--base-white);
+  --foreground: var(--base-frost);
+  --body-ink: var(--base-night-ink);
+  --control: var(--base-coal);
+  --divider: var(--base-dark-line);
   --surface: var(--base-night);
   --overlay: var(--base-charcoal);
   --primary: var(--base-blue-300);
   --primary-foreground: var(--base-blue-950);
-  --muted: var(--base-graphite);
+  --muted: var(--base-charcoal);
   --muted-foreground: var(--base-silver);
   --border: var(--base-graphite);
   --input: var(--base-fog);
@@ -164,6 +183,12 @@
 
 @theme inline {
   --color-action: var(--action);
+  --color-body: var(--body-ink);
+  --color-control: var(--control);
+  --color-divider: var(--divider);
+  --spacing-masthead: var(--masthead);
+  --spacing-rail: var(--rail);
+  --spacing-sidebar: var(--sidebar-width);
   --color-action-ink: var(--action-ink);
   --color-avatar: oklch(var(--tint) var(--hue));
   --color-avatar-foreground: oklch(var(--tint-ink) var(--hue));
@@ -226,7 +251,9 @@
   }
   body {
     -webkit-font-smoothing: antialiased;
-    @apply bg-background text-foreground;
+    @apply bg-background text-body text-sm tabular-nums;
+    letter-spacing: -0.013em;
+    font-feature-settings: "cv05" 1;
   }
   html {
     @apply font-sans;
@@ -247,12 +274,13 @@
     text-wrap: balance;
   }
   h1 {
-    font-size: clamp(1.75rem, 2.4vw, 2.25rem);
-    letter-spacing: -0.043em;
+    font-size: var(--heading-size);
+    font-weight: 675;
+    letter-spacing: -0.045em;
   }
   h2 {
-    font-size: 1.125rem;
-    letter-spacing: -0.024em;
+    font-size: 1.25rem;
+    letter-spacing: -0.035em;
   }
 }
 /* Keep the actual controls interactive throughout a manual theme change. */

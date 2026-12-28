@@ -48,13 +48,13 @@ export default function Settings({
       </WorkspaceNotice>
     ) : null
   return (
-    <section ref={form} className="max-w-6xl mx-auto grid gap-5">
+    <section ref={form} className="grid gap-4 wrap-anywhere">
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <div>
-          <h1>Settings</h1>
+          <h1 className="text-page-heading">Settings</h1>
           <p className="mt-1 text-sm text-muted-foreground">Workspace defaults</p>
         </div>
-        <h2 className="text-sm font-normal text-muted-foreground">
+        <h2 className="text-caption font-medium text-muted-foreground tabular-nums">
           {defaults.readError ? "Last verified" : "Confirmed"} · revision{" "}
           {defaults.current.revision}
         </h2>
@@ -62,7 +62,7 @@ export default function Settings({
       <Card
         as="section"
         aria-label="Tab appearance"
-        className="flex-row items-center justify-between flex-wrap gap-2 bg-surface shadow-none px-5 py-3 @max-[28rem]:p-4"
+        className="flex-row items-center justify-between flex-wrap gap-2 bg-surface shadow-none px-4 py-3 @max-[28rem]:p-3"
       >
         <div>
           <h2 className="text-sm font-semibold">Appearance for this tab</h2>
@@ -72,7 +72,7 @@ export default function Settings({
         </div>
         <ChoiceMenu
           label="Appearance for this tab"
-          className="min-w-[13rem] @max-[35rem]:w-full"
+          className="min-w-[min(100%,13rem)] bg-card @max-[35rem]:w-full"
           icon={<Icon aria-hidden />}
           value={theme.override ?? "workspace"}
           options={{ workspace: "Default · " + modes[defaults.current.appearance], ...modes }}
@@ -88,14 +88,16 @@ export default function Settings({
         </Alert>
       )}
       <Preferences state={defaults} />
-      <Card as="section" className="p-5">
+      <Card as="section" className="px-4 py-1">
         <Collapsible
           onOpenChange={(open) => {
             if (open && !defaults.changeRecord) void defaults.readHistory()
           }}
         >
-          <CollapsibleTrigger>Advanced · Saved settings and recovery</CollapsibleTrigger>
-          <CollapsibleContent className="grid gap-3 text-sm wrap-anywhere">
+          <CollapsibleTrigger className="w-full">
+            Advanced · Saved settings and recovery
+          </CollapsibleTrigger>
+          <CollapsibleContent className="grid gap-3 text-sm wrap-anywhere pb-3">
             <p>
               Workspace revision {defaults.current.revision}. This tab uses {theme.shown}
               {theme.override
@@ -116,13 +118,16 @@ export default function Settings({
               {editable.map((key) => {
                 const meta = guidance(key)
                 return (
-                  <div key={key} className="border-t py-2 grid gap-1">
+                  <div
+                    key={key}
+                    className="border-t py-2 grid gap-2 @min-[49rem]:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_minmax(0,1fr)] tabular-nums"
+                  >
                     <dt className="font-medium">{meta.unit}</dt>
                     <dd>
                       Saved {defaults.current[key]} · Shipped {initialPreferences[key]} ·{" "}
                       {meta.timing}
                     </dd>
-                    <dd>
+                    <dd className="text-caption text-muted-foreground @min-[49rem]:text-end">
                       {defaults.changeRecord?.keys.includes(key)
                         ? "Changed in this revision"
                         : defaults.current.revision === 0
@@ -191,10 +196,12 @@ export default function Settings({
           </CollapsibleContent>
         </Collapsible>
       </Card>
-      <section className="grid gap-3">
-        <h2>Reviewed choices</h2>
-        <p>Changes apply to new runs after review. Active strategies keep their original terms.</p>
-        <div className="flex flex-wrap gap-2">
+      <section className="grid gap-1 text-sm">
+        <h2 className="text-base">Reviewed choices</h2>
+        <p className="text-muted-foreground">
+          Changes apply to new runs after review. Active strategies keep their original terms.
+        </p>
+        <div className="flex flex-wrap gap-x-5 gap-y-1">
           <a {...inspect("builder")}> Edit strategy rules in Builder</a>
           <a {...inspect("shared")}> Review shared allocations</a>
           <a {...inspect("operations")}> Inspect public read limits in Operations</a>

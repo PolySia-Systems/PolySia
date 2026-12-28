@@ -88,7 +88,7 @@ export function Preferences({ state: s }: { state: ReturnType<typeof useDefaults
           : "New drafts"
   return (
     <form
-      className="grid gap-5 items-start @min-[49rem]:grid-cols-[minmax(0,1.35fr)_minmax(19rem,1fr)]"
+      className="grid gap-4 items-start @min-[49rem]:grid-cols-[minmax(0,1.35fr)_minmax(19rem,1fr)]"
       noValidate
       onSubmit={(e) => {
         e.preventDefault()
@@ -96,9 +96,9 @@ export function Preferences({ state: s }: { state: ReturnType<typeof useDefaults
         else s.submit()
       }}
     >
-      <Card className="p-5 min-w-0 gap-4 wrap-anywhere @max-[28rem]:p-4">
+      <Card className="p-4 min-w-0 gap-3 wrap-anywhere @max-[28rem]:p-3">
         <FieldSet className="grid gap-3">
-          <FieldLegend className="text-lg font-semibold">
+          <FieldLegend className="w-full border-b pb-3 mb-3 font-semibold tracking-tight">
             <span className="flex gap-2 items-center">
               <NotebookPen aria-hidden className="size-5" />
               New drafts
@@ -138,10 +138,10 @@ export function Preferences({ state: s }: { state: ReturnType<typeof useDefaults
           </Field>
         </FieldSet>
       </Card>
-      <Card className="p-5 min-w-0 gap-4 wrap-anywhere @max-[28rem]:p-4 @min-[49rem]:col-start-1 @min-[49rem]:row-start-2">
+      <Card className="p-4 min-w-0 gap-3 wrap-anywhere @max-[28rem]:p-3 @min-[49rem]:col-start-1 @min-[49rem]:row-start-2">
         <div>
           <FieldSet className="grid gap-3">
-            <FieldLegend className="font-semibold">
+            <FieldLegend className="w-full border-b pb-3 mb-3 font-semibold tracking-tight">
               <span className="flex gap-2 items-center">
                 <Monitor aria-hidden className="size-5" />
                 Display &amp; rankings
@@ -198,32 +198,35 @@ export function Preferences({ state: s }: { state: ReturnType<typeof useDefaults
                 </Button>
               )}
             </Field>
-            <InputField
-              label="Time zone · IANA"
-              id="zone"
-              disabled={disabled}
-              required
-              value={p.time_zone}
-              issue={s.zone ? undefined : "Use an IANA time zone such as Europe/Helsinki or UTC."}
-              description="Display times use this zone. Report dates stay in UTC."
-              onChange={(e) => s.update({ time_zone: e.target.value })}
-            />
-            <Field>
-              Operations refresh
-              <ChoiceMenu
-                label="Operations refresh"
-                value={p.operations_refresh}
-                options={refreshRates}
+            <div className="grid gap-3 @min-[37rem]:grid-cols-2 items-start">
+              <InputField
+                label="Time zone · IANA"
+                id="zone"
                 disabled={disabled}
-                onChange={(operations_refresh) => s.update({ operations_refresh })}
+                required
+                value={p.time_zone}
+                issue={s.zone ? undefined : "Use an IANA time zone such as Europe/Helsinki or UTC."}
+                description="Display times use this zone. Report dates stay in UTC."
+                onChange={(e) => s.update({ time_zone: e.target.value })}
               />
-              <p className="text-caption text-muted-foreground">
-                Updates status while Operations is open. Server work continues at its own rate.
-              </p>
-            </Field>
+              <Field>
+                Operations refresh
+                <ChoiceMenu
+                  className="w-full"
+                  label="Operations refresh"
+                  value={p.operations_refresh}
+                  options={refreshRates}
+                  disabled={disabled}
+                  onChange={(operations_refresh) => s.update({ operations_refresh })}
+                />
+                <p className="text-caption text-muted-foreground">
+                  Updates status while Operations is open. Server work continues at its own rate.
+                </p>
+              </Field>
+            </div>
           </FieldSet>
         </div>
-        <Collapsible>
+        <Collapsible className="border-t">
           <CollapsibleTrigger>Reset one default</CollapsibleTrigger>
           <CollapsibleContent>
             <p className="text-sm mb-2">
@@ -247,13 +250,13 @@ export function Preferences({ state: s }: { state: ReturnType<typeof useDefaults
       </Card>
       <Card
         className={
-          "p-5 gap-4 min-w-0 wrap-anywhere @max-[28rem]:p-4 @min-[49rem]:col-start-2 @min-[49rem]:row-start-1 @min-[49rem]:row-span-2 @min-[49rem]:sticky @min-[49rem]:top-4 " +
+          "p-4 gap-3 min-w-0 wrap-anywhere @max-[28rem]:p-3 @min-[49rem]:col-start-2 @min-[49rem]:row-start-1 @min-[49rem]:row-span-2 @min-[49rem]:sticky @min-[49rem]:top-4 " +
           (changes.length && changes.every((key) => impact(key) === "New drafts")
             ? "@max-[49rem]:row-start-2"
             : "")
         }
       >
-        <h2 ref={review} tabIndex={-1} className="scroll-mt-4">
+        <h2 ref={review} tabIndex={-1} className="scroll-mt-4 text-base border-b pb-3">
           {s.pending
             ? "Save awaiting readback"
             : s.conflict
@@ -289,7 +292,7 @@ export function Preferences({ state: s }: { state: ReturnType<typeof useDefaults
         ))}
         <dl
           aria-label="Confirmed draft defaults"
-          className="grid grid-cols-[auto_1fr] gap-2 text-sm tabular-nums"
+          className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)] gap-2 text-sm tabular-nums empty:hidden"
         >
           {(["budget_usd", "entry_usd", "policy"] as const)
             .filter((k) => !changes.includes(k))
@@ -324,11 +327,15 @@ export function Preferences({ state: s }: { state: ReturnType<typeof useDefaults
         )}
         <section className="border-t pt-4 grid gap-2">
           <h3 className="font-medium">Saved display defaults</h3>
-          <dl className="grid grid-cols-[auto_1fr] gap-2 text-sm [&>dt]:text-muted-foreground [&>dd]:text-end">
+          <dl className="grid grid-cols-2 gap-2 text-sm tabular-nums [&>dt]:text-muted-foreground [&>dd]:text-end [&>dd]:font-medium">
             <dt>Appearance</dt>
             <dd>{modes[saved.appearance]}</dd>
             <dt>Table spacing</dt>
             <dd>{spacingOptions[saved.table_spacing]}</dd>
+            <dt>Default period</dt>
+            <dd>{periods[saved.period]}</dd>
+            <dt>Time zone</dt>
+            <dd>{saved.time_zone}</dd>
             <dt>Operations</dt>
             <dd>{refreshRates[saved.operations_refresh]}</dd>
           </dl>

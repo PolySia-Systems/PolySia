@@ -8,7 +8,7 @@ import type { Target } from "@/domain/target"
 import { Alert } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
-import { useSaved, useBookmark, type Saved } from "./state/use-library"
+import { useSaved, useBookmark, useFilterText, type Saved } from "./state/use-library"
 import { walletSet, type WalletSet } from "@/domain/wallet"
 import { BookmarkSummary, BookmarkView } from "./ui/bookmark"
 
@@ -63,7 +63,7 @@ function Bookmark({
       open={opened}
       onOpenChange={setOpened}
       ref={detail}
-      className="border-t min-w-0 wrap-anywhere"
+      className="border-t min-w-0 wrap-anywhere data-open:bg-surface"
     >
       <BookmarkSummary
         record={record}
@@ -88,6 +88,7 @@ export default function Library({
   const [showHidden, setShowHidden] = useState(false)
   const focusSearch = useRef<() => void>(null)
   const [query, change] = useState("")
+  const filterText = useFilterText()
   const saved = useSaved()
   const matches = (row: Saved) => matchesList(query, row.address, row.name, row.label, row.note)
   const shown = saved.data?.filter((row) => (row.visible || showHidden) && matches(row)).length ?? 0
@@ -108,72 +109,76 @@ export default function Library({
           label="Filter saved research"
           placeholder="Filter by name, address or note…"
           query={query}
+          text={filterText}
           change={change}
           matches={shown}
         />
       )}
-      <p className="text-muted-foreground my-3">
+      <p className="text-sm text-muted-foreground mt-2 mb-4">
         Compare saved evidence with a fresh observation. Notes stay private to this workspace.
       </p>
       {saved.error && <Alert>Refresh failed. Showing the last verified records.</Alert>}
-      <div className="max-w-5xl mt-6">
-        <Card className="@container p-4 min-w-0 gap-0">
-          <div className="flex flex-wrap gap-2 items-center justify-between">
-            <h2>Saved research · {saved.data?.filter((s) => s.visible).length}</h2>
-            {hidden > 0 && (
-              <Button
-                variant="outline"
-                aria-pressed={showHidden}
-                onClick={() => setShowHidden(!showHidden)}
-              >
-                {showHidden ? "Hide archived" : "Show hidden"} · {hidden}
-              </Button>
-            )}
-          </div>
-          {saved.data?.length === 0 && !saved.error && (
-            <div className="flex flex-col items-center text-center gap-3 py-12 px-4">
-              <BookmarkIcon aria-hidden className="size-7 text-primary" />
-              <p className="max-w-sm text-pretty text-sm text-muted-foreground">
-                Choose a trader in Discovery and review the wallet standing to save your first
-                bookmark.
-              </p>
-              <a {...discovery}>Open Discovery</a>
-            </div>
-          )}
-          {!!saved.data?.length && query.trim() && shown === 0 && (
-            <div className="flex flex-wrap gap-3 items-center py-4">
-              <span>No matches in saved research. Open records stay available.</span>
-              <Button
-                variant="outline"
-                onClick={() => {
-                  change("")
-                  focusSearch.current?.()
-                }}
-              >
-                Show all records
-              </Button>
-            </div>
-          )}
-          {shown > 0 && (
-            <div
-              aria-hidden
-              className="hidden @min-[51rem]:grid grid-cols-[minmax(0,1fr)_21rem_8rem_8rem] gap-3 pe-6 bg-muted py-2 mt-4 text-caption text-muted-foreground"
+      <Card className="@container gap-0 [--library-columns:minmax(0,1fr)_22.5rem_6rem_8.25rem_8rem]">
+        <div className="flex flex-wrap gap-2 items-center justify-between px-4 py-3 min-h-14">
+          <h2 className="text-base">
+            Saved research ·{" "}
+            {saved.data?.filter((s) => s.visible).length ??
+              (saved.error ? "Unavailable" : "Checking")}
+          </h2>
+          {hidden > 0 && (
+            <Button
+              variant="outline"
+              aria-pressed={showHidden}
+              onClick={() => setShowHidden(!showHidden)}
             >
-              <span>Wallet</span>
-              <span>Address</span>
-              <span>Family</span>
-              <span>Revision</span>
-            </div>
+              {showHidden ? "Hide archived" : "Show hidden"} · {hidden}
+            </Button>
           )}
-          {saved.data?.map((record) => (
-            <Bookmark
-              key={record.family + record.address}
-              match={matches(record)}
-              {...{ active, record, zone, build, showHidden, resume, identities }}
-            />
-          ))}
-        </Card>
-      </div>
+        </div>
+        {saved.data?.length === 0 && !saved.error && (
+          <div className="flex flex-col items-center text-center gap-3 py-12 px-4">
+            <BookmarkIcon aria-hidden className="size-7 text-primary" />
+            <p className="max-w-sm text-pretty text-sm text-muted-foreground">
+              Choose a trader in Discovery and review the wallet standing to save your first
+              bookmark.
+            </p>
+            <a {...discovery}>Open Discovery</a>
+          </div>
+        )}
+        {!!saved.data?.length && query.trim() && shown === 0 && (
+          <div className="flex flex-wrap gap-3 items-center border-t p-4">
+            <span>No matches in saved research. Open records stay available.</span>
+            <Button
+              variant="outline"
+              onClick={() => {
+                change("")
+                focusSearch.current?.()
+              }}
+            >
+              Show all records
+            </Button>
+          </div>
+        )}
+        {shown > 0 && (
+          <div
+            aria-hidden
+            className="hidden @min-[60rem]:grid grid-cols-(--library-columns) gap-3 ps-4 pe-10 border-t bg-surface py-2.5 text-compact font-medium text-muted-foreground"
+          >
+            <span>Wallet</span>
+            <span>Address</span>
+            <span>Family</span>
+            <span>Revision</span>
+            <span className="text-end">First PnL rank</span>
+          </div>
+        )}
+        {saved.data?.map((record) => (
+          <Bookmark
+            key={record.family + record.address}
+            match={matches(record)}
+            {...{ active, record, zone, build, showHidden, resume, identities }}
+          />
+        ))}
+      </Card>
     </div>
   )
 }

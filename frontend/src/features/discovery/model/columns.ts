@@ -66,7 +66,15 @@ const presets: Record<Question, FieldId[]> = {
 // A simpler projection never resets the sort, selected wallets or evidence.
 export function overview(layout: TableLayout, enriched: boolean): TableLayout {
   const keys: FieldId[] = enriched
-    ? [...leadFields, "copy_wins", "profit_gap"]
+    ? [
+        ...leadFields,
+        "copy_wins",
+        "profit_gap",
+        "profit_factor",
+        "markets",
+        "active_days",
+        "turnover_return",
+      ]
     : ["wallet", "realized", "markets", "active_days", "average_buy"]
   return {
     ...layout,

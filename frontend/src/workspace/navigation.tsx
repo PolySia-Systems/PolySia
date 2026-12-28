@@ -1,9 +1,9 @@
-import { ThemeSwitch } from "./page-tools"
+import { ThemeSwitch, PageToolsSlot } from "./page-tools"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { exitWorkspace, useSession, useRuntime } from "@/platform/preferences/session"
 import signal from "../../../brand/signal.svg"
-import type { LucideIcon } from "lucide-react"
-import { useLayoutEffect, type MouseEvent } from "react"
+import { Info, LogOut, type LucideIcon } from "lucide-react"
+import { useContext, useLayoutEffect, type MouseEvent } from "react"
 import {
   Sidebar,
   SidebarHeader,
@@ -38,31 +38,18 @@ export function destinationLink(href: string, id: string, navigate: () => void) 
 export type VisitLink = ReturnType<typeof destinationLink>
 
 function Logo({ home }: { home: () => void }) {
-  const { mode, collapsed } = useSidebar()
   return (
     <a
-      className={
-        "inline-flex min-w-target min-h-target items-center text-foreground " +
-        (collapsed ? "flex-col justify-center gap-0.5" : "gap-2")
-      }
+      className="ms-[calc(var(--rail)-0.5rem)] me-1 inline-flex min-h-target min-w-target shrink-0 items-center justify-center gap-1.5 text-foreground @min-[53rem]:me-6"
       href="/"
       onClick={(event) => follow(event, home)}
       translate="no"
       aria-label="PolySia home"
     >
-      <img
-        width={32}
-        height={32}
-        alt="PolySia"
-        className={collapsed ? "size-7" : "size-8"}
-        src={signal}
-      />
+      <img width={32} height={32} alt="PolySia" className="size-[1.875rem]" src={signal} />
       <span
         aria-hidden
-        className={
-          "font-bold tracking-tight " +
-          (collapsed ? "text-xs" : mode === "bar" ? "text-lg" : "text-[1.4375rem]")
-        }
+        className="text-[1.3125rem] font-[720] tracking-[-.055em] @max-[17rem]:hidden"
       >
         PolySia
       </span>
@@ -93,23 +80,25 @@ export function Navigation<T extends string>({
   route: T
   navigate: (id: T) => void
 }) {
-  const { mode, collapsed, setOpen } = useSidebar()
+  const { collapsed, setOpen } = useSidebar()
+  const { setToolbar } = useContext(PageToolsSlot)
   const session = useSession()
   const runtime = useRuntime(session.active)
   const service = runtime.isError ? undefined : runtime.data
   const operations = items.find((item) => item.id === "operations")
-  const themeInHeader = !tabSettings && !hasTools
   const location = items.find((item) => item.id === route)!.label
   useLayoutEffect(() => setOpen(false), [route, setOpen])
   const group = (name: Link<T>["group"]) => (
-    <SidebarGroup>
-      {
-        <span
-          className={collapsed ? "sr-only" : "text-caption font-medium px-2 text-muted-foreground"}
-        >
-          {name}
-        </span>
-      }
+    <SidebarGroup className="not-first:border-t not-first:pt-3">
+      <span
+        className={
+          collapsed
+            ? "sr-only"
+            : "text-xs tracking-[.07em] uppercase font-semibold px-2.5 text-muted-foreground"
+        }
+      >
+        {name}
+      </span>
       <SidebarMenu aria-label={name}>
         {items
           .filter((item) => item.group === name)
@@ -140,47 +129,60 @@ export function Navigation<T extends string>({
     <Sidebar
       location={location}
       header={
-        <header>
-          <SidebarHeader
-            className={
-              mode === "bar"
-                ? "ps-13 pe-1 py-0.5"
-                : collapsed
-                  ? "justify-center"
-                  : "ps-2 pe-target mb-2"
-            }
-          >
-            <Logo home={() => navigate(home)} />
-            {themeInHeader && <ThemeSwitch />}
-          </SidebarHeader>
-        </header>
+        <SidebarHeader className="@container px-2 min-[53rem]:pe-5 min-[84rem]:pe-7 py-1.5">
+          <Logo home={() => navigate(home)} />
+          {hasTools ? (
+            <div data-page-tools ref={setToolbar} className="contents" />
+          ) : (
+            <span className="me-auto text-caption font-medium text-muted-foreground @max-[28rem]:hidden">
+              {location}
+            </span>
+          )}
+          {!tabSettings && (
+            <div className="ms-auto flex items-center @min-[53rem]:ms-1">
+              <ThemeSwitch />
+            </div>
+          )}
+        </SidebarHeader>
       }
     >
-      <SidebarContent className="gap-7">
+      <SidebarContent>
         {group("Research")}
         {group("Simulations")}
-        {group("Workspace")}
+        <div className="mt-auto border-t pt-3">{group("Workspace")}</div>
         {session.active && operations && (
           <a
-            className="text-caption text-muted-foreground wrap-anywhere min-h-target"
+            className={
+              collapsed
+                ? "mx-auto flex size-target shrink-0 items-center justify-center rounded-control text-muted-foreground hover:bg-control"
+                : "text-compact text-muted-foreground wrap-anywhere min-h-target px-2 leading-snug hover:text-primary"
+            }
+            title={collapsed ? "Installation details" : undefined}
             href={href(operations.id)}
             onClick={(event) => follow(event, () => navigate(operations.id))}
           >
-            PolySia v{session.version} · {session.target?.slice(-8)}
-            <br />
-            NautilusTrader {service?.release.packages["nautilus-trader"] ?? "unknown"}
-            <br />
-            Matching {runtime.isStale ? "unverified" : (service?.matching ?? "unverified")} ·
-            Details
+            {collapsed && <Info aria-hidden className="size-5" />}
+            <span className={collapsed ? "sr-only" : undefined}>
+              PolySia v{session.version} · {session.target?.slice(-8)}
+              <br />
+              NautilusTrader {service?.release.packages["nautilus-trader"] ?? "unknown"}
+              <br />
+              Matching {runtime.isStale ? "unverified" : (service?.matching ?? "unverified")} ·
+              Details
+            </span>
           </a>
         )}
         {session.active && (
           <Button
-            variant="outline"
+            variant={collapsed ? "ghost" : "outline"}
+            size={collapsed ? "icon" : "default"}
+            className="mx-auto"
+            title={collapsed ? "Sign out of all workspace sessions" : undefined}
             aria-label="Sign out of all workspace sessions"
             onClick={() => void exitWorkspace()}
           >
-            Sign out
+            <LogOut aria-hidden />
+            {!collapsed && "Sign out"}
           </Button>
         )}
       </SidebarContent>

@@ -5,17 +5,14 @@ import type { useSample } from "../state/use-sample"
 import type { Columns } from "../state/use-columns"
 import { Button } from "@/components/ui/button"
 import { Alert } from "@/components/ui/alert"
-import { ListFilter, ListOrdered, Maximize, Minimize, TableProperties } from "lucide-react"
-import { Segments, toolbar } from "@/components/controls"
+import { ListFilter, Maximize, Minimize } from "lucide-react"
 import { ColumnTools } from "./columns"
 import { SearchControls, BuyerPages } from "./search-controls"
 
 export function ResearchPanel({
-  heading,
   discovery,
   advanced,
   onMode,
-  compare,
   filters,
   focus,
   count,
@@ -24,11 +21,9 @@ export function ResearchPanel({
   columns,
   zone,
 }: {
-  heading: ReactNode
   discovery: ReturnType<typeof useSample>
   advanced: boolean
   onMode: (advanced: boolean) => void
-  compare: ReactNode
   focus?: { active: boolean; toggle: () => void }
   filters: ReactNode
   count: number
@@ -39,95 +34,62 @@ export function ResearchPanel({
 }) {
   const [toolsOpen, setToolsOpen] = useState(false)
   const sample = board?.discovery
-  const inline = sample && discovery.record && !discovery.uncertain && !discovery.error
-  // In Standard the sample context fills the space used by field tabs in Advanced.
-  const secondLine = inline && !advanced && !focus?.active
+  const toolsHidden =
+    !toolsOpen && !discovery.pageError && sample?.window.order === "seed" && !columns.open
   return (
     <section
       aria-label="Buyer research controls"
-      className="mb-1 [@media(max-height:27rem)]:mb-0 [@media(max-height:47rem)]:@min-[57rem]:mb-0"
+      className="mb-1 flex flex-wrap items-center gap-x-2 gap-y-1 [@media(max-height:27rem)]:mb-0"
     >
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 @max-[57rem]:gap-y-0 [@media(max-height:47rem)]:gap-y-0 @max-[36rem]:gap-x-0.5 @max-[22rem]:gap-x-0">
-        {heading && (
-          <div className="me-auto @max-[23rem]:[&_h1+span]:hidden @min-[57rem]:me-3">{heading}</div>
-        )}
-        {focus?.active && (
-          <h1 className="sr-only @min-[57rem]:not-sr-only @min-[57rem]:me-3 text-xl font-semibold tracking-tight">
-            Trader discovery
-          </h1>
-        )}
-        {sample && board && (
-          <>
-            <Button
-              variant="ghost"
-              className="hidden [@media(max-height:27rem)]:@max-[57rem]:inline-flex text-xs"
-              aria-expanded={toolsOpen}
-              onClick={() => setToolsOpen(!toolsOpen)}
-            >
-              <ListFilter aria-hidden />
-              Tools
-            </Button>
-            {/* The same controls form a separate tool row on desktop and
-                flank the title and mode selector on narrow screens. */}
-            <div
-              className={
-                "flex items-center gap-2 min-w-0 flex-wrap @max-[57rem]:contents " +
-                (secondLine ? "order-4 ms-auto " : "order-3 basis-full ") +
-                (toolsOpen || discovery.pageError || sample.window.order !== "seed" || columns.open
-                  ? ""
-                  : "[@media(max-height:27rem)]:@max-[57rem]:hidden")
-              }
-            >
-              {advanced && <ColumnTools columns={columns} board={board} count={count} />}
-              {filters}
-              <BuyerPages discovery={discovery} />
-              {focus && (
-                <Button
-                  id="focus-table"
-                  size="icon"
-                  variant="ghost"
-                  className="text-muted-foreground ms-auto @max-[57rem]:ms-0"
-                  aria-label={focus.active ? "Exit table focus" : "Focus table"}
-                  title={focus.active ? "Exit table focus · Esc" : "Focus table"}
-                  onClick={focus.toggle}
-                >
-                  {focus.active ? <Minimize /> : <Maximize />}
-                </Button>
-              )}
-            </div>
-          </>
-        )}
-        {heading && <span aria-hidden className="basis-full @min-[57rem]:hidden" />}
-        <Segments
-          label="Discovery mode"
-          className={
-            toolbar.group +
-            (sample ? " order-1 ms-auto @max-[57rem]:ms-0 @max-[57rem]:me-auto" : " me-auto")
-          }
-          itemClassName={
-            toolbar.option +
-            " data-pressed:shadow-none! @max-[36rem]:[&_svg]:hidden @max-[22rem]:px-1! @max-[36rem]:text-xs!"
-          }
-          icons={{
-            standard: <ListOrdered aria-hidden />,
-            advanced: <TableProperties aria-hidden />,
-          }}
-          value={advanced ? "advanced" : "standard"}
-          options={{ standard: "Standard", advanced: "Advanced" }}
-          onChange={(mode) => onMode(mode === "advanced")}
-        />
-        <div
-          className={
-            secondLine
-              ? "contents @min-[57rem]:flex @min-[57rem]:basis-2/3 @min-[57rem]:grow @min-[57rem]:items-center @min-[57rem]:flex-wrap @min-[57rem]:order-3 @min-[57rem]:[&>[role=status]]:border-0 @min-[57rem]:[&>[role=status]]:ps-0 @min-[57rem]:has-[[aria-expanded=true]]:basis-full"
-              : inline
-                ? "contents"
-                : "flex items-center flex-wrap gap-2 order-last basis-full text-xs"
-          }
-        >
-          <SearchControls discovery={discovery} zone={zone} busy={busy} />
-        </div>
-        <div className="order-2">{compare}</div>
+      {sample && board && (
+        <>
+          <Button
+            variant="ghost"
+            className="hidden [@media(max-height:27rem)]:@max-[57rem]:inline-flex text-xs"
+            aria-expanded={toolsOpen}
+            onClick={() => setToolsOpen(!toolsOpen)}
+          >
+            <ListFilter aria-hidden />
+            Tools
+          </Button>
+          <div
+            className={
+              "flex flex-auto items-center gap-2 min-w-0 flex-wrap @max-[36rem]:gap-1 " +
+              (toolsHidden ? "[@media(max-height:27rem)]:@max-[57rem]:hidden" : "")
+            }
+          >
+            <ColumnTools
+              columns={columns}
+              board={board}
+              count={count}
+              mode={{ advanced, change: onMode }}
+            />
+            <BuyerPages discovery={discovery} />
+            {filters}
+            {focus && (
+              <Button
+                id="focus-table"
+                size="icon"
+                variant="ghost"
+                className="text-muted-foreground"
+                aria-label={focus.active ? "Exit table focus" : "Focus table"}
+                title={focus.active ? "Exit table focus · Esc" : "Focus table"}
+                onClick={focus.toggle}
+              >
+                {focus.active ? <Minimize /> : <Maximize />}
+              </Button>
+            )}
+          </div>
+        </>
+      )}
+      <div
+        className={
+          sample && discovery.record && !discovery.uncertain && !discovery.error
+            ? "flex flex-wrap items-center max-w-full gap-x-2 text-xs has-[[aria-expanded=true]]:basis-full"
+            : "flex items-center flex-wrap gap-2 basis-full text-xs"
+        }
+      >
+        <SearchControls discovery={discovery} zone={zone} busy={busy} />
       </div>
       {!sample && (
         <div className="grid gap-1 my-4">

@@ -126,12 +126,12 @@ export function Detail({
   const lastMatch = state.journal.findLast((row) => row.financial_effect === "match")
   const selected = review?.member ? config.members[review.member] : undefined
   return (
-    <div className="grid gap-5 text-sm wrap-anywhere">
+    <div className="grid gap-4 text-sm wrap-anywhere">
       <div className="grid gap-1">
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <div>
             <p className="text-primary mb-1">Shadow · One shared pool</p>
-            <h1 id={"shared-" + id} ref={focusHeading} tabIndex={-1}>
+            <h1 className="text-page-heading" id={"shared-" + id} ref={focusHeading} tabIndex={-1}>
               {forward ? "Shared Forward" : "Recorded Replay"}{" "}
               <span className="block text-base font-medium tracking-normal">
                 {pairName(config.members)}
@@ -142,21 +142,28 @@ export function Detail({
             Refresh
           </Button>
         </div>
-        <p className="text-caption text-muted-foreground">Account {id}</p>
+        <p className="text-caption text-muted-foreground">
+          Account <bdi className="select-all font-mono">{id}</bdi>
+        </p>
       </div>
-      <Card as="section" className="p-5 @max-[24rem]:p-3 flex-row flex-wrap gap-6 justify-between">
+      <Card
+        as="section"
+        className="grid @min-[49rem]:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)] @min-[49rem]:divide-x @max-[49rem]:divide-y [&>div]:p-4 @max-[36rem]:[&>div]:p-3 [&>div]:content-center"
+      >
         <div>
-          <p>{blocked ? "Last verified available cash" : "Available"} · simulated USD</p>
-          <p className="text-4xl @max-[24rem]:text-xl font-semibold tracking-tight tabular-nums">
+          <p className="text-sm font-medium text-muted-foreground">
+            {blocked ? "Last verified available cash" : "Available"} · simulated USD
+          </p>
+          <p className="text-3xl mt-1 @max-[24rem]:text-xl font-semibold tracking-tight tabular-nums">
             <MetricValue kind="amount" value={run.shared_spendable_usd} />
           </p>
-          <p>
+          <p className="text-caption text-muted-foreground mt-1">
             {formatDecimal(run.reserved_usd)} reserved ·{" "}
             <MetricValue kind="amount" value={state.fees_usd} /> fees
           </p>
         </div>
-        <div>
-          <h2>
+        <div className="grid gap-1 bg-surface">
+          <h2 className="text-base">
             {paused
               ? "Restore hold"
               : forward
@@ -193,20 +200,20 @@ export function Detail({
           {"asset_cap_usd" in run.request && (
             <p>Per outcome · {formatDecimal(run.request.asset_cap_usd)} simulated USD</p>
           )}
+          {forward && (
+            <div className="mt-1">
+              <Button
+                variant="outline"
+                disabled={disabled || paused}
+                onClick={(e) =>
+                  focus.review(e.currentTarget, state.supervised ? "unsupervise" : "supervise")
+                }
+              >
+                {descriptions[state.supervised ? "unsupervise" : "supervise"][0]}
+              </Button>
+            </div>
+          )}
         </div>
-        {forward && (
-          <div className="self-center">
-            <Button
-              variant="outline"
-              disabled={disabled || paused}
-              onClick={(e) =>
-                focus.review(e.currentTarget, state.supervised ? "unsupervise" : "supervise")
-              }
-            >
-              {descriptions[state.supervised ? "unsupervise" : "supervise"][0]}
-            </Button>
-          </div>
-        )}
       </Card>
       {lastMatch?.financial_effect === "match" && (
         <section className="border-s-2 border-primary ps-4 grid gap-1">

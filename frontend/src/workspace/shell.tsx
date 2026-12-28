@@ -1,4 +1,4 @@
-import { TabTheme, PageAppearance } from "./page-tools"
+import { TabTheme, PageToolsSlot } from "./page-tools"
 import { ApprovalReference, approvalReference } from "@/platform/preferences/approval-reference"
 import type { useTabAppearance } from "@/platform/preferences/settings"
 import { utc } from "@/platform/format/time"
@@ -38,6 +38,7 @@ export function Workspace({
 }) {
   const [notices, setNotices] = useState<HTMLDivElement | null>(null)
 
+  const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null)
   return (
     <>
       <a
@@ -47,28 +48,29 @@ export function Workspace({
         Skip to content
       </a>
       <TabTheme value={appearance}>
-        <SidebarProvider>
-          {navigation}
-          <main
-            className={
-              "@container min-w-0 flex-auto w-0 max-w-[1504px] mx-auto px-4 pb-12 max-[420px]:px-3 max-[380px]:px-2 " +
-              "group-data-[table-focus]/workspace:max-w-none group-data-[table-focus]/workspace:py-0 group-data-[table-focus]/workspace:px-[clamp(1rem,1.5vw,2.25rem)] " +
-              (hasTools
-                ? "pt-1 min-[76rem]:px-5 min-[84rem]:px-7"
-                : "pt-6 max-[760px]:pt-4 min-[76rem]:px-7")
-            }
-            id="workspace"
-            tabIndex={-1}
-          >
-            <div ref={setNotices} className="mb-4 empty:hidden grid gap-2" />
-            {hasTools && <PageAppearance />}
-            <NoticeSlot value={hideNotices ? null : notices}>
-              <ApprovalReference value={approvalReference}>
-                <TableSpacing value={tableSpacing ?? "auto"}>{children}</TableSpacing>
-              </ApprovalReference>
-            </NoticeSlot>
-          </main>
-        </SidebarProvider>
+        <PageToolsSlot value={{ toolbar, setToolbar }}>
+          <SidebarProvider>
+            {navigation}
+            <main
+              className={
+                "@container col-start-2 row-start-2 mx-auto w-full min-w-0 px-4 pb-12 max-[420px]:px-3 max-[380px]:px-2 " +
+                "group-data-[table-focus]/workspace:col-span-full group-data-[table-focus]/workspace:row-start-1 group-data-[table-focus]/workspace:py-0 group-data-[table-focus]/workspace:px-[clamp(1rem,1.5vw,2.25rem)] " +
+                (hasTools
+                  ? "min-[76rem]:px-5 min-[84rem]:px-7"
+                  : "pt-3 min-[76rem]:px-6 max-w-[1504px]")
+              }
+              id="workspace"
+              tabIndex={-1}
+            >
+              <div ref={setNotices} className="mb-4 empty:hidden grid gap-2" />
+              <NoticeSlot value={hideNotices ? null : notices}>
+                <ApprovalReference value={approvalReference}>
+                  <TableSpacing value={tableSpacing ?? "auto"}>{children}</TableSpacing>
+                </ApprovalReference>
+              </NoticeSlot>
+            </main>
+          </SidebarProvider>
+        </PageToolsSlot>
       </TabTheme>
     </>
   )

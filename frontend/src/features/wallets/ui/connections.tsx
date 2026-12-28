@@ -531,7 +531,7 @@ function Account({
   return (
     <PermissionLayout
       cash={
-        <div className="grid content-start gap-1 min-w-0 p-3 @min-[42rem]:px-5">
+        <div className="grid content-start gap-1 min-w-0 py-2 px-3 @min-[42rem]:px-4">
           {show ? (
             <Cash
               facts={facts}
@@ -780,7 +780,7 @@ export function Connections({
               adding={adding && !wallet}
             />
           )}
-          <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2 bg-background/50 border-b px-4 py-2 @min-[42rem]:px-7">
+          <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2 bg-surface border-b px-4 py-1 @min-[42rem]:px-5">
             <div className="flex flex-wrap max-w-full gap-x-2 @min-[49rem]:gap-x-6 gap-y-2 items-center justify-between @max-[49rem]:w-full @min-[49rem]:order-last">
               <span className="inline-flex items-center gap-1.5 text-caption font-medium">
                 <FlaskConical aria-hidden className="size-4 text-primary" />{" "}
@@ -808,7 +808,7 @@ export function Connections({
               <div className="max-w-full">
                 <div className="flex items-center flex-wrap gap-x-2">
                   <Wallet className="text-primary size-5" aria-hidden />
-                  <h2>{row.label}</h2>
+                  <h2 className="text-base">{row.label}</h2>
                   <span className="text-muted-foreground">
                     · {row.network} · <span>{status}</span>
                   </span>

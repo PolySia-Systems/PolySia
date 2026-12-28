@@ -62,13 +62,13 @@ export default function Operations({
                     ? "Check worker progress"
                     : "Application ready"
   return (
-    <div className="grid gap-6 max-w-6xl mx-auto wrap-anywhere">
+    <div className="grid gap-4 wrap-anywhere">
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div>
           <p className="text-sm text-muted-foreground mb-1">
             Operations · {health?.environment ?? "Workspace unknown"}
           </p>
-          <h1>{issue}</h1>
+          <h1 className="text-page-heading">{issue}</h1>
           {!checkProgress && (
             <p className="text-sm text-muted-foreground mt-1">Check worker scans separately.</p>
           )}
@@ -133,10 +133,10 @@ export default function Operations({
           before making changes.
         </Alert>
       )}
-      <div className="grid grid-cols-[1.4fr_1fr] @max-[48rem]:grid-cols-1 gap-5">
-        <div className="grid gap-5 text-sm min-w-0 content-start">
-          <Card as="section" className="grid gap-2 p-5">
-            <h2>
+      <div className="grid grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] @max-[48rem]:grid-cols-1 gap-4">
+        <div className="grid gap-4 text-sm min-w-0 content-start">
+          <Card as="section" className="grid gap-2 p-4">
+            <h2 className="border-b pb-3 text-base">
               {health && !s.health.error && !s.moved
                 ? health.live_enabled
                   ? "Live available · Check account permissions"
@@ -145,32 +145,38 @@ export default function Operations({
                     : "Shadow · Live disabled"
                 : "Mode unverified"}
             </h2>
-            <p>
-              {s.health.error ? "Last known revision" : "Running revision"} ·{" "}
-              <bdi>{health?.release.source_revision?.slice(0, 12) ?? "Unknown"}</bdi>
-              {health?.release.version && <> · v{health.release.version}</>}
-            </p>
+            <div className="flex flex-wrap gap-x-4 gap-y-1 items-baseline justify-between tabular-nums">
+              <p>
+                {s.health.error ? "Last known revision" : "Running revision"} ·{" "}
+                <bdi className="font-medium">
+                  {health?.release.source_revision?.slice(0, 12) ?? "Unknown"}
+                </bdi>
+                {health?.release.version && <> · v{health.release.version}</>}
+              </p>
+              {health && (
+                <p className="text-caption text-muted-foreground">
+                  Observed {utc(health.diagnostic.observed_at)}
+                </p>
+              )}
+            </div>
             {health && (
-              <>
-                <p>Observed {utc(health.diagnostic.observed_at)}</p>
-                <Collapsible>
-                  <CollapsibleTrigger>Service details</CollapsibleTrigger>
-                  <CollapsibleContent>
-                    <p>Revision · {health.release.source_revision ?? "Unknown"}</p>
-                    <p>
-                      Database {health.database ?? "unknown"} · Schema {health.schema ?? "unknown"}
-                    </p>
-                    <p>
-                      Python {health.python} · NautilusTrader{" "}
-                      {health.release.packages["nautilus-trader"] ?? "unknown"} · Polymarket SDK{" "}
-                      {health.release.packages["polymarket-client"] ?? "unknown"}
-                    </p>
-                    <p>Native matching · {health.matching ?? "unverified"}</p>
-                    <p>Provider freshness depends on the last successful read.</p>
-                    <p>Installed versions do not confirm execution.</p>
-                  </CollapsibleContent>
-                </Collapsible>
-              </>
+              <Collapsible>
+                <CollapsibleTrigger>Service details</CollapsibleTrigger>
+                <CollapsibleContent>
+                  <p>Revision · {health.release.source_revision ?? "Unknown"}</p>
+                  <p>
+                    Database {health.database ?? "unknown"} · Schema {health.schema ?? "unknown"}
+                  </p>
+                  <p>
+                    Python {health.python} · NautilusTrader{" "}
+                    {health.release.packages["nautilus-trader"] ?? "unknown"} · Polymarket SDK{" "}
+                    {health.release.packages["polymarket-client"] ?? "unknown"}
+                  </p>
+                  <p>Native matching · {health.matching ?? "unverified"}</p>
+                  <p>Provider freshness depends on the last successful read.</p>
+                  <p>Installed versions do not confirm execution.</p>
+                </CollapsibleContent>
+              </Collapsible>
             )}
             <div className="grid gap-1 border-t pt-2 justify-items-start">
               <p>
@@ -180,14 +186,17 @@ export default function Operations({
               {!s.moved && <a {...wallets}>Review controls in Accounts</a>}
             </div>
           </Card>
-          <section className="grid gap-3">
-            <h2>Supervised reading</h2>
+          <Card as="section" className="grid gap-2 p-4">
+            <h2 className="border-b pb-3 text-base">Supervised reading</h2>
             {verified ? (
               <>
-                <p className="font-medium">
-                  {slots.occupied} of {slots.limit} reader slots in use
+                <p className="font-medium tabular-nums">
+                  <strong className="text-xl tracking-tight">
+                    {slots.occupied} of {slots.limit}
+                  </strong>{" "}
+                  reader slots in use
                 </p>
-                <p className="text-muted-foreground">
+                <p className="text-caption text-muted-foreground tabular-nums">
                   {utc(slots.observed_ms)} · Checked {Math.floor((s.readerAge ?? 0) / 1000)} s ago
                   {s.slots.isFetching && " · Refreshing"} · Pausing entries can leave a reader in
                   use.
@@ -203,7 +212,7 @@ export default function Operations({
                       {h.mode === "independent" ? "Independent Shadow" : "Shared Forward"} ·{" "}
                       {h.slots}&nbsp;{h.slots === 1 ? "reader" : "readers"}
                     </strong>
-                    <span>{h.target}</span>
+                    <span className="text-caption text-muted-foreground">{h.target}</span>
                     {h.last_poll_ms === null ? (
                       <strong>Awaiting first recorded poll</strong>
                     ) : (
@@ -247,7 +256,7 @@ export default function Operations({
                 </p>
               </CollapsibleContent>
             </Collapsible>
-          </section>
+          </Card>
           <ExactEvidence
             title="Investigate & export diagnostics"
             value={s.summary}
@@ -261,11 +270,14 @@ export default function Operations({
             </p>
           </ExactEvidence>
         </div>
-        <div className="grid gap-5 text-sm content-start min-w-0">
-          <Card as="section" className="p-5 grid gap-3">
-            <h2>Server connection</h2>
+        <div className="grid gap-4 text-sm content-start min-w-0">
+          <Card as="section" className="p-4 grid gap-2">
+            <h2 className="border-b pb-3 text-base">Server connection</h2>
             <p className="flex items-center gap-2 font-semibold">
-              <Icon aria-hidden className="size-5 text-primary" />
+              <Icon
+                aria-hidden
+                className={s.fresh && geo?.blocked ? "size-5 text-warning" : "size-5 text-primary"}
+              />
               {s.fresh
                 ? geo?.blocked
                   ? "Restricted"

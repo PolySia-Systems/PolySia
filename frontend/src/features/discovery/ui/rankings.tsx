@@ -67,7 +67,7 @@ import {
 const headings: Record<FieldId, [string, number]> = {
   wallet: ["Trader", 196],
   priority: ["Priority", 62],
-  daily_copy: ["14 full days", 76],
+  daily_copy: ["Daily · 14D", 78],
   realized: ["Lifetime", 81],
   leader_curve: ["Trend", 86],
   copy_net: ["Copy PnL", 69],
@@ -188,7 +188,7 @@ function heading(metric: Metric) {
         ref={observeSort}
         variant="sort"
         size="plain"
-        className="ms-auto"
+        className="ms-auto text-xs font-medium hover:underline underline-offset-4"
         aria-disabled={current}
         onClick={() => {
           if (!current) sortBy(metric)
@@ -220,6 +220,30 @@ function RelativeValue({ row, metric }: { row: Trader; metric: Metric }) {
   return <MetricValue value={differenceText(difference)} kind="change" />
 }
 
+// Use only the provider's rank. The sample order is never a leaderboard.
+function Rank({ rank }: { rank: Trader["rank"] }) {
+  if (!rank || rank > 3) return <>{rank ?? "—"}</>
+  return (
+    <span className="relative inline-grid h-6 w-8 place-items-center text-xs font-semibold text-foreground">
+      {rank}
+      <svg
+        viewBox="0 0 34 24"
+        className="absolute inset-0 size-full text-muted-foreground"
+        aria-hidden
+      >
+        {[false, true].map((mirror) => (
+          <path
+            key={String(mirror)}
+            transform={mirror ? "translate(34 0) scale(-1 1)" : undefined}
+            fill="currentColor"
+            d="M4 10Q1 8 4 3Q6 7 4 10M5 15Q0 14 1 9Q5 11 5 15M8 19Q3 19 2 15Q7 15 8 19M13 21Q8 24 6 20Q10 19 13 21M6 14Q4 10 8 8Q9 11 6 14M9 18Q6 14 10 13Q11 16 9 18"
+          />
+        ))}
+      </svg>
+    </span>
+  )
+}
+
 function Pick({
   row,
 }: {
@@ -227,7 +251,6 @@ function Pick({
 }) {
   const {
     selection: { toggle, toggleLabel },
-    board,
     wallets,
   } = useRanking()
   const disabled = !row.getCanSelect()
@@ -238,13 +261,8 @@ function Pick({
       title={label}
     >
       <Checkbox
-        uncheckedIcon={board.discovery && !disabled ? <Plus className="size-3.5" /> : undefined}
-        className={
-          (board.discovery
-            ? "size-6 rounded-md border-border text-muted-foreground group-hover:text-primary data-checked:text-primary-foreground group-hover:data-checked:text-primary-foreground "
-            : "size-[1.0625rem] rounded-sm border-muted-foreground/60 ") +
-          "bg-transparent dark:bg-transparent group-hover:border-primary data-checked:bg-primary dark:data-checked:bg-primary"
-        }
+        uncheckedIcon={!disabled ? <Plus className="size-3.5" /> : undefined}
+        className="size-[1.625rem] rounded-control border-border text-muted-foreground bg-transparent dark:bg-transparent group-hover:text-primary group-hover:border-primary data-checked:bg-primary dark:data-checked:bg-primary data-checked:text-primary-foreground group-hover:data-checked:text-primary-foreground"
         checked={row.getIsSelected()}
         disabled={disabled}
         aria-label={"Compare " + wallets.name(row.original)}
@@ -294,8 +312,8 @@ function Inspect({ row }: { row: { original: Trader } }) {
           variant="plain"
           size="plain"
           className={
-            "flex items-center gap-1 min-h-target min-w-0 flex-1 justify-start text-start after:absolute after:inset-0 @max-[24rem]:flex-wrap " +
-            (layout ? "py-1.5" : "")
+            "flex items-center gap-1 min-h-target min-w-0 flex-1 justify-start text-start after:absolute after:inset-0 @max-[24rem]:flex-wrap group-hover:[&_b]:text-primary " +
+            (layout ? "py-1" : "")
           }
           onPointerDown={() => {
             pressed.current = board
@@ -548,11 +566,18 @@ function presentationState(
     room < rem * (overview && order.length >= 6 ? 57 : overview ? 44 : 36) ||
     (!!layout && !!layout.widths.wallet && room < layout.widths.wallet + rem * 14)
   const dense = !!layout && order.length >= 9 && !narrow
-  // Give charts the spare space after the numeric columns fit. A laptop
-  // with navigation open can show the entire standard sample in one view.
-  const overviewWidth = (k: FieldId) =>
-    k === "wallet" ? 210 : k === "priority" ? 74 : Math.max(86, headings[k][1] + 22)
+  // The standard projection pairs each result with its plot. Allocate room
+  // for those pairs before widening counts. A custom layout always keeps its
+  // explicit sizes and every selected field, including during local scrolling.
   const laptop = dense && order.length >= 13 && room < rem * 81.5
+  const overviewWidth = (k: FieldId) => {
+    if (k === "wallet") return 222
+    if (k === "leader_curve") return 110
+    if (k === "daily_copy") return 94
+    if (k === "realized") return 101
+    if (k === "copy_net") return 94
+    return headings[k][1] + (room < rem * 72 ? 4 : 11)
+  }
   const pixels = (k: FieldId) =>
     layout?.widths[k] ??
     (overview
@@ -699,10 +724,13 @@ export const Rankings = memo(function Rankings(props: Props) {
         "w-[17%] text-end @max-[52rem]:w-[24%] @max-[36rem]:w-[39%] " +
         (key === board.sort ? "" : "@max-[36rem]:hidden")
       )
-    if (!layout)
-      return columnLayout[key] ?? columnLayout[key === board.sort ? "primary" : "secondary"]
+    if (!layout) {
+      const col = columnLayout[key] ?? columnLayout[key === board.sort ? "primary" : "secondary"]
+      if (key !== board.sort) return col
+      return col + (header ? " shadow-[inset_0_-2px_var(--primary)]" : " font-semibold")
+    }
     // Boundaries follow the measures when a user changes column order.
-    const divider = view.dense && ["copy_net", "recent_net"].includes(key)
+    const divider = (view.dense || props.overview) && ["copy_net", "recent_net"].includes(key)
     const center = centered.has(key as FieldId)
     return (
       (divider ? "border-s border-border/60 " : "") +
@@ -752,9 +780,7 @@ export const Rankings = memo(function Rankings(props: Props) {
         header: () => (
           <>
             <span className="sr-only">Select</span>
-            {board.discovery && (
-              <GitCompareArrows aria-hidden className="size-3.5 mx-auto text-muted-foreground" />
-            )}
+            <GitCompareArrows aria-hidden className="size-3.5 mx-auto text-muted-foreground" />
           </>
         ),
         cell: Pick,
@@ -764,15 +790,7 @@ export const Rankings = memo(function Rankings(props: Props) {
         cell: (info) => (
           <>
             <span className="hidden @max-[18rem]:inline">Rank </span>
-            <span
-              className={
-                info.getValue() && info.getValue()! <= 3
-                  ? "inline-grid place-items-center size-7 rounded-full bg-muted font-semibold text-foreground"
-                  : undefined
-              }
-            >
-              {info.getValue() ?? "—"}
-            </span>
+            <Rank rank={info.getValue()} />
           </>
         ),
       }),
@@ -919,7 +937,7 @@ export const Rankings = memo(function Rankings(props: Props) {
       >
         <TableHeader className="@max-[18rem]:hidden">
           {table.getHeaderGroups().map((group) => (
-            <TableRow key={group.id} className={layout ? "bg-surface" : "bg-muted/45"}>
+            <TableRow key={group.id} className="bg-surface">
               {group.headers.map((header) => (
                 <TableHead
                   key={header.id}
@@ -928,9 +946,8 @@ export const Rankings = memo(function Rankings(props: Props) {
                   className={
                     (layout && view.narrow
                       ? "h-8 text-xs "
-                      : view.dense || props.overview
-                        ? "h-11 text-xs font-medium text-muted-foreground "
-                        : "h-12 text-compact ") + cellClass(header.column.id, true)
+                      : "h-11 text-xs font-medium text-muted-foreground ") +
+                    cellClass(header.column.id, true)
                   }
                   aria-label={
                     layout && header.column.id in fields

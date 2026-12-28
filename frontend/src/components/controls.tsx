@@ -91,7 +91,7 @@ export const toolbar = {
     "w-fit shrink gap-1.5 px-2 py-1 text-caption hover:bg-transparent hover:before:bg-muted @max-[36rem]:text-xs @max-[36rem]:before:border @max-[36rem]:before:border-border @max-[36rem]:before:bg-surface",
   action:
     insetFace +
-    "px-3 text-caption text-action-ink hover:bg-transparent before:bg-action hover:before:bg-action/90 disabled:before:bg-muted disabled:text-muted-foreground @max-[36rem]:px-2.5 @max-[36rem]:text-xs",
+    "px-3 text-caption text-action-ink hover:bg-transparent before:bg-action hover:before:bg-action/95 disabled:before:bg-muted disabled:text-muted-foreground @max-[36rem]:px-2.5 @max-[36rem]:text-xs",
 }
 
 type Choice<K extends string> = {

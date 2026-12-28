@@ -116,7 +116,7 @@ export function Exposure({
   const activity = useAccountPage(orders ?? [])
   const shareId = useId()
   return (
-    <section className="@container grid gap-2 min-w-0 content-start border-t p-4 @min-[42rem]:px-7 @min-[56rem]:border-t-0 @min-[56rem]:border-s">
+    <section className="@container grid gap-1 min-w-0 content-start border-t px-3 py-2 @min-[42rem]:px-4 @min-[56rem]:border-t-0 @min-[56rem]:border-s">
       <div className="flex flex-wrap gap-x-3 items-center">
         <h3 className="text-base me-auto" id={shareId} tabIndex={-1}>
           Shares by asset
