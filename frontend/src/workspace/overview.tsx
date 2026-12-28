@@ -26,7 +26,7 @@ function Funds({ lifetime, row }: { lifetime: string; row: Account }) {
     n == null ? "Unknown" : n + " " + currency
   return (
     <div className="grid gap-1">
-      <dl className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))] tabular-nums">
+      <dl className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))] border-y py-2 tabular-nums [&_dt]:text-muted-foreground [&_dd]:text-sm [&_dd]:text-foreground">
         <div>
           <dt>Cash</dt>
           <dd className="font-semibold">{value(cash?.balance, "pUSD")}</dd>
@@ -152,9 +152,16 @@ export function Overview({
   const state = summary?.restriction ?? fallback?.state
   const item = summary?.priority
   return (
-    <section aria-label="Owner overview" className="grid gap-2 border-b pb-3 text-sm wrap-anywhere">
+    <section
+      aria-label="Owner overview"
+      className="grid gap-2 border-b py-3 text-caption wrap-anywhere"
+    >
       <div className="flex flex-wrap gap-x-4 gap-y-1 items-baseline">
-        <h2>
+        <h2
+          className={
+            state === "halted" || state === "entries_paused" ? "text-warning text-lg" : "text-lg"
+          }
+        >
           {state
             ? state === "halted"
               ? "Live halted"
@@ -165,7 +172,7 @@ export function Overview({
               ? "Checking restrictions…"
               : "Restrictions unverified"}
         </h2>
-        <span>
+        <span className="text-muted-foreground">
           Installation {session.target?.slice(-8)} · v{session.version}
         </span>
         {summary && (
@@ -201,7 +208,7 @@ export function Overview({
         </p>
       )}
       {record?.pending && (
-        <p role="alert" className="font-medium">
+        <p role="alert" className="font-semibold text-warning">
           Unresolved order · Check before acting again.{" "}
           {item && (
             <>

@@ -46,15 +46,16 @@ function Table({
   contained,
   ...props
 }: React.ComponentProps<"table"> & {
-  density?: "rankings" | "records"
+  density?: "rankings" | "comparison" | "records"
   contained?: boolean
 }) {
   const preference = React.useContext(TableSpacing)
   const spacing = density && preference
   const records = density === "records"
+  const rankings = density === "rankings" || density === "comparison"
   return (
     <div
-      ref={density === "rankings" && !contained ? keepHeadVisible : undefined}
+      ref={rankings && !contained ? keepHeadVisible : undefined}
       data-slot="table-container"
       className={cn(
         "relative w-full overflow-x-auto @container/density",
@@ -80,18 +81,18 @@ function Table({
           records &&
             spacing !== "standard" &&
             "@min-[18rem]/density:[&>:is(thead,tbody,tfoot)>tr]:h-record",
-          density === "rankings" &&
-            "[&>tbody>tr>td]:h-row [&>thead]:relative [&>thead]:z-10 [&>thead]:bg-muted [&>thead]:shadow-[0_1px_0_var(--border)]",
+          rankings &&
+            "[&>thead]:relative [&>thead]:z-10 [&>thead]:bg-muted [&>thead]:shadow-[0_1px_0_var(--border)]",
+          density === "rankings" && "[&>tbody>tr>td]:h-row",
+          density === "comparison" && "text-caption font-medium [&>tbody>tr>td]:h-comparison-row",
           contained && "[&>thead]:sticky [&>thead]:top-0",
-          density === "rankings" &&
-            spacing !== "standard" &&
-            "@max-[36rem]/density:[&>tbody>tr>td]:h-14",
-          density === "rankings" &&
+          rankings && spacing !== "standard" && "@max-[36rem]/density:[&>tbody>tr>td]:h-14",
+          rankings &&
             spacing === "auto" &&
-            "@min-[36rem]/density:[&>tbody>tr>td]:h-adaptive-row",
-          density === "rankings" &&
-            spacing === "compact" &&
-            "@min-[36rem]/density:[&>tbody>tr>td]:h-dense-row",
+            (density === "comparison"
+              ? "@min-[36rem]/density:[&>tbody>tr>td]:h-comparison-fit"
+              : "@min-[36rem]/density:[&>tbody>tr>td]:h-adaptive-row"),
+          rankings && spacing === "compact" && "@min-[36rem]/density:[&>tbody>tr>td]:h-dense-row",
           className
         )}
         {...props}
@@ -125,7 +126,7 @@ function TableRow({ className, ...props }: React.ComponentProps<"tr">) {
     <tr
       data-slot="table-row"
       className={cn(
-        "border-b transition-colors data-[current=false]:hover:bg-primary/5 data-[current=true]:bg-picked data-[current=true]:shadow-current forced-colors:data-[current=true]:outline-2 has-[button:focus-visible]:outline-2 has-[button:focus-visible]:-outline-offset-2 has-[button:focus-visible]:outline-ring",
+        "border-b transition-colors data-[current=false]:hover:bg-hover data-[current=true]:bg-picked data-[current=true]:shadow-current forced-colors:data-[current=true]:outline-2 has-[button:focus-visible]:outline-2 has-[button:focus-visible]:-outline-offset-2 has-[button:focus-visible]:outline-ring",
         className
       )}
       {...props}

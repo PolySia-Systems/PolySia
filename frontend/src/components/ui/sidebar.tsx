@@ -1,5 +1,5 @@
 import * as React from "react"
-import { PanelLeftClose, PanelLeftOpen, Menu } from "lucide-react"
+import { PanelLeft, Menu } from "lucide-react"
 import { cn } from "cn"
 import { Button, buttonVariants } from "./button"
 import {
@@ -203,16 +203,11 @@ function Sidebar({
           !bar && (mode === "rail" || collapsed ? "w-rail" : "w-sidebar")
         )}
       >
-        <div className="pointer-events-auto flex h-masthead w-rail shrink-0 items-center justify-center border-b bg-sidebar">
+        <div className="pointer-events-auto flex h-masthead w-[calc(var(--rail)-1rem)] shrink-0 items-center justify-start ps-1 border-b bg-sidebar">
           <SidebarTrigger location={location} />
         </div>
         {!bar && !open && (
-          <div
-            className={cn(
-              "pointer-events-auto flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain border-e bg-sidebar py-3 motion-safe:transition-colors",
-              collapsed ? "px-1.5" : "px-2.5"
-            )}
-          >
+          <div className="pointer-events-auto flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain border-e bg-sidebar px-2.5 py-3.5 [scrollbar-width:thin] motion-safe:transition-colors">
             {children}
           </div>
         )}
@@ -238,14 +233,14 @@ function SidebarTrigger({ location }: { location: string }) {
         render={
           <Button
             data-navigation-trigger
-            className="text-muted-foreground [&_svg]:size-5"
+            className="text-foreground aria-expanded:bg-transparent aria-expanded:hover:bg-control [&_svg]:size-[1.1875rem]"
             variant="ghost"
             size="icon"
             aria-label={"Workspace menu · " + location}
           />
         }
       >
-        {mode === "bar" ? <Menu aria-hidden /> : <PanelLeftOpen aria-hidden />}
+        {mode === "bar" ? <Menu aria-hidden /> : <PanelLeft aria-hidden />}
       </SheetTrigger>
     )
   return (
@@ -254,12 +249,12 @@ function SidebarTrigger({ location }: { location: string }) {
       size="icon"
       data-navigation-trigger
       title={collapsed ? "Expand navigation" : "Collapse navigation"}
-      className="text-muted-foreground [&_svg]:size-5"
+      className="text-foreground aria-expanded:bg-transparent aria-expanded:hover:bg-control [&_svg]:size-[1.1875rem]"
       aria-expanded={!collapsed}
       aria-label={collapsed ? "Expand navigation" : "Collapse navigation"}
       onClick={toggleSidebar}
     >
-      {collapsed ? <PanelLeftOpen /> : <PanelLeftClose />}
+      <PanelLeft aria-hidden />
     </Button>
   )
 }
@@ -282,7 +277,7 @@ function SidebarContent({ className, ...props }: React.ComponentProps<"div">) {
     <div
       data-slot="sidebar-content"
       data-sidebar="content"
-      className={cn("flex flex-1 flex-col gap-4", className)}
+      className={cn("flex flex-1 flex-col gap-4 [@media(max-height:47rem)]:gap-2.5", className)}
       {...props}
     />
   )
@@ -335,9 +330,9 @@ function SidebarMenuLink({
       aria-current={isActive ? "page" : undefined}
       className={cn(
         buttonVariants({ variant: "ghost", size: collapsed ? "icon" : "default" }),
-        "gap-2.5 [&_svg:not([class*='size-'])]:size-5 text-muted-foreground data-[active=true]:font-semibold data-[active=true]:text-nav-current data-[active=true]:bg-sidebar-active data-[active=true]:shadow-current forced-colors:data-[active=true]:outline-2",
+        "gap-2.5 rounded-panel [&_svg:not([class*='size-'])]:size-[1.1875rem] text-muted-foreground data-[active=true]:font-semibold data-[active=true]:text-nav-current data-[active=true]:bg-sidebar-active forced-colors:data-[active=true]:outline-2",
         collapsed
-          ? "mx-auto flex"
+          ? "mx-auto flex w-full"
           : "w-full justify-start px-2.5 text-start @max-[12rem]:px-1 @max-[12rem]:[&_svg]:hidden"
       )}
       {...props}

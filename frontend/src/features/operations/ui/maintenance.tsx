@@ -23,8 +23,8 @@ export function Maintenance({ state: s }: { state: OperationsState }) {
   const terms = change ? change.id + change.target + (change.version ?? "") : ""
   if (review && (!allowed || review !== terms)) setReview("")
   return (
-    <section className="grid gap-4 border-t pt-5">
-      <h2>Updates and maintenance</h2>
+    <section className="grid gap-3 border-t pt-4">
+      <h2 className="text-base">Updates and maintenance</h2>
       {channel && !s.moved && !s.notice.error && (
         <p>
           Stable releases · {channel.status.replaceAll("_", " ")}

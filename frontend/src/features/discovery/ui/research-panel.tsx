@@ -39,8 +39,23 @@ export function ResearchPanel({
   return (
     <section
       aria-label="Buyer research controls"
-      className="mb-1 flex flex-wrap items-center gap-x-2 gap-y-1 [@media(max-height:27rem)]:mb-0"
+      className="mb-3 pt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 [@media(max-height:49rem)]:mb-2 [@media(max-height:49rem)]:pt-0 [@media(max-height:27rem)]:mb-0"
     >
+      {!sample && (
+        <div className="grid gap-2 max-w-prose mt-4 mb-2">
+          <h2 className="font-semibold text-lg tracking-tight">
+            {discovery.pending ? "Opening buyer research…" : "Find buyers beyond the rankings"}
+          </h2>
+          <p className="text-sm text-muted-foreground">
+            Compare trader activity, exposure and simulated copy results across {ids.length}{" "}
+            columns. Open saved research under Scope and limits, or run a public check.
+          </p>
+          <p className="text-caption text-muted-foreground">
+            Each check compares up to 100 all-time and 100 weekly Predictions leaders with up to 500
+            public trades over 21 days. Three pages per check. No trading.
+          </p>
+        </div>
+      )}
       {sample && board && (
         <>
           <Button
@@ -63,9 +78,10 @@ export function ResearchPanel({
               board={board}
               count={count}
               mode={{ advanced, change: onMode }}
-            />
-            <BuyerPages discovery={discovery} />
-            {filters}
+            >
+              <BuyerPages discovery={discovery} />
+              {filters}
+            </ColumnTools>
             {focus && (
               <Button
                 id="focus-table"
@@ -84,26 +100,13 @@ export function ResearchPanel({
       )}
       <div
         className={
-          sample && discovery.record && !discovery.uncertain && !discovery.error
-            ? "flex flex-wrap items-center max-w-full gap-x-2 text-xs has-[[aria-expanded=true]]:basis-full"
+          sample && !discovery.uncertain && !discovery.error
+            ? "flex flex-wrap items-center max-w-full gap-x-1 text-xs has-[[aria-expanded=true]]:basis-full"
             : "flex items-center flex-wrap gap-2 basis-full text-xs"
         }
       >
         <SearchControls discovery={discovery} zone={zone} busy={busy} />
       </div>
-      {!sample && (
-        <div className="grid gap-1 my-4">
-          <h2>
-            {discovery.pending ? "Opening buyer research…" : "Find buyers beyond the rankings"}
-          </h2>
-          <p className="max-w-prose text-sm text-muted-foreground">
-            Open a saved sample or run a check to see {ids.length} columns of trader activity,
-            exposure and simulated copy results. Each check compares up to 100 all-time and 100
-            weekly Predictions leaders with up to 500 public trades over 21 days. Three pages per
-            check. No trading.
-          </p>
-        </div>
-      )}
       {discovery.unopened && !discovery.error && (
         <Alert role="status">
           Could not verify the saved sample. Open another result in Scope and limits.

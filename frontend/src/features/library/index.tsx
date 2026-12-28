@@ -2,12 +2,17 @@ import type { VisitLink } from "@/workspace/navigation"
 import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible"
 import { useLayoutEffect, useRef, useState } from "react"
 import { PageHeading, PageTools, matchesList } from "@/workspace/page-tools"
-import { Bookmark as BookmarkIcon } from "lucide-react"
+import {
+  Bookmark as BookmarkIcon,
+  ArrowUpRight,
+  EyeOff,
+  Library as LibraryIcon,
+} from "lucide-react"
 import { WorkspaceNotice } from "@/workspace/shell"
 import type { Target } from "@/domain/target"
 import { Alert } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
-import { Card } from "@/components/ui/card"
+import { buttonVariants } from "@/components/ui/button"
 import { useSaved, useBookmark, useFilterText, type Saved } from "./state/use-library"
 import { walletSet, type WalletSet } from "@/domain/wallet"
 import { BookmarkSummary, BookmarkView } from "./ui/bookmark"
@@ -103,6 +108,13 @@ export default function Library({
       {active && (
         <PageTools
           focusSearch={focusSearch}
+          end={
+            saved.data?.length ? (
+              <a {...discovery}>
+                Open Discovery <ArrowUpRight aria-hidden />
+              </a>
+            ) : undefined
+          }
           heading={
             <PageHeading headingRef={title} title="Research library" count={saved.data && shown} />
           }
@@ -114,36 +126,63 @@ export default function Library({
           matches={shown}
         />
       )}
-      <p className="text-sm text-muted-foreground mt-2 mb-4">
-        Compare saved evidence with a fresh observation. Notes stay private to this workspace.
-      </p>
-      {saved.error && <Alert>Refresh failed. Showing the last verified records.</Alert>}
-      <Card className="@container gap-0 [--library-columns:minmax(0,1fr)_22.5rem_6rem_8.25rem_8rem]">
-        <div className="flex flex-wrap gap-2 items-center justify-between px-4 py-3 min-h-14">
-          <h2 className="text-base">
+      {saved.error && (
+        <div className="flex flex-wrap items-center gap-2 mb-4">
+          <Alert className="mb-0 flex-1">
+            {saved.data
+              ? "Refresh failed. Showing the last verified records."
+              : "Saved research unavailable."}
+          </Alert>
+          <Button
+            variant="outline"
+            disabled={saved.isFetching}
+            onClick={() => saved.refetch({ cancelRefetch: false })}
+          >
+            Retry library
+          </Button>
+        </div>
+      )}
+      <section className="@container border-b text-sm [--library-columns:minmax(0,1fr)_22.5rem_6rem_6rem_8.5rem_9rem]">
+        <div className="flex flex-wrap gap-x-5 gap-y-1 items-center min-h-12">
+          <h2 className="flex items-center gap-2 text-sm text-primary border-b-2 border-primary min-h-12 tabular-nums">
+            <LibraryIcon aria-hidden className="size-4" />
             Saved research ·{" "}
             {saved.data?.filter((s) => s.visible).length ??
               (saved.error ? "Unavailable" : "Checking")}
           </h2>
+          <p className="text-caption text-muted-foreground me-auto py-1">
+            Open a wallet to compare its standing or edit a private note.
+          </p>
           {hidden > 0 && (
             <Button
               variant="outline"
               aria-pressed={showHidden}
               onClick={() => setShowHidden(!showHidden)}
             >
-              {showHidden ? "Hide archived" : "Show hidden"} · {hidden}
+              <EyeOff aria-hidden /> {showHidden ? "Hide archived" : "Show hidden"} · {hidden}
             </Button>
           )}
         </div>
         {saved.data?.length === 0 && !saved.error && (
           <div className="flex flex-col items-center text-center gap-3 py-12 px-4">
-            <BookmarkIcon aria-hidden className="size-7 text-primary" />
+            <BookmarkIcon
+              aria-hidden
+              className="size-9 p-2 rounded-control bg-picked text-primary"
+            />
+            <h3 className="text-base">No bookmarks yet</h3>
             <p className="max-w-sm text-pretty text-sm text-muted-foreground">
               Choose a trader in Discovery and review the wallet standing to save your first
               bookmark.
             </p>
-            <a {...discovery}>Open Discovery</a>
+            <a {...discovery} className={buttonVariants()}>
+              Open Discovery <ArrowUpRight aria-hidden />
+            </a>
           </div>
+        )}
+        {!!hidden && !showHidden && !query.trim() && saved.data?.length === hidden && (
+          <p className="border-t py-6 text-muted-foreground text-center">
+            All bookmarks are hidden. Use Show hidden to review them.
+          </p>
         )}
         {!!saved.data?.length && query.trim() && shown === 0 && (
           <div className="flex flex-wrap gap-3 items-center border-t p-4">
@@ -162,13 +201,14 @@ export default function Library({
         {shown > 0 && (
           <div
             aria-hidden
-            className="hidden @min-[60rem]:grid grid-cols-(--library-columns) gap-3 ps-4 pe-10 border-t bg-surface py-2.5 text-compact font-medium text-muted-foreground"
+            className="hidden @min-[66rem]:grid grid-cols-(--library-columns) gap-3 ps-4 pe-10 border-t bg-surface py-2.5 text-compact font-medium text-muted-foreground"
           >
             <span>Wallet</span>
             <span>Address</span>
             <span>Family</span>
             <span>Revision</span>
             <span className="text-end">First PnL rank</span>
+            <span className="text-end">First saved PnL</span>
           </div>
         )}
         {saved.data?.map((record) => (
@@ -178,7 +218,7 @@ export default function Library({
             {...{ active, record, zone, build, showHidden, resume, identities }}
           />
         ))}
-      </Card>
+      </section>
     </div>
   )
 }

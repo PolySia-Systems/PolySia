@@ -88,7 +88,7 @@ export function Preferences({ state: s }: { state: ReturnType<typeof useDefaults
           : "New drafts"
   return (
     <form
-      className="grid gap-4 items-start @min-[49rem]:grid-cols-[minmax(0,1.35fr)_minmax(19rem,1fr)]"
+      className="grid gap-y-5 gap-x-7 items-start text-sm @min-[49rem]:grid-cols-[minmax(0,1.8fr)_minmax(20rem,1fr)]"
       noValidate
       onSubmit={(e) => {
         e.preventDefault()
@@ -96,15 +96,15 @@ export function Preferences({ state: s }: { state: ReturnType<typeof useDefaults
         else s.submit()
       }}
     >
-      <Card className="p-4 min-w-0 gap-3 wrap-anywhere @max-[28rem]:p-3">
-        <FieldSet className="grid gap-3">
-          <FieldLegend className="w-full border-b pb-3 mb-3 font-semibold tracking-tight">
+      <div className="@container min-w-0">
+        <FieldSet className="grid gap-3 @min-[38rem]:grid-cols-2">
+          <FieldLegend className="w-full mb-1 font-semibold tracking-tight">
             <span className="flex gap-2 items-center">
-              <NotebookPen aria-hidden className="size-5" />
+              <NotebookPen aria-hidden className="size-4 text-primary" />
               New drafts
             </span>
           </FieldLegend>
-          <p className="text-muted-foreground text-sm">
+          <p className="text-muted-foreground text-caption col-span-full">
             Existing drafts and active strategies keep their terms.
           </p>
           <div className="grid gap-3 grid-cols-2 @max-[20rem]:grid-cols-1">
@@ -137,13 +137,13 @@ export function Preferences({ state: s }: { state: ReturnType<typeof useDefaults
             />
           </Field>
         </FieldSet>
-      </Card>
-      <Card className="p-4 min-w-0 gap-3 wrap-anywhere @max-[28rem]:p-3 @min-[49rem]:col-start-1 @min-[49rem]:row-start-2">
+      </div>
+      <div className="@container min-w-0 grid gap-4 border-t pt-4 @min-[49rem]:col-start-1 @min-[49rem]:row-start-2">
         <div>
           <FieldSet className="grid gap-3">
-            <FieldLegend className="w-full border-b pb-3 mb-3 font-semibold tracking-tight">
+            <FieldLegend className="w-full mb-3 font-semibold tracking-tight">
               <span className="flex gap-2 items-center">
-                <Monitor aria-hidden className="size-5" />
+                <Monitor aria-hidden className="size-4 text-primary" />
                 Display &amp; rankings
               </span>
             </FieldLegend>
@@ -171,7 +171,7 @@ export function Preferences({ state: s }: { state: ReturnType<typeof useDefaults
                 />
               </Field>
             </div>
-            <Field>
+            <Field className="@min-[38rem]:grid @min-[38rem]:grid-cols-2 @min-[38rem]:items-center @min-[38rem]:gap-x-3">
               <span className="font-medium">Table spacing</span>
               <Segments
                 label="Table spacing"
@@ -180,7 +180,7 @@ export function Preferences({ state: s }: { state: ReturnType<typeof useDefaults
                 disabled={disabled}
                 onChange={(table_spacing) => s.update({ table_spacing })}
               />
-              <p className="text-caption text-muted-foreground">
+              <p className="text-caption text-muted-foreground col-span-full">
                 Auto adjusts spacing to the table width. Narrow tables give controls and values more
                 room.
               </p>
@@ -247,16 +247,20 @@ export function Preferences({ state: s }: { state: ReturnType<typeof useDefaults
             </div>
           </CollapsibleContent>
         </Collapsible>
-      </Card>
+      </div>
       <Card
         className={
-          "p-4 gap-3 min-w-0 wrap-anywhere @max-[28rem]:p-3 @min-[49rem]:col-start-2 @min-[49rem]:row-start-1 @min-[49rem]:row-span-2 @min-[49rem]:sticky @min-[49rem]:top-4 " +
+          "p-4 gap-3 min-w-0 bg-surface shadow-none wrap-anywhere @max-[28rem]:p-3 @min-[49rem]:col-start-2 @min-[49rem]:row-start-1 @min-[49rem]:row-span-2 @min-[49rem]:sticky @min-[49rem]:top-4 " +
           (changes.length && changes.every((key) => impact(key) === "New drafts")
             ? "@max-[49rem]:row-start-2"
             : "")
         }
       >
-        <h2 ref={review} tabIndex={-1} className="scroll-mt-4 text-base border-b pb-3">
+        <h2
+          ref={review}
+          tabIndex={-1}
+          className="scroll-mt-4 text-base border-b pb-3 flex items-center justify-between gap-2"
+        >
           {s.pending
             ? "Save awaiting readback"
             : s.conflict

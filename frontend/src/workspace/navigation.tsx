@@ -37,16 +37,20 @@ export function destinationLink(href: string, id: string, navigate: () => void) 
 }
 export type VisitLink = ReturnType<typeof destinationLink>
 
+export function SignalMark({ alt = "" }: { alt?: string }) {
+  return <img width={32} height={32} alt={alt} className="size-[1.875rem] shrink-0" src={signal} />
+}
+
 function Logo({ home }: { home: () => void }) {
   return (
     <a
-      className="ms-[calc(var(--rail)-0.5rem)] me-1 inline-flex min-h-target min-w-target shrink-0 items-center justify-center gap-1.5 text-foreground @min-[53rem]:me-6"
+      className="ms-[calc(var(--rail)-1.5rem)] me-1 inline-flex min-h-target min-w-target shrink-0 items-center justify-center gap-1.5 text-foreground @min-[53rem]:me-[1.625rem]"
       href="/"
       onClick={(event) => follow(event, home)}
       translate="no"
       aria-label="PolySia home"
     >
-      <img width={32} height={32} alt="PolySia" className="size-[1.875rem]" src={signal} />
+      <SignalMark alt="PolySia" />
       <span
         aria-hidden
         className="text-[1.3125rem] font-[720] tracking-[-.055em] @max-[17rem]:hidden"
@@ -89,7 +93,15 @@ export function Navigation<T extends string>({
   const location = items.find((item) => item.id === route)!.label
   useLayoutEffect(() => setOpen(false), [route, setOpen])
   const group = (name: Link<T>["group"]) => (
-    <SidebarGroup className="not-first:border-t not-first:pt-3">
+    <SidebarGroup
+      className={
+        name === "Research"
+          ? undefined
+          : collapsed
+            ? "before:mx-1.5 before:mb-2 before:border-t before:border-border"
+            : "border-t pt-3 [@media(max-height:47rem)]:pt-2"
+      }
+    >
       <span
         className={
           collapsed
@@ -129,7 +141,7 @@ export function Navigation<T extends string>({
     <Sidebar
       location={location}
       header={
-        <SidebarHeader className="@container px-2 min-[53rem]:pe-5 min-[84rem]:pe-7 py-1.5">
+        <SidebarHeader className="@container px-2 min-[53rem]:pe-5 min-[84rem]:pe-gutter py-1.5">
           <Logo home={() => navigate(home)} />
           {hasTools ? (
             <div data-page-tools ref={setToolbar} className="contents" />
@@ -139,7 +151,7 @@ export function Navigation<T extends string>({
             </span>
           )}
           {!tabSettings && (
-            <div className="ms-auto flex items-center @min-[53rem]:ms-1">
+            <div className="ms-auto flex items-center @min-[53rem]:ms-1 @min-[53rem]:before:me-1 @min-[53rem]:before:h-5 @min-[53rem]:before:border-s @min-[53rem]:before:border-divider">
               <ThemeSwitch />
             </div>
           )}
@@ -149,7 +161,7 @@ export function Navigation<T extends string>({
       <SidebarContent>
         {group("Research")}
         {group("Simulations")}
-        <div className="mt-auto border-t pt-3">{group("Workspace")}</div>
+        <div className="mt-auto">{group("Workspace")}</div>
         {session.active && operations && (
           <a
             className={

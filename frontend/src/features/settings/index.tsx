@@ -2,7 +2,7 @@ import type { VisitLink } from "@/workspace/navigation"
 import { useRef } from "react"
 import { WorkspaceNotice } from "@/workspace/shell"
 import { Alert } from "@/components/ui/alert"
-import { Card } from "@/components/ui/card"
+import { PageHeading } from "@/workspace/page-tools"
 import { Button } from "@/components/ui/button"
 import { useDefaults } from "./state/use-settings"
 import { modes, type DisplayAppearance } from "@/domain/preferences"
@@ -49,36 +49,34 @@ export default function Settings({
     ) : null
   return (
     <section ref={form} className="grid gap-4 wrap-anywhere">
-      <div className="flex items-center justify-between gap-2 flex-wrap">
-        <div>
-          <h1 className="text-page-heading">Settings</h1>
-          <p className="mt-1 text-sm text-muted-foreground">Workspace defaults</p>
+      <div className="flex items-center justify-between gap-4 flex-wrap border-b pb-4">
+        <div className="grid gap-1">
+          <PageHeading title="Settings" />
+          <h2 className="text-caption tracking-normal font-medium text-muted-foreground tabular-nums">
+            Workspace defaults · {defaults.readError ? "Last verified" : "Confirmed"} · revision{" "}
+            {defaults.current.revision}
+          </h2>
         </div>
-        <h2 className="text-caption font-medium text-muted-foreground tabular-nums">
-          {defaults.readError ? "Last verified" : "Confirmed"} · revision{" "}
-          {defaults.current.revision}
-        </h2>
+        <section
+          aria-label="Tab appearance"
+          className="flex max-w-full items-center gap-x-4 gap-y-2 flex-wrap @max-[35rem]:w-full"
+        >
+          <div>
+            <h2 className="text-sm font-semibold tracking-tight">Appearance for this tab</h2>
+            <p className="text-caption text-muted-foreground">
+              Changes immediately. Other tabs keep their settings.
+            </p>
+          </div>
+          <ChoiceMenu
+            label="Appearance for this tab"
+            className="min-w-[min(100%,13rem)] bg-card @max-[35rem]:w-full"
+            icon={<Icon aria-hidden />}
+            value={theme.override ?? "workspace"}
+            options={{ workspace: "Default · " + modes[defaults.current.appearance], ...modes }}
+            onChange={theme.change}
+          />
+        </section>
       </div>
-      <Card
-        as="section"
-        aria-label="Tab appearance"
-        className="flex-row items-center justify-between flex-wrap gap-2 bg-surface shadow-none px-4 py-3 @max-[28rem]:p-3"
-      >
-        <div>
-          <h2 className="text-sm font-semibold">Appearance for this tab</h2>
-          <p className="text-caption text-muted-foreground">
-            Changes immediately. Other tabs keep their settings.
-          </p>
-        </div>
-        <ChoiceMenu
-          label="Appearance for this tab"
-          className="min-w-[min(100%,13rem)] bg-card @max-[35rem]:w-full"
-          icon={<Icon aria-hidden />}
-          value={theme.override ?? "workspace"}
-          options={{ workspace: "Default · " + modes[defaults.current.appearance], ...modes }}
-          onChange={theme.change}
-        />
-      </Card>
       {defaults.readError && (
         <Alert>
           Current settings could not be verified. Your changes are still here.
@@ -88,7 +86,7 @@ export default function Settings({
         </Alert>
       )}
       <Preferences state={defaults} />
-      <Card as="section" className="px-4 py-1">
+      <section className="border-y py-1 text-sm">
         <Collapsible
           onOpenChange={(open) => {
             if (open && !defaults.changeRecord) void defaults.readHistory()
@@ -195,7 +193,7 @@ export default function Settings({
             </div>
           </CollapsibleContent>
         </Collapsible>
-      </Card>
+      </section>
       <section className="grid gap-1 text-sm">
         <h2 className="text-base">Reviewed choices</h2>
         <p className="text-muted-foreground">

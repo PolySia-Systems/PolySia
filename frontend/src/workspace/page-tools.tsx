@@ -203,7 +203,7 @@ export function PageTools({
   return (
     <div
       ref={bar}
-      className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 py-2 @min-[64rem]:py-3 [@media(max-height:47rem)]:py-1"
+      className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 py-2 @min-[59rem]:py-4 [@media(max-height:47rem)]:py-2"
     >
       {/* The existing container queries publish their fit before focus moves. */}
       <span
@@ -214,9 +214,7 @@ export function PageTools({
       {heading && (
         <div
           className={
-            source
-              ? "flex items-center me-3 pe-5 border-e @max-[53rem]:me-1 @max-[53rem]:pe-2 @max-[32rem]:me-auto @max-[32rem]:border-e-0 @max-[32rem]:pe-0"
-              : "me-auto"
+            source ? "flex items-center me-4 @max-[53rem]:me-1 @max-[32rem]:me-auto" : "me-auto"
           }
         >
           {heading}
@@ -233,7 +231,7 @@ export function PageTools({
           <>
             <div
               hidden={collapsed}
-              className="relative min-w-[min(100%,14rem)] flex-1 max-w-[clamp(15rem,23vw,25.625rem)] me-auto @max-[53rem]:order-last @max-[53rem]:basis-full @max-[53rem]:max-w-none"
+              className="relative isolate before:absolute before:pointer-events-none before:-z-10 before:inset-x-0 before:inset-y-face-inset before:rounded-control before:border before:border-divider before:bg-background before:transition-colors hover:before:border-input focus-within:before:border-accent-blue focus-within:before:ring-3 focus-within:before:ring-picked min-w-[min(100%,14rem)] flex-1 max-w-[clamp(15rem,23vw,25.625rem)] me-auto @max-[53rem]:order-last @max-[53rem]:basis-full @max-[53rem]:max-w-none"
             >
               <Search
                 aria-hidden
@@ -258,7 +256,7 @@ export function PageTools({
                 aria-label={label}
                 aria-keyshortcuts="/"
                 placeholder={placeholder}
-                className="w-full ps-9 pe-11 md:text-caption bg-background border-divider shadow-none hover:border-input focus-visible:ring-picked @max-[18rem]:ps-2 @max-[18rem]:text-caption"
+                className="w-full ps-9 pe-11 md:text-caption font-[450] text-foreground bg-transparent border-transparent shadow-none focus-visible:border-transparent focus-visible:ring-0 forced-colors:focus-visible:outline-2 @max-[18rem]:ps-2 @max-[18rem]:text-caption"
               />
               {show ? (
                 <Button
@@ -303,7 +301,7 @@ export function PageTools({
               </Button>
             )}
             {actions && (
-              <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1 @max-[53rem]:order-last @max-[53rem]:basis-full @min-[53rem]:ms-auto">
+              <div className="flex min-w-0 max-w-full flex-wrap items-center gap-x-1.5 @max-[53rem]:order-last @max-[53rem]:basis-full @min-[53rem]:ms-auto">
                 {actions}
               </div>
             )}
@@ -339,7 +337,7 @@ export function PageHeading({
         <span
           aria-hidden={count === null || undefined}
           className={
-            "min-w-[4ch] rounded-md bg-muted px-1.5 py-0.5 text-center text-caption font-medium tabular-nums text-muted-foreground " +
+            "min-w-[4ch] rounded-md bg-control px-1.5 py-0.5 text-center text-xs font-medium tabular-nums text-muted-foreground " +
             (count === null ? "invisible" : "")
           }
         >

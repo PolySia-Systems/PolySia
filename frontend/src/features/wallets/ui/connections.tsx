@@ -692,10 +692,10 @@ export function Connections({
       {!present ? (
         <Alert>Offline. Private values hidden until access is verified again.</Alert>
       ) : denied ? (
-        <Card className="p-4 flex-row items-start gap-3 @min-[42rem]:p-6">
+        <Card className="p-4 flex-row items-start gap-3 shadow-none bg-surface">
           <LockKeyhole className="size-5 shrink-0 text-muted-foreground" aria-hidden />
-          <div className="grid gap-2 justify-items-start">
-            <h2>Private access unavailable</h2>
+          <div className="grid gap-x-6 gap-y-1 justify-items-start items-center @min-[49rem]:grid-cols-[minmax(0,1fr)_auto]">
+            <h2 className="text-base col-span-full">Private access unavailable</h2>
             <p>
               This installation has no private read connection. Polymarket session keys allow
               trading.
@@ -725,7 +725,7 @@ export function Connections({
       ) : !scope ? (
         <Skeleton className="h-24" role="status" aria-label="Checking connection options" />
       ) : (
-        <Card>
+        <Card className="border-x-0 rounded-none shadow-none">
           {priorityIntent && !scope.outstanding?.some((o) => o.intent === priorityIntent) && (
             <Alert>
               The original instruction is no longer in this list. Check the original receipt before
@@ -780,7 +780,7 @@ export function Connections({
               adding={adding && !wallet}
             />
           )}
-          <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2 bg-surface border-b px-4 py-1 @min-[42rem]:px-5">
+          <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2 bg-muted border-b px-3 py-1 @min-[42rem]:px-4">
             <div className="flex flex-wrap max-w-full gap-x-2 @min-[49rem]:gap-x-6 gap-y-2 items-center justify-between @max-[49rem]:w-full @min-[49rem]:order-last">
               <span className="inline-flex items-center gap-1.5 text-caption font-medium">
                 <FlaskConical aria-hidden className="size-4 text-primary" />{" "}
@@ -809,8 +809,8 @@ export function Connections({
                 <div className="flex items-center flex-wrap gap-x-2">
                   <Wallet className="text-primary size-5" aria-hidden />
                   <h2 className="text-base">{row.label}</h2>
-                  <span className="text-muted-foreground">
-                    · {row.network} · <span>{status}</span>
+                  <span className="text-muted-foreground text-caption">
+                    · {row.network} · <span className="font-medium text-body">{status}</span>
                   </span>
                 </div>
                 <div className="w-fit max-w-full">

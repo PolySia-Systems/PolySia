@@ -373,8 +373,10 @@ export function EvidenceSheet({ board, zone }: { board: Board | undefined; zone:
                 </p>
                 <h3>Coverage</h3>
                 <p>
-                  Priority compares traders within the observed sample. A rank alone supplies no
-                  simulated result. A dash means the reading is unavailable.
+                  Priority compares traders within a matched peer group. In Overview, the numbers
+                  beside names show priority order on this page. Ties share a place. They appear
+                  only when the unfiltered page is sorted by highest priority. A dash means the
+                  reading is unavailable.
                 </p>
                 <h3>Sample observed</h3>
                 <p>

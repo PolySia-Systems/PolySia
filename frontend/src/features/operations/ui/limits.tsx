@@ -1,7 +1,7 @@
 import { Button } from "@/components/ui/button"
 import { Field, FieldLabel, FieldDescription } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import { Card } from "@/components/ui/card"
+import { Gauge } from "lucide-react"
 import { Alert } from "@/components/ui/alert"
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible"
 import { fields, rules, useLimits } from "../state/use-limits"
@@ -29,8 +29,11 @@ export function Limits({ control: s }: { control: ReturnType<typeof useLimits> }
       </p>
     )
   return (
-    <Card as="section" className="p-4 grid gap-2 tabular-nums">
-      <h2 className="border-b pb-3 text-base">Public reads</h2>
+    <section className="border-t pt-4 grid gap-2 tabular-nums">
+      <h2 className="flex items-center gap-2 text-base">
+        <Gauge aria-hidden className="size-4 text-primary" />
+        Public reads
+      </h2>
       <p className="font-medium">{reasons[state.reason]}</p>
       {state.unresolved > 0 && (
         <Alert>
@@ -258,6 +261,6 @@ export function Limits({ control: s }: { control: ReturnType<typeof useLimits> }
           )}
         </CollapsibleContent>
       </Collapsible>
-    </Card>
+    </section>
   )
 }

@@ -44,7 +44,8 @@ export function RankingCard({
             {countShown !== board.rows.length && " of " + board.rows.length}
             {board.rows.length === 1 ? " trader" : " traders"}
           </strong>
-          <span className={compare ? "@max-[36rem]:sr-only" : undefined}> · {board.source}</span>
+          {board.coverage.startsWith("Synthetic sample") && <span> · Synthetic sample</span>}
+          <span className="@max-[52rem]:sr-only"> · Predictions</span>
           <span className="@max-[52rem]:sr-only">
             {" "}
             · {observationTime(sample.basis.observed_at, zone)}
@@ -105,7 +106,7 @@ export function RankingCard({
         className={
           sample
             ? dockStyle +
-              "shrink-0 border-t flex items-center min-h-target gap-2 px-2 text-muted-foreground @max-[36rem]:px-1 @max-[36rem]:gap-1" +
+              "shrink-0 border-t flex items-center min-h-target gap-2 text-muted-foreground @max-[36rem]:gap-1" +
               (compare ? " py-1" : " [@media(max-height:27rem)]:static")
             : (compare ? dockStyle + "py-1.5 " : "py-3 ") +
               "flex flex-wrap items-center justify-between gap-2 px-4 border-t text-caption text-muted-foreground @max-[36rem]:px-2 @max-[36rem]:text-xs"

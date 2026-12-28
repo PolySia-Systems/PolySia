@@ -1,4 +1,5 @@
-import { Eye, Wallet as WalletIcon } from "lucide-react"
+import { Eye, Search, ShieldCheck, Wallet as WalletIcon } from "lucide-react"
+import { PageHeading } from "@/workspace/page-tools"
 import { OrderWarning } from "@/workspace/overview"
 import { Connections } from "./ui/connections"
 import { Field, FieldLabel } from "@/components/ui/field"
@@ -374,7 +375,7 @@ export default function Wallets({
   return (
     <div className="grid gap-3 wrap-anywhere">
       <div className="flex flex-wrap gap-3 items-center justify-between">
-        <h1 className="text-page-heading">Accounts</h1>
+        <PageHeading title="Accounts" />
         <div className="flex flex-wrap gap-2">
           {!connecting && (
             <Button
@@ -395,6 +396,7 @@ export default function Wallets({
               connect(!connecting)
             }}
           >
+            <ShieldCheck aria-hidden />
             {connecting ? "Hide account details" : "Check account access"}
           </Button>
         </div>
@@ -408,15 +410,18 @@ export default function Wallets({
           adding={adding}
         />
       )}
-      <div className="pt-2">
-        <h2 id="public-wallets" tabIndex={-1} className="text-base">
-          Public wallets
+      <section className="flex items-center flex-wrap gap-x-5 gap-y-2 border-b @max-[40rem]:pb-3">
+        <h2
+          id="public-wallets"
+          tabIndex={-1}
+          className="flex gap-2 min-h-12 items-center text-sm tracking-tight text-primary border-b-2 border-primary"
+        >
+          <Eye aria-hidden className="size-4" /> Public wallets
         </h2>
-        <p className="mt-1 text-sm text-muted-foreground">
+        <p className="text-caption text-muted-foreground">
           Watch a public address · Public holdings do not prove ownership or available cash.
-          Watching a wallet leaves research and simulations unchanged.
         </p>
-      </div>
+      </section>
       {rows &&
         edits
           .filter((e) => !ids.has(e.original.id))
@@ -475,15 +480,20 @@ export default function Wallets({
           </div>
         </section>
       ))}
-      <div className="grid gap-4 grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] items-start @max-[52rem]:grid-cols-1">
-        <Card as="section" className="grid gap-3 p-4 @max-[24rem]:p-3 min-w-0 text-sm">
-          <h2 id="public-values" tabIndex={-1} className="border-b pb-3 text-base tabular-nums">
+      <div className="grid gap-5 grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] items-start @max-[52rem]:grid-cols-1">
+        <section className="grid gap-3 min-w-0 text-sm">
+          <h2
+            id="public-values"
+            tabIndex={-1}
+            className="bg-muted px-3 py-2 text-caption tracking-normal font-medium text-muted-foreground tabular-nums"
+          >
             Watching · {rows?.length ?? (s.records.error ? "Unavailable" : "Checking")}
           </h2>
           {!rows?.length && rows && !s.records.error && !s.records.isFetching && (
-            <Empty className="gap-2">
+            <Empty className="gap-2 px-2">
+              <Eye aria-hidden className="size-5 mb-1 text-muted-foreground" />
               <EmptyTitle>No watched wallets</EmptyTitle>
-              <EmptyDescription>
+              <EmptyDescription className="max-w-sm">
                 Paste a public address to verify a trading wallet, then choose a label and watch it.
               </EmptyDescription>
             </Empty>
@@ -598,7 +608,7 @@ export default function Wallets({
               Watch a public address
             </Button>
           )}
-        </Card>
+        </section>
         {item ? (
           <Detail
             key={visit + item.id + item.address + item.revision}
@@ -624,13 +634,19 @@ export default function Wallets({
             }}
           />
         ) : (
-          <Card as="section" className="grid gap-3 p-4 @max-[24rem]:p-3 text-sm">
+          <Card
+            as="section"
+            className="grid gap-3 p-4 @max-[24rem]:p-3 text-sm bg-surface shadow-none"
+          >
             {id && rows && (
               <p role="status" tabIndex={-1} id={anchor}>
                 This watch is no longer available. Choose a current wallet.
               </p>
             )}
-            <h2 className="text-base border-b pb-3">Find a trading wallet</h2>
+            <h2 className="text-base flex items-center gap-2">
+              <Search aria-hidden className="size-4 text-primary" />
+              Find a trading wallet
+            </h2>
             <Field>
               <FieldLabel stacked>
                 Public signer or profile address
@@ -655,6 +671,9 @@ export default function Wallets({
             >
               Verify public address
             </Button>
+            <p className="text-caption text-muted-foreground">
+              Watching a wallet leaves research and simulations unchanged.
+            </p>
             {s.check.error && <Alert>{s.check.error.message}</Alert>}
             {lookup && lookup.requested_address === address && (
               <>

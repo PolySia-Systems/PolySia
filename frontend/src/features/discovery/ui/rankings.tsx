@@ -23,6 +23,7 @@ import {
   observeRows,
   trendLabel,
   orderHeld,
+  priorityPlaces,
   size,
   visible,
   type FieldId,
@@ -84,6 +85,23 @@ const headings: Record<FieldId, [string, number]> = {
   opposite_inventory: ["2-sided", 61],
 }
 
+// Stable relative widths keep adjacent plots aligned with their PnL and
+// leave enough room for a marked wallet, star and local priority place.
+const overviewWidths: Partial<Record<FieldId, number>> = {
+  wallet: 222,
+  priority: 72,
+  realized: 98,
+  leader_curve: 105,
+  copy_net: 88,
+  daily_copy: 88,
+  copy_wins: 78,
+  profit_gap: 65,
+  profit_factor: 65,
+  markets: 67,
+  active_days: 56,
+  turnover_return: 73,
+}
+
 function metricLabel(field: FieldId) {
   const definition = fields[field][2]
   const short = headings[field][0]
@@ -139,6 +157,7 @@ type Props = {
   holdDifferences?: boolean
   benchmark?: Trader
   overview?: boolean
+  filtered?: boolean
   contained?: boolean
   favorites?: {
     stars: ReadonlySet<string>
@@ -166,6 +185,7 @@ const RankingContext = createContext<
   | (Props & {
       wallets: ReturnType<typeof traderIdentities>
       read: ReturnType<typeof observeRows>
+      places?: Map<string, number>
       priority?: FieldId
       gridFields?: FieldId[]
       dense: boolean
@@ -220,17 +240,22 @@ function RelativeValue({ row, metric }: { row: Trader; metric: Metric }) {
   return <MetricValue value={differenceText(difference)} kind="change" />
 }
 
-// Use only the provider's rank. The sample order is never a leaderboard.
+// Source ranks and page-local priority places use separate labels and data.
 function Rank({ rank }: { rank: Trader["rank"] }) {
   if (!rank || rank > 3) return <>{rank ?? "—"}</>
   return (
-    <span className="relative inline-grid h-6 w-8 place-items-center text-xs font-semibold text-foreground">
+    <span
+      className={
+        "relative inline-grid h-6 w-8 place-items-center text-xs font-semibold " +
+        (rank === 1
+          ? "text-warning"
+          : rank === 2
+            ? "text-body"
+            : "text-[color-mix(in_srgb,var(--warning)_65%,var(--loss))]")
+      }
+    >
       {rank}
-      <svg
-        viewBox="0 0 34 24"
-        className="absolute inset-0 size-full text-muted-foreground"
-        aria-hidden
-      >
+      <svg viewBox="0 0 34 24" className="absolute inset-0 size-full" aria-hidden>
         {[false, true].map((mirror) => (
           <path
             key={String(mirror)}
@@ -280,6 +305,7 @@ function Inspect({ row }: { row: { original: Trader } }) {
     gesture,
     layout,
     priority,
+    places,
     read,
     favorites,
     overview,
@@ -313,7 +339,7 @@ function Inspect({ row }: { row: { original: Trader } }) {
           size="plain"
           className={
             "flex items-center gap-1 min-h-target min-w-0 flex-1 justify-start text-start after:absolute after:inset-0 @max-[24rem]:flex-wrap group-hover:[&_b]:text-primary " +
-            (layout ? "py-1" : "")
+            (layout ? "py-1 font-normal" : "")
           }
           onPointerDown={() => {
             pressed.current = board
@@ -330,11 +356,25 @@ function Inspect({ row }: { row: { original: Trader } }) {
           }}
         >
           <span className="sr-only">Inspect</span>
+          {places && (
+            <span
+              aria-hidden
+              className="w-8 shrink-0 text-center text-xs tabular-nums text-muted-foreground"
+            >
+              <Rank rank={places.get(row.original.address) ?? null} />
+            </span>
+          )}
           <span className="min-w-0 flex-1">
             {layout?.hidden.includes("wallet") ? (
               <bdi className="wrap-anywhere">{wallets.short(row.original.address)}</bdi>
             ) : (
               <Identity row={row.original} compact wallets={wallets} showMark={!!gridFields} />
+            )}
+            {places?.has(row.original.address) && (
+              <span className="sr-only">
+                {" "}
+                · Priority place {places.get(row.original.address)} on this page
+              </span>
             )}
             {board.discovery && (
               <small
@@ -494,28 +534,18 @@ function PageOrder({ headingVisible }: { headingVisible: boolean }) {
   )
 }
 
-// Counts, scores and plots share an axis with their heading. Keep money
-// and decimal measures end-aligned for vertical comparison.
-const centered = new Set<FieldId>([
-  "priority",
-  "leader_curve",
-  "daily_copy",
-  "active_days",
-  "markets",
-])
+// Center scores and plots. Align counts and amounts to the reading edge.
+const centered = new Set<FieldId>(["priority", "leader_curve", "daily_copy"])
 
 function fieldTitle(id: FieldId) {
   return function Title() {
-    const { dense, board, results, compatible, layout, sortPage, read, displayed, overview } =
-      useRanking()
+    const { dense, board, results, compatible, layout, sortPage, read, displayed } = useRanking()
     const title =
       dense && id === "leader_curve"
         ? trendLabel(displayed ?? board.rows, read)
-        : overview && id === "profit_gap"
-          ? "Copy gap"
-          : dense
-            ? headings[id][0]
-            : fields[id][0]
+        : dense
+          ? headings[id][0]
+          : fields[id][0]
     const active = layout?.sort === id
     const eligible =
       !orderHeld(board, id, results, compatible) &&
@@ -571,12 +601,8 @@ function presentationState(
   // explicit sizes and every selected field, including during local scrolling.
   const laptop = dense && order.length >= 13 && room < rem * 81.5
   const overviewWidth = (k: FieldId) => {
-    if (k === "wallet") return 222
-    if (k === "leader_curve") return 110
-    if (k === "daily_copy") return 94
-    if (k === "realized") return 101
-    if (k === "copy_net") return 94
-    return headings[k][1] + (room < rem * 72 ? 4 : 11)
+    const base = overviewWidths[k] ?? headings[k][1]
+    return room < rem * 70 && k !== "wallet" ? Math.max(headings[k][1], base - 8) : base
   }
   const pixels = (k: FieldId) =>
     layout?.widths[k] ??
@@ -680,6 +706,17 @@ export const Rankings = memo(function Rankings(props: Props) {
     : undefined
   const sort = layout?.sort
   const paused = sort && orderHeld(board, sort, props.results, props.compatible)
+  const places =
+    props.overview &&
+    !props.filtered &&
+    !view.narrow &&
+    sort === "priority" &&
+    layout?.descending &&
+    !paused &&
+    !layout.hidden.includes("priority") &&
+    props.displayed
+      ? priorityPlaces(props.displayed, read)
+      : undefined
   // The pinned name only needs an order control while the sorted heading
   // is outside the unpinned part of the scrollport.
   const [clippedOrder, setClippedOrder] = useState(false)
@@ -733,18 +770,17 @@ export const Rankings = memo(function Rankings(props: Props) {
     const divider = (view.dense || props.overview) && ["copy_net", "recent_net"].includes(key)
     const center = centered.has(key as FieldId)
     return (
-      (divider ? "border-s border-border/60 " : "") +
-      (key === sort && !paused && !view.narrow
-        ? header
-          ? "bg-primary/10 shadow-[inset_0_-2px_var(--primary)] "
-          : "bg-primary/5 group-hover:bg-primary/10 "
+      (divider && !header ? "border-s border-border " : "") +
+      (key === sort && !paused && !view.narrow && header && key !== "priority"
+        ? "shadow-[inset_0_-2px_var(--primary)] "
         : "") +
       (key === "name" || key === "pick"
         ? columnLayout[key]
         : (view.laptop
             ? "px-0.5 text-xs tracking-[-.02em] "
             : view.dense
-              ? "px-1 text-caption tracking-[-.012em] "
+              ? (header ? "px-1 text-xs " : "px-1.5 text-caption text-body font-medium ") +
+                "tracking-[-.012em] "
               : "") +
           (center ? "text-center [&_[data-plot]]:mx-auto " : "text-end ") +
           (view.dense &&
@@ -780,7 +816,9 @@ export const Rankings = memo(function Rankings(props: Props) {
         header: () => (
           <>
             <span className="sr-only">Select</span>
-            <GitCompareArrows aria-hidden className="size-3.5 mx-auto text-muted-foreground" />
+            {!board.discovery && (
+              <GitCompareArrows aria-hidden className="size-3.5 mx-auto text-muted-foreground" />
+            )}
           </>
         ),
         cell: Pick,
@@ -893,6 +931,7 @@ export const Rankings = memo(function Rankings(props: Props) {
         wallets,
         read,
         priority,
+        places,
         gridFields,
         dense: view.dense || !!props.overview,
       }}
@@ -930,14 +969,14 @@ export const Rankings = memo(function Rankings(props: Props) {
             : undefined
         }
         style={layout && !view.narrow ? { minWidth: view.width } : undefined}
-        density="rankings"
+        density={layout ? "comparison" : "rankings"}
         contained={props.contained}
         aria-label={board.discovery ? "Traders in the sample" : "Trader rankings"}
         className="table-fixed tabular-nums @max-[18rem]:block"
       >
         <TableHeader className="@max-[18rem]:hidden">
           {table.getHeaderGroups().map((group) => (
-            <TableRow key={group.id} className="bg-surface">
+            <TableRow key={group.id} className="bg-muted">
               {group.headers.map((header) => (
                 <TableHead
                   key={header.id}
@@ -969,8 +1008,14 @@ export const Rankings = memo(function Rankings(props: Props) {
                 >
                   {layout && header.column.id === "name" ? (
                     <span
+                      title={
+                        places
+                          ? "Numbers show priority order on this page. Ties share a place."
+                          : undefined
+                      }
                       className={
-                        "relative min-h-target items-center justify-between gap-1 ps-target " +
+                        "relative min-h-target items-center justify-between gap-1 " +
+                        (places ? "ps-[4.75rem] " : "ps-target ") +
                         (showDaily
                           ? "grid grid-cols-[minmax(0,1fr)_19%_31%] @max-[22rem]:flex"
                           : "flex")

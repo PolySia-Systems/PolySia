@@ -51,7 +51,7 @@ function SheetContent({
       <SheetPrimitive.Popup
         data-slot="sheet-content"
         className={cn(
-          "@container fixed z-50 flex flex-col gap-4 overflow-y-auto overscroll-contain bg-popover bg-clip-padding wrap-anywhere p-5 text-sm text-popover-foreground shadow-lg sm:p-7 max-[420px]:p-[clamp(1rem,5vw,1.25rem)]",
+          "@container fixed z-50 flex flex-col gap-4 overflow-y-auto overscroll-contain bg-popover bg-clip-padding wrap-anywhere p-5 text-sm text-popover-foreground shadow-floating sm:p-7 max-[420px]:p-[clamp(1rem,5vw,1.25rem)]",
           edges[side],
           className
         )}

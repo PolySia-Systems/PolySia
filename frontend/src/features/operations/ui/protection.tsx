@@ -19,8 +19,12 @@ export function Protection({ state: s }: Props) {
     void s.protect.run({ revision: current.revision, state, command: crypto.randomUUID() })
   }
   return (
-    <Card as="section" className="p-5 gap-2 text-sm" aria-label="Installation controls">
-      <h2 className="font-semibold">
+    <Card
+      as="section"
+      className="p-4 gap-2 text-sm bg-surface shadow-none"
+      aria-label="Installation controls"
+    >
+      <h2 className="text-base font-semibold">
         All accounts ·{" "}
         {current?.state === "halted"
           ? "Live halted"

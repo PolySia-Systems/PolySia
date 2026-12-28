@@ -272,7 +272,7 @@ export function CopyPreview({ state: s, recap }: Pick<EffectPlacement, "state" |
           {!result.isError && (
             <>
               <div className="flex flex-wrap items-center justify-between gap-1">
-                <h2>Copy preview</h2>
+                <h2 className="text-base">Copy preview</h2>
                 <Segments
                   label="Inspect simulated buy"
                   options={{ "9": "9 shares", "11": "11 shares" }}
@@ -313,7 +313,7 @@ export function CopyPreview({ state: s, recap }: Pick<EffectPlacement, "state" |
               role="status"
               aria-atomic="true"
               aria-busy={!result.isError && !decision}
-              className="grid gap-0.5 min-h-20 content-start"
+              className="grid gap-0.5 min-h-20 content-start border-s-2 border-primary ps-3"
             >
               {result.isError ? (
                 <p className="text-warning">

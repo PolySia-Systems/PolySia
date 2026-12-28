@@ -523,3 +523,19 @@ export function readingOrder(
     return (cmp < 0 ? -1 : cmp > 0 ? 1 : 0) * (layout.descending ? -1 : 1)
   })
 }
+
+// Placement only exists within an unfiltered page already ordered by verified
+// priority. Use the same exact fractions as readingOrder, never the ring label.
+export function priorityPlaces(rows: Trader[], read: ReturnType<typeof observeRows>) {
+  const places = new Map<string, number>()
+  let previous: Reading["fraction"]
+  let place = 0
+  for (const [index, row] of rows.entries()) {
+    const { fraction, value } = read(row, "priority")
+    if (!fraction || value === undefined) continue
+    if (!previous || fraction[0] * previous[1] !== previous[0] * fraction[1]) place = index + 1
+    places.set(row.address, place)
+    previous = fraction
+  }
+  return places
+}

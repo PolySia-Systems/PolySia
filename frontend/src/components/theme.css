@@ -21,6 +21,10 @@
 :root {
   --base-white: #fff;
   --base-mist: #f7f9fc;
+  --base-pale: #f1f6fe;
+  --base-dusk: #1b222f;
+  --base-sky: #649eff;
+  --base-cobalt: #346de1;
   --base-silver: #9ba8ba;
   --base-slate: #536177;
   --base-cloud: #f4f7fb;
@@ -34,6 +38,7 @@
   --base-midnight: #0e1117;
   --base-charcoal: #151a22;
   --base-blue-700: #1c54ca;
+  --base-blue-675: #245bd3;
   --base-blue-650: #3266e4;
   --base-blue-300: #77aaff;
   --base-blue-950: #07142b;
@@ -47,10 +52,14 @@
   --base-rose-300: #ff7786;
   --base-amber-800: #884c0c;
   --base-amber-300: #f9bb4a;
-  --base-pastel: 0.92 0.076;
-  --base-saturated: 0.39 0.105;
-  --base-deep: 0.29 0.09;
-  --base-bright: 0.87 0.15;
+  --base-pastel: 0.92 0.095;
+  --base-saturated: 0.34 0.145;
+  --base-deep: 0.255 0.105;
+  --base-bright: 0.915 0.115;
+  --base-chroma: 0.64 0.205;
+  --base-ambient: 0 12px 40px #18305522, 0 3px 6px #1830550a;
+  --base-shadow: 0 12px 40px #0005, 0 2px 6px #0002;
+  --base-gutter: clamp(1.625rem, 1.9vw, 2.25rem);
   --base-sans: "Inter Variable", sans-serif;
   --base-heading: clamp(1.5rem, 1.86vw, 2rem);
   --base-small: 0.8125rem;
@@ -58,6 +67,8 @@
   --base-36: 2.25rem;
   --base-44: 2.75rem;
   --base-adaptive: calc(8vh - 1rem);
+  --base-comparison: 7svh;
+  --base-65: 4.0625rem;
   --base-54: 3.375rem;
   --base-62: 3.875rem;
   --base-22: 1.375rem;
@@ -83,6 +94,9 @@
   --caption: var(--base-small);
   --compact: var(--base-caption);
   --heading-size: var(--base-heading);
+  --gutter: var(--base-gutter);
+  --comparison-height: var(--base-65);
+  --comparison-fit: var(--base-comparison);
   --target: var(--base-44);
   --record-height: var(--base-36);
   --adaptive-row-height: var(--base-adaptive);
@@ -102,6 +116,11 @@
   --overlay: var(--base-white);
   --scrim: var(--base-black);
   --action: var(--base-blue-650);
+  --command: var(--base-blue-700);
+  --action-hover: var(--base-blue-675);
+  --hover: var(--base-pale);
+  --selection: var(--base-white);
+  --accent-blue: var(--base-cobalt);
   --action-ink: var(--base-white);
   --primary: var(--base-blue-700);
   --primary-foreground: var(--base-white);
@@ -125,6 +144,8 @@
   --tint: var(--base-pastel);
   --tint-ink: var(--base-saturated);
   --elevation: var(--base-soft);
+  --floating: var(--base-ambient);
+  --tint-mid: var(--base-chroma);
 }
 .dark {
   color-scheme: dark;
@@ -132,6 +153,11 @@
   --foreground: var(--base-frost);
   --body-ink: var(--base-night-ink);
   --control: var(--base-coal);
+  --command: var(--base-blue-650);
+  --hover: var(--base-dusk);
+  --selection: var(--base-dark-line);
+  --accent-blue: var(--base-sky);
+  --floating: var(--base-shadow);
   --divider: var(--base-dark-line);
   --surface: var(--base-night);
   --overlay: var(--base-charcoal);
@@ -159,10 +185,17 @@
 /* Independent component decisions. Resolve the roles for each theme. */
 :root,
 .dark {
+  --part-comparison-fit: clamp(
+    var(--dense-row-height),
+    var(--comparison-fit),
+    var(--comparison-height)
+  );
+  --part-control-gutter: calc((var(--target) - var(--record-height)) / 2);
+  --part-selected-fill: var(--selection);
   --part-nav-current: var(--primary);
   --part-sidebar: var(--surface);
   --part-sidebar-active: var(--picked);
-  --part-button-fill: var(--primary);
+  --part-button-fill: var(--command);
   --part-control-curve: var(--radius);
   --part-control-pressed: 0 1px 3px var(--border);
   --part-card-curve: calc(var(--radius) * 1.25);
@@ -182,6 +215,15 @@
 }
 
 @theme inline {
+  --color-hover: var(--hover);
+  --color-selection: var(--part-selected-fill);
+  --color-accent-blue: var(--accent-blue);
+  --color-action-hover: var(--action-hover);
+  --shadow-floating: var(--floating);
+  --spacing-gutter: var(--gutter);
+  --spacing-face-inset: var(--part-control-gutter);
+  --spacing-comparison-fit: var(--part-comparison-fit);
+  --spacing-comparison-row: var(--comparison-height);
   --color-action: var(--action);
   --color-body: var(--body-ink);
   --color-control: var(--control);
@@ -191,6 +233,7 @@
   --spacing-sidebar: var(--sidebar-width);
   --color-action-ink: var(--action-ink);
   --color-avatar: oklch(var(--tint) var(--hue));
+  --color-avatar-sky: oklch(var(--tint-mid) var(--hue));
   --color-avatar-foreground: oklch(var(--tint-ink) var(--hue));
   --color-nav-current: var(--part-nav-current);
   --color-sidebar: var(--part-sidebar);
@@ -227,7 +270,7 @@
   --color-border: var(--border);
   --color-destructive: var(--destructive);
   --color-accent-foreground: var(--foreground);
-  --color-accent: var(--muted);
+  --color-accent: var(--hover);
   --color-muted-foreground: var(--muted-foreground);
   --color-muted: var(--muted);
   --color-primary-foreground: var(--primary-foreground);
@@ -252,6 +295,7 @@
   body {
     -webkit-font-smoothing: antialiased;
     @apply bg-background text-body text-sm tabular-nums;
+    font-weight: 450;
     letter-spacing: -0.013em;
     font-feature-settings: "cv05" 1;
   }
@@ -265,6 +309,9 @@
     outline: 2px solid var(--primary);
     outline-offset: 2px;
   }
+  :where(button, a, [role="combobox"]) > svg[stroke="currentColor"] {
+    stroke-width: 1.7;
+  }
   h1,
   h2,
   h3 {
@@ -272,6 +319,10 @@
     font-weight: 640;
     line-height: 1.2;
     text-wrap: balance;
+  }
+  h3 {
+    font-size: 0.9375rem;
+    letter-spacing: -0.02em;
   }
   h1 {
     font-size: var(--heading-size);

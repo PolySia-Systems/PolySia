@@ -15,7 +15,7 @@ import { policies } from "@/domain/strategy"
 import { MetricValue, PriceComparison, QuoteCost } from "@/financial/values"
 import { Identity, WalletAddress, WalletReference } from "@/financial/identity"
 import { observationTime, providerTime } from "@/platform/format/time"
-import { ArrowRight, ScanLine, Check } from "lucide-react"
+import { ArrowRight, ScanLine, Check, SlidersHorizontal, Wallet } from "lucide-react"
 
 const outcomes = {
   observed_fit: "Observed fit",
@@ -101,7 +101,7 @@ export function Assessment({ state: s, children }: { state: BuilderState; childr
       tabIndex={-1}
       className={
         budget
-          ? "grid content-start gap-2 overflow-visible bg-surface p-3 shadow-none @min-[49rem]:row-span-2"
+          ? "grid content-start gap-2 overflow-visible bg-surface p-4 shadow-none @min-[49rem]:row-span-2"
           : "grid gap-1 overflow-visible rounded-none border-x-0 border-b-0 shadow-none pt-3"
       }
     >
@@ -169,8 +169,11 @@ export function Assessment({ state: s, children }: { state: BuilderState; childr
   return (
     <section className="min-w-0 grid gap-5">
       <div ref={budgetGroup} className="grid gap-2 @min-[49rem]:gap-3 min-w-0 @container">
-        <div className="flex items-center justify-between gap-2 flex-wrap">
-          <h2 className="text-base">{budget ? "Budget check" : "Copy settings"}</h2>
+        <div className="flex items-center justify-between gap-2 flex-wrap border-b">
+          <h2 className="flex gap-2 min-h-target items-center text-sm tracking-tight text-primary border-b-2 border-primary">
+            <SlidersHorizontal aria-hidden className="size-4" />
+            {budget ? "Budget check" : "Copy settings"}
+          </h2>
           {s.single ? (
             <Identity
               compact
@@ -183,7 +186,7 @@ export function Assessment({ state: s, children }: { state: BuilderState; childr
             </p>
           ) : (
             <Button
-              variant="outline"
+              variant="default"
               type="button"
               onClick={
                 s.wallets.some((w) => w.visible)
@@ -191,7 +194,7 @@ export function Assessment({ state: s, children }: { state: BuilderState; childr
                   : () => s.discover()
               }
             >
-              Choose wallet
+              <Wallet aria-hidden /> Choose wallet
             </Button>
           )}
         </div>
@@ -317,12 +320,12 @@ export function Assessment({ state: s, children }: { state: BuilderState; childr
             Return to {s.request.origin.toLowerCase()} · {s.request.picks.length}
           </Button>
         )}
-        <div className="grid gap-3 @min-[49rem]:grid-rows-[auto_1fr] @min-[49rem]:grid-cols-[minmax(0,1.08fr)_minmax(0,1fr)] @min-[49rem]:gap-6 items-start">
+        <div className="grid gap-3 @min-[49rem]:grid-rows-[auto_1fr] @min-[49rem]:grid-cols-[minmax(0,1.12fr)_minmax(0,1fr)] @min-[49rem]:gap-x-6 items-start">
           <Card
             className={
               budget
                 ? "order-2 overflow-visible rounded-none border-0 shadow-none @min-[49rem]:col-start-1"
-                : "overflow-visible shadow-none @max-[49rem]:border-0 @min-[49rem]:col-start-2 @min-[49rem]:row-start-1 @min-[49rem]:bg-surface @min-[49rem]:px-3 @min-[49rem]:py-2 " +
+                : "overflow-visible shadow-none @max-[49rem]:border-0 @min-[49rem]:col-start-2 @min-[49rem]:row-start-1 @min-[49rem]:bg-surface @min-[49rem]:px-4 @min-[49rem]:py-2 " +
                   (s.rulesOpen ? "" : "@min-[49rem]:sticky @min-[49rem]:top-3")
             }
           >
@@ -351,7 +354,7 @@ export function Assessment({ state: s, children }: { state: BuilderState; childr
                 className={
                   budget
                     ? "grid gap-3 @min-[49rem]:grid-cols-[minmax(0,1.08fr)_minmax(0,1fr)] @min-[49rem]:gap-x-6 items-start"
-                    : "gap-3"
+                    : "gap-2.5"
                 }
               >
                 <div className="grid gap-3 min-w-0">
@@ -403,7 +406,7 @@ export function Assessment({ state: s, children }: { state: BuilderState; childr
                         })
                       }
                     />
-                    <FieldDescription className="col-span-full" id="plan-note">
+                    <FieldDescription className="col-span-full text-caption" id="plan-note">
                       {input.revision
                         ? "Opened from draft revision " + input.revision + "."
                         : "Started with workspace defaults of " +

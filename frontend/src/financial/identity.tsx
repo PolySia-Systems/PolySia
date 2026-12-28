@@ -18,22 +18,32 @@ function WalletMark({ seed }: { seed: number }) {
       fill="currentColor"
     >
       <defs>
-        <linearGradient id={sky} x1="0" x2="0.35" y1="0" y2="1">
-          <stop offset="0" stopColor="currentColor" stopOpacity=".10" />
-          <stop offset="1" stopColor="currentColor" stopOpacity=".74" />
-        </linearGradient>
+        <radialGradient id={sky} cx={x / 36} cy={y / 36} r=".78">
+          <stop offset="0" stopColor="currentColor" stopOpacity=".92" />
+          <stop offset=".55" className="text-avatar-sky" stopColor="currentColor" />
+          <stop offset="1" className="text-avatar-sky" stopColor="currentColor" stopOpacity=".08" />
+        </radialGradient>
       </defs>
       <rect width="36" height="36" fill={"url(#" + sky + ")"} />
+      <path d="M12 4l.6 1.8 1.8.6-1.8.6-.6 1.8-.6-1.8-1.8-.6 1.8-.6Z" opacity=".8" />
+      <circle cx="23" cy="5" r=".7" opacity=".8" />
+      <circle cx="6" cy="13" r=".65" />
       {pattern === 0 ? (
         <>
           <path d="M-1 27L9 16L13 19L21 6L38 27V36H0Z" className="fill-avatar" />
           <path d="M12 21L21 6L29 16L23 14L21 17L18 14Z" />
           <path d="M0 26L9 16L13 19L9 18Z" />
-          <circle cx="9" cy="10" r="3" />
+          <path
+            d="M0 30L9 16L7 24L13 19L10 28L21 6L20 21L23 16L31 31Z"
+            className="fill-avatar-sky"
+            opacity=".37"
+          />
+          <circle cx="8" cy="10" r="2" />
         </>
       ) : pattern === 1 ? (
         <>
           <circle cx={x} cy={y + 4} r="9" />
+          <path d="M1 14H35M0 16H36" strokeWidth=".6" className="stroke-avatar" opacity=".32" />
           <path className="fill-avatar" d="M0 18Q6 16 15 20T36 17V36H0Z" />
           {[21, 25, 29].map((v) => (
             <path key={v} stroke="currentColor" fill="none" d={"M0 " + v + "q8 -3 16 0t21 -2"} />
@@ -86,12 +96,12 @@ function WalletMark({ seed }: { seed: number }) {
         </>
       ) : pattern === 8 ? (
         <>
-          <circle cx="18" cy="18" r="12" />
-          <path d="M2 19Q20 11 34 21Q14 30 2 19" className="fill-avatar" />
+          <circle cx={x} cy="14" r="9" />
+          <path className="fill-avatar" d="M0 18Q9 15 18 18T36 18V36H0Z" />
           <path
-            d="M2 18Q18 14 34 19M3 21Q20 17 33 22M4 24Q17 20 31 25"
+            d="M0 19Q10 16 18 19T36 19M3 22Q9 20 18 22T33 22M6 25Q11 24 18 25T30 25M9 28Q14 27 18 28T28 28"
             stroke="currentColor"
-            strokeWidth="1.25"
+            strokeWidth="1"
             fill="none"
           />
         </>
@@ -138,12 +148,12 @@ export function Identity({
   // Mix both halves so related addresses are less likely to share the same tint.
   const hue = ((seed ^ (seed >>> 16)) >>> 0) % 360
   return (
-    <span className="flex items-center min-w-0 gap-2.5 @max-[82rem]:gap-2">
+    <span className="flex items-center min-w-0 gap-2.5 @max-[75rem]:gap-2">
       <Avatar
         aria-hidden="true"
         className={
           compact
-            ? "size-[2.125rem] text-compact @max-[82rem]:size-[1.875rem] @max-[36rem]:size-7 " +
+            ? "size-[2.125rem] text-compact @max-[75rem]:size-[1.875rem] @max-[36rem]:size-7 " +
               (nameOnly || showMark ? "@max-[18rem]:hidden" : "@max-[26rem]:hidden")
             : "size-[2.625rem] text-base @max-[18rem]:hidden"
         }
@@ -160,7 +170,7 @@ export function Identity({
           title={name}
           className={
             compact
-              ? "truncate @max-[18rem]:whitespace-normal @max-[18rem]:wrap-anywhere font-[570] tracking-[-.012em] @min-[36rem]:@max-[82rem]:text-caption"
+              ? "truncate @max-[18rem]:whitespace-normal @max-[18rem]:wrap-anywhere text-foreground font-[585] tracking-[-.012em] @min-[36rem]:text-caption @min-[75rem]:text-sm"
               : "wrap-anywhere text-lg font-semibold tracking-tight"
           }
         >
@@ -172,7 +182,10 @@ export function Identity({
             <WalletReference address={row.address} wallets={wallets} />
           ) : (
             name !== shortAddress(row.address) && (
-              <span dir="ltr" className="font-mono text-xs text-muted-foreground wrap-anywhere">
+              <span
+                dir="ltr"
+                className="font-mono text-xs font-normal text-muted-foreground wrap-anywhere"
+              >
                 {shortAddress(row.address)}
               </span>
             )

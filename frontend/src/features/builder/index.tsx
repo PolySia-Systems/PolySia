@@ -1,3 +1,4 @@
+import { PageHeading } from "@/workspace/page-tools"
 import { TraderTiming } from "@/workspace/copy-progress"
 import { DraftReference } from "./ui/terms"
 import { ItemGroup, Item, ItemContent, ItemActions } from "@/components/ui/item"
@@ -5,7 +6,15 @@ import { RuleSummary } from "./ui/rules"
 import { formatDecimal } from "@/financial/decimal"
 import { utc } from "@/platform/format/time"
 import { useLayoutEffect, useRef, useState } from "react"
-import { ArrowLeft, Plus, FlaskConical, LockKeyhole, FilePenLine } from "lucide-react"
+import {
+  ArrowLeft,
+  Plus,
+  FlaskConical,
+  LockKeyhole,
+  FilePenLine,
+  Files,
+  Wallet,
+} from "lucide-react"
 import type { Target } from "@/domain/target"
 import { Alert } from "@/components/ui/alert"
 import { focusHeading, useReviewFocus } from "@/components/controls"
@@ -115,12 +124,10 @@ export default function Builder({
   }
   return (
     <>
-      <div className="flex items-center flex-wrap justify-between gap-2 mb-4">
+      <div className="flex items-center flex-wrap justify-between gap-2 mb-3">
         <div>
-          <h1 ref={title} tabIndex={-1} className="text-page-heading">
-            Strategy Builder
-          </h1>
-          <p className="mt-1 text-sm text-muted-foreground">
+          <PageHeading headingRef={title} title="Strategy Builder" />
+          <p className="mt-1 text-caption text-muted-foreground">
             Predictions · Simulated USD · Inactive drafts
           </p>
         </div>
@@ -130,6 +137,7 @@ export default function Builder({
             className="text-primary tabular-nums"
             onClick={() => document.getElementById("saved-drafts")?.focus()}
           >
+            <Files aria-hidden />
             Saved drafts ({state.drafts.length})
           </Button>
           <Button variant="outline" onClick={onReturn}>
@@ -189,11 +197,14 @@ export default function Builder({
           as="section"
           id="saved-drafts"
           tabIndex={-1}
-          className="@container min-w-0 text-sm wrap-anywhere"
+          className="@container min-w-0 text-sm wrap-anywhere border-x-0 rounded-none shadow-none"
         >
-          <div className="px-4 pt-2 pb-3 bg-surface">
+          <div className="pt-2 pb-3">
             <div className="flex flex-wrap items-center gap-2 justify-between">
-              <h2 className="text-base tabular-nums">Saved drafts · {state.drafts.length}</h2>
+              <h2 className="flex items-center gap-2 text-base tabular-nums">
+                <Files className="size-4 text-primary" aria-hidden />
+                Saved drafts · {state.drafts.length}
+              </h2>
               <Button variant="ghost" disabled={state.busy} onClick={() => state.open()}>
                 <Plus data-icon="inline-start" /> New draft
               </Button>
@@ -220,7 +231,7 @@ export default function Builder({
                   d.address,
                   d.id,
                 ].join(" · ")}
-                className="grid border-t px-4 pt-4 pb-2 focus-within:bg-surface"
+                className="grid border-t px-3 pt-4 pb-2 hover:bg-surface focus-within:bg-surface"
               >
                 <ItemContent className="gap-2">
                   <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2 @max-[19rem]:grid-cols-1">
@@ -329,14 +340,15 @@ export default function Builder({
             ))}
           </ItemGroup>
         </Card>
-        <Card as="section" className="min-w-0 text-sm">
-          <div className="px-4 pt-2 pb-3 bg-surface">
+        <Card as="section" className="min-w-0 text-sm border-x-0 rounded-none shadow-none">
+          <div className="pt-2 pb-3">
             <h2
-              className="text-base flex items-center min-h-target"
+              className="text-base flex items-center gap-2 min-h-target"
               id="saved-wallets"
               tabIndex={-1}
             >
-              Saved Predictions wallets
+              <Wallet className="size-4 text-primary shrink-0" aria-hidden /> Saved Predictions
+              wallets
             </h2>
             <p className="text-caption text-muted-foreground">Choose the wallet for this draft.</p>
           </div>

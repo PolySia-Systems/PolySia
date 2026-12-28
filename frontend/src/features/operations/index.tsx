@@ -2,8 +2,7 @@ import type { VisitLink } from "@/workspace/navigation"
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible"
 import { ExactEvidence } from "@/financial/report"
 import { utc } from "@/platform/format/time"
-import { Card } from "@/components/ui/card"
-import { CircleHelp, CircleCheck, ShieldAlert, RefreshCw } from "lucide-react"
+import { CircleHelp, CircleCheck, ShieldAlert, RefreshCw, Radio, Server, Globe } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Alert } from "@/components/ui/alert"
 import { nextAction } from "@/domain/signals"
@@ -63,14 +62,16 @@ export default function Operations({
                     : "Application ready"
   return (
     <div className="grid gap-4 wrap-anywhere">
-      <div className="flex items-center justify-between flex-wrap gap-3">
+      <div className="flex items-center justify-between flex-wrap gap-3 border-b pb-3">
         <div>
-          <p className="text-sm text-muted-foreground mb-1">
+          <p className="text-caption text-muted-foreground mb-1">
             Operations · {health?.environment ?? "Workspace unknown"}
           </p>
           <h1 className="text-page-heading">{issue}</h1>
           {!checkProgress && (
-            <p className="text-sm text-muted-foreground mt-1">Check worker scans separately.</p>
+            <p className="text-caption text-muted-foreground mt-1">
+              Check worker scans separately.
+            </p>
           )}
         </div>
         <Button
@@ -133,10 +134,11 @@ export default function Operations({
           before making changes.
         </Alert>
       )}
-      <div className="grid grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] @max-[48rem]:grid-cols-1 gap-4">
+      <div className="grid grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] @max-[48rem]:grid-cols-1 gap-6">
         <div className="grid gap-4 text-sm min-w-0 content-start">
-          <Card as="section" className="grid gap-2 p-4">
-            <h2 className="border-b pb-3 text-base">
+          <section className="grid gap-2">
+            <h2 className="flex gap-2 items-center text-base">
+              <Server aria-hidden className="size-4 shrink-0 text-primary" />
               {health && !s.health.error && !s.moved
                 ? health.live_enabled
                   ? "Live available · Check account permissions"
@@ -148,7 +150,7 @@ export default function Operations({
             <div className="flex flex-wrap gap-x-4 gap-y-1 items-baseline justify-between tabular-nums">
               <p>
                 {s.health.error ? "Last known revision" : "Running revision"} ·{" "}
-                <bdi className="font-medium">
+                <bdi className="font-mono font-medium text-caption">
                   {health?.release.source_revision?.slice(0, 12) ?? "Unknown"}
                 </bdi>
                 {health?.release.version && <> · v{health.release.version}</>}
@@ -178,20 +180,25 @@ export default function Operations({
                 </CollapsibleContent>
               </Collapsible>
             )}
-            <div className="grid gap-1 border-t pt-2 justify-items-start">
-              <p>
-                Account controls require separate access. Check open commitments before stopping a
-                service.
-              </p>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-caption text-muted-foreground">
+              <div className="flex-1 min-w-[min(100%,16rem)]">
+                <p>
+                  Account controls require separate access. Check open commitments before stopping a
+                  service.
+                </p>
+              </div>
               {!s.moved && <a {...wallets}>Review controls in Accounts</a>}
             </div>
-          </Card>
-          <Card as="section" className="grid gap-2 p-4">
-            <h2 className="border-b pb-3 text-base">Supervised reading</h2>
+          </section>
+          <section className="grid gap-2 border-t pt-4">
+            <h2 className="flex items-center gap-2 text-base">
+              <Radio aria-hidden className="size-4 text-primary" />
+              Supervised reading
+            </h2>
             {verified ? (
               <>
-                <p className="font-medium tabular-nums">
-                  <strong className="text-xl tracking-tight">
+                <p className="text-caption text-muted-foreground tabular-nums">
+                  <strong className="text-2xl tracking-tight font-semibold text-foreground">
                     {slots.occupied} of {slots.limit}
                   </strong>{" "}
                   reader slots in use
@@ -204,6 +211,7 @@ export default function Operations({
                 {slots.holders.map((h) => (
                   <Button
                     variant="record"
+                    className="rounded-none border-x-0 bg-transparent hover:bg-surface py-3 px-2"
                     key={h.target}
                     id={s.unconfirmed?.includes(h) ? undefined : "row-" + h.target}
                     onClick={() => inspect(h)}
@@ -256,7 +264,7 @@ export default function Operations({
                 </p>
               </CollapsibleContent>
             </Collapsible>
-          </Card>
+          </section>
           <ExactEvidence
             title="Investigate & export diagnostics"
             value={s.summary}
@@ -270,10 +278,13 @@ export default function Operations({
             </p>
           </ExactEvidence>
         </div>
-        <div className="grid gap-4 text-sm content-start min-w-0">
-          <Card as="section" className="p-4 grid gap-2">
-            <h2 className="border-b pb-3 text-base">Server connection</h2>
-            <p className="flex items-center gap-2 font-semibold">
+        <div className="grid gap-4 text-sm content-start min-w-0 @min-[48rem]:border-s @min-[48rem]:ps-6">
+          <section className="grid gap-2">
+            <h2 className="flex items-center gap-2 text-base">
+              <Globe aria-hidden className="size-4 text-primary" />
+              Server connection
+            </h2>
+            <p className="flex items-center gap-2 font-semibold text-lg tracking-tight">
               <Icon
                 aria-hidden
                 className={s.fresh && geo?.blocked ? "size-5 text-warning" : "size-5 text-primary"}
@@ -286,7 +297,7 @@ export default function Operations({
                   ? "Checking…"
                   : "Unknown"}
             </p>
-            <p>
+            <p className="text-muted-foreground text-caption">
               Polymarket checks the server’s outgoing connection. This grants no authority to open
               or close positions.
             </p>
@@ -317,7 +328,7 @@ export default function Operations({
                 </Button>
               </CollapsibleContent>
             </Collapsible>
-          </Card>
+          </section>
           {!s.moved && <Limits control={s.limits} />}
           {installed && active && !s.moved && <PrivateEvidence state={s} />}
           {installed && active && !s.moved && (

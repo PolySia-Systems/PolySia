@@ -1,4 +1,6 @@
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible"
+import type { VisitLink } from "@/workspace/navigation"
+import { PageHeading } from "@/workspace/page-tools"
 import { walletSet } from "@/domain/wallet"
 import { WalletAddress, WalletReference } from "@/financial/identity"
 import { MetricValue } from "@/financial/values"
@@ -8,7 +10,15 @@ import { Card } from "@/components/ui/card"
 import { useControlActivity, type ControlActivity } from "./state/use-controls"
 import { ControlNotices } from "@/workspace/control-notices"
 import { useRef, useState } from "react"
-import { ArrowLeft, ArrowRight, RefreshCw, Radio } from "lucide-react"
+import {
+  ArrowLeft,
+  ArrowRight,
+  RefreshCw,
+  Radio,
+  History,
+  FlaskConical,
+  TriangleAlert,
+} from "lucide-react"
 import {
   ExportReport,
   OfflineReport,
@@ -22,7 +32,6 @@ import { Button } from "@/components/ui/button"
 import { ReadFailure, EmptyPage, Pages, focusHeading } from "@/components/controls"
 import { InputField } from "@/components/ui/field"
 import { ItemGroup, Item } from "@/components/ui/item"
-import { TriangleAlert } from "lucide-react"
 import { Alert } from "@/components/ui/alert"
 import { dailyEquity, entryStatus, independentStatus } from "@/domain/run"
 import { exitLabel, sizeLabel } from "@/domain/strategy"
@@ -37,7 +46,11 @@ import {
 import { Controls } from "./ui/controls"
 import { Journal } from "./ui/journal"
 
-function Directory({ open, ...restore }: Browse & { open: (id: string) => void }) {
+function Directory({
+  open,
+  builder,
+  ...restore
+}: Browse & { builder?: VisitLink; open: (id: string) => void }) {
   const paging = usePage(restore)
   const { text, filter, lookup, exactId } = paging
   const filterInput = useRef<HTMLInputElement>(null)
@@ -47,12 +60,13 @@ function Directory({ open, ...restore }: Browse & { open: (id: string) => void }
   const matches = data?.runs.filter((r) =>
     [r.leader, r.name, r.id].some((value) => value.toLowerCase().includes(lookup))
   )
+  const gaps = matches?.filter((row) => row.gap || row.interrupted_ms !== undefined).length
   return (
     <div className="grid gap-3 @container wrap-anywhere">
-      <div className="flex flex-wrap gap-3 justify-between items-end">
+      <div className="flex flex-wrap gap-3 justify-between items-center">
         <div className="grid gap-1">
-          <h1 className="text-page-heading">Independent Shadow</h1>
-          <p className="text-sm text-muted-foreground">
+          <PageHeading title="Independent Shadow" count={matches?.length} />
+          <p className="text-caption text-muted-foreground">
             Separate cash per simulation · Open a run to review activity and controls.
           </p>
         </div>
@@ -60,7 +74,7 @@ function Directory({ open, ...restore }: Browse & { open: (id: string) => void }
           ref={filterInput}
           name="run-filter"
           label="Filter this page"
-          containerClass="w-full @min-[49rem]:w-72 text-sm gap-1"
+          containerClass="w-full @min-[49rem]:w-72 text-caption gap-1"
           type="search"
           placeholder="Name, run ID or wallet"
           value={text}
@@ -76,18 +90,30 @@ function Directory({ open, ...restore }: Browse & { open: (id: string) => void }
           retry={() => list.refetch({ cancelRefetch: false })}
         />
       )}
-      <p
-        id="independent-results"
-        tabIndex={-1}
-        role="status"
-        className="text-sm text-muted-foreground empty:hidden"
-      >
-        {list.isPending
-          ? "Reading simulations…"
-          : data && !list.error
-            ? matches?.length + " matching simulations on this page"
-            : "Simulations unavailable"}
-      </p>
+      <div className="flex flex-wrap gap-x-4 gap-y-1 items-center border-b">
+        <h2 className="flex gap-2 items-center text-sm text-primary tracking-tight min-h-12 border-b-2 border-primary">
+          <History aria-hidden className="size-4" />
+          Runs
+        </h2>
+        <p
+          id="independent-results"
+          tabIndex={-1}
+          role="status"
+          className="text-caption text-muted-foreground empty:hidden tabular-nums"
+        >
+          {list.isPending
+            ? "Reading simulations…"
+            : data && !list.error
+              ? matches?.length + " matching simulations on this page"
+              : "Simulations unavailable"}
+        </p>
+        {!!gaps && !list.error && (
+          <span className="inline-flex items-center gap-1.5 ms-auto text-caption font-medium text-warning">
+            <TriangleAlert aria-hidden className="size-4" />
+            {gaps} with interrupted reads or coverage gaps
+          </span>
+        )}
+      </div>
       {data && !list.error && !list.isFetching && !matches?.length && (
         <EmptyPage
           records={data.runs.length}
@@ -100,6 +126,14 @@ function Directory({ open, ...restore }: Browse & { open: (id: string) => void }
           title="No simulations yet"
         >
           Open a saved draft in Builder to review it.
+          {builder && (
+            <span className="flex justify-center mt-3">
+              <a {...builder}>
+                <FlaskConical aria-hidden />
+                Open Builder
+              </a>
+            </span>
+          )}
         </EmptyPage>
       )}
       {exactId && !list.error && !list.isPending && !matches?.some((r) => r.id === lookup) && (
@@ -113,10 +147,10 @@ function Directory({ open, ...restore }: Browse & { open: (id: string) => void }
         </Button>
       )}
       {!!matches?.length && (
-        <Card className="overflow-clip gap-0 [--columns:minmax(0,2.3fr)_minmax(0,1fr)_minmax(0,1.2fr)_8.5rem_1.25rem]">
+        <Card className="overflow-clip border-x-0 border-t-0 rounded-none shadow-none gap-0 [--columns:minmax(0,2.3fr)_minmax(0,1fr)_minmax(0,1.2fr)_8.5rem_1.25rem]">
           <div
             aria-hidden
-            className="hidden @min-[55rem]:grid grid-cols-(--columns) gap-3 bg-surface px-4 py-2.5 text-compact font-medium text-muted-foreground border-b"
+            className="hidden @min-[55rem]:grid grid-cols-(--columns) gap-3 bg-muted px-4 py-2.5 text-compact font-medium text-muted-foreground border-b"
           >
             <span>Simulation and run ID</span>
             <span>Source &amp; leader</span>
@@ -133,11 +167,11 @@ function Directory({ open, ...restore }: Browse & { open: (id: string) => void }
                     variant="plain"
                     id={"row-" + r.id}
                     onClick={() => open(r.id)}
-                    className="w-full grid text-start grid-cols-[1fr_auto] @min-[55rem]:grid-cols-(--columns) gap-x-3 gap-y-1 px-4 py-3 text-sm font-normal hover:bg-muted focus-visible:-outline-offset-2 whitespace-normal tabular-nums"
+                    className="w-full min-h-row grid text-start grid-cols-[minmax(0,1fr)_auto] @min-[55rem]:grid-cols-(--columns) gap-x-3 gap-y-1 px-4 py-3 text-sm font-normal hover:bg-muted focus-visible:-outline-offset-2 whitespace-normal tabular-nums"
                   >
                     <span className="grid gap-1 min-w-0">
                       <strong className="font-semibold">{r.name}</strong>
-                      <bdi className="text-caption text-muted-foreground">Run {r.id}</bdi>
+                      <bdi className="text-xs font-mono text-muted-foreground">Run {r.id}</bdi>
                     </span>
                     <span className="grid gap-1 min-w-0 col-start-1 @min-[55rem]:col-auto">
                       <span>
@@ -150,7 +184,7 @@ function Directory({ open, ...restore }: Browse & { open: (id: string) => void }
                       </span>
                     </span>
                     <span className="grid gap-1 col-start-1 @min-[55rem]:col-auto">
-                      <strong className="justify-self-start rounded-md border bg-surface px-2 py-0.5 text-caption font-medium">
+                      <strong className="justify-self-start text-caption font-medium text-body">
                         {entryStatus(r.paused, warning)}
                       </strong>
                       {warning && (
@@ -326,7 +360,7 @@ function Detail({ id, activity }: { id: string; activity: ControlActivity }) {
       </div>
       <Card
         as="section"
-        className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_minmax(0,1fr)] @max-[49rem]:grid-cols-1 @min-[49rem]:divide-x @max-[49rem]:divide-y [&>div]:p-4 @max-[36rem]:[&>div]:p-3 [&>div]:content-center"
+        className="grid border-x-0 rounded-none shadow-none grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_minmax(0,1fr)] @max-[49rem]:grid-cols-1 @min-[49rem]:divide-x @max-[49rem]:divide-y [&>div]:p-4 @max-[36rem]:[&>div]:p-3 [&>div]:content-center"
       >
         <div>
           <p className="text-sm font-medium text-muted-foreground">
@@ -523,6 +557,7 @@ function Detail({ id, activity }: { id: string; activity: ControlActivity }) {
   )
 }
 export default function Independent({
+  builder,
   active,
   visit,
   id,
@@ -532,6 +567,7 @@ export default function Independent({
   directory,
   remember,
 }: Browse & {
+  builder?: VisitLink
   active: boolean
   visit: string
   id?: string
@@ -545,7 +581,13 @@ export default function Independent({
       <ControlNotices activity={activity} visible={id} mode="Independent" open={open} />
       {active &&
         (!id ? (
-          <Directory key={visit} open={open} directory={directory} remember={remember} />
+          <Directory
+            key={visit}
+            builder={builder}
+            open={open}
+            directory={directory}
+            remember={remember}
+          />
         ) : (
           <div>
             <Button variant="ghost" className="mb-3" onClick={back}>

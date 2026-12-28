@@ -173,6 +173,13 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
   function link(tool: Destination, id = "review-" + tool) {
     return destinationLink(destinationUrl(tool), id, () => navigate(tool, undefined, id))
   }
+  function simulationLinks(directory: "shared" | "independent") {
+    return {
+      back,
+      origin,
+      builder: shield ? undefined : link("builder", directory + "-create"),
+    }
+  }
   const open = (intent?: Target) => navigate("builder", intent)
   if (
     settings.isPending &&
@@ -268,8 +275,7 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
             active={shared}
             id={shared ? run : undefined}
             open={openShared}
-            back={back}
-            origin={origin}
+            {...simulationLinks("shared")}
           />
         </Surface>
       )}
@@ -282,8 +288,7 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
             active={independent}
             id={independent ? run : undefined}
             open={openRun}
-            origin={origin}
-            back={back}
+            {...simulationLinks("independent")}
           />
         </Surface>
       )}

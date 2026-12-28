@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react"
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import {
   TableProperties,
   LayoutGrid,
@@ -11,7 +11,6 @@ import {
   ArrowDown,
   Pin,
   PinOff,
-  SlidersHorizontal,
   X,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -62,9 +61,18 @@ function QuestionMenu({
 }) {
   const hasStudy = boards.some((b) => b.discovery?.buyers.some((buyer) => buyer.study))
   type View = Question | "overview"
-  const options = {
+  const mainViews = {
     ...(toolbar && { overview: "Overview" }),
-    ...questions,
+    copy: questions.copy,
+    risk: questions.risk,
+    all: questions.all,
+  }
+  // The wide toolbar exposes additional presets in Advanced. Keep the compact
+  // menu complete so layout changes never take an open choice away.
+  const options = {
+    ...mainViews,
+    trader: questions.trader,
+    personal: questions.personal,
     ...((hasStudy || columns.question === "study") && { study: "Test simulation" }),
   }
   const extended = "study" in options
@@ -122,14 +130,17 @@ function QuestionMenu({
           aria-hidden
           className={
             "absolute pointer-events-none size-0 " +
-            (extended ? "@min-[78rem]:w-px" : "@min-[69rem]:w-px")
+            (extended ? "@min-[83rem]:w-px" : "@min-[71rem]:w-px")
           }
         />
       )}
       {toolbar && wide ? (
         <Segments<View>
           label="Research view"
-          className="bg-transparent p-0 gap-0.5"
+          className={
+            "bg-transparent p-0 me-auto " +
+            (toolbar.advanced ? "gap-x-4 @min-[80rem]:gap-x-5" : "gap-x-[1.375rem]")
+          }
           icons={{
             overview: <LayoutGrid aria-hidden />,
             all: <TableProperties aria-hidden />,
@@ -139,8 +150,8 @@ function QuestionMenu({
             personal: <Columns3 aria-hidden />,
             study: <FlaskConical aria-hidden />,
           }}
-          itemClassName="text-caption! gap-1.5 px-2 text-muted-foreground rounded-none border-b-2 border-transparent data-pressed:border-primary data-pressed:text-primary data-pressed:bg-transparent data-pressed:font-semibold data-pressed:shadow-none! hover:bg-muted"
-          options={options}
+          itemClassName="text-caption! gap-1.5 px-0 text-muted-foreground rounded-none border-b-2 border-transparent data-pressed:border-primary data-pressed:text-primary data-pressed:bg-transparent data-pressed:shadow-none! hover:text-primary [&_svg]:size-[.9375rem]"
+          options={toolbar.advanced ? options : mainViews}
           value={value}
           onChange={choose}
         />
@@ -261,7 +272,9 @@ export function ColumnTools({
   board,
   count,
   mode,
+  children,
 }: {
+  children: ReactNode
   columns: Columns
   board: Board
   count: number
@@ -280,8 +293,9 @@ export function ColumnTools({
       if (t.sort === key || (coverage(key) && !inactive(key)))
         sortOptions[key] = fields[key][0] + (inactive(key) ? " · Inactive" : "")
   return (
-    <div className="flex flex-wrap min-w-0 items-center gap-1 @min-[57rem]:flex-auto">
+    <div className="contents">
       <QuestionMenu toolbar={mode} columns={c} boards={[board]} />
+      {children}
       <Sheet
         open={c.open}
         onOpenChange={(open) => {
@@ -293,15 +307,15 @@ export function ColumnTools({
           render={
             <Button
               variant="ghost"
-              title="Customize"
+              title="Customize columns"
               className={
                 toolbarStyle.field +
-                " before:border before:border-border before:bg-surface @min-[57rem]:ms-auto @max-[57rem]:px-0 @max-[57rem]:size-target"
+                " before:border before:border-divider before:bg-surface @min-[57rem]:px-3 @max-[57rem]:px-0 @max-[57rem]:size-target"
               }
             />
           }
         >
-          <SlidersHorizontal aria-hidden />
+          <Columns3 aria-hidden className="text-muted-foreground" />
           <span className="@max-[57rem]:sr-only">Customize</span>
         </SheetTrigger>
         <SheetContent className="w-full max-w-[38rem]" showCloseButton={!held}>

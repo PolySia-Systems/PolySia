@@ -8,7 +8,7 @@ import { Segments, ChoiceMenu, focusHeading, useReviewFocus } from "@/components
 import { Card } from "@/components/ui/card"
 import { allocationNote } from "../model/decision"
 import { Exposure } from "./exposure"
-import { useState } from "react"
+import { useState, type ReactNode } from "react"
 import { Button } from "@/components/ui/button"
 import { ExactEvidence } from "@/financial/report"
 import { Input, Textarea } from "@/components/ui/input"
@@ -25,7 +25,15 @@ import {
 
 const modes = { forward: "Shared Forward", recorded: "Recorded window", tape: "Replay JSON" }
 type Mode = keyof typeof modes
-export function Start({ s, open }: { s: StartState; open: (id: string) => void }) {
+export function Start({
+  s,
+  open,
+  builder,
+}: {
+  s: StartState
+  open: (id: string) => void
+  builder?: ReactNode
+}) {
   const [mode, setMode] = useState<Mode>("forward")
   const [chosen, select] = useState(["", ""])
   const [cash, setCash] = useState("")
@@ -43,6 +51,9 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
   const unsupported = new Set(
     mode === "tape" ? [] : drafts.filter(needsSuppliedReplay).map((d) => d.id)
   )
+  const eligible = drafts.filter(
+    (d) => !unsupported.has(d.id) && (mode !== "forward" || d.policy === "exit_on_later_sale")
+  ).length
   const incompatible = chosen.some((id) => unsupported.has(id))
   const draftLabels = Object.fromEntries(
     drafts.map((d) => [
@@ -129,14 +140,30 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
     void s.review.run({ request, pair: [a, b] as Pair })
   }
   return (
-    <Card as="section" className="grid gap-3 min-w-0 p-4 @max-[24rem]:p-3">
-      <h2 id="shared-start" tabIndex={-1} className="border-b pb-3 text-base scroll-mt-3">
+    <Card
+      as="section"
+      className="@container grid gap-3 min-w-0 p-4 bg-surface shadow-none @max-[24rem]:p-3"
+    >
+      <h2 id="shared-start" tabIndex={-1} className="text-base scroll-mt-3">
         Create a shared simulation
       </h2>
-      <p className="text-muted-foreground">
+      <p className="text-caption text-muted-foreground">
         Two saved drafts draw from one pool of simulated USD. Separate independent runs are
         excluded.
       </p>
+      {s.drafts.error && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Alert className="mb-0 flex-1">Saved drafts could not be verified.</Alert>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={s.drafts.isFetching}
+            onClick={() => s.drafts.refetch({ cancelRefetch: false })}
+          >
+            Retry drafts
+          </Button>
+        </div>
+      )}
       <FieldSet
         disabled={locked || !!reviewed}
         className="grid gap-3 min-w-0"
@@ -153,7 +180,13 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
             warn("")
           }}
         />
-        <div className="grid gap-3 @min-[38rem]:grid-cols-2">
+        {!s.drafts.error && !reviewed && s.drafts.data && eligible < 2 && builder ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 text-caption">
+            <span>{eligible} of 2 eligible drafts available</span>
+            {builder}
+          </div>
+        ) : null}
+        <div className="grid gap-3 @min-[28rem]:grid-cols-2">
           {[0, 1].map((i) => (
             <div key={i} className="grid gap-1 min-w-0">
               <span className="font-medium">Member {i + 1}</span>
@@ -338,7 +371,7 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
         </Alert>
       )}
       {reviewed && (
-        <Card className="p-4 grid gap-2">
+        <Card className="p-4 grid gap-2 shadow-none">
           <h3 ref={focusHeading} tabIndex={-1}>
             {modes[mode]} · <MetricValue kind="amount" value={reviewed.review.cash} /> simulated USD
           </h3>

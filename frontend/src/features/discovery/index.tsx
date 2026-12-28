@@ -16,8 +16,6 @@ import {
   Trophy,
   Wallet,
   UserRoundPlus,
-  ListOrdered,
-  TableProperties,
   ScanSearch,
   Diff,
   CalendarDays,
@@ -442,7 +440,7 @@ export function Discovery({
   )
   const compareClass =
     toolbar.action +
-    " @max-[36rem]:[&>svg]:hidden" +
+    " @min-[36rem]:px-4 @min-[36rem]:font-semibold @max-[36rem]:[&>svg]:hidden" +
     (sample ? " @max-[22rem]:px-1.5 @max-[22rem]:gap-1" : "")
   const summary = board
     ? comparisonView(comparison, board, !!isStale || (!sample && query.isFetching))
@@ -510,11 +508,7 @@ export function Discovery({
       <Segments
         label="Discovery mode"
         className={toolbar.group}
-        itemClassName={
-          toolbar.option +
-          " data-pressed:shadow-none! @max-[36rem]:[&_svg]:hidden @max-[22rem]:px-1! @max-[36rem]:text-xs!"
-        }
-        icons={{ standard: <ListOrdered aria-hidden />, advanced: <TableProperties aria-hidden /> }}
+        itemClassName={toolbar.option + " data-pressed:shadow-none! text-xs! @max-[22rem]:px-1!"}
         value={advanced ? "advanced" : "standard"}
         options={{ standard: "Standard", advanced: "Advanced" }}
         onChange={(mode) => setMode(mode === "advanced")}
@@ -617,8 +611,11 @@ export function Discovery({
                   showLabels ? (
                     <Segments
                       {...source}
-                      className={toolbar.group}
-                      itemClassName={toolbar.option + " data-pressed:shadow-none!"}
+                      className="bg-transparent gap-1 p-0"
+                      itemClassName={
+                        toolbar.option +
+                        " data-pressed:shadow-none! data-pressed:before:bg-control text-caption! hover:text-primary"
+                      }
                       icons={{ board: <Trophy />, buyers: <ScanSearch /> }}
                     />
                   ) : (
@@ -639,7 +636,7 @@ export function Discovery({
                 aria-expanded={budgetOpen}
                 onClick={() => setBudgetOpen(!budgetOpen)}
               >
-                <Wallet aria-hidden /> Start with a budget
+                <Wallet aria-hidden className="@max-[22rem]:hidden" /> Start with a budget
               </Button>
               {connectAccount && (
                 <Button
@@ -967,6 +964,12 @@ export function Discovery({
                   focusMetric={focusMetric}
                   setFocusMetric={setFocusMetric}
                   overview={!!sample && !advanced}
+                  filtered={
+                    !!term.trim() ||
+                    filter.kind !== "all" ||
+                    filter.starred ||
+                    Object.values(filter.bounds).some(Boolean)
+                  }
                   layout={layout}
                   favorites={
                     sample

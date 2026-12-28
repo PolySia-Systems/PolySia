@@ -56,8 +56,8 @@ export function Workspace({
                 "@container col-start-2 row-start-2 mx-auto w-full min-w-0 px-4 pb-12 max-[420px]:px-3 max-[380px]:px-2 " +
                 "group-data-[table-focus]/workspace:col-span-full group-data-[table-focus]/workspace:row-start-1 group-data-[table-focus]/workspace:py-0 group-data-[table-focus]/workspace:px-[clamp(1rem,1.5vw,2.25rem)] " +
                 (hasTools
-                  ? "min-[76rem]:px-5 min-[84rem]:px-7"
-                  : "pt-3 min-[76rem]:px-6 max-w-[1504px]")
+                  ? "min-[76rem]:px-5 min-[84rem]:px-gutter"
+                  : "pt-3 min-[76rem]:px-5 min-[84rem]:px-gutter max-w-[1504px]")
               }
               id="workspace"
               tabIndex={-1}

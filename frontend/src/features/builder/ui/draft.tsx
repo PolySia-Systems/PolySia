@@ -57,10 +57,11 @@ export function DraftEditor({
   return (
     <section className="grid min-w-0 border-t pt-3 gap-2 wrap-anywhere">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-base">
+        <h2 className="flex items-center gap-2 text-base">
+          <FileText aria-hidden className="size-4 shrink-0 text-primary" />{" "}
           {input.revision ? "Edit inactive draft" : "New inactive draft"}
         </h2>
-        {s.rulesOpen ? (
+        {s.rulesOpen && (
           <Button
             variant="ghost"
             onClick={() =>
@@ -69,8 +70,6 @@ export function DraftEditor({
           >
             {s.returnToTiming ? "Back to timing" : "Back to copy settings"}
           </Button>
-        ) : (
-          <FileText aria-hidden className="text-muted-foreground" />
         )}
       </div>
       {current && !receipt && s.needsReference(current) && <DraftReference id={current.id} />}

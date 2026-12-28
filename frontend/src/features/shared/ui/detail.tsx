@@ -148,7 +148,7 @@ export function Detail({
       </div>
       <Card
         as="section"
-        className="grid @min-[49rem]:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)] @min-[49rem]:divide-x @max-[49rem]:divide-y [&>div]:p-4 @max-[36rem]:[&>div]:p-3 [&>div]:content-center"
+        className="grid border-x-0 rounded-none shadow-none @min-[49rem]:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)] @min-[49rem]:divide-x @max-[49rem]:divide-y [&>div]:p-4 @max-[36rem]:[&>div]:p-3 [&>div]:content-center"
       >
         <div>
           <p className="text-sm font-medium text-muted-foreground">
@@ -358,11 +358,15 @@ export function Detail({
       {(controls.commit.error || controls.step.error) && (
         <Alert>{(controls.commit.error ?? controls.step.error)?.message}</Alert>
       )}
-      <div className="grid grid-cols-2 gap-4 @max-[42rem]:grid-cols-1">
+      <div className="grid grid-cols-2 gap-x-6 @max-[42rem]:grid-cols-1">
         {Object.entries(config.members).map(([key, m]) => {
           const member = state.members[key]
           return (
-            <Card as="section" className="p-5 grid gap-2 min-w-0 content-start" key={key}>
+            <Card
+              as="section"
+              className="py-4 border-x-0 rounded-none shadow-none grid gap-2 min-w-0 content-start"
+              key={key}
+            >
               <h2>
                 {m.name} · <span className="text-primary">{label(key)}</span>
               </h2>

@@ -1,5 +1,6 @@
-import { ArrowLeft, ChevronRight, Plus } from "lucide-react"
-import { Card } from "@/components/ui/card"
+import type { VisitLink } from "@/workspace/navigation"
+import { PageHeading } from "@/workspace/page-tools"
+import { ArrowLeft, ChevronRight, Plus, Layers } from "lucide-react"
 import { memberSummary } from "@/domain/run"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { memberLabel, pairName } from "./model/decision"
@@ -66,6 +67,7 @@ function Account({
   )
 }
 export default function Shared({
+  builder,
   id,
   open,
   back,
@@ -76,6 +78,7 @@ export default function Shared({
   remember,
   resume,
 }: Browse & {
+  builder?: VisitLink
   id?: string
   open: (id: string) => void
   back: () => void
@@ -132,14 +135,17 @@ export default function Shared({
       )}
       <div hidden={!!id}>
         <div className="mb-4">
-          <h1 className="text-page-heading">Forward &amp; Replay</h1>
-          <p className="mt-1 text-sm text-muted-foreground">
+          <PageHeading title="Forward & Replay" />
+          <p className="mt-1 text-caption text-muted-foreground">
             Shadow · Review monitoring in Forward or step through a recorded Replay.
           </p>
         </div>
-        <div className="grid gap-4 grid-cols-2 items-start @max-[58rem]:grid-cols-1">
-          <Card as="section" className="grid gap-3 content-start p-4 @max-[24rem]:p-3">
-            <h2 className="border-b pb-3 text-base">Shared accounts</h2>
+        <div className="grid gap-6 grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)] items-start @max-[58rem]:grid-cols-1">
+          <section className="@container grid gap-3 content-start min-w-0 text-sm">
+            <h2 className="flex items-center gap-2 min-h-12 text-base border-b">
+              <Layers aria-hidden className="size-4 text-primary" />
+              Shared accounts
+            </h2>
             {active && !id && offline && (
               <Alert>
                 Offline. Account states may be out of date. Reconnect to verify accounts and saved
@@ -158,7 +164,7 @@ export default function Shared({
                 if (exact) open(lookup)
               }}
             >
-              <Field className="min-w-0">
+              <Field className="min-w-[min(100%,16rem)] flex-1">
                 <FieldLabel stacked>
                   Shared account ID or name on this page · Wallet
                   <Input
@@ -197,7 +203,7 @@ export default function Shared({
               id="shared-results"
               role="status"
               tabIndex={-1}
-              className="text-muted-foreground empty:hidden"
+              className="bg-muted px-3 py-2 text-caption text-muted-foreground font-medium tabular-nums empty:hidden"
             >
               {list.isPending
                 ? "Reading accounts…"
@@ -225,7 +231,7 @@ export default function Shared({
                   <Item key={row.id}>
                     <Button
                       variant="plain"
-                      className="w-full grid grid-cols-[minmax(0,1fr)_auto] gap-x-2 gap-y-1 px-2 py-3 hover:bg-surface text-start font-normal focus-visible:-outline-offset-2"
+                      className="w-full grid grid-cols-[minmax(0,1fr)_auto] gap-x-2 gap-y-1.5 px-3 py-3 hover:bg-surface text-start font-normal focus-visible:-outline-offset-2"
                       id={"row-" + row.id}
                       onClick={() => open(row.id)}
                     >
@@ -245,13 +251,13 @@ export default function Shared({
                               : "Monitoring off"}
                       </span>
                       {Object.entries(row.members).map(([key, member]) => (
-                        <span key={key} className="col-span-full text-caption">
+                        <span key={key} className="col-span-full text-caption text-body">
                           {memberLabel(key, row.members)} ·{" "}
                           <WalletReference wallets={wallets} address={member.leader} abbreviate /> ·{" "}
                           {memberSummary(row, key)}
                         </span>
                       ))}
-                      <span className="col-span-full text-caption text-muted-foreground tabular-nums">
+                      <span className="col-span-full font-mono text-xs text-muted-foreground">
                         {row.id}
                       </span>
                     </Button>
@@ -265,8 +271,8 @@ export default function Shared({
               next={list.data?.next_cursor}
               labels={["Previous page", "Next page"]}
             />
-          </Card>
-          <Start s={state} open={open} />
+          </section>
+          <Start s={state} open={open} builder={builder && <a {...builder}>Open Builder</a>} />
         </div>
       </div>
     </div>
