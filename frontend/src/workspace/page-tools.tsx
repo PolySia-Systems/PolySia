@@ -124,7 +124,11 @@ export function PageTools({
       const active = document.activeElement
       const controls = sourceControls.current
       const popup = controls?.querySelector('[aria-expanded="true"]')?.getAttribute("aria-controls")
-      if (previous.search !== next.search && active === trigger.current) transfer.current = "search"
+      if (
+        previous.search !== next.search &&
+        (active === trigger.current || active === input.current)
+      )
+        transfer.current = "search"
       else if (
         previous.source !== next.source &&
         (controls?.contains(active) || (popup && document.getElementById(popup)?.contains(active)))
@@ -146,7 +150,9 @@ export function PageTools({
       if (document.activeElement !== document.body) return
       const target =
         group === "search"
-          ? input.current
+          ? input.current?.getClientRects().length
+            ? input.current
+            : trigger.current
           : sourceControls.current?.querySelector<HTMLElement>(
               '[aria-pressed="true"], [role=combobox]'
             )
