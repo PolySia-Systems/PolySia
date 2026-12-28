@@ -292,7 +292,9 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
             accountEntry={previousVisit?.anchor === "connect-account"}
             tradingWallet={tradingWallet}
             chooseWallet={chooseWallet}
-            reviewWallet={previousVisit?.anchor === "account-orders"}
+            reviewWallet={["account-orders", "overview-account", "account-controls"].includes(
+              previousVisit?.anchor ?? ""
+            )}
             resume={() => navigate("wallets")}
             build={researchReady ? open : undefined}
             visit={key}

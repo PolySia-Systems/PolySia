@@ -19,7 +19,8 @@ export function CopyProgress({ work }: { work: AccountWork }) {
         {work.status === "current" && work.strategies !== null && work.leaders !== null && (
           <>
             {" "}
-            · {work.strategies} strategies · {work.leaders} distinct leaders
+            · {work.strategies} {work.strategies === 1 ? "strategy" : "strategies"} · {work.leaders}{" "}
+            distinct {work.leaders === 1 ? "leader" : "leaders"}
           </>
         )}
         {work.through_ms !== null && <> · Last complete scan {utc(work.through_ms)}</>}

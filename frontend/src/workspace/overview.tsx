@@ -38,7 +38,7 @@ function Funds({ lifetime, row }: { lifetime: string; row: Account }) {
           </dd>
         </div>
         <div>
-          <dt>Reserved to buy</dt>
+          <dt>Open buy commitments</dt>
           <dd>{value(cash?.source?.reserved, "pUSD")}</dd>
         </div>
         <div>
@@ -187,7 +187,8 @@ export function Overview({
           {item && (
             <>
               {item.status} · {item.reserve} pUSD reserved for this instruction · Wallet{" "}
-              <bdi>{item.wallet}</bdi> · Intent <bdi>{item.intent}</bdi>
+              <bdi>{item.wallet}</bdi> · Intent <bdi>{item.intent}</bdi> An earlier order may still
+              fill. Open orders alone cannot establish spendable cash.
             </>
           )}
         </p>
