@@ -1540,7 +1540,7 @@ class InstalledOwner(TestCase):
                 taker_order_id="other",side="BUY",trader_side="TAKER",price="0.5",size="1",outcome="Yes",
                 status="MATCHED" if mode=="pending" else "CONFIRMED",fee_rate_bps="100",bucket_index=0,
                 transaction_hash="0x"+"2"*64,maker_orders=[],match_time="1780000000",last_update="1780000001")
-            if path=="/data/trades" and mode in ("page8","page9","early","broken","expired-cursor"):
+            if path=="/data/trades" and mode in ("page8","page9","early","broken","expired-cursor","lag","replaced"):
                 query = request.url.params
                 offset = int(query.get("next_cursor",0))
                 last = 7 if mode=="page8" else 8
@@ -1548,7 +1548,9 @@ class InstalledOwner(TestCase):
                 visits.append(key or offset)
                 if mode=="expired-cursor" and offset==8:
                     return httpx.Response(409,json={"error":"stale cursor"})
-                target = key or offset==(0 if mode=="early" else last)
+                target = key or offset==(0 if mode in ("early","replaced") else last)
+                if mode=="lag" or mode=="replaced" and key:
+                    target = False
                 data = [trade|dict(id="late",taker_order_id=venue)] if target else [trade|dict(id=str(offset))]
                 cursor = "LTE=" if key or offset==last else str(offset+1)
                 if mode=="broken" and offset==last:
@@ -1669,7 +1671,7 @@ class InstalledOwner(TestCase):
                 sampled = sample()[0]
                 self.assertEqual(Decimal(sampled["balance"])-Decimal(sampled["source"].reserved),expected)
                 self.assertEqual(visits,list(range(0,count,1 if count<=17 else 100))*4)
-            for mode in ("page8","page9","early","expired-cursor","broken"):
+            for mode in ("page8","page9","early","expired-cursor","broken","lag","replaced"):
                 visits.clear()
                 def inspect():
                     return self.peer.inspect_order(account_access.Subject(**self.subject(result.json()["account"])),
@@ -1678,10 +1680,17 @@ class InstalledOwner(TestCase):
                     with self.assertRaises(WorkspaceError):
                         inspect()
                     self.assertEqual(visits,list(range(8)))
-                if mode in ("broken","expired-cursor"):
+                if mode in ("broken","expired-cursor","lag","replaced"):
                     with self.assertRaises(WorkspaceError):
                         inspect()
-                    self.assertEqual(visits,list(range(9)))
+                    self.assertEqual(visits,list(range(9))+(["late"] if mode=="replaced" else []))
+                    if mode in ("lag","replaced"):
+                        mode = "early"
+                        visits.clear()
+                        with self.assertRaises(WorkspaceError):
+                            inspect()
+                        self.assertEqual([leg.trade for leg in inspect()[1]],["late"])
+                        self.assertEqual(visits,list(range(9))+["late"])
                 else:
                     self.assertEqual([leg.trade for leg in inspect()[1]],["late"])
                     self.assertEqual(visits,list(range(8 if mode=="page8" else 9))+(["late"] if mode=="early" else []))

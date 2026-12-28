@@ -44,12 +44,13 @@ function Get-WorkspaceIdentity {
             $state.application -ceq 'polysia' -and $state.environment -ceq $Project -and
             $state.live_enabled -is [bool] -and
             (($state.mode -ceq 'shadow' -and !$state.live_enabled) -or
-                ($state.mode -ceq 'live' -and $state.live_enabled -and $ready)) -and
+                ($state.mode -ceq 'live' -and $state.live_enabled)) -and
             $state.release.source_revision -cmatch '^[a-f0-9]{40}$') {
             if ($script:Revision -and ($script:Revision -cne $state.release.source_revision -or
                 $script:ProfileName -cne $state.mode)) { throw 'Reopen after a release or profile change.' }
             $script:Revision = $state.release.source_revision
             $script:ProfileName = $state.mode
+            $script:CanPrepare = $ready
             return $response.Headers['X-PolySia-Installation']
         }
         throw 'Check the installation and its core services.'
@@ -127,6 +128,12 @@ try {
                     throw 'Verify the installation again.'
                 }
                 # Only this fixed operation can run. No browser input, keys or free-form remote commands.
+                if (!$script:CanPrepare) {
+                    [void][Windows.Forms.MessageBox]::Show(
+                        'Matching is unavailable. Use Accounts to inspect or stop orders. Check Operations before preparing an offer.',
+                        'PolySia signing unavailable')
+                    continue
+                }
                 $guide = $common + @('-tt','-o','ClearAllForwardings=yes',$Server,'env',
                     "POLYSIA_PROJECT=$Project","POLYSIA_PORT=$Port",'python3',"/opt/$Project/current/tools/ops.py",
                     'execution','guide',$target,$script:Revision,$script:ProfileName)

@@ -807,8 +807,8 @@ def provider_result(provider, subject, approved, dispatch, native, active):
             "Different or incomplete immediate order")
     require(not report.associate_trades or set(report.associate_trades)=={l.trade for l in legs},
             "Unconfirmed order trades")
-    require(len(positions)<=1 and all(orders.same_condition(p.condition,order["condition"])
-            and not p.archived for p in positions), "Ambiguous inventory")
+    custody = (cash is not None and positions is not None and len(positions)<=1
+               and all(orders.same_condition(p.condition,order["condition"]) and not p.archived for p in positions))
     # A complete correction can add, replace or remove every previously known fill.
     # Authenticate that alternative independently, then compare under the wallet lock.
     expected = orders.native_fills(approved,native.model_dump()) if isinstance(native,NativeLink) else None
@@ -848,7 +848,7 @@ def provider_result(provider, subject, approved, dispatch, native, active):
         require(paid==paid.quantize(D("0.000001")),"Inexact independent settlement")
         expected_cash -= paid
         expected_shares += amount
-    if (all(f.state in ("confirmed","failed") and (D(f.size),D(f.price))==expected[f.trade][:2]
+    if (custody and all(f.state in ("confirmed","failed") and (D(f.size),D(f.price))==expected[f.trade][:2]
             for f in matches)
             and cash==expected_cash and shares==expected_shares):
         for fill in matches:
@@ -860,7 +860,7 @@ def provider_result(provider, subject, approved, dispatch, native, active):
     reply = orders.ProviderReadback(wallet=subject.wallet,session=subject.session,identity=order["id"],
         venue_order=key,asset=order["asset"],condition=order["condition"],currency="pUSD",
         terminal=True,complete=True,authoritative=True,cumulative=stamp(report.size_matched),fills=matches)
-    return native,reply,{leg.trade:leg.transaction for leg,fill in zip(legs,matches,strict=True) if fill.balance_verified}
+    return native,reply,{leg.trade:leg.transaction for leg in legs if leg.state=="CONFIRMED"}
 
 
 def recover(peer, body, *, evidence=None, provider=None, active=None):

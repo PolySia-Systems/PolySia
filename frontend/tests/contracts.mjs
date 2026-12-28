@@ -228,9 +228,20 @@ test("wire identities, status variants and independently owned representations s
   assert.notEqual(digest(edited), actual)
   assert.equal(
     actual,
-    "ffb41c46e673b4746c47ab3a1ae48ed064ce461a435f0e3528f61c376109fe0f",
+    "2695fe82efad9a849c2bc883f331db2cba50101e68509702293abeef98ea5a7b",
     "Review changed fields with git diff <reviewed-revision> -- contracts/ before accepting a new fingerprint"
   )
+  // Wallet coverage is independent of the display window.
+  const { AccountSection, OrderLimits } = entry.components.schemas
+  for (const field of [
+    AccountSection.properties.orders.anyOf[0],
+    AccountSection.properties.holdings,
+    OrderLimits.properties.uncommitted_shares,
+  ]) {
+    assert.equal(field.type, "array")
+    assert.ok(field.items.$ref)
+    assert.equal(field.maxItems, undefined)
+  }
 })
 
 test("manual sale requires the original opening and a fee bound distinct from buy spend", () => {

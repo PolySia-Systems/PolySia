@@ -1149,10 +1149,22 @@ class Execution(TestCase):
     def test_acknowledged_order_disputes_missing_terminal_trade(self):
         self.native_settlement("interrupted",initially_empty=False)
 
+    def test_authenticated_contradiction_survives_moving_cash(self):
+        self.native_settlement("interrupted",initially_empty=True,unavailable="moving")
+
+    def test_authenticated_contradiction_survives_unavailable_positions(self):
+        self.native_settlement("interrupted",initially_empty=False,unavailable="positions")
+
+    def test_authenticated_contradiction_survives_unavailable_balance(self):
+        self.native_settlement("interrupted",initially_empty=True,unavailable="balance")
+
+    def test_authenticated_transaction_change_survives_unavailable_balance(self):
+        self.native_settlement("interrupted",initially_empty=False,unavailable="transaction")
+
     def test_native_aggregate_custody_excludes_independently_proven_maker_fill(self):
         self.native_settlement("interrupted",maker=True)
 
-    def native_settlement(self,response,*,initially_empty=None,maker=False):
+    def native_settlement(self,response,*,initially_empty=None,maker=False,unavailable=None):
         from datetime import datetime
         import json
         import httpx
@@ -1213,6 +1225,7 @@ class Execution(TestCase):
             current_value="5",total_size="10",realized_pnl="0",unrealized_pnl="0",total_pnl="0",
             percent_pnl="0",percent_realized_pnl="0",status="OPEN",redeemable=False,mergeable=False,
             negative_risk=False,archived=False,verified=True)
+        samples = []
         def wire(request):
             self.assertEqual(request.method,"GET")
             path = request.url.path
@@ -1241,7 +1254,21 @@ class Execution(TestCase):
             if mode.startswith("later-"):
                 # Another purchase has debited 1.40 since this dispatch.
                 balance = "10600000" if empty else "5575000"
+                if mode=="later-"+("complete" if initially_empty else "empty"):
+                    if path=="/v2/positions" and unavailable=="positions":
+                        return httpx.Response(503)
+                    if path=="/balance-allowance":
+                        samples.append(path)
+                        if unavailable=="balance":
+                            return httpx.Response(503)
+                        if unavailable=="moving" and len(samples)%2==0:
+                            balance = str(int(balance)-1000000)
             receipt = order|dict(status="CANCELED",size_matched="0") if empty else order
+            if mode=="transaction":
+                balance = "5575000"
+                if path=="/data/trades":
+                    return httpx.Response(200,json=dict(data=[trade|dict(transaction_hash="0x"+"7"*64)],
+                                        next_cursor="LTE=",limit=100,count=1))
             return httpx.Response(200,json={
                 "/public-profile":dict(proxyWallet=wallet),
                 "/auth/derive-api-key":dict(apiKey="fixture",passphrase="fixture",secret="dGVzdA=="),
@@ -1284,6 +1311,14 @@ class Execution(TestCase):
         if initially_empty is not None:
             from polysia import execution_recovery
             initial = "empty" if initially_empty else "complete"
+            if unavailable and unavailable!="transaction":
+                mode = "later-"+("complete" if initially_empty else "empty")
+                with self.assertRaises((run.Withheld,run.WorkspaceError)):
+                    reload()
+                with connect() as db:
+                    self.assertIsNone(run.latest_link(db,subject,intent))
+                    self.assertEqual(run.original(db,recorded,intent)[0],"uncertain")
+                samples.clear()
             for mode in (initial,initial):
                 reload()
             with connect() as db:
@@ -1299,7 +1334,7 @@ class Execution(TestCase):
                 with connect() as db:
                     self.assertEqual(run.original(db,recorded,intent)[0],"closed")
             alternate = "complete" if initially_empty else "empty"
-            for mode in ("later-"+alternate,alternate):
+            for mode in (("transaction","transaction") if unavailable=="transaction" else ("later-"+alternate,alternate)):
                 with self.assertRaises(run.Withheld):
                     reload()
                 with connect() as db:

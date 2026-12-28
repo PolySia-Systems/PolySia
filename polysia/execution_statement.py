@@ -669,7 +669,7 @@ class Window:
     gaps: bool = False
 
 
-async def collect(pages, check, project, identity, limit, prior=None, *, fingerprint=False):
+async def collect(pages, check, project, identity, limit, prior=None, *, fingerprint=False, propagate=False):
     """Bound each visit, including when a single maker trade spans the display boundary."""
     window = prior or Window()
     rows = list(window.remainder)
@@ -704,7 +704,7 @@ async def collect(pages, check, project, identity, limit, prior=None, *, fingerp
             else:
                 gaps, cursor = True, None
         except RequestRejectedError as error:
-            if error.status in (401,403):
+            if propagate or error.status in (401,403):
                 raise
             if fingerprint and prior and error.status in (400,409,410,422):
                 # Restart a rejected cursor without advancing the verified lower bound.
@@ -713,7 +713,7 @@ async def collect(pages, check, project, identity, limit, prior=None, *, fingerp
                 raise
             gaps = True
         except (TimeoutError,ConnectionError,PolymarketError):
-            if prior and (fingerprint or not rows):
+            if propagate or prior and (fingerprint or not rows):
                 raise
             gaps = True
     follow = None

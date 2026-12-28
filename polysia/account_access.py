@@ -967,7 +967,7 @@ async def order_evidence(grant, venue_order, check, interval, *, row=None, movem
                 elif movements is not None and leg.asset==asset:
                     others.append(leg)
 
-        balance = await public_sdk.collateral(service)
+        balance = await optional_fact(public_sdk.collateral,service,check)
         # A late settlement cannot move the match outside its admitted IOC window.
         start, end = interval
         previous = order_scan(row,venue_order) if row else None
@@ -988,14 +988,25 @@ async def order_evidence(grant, venue_order, check, interval, *, row=None, movem
             raise private_failure()
         # A previous visit is a locator only. Re-read all of its matches under
         # the current authenticated order before using any quantity or fee.
+        def inconsistent():
+            if previous:
+                check()
+                order_scan(row,venue_order,update=(previous,None))
+            raise private_failure()
+
         for trade in sorted(prior.seen if prior else ()):
-            found,done,_ = await ledger.collect(public_sdk.trade_pages(service,trade=trade),
-                check,matched,lambda leg:leg.trade,1)
+            try:
+                found,done,_ = await ledger.collect(public_sdk.trade_pages(service,trade=trade),
+                    check,matched,lambda leg:leg.trade,1,propagate=True)
+            except RequestRejectedError as error:
+                if error.status in (404,410):
+                    inconsistent()
+                raise
             if not done or len(found)!=1 or found[0].trade!=trade:
-                raise private_failure()
+                inconsistent()
             legs.extend(found)
         if len(legs)>128 or sum((Decimal(leg.shares) for leg in legs),Decimal(0))!=order.size_matched:
-            raise private_failure()
+            inconsistent()
         if others and not prior and movements is not None:
             # A missing ancillary order must not suppress a contradiction on the IOC.
             try:
@@ -1006,16 +1017,26 @@ async def order_evidence(grant, venue_order, check, interval, *, row=None, movem
                 extra = []
             if all(leg.condition==str(order.condition_id) for leg in extra):
                 movements.extend(extra)
-        async with public_sdk.public_client() as client:
-            positions = await inventory(client,grant.wallet,check,{asset:str(order.condition_id)})
-        if (order!=await public_sdk.order_receipt(service,venue_order)
-                or balance!=await public_sdk.collateral(service)):
+        positions = None
+        if balance is not None:
+            try:
+                async with public_sdk.public_client() as client:
+                    positions = await optional_fact(
+                        lambda api:inventory(api,grant.wallet,check,{asset:str(order.condition_id)}),client,check)
+            except WorkspaceError as error:
+                if error.kind!=Failure.UNAVAILABLE:
+                    raise
+            if balance!=await optional_fact(public_sdk.collateral,service,check):
+                balance = None
+        if order!=await public_sdk.order_receipt(service,venue_order):
             raise private_failure()
         await public_sdk.require_existing(service,grant)
     await public_sdk.revalidate(grant,check,authenticated=True)
     if previous:
         check()
         order_scan(row,venue_order,update=(previous,None))
+    if balance is None or positions is None:
+        return order,legs,None,None
     return order,legs,Decimal(balance.balance).scaleb(-6),[p for p in positions if p.asset==asset]
 
 

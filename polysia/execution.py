@@ -1512,7 +1512,11 @@ def post_readback(db,subject,identity,original_order,reply,operation=None,*,nati
                         (subject.wallet,identity)).fetchall()
                     require(all(transactions.get(k)==v for known, in prior for k,v in known.items()),
                             "Settlement transaction changed")
-                    observation.update(transactions=transactions,venue_order=reply.venue_order)
+                    # Check all observed identities against the journal, but only
+                    # a custody-verified posting can establish a new transaction.
+                    posted = {f.trade:transactions[f.trade] for f in reply.fills if f.balance_verified}
+                    if posted:
+                        observation.update(transactions=posted,venue_order=reply.venue_order)
                 record(db,subject.wallet,"reconcile:"+operation,
                        observation,identity)
             return result
