@@ -147,7 +147,14 @@ export function PageTools({
     transfer.current = null
     if (!group) return
     const frame = requestAnimationFrame(() => {
-      if (document.activeElement !== document.body) return
+      // Browsers can defer blur until a frame after the focused field is hidden.
+      // A hidden search control is not an unrelated focus target.
+      const active = document.activeElement
+      if (
+        active !== document.body &&
+        !(group === "search" && active === input.current && !input.current?.getClientRects().length)
+      )
+        return
       const target =
         group === "search"
           ? input.current?.getClientRects().length
