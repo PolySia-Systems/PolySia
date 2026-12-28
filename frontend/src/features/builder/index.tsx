@@ -155,7 +155,7 @@ export default function Builder({
             </div>
           )}
         </div>
-        <div className="flex items-center flex-wrap gap-2 @max-[36rem]:w-full @max-[36rem]:justify-between">
+        <div className="flex items-center flex-wrap gap-2 @max-[36rem]:w-full @max-[36rem]:[&>button]:flex-[1_1_6.5rem] @max-[36rem]:[&>button]:gap-1 @max-[36rem]:[&>button]:px-1">
           {!comparing && (
             <Button
               variant="outline"
