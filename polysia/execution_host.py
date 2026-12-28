@@ -149,6 +149,9 @@ def permission(row, lifetime):
 class Host:
     actor = access.Provider.actor
 
+    def account_work(self,db,scope):
+        return orders.account_work(db,self.actor,scope,Receiver)
+
     def bound(self,db,row):
         return db.execute("""SELECT 1 FROM execution_accounts WHERE wallet=%s AND owner_ref=%s
                AND policy->>'session'=%s AND policy->>'environment'='provider'""",

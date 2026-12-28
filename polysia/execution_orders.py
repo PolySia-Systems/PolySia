@@ -732,11 +732,8 @@ def copy_sample(rows, grant, operation):
         return access.CopySample(**sample,count=count,median_us=median,p95_us=p95)
 
 
-def account_work(db,host,scope):
+def account_work(db,actor,scope,receiver):
     """No new provider read. Bound the evidence window before inspecting any bodies."""
-    from polysia.execution_host import Host, Receiver
-    if not isinstance(host,Host):
-        return []
     visible = {r.wallet:r for r in scope.accounts if r.status=="readable" and not r.paused and r.operation}
     if not visible:
         return []
@@ -755,7 +752,7 @@ def account_work(db,host,scope):
             JOIN execution_events p ON p.wallet=a.wallet AND p.reference=a.policy->>'reference'
             WHERE a.wallet=ANY(%s) AND a.owner_ref=%s AND a.lifetime=%s
             AND a.policy->>'environment'='provider' AND p.evidence->>'kind'='provision' LIMIT 16""",
-            (list(visible),host.actor,scope.lifetime)):
+            (list(visible),actor,scope.lifetime)):
         row = visible[wallet]
         if operation!=row.operation or policy.get("session")!=row.session or policy.get("signer")!=row.signer:
             continue
@@ -764,7 +761,7 @@ def account_work(db,host,scope):
             if grant.wallet!=wallet:
                 continue
             subject = Subject(wallet=wallet,lifetime=scope.lifetime,session=row.session,revision=row.revision)
-            peer = Receiver(row,subject,grant)
+            peer = receiver(row,subject,grant)
             status = "stopped" if stopped else "paused" if paused else "unverified"
             strategies = leaders = through = last = None
             if (not stopped and not paused and generation==grant.generation and

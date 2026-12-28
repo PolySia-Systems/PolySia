@@ -616,8 +616,7 @@ class Provider:
                AND state->>'restore_hold'='false') FROM schema_metadata""").fetchone()
         scope = directory(self,db)
         blocked = sum(row.status!="readable" or row.paused for row in scope.accounts)
-        from polysia.execution_orders import account_work
-        work = account_work(db,host,scope) if host else []
+        work = host.account_work(db,scope) if hasattr(host,'account_work') else []
         return OrderAttention(pending=bool(item),snapshot=AttentionSnapshot(
             observed=scope.verified_at,restriction=state,supervised=running,work=work,
             connections=len(scope.accounts),blocked=blocked,priority=item))
