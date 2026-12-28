@@ -44,6 +44,19 @@ export function BookmarkView({
     <div className="grid items-start gap-4 px-4 pb-4 min-w-0 wrap-anywhere text-sm @min-[54rem]:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)]">
       <div className="grid gap-3 min-w-0">
         <WalletAddress address={r.address} />
+        {predictions && (
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" disabled={s.comparison.isFetching} onClick={s.review}>
+              {s.comparison.isFetching ? "Checking standing…" : "Check for change"}
+            </Button>
+            <Button
+              id={"assess-library-" + r.family + "-" + r.address}
+              onClick={() => build(savedTarget(r))}
+            >
+              Assess in Builder
+            </Button>
+          </div>
+        )}
         <div className="grid gap-2">
           <h3>
             First saved standing · {e.period === "all" ? "All time" : e.period} ·{" "}
@@ -113,17 +126,6 @@ export function BookmarkView({
         </div>
         {predictions && (
           <>
-            <div className="flex flex-wrap gap-2">
-              <Button variant="outline" disabled={s.comparison.isFetching} onClick={s.review}>
-                {s.comparison.isFetching ? "Checking standing…" : "Check for change"}
-              </Button>
-              <Button
-                id={"assess-library-" + r.family + "-" + r.address}
-                onClick={() => build(savedTarget(r))}
-              >
-                Assess in Builder
-              </Button>
-            </div>
             {s.show && s.comparison.error && (
               <Alert>
                 {s.comparison.error.message} {review ? "Last verified review shown." : ""}
@@ -209,6 +211,12 @@ export function BookmarkView({
         )}
       </div>
       <Card className="p-3 @max-[24rem]:p-2.5 shadow-none">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h3>Private annotations</h3>
+          <span className="text-caption text-muted-foreground">
+            <bdi>{r.name || r.address}</bdi>
+          </span>
+        </div>
         <form
           className="grid gap-2 min-w-0"
           onSubmit={(event) => {
@@ -290,6 +298,7 @@ export function BookmarkView({
   )
 }
 export function BookmarkSummary({
+  id,
   record: r,
   dirty,
   pending,
@@ -300,6 +309,7 @@ export function BookmarkSummary({
   dirty: boolean
   pending: boolean
   conflict: boolean
+  id: string
   identities: WalletSet
 }) {
   const change = pending
@@ -323,7 +333,10 @@ export function BookmarkSummary({
     { title: "Volume", value: study.volume, unit: study.definitions?.volume.unit, kind: "amount" },
   ] as const
   return (
-    <CollapsibleTrigger className="w-full min-h-adaptive-row flex-row-reverse gap-2 px-4 py-2 font-normal hover:bg-surface aria-expanded:bg-picked aria-expanded:shadow-current aria-expanded:mb-3 focus-visible:-outline-offset-2 @max-[32rem]:px-2">
+    <CollapsibleTrigger
+      id={id}
+      className="w-full min-h-adaptive-row flex-row-reverse gap-2 px-4 py-2 font-normal hover:bg-surface aria-expanded:bg-picked aria-expanded:shadow-current focus-visible:-outline-offset-2 @max-[32rem]:px-2"
+    >
       <span className="grid min-w-0 flex-1 items-center gap-x-3 gap-y-2 grid-cols-3 @max-[33rem]:grid-cols-2 @max-[19rem]:grid-cols-1 @min-[48rem]:grid-cols-(--library-columns)">
         <span className="min-w-0 col-span-2 grid gap-0.5 @max-[33rem]:col-span-full @min-[48rem]:col-auto">
           <span className="flex items-center flex-wrap gap-x-3">

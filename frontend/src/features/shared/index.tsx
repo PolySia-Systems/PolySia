@@ -96,9 +96,11 @@ export default function Shared({
     list.data?.accounts.flatMap((r) => Object.values(r.members).map((m) => m.leader)) ?? []
   )
   const matches = list.data?.accounts.filter((row) =>
-    [row.id, ...Object.values(row.members).flatMap((member) => [member.name, member.leader])].some(
-      (value) => value.toLowerCase().includes(lookup)
-    )
+    [
+      row.id,
+      row.mode === "joint_shadow_forward" ? "forward" : "replay",
+      ...Object.values(row.members).flatMap((member) => [member.name, member.leader]),
+    ].some((value) => value.toLowerCase().includes(lookup))
   )
   const state = useStart(active && !id)
   const steps = useStepHistory()
@@ -134,11 +136,11 @@ export default function Shared({
         </>
       )}
       <div hidden={!!id}>
-        <div className="mb-4">
+        <div className="mb-3">
           <PageHeading title="Forward & Replay" count={matches?.length} />
           <p className="mt-1 text-caption text-muted-foreground">
-            Shadow simulations share one cash balance per account. Forward can monitor public
-            trades. Replay steps through recorded trades.
+            Shadow simulations · Two strategies share one cash balance. Independent runs stay
+            separate.
           </p>
         </div>
         <div className="grid gap-6 grid-cols-[minmax(0,1fr)_minmax(0,1.08fr)] items-start @max-[58rem]:grid-cols-1">
@@ -174,7 +176,7 @@ export default function Shared({
                     required
                     spellCheck={false}
                     autoComplete="off"
-                    placeholder="Filter this page or enter the full ID…"
+                    placeholder="Try Forward or Replay…"
                     value={reference}
                     onChange={(e) => paging.filter(e.target.value)}
                   />
@@ -236,7 +238,7 @@ export default function Shared({
                     <Button
                       variant="plain"
                       className="w-full grid grid-cols-[minmax(0,1fr)_auto] gap-x-2 gap-y-1.5 px-3 py-3 hover:bg-surface text-start font-normal focus-visible:-outline-offset-2"
-                      id={"row-" + row.id}
+                      id={active && !id ? "row-" + row.id : undefined}
                       onClick={() => open(row.id)}
                     >
                       <strong className="text-sm font-semibold">
@@ -247,7 +249,8 @@ export default function Shared({
                       </strong>
                       <ChevronRight className="text-primary rtl:-scale-x-100" aria-hidden />
                       <span className="col-span-full text-caption text-muted-foreground tabular-nums">
-                        Shadow · {utc(row.start_ms)} ·{" "}
+                        {row.mode === "joint_shadow_forward" ? "Public trades" : "Recorded trades"}{" "}
+                        · Started {utc(row.start_ms)} ·{" "}
                         {row.restore_hold
                           ? "Restore hold"
                           : row.supervised === null

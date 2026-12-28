@@ -4971,6 +4971,12 @@ test("saved research and a watch pass the same original evidence to Builder", as
         .first()
         .click()
     else await page.getByText("Public scope", { exact: true }).click()
+    if (library) {
+      await page.getByRole("textbox", { name: "Filter saved research" }).fill(a.address)
+      await button(page, "Add note").press("Enter")
+      await expect(page.getByLabel("Private note")).toBeFocused()
+      await page.getByLabel("Private note").fill("Recheck weekly volume")
+    }
     const handoff = button(page, library ? "Assess in Builder" : "Assess saved match in Builder")
     await expect(handoff).toBeVisible()
     const baseline = await handoff.evaluate((el) => getComputedStyle(el).borderRadius)
@@ -5001,5 +5007,13 @@ test("saved research and a watch pass the same original evidence to Builder", as
     else expect(provenance).toEqual(evidence)
     expect(assessed).toEqual([])
     expect(page.url()).not.toContain(a.address)
+    if (library) {
+      await button(page, "Back to Library").press("Enter")
+      await expect(handoff).toBeFocused()
+      await expect(page.getByLabel("Private note")).toHaveValue("Recheck weekly volume")
+      await expect(page.getByRole("textbox", { name: "Filter saved research" })).toHaveValue(
+        a.address
+      )
+    }
   }
 })

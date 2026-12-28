@@ -56,15 +56,27 @@ export default function Settings({
             Workspace defaults · {defaults.readError ? "Last verified" : "Confirmed"} · revision{" "}
             {defaults.current.revision}
           </h2>
+          {!!defaults.changedFields.length && (
+            <Button
+              variant="plain"
+              size="plain"
+              className="text-primary text-sm min-h-target justify-self-start underline underline-offset-4 @min-[49rem]/preferences:not-focus:hidden"
+              onClick={() => document.getElementById("settings-review")?.focus()}
+            >
+              View proposed changes ({defaults.changedFields.length})
+            </Button>
+          )}
         </div>
         <section
           aria-label="Tab appearance"
-          className="flex max-w-full items-center gap-x-4 gap-y-2 flex-wrap @max-[35rem]:w-full"
+          className="flex max-w-full items-center gap-x-4 gap-y-2 flex-wrap @max-[35rem]:w-full bg-surface px-3 py-2 rounded-control"
         >
           <div>
             <h2 className="text-sm font-semibold tracking-tight">Appearance for this tab</h2>
             <p className="text-caption text-muted-foreground">
-              Changes immediately. Other tabs keep their settings.
+              {theme.override
+                ? "Tab override · Other tabs keep their settings."
+                : "Follows the saved workspace appearance."}
             </p>
           </div>
           <ChoiceMenu

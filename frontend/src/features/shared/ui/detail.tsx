@@ -130,7 +130,14 @@ export function Detail({
       <div className="grid gap-1">
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <div>
-            <p className="text-primary mb-1">Shadow · One shared pool</p>
+            <p className="text-primary mb-1">
+              Shadow · One shared pool ·{" "}
+              {forward
+                ? "Public trades"
+                : "recorded" in run.request
+                  ? "Independent recording"
+                  : "Supplied trades"}
+            </p>
             <h1 className="text-page-heading" id={"shared-" + id} ref={focusHeading} tabIndex={-1}>
               {forward ? "Shared Forward" : "Recorded Replay"}{" "}
               <span className="block text-base font-medium tracking-normal">
@@ -151,7 +158,11 @@ export function Detail({
         className="grid border-x-0 rounded-none shadow-none @min-[49rem]:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)] @min-[49rem]:divide-x @max-[49rem]:divide-y [&>div]:p-4 @max-[36rem]:[&>div]:p-3 [&>div]:content-center"
       >
         <div>
-          <p className="text-sm font-medium text-muted-foreground">
+          <p
+            className="text-sm font-medium text-muted-foreground"
+            tabIndex={-1}
+            id="shared-balance"
+          >
             {blocked ? "Last verified available cash" : "Available"} · simulated USD
           </p>
           <p className="text-3xl mt-1 @max-[24rem]:text-xl font-semibold tracking-tight tabular-nums">
@@ -215,6 +226,28 @@ export function Detail({
           )}
         </div>
       </Card>
+      <div className="flex items-center flex-wrap gap-2 border-b pb-2">
+        <h2 className="text-sm me-auto">Inspect a strategy</h2>
+        {Object.keys(config.members).map((key) => (
+          <Button
+            key={key}
+            variant="outline"
+            onClick={() => document.getElementById("shared-member-" + key)?.focus()}
+          >
+            <span className="sr-only">Inspect</span>
+            {config.members[key].name} · {label(key)}
+          </Button>
+        ))}
+        {!forward && (
+          <Button
+            variant="ghost"
+            className={controls.pending ? "text-warning" : "text-primary"}
+            onClick={() => document.getElementById("replay-progress")?.focus()}
+          >
+            {controls.pending ? "Review interrupted step" : "Replay progress"}
+          </Button>
+        )}
+      </div>
       {lastMatch?.financial_effect === "match" && (
         <section className="border-s-2 border-primary ps-4 grid gap-1">
           <p>
@@ -292,6 +325,9 @@ export function Detail({
         </div>
       ) : (
         <div className="grid gap-2">
+          <h2 id="replay-progress" tabIndex={-1} className="text-base">
+            Replay progress
+          </h2>
           <p>
             {run.finished
               ? "No further observations to process."
@@ -367,7 +403,7 @@ export function Detail({
               className="py-4 border-x-0 rounded-none shadow-none grid gap-2 min-w-0 content-start"
               key={key}
             >
-              <h2>
+              <h2 id={"shared-member-" + key} tabIndex={-1}>
                 {m.name} · <span className="text-primary">{label(key)}</span>
               </h2>
               <p>
@@ -428,6 +464,13 @@ export function Detail({
                 }
               >
                 {member.paused ? "Resume member" : "Pause member"}
+              </Button>
+              <Button
+                variant="ghost"
+                className="text-primary"
+                onClick={() => document.getElementById("shared-balance")?.focus()}
+              >
+                Back to shared balance
               </Button>
             </Card>
           )

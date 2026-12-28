@@ -3,7 +3,7 @@ import { Button } from "@/components/ui/button"
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible"
 import { formatDecimal } from "@/financial/decimal"
 import { Field, FieldSet, FieldLegend, focusIssue, InputField } from "@/components/ui/field"
-import { ArrowRight, Monitor, NotebookPen } from "lucide-react"
+import { ArrowRight, Monitor, NotebookPen, Clock } from "lucide-react"
 import { Table, TableBody, TableCell, TableHead, TableRow } from "@/components/ui/table"
 import { Card } from "@/components/ui/card"
 import { ChoiceMenu, Segments } from "@/components/controls"
@@ -163,7 +163,7 @@ export function Preferences({ state: s }: { state: ReturnType<typeof useDefaults
       </div>
       <div className="@container min-w-0 grid gap-4 border-t pt-4 @min-[49rem]:col-start-1 @min-[49rem]:row-start-2">
         <div>
-          <FieldSet className="grid gap-3">
+          <FieldSet className="grid gap-2">
             <FieldLegend className="w-full mb-3 font-semibold tracking-tight">
               <span className="flex gap-2 items-center">
                 <Monitor aria-hidden className="size-4 text-primary" />
@@ -204,8 +204,8 @@ export function Preferences({ state: s }: { state: ReturnType<typeof useDefaults
                 onChange={(table_spacing) => s.update({ table_spacing })}
               />
               <p className="text-caption text-muted-foreground col-span-full">
-                Auto fits more rows on shorter screens. Narrow tables give wallet names, exact
-                amounts and actions more room before tightening rows.
+                Auto adapts to screen height. Narrow tables leave room for names, amounts and
+                actions.
               </p>
               {changes.includes("table_spacing") && !disabled && (
                 <Button
@@ -221,6 +221,14 @@ export function Preferences({ state: s }: { state: ReturnType<typeof useDefaults
                 </Button>
               )}
             </Field>
+          </FieldSet>
+          <FieldSet className="grid gap-2 mt-4 border-t pt-3">
+            <FieldLegend className="font-semibold tracking-tight pe-3">
+              <span className="flex gap-2 items-center">
+                <Clock aria-hidden className="size-4 text-primary" />
+                Time &amp; refresh
+              </span>
+            </FieldLegend>
             <div className="grid gap-3 @min-[37rem]:grid-cols-2 items-start">
               <InputField
                 label="Time zone · IANA"
@@ -243,7 +251,7 @@ export function Preferences({ state: s }: { state: ReturnType<typeof useDefaults
                   onChange={(operations_refresh) => s.update({ operations_refresh })}
                 />
                 <p className="text-caption text-muted-foreground">
-                  Updates status while Operations is open. Server work continues at its own rate.
+                  Only while Operations is open. Server timing stays unchanged.
                 </p>
               </Field>
             </div>
@@ -280,6 +288,7 @@ export function Preferences({ state: s }: { state: ReturnType<typeof useDefaults
         }
       >
         <h2
+          id="settings-review"
           ref={review}
           tabIndex={-1}
           className="scroll-mt-4 text-base border-b pb-3 flex items-center justify-between gap-2"
@@ -294,14 +303,34 @@ export function Preferences({ state: s }: { state: ReturnType<typeof useDefaults
                   ? changes.length + " unsaved changes"
                   : "Saved defaults"}
         </h2>
+        {changes.length > 0 && !s.valid && !s.pending && !s.conflict && (
+          <Button
+            type="button"
+            className="text-start justify-start text-warning"
+            variant="outline"
+            onClick={(event) => focusIssue(event.currentTarget.form!)}
+          >
+            Check invalid values
+          </Button>
+        )}
         {changes.map((key) => (
           <section
             aria-label={labels[key] + " change"}
             key={key}
-            className="p-3 bg-picked rounded-control text-sm"
+            className="px-3 py-2 bg-picked border-s-2 border-primary text-sm"
           >
-            <div className="flex justify-between flex-wrap gap-1">
-              <strong>{labels[key]}</strong>
+            <div className="flex justify-between flex-wrap items-center gap-1">
+              <Button
+                variant="plain"
+                size="plain"
+                type="button"
+                disabled={disabled}
+                className="min-h-target font-semibold underline underline-offset-4"
+                onClick={(event) => focusSetting(event.currentTarget.form!, key)}
+              >
+                <span className="sr-only">Edit</span>
+                {labels[key]}
+              </Button>
               <span className="text-primary">{impact(key)}</span>
             </div>
             <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] gap-2 items-end mt-2 tabular-nums">
@@ -353,7 +382,7 @@ export function Preferences({ state: s }: { state: ReturnType<typeof useDefaults
           </Button>
         )}
         <section className="border-t pt-4 grid min-w-0 gap-2 @container/sample">
-          <h3 className="font-semibold">Saved display defaults</h3>
+          <h3 className="font-semibold text-base">Saved display defaults</h3>
           <p className="text-caption text-muted-foreground">
             This table uses{" "}
             {saved.table_spacing === "standard" ? (

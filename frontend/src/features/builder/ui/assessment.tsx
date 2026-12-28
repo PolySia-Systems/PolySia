@@ -179,7 +179,11 @@ export function Assessment({ state: s, children }: { state: BuilderState; childr
     <section className="min-w-0 grid gap-5">
       <div ref={budgetGroup} className="grid gap-2 @min-[49rem]:gap-3 min-w-0 @container">
         <div className="flex items-center justify-between gap-2 flex-wrap border-b">
-          <h2 className="flex gap-2 min-h-target items-center text-sm tracking-tight text-primary border-b-2 border-primary">
+          <h2
+            id="copy-settings"
+            tabIndex={-1}
+            className="flex gap-2 min-h-target items-center text-sm tracking-tight text-primary border-b-2 border-primary"
+          >
             <SlidersHorizontal aria-hidden className="size-4" />
             {budget ? "Budget check" : "Copy settings"}
           </h2>
@@ -195,7 +199,9 @@ export function Assessment({ state: s, children }: { state: BuilderState; childr
             </p>
           ) : (
             <div className="flex items-center flex-wrap gap-2">
-              <p className="text-caption text-muted-foreground">No wallet selected</p>
+              <p className="text-caption text-muted-foreground">
+                No wallet selected · Choose a source to preview a draft
+              </p>
               <Button
                 variant="default"
                 type="button"
@@ -332,7 +338,7 @@ export function Assessment({ state: s, children }: { state: BuilderState; childr
             Return to {s.request.origin.toLowerCase()} · {s.request.picks.length}
           </Button>
         )}
-        <div className="grid gap-3 @min-[49rem]:grid-rows-[auto_1fr] @min-[49rem]:grid-cols-[minmax(0,1.12fr)_minmax(0,1fr)] @min-[49rem]:gap-x-6 items-start">
+        <div className="grid gap-y-4 @min-[49rem]:grid-rows-[auto_1fr] @min-[49rem]:grid-cols-[minmax(0,1.12fr)_minmax(0,1fr)] @min-[49rem]:gap-x-6 items-start">
           <Card
             className={
               budget
@@ -369,7 +375,7 @@ export function Assessment({ state: s, children }: { state: BuilderState; childr
                     : "gap-2.5"
                 }
               >
-                <div className="grid gap-3 min-w-0">
+                <div className="grid gap-2 min-w-0">
                   <CopySize state={s} recap={recap} showRecap={showRecap} />
                   <div
                     className="grid gap-3 grid-cols-2 @max-[19rem]:grid-cols-1"
@@ -420,13 +426,13 @@ export function Assessment({ state: s, children }: { state: BuilderState; childr
                     />
                     <FieldDescription className="col-span-full text-caption" id="plan-note">
                       {input.revision
-                        ? "Opened from draft revision " + input.revision + "."
-                        : "Started with workspace defaults of " +
+                        ? "Based on revision " + input.revision + "."
+                        : "Defaults · " +
                           formatDecimal(s.base.budget_usd) +
-                          " USD total and " +
+                          " USD total · " +
                           formatDecimal(s.base.entry_usd) +
                           " USD per entry."}{" "}
-                      Editing here leaves preferences unchanged.
+                      Changes apply only to this draft.
                     </FieldDescription>
                   </Field>
                   <StrategyRules state={s} recap={recap} showRecap={showRecap} />

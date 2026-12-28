@@ -53,6 +53,15 @@ export default function Operations({
     : s.limits.state?.held
       ? "Public reads on hold"
       : undefined
+  const readerStatus = !verified
+    ? s.slots.isPending
+      ? "Checking reader activity"
+      : "Reader activity unverified"
+    : checkProgress
+      ? "Recent polls missing"
+      : !slots.occupied
+        ? "No readers assigned"
+        : "Recent polls recorded"
   const issue = s.moved
     ? "Installation changed"
     : s.health.error
@@ -84,19 +93,31 @@ export default function Operations({
           <div className="flex flex-wrap gap-x-4 gap-y-1 items-center">
             <h1 className="text-page-heading">{issue}</h1>
             {!s.moved && capacityWarning && (
-              <span
-                role="status"
-                className="inline-flex items-center gap-2 text-warning text-sm font-medium"
+              <Button
+                variant="ghost"
+                className="text-warning px-2"
+                onClick={() => document.getElementById("public-capacity")?.focus()}
               >
                 <TriangleAlert className="size-4 shrink-0" aria-hidden />
-                {capacityWarning}
-              </span>
+                <span role="status" className="underline underline-offset-4">
+                  {capacityWarning}
+                </span>
+              </Button>
             )}
           </div>
-          {!checkProgress && (
-            <p className="text-caption text-muted-foreground mt-1">
-              Check worker scans separately.
-            </p>
+          {!s.moved && (
+            <div className="flex items-center flex-wrap gap-x-3 text-caption text-muted-foreground">
+              <Button
+                variant="plain"
+                size="plain"
+                className="min-h-target gap-2 text-primary underline underline-offset-4"
+                onClick={() => document.getElementById("reader-status")?.focus()}
+              >
+                <Radio aria-hidden className="size-4" />
+                {readerStatus}
+              </Button>
+              <span>Service readiness does not grant trading access.</span>
+            </div>
           )}
         </div>
         <Button
@@ -123,12 +144,15 @@ export default function Operations({
       )}
       {checkProgress && (
         <Alert>
-          <p>No recent poll confirmed. New activity may be missing.</p>
+          <div className="grid gap-1">
+            <strong>No recent poll confirmed. New activity may be missing.</strong>
+            <p>Inspect the last recorded activity before changing monitoring.</p>
+          </div>
           {s.unconfirmed?.map((h) => (
             <Button
               variant="outline"
               key={h.target}
-              id={"row-" + h.target}
+              id={active ? "row-" + h.target : undefined}
               onClick={() => inspect(h)}
             >
               Inspect {h.mode === "independent" ? "Independent" : "Shared"} activity
@@ -207,7 +231,7 @@ export default function Operations({
                 </CollapsibleContent>
               </Collapsible>
             )}
-            <div className="flex flex-wrap items-center justify-between gap-2 text-caption text-muted-foreground">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-caption text-muted-foreground bg-surface px-3 py-2 border-s-2 border-primary">
               <div className="flex-1 min-w-[min(100%,16rem)]">
                 <p>
                   Account controls require separate access. Check open commitments before stopping a
@@ -221,7 +245,9 @@ export default function Operations({
             <div className="flex flex-wrap justify-between items-center gap-2">
               <h2 className="flex items-center gap-2 text-base">
                 <Radio aria-hidden className="size-4 text-primary" />
-                Supervised reading
+                <span id="reader-status" tabIndex={-1}>
+                  Supervised reading
+                </span>
               </h2>
               {verified && (
                 <p className="text-caption text-muted-foreground tabular-nums">
@@ -244,7 +270,7 @@ export default function Operations({
                     variant="record"
                     className="rounded-none border-x-0 bg-transparent hover:bg-surface py-3 px-2"
                     key={h.target}
-                    id={s.unconfirmed?.includes(h) ? undefined : "row-" + h.target}
+                    id={!active || s.unconfirmed?.includes(h) ? undefined : "row-" + h.target}
                     onClick={() => inspect(h)}
                   >
                     <strong>
@@ -272,7 +298,9 @@ export default function Operations({
             )}
             <p>A monitoring request does not confirm current coverage.</p>
             <Collapsible>
-              <CollapsibleTrigger>Check worker progress privately</CollapsibleTrigger>
+              <CollapsibleTrigger className={checkProgress ? "text-primary" : ""}>
+                Check worker progress privately
+              </CollapsibleTrigger>
               <CollapsibleContent>
                 <p>
                   In Grafana Viewer, open Inspect worker subscription scans for this workspace and
@@ -360,7 +388,11 @@ export default function Operations({
               </CollapsibleContent>
             </Collapsible>
           </section>
-          {!s.moved && <Limits control={s.limits} />}
+          {!s.moved && (
+            <div id="public-capacity" tabIndex={-1}>
+              <Limits control={s.limits} />
+            </div>
+          )}
           {installed && active && !s.moved && <PrivateEvidence state={s} />}
           {installed && active && !s.moved && (
             <Collapsible>

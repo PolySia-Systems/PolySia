@@ -122,16 +122,56 @@ export default function Builder({
       </>
     )
   }
+  const invalidAmount = state.amounts.budget ? "budget" : state.amounts.entry ? "entry" : undefined
+  const draft = state.input
+  const comparing = state.request && !state.single && !state.exampleVisible && state.fixed
+  const checkPreview = !!(state.proposal || state.previewError || state.previewing)
+  const destination =
+    state.different || state.readError
+      ? "saved-drafts"
+      : (invalidAmount ?? (checkPreview ? "preview-answer" : "draft-name"))
   return (
     <>
-      <div className="flex items-center flex-wrap justify-between gap-2 mb-3">
+      <div className="flex items-center flex-wrap justify-between gap-2 mb-3 wrap-anywhere">
         <div>
           <PageHeading headingRef={title} title="Strategy Builder" />
-          <p className="mt-1 text-caption text-muted-foreground">
-            Predictions · Simulated USD · Inactive drafts
-          </p>
+          {comparing ? (
+            <p className="mt-1 text-caption text-muted-foreground">
+              {state.addresses.length} {state.addresses.length === 1 ? "wallet" : "wallets"} ·
+              Simulated USD · Inactive drafts
+            </p>
+          ) : (
+            <div className="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-1 text-caption">
+              <strong>
+                <bdi>{draft.name.trim() || "Untitled draft"}</bdi>
+                {draft.revision ? " · r" + draft.revision : ""}
+              </strong>
+              <span className="text-muted-foreground">Inactive · Simulated USD</span>
+              {state.readError || state.different ? (
+                <strong className="text-warning">Saved version unverified</strong>
+              ) : (
+                state.dirty && <span className="text-warning">Unsaved edits</span>
+              )}
+            </div>
+          )}
         </div>
         <div className="flex items-center flex-wrap gap-2 @max-[36rem]:w-full @max-[36rem]:justify-between">
+          {!comparing && (
+            <Button
+              variant="outline"
+              onClick={() => document.getElementById(destination)?.focus()}
+              disabled={state.locked && !checkPreview}
+            >
+              <FilePenLine aria-hidden />
+              {state.different || state.readError
+                ? "Check saved version"
+                : invalidAmount
+                  ? "Fix budget"
+                  : checkPreview
+                    ? "Review preview"
+                    : "Draft terms"}
+            </Button>
+          )}
           <Button
             variant="ghost"
             className="text-primary tabular-nums"
@@ -218,7 +258,7 @@ export default function Builder({
               </Button>
             </div>
             <p className="text-caption text-muted-foreground">
-              Drafts stay inactive. Edits stay in this tab.
+              Choose a revision to edit or review. Shadow and Live require separate decisions.
             </p>
             <FundingReview drafts={[]} reviewAccount={reviewAccount} />
           </div>
@@ -358,7 +398,9 @@ export default function Builder({
               <Wallet className="size-4 text-primary shrink-0" aria-hidden /> Saved Predictions
               wallets
             </h2>
-            <p className="text-caption text-muted-foreground">Choose the wallet for this draft.</p>
+            <p className="text-caption text-muted-foreground">
+              Select one wallet as the source for this draft.
+            </p>
           </div>
           {state.wallets
             .filter((w) => w.visible)

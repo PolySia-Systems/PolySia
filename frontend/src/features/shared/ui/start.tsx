@@ -252,9 +252,6 @@ export function Start({
       >
         Create a shared simulation
       </h2>
-      <p className="text-caption text-muted-foreground">
-        Two saved drafts draw from one pool of simulated USD. Independent runs stay separate.
-      </p>
       {s.drafts.error && (
         <div className="flex flex-wrap items-center gap-2">
           <Alert className="mb-0 flex-1">Saved drafts could not be verified.</Alert>
@@ -285,6 +282,23 @@ export function Start({
             setIssue(undefined)
           }}
         />
+        <div className="border-s-2 border-primary ps-3 grid gap-1">
+          <h3>
+            {forward
+              ? "Forward · Public trades"
+              : mode === "recorded"
+                ? "Replay · Independent history"
+                : "Replay · Supplied trades"}
+          </h3>
+          <p className="text-muted-foreground">
+            {forward
+              ? "Review two exit-on-sale drafts and the shared cap. Monitoring is a separate action."
+              : mode === "recorded"
+                ? "Choose an observed window from one Independent run. Each step uses that recording."
+                : "Supply a trade history and start time. Review the first scheduled decision before stepping through it."}
+          </p>
+          <p className="text-caption font-medium">Shared simulated USD · No funded orders</p>
+        </div>
         {s.drafts.isPending && !started && <p role="status">Checking saved drafts…</p>}
         {missingPair && !reviewed && (
           <div className="grid gap-2 justify-items-start border-t py-4">

@@ -243,6 +243,13 @@ function Evidence({
       <div className="text-caption text-muted-foreground">
         Recorded · {utc(row.occurred_ms)}
         <ExactEvidence value={{ row, event }} />
+        <Button
+          variant="ghost"
+          className="text-primary mt-2"
+          onClick={() => document.getElementById("decision-record-" + row.seq)?.focus()}
+        >
+          Back to record #{row.seq}
+        </Button>
       </div>
     </div>
   )
@@ -268,7 +275,9 @@ export function Journal({ report }: { report: Report }) {
   return (
     <ReadingSection className="grid gap-4">
       <div className="flex items-center justify-between flex-wrap gap-2">
-        <h2>Activity & decisions</h2>
+        <h2 id="run-journal" tabIndex={-1}>
+          Activity & decisions
+        </h2>
         <JournalUpdates
           view={view}
           automatic={!("period" in report) && report.state.supervised}
@@ -291,6 +300,7 @@ export function Journal({ report }: { report: Report }) {
               <li key={r.seq}>
                 <ToggleGroupItem
                   variant="journal"
+                  id={"decision-record-" + r.seq}
                   pressed={active}
                   onClick={(e) => {
                     const anchor = e.currentTarget

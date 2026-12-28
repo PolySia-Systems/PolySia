@@ -65,16 +65,18 @@ export function DraftEditor({
           <FileText aria-hidden className="size-4 shrink-0 text-primary" />{" "}
           {input.revision ? "Edit inactive draft" : "New inactive draft"}
         </h2>
-        {s.rulesOpen && (
+        {
           <Button
             variant="ghost"
             onClick={() =>
-              s.returnToTiming ? s.returnToTiming() : document.getElementById("budget")?.focus()
+              s.rulesOpen && s.returnToTiming
+                ? s.returnToTiming()
+                : document.getElementById("budget")?.focus()
             }
           >
-            {s.returnToTiming ? "Back to timing" : "Back to copy settings"}
+            {s.rulesOpen && s.returnToTiming ? "Back to timing" : "Back to copy settings"}
           </Button>
-        )}
+        }
       </div>
       {current && !receipt && s.needsReference(current) && <DraftReference id={current.id} />}
       {input.address ? (
@@ -104,7 +106,7 @@ export function DraftEditor({
         </div>
       ) : (
         <p className="text-muted-foreground">
-          Choose a wallet from your comparison or saved research. A budget assessment is optional.
+          Choose one saved wallet or a wallet from your comparison. Budget checks are optional.
         </p>
       )}
       <form
@@ -127,6 +129,22 @@ export function DraftEditor({
             {...s.text.field((name) => s.change({ name }))}
           />
           {s.text.warning && <p role="alert">{s.text.warning}</p>}
+          {input.address &&
+            !proposal &&
+            !s.previewing &&
+            !s.locked &&
+            !s.different &&
+            (!s.plan || !s.validSize || !s.validRules || !input.name.trim()) && (
+              <p className="text-warning">
+                {!s.plan
+                  ? "Correct the budget before previewing."
+                  : !s.validSize
+                    ? "Check the copy percentage before previewing."
+                    : !s.validRules
+                      ? "Review the highlighted entry rules."
+                      : "Name the draft to request a preview."}
+              </p>
+            )}
           {!receipt && (
             <>
               {current && s.dirty && (
@@ -367,7 +385,8 @@ export function DraftEditor({
         Save inactive draft
       </Button>
       <p className="text-caption text-muted-foreground">
-        Saving starts no run or order. The full budget would be at risk if traded.
+        Saving starts no run or order. Live requires separate approval. The full budget would be at
+        risk if traded.
       </p>
       {s.dirty && (
         <Button disabled={s.busy} variant="ghost" onClick={() => s.open(current)}>

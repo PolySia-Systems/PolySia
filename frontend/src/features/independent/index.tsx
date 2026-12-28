@@ -65,6 +65,7 @@ function Directory({
   // Filtering changes the visible rows, never the scope of the coverage warning.
   const interruptedRuns = data?.runs.filter((row) => row.gap || row.interrupted_ms !== undefined)
   const gaps = interruptedRuns?.length ?? 0
+  const attention = matches?.find((row) => row.gap || row.interrupted_ms !== undefined)
   const shown = new Set(matches)
   const hiddenGaps = interruptedRuns?.filter((row) => !shown.has(row)).length
 
@@ -74,7 +75,7 @@ function Directory({
         <div className="grid gap-1">
           <PageHeading title="Independent Shadow" count={matches?.length} />
           <p className="text-caption text-muted-foreground">
-            Separate cash per simulation · Open a run to review activity and controls.
+            Each simulation has its own cash. Open a run to inspect its decisions and frozen terms.
           </p>
         </div>
         <InputField
@@ -124,6 +125,15 @@ function Directory({
             page
             {!!hiddenGaps && " · " + hiddenGaps + " outside filter"}
           </span>
+        )}
+        {attention && (
+          <Button
+            variant="outline"
+            className="text-primary"
+            onClick={() => document.getElementById("row-" + attention.id)?.focus()}
+          >
+            Find first issue
+          </Button>
         )}
         {!!hiddenGaps && (!!matches?.length || !!list.error) && (
           <Button
@@ -349,6 +359,7 @@ function Detail({ id, activity }: { id: string; activity: ControlActivity }) {
   const draft = config.draft
   const fixed = (config.sizing?.mode ?? "fixed") === "fixed"
   const short = fixed && capacity.cash_allowances === 0
+  const latest = report.journal.at(-1)
   return (
     <div className="grid gap-4 wrap-anywhere">
       {offline && <OfflineReport />}
@@ -368,9 +379,10 @@ function Detail({ id, activity }: { id: string; activity: ControlActivity }) {
             : "Showing lifetime evidence."}
         </p>
       )}
-      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1">
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] @max-[27rem]:grid-cols-1 @max-[27rem]:justify-items-start items-center gap-x-3 gap-y-1">
         <p className="col-span-full text-sm text-muted-foreground">
-          Independent Shadow · Simulation only
+          Independent Shadow · Simulation only ·{" "}
+          {config.source === "public" ? "Public trades" : "Recorded trades"}
         </p>
         <h1
           className="text-page-heading"
@@ -465,6 +477,31 @@ function Detail({ id, activity }: { id: string; activity: ControlActivity }) {
           )}
         </div>
       </Card>
+      <div className="flex items-center flex-wrap gap-x-4 gap-y-1 text-sm border-b pb-2">
+        <div className="grid gap-1 me-auto">
+          <strong>
+            {latest
+              ? ("period" in report ? "Last period record" : "Last journal record") +
+                " · " +
+                utc(latest.occurred_ms)
+              : "No recorded decisions in this view"}
+          </strong>
+          <p className="text-muted-foreground">{now.valuation}</p>
+        </div>
+        {latest && (
+          <Button variant="outline" onClick={() => document.getElementById("run-journal")?.focus()}>
+            <History aria-hidden />
+            Inspect journal
+          </Button>
+        )}
+        <Button
+          variant="ghost"
+          className="text-primary"
+          onClick={() => document.getElementById("frozen-run")?.focus()}
+        >
+          Check terms
+        </Button>
+      </div>
       {!("period" in report) && (
         <Controls
           activity={activity}
@@ -488,7 +525,7 @@ function Detail({ id, activity }: { id: string; activity: ControlActivity }) {
       />
       <Positions snapshot={now} />
       <Collapsible className="border-t text-sm">
-        <CollapsibleTrigger>Frozen terms & coverage</CollapsibleTrigger>
+        <CollapsibleTrigger id="frozen-run">Frozen terms & coverage</CollapsibleTrigger>
         <CollapsibleContent>
           <p>
             {exitLabel(config)} · Starting budget {formatDecimal(config.budget)} simulated USD ·
@@ -501,7 +538,6 @@ function Detail({ id, activity }: { id: string; activity: ControlActivity }) {
           <p>
             {config.fee_model} · {config.settlement_model}
           </p>
-          <p>{now.valuation}</p>
           <WalletAddress address={config.leader} />
           {draft && (
             <p>
