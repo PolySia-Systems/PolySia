@@ -219,6 +219,27 @@ def record(db, wallet, reference, evidence, intent=None):
                (wallet,intent,reference,Jsonb(evidence)))
 
 
+def expired_connection(db, policy, actor, lifetime, owner):
+    """Only a quiescent expiry permits a different owner connection to request a new review."""
+    if (owner.delegation or policy["signer"]!=owner.signer or policy["wallet"]!=owner.wallet
+            or policy["session"]==owner.session):
+        return False
+    witness = db.execute("""SELECT a.evidence,c.evidence FROM execution_events p
+        JOIN account_access a ON a.operation::text=p.evidence->>'grant_revision' AND a.wallet=p.wallet
+        JOIN execution_events c ON c.wallet=p.wallet AND c.seq>p.seq
+        WHERE p.wallet=%s AND p.reference=%s AND p.evidence->>'kind'='provision'
+        AND a.archived AND a.lifetime=%s AND a.actor=%s AND c.evidence->>'kind'='control'
+        ORDER BY c.seq DESC LIMIT 1""",(owner.wallet,policy["reference"],lifetime,actor)).fetchone()
+    if not witness:
+        return False
+    old,event = access.Access.model_validate(witness[0]),witness[1]
+    return (old.status=="revoked" and not old.delegation and old.session==policy["session"]
+            and old.signer==owner.signer and old.operation!=owner.operation
+            and event.get("expired_session") is True and event["operator"]==actor
+            and event["request"]["session"]==old.session and event["request"]["action"]=="pause"
+            and not event.get("entry_only") and not event["stopped"] and not event["withheld"])
+
+
 def replaceable_permission(db, peer, subject, row, maximum, mandate, run, next_generation, fees, entries):
     """Only a quiescent, owner-paused or expired run can retire. The wallet ledger stays cumulative."""
     revision, policy_data, paused, generation, stopped = position(db,peer,subject,lock=True)
@@ -228,7 +249,8 @@ def replaceable_permission(db, peer, subject, row, maximum, mandate, run, next_g
     if bool(prior.live)!=order_capability(db):
         return None
     if (not paused and time_ns()//1_000_000 < prior.expires_ms
-            or prior.session!=row.session or prior.signer!=row.signer or prior.wallet!=row.wallet
+            or prior.session!=row.session and not (paused and expired_connection(db,policy_data,peer.actor,subject.lifetime,row))
+            or prior.signer!=row.signer or prior.wallet!=row.wallet
             or generation!=prior.generation or next_generation<=generation
             or run==prior.run or mandate==prior.reference
             or D(maximum)>D(prior.maximum)):
@@ -236,7 +258,7 @@ def replaceable_permission(db, peer, subject, row, maximum, mandate, run, next_g
     history, fills = usage(db,row.wallet)
     if history:
         if (len(history)>=entries or entries>prior.entries or D(fees)>D(prior.fees)
-                or any(state!="closed" or reserve or a["grant_revision"]!=row.operation
+                or any(state!="closed" or reserve
                        or a.get("environment")!="provider" for _,_,state,reserve,a in history)
                 or turnover(history,fills)>=D(maximum)
                 or sum(D(a["max_fee"]) for *_,a in history)>D(fees)):
@@ -247,7 +269,7 @@ def replaceable_permission(db, peer, subject, row, maximum, mandate, run, next_g
     original = None
     for reference, event in events:
         if event["kind"]=="provision":
-            if (not event.get("allocation") or event["grant_revision"]!=row.operation
+            if (not event.get("allocation")
                     or reference==mandate
                     or (event["allocation"]["review"].get("permission") or event["allocation"]["review"]["controlled"])["run"]==run):
                 return None
@@ -258,6 +280,7 @@ def replaceable_permission(db, peer, subject, row, maximum, mandate, run, next_g
                 or event["operator"]!=peer.actor):
             return None
     if original==prior.reference:
+        verify_ledger(db,subject,row,prior,history,None)
         return dict(mandate=prior.reference,revision=revision)
     return None
 
@@ -895,17 +918,37 @@ def immediate_terms(db, grant, *, frozen=None):
 
 def journal_grants(db,subject,owner,grant):
     """Old permissions identify receipts only. They are never selected for admission."""
-    grants = {grant.reference:grant}
-    for previous, in db.execute("""SELECT evidence->'previous' FROM execution_events
-            WHERE wallet=%s AND evidence->>'kind'='provision' AND evidence->>'grant_revision'=%s
-            AND evidence ? 'previous' ORDER BY seq DESC""",(subject.wallet,owner.operation)):
+    grants = {}
+    for ref,operation,previous,stored,archived in db.execute("""SELECT e.reference,e.evidence->>'grant_revision',
+            e.evidence->'previous',a.evidence,a.archived FROM execution_events e
+            JOIN execution_accounts x ON x.wallet=e.wallet
+            LEFT JOIN account_access a ON a.operation::text=e.evidence->>'grant_revision'
+                AND a.wallet=e.wallet AND a.actor=x.owner_ref AND a.lifetime=x.lifetime
+            WHERE e.wallet=%s AND e.evidence->>'kind'='provision' ORDER BY e.seq DESC""",(subject.wallet,)):
+        require(grant and ref==grant.reference and ref not in grants, "Missing permission link")
+        original = owner
+        if operation!=owner.operation:
+            require(archived and stored, "Original receipt owner unavailable")
+            original = access.Access.model_validate(stored)
+            require(original.status=="revoked" and not original.delegation and original.session!=owner.session,
+                    "Unverified retired connection")
+        require((operation,grant.session,grant.wallet,grant.signer)==
+                (original.operation,original.session,original.wallet,original.signer)
+                and (original.wallet,original.signer)==(owner.wallet,owner.signer),"Different receipt owner")
+        grants[ref] = original,grant
+        if not previous:
+            grant = None
+            continue
         earlier = ImmediateMandate.model_validate(previous)
-        require(earlier.live is grant.live and earlier.reference not in grants and earlier.generation<grant.generation and
-                (earlier.wallet,earlier.session,earlier.signer)==(owner.wallet,owner.session,owner.signer),
+        require(earlier.live is grant.live and earlier.generation<grant.generation,
                 "Unverified previous permission")
-        grants[earlier.reference] = earlier
         grant = earlier
+    require(grant is None, "Missing original permission")
     return grants
+
+
+def receipt_subject(subject,original):
+    return subject.model_copy(update={"session":original.session,"revision":original.revision})
 
 
 def verify_ledger(db,subject,owner,grant,entries,writer):
@@ -914,7 +957,8 @@ def verify_ledger(db,subject,owner,grant,entries,writer):
         require(a.get("mandate") in grants and
                 (status=="closed" or status=="reserved" and a.get("writer")==writer and
                  a["mandate"]==grant.reference), "Unresolved wallet order")
-        verify_ownership(a,key,subject,owner,grants[a["mandate"]])
+        original,permission = grants[a["mandate"]]
+        verify_ownership(a,key,receipt_subject(subject,original),original,permission)
 
 
 def immediate_state(db, peer, subject):
@@ -1718,10 +1762,21 @@ def restrict_connection(db, peer, subject, action, active):
     revision, config, _, _, stopped = state
     if stopped:
         return
-    if config["session"] != subject.session or config["environment"] != "provider":
+    if config["environment"] != "provider":
         access.conflict()
+    if config["session"]!=subject.session:
+        owner = access.selected(peer,db,subject)
+        if not state[2] or not expired_connection(db,config,peer.actor,subject.lifetime,owner):
+            access.conflict()
+        if action=="expire":
+            return
+        action = "stop"
+    expired = action=="expire" and not db.execute("""SELECT 1 FROM execution_intents
+        WHERE wallet=%s AND (status NOT IN ('closed','withheld') OR reserve<>0) LIMIT 1""",(subject.wallet,)).fetchone()
+    if action=="expire":
+        action = "pause" if expired else "stop"
     intervene(db, subject.wallet, state, str(uuid4()), revision, action, None, peer.actor, active,
-              suspend_access=True)
+              suspend_access=True,expired=expired)
 
 
 def intervention_lock(db):
@@ -1738,7 +1793,7 @@ def check_control(reference, action, maximum, previous):
         require(maximum is None, "Unexpected control limit")
 
 
-def intervene(db,wallet,state,reference,revision,action,maximum,operator,authorized,*,suspend_access=False):
+def intervene(db,wallet,state,reference,revision,action,maximum,operator,authorized,*,suspend_access=False,expired=False):
     rev,config,paused,generation,stopped = state
     require(authorized(),"Operator permission required")
     request = dict(action=action,revision=revision,maximum=maximum,session=config["session"])
@@ -1770,6 +1825,8 @@ def intervene(db,wallet,state,reference,revision,action,maximum,operator,authori
                   withheld=sorted(r[0] for r in changed))
     if entry_only:
         result["entry_only"] = True
+    if expired:
+        result["expired_session"] = True
     require(authorized(),"Operator access expired")
     record(db,wallet,reference,result)
     return result

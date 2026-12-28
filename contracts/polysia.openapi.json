@@ -471,7 +471,6 @@
             "items": {
               "$ref": "#/components/schemas/Holding"
             },
-            "maxItems": 520,
             "title": "Holdings",
             "type": "array"
           },
@@ -510,7 +509,6 @@
                 "items": {
                   "$ref": "#/components/schemas/OpenOrder"
                 },
-                "maxItems": 512,
                 "type": "array"
               },
               {
@@ -7760,7 +7758,6 @@
             "items": {
               "$ref": "#/components/schemas/Holding"
             },
-            "maxItems": 520,
             "title": "Uncommitted Shares",
             "type": "array"
           },

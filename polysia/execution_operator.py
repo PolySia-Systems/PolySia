@@ -57,7 +57,60 @@ def supervise(target, operation, *, revision=None, installation=None, pause=Fals
                     paused=paused,stopped=stopped,operation=operation,receipt=receipt,**progress.model_dump())
 
 
-def prepare(options):
+def guided(target, revision, profile):
+    """A fixed action from the private launcher. No command, secret or grant comes from the browser."""
+    from polysia import execution_host as host, execution_session as session
+    from polysia import execution_orders as desk, public_books, public_sdk
+    from polysia.foundation import installed_release
+    with connect() as db:
+        orders.require(sys.stdin.isatty() and database_instance(db).replace("-","")==target
+                and revision==installed_release()["source_revision"]
+                and profile==("live" if live_profile() else "shadow") and order_capability(db)==live_profile(),
+                "Reopen the verified private connection")
+    print(f"Workspace {target[-8:]} · {profile.upper()} · prepare an offer only")
+    print("Use the wallet from Accounts. Never enter a key in a visible field.")
+    wallet = input("Trading wallet address: ").strip().lower()
+    def choose(prompt):
+        answer = input(prompt+" [yes/no]: ").strip().lower()
+        orders.require(answer in ("yes","no"),"Enter yes or no")
+        return answer=="yes"
+    manual = choose("Allow manual orders")
+    automatic = choose("Allow automatic copy")
+    reductions = choose("Allow sales of eligible purchases")
+    markets = []
+    while True:
+        slug = input("Market slug from Polymarket: ").strip()
+        outcome = int(input("Outcome (1 first, 2 second): "))-1
+        market = desk.MarketSelection(slug=slug,outcome=outcome)
+        markets.append(market)
+        if len(markets)==orders.access.SCOPE_LIMIT or not choose("Include another outcome"):
+            break
+    async def resolve():
+        async with public_sdk.public_client() as client:
+            instruments = []
+            for selection in markets:
+                market,_ = await public_books.public_read(client,"get_market",slug=selection.slug)
+                orders.require(market.slug==selection.slug,"Market changed")
+                leg = (market.outcomes.yes,market.outcomes.no)[selection.outcome]
+                instruments.append(dict(**selection.model_dump(),asset=str(leg.position_id)))
+            return instruments
+    try:
+        first,*additional = public_sdk.protected_read(resolve())
+    except public_sdk.PolymarketError:
+        sys.exit("Market unavailable. Check the selection before preparing a new offer.")
+    options = dict(wallet=wallet,**first,additional=additional,manual=manual,
+        automatic=automatic,reductions=reductions,maximum=input("Shared maximum including fees (pUSD): ").strip(),
+        per_order=input("Maximum per order (pUSD): ").strip(),fees=input("Total fee limit (pUSD): ").strip(),
+        entries=int(input("Total instruction limit (1 to 64): ")),minutes=int(input("Minutes (1 to 240): ")))
+    scope = host.Scope.model_validate(options)
+    writer = host.writer_session(host.WRITER)
+    orders.require(writer,"Writer unavailable")
+    owner,proof = session.prepared(scope,writer)
+    print(f"Owner {owner.signer} · worker {writer} · scope ends by {owner.expires}")
+    return prepare(options,expected=(owner,proof.limit.writer))
+
+
+def prepare(options, *, expected=None):
     """Keep signing material inside the worker. A local offer cannot itself cause any submission."""
     import getpass
     import warnings
@@ -68,10 +121,18 @@ def prepare(options):
         orders.require(order_capability(db)==live_profile(),"Check the installed execution profile")
     writer = host.writer_session(host.WRITER)
     orders.require(sys.stdin.isatty() and writer, "A protected worker terminal is required")
+    if expected:
+        from polysia import execution_session as session
+        orders.require(writer==expected[1] and session.prepared(scope,writer)[0]==expected[0],
+                       "Owner or worker changed")
     print("LIVE · Orders can spend real funds." if live_profile() else "ISOLATED · No external orders.")
     print("Private signing key controls funds. Existing owner only. No provider permission will be created.")
     print("The worker forgets the key on expiry or shutdown. An independent owner review is still required.")
-    print(scope.model_dump_json())
+    print(f"Wallet {scope.wallet} · manual {scope.manual} · automatic copy {scope.automatic} · sales {scope.reductions}")
+    for instrument in (scope,*scope.additional):
+        print(f"{instrument.slug} · outcome {instrument.outcome+1} · asset {instrument.asset}")
+    print(f"Shared {scope.maximum} pUSD · each {scope.per_order} pUSD · fees {scope.fees} pUSD")
+    print(f"Up to {scope.entries} instructions · up to {scope.minutes} minutes within this connection")
     if input("Type the wallet suffix to prepare this scope: ").strip()!=scope.wallet[-8:]:
         sys.exit("Cancelled. No signing material requested.")
     with socket.socket(socket.AF_UNIX) as channel:
@@ -90,6 +151,8 @@ def prepare(options):
 
 
 def main():
+    if len(sys.argv)==5 and sys.argv[1]=="guide":
+        return guided(*sys.argv[2:])
     if sys.argv[1:]==["profile"]:
         with connect() as db:
             orders.require(not db.execute("""SELECT 1 FROM execution_accounts WHERE NOT stopped
@@ -138,5 +201,5 @@ def main():
 if __name__=="__main__":
     try:
         main()
-    except (ValueError,WorkspaceError,OSError,psycopg.Error):
+    except (ValueError,WorkspaceError,OSError,psycopg.Error,EOFError):
         sys.exit("Control outcome unknown. Inspect the same operation on the verified host or contact its operator.")

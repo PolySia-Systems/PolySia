@@ -1149,7 +1149,10 @@ class Execution(TestCase):
     def test_acknowledged_order_disputes_missing_terminal_trade(self):
         self.native_settlement("interrupted",initially_empty=False)
 
-    def native_settlement(self,response,*,initially_empty=None):
+    def test_native_aggregate_custody_excludes_independently_proven_maker_fill(self):
+        self.native_settlement("interrupted",maker=True)
+
+    def native_settlement(self,response,*,initially_empty=None,maker=False):
         from datetime import datetime
         import json
         import httpx
@@ -1213,12 +1216,31 @@ class Execution(TestCase):
         def wire(request):
             self.assertEqual(request.method,"GET")
             path = request.url.path
+            outside = "0x"+"c"*64
+            if path=="/data/order/"+outside:
+                return httpx.Response(200,json=order|dict(id=outside,order_type="GTC",original_size="1",
+                    size_matched="1",maker_address="0x"+"7"*40 if mode=="foreign" else wallet))
             if path=="/data/trades":
                 self.assertEqual(request.url.params.get("asset_id"),"8090")
                 self.assertLess(int(request.url.params["after"]),moment)
                 self.assertGreater(int(request.url.params["before"]),moment)
-            empty = mode in ("empty","inconsistent")
+                if maker and mode in ("foreign","weak","proven"):
+                    side = trade|dict(id="resting",trader_side="MAKER",side="SELL",size="1",
+                        match_time=str(moment+1),last_update=str(moment+2),taker_order_id="other",
+                        transaction_hash="0x"+"1"*64,maker_orders=[dict(order_id=outside,owner="fixture",
+                        maker_address=wallet,matched_amount="1",price="0.5",asset_id="8090",
+                        outcome="Yes",side="BUY",fee_rate_bps="1" if mode=="weak" else "0")])
+                    return httpx.Response(200,json=dict(data=[trade,side],next_cursor="LTE=",limit=100,count=2))
+            empty = mode in ("empty","later-empty")
             balance = "12000000" if mode=="empty" else "6976000" if mode=="cash" else "6975000"
+            if maker:
+                balance = "7975000" if mode=="unproven" else "6475000"
+                if path=="/v2/positions":
+                    return httpx.Response(200,json=dict(data=[position|dict(current_size="11",total_size="11")],
+                        pagination=dict(has_more=False,next_cursor=None)))
+            if mode.startswith("later-"):
+                # Another purchase has debited 1.40 since this dispatch.
+                balance = "10600000" if empty else "5575000"
             receipt = order|dict(status="CANCELED",size_matched="0") if empty else order
             return httpx.Response(200,json={
                 "/public-profile":dict(proxyWallet=wallet),
@@ -1268,16 +1290,20 @@ class Execution(TestCase):
                 original = run.latest_link(db,subject,intent)
                 self.assertEqual(run.original(db,recorded,intent)[0],"closed")
                 self.assertEqual(len(original["result"]["fills"]),int(not initially_empty))
-            # An unrelated id or a contradictory balance cannot corroborate a new terminal set.
-            for mode in ("wrong", "cash" if initially_empty else "inconsistent"):
+            # Cash moving independently of an unchanged receipt is not a new order result.
+            mode = "later-"+initial
+            reload()
+            for mode in ("wrong","old"):
                 with self.assertRaises((run.Withheld,run.WorkspaceError)):
                     reload()
                 with connect() as db:
                     self.assertEqual(run.original(db,recorded,intent)[0],"closed")
-            mode = "complete" if initially_empty else "empty"
-            for _ in range(2):
+            alternate = "complete" if initially_empty else "empty"
+            for mode in ("later-"+alternate,alternate):
                 with self.assertRaises(run.Withheld):
                     reload()
+                with connect() as db:
+                    self.assertEqual(run.original(db,recorded,intent)[0],"disputed")
             with connect() as db:
                 self.assertEqual(run.original(db,recorded,intent)[0],"disputed")
                 self.assertTrue(run.check_conflict(run.conflict(db,intent),approved))
@@ -1292,8 +1318,12 @@ class Execution(TestCase):
                 run.review_immediate(peer,subject,peer.manual("2"),ref())
             self.assertNotIn(intent,desk.pending())
             return
-        for mode,expected in (("wrong","uncertain"),("old","uncertain"),("cash","settling"),
-                              ("late","settling"),("complete","closed"),("repeat","closed")):
+        path = (("wrong","uncertain"),("old","uncertain"),("cash","settling"),
+                ("late","settling"),("complete","closed"),("repeat","closed"))
+        if maker:
+            path = (("unproven","uncertain"),("foreign","uncertain"),("weak","uncertain"),
+                    ("proven","closed"),("proven","closed"))
+        for mode,expected in path:
             if interrupted and expected=="settling":
                 expected = "uncertain"
             with self.subTest(mode=mode):
@@ -1320,6 +1350,12 @@ class Execution(TestCase):
                 WHERE intent=%s AND evidence->>'kind' IN ('acknowledged','native','fill','settled')
                 GROUP BY 1 ORDER BY 1""",(intent,)).fetchall(),
                 [("acknowledged",1),("fill",1),("native",1),("settled",1)])
+        if maker:
+            # Only the native fill belongs to this wallet journal.
+            entry, = desk.report(peer,subject).records
+            self.assertEqual((entry.status,D(entry.reserve),len(entry.fills)),("closed",D(0),1))
+            self.assertEqual((D(entry.fills[0].cost),D(entry.fills[0].fee)),(D("5.025"),D(".025")))
+            return
         with self.assertRaisesRegex(run.Withheld,"Unverified position"):
             run.review_immediate(peer,subject,peer.manual("2"),ref())
         peer.cash,peer.owned,peer.serial = "6.975","10",2

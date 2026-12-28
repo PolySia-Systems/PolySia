@@ -160,6 +160,11 @@ class OperatorOwnership(unittest.TestCase):
             self.assertEqual(0,ops.main())
             self.assertEqual(self.launch.call_args.args[0],["docker","exec","-it",worker["Id"],
                 "python","-m","polysia.execution_operator","prepare","--help"])
+            self.launch.reset_mock()
+            with patch.object(sys,"argv",["ops","execution","guide","a"*32,"b"*40,"shadow"]):
+                self.assertEqual(0,ops.main())
+                self.assertEqual(self.launch.call_args.args[0],["docker","exec","-it",worker["Id"],
+                    "python","-m","polysia.execution_operator","guide","a"*32,"b"*40,"shadow"])
             worker["Config"]["Env"].append("POLYSIA_LIVE_ENABLED=true")
             with self.assertRaises(ops.InstallError):
                 ops.main()

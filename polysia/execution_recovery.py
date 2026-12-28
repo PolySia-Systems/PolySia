@@ -412,7 +412,7 @@ def verify_provider_limits(events,intents,grant,chain=None):
                 entry["terminal"], matched, any(f["kind"]=="fill" for f in matched))
 
 
-def retired_permissions(events, grant, subject, actor, owner, receipts):
+def retired_permissions(events, grant, subject, actor, grants, receipts):
     """Verify every link, then replay all of its orders under the original permission."""
     starts = [i for i,row in enumerate(events) if row["evidence"]["kind"]=="provision"]
     require(starts and starts[0]==0, "Original permission missing")
@@ -422,12 +422,17 @@ def retired_permissions(events, grant, subject, actor, owner, receipts):
         evidence = first["evidence"]
         current = (orders.ImmediateMandate.model_validate(events[end]["evidence"]["previous"])
                    if end<len(events) else grant)
-        require(first["intent"] is None and evidence["grant_revision"]==owner.operation
+        principal,raw = grants.get(evidence["grant_revision"],(None,None))
+        require(raw and principal==actor,"Missing original connection")
+        owner = Access.model_validate(raw)
+        require(owner.status in ("expired","revoked") and current.live is grant.live
+                and current.signer==grant.signer and current.wallet==grant.wallet
+                and first["intent"] is None and evidence["grant_revision"]==owner.operation
                 and "allocation" in evidence and "terms" in evidence
                 and first["reference"]==current.reference and current.run not in runs
                 and current.reference not in chain and evidence["maximum"]==current.maximum,
                 "Unverified permission change")
-        receipt = desk.checked_receipt(evidence,subject,owner,current)
+        receipt = desk.checked_receipt(evidence,orders.receipt_subject(subject,owner),owner,current)
         require(not receipt.request or receipt.request not in requests and
                 receipt.request not in (owner.withdrawn_allocations or []),"Reused or withdrawn decision")
         requests.add(receipt.request)
@@ -453,7 +458,7 @@ def verify_account(account, events, intents, receipts, grants, depth):
     if provider and access and any(row["evidence"]["kind"]=="provision" for row in events[1:]):
         owner = Access.model_validate(access)
         subject = Subject(wallet=wallet,session=grant.session,lifetime=account["lifetime"],revision=owner.revision)
-        chain = retired_permissions(events,grant,subject,actor,owner,receipts)
+        chain = retired_permissions(events,grant,subject,actor,grants,receipts)
         grant = chain[first["reference"]]
     require(first["intent"] is None and provision["kind"] == "provision" and first["reference"] == grant.reference
             and actor == account["owner_ref"] and access and access["wallet"] == wallet
@@ -481,12 +486,25 @@ def verify_account(account, events, intents, receipts, grants, depth):
     history = {}
     initial_grant = grant
     replaceable = True
+    expired_session = False
     for row in events[1:]:
         key, entry = row["intent"], row["evidence"]
         kind = entry["kind"]
         if kind=="provision" and provider:
             successor = chain[row["reference"]]
             receipt = desk.AllocationReceipt.model_validate(entry["allocation"])
+            changed = successor.session!=grant.session
+            require(changed==expired_session and changed==(entry["grant_revision"]!=owner.operation),
+                    "Unverified connection change")
+            if changed:
+                replacement = Access.model_validate(grants[entry["grant_revision"]][1])
+                require(paused and owner.status=="revoked" and not owner.delegation and not replacement.delegation
+                        and all(intents[k]["status"] in ("closed","withheld") and not D(intents[k]["reserve"])
+                                for k in history),
+                        "Unsettled or delegated connection change")
+                owner = replacement
+                subject = orders.receipt_subject(subject,owner)
+            expired_session = False
             require(not stopped and replaceable and not pending and not held
                     and receipt.review.replaces==desk.Retiring(mandate=grant.reference,revision=revision)
                     and (paused or grant.expires_ms<=successor.activation_ms)
@@ -528,6 +546,12 @@ def verify_account(account, events, intents, receipts, grants, depth):
             orders.check_control(row["reference"], request["action"], request["maximum"], maximum)
             operator = entry.get("operator")
             replaceable = replaceable and operator==actor and request["action"]=="pause"
+            if "expired_session" in entry:
+                require(provider and not expired_session and entry["expired_session"] is True and not stopped
+                        and operator==actor and request["action"]=="pause" and not entry.get("entry_only")
+                        and not pending and not entry["withheld"] and owner.status=="revoked",
+                        "Invalid connection expiry")
+                expired_session = True
             require((grant.host_intervention and request["action"] == "pause") if operator == "host" else operator == actor,
                     "Unauthorized control operator")
             # Legacy and access holds removed every pending order. Entry pauses retain reductions.

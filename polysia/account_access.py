@@ -118,9 +118,8 @@ class Holding(Strict):
 
 # A decision needs at most one position per open sale plus its explicit scope.
 # This is independent of the display page size and the age of the account.
-OPEN_ORDER_LIMIT = 512
 SCOPE_LIMIT = 8
-DecisionHoldings = Annotated[list[Holding], Field(max_length=OPEN_ORDER_LIMIT+SCOPE_LIMIT)]
+DecisionHoldings = list[Holding]
 
 
 class SectionEvidence(Strict):
@@ -198,7 +197,7 @@ class AccountSection(Subject):
     balance: Money | None
     available: Money | None
     sell_commitments: dict[str, Money] | None
-    orders: Annotated[list[OpenOrder], Field(max_length=OPEN_ORDER_LIMIT)] | None
+    orders: list[OpenOrder] | None
     holdings: DecisionHoldings
     history_count: Annotated[int, Field(ge=0)] | None
     portfolio_usdc: ledger.Exact | None = None
@@ -351,11 +350,10 @@ def page_commitments(pages, wallet, check, *, identified=None, details=False):
     orders, sells = [], {}
     reserved = Decimal(0)
     check()
-    pages = iter(pages)
-    for _ in range(16):
+    deadline = monotonic()+30
+    for page in pages:
         check()
-        page = next(pages, None)
-        if page is None or page.limit_reached or len(page.items) + len(seen) > OPEN_ORDER_LIMIT:
+        if monotonic()>=deadline or page is None or page.limit_reached:
             return None
         for order in page.items:
             if order.maker_address.lower() != wallet:
@@ -617,7 +615,9 @@ class Provider:
                         raise ExistingConnection(previous.operation)
                     if selected(self, db, body.replace) != previous:
                         conflict()
-                    self.restrict(db, body.replace, "stop", active)
+                    expired = (previous.status=="expired" and not previous.paused and not previous.delegation
+                               and grant.owner is None and grant.address.lower()==previous.signer)
+                    self.restrict(db, body.replace, "expire" if expired else "stop", active)
                 elif body.replace or len(scope.accounts) >= 16:
                     conflict()
                 entry = Access(
@@ -634,7 +634,7 @@ class Provider:
                     # Wallet activity is public and independent of the current signer.
                     # Never carry a signer-specific receipt or credential into this session.
                     db.execute("""UPDATE account_access SET activity=(SELECT CASE WHEN activity ? 'snapshot'
-                        THEN activity-'signer_scan' END FROM account_access
+                        THEN activity-'signer_scan'-'order_scans' END FROM account_access
                         WHERE operation=%s AND actor=%s AND lifetime=%s AND wallet=%s)
                         WHERE operation=%s""",
                         (previous.operation, self.actor, body.lifetime, grant.wallet, entry.operation))
@@ -725,7 +725,7 @@ class Provider:
             conflict()
         return current
 
-    def inspect_order(self, subject, revision, venue_order, active, *, interval):
+    def inspect_order(self, subject, revision, venue_order, active, *, interval, movements=None):
         """Only the admitted account can fetch a writer's private order. No client-supplied route."""
         row = self._current(subject,active)
         grant = self._grant(row)
@@ -738,7 +738,8 @@ class Provider:
                 conflict()
 
         try:
-            result = public_sdk.protected_read(order_evidence(grant,venue_order,check,interval))
+            result = public_sdk.protected_read(order_evidence(grant,venue_order,check,interval,
+                                                              row=row,movements=movements))
         except public_sdk.AccountRefused:
             self.discard(row.session)
             conflict()
@@ -769,7 +770,7 @@ class Provider:
         previous = None
         if section == "history" and not more:
             with connect() as db:
-                record = db.execute("""SELECT CASE WHEN activity ? 'snapshot' THEN activity-'signer_scan' END
+                record = db.execute("""SELECT CASE WHEN activity ? 'snapshot' THEN activity-'signer_scan'-'order_scans' END
                     FROM account_access a
                     WHERE actor=%s AND lifetime=%s AND wallet=%s AND operation=%s
                     AND (activity IS NULL OR EXISTS (SELECT FROM account_access p
@@ -835,7 +836,7 @@ class Provider:
                 if current != row or not active() or not fresh(result["observed"]):
                     conflict()
                 if not db.execute("""SELECT 1 FROM account_access WHERE operation=%s
-                        AND (CASE WHEN activity ? 'snapshot' THEN activity-'signer_scan' END)
+                        AND (CASE WHEN activity ? 'snapshot' THEN activity-'signer_scan'-'order_scans' END)
                         IS NOT DISTINCT FROM %s FOR UPDATE""",
                         (row.operation,Jsonb(record[0]) if previous else None)).fetchone():
                     raise private_failure()
@@ -843,6 +844,8 @@ class Provider:
                     ledger.apply_batch(db,batch)
                     db.execute("""UPDATE account_access SET activity=%s ||
                         CASE WHEN activity ? 'signer_scan' THEN jsonb_build_object('signer_scan',activity->'signer_scan')
+                        ELSE '{}'::jsonb END ||
+                        CASE WHEN activity ? 'order_scans' THEN jsonb_build_object('order_scans',activity->'order_scans')
                         ELSE '{}'::jsonb END WHERE operation=%s""",
                                (Jsonb(batch.state.model_dump()),row.operation))
                 ledger.history_page(db,previous if page else batch.state,result,page.index if page else 0)
@@ -897,7 +900,56 @@ async def optional_fact(read, service, check):
     return None
 
 
-async def order_evidence(grant, venue_order, check, interval):
+def order_scan(row, key, *, update=None):
+    """Keep only cursor evidence and matching trade IDs. Each IOC progresses independently."""
+    with connect() as db:
+        args = row.operation,row.wallet,Jsonb(row.model_dump())
+        if update is None:
+            found = db.execute("""SELECT activity->'order_scans'->%s::text FROM account_access
+                WHERE operation=%s AND wallet=%s AND evidence=%s AND NOT archived""",(key,*args)).fetchone()
+            if not found:
+                conflict()
+            return found[0]
+        previous,state = update
+        if not db.execute("""UPDATE account_access SET activity=COALESCE(activity,
+                jsonb_build_object('wallet',wallet,'origin',operation)) ||
+                jsonb_build_object('order_scans',(COALESCE(activity->'order_scans','{}'::jsonb)-%s::text) || %s)
+                WHERE operation=%s AND wallet=%s AND evidence=%s AND NOT archived
+                AND activity->'order_scans'->%s::text IS NOT DISTINCT FROM %s""",
+                (key,Jsonb({key:state} if state else {}),*args,key,Jsonb(previous) if previous else None)).rowcount:
+            raise private_failure()
+
+
+async def verified_movements(grant,check,others,legs,interval):
+    """Prove separate same-asset resting fills. Never infer a transfer from a balance delta."""
+    groups = {}
+    seen = {leg.trade for leg in legs}
+    start,end = interval
+    for leg in others:
+        matched = ledger.epoch(leg.matched)*1000
+        if matched+999<start:
+            continue
+        if (matched<=start or matched>=end or leg.trade in seen or leg.role!="MAKER"
+                or not leg.fee_rate_bps or Decimal(leg.fee_rate_bps)!=0
+                or not re.fullmatch(r"0x[0-9a-f]{64}",leg.order)):
+            return []
+        seen.add(leg.trade)
+        groups.setdefault(leg.order,[]).append(leg)
+    if len(groups)>8:
+        return []
+    verified = []
+    for identity,rows in groups.items():
+        async with public_sdk.account_reader(check,grant,venue_order=identity) as reader:
+            receipt = await public_sdk.order_receipt(reader,identity)
+        if (receipt.status!="MATCHED" or receipt.original_size!=receipt.size_matched
+                or sum(Decimal(leg.shares) for leg in rows)!=receipt.size_matched
+                or not all(ledger.resting_maker(leg,receipt,grant) for leg in rows)):
+            return []
+        verified.extend(rows)
+    return verified
+
+
+async def order_evidence(grant, venue_order, check, interval, *, row=None, movements=None):
     """Bracket custody and signer evidence with the exact order, outside the wallet lock."""
     await public_sdk.revalidate(grant,check,authenticated=True)
     async with public_sdk.account_reader(check,grant,venue_order=venue_order) as service:
@@ -905,20 +957,55 @@ async def order_evidence(grant, venue_order, check, interval):
         if order.maker_address.lower()!=grant.wallet or order.owner!=grant.credentials.key:
             conflict()
         asset = str(order.asset_id)
+        others = []
         def matched(item):
             for leg in ledger.legs(item,grant):
                 if leg.order==venue_order:
                     if str(item.condition_id).lower()!=str(order.condition_id).lower():
                         conflict()
                     yield leg
+                elif movements is not None and leg.asset==asset:
+                    others.append(leg)
 
         balance = await public_sdk.collateral(service)
         # A late settlement cannot move the match outside its admitted IOC window.
         start, end = interval
-        pages = public_sdk.trade_pages(service,asset=asset,after=str(start//1000-1),before=str(end//1000+1))
-        legs, complete, _ = await ledger.collect(pages,check,matched,lambda leg:leg.trade,128)
+        previous = order_scan(row,venue_order) if row else None
+        scope = [asset,str(order.condition_id),start,end,str(order.status),str(order.size_matched)]
+        prior = (ledger.Window(previous["cursor"],frozenset(previous["visited"]),frozenset(previous["matches"]))
+                 if previous and previous["scope"]==scope else None)
+        pages = public_sdk.trade_pages(service,prior.cursor if prior else None,asset=asset,
+                                      after=str(start//1000-1),before=str(end//1000+1))
+        legs, complete, more = await ledger.collect(pages,check,matched,lambda leg:leg.trade,
+                                                     None,prior,fingerprint=True)
+        resume = None
+        if more and more.cursor and not more.gaps and len(more.seen)<=128:
+            resume = dict(scope=scope,cursor=more.cursor,visited=sorted(more.cursors),matches=sorted(more.seen))
         if not complete:
+            if row and (previous or resume):
+                check()
+                order_scan(row,venue_order,update=(previous,resume))
             raise private_failure()
+        # A previous visit is a locator only. Re-read all of its matches under
+        # the current authenticated order before using any quantity or fee.
+        for trade in sorted(prior.seen if prior else ()):
+            found,done,_ = await ledger.collect(public_sdk.trade_pages(service,trade=trade),
+                check,matched,lambda leg:leg.trade,1)
+            if not done or len(found)!=1 or found[0].trade!=trade:
+                raise private_failure()
+            legs.extend(found)
+        if len(legs)>128 or sum((Decimal(leg.shares) for leg in legs),Decimal(0))!=order.size_matched:
+            raise private_failure()
+        if others and not prior and movements is not None:
+            # A missing ancillary order must not suppress a contradiction on the IOC.
+            try:
+                extra = await verified_movements(grant,check,others,legs,interval)
+            except (RequestRejectedError,UnexpectedResponseError,TransportError,public_sdk.PublicQuotaExhausted) as error:
+                if isinstance(error,RequestRejectedError) and error.status in (401,403):
+                    raise
+                extra = []
+            if all(leg.condition==str(order.condition_id) for leg in extra):
+                movements.extend(extra)
         async with public_sdk.public_client() as client:
             positions = await inventory(client,grant.wallet,check,{asset:str(order.condition_id)})
         if (order!=await public_sdk.order_receipt(service,venue_order)
@@ -926,6 +1013,9 @@ async def order_evidence(grant, venue_order, check, interval):
             raise private_failure()
         await public_sdk.require_existing(service,grant)
     await public_sdk.revalidate(grant,check,authenticated=True)
+    if previous:
+        check()
+        order_scan(row,venue_order,update=(previous,None))
     return order,legs,Decimal(balance.balance).scaleb(-6),[p for p in positions if p.asset==asset]
 
 
@@ -936,7 +1026,8 @@ class SignerScan(Strict):
     after: Annotated[int, Field(ge=0)]
     before: Annotated[int, Field(ge=0)]
     cursor: Annotated[str, Field(min_length=1,max_length=4096)] | None
-    visited: Annotated[list[str],Field(max_length=128)]
+    visited: list[Annotated[str,Field(pattern=r"^[a-f0-9]{64}$")]]
+    seen: list[Annotated[str,Field(pattern=r"^[a-f0-9]{64}$")]] | None = None
     attested: list[Annotated[str,Field(pattern=r"^[a-f0-9]{64}$")]] = Field(default_factory=list)
 
 
@@ -977,24 +1068,25 @@ async def terminal_window(grant, service, check, row):
     if prior and (prior.after>now or prior.cursor and prior.before>now+1):
         return None
     after = prior.after if prior else 0
-    before = prior.before if prior and prior.cursor else now+1
-    cursor = prior.cursor if prior else None
-    visits = set(prior.visited if prior else ())
+    # Older, unfinished scans lack cross-visit identities. Rebuild only that interval.
+    cursor = prior.cursor if prior and prior.seen is not None else None
+    before = prior.before if cursor else now+1
+    window = ledger.Window(cursor,frozenset(prior.visited),frozenset(prior.seen)) if cursor else None
     pages = public_sdk.trade_pages(service,cursor,after=str(after) if after else None,before=str(before))
     legs,complete,more = await ledger.collect(pages,check,lambda item:ledger.legs(item,grant),
-        lambda leg:(leg.trade,leg.order),None)
+        lambda leg:ledger.instance_stamp(row.operation,"signer-leg",leg.trade,leg.order),
+        None,window,fingerprint=True)
     if any(leg.state not in ("CONFIRMED","FAILED") or leg.state=="CONFIRMED" and not leg.transaction
            for leg in legs):
         # A nonterminal match may progress. Never checkpoint past it.
         return None
-    def progress(marker,end,token=None,seen=()):
+    def progress(marker,end,resume=None):
         return SignerScan(operation=row.operation,session=row.session,after=marker,before=end,
-                          cursor=token,visited=sorted(seen),attested=list(prior.attested) if prior else [])
+                          cursor=resume.cursor if resume else None,visited=sorted(resume.cursors) if resume else [],
+                          seen=sorted(resume.seen) if resume else [],attested=list(prior.attested) if prior else [])
     if not complete:
         if more and not more.gaps and more.cursor:
-            keys = {ledger.page_key(key) for key in more.cursors}
-            if None not in keys and not visits.intersection(keys) and len(visits|keys)<=128:
-                return prior,progress(after,before,more.cursor,visits|keys),None
+            return prior,progress(after,before,more),None
         # A repeated or broken continuation cannot certify the interval.
         return prior,progress(after,0),None
     # Match times are whole seconds. Re-read a trailing overlap even across a restart.

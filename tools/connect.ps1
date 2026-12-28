@@ -21,6 +21,7 @@ $ssh = (Get-Command ssh.exe -CommandType Application -ErrorAction Stop).Source
 $common = @('-o','StrictHostKeyChecking=yes','-o','ForwardAgent=no','-o','BatchMode=yes',
     '-o','ConnectTimeout=10','-o','ServerAliveInterval=20','-o','ServerAliveCountMax=3')
 $origin = "http://127.0.0.1:$Port"
+$script:Revision = $script:ProfileName = $null
 
 function Get-WorkspaceIdentity {
     $request = [Net.HttpWebRequest]::Create("$origin/health")
@@ -41,8 +42,14 @@ function Get-WorkspaceIdentity {
             $state.error -ceq 'matching_unavailable' -and $state.matching -ceq 'unavailable'
         if (($ready -or $limited) -and $state.core_ready -is [bool] -and $state.core_ready -and
             $state.application -ceq 'polysia' -and $state.environment -ceq $Project -and
-            $state.mode -ceq 'shadow' -and $state.live_enabled -is [bool] -and !$state.live_enabled -and
+            $state.live_enabled -is [bool] -and
+            (($state.mode -ceq 'shadow' -and !$state.live_enabled) -or
+                ($state.mode -ceq 'live' -and $state.live_enabled -and $ready)) -and
             $state.release.source_revision -cmatch '^[a-f0-9]{40}$') {
+            if ($script:Revision -and ($script:Revision -cne $state.release.source_revision -or
+                $script:ProfileName -cne $state.mode)) { throw 'Reopen after a release or profile change.' }
+            $script:Revision = $state.release.source_revision
+            $script:ProfileName = $state.mode
             return $response.Headers['X-PolySia-Installation']
         }
         throw 'Check the installation and its core services.'
@@ -107,10 +114,32 @@ try {
         'PolySia private connection', 'OKCancel')
         $issued = $code = $Matches = $null
         if ($answer -ne 'OK') { break }
-        $answer = [Windows.Forms.MessageBox]::Show(
-            'Keep this window open while using PolySia. Retry opens a new sign-in. Sign out before choosing Cancel to disconnect. Server work may continue.',
-            'PolySia private connection', 'RetryCancel')
-    } while ($answer -eq 'Retry')
+        do {
+            $answer = [Windows.Forms.MessageBox]::Show(
+                "Workspace $($target.Substring(24)) · $script:ProfileName" + [Environment]::NewLine +
+                "Keep this window open. Yes prepares a signing offer in a separate private window. " +
+                "No opens a new sign-in. Cancel disconnects. Sign out first. Server work may continue.",
+                'PolySia private connection', 'YesNoCancel', 'Information', 'Button2')
+            if ($answer -eq 'Yes') {
+                if ($tunnel.HasExited -or (Get-WorkspaceIdentity) -cne $target -or
+                    $Project -cnotmatch '\A[a-z0-9][a-z0-9_-]{0,40}\z' -or
+                    $script:Revision -cnotmatch '\A[a-f0-9]{40}\z' -or $target -cnotmatch '\A[a-f0-9]{32}\z') {
+                    throw 'Verify the installation again.'
+                }
+                # Only this fixed operation can run. No browser input, keys or free-form remote commands.
+                $guide = $common + @('-tt','-o','ClearAllForwardings=yes',$Server,'env',
+                    "POLYSIA_PROJECT=$Project","POLYSIA_PORT=$Port",'python3',"/opt/$Project/current/tools/ops.py",
+                    'execution','guide',$target,$script:Revision,$script:ProfileName)
+                $result = Start-Process -FilePath $ssh -ArgumentList $guide -WindowStyle Normal -PassThru -Wait
+                $message = if ($result.ExitCode -eq 0) {
+                    'Offer prepared. Review the wallet, actions, expiry and limits in Builder. No order was authorized.'
+                } else {
+                    'Offer unconfirmed. Check Builder before trying again. Ask your host operator to check the selected installation and worker if unavailable.'
+                }
+                [void][Windows.Forms.MessageBox]::Show($message,'PolySia signing offer')
+            }
+        } while ($answer -eq 'Yes')
+    } while ($answer -eq 'No')
 } catch {
     if ($VerifyOnly) { throw 'Private workspace verification failed.' }
     [void][Windows.Forms.MessageBox]::Show(

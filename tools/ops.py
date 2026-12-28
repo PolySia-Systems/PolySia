@@ -577,7 +577,7 @@ def dispatch(args, project, port):
             from workspace import one_off, preflight
             if args.action=="execution" and args.arguments[:1]==["profile"]:
                 return select_profile(project,port,args.arguments[1:])
-            if args.action=="execution" and args.arguments[:1]==["prepare"]:
+            if args.action=="execution" and args.arguments[0] in ("prepare","guide"):
                 observed = {}
                 preflight(project,"prepare",port,observed=observed)
                 worker = observed["shadow-worker"]
@@ -590,7 +590,8 @@ def dispatch(args, project, port):
                         or live and status(project,port,operational=True).get("live_enabled") is not True):
                     raise InstallError("Use a disconnected worker or the approved Live profile and a private terminal.")
                 subprocess.run(["docker","exec","-it",worker["Id"],"python","-m",
-                                "polysia.execution_operator",*args.arguments],cwd=ROOT,check=True,timeout=120)
+                                "polysia.execution_operator",*args.arguments],cwd=ROOT,check=True,
+                               timeout=300 if args.arguments[0]=="guide" else 120)
                 return 0
             image = preflight(project, "shadow", port)
             module = "execution_operator" if args.action=="execution" else "shadow"

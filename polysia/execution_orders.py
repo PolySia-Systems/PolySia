@@ -407,9 +407,9 @@ def provision_allocation(provider, venue, confirmation, active):
         require(provider.actor==receiver.actor and owner==row==access.selected(provider,db,subject)
                 and confirmation.request not in (row.withdrawn_allocations or [])
                 and not db.execute("""SELECT 1 FROM execution_events WHERE wallet=%s
-                    AND evidence->>'kind'='provision' AND evidence->>'grant_revision'=%s
+                    AND evidence->>'kind'='provision'
                     AND evidence#>>'{allocation,request}'=%s""",
-                    (row.wallet,row.operation,confirmation.request)).fetchone()
+                    (row.wallet,confirmation.request)).fetchone()
                 and row.status=="readable" and not row.paused and active() and access.fresh(funds.observed)
                 # Provision derives the strictest account ceiling from the same
                 # locked draft digests. It may only further restrict this grant.
@@ -663,9 +663,9 @@ def report(peer, subject):
         records, used = [], D(0)
         for key,status,reserve,approved in db.execute("""SELECT id::text,status,reserve,approved
                 FROM execution_intents WHERE wallet=%s ORDER BY id""",(subject.wallet,)):
-            original = grants.get(approved["mandate"])
-            require(original, "Account history requires separate recovery")
-            orders.verify_ownership(approved,key,subject,owner,original)
+            require(approved["mandate"] in grants, "Account history requires separate recovery")
+            earlier,original = grants[approved["mandate"]]
+            orders.verify_ownership(approved,key,orders.receipt_subject(subject,earlier),earlier,original)
             records.append(OrderRecord(**describe(approved), status=status,reserve=stamp(reserve),
                                        run=original.run,mandate=original.reference,per_order=original.per_order,
                                        strategy_run=approved.get("strategy_run"),
@@ -797,8 +797,9 @@ def provider_result(provider, subject, approved, dispatch, native, active):
     key = native.venue_order
     interval = dispatch["at"],min(approved["mandate_expires_ms"],approved["venue"]["expires_ms"],
                                   approved["venue"]["route_expires_ms"])
+    movements = []
     report, legs, cash, positions = provider.inspect_order(subject,approved["grant_revision"],key,active,
-                                                          interval=interval)
+                                                          interval=interval,movements=movements)
     require(report.id==key and report.order_type=="FAK" and report.side==order["side"]
             and str(report.asset_id)==order["asset"] and orders.same_condition(str(report.condition_id),order["condition"])
             and report.price==D(order["limit"]) and report.original_size==D(order["size"])
@@ -811,7 +812,8 @@ def provider_result(provider, subject, approved, dispatch, native, active):
     # A complete correction can add, replace or remove every previously known fill.
     # Authenticate that alternative independently, then compare under the wallet lock.
     expected = orders.native_fills(approved,native.model_dump()) if isinstance(native,NativeLink) else None
-    recovering = expected is None or expected.keys()!={leg.trade for leg in legs}
+    pending = expected is None
+    recovering = pending or expected.keys()!={leg.trade for leg in legs}
     if recovering:
         ack = NativeAcknowledgment.model_validate(native.model_dump(exclude={"result","cancelled"}))
         native = acknowledged_result(approved,dispatch,ack,report,legs)
@@ -836,13 +838,24 @@ def provider_result(provider, subject, approved, dispatch, native, active):
             "Incomplete trade window")
     direction = 1 if order["side"]=="BUY" else -1
     shares = D(positions[0].shares) if positions else D(0)
+    # Maker trades carry no protocol fee. Account for an exactly corroborated
+    # net movement only in this comparison. Never post it as an IOC fill.
+    expected_cash = D(dispatch["cash"])-direction*change
+    expected_shares = D(dispatch["shares"])+direction*quantity
+    for leg in movements:
+        amount = D(leg.shares)*(1 if leg.side=="BUY" else -1)
+        paid = amount*D(leg.price)
+        require(paid==paid.quantize(D("0.000001")),"Inexact independent settlement")
+        expected_cash -= paid
+        expected_shares += amount
     if (all(f.state in ("confirmed","failed") and (D(f.size),D(f.price))==expected[f.trade][:2]
             for f in matches)
-            and cash==D(dispatch["cash"])-direction*change
-            and shares==D(dispatch["shares"])+direction*quantity):
+            and cash==expected_cash and shares==expected_shares):
         for fill in matches:
             fill.balance_verified = fill.state=="confirmed"
-    elif recovering:
+    elif pending:
+        # A first result needs corroborated custody. A different authenticated
+        # result for an existing link must reach the locked conflict check.
         raise orders.Withheld("Await matching custody and cash for the acknowledged order")
     reply = orders.ProviderReadback(wallet=subject.wallet,session=subject.session,identity=order["id"],
         venue_order=key,asset=order["asset"],condition=order["condition"],currency="pUSD",
@@ -864,8 +877,10 @@ def reconcile(peer, subject, mandate, identity, *, operation=None, evidence=None
         require(grant.reference==mandate, "Permission changed")
         item = db.execute("SELECT approved->>'mandate' FROM execution_intents WHERE wallet=%s AND id=%s",
                           (subject.wallet,identity)).fetchone()
-        original_grant = item and orders.journal_grants(db,subject,owner,grant).get(item[0])
-        require(original_grant and "reconcile" in original_grant.actions,"Unknown original permission")
+        authorization = item and orders.journal_grants(db,subject,owner,grant).get(item[0])
+        require(authorization and authorization[0]==owner and "reconcile" in authorization[1].actions,
+                "Unknown original permission")
+        original_grant = authorization[1]
         status, original = orders.original(db,subject,identity,authorization=(owner,original_grant))
         require("reconcile" in grant.actions and status not in ("reserved","withheld"),
                 "No matching dispatch or reconciliation right")
@@ -926,6 +941,8 @@ def reconcile(peer, subject, mandate, identity, *, operation=None, evidence=None
                     "Missing original adapter acceptance")
             previous = orders.latest_link(db,recorded,identity)
             if not previous:
+                require(all(f.state=="confirmed" and f.balance_verified for f in reply.fills),
+                        "A new receipt requires verified custody")
                 # Locked and atomic with independently checked posting. A late capture wins if already present.
                 orders.record(db,recorded.wallet,"native:"+identity,dict(kind="native",**native.model_dump()),identity)
             elif orders.native_fills(approved,previous)==orders.native_fills(approved,native.model_dump()):

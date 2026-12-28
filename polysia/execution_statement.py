@@ -669,7 +669,7 @@ class Window:
     gaps: bool = False
 
 
-async def collect(pages, check, project, identity, limit, prior=None):
+async def collect(pages, check, project, identity, limit, prior=None, *, fingerprint=False):
     """Bound each visit, including when a single maker trade spans the display boundary."""
     window = prior or Window()
     rows = list(window.remainder)
@@ -683,20 +683,22 @@ async def collect(pages, check, project, identity, limit, prior=None):
                     return rows[:limit], False, None
                 for item in page.items:
                     for line in project(item):
-                        if line is None or identity(line) in seen:
+                        key = identity(line) if line is not None else None
+                        if key is None or key in seen:
                             gaps = True
                             continue
-                        seen.add(identity(line))
+                        seen.add(key)
                         rows.append(line)
                 cursor = page.next_cursor
                 if not page.has_more:
                     gaps |= cursor is not None
                     cursor = None
                     break
-                if not cursor or cursor in cursors:
+                token = page_key(cursor) if fingerprint else cursor
+                if not token or token in cursors:
                     gaps, cursor = True, None
                     break
-                cursors.add(cursor)
+                cursors.add(token)
                 if (limit is not None and len(rows)>=limit) or len(cursors)-len(window.cursors)>=8:
                     break
             else:
@@ -704,11 +706,14 @@ async def collect(pages, check, project, identity, limit, prior=None):
         except RequestRejectedError as error:
             if error.status in (401,403):
                 raise
-            if prior and not rows:
+            if fingerprint and prior and error.status in (400,409,410,422):
+                # Restart a rejected cursor without advancing the verified lower bound.
+                return [],False,None
+            if prior and (fingerprint or not rows):
                 raise
             gaps = True
         except (TimeoutError,ConnectionError,PolymarketError):
-            if prior and not rows:
+            if prior and (fingerprint or not rows):
                 raise
             gaps = True
     follow = None

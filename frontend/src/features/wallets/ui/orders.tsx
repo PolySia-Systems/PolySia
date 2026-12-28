@@ -283,7 +283,10 @@ export function Orders({ subject }: { subject: Subject }) {
                 </p>
               ) : (
                 !book.monitoring?.through_ms && (
-                  <p>Leader coverage unverified. Check the worker and feed.</p>
+                  <p>
+                    Leader coverage unverified. Check the worker and feed. A new permission only
+                    covers signals after its approval. Check earlier activity separately.
+                  </p>
                 )
               )}
             </div>

@@ -386,7 +386,8 @@ function Cash({
       {cash && !cash.source && cash.balance !== null && (
         <p>
           Cash <MetricValue kind="amount" value={cash.balance} /> pUSD · {utc(cash.observed)}.
-          Wallet-wide orders unavailable. Commitments unknown. Trading is off.
+          Wallet-wide orders unavailable. Commitments unknown. Trading is off. Refresh this account
+          to check all open orders together.
         </p>
       )}
       {cash?.source && (
@@ -847,7 +848,7 @@ export function Connections({
             <Alert>
               Local access ended.{" "}
               {row.status === "expired" &&
-                "Private readings expire at the selected deadline or when the app restarts. "}
+                "Private readings expire at the selected deadline or when the app restarts. Leader coverage during the interruption is unknown, even if there are no orders. Check orders and review a new permission in Builder after reconnecting. "}
               Provider permissions are unverified. Orders may still fill. Check Polymarket or
               reconnect to verify the current account.
             </Alert>

@@ -750,6 +750,12 @@ class InstalledOwner(TestCase):
     def test_connection_pause_after_entry_pause_withdraws_an_unsent_sale(self):
         self.automatic_run("suspend")
 
+    def test_expired_connection_requires_a_fresh_review_and_preserves_receipts(self):
+        self.automatic_run("renew")
+
+    def test_expired_connection_cannot_undo_a_terminal_stop(self):
+        self.automatic_run("terminal")
+
     def automatic_run(self, scenario):
         from pathlib import Path
         from tempfile import TemporaryDirectory
@@ -846,10 +852,27 @@ class InstalledOwner(TestCase):
             worker.readback()
             return delivered["report"]
         desk.deliver(venue_host.receiver(subject),identity,dispatch)
-        if scenario=="successor":
-            pause(first,1)
-            self.assertNotIn("permission",offer(2))
+        if scenario in ("successor","renew","terminal"):
+            if scenario=="successor":
+                pause(first,1)
+                self.assertNotIn("permission",offer(2))
             settle(identity)
+            if scenario!="successor":
+                self.peer.fence = orders.restrict_connection
+                if scenario=="terminal":
+                    response = self.client.post("/api/order-control",json=dict(subject=plan["subject"],scope="account",
+                        action="stop",operation=ref(),mandate=first["mandate"],revision=1,member=None))
+                    self.assertEqual(response.status_code,200)
+                self.peer.discard(row["session"])
+                row = self.add(A,replace=self.subject(row))
+                self.assertNotEqual(row["session"],subject.session)
+                self.assertNotEqual(self.client.post("/api/allocation-review",json=plan).status_code,200)
+                subject = account_access.Subject(**self.subject(row))
+                plan["subject"] = subject.model_dump()
+                self.assertNotIn("permission",offer(1))
+                if scenario=="terminal":
+                    self.assertNotIn("permission",offer(2))
+                    return
             second = confirm(offer(2))
             self.assertNotEqual(first["mandate"],second["mandate"])
             worker.monitor()
@@ -912,8 +935,14 @@ class InstalledOwner(TestCase):
             for group in ledger.values():
                 group[:] = [item for item in group if item["wallet"]==A]
             grants = {row["operation"]:(self.peer.actor,disconnected.json())}
+            if scenario=="renew":
+                from polysia import read_recovery
+                grants = read_recovery.grants_at(db,self.lifetime)
             execution_recovery.verify(db,ledger,self.lifetime,0,grants)
-            if scenario=="successor":
+            if scenario=="renew":
+                hold = next(e["evidence"] for e in ledger["events"] if "expired_session" in e["evidence"])
+                del hold["expired_session"]
+            elif scenario=="successor":
                 old = next(e["evidence"]["previous"] for e in ledger["events"] if "previous" in e["evidence"])
                 old["monitor"] = ref()
             else:
@@ -1462,7 +1491,9 @@ class InstalledOwner(TestCase):
         from polymarket._internal.wallet import derive_beacon_deposit_wallet_address
         from polysia import public_sdk
 
-        self.isolate_metered_reads()
+        # Count physical SDK requests without waiting on the shared transport's
+        # production cooldown during the 137-page synthetic feed.
+        self.enterContext(patch.object(public_sdk,"Metered",side_effect=lambda http,*_:http))
         signer = Account.create()
         config = public_sdk.PRODUCTION_CONFIG
         wallet = derive_beacon_deposit_wallet_address(signer.address,config.wallet_derivation).lower()
@@ -1509,6 +1540,20 @@ class InstalledOwner(TestCase):
                 taker_order_id="other",side="BUY",trader_side="TAKER",price="0.5",size="1",outcome="Yes",
                 status="MATCHED" if mode=="pending" else "CONFIRMED",fee_rate_bps="100",bucket_index=0,
                 transaction_hash="0x"+"2"*64,maker_orders=[],match_time="1780000000",last_update="1780000001")
+            if path=="/data/trades" and mode in ("page8","page9","early","broken","expired-cursor"):
+                query = request.url.params
+                offset = int(query.get("next_cursor",0))
+                last = 7 if mode=="page8" else 8
+                key = query.get("id")
+                visits.append(key or offset)
+                if mode=="expired-cursor" and offset==8:
+                    return httpx.Response(409,json={"error":"stale cursor"})
+                target = key or offset==(0 if mode=="early" else last)
+                data = [trade|dict(id="late",taker_order_id=venue)] if target else [trade|dict(id=str(offset))]
+                cursor = "LTE=" if key or offset==last else str(offset+1)
+                if mode=="broken" and offset==last:
+                    cursor = "1"
+                return httpx.Response(200,json=dict(data=data,next_cursor=cursor,limit=1,count=1))
             if path=="/data/trades" and mode in ("archive","corrected","eight","duplicate","exact"):
                 key = request.url.params.get("id")
                 if key:
@@ -1519,6 +1564,18 @@ class InstalledOwner(TestCase):
                 data = [trade|dict(id=key,taker_order_id=venue,
                     price="0.4" if mode=="corrected" else "0.5")] if key else []
                 return httpx.Response(200,json=dict(data=data,next_cursor="LTE=",limit=100,count=len(data)))
+            if path=="/data/trades" and mode in ("long","repeated-leg","altered","cycle"):
+                query = request.url.params
+                offset = int(query.get("next_cursor",0))
+                visits.append((offset,query.get("after")))
+                count = 137 if mode=="long" else 9
+                identity = 0 if offset==8 and mode in ("repeated-leg","altered") else offset
+                rows = [] if "after" in query else [trade|dict(id=f"leg-{identity}",
+                    price="0.4" if mode=="altered" and offset==8 else "0.5")]
+                cursor = str(offset+1) if rows and offset+1<count else "LTE="
+                if mode=="cycle" and offset==8:
+                    cursor = "2"
+                return httpx.Response(200,json=dict(data=rows,next_cursor=cursor,limit=1,count=len(rows)))
             if path=="/data/trades" and mode in ("512","513","901","continued","repeat","gap"):
                 query = request.url.params
                 offset = int(query.get("next_cursor",0))
@@ -1534,6 +1591,14 @@ class InstalledOwner(TestCase):
                 return httpx.Response(200,json=dict(data=rows,next_cursor=cursor,limit=100,count=len(rows)))
             offers = [order|dict(id="changed" if updated else "order",
                 signer_address=A if mode=="foreign" else signer.address)]
+            if path=="/data/wallet-open-orders" and mode.startswith("rest-"):
+                offset = int(request.url.params.get("cursor",0))
+                total = int(mode[5:])
+                end = min(offset+(1 if total<=17 else 100),total)
+                visits.append(offset)
+                data = [order|dict(id=str(n),asset_id="12",side="SELL" if n==total-1 else "BUY",
+                    original_size="1.25" if n==total-1 else "0.01") for n in range(offset,end)]
+                return httpx.Response(200,json=dict(data=data,next_cursor=str(end) if end<total else ""))
             if mode in ("many-sales","uncovered-sale"):
                 offers += [order|dict(id="sale-"+asset,asset_id=asset,side="SELL",
                     original_size="3" if mode=="uncovered-sale" and asset=="12" else "1")
@@ -1572,6 +1637,20 @@ class InstalledOwner(TestCase):
                 self.assertEqual(Decimal(self.client.post("/api/account-section",json=body).json()["available"]),9)
                 self.assertEqual(len(visits),1)
                 self.assertTrue(visits[0][1])
+            for mode in ("repeated-leg","altered","cycle","long"):
+                with connect() as db:
+                    db.execute("UPDATE account_access SET activity=NULL WHERE actor=%s",(self.peer.actor,))
+                visits.clear()
+                for _ in range(18 if mode=="long" else 2):
+                    self.assertIsNone(self.client.post("/api/account-section",json=body).json()["available"])
+                self.assertEqual([o for o,_ in visits],list(range(137 if mode=="long" else 9)))
+                result_after = self.client.post("/api/account-section",json=body).json()
+                if mode=="long":
+                    self.assertEqual(result_after["available"],"9.000000")
+                    self.assertTrue(visits[-1][1])
+                else:
+                    self.assertIsNone(result_after["available"])
+                    self.assertEqual(visits[-8],(0,None))
             from polysia import execution_session
             with connect() as db:
                 row = account_access.selected(self.peer,db,account_access.Subject(**self.subject(result.json()["account"])))
@@ -1579,6 +1658,33 @@ class InstalledOwner(TestCase):
             def sample():
                 return public_sdk.protected_read(account_access.execution_balance(grant,row,lambda:None,
                     [dict(asset="12",condition=market)]))
+            for count in (16,17,512,513):
+                mode = "rest-"+str(count)
+                visits.clear()
+                funds = self.client.post("/api/account-section",json=body).json()
+                expected = Decimal("12")-Decimal("0.005")*(count-1)
+                self.assertEqual(len(funds["orders"]),count)
+                self.assertEqual(Decimal(funds["available"]),expected)
+                self.assertEqual(Decimal(funds["sell_commitments"]["12"]),Decimal("1.25"))
+                sampled = sample()[0]
+                self.assertEqual(Decimal(sampled["balance"])-Decimal(sampled["source"].reserved),expected)
+                self.assertEqual(visits,list(range(0,count,1 if count<=17 else 100))*4)
+            for mode in ("page8","page9","early","expired-cursor","broken"):
+                visits.clear()
+                def inspect():
+                    return self.peer.inspect_order(account_access.Subject(**self.subject(result.json()["account"])),
+                        row.operation,venue,lambda:True,interval=(1780000000000,1780000001000))
+                if mode!="page8":
+                    with self.assertRaises(WorkspaceError):
+                        inspect()
+                    self.assertEqual(visits,list(range(8)))
+                if mode in ("broken","expired-cursor"):
+                    with self.assertRaises(WorkspaceError):
+                        inspect()
+                    self.assertEqual(visits,list(range(9)))
+                else:
+                    self.assertEqual([leg.trade for leg in inspect()[1]],["late"])
+                    self.assertEqual(visits,list(range(8 if mode=="page8" else 9))+(["late"] if mode=="early" else []))
             mode = "archive"
             for count in (64,65):
                 with connect() as db:

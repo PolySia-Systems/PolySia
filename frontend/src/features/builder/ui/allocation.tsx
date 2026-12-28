@@ -99,6 +99,13 @@ function Plan({ saved, drafts, reviewAccount }: Props) {
               ? "Live orders use real funds. Only the exact limits you confirm can apply."
               : "Planning only. No new permission. Use Shadow to simulate with virtual funds."}
           </p>
+          {s.live && (
+            <p>
+              In the PolySia private connection window choose Yes to prepare a signing offer. Match
+              the workspace, wallet, market and limits. Use the hidden prompt there for the signing
+              key. Return here to review the offer before confirming.
+            </p>
+          )}
         </div>
       )}
       {row && (
@@ -281,7 +288,7 @@ function Plan({ saved, drafts, reviewAccount }: Props) {
                   No allocation reserved. No mandate or order created. A current host offer and an
                   available order worker are required.
                   {s.live &&
-                    " Ask the host operator to verify the signer, selected market, limits and expiry."}
+                    " Check the private connection window. If unavailable, ask the host operator to verify the selected installation and worker."}
                 </p>
               )}
               <p>

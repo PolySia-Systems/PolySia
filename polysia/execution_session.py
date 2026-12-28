@@ -37,7 +37,8 @@ def prepared(scope,writer):
             AND approved->>'grant_revision'=%s AND status IN ('uncertain','settling','partial')
             AND approved->>'environment'='provider' LIMIT 1""",(owner.wallet,owner.operation)).fetchone()
         require(owner.status=="readable" and not owner.paused and not owner.delegation
-                and (not prior or prior[3]["session"]==owner.session
+                and (not prior or (prior[3]["session"]==owner.session or prior[1] and
+                     execution.expired_connection(db,prior[3],access.Provider.actor,lifetime,owner))
                      and bool(prior[3].get("live"))==host.live_profile()
                      and (recovering or not prior[2] and (prior[1] or prior[3]["expires_ms"]<=now()))),
                 "Separate current owner review required")
@@ -173,6 +174,7 @@ class Session:
         self.snapshot = self.work = None
         self.cutoff = self.last_poll = 0
         self.coverage = None
+        self.last_recheck = None
         self.continuity = {}
         self.grant = self.provider._grant(owner)
         self.subject = access.Subject(lifetime=proof.installation,session=owner.session,
@@ -291,13 +293,16 @@ class Session:
             paused,stopped = db.execute("SELECT paused,stopped FROM execution_accounts WHERE wallet=%s",
                                         (self.owner.wallet,)).fetchone()
         peer = host.Host().receiver(self.subject)
-        for key,_,status,_,_ in entries:
-            if status not in ("reserved","closed"):
-                self.snapshot = None
-                self.reconcile(peer,key)
-                # Bound authenticated readbacks while waiting for a late balance.
-                self.stop.wait(2)
-                return True
+        outstanding = sorted(key for key,_,status,_,_ in entries
+                             if status in ("uncertain","partial","settling","disputed"))
+        if outstanding:
+            # A missing result must not starve independent recovery work.
+            key = next((k for k in outstanding if not self.last_recheck or k>self.last_recheck),outstanding[0])
+            self.last_recheck = key
+            self.snapshot = None
+            self.reconcile(peer,key)
+            self.stop.wait(2)
+            return True
         # A newly prepared session can finish readback for the same owner.
         # Never dispatch or monitor an old grant with the replacement writer.
         if peer.grant.reference!=self.limit.mandate:

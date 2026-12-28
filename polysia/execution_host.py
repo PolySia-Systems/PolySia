@@ -125,7 +125,7 @@ class Observation(Strict):
     cash: access.Money
     usable: access.Money
     reserved: access.Money
-    orders: Annotated[list[access.OpenOrder], Field(max_length=access.OPEN_ORDER_LIMIT)]
+    orders: list[access.OpenOrder]
     holdings: access.DecisionHoldings
     debited: Annotated[list[execution.PostedDebit], Field(max_length=8192)]
     quote: execution.ImmediateQuote | None

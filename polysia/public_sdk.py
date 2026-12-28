@@ -6,7 +6,7 @@ from contextvars import ContextVar
 from datetime import UTC, datetime
 from decimal import Decimal
 import re
-from time import time
+from time import monotonic, time
 from threading import local
 
 from polysia.public_http import retry_delay
@@ -314,11 +314,14 @@ async def trade_pages(service, cursor=None, *, asset=None, after=None, before=No
 async def wallet_orders(service):
     """Require the wallet route's explicit empty terminal cursor, including on empty pages."""
     cursor, seen, pages = None, set(), []
-    for _ in range(16):
+    # Current commitments cannot be joined across observations. Keep both reads
+    # within the freshness window and the transport's ordinary request budget.
+    deadline = monotonic()+30
+    while monotonic()<deadline:
         path, params = account.build_list_wallet_open_orders_request(cursor=cursor)
         page = account.parse_wallet_open_orders_page(await service.get_json(path, params=params))
         pages.append(page)
-        if sum(len(p.items) for p in pages) > 512:
+        if page.limit_reached:
             return ()
         if not page.has_more:
             return pages
