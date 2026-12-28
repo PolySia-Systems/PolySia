@@ -14,6 +14,25 @@ Never attach an old database/socket volume to another major, edit an archive hea
 
 Restored searches stay stopped: verify charged reads, dated checks, original picks, attempts and dates in Buyer research without fresh reads. No resume/cap action on restored schedules; retired/expired archives remain absent. New requests need new authority. Drafts retain original save receipts. Restore rotates workspace identity; old reviews and references cannot authorize writes.
 
+## Recover damaged preferences without the browser
+
+Use the protected host console in the verified release directory with the existing Compose project and Live disabled. Compare the project, app image and installation against the private launcher. Keep the original database. For an ordinary change use Settings and its previous revision instead.
+
+```sh
+docker compose run --rm --no-deps -T app python -m polysia.api.owner settings-check
+```
+
+This reads the singleton even when damage prevents application startup. `valid` means the current preferences passed validation. A `review` names the installation, current and previous revisions and affected keys. Restoration replaces the entire settings record, including the ranking period, with the previous compatible values. It consumes the checkpoint and creates a new revision. It cannot change an order, read limit, saved strategy or send hold.
+
+Check the affected keys and installation before using the returned `review` value in place of `REVIEW`.
+
+```sh
+docker compose run --rm --no-deps -T app python -m polysia.api.owner settings-restore REVIEW
+docker compose run --rm --no-deps -T app python -m polysia.api.owner settings-check
+```
+
+Expect `restored`, then `valid` at the same new revision. After any lost response, run the read-only check before trying another command. Verify the settings in a new private session after normal service recovery. A changed target, release, revision or value invalidates the review. Missing, unsupported or incompatible evidence requires independent recovery. Never reseed a missing settings row.
+
 ## Database logs on a fresh installation
 
 App, worker and PostgreSQL use two rotating JSON log files (2 MB each) per service. Use `docker compose logs --tail 100 db` from the matching release/project; protect needed diagnostics before rotation. Compose changes are compatibility-sensitive. Qualify changed configuration in a separate fresh project with verified restore and paused entries; never recreate an active database for log settings.
