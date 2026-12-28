@@ -375,7 +375,11 @@ function Cash({
       )}
       {cash?.source && (
         <dl
-          className={large ? "grid gap-2 mt-2" : "grid grid-cols-2 gap-3 mt-2 @max-[20rem]:gap-2"}
+          className={
+            large
+              ? "grid gap-2 mt-2"
+              : "grid grid-cols-2 gap-3 mt-2 @max-[20rem]:gap-2 @max-[16rem]:grid-cols-1"
+          }
         >
           <div>
             <dt className="text-muted-foreground">Balance</dt>
@@ -419,7 +423,7 @@ function Cash({
           <CircleAlert aria-hidden />
           <div
             role="status"
-            className="grid gap-1 flex-1 min-w-[min(100%,8rem)] @max-[20rem]:min-w-0"
+            className="grid gap-1 flex-1 min-w-[min(100%,8rem)] @max-[20rem]:min-w-[min(100%,7rem)]"
           >
             <strong>{missing ? "Available cash unknown" : "Equity unknown"}</strong>
             {missing && (
@@ -565,7 +569,7 @@ function Account({
                 ? "Pausing or disconnecting leaves orders open."
                 : "Pausing or revoking does not cancel open orders."}
             </p>
-            <div className="flex flex-wrap gap-2 @max-[22rem]:grid @max-[22rem]:grid-cols-2 @max-[22rem]:gap-1">
+            <div className="flex flex-wrap gap-2 @max-[22rem]:grid @max-[22rem]:grid-cols-2 @max-[22rem]:gap-1 @max-[16rem]:grid-cols-1">
               <Button
                 variant="outline"
                 className="@max-[22rem]:px-1.5"
