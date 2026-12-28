@@ -12,7 +12,7 @@ from polysia import joint_shadow as ledger
 from polysia.strategy_policy import EXIT_ON_LATER_SALE
 from polysia.joint_coverage import retain_receipt
 from polysia import shadow_public, shadow_match_worker
-from polysia.foundation import connect, validate_mode
+from polysia.foundation import connect
 from polysia.joint_tape import SALE_PRIORITY, canonical_revisions, schedule
 from polysia.public_identity import condition_key, same_condition, public_trade_key, same_source_facts
 from polysia.shadow_capacity import omitted_sale, quarantined_future_sale, remember_omitted_sale
@@ -32,8 +32,7 @@ MAX_EXIT_EVENT_BYTES = 4096
 SOURCE_FACTS = ("side", "source_ms", "asset", "condition", "outcome_index", "price", "shares", "payout", "transaction")
 
 
-def create(run, drafts, cash, asset_cap, *, review, receipt=False):
-    validate_mode()
+def create(run, drafts, cash, asset_cap, *, review, receipt=False, weights=None):
     revisions = canonical_revisions(drafts)
     budget = number(cash, maximum=Decimal(1000000), places=2)
     cap = number(asset_cap, maximum=budget, places=2)
@@ -41,14 +40,18 @@ def create(run, drafts, cash, asset_cap, *, review, receipt=False):
         db.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,7311))", (str(run),))
         existing = db.execute("SELECT request,config,state FROM shadow_shared_accounts WHERE id=%s FOR SHARE", (run,)).fetchone()
         request = dict(revisions=revisions, starting_cash_usd=f"{budget:.2f}", asset_cap_usd=f"{cap:.2f}")
+        if weights is not None:
+            request["weights"] = weights
         if existing:
-            if existing[1]["mode"] != "joint_shadow_forward" or any(existing[0].get(k) != v for k,v in request.items()):
+            if (existing[1]["mode"] != "joint_shadow_forward" or existing[0].get("weights") != weights
+                    or any(existing[0].get(k) != v for k,v in request.items())):
                 raise ValueError("This run ID already belongs to a different configuration")
             view = ledger.check_start(db, run, "joint_shadow_forward", request, existing[1]["members"], review, existing=existing)
             if view:
                 return view
             return {"outcome":"unchanged"} if receipt else run
         members = ledger.load_members(db, revisions)
+        ledger.allocate(cash, members, weights)
         from polysia.strategy_policy import supplied_only
         if any(map(supplied_only,members.values())):
             raise ValueError("Public activity does not prove complete leader shares. Use supplied Replay.")
@@ -87,7 +90,6 @@ def discard_pending(state, reason):
 
 
 def subscribe(run, enabled, expected=None, *, receipt=False):
-    validate_mode()
     with connect() as db:
         db.execute("SELECT pg_advisory_xact_lock(81074021)")
         _, cfg, state = ledger._read(db, run, lock=True)
@@ -681,7 +683,6 @@ async def poll_readers(run, owner, cfg, initial):
 
 
 def poll(run, generation):
-    validate_mode()
     with connect() as guard:
         if not guard.execute("SELECT pg_try_advisory_xact_lock(hashtextextended(%s,7312))", (str(run),)).fetchone()[0]:
             return dict(deferred="another joint poll is running")

@@ -17,7 +17,7 @@ from starlette.requests import ClientDisconnect
 
 from polysia import diagnostics
 from polysia.errors import EngineUnavailable, MatchConflict, MatchInterrupted, MatchCapacity, Failure, WorkspaceError, decode, unique_pairs
-from polysia.value_types import Strict
+from polysia.value_types import Identifier, Strict
 from polysia.errors import RunMissing
 from polysia.errors import SharedAccountMissing
 
@@ -36,6 +36,7 @@ class Problem(Strict):
     error: Annotated[str, Field(min_length=1, max_length=1024)]
     diagnostic: Diagnostic
     outcome: Literal["refused", "unknown"]
+    existing_connection: Identifier = None
 
 
 STATUS = {
@@ -49,11 +50,12 @@ STATUS = {
 HOST = re.compile(r"(?:localhost|127\.0\.0\.1|\[::1\])(?::([0-9]{1,5}))?", re.I | re.ASCII)
 
 
-def problem(status, message, reason=None, *, unknown=False):
+def problem(status, message, reason=None, *, unknown=False, existing_connection=None):
     data = Problem(
         error=message,
         diagnostic=diagnostics.failure(status, reason),
         outcome="unknown" if unknown else "refused",
+        **({"existing_connection": existing_connection} if existing_connection else {}),
     )
     return JSONResponse(data.model_dump(exclude_unset=True), status_code=status)
 
@@ -79,6 +81,18 @@ class CheckedRequest(Request):
 
     async def json(self):
         return self.document
+
+
+_PRIVATE_TEXT = re.compile(r"(?:0x)?[0-9a-f]{64}|(?:private[_ -]?key|passphrase|api[_ -]?secret)\s*[:=]", re.I)
+
+
+def check_public_fields(fields):
+    # Validate submitted free text only. Typed transaction hashes, cursors,
+    # proof references and protected credential inputs follow different contracts.
+    for field in ("term", "name", "label", "note", "notes", "address", "reason", "search"):
+        value = fields.get(field)
+        if isinstance(value, str) and _PRIVATE_TEXT.search(value):
+            raise HTTPException(400)
 
 
 async def guard(request: CheckedRequest, limit):
@@ -118,6 +132,7 @@ async def guard(request: CheckedRequest, limit):
     if request.method == "GET":
         if length not in (None, "0"):
             raise HTTPException(400)
+        check_public_fields(fields)
         return fields
     if headers.get("origin", "").lower() != "http://" + host:
         raise HTTPException(403)
@@ -140,6 +155,7 @@ async def guard(request: CheckedRequest, limit):
         obj = decode(body.decode("utf-8"))
         if not isinstance(obj, dict):
             raise ValueError
+        check_public_fields(obj)
         request.document = obj
     except ValueError, RecursionError, ClientDisconnect:
         raise HTTPException(400) from None
@@ -175,7 +191,25 @@ class Operation(APIRoute):
                     query = await guard(bounded, self.limit)
                     if query and not self.dependant.query_params:
                         raise HTTPException(400)
+                    access = request.app.state.owner
+                    protected = self.include_in_schema and scope not in ("health", "signIn")
+                    if request.app.state.installed and protected:
+                        fresh = scope in ("prepareBackup", "requestRelease", "connectAccount", "orderApprove",
+                                          "confirmAllocation")
+                        if not access or not access.verify(request.headers, fresh=fresh):
+                            response = problem(403, "Sign in to the intended workspace with a new owner code.")
+                            if access:
+                                response.headers["X-PolySia-Installation"] = access.installation
+                            return finish(response, started)
+                        request.state.owner_active = lambda: access.verify(request.headers, fresh=fresh)
                     response = await handle(bounded)
+                    if request.app.state.installed and protected and scope != "signOut" and not request.state.owner_active():
+                        if scope == "prepareBackup" and hasattr(response, "resources"):
+                            response.resources.close()
+                        response = problem(403, "Owner access ended. Check the original workspace.", unknown=True)
+                        response.headers["X-PolySia-Installation"] = access.installation
+                    if scope == "health" and access:
+                        response.headers["X-PolySia-Installation"] = access.installation
                 except HTTPException as error:
                     if error.status_code == 404 and not self.include_in_schema:
                         response = PlainTextResponse("Page not found.", 404)

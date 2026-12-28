@@ -1,0 +1,250 @@
+"""Run one native exchange attempt in a child with no external interfaces.
+
+The HTTP and WebSocket peers are local, synthetic and unrecorded. Only order dimensions,
+request counts and the prior committed dispatch state are returned to the parent.
+"""
+import base64
+import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
+import socket
+import struct
+import sys
+from threading import Event, Thread
+import time
+from uuid import uuid4
+
+from tests.qa_database import database_enabled
+
+CONDITION = "0x" + "1"*64
+
+
+def exchange_id(order):
+    """Derive the fixture's venue ID from the POST. Market version v2 selects Exchange V3."""
+    from eth_account.messages import encode_typed_data
+    from eth_utils import keccak
+    from polymarket._internal.actions.orders.typed_data import build_order_typed_data
+    from polymarket._internal.actions.orders.types import UnsignedOrder
+    from polymarket._internal.environment import PRODUCTION_CONFIG as chain
+
+    assert order["signatureType"]==3 and order["side"] in ("BUY","SELL")
+    unsigned = UnsignedOrder(chain_id=chain.chain_id,exchange_address=chain.exchange_v3,protocol_version="3",
+        maker=order["maker"],signer=order["signer"],token_id=order["tokenId"],side=order["side"],
+        maker_amount=int(order["makerAmount"]),taker_amount=int(order["takerAmount"]),
+        salt=int(order["salt"]),signature_type=order["signatureType"],timestamp=int(order["timestamp"]),
+        metadata=order["metadata"],builder=order["builder"],expiration=int(order["expiration"]),order_type="FAK")
+    # The exchange identifies the enclosed order, independently of the 1271 signing envelope.
+    typed = build_order_typed_data(unsigned)
+    message = encode_typed_data(domain_data=typed["domain"],message_types={"Order":typed["types"]["Order"]},
+                                message_data=typed["message"]["contents"])
+    return "0x"+keccak(b"\x19"+message.version+message.header+message.body).hex()
+
+
+def trade_event(owner, wallet, side, order, trade, size, price):
+    now = str(int(time.time()))
+    return dict(id=trade,taker_order_id=order,asset_id="8090",market=CONDITION,
+                owner=owner,side=side,size=size,fee_rate_bps="100",price=price,
+                status="CONFIRMED",match_time=now,last_update=now,outcome="Yes",
+                bucket_index=0,maker_address=wallet,transaction_hash="0x"+"6"*64,
+                maker_orders=[],trader_side="TAKER")
+
+
+def market_updates(stream, trade):
+    """Deliver the same taker fill at match, settlement and duplicate delivery."""
+    for state in ("MATCHED","CONFIRMED","CONFIRMED"):
+        message = dict(trade,status=state,type="TRADE",event_type="trade",
+                       trade_owner=trade["owner"],timestamp=str(time.time_ns()//1_000_000))
+        raw = json.dumps(message).encode()
+        stream.write(bytes([129,126])+struct.pack(">H",len(raw))+raw)
+
+
+def isolated():
+    if not database_enabled("POLYSIA_TEST_DATABASE") or {name for _,name in socket.if_nameindex()} != {"lo"}:
+        raise RuntimeError("Only a network-disabled disposable QA container may run this receiver.")
+
+
+class Venue(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        path = self.path.partition("?")[0]
+        if self.headers.get("Upgrade","").lower() == "websocket":
+            key = self.headers["Sec-WebSocket-Key"]+"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+            self.protocol_version = "HTTP/1.1"
+            self.send_response(101)
+            self.send_header("Connection","Upgrade")
+            self.send_header("Upgrade","websocket")
+            self.send_header("Sec-WebSocket-Accept",base64.b64encode(hashlib.sha1(key.encode()).digest()).decode())
+            self.end_headers()
+            if self.server.response=="stream" and self.server.published.wait(5):
+                market_updates(self.wfile,self.server.fill)
+            self.server.closed.wait(15)
+            return
+        if path == "/markets/keyset":
+            market = dict(id="510",conditionId=CONDITION,version="v2",clobTokenIds='["1","2"]',
+                          positionIds=["8090","8091"],outcomes='["Yes","No"]',active=True,closed=False,
+                          acceptingOrders=True,question="Synthetic?",startDate="2026-01-01T00:00:00Z",
+                          endDate="2035-01-01T00:00:00Z",orderPriceMinTickSize=0.01,orderMinSize=1,
+                          feesEnabled=True,feeSchedule=dict(exponent=1,rate=0.02 if self.server.response=="fee" else 0.01,
+                                                            takerOnly=True,rebateRate=0),
+                          negRisk=False,enableOrderBook=True)
+            data = dict(markets=[market],next_cursor=None)
+        elif path == "/version":
+            data = {"version":2}
+        elif path == "/v2/positions":
+            data = {"data":[],"pagination":{"hasMore":False,"nextCursor":None}}
+        elif path == "/balance-allowance":
+            data = {"balance":"12000000","allowances":{}}
+        elif path == "/data/trades" and getattr(self.server, "accepted", None):
+            s = self.server
+            fill = trade_event(s.owner,s.wallet,"BUY",s.accepted,s.trade,"10.00","0.50")
+            data = dict(data=[fill],count=1,limit=100,next_cursor="LTE=")
+        elif path in ("/data/orders","/data/trades"):
+            data = dict(data=[],count=0,limit=100,next_cursor="LTE=")
+        elif path.startswith("/data/order/"):
+            self.server.readbacks += 1
+            if self.server.response != "recovered":
+                self.send_error(503)
+                return
+            s = self.server
+            if path!="/data/order/"+s.accepted:
+                self.send_error(404)
+                return
+            data = dict(id=s.accepted,status="MATCHED",owner=s.owner,original_size="10",size_matched="10",
+                        side="BUY",maker_address=s.wallet,price="0.5",asset_id="8090",expiration="0",
+                        market=CONDITION,created_at=int(time.time()),order_type="FAK",
+                        associate_trades=[s.trade],outcome="Yes")
+        else:
+            data = []
+        encoded = json.dumps(data).encode()
+        self.send_response(200)
+        self.send_header("Content-Type","application/json")
+        self.send_header("Content-Length",str(len(encoded)))
+        self.end_headers()
+        self.wfile.write(encoded)
+
+    def do_POST(self):
+        from polysia.foundation import connect
+        server = self.server
+        server.attempts.append(None)
+        if self.path != "/order":
+            self.send_error(403)
+            return
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        order = body["order"]
+        with connect() as db:
+            status, reserve = db.execute("SELECT status,reserve FROM execution_intents WHERE id=%s",
+                                         (server.identity,)).fetchone()
+        server.attempts[-1] = dict(status=status, reserve=str(reserve), tif=body["orderType"],
+            maker=order["makerAmount"], taker=order["takerAmount"], token=order["tokenId"], side=order["side"],
+            wallet=order["maker"].lower(), signature=order["signatureType"])
+        if server.response in ("accept","cut"):
+            from tests.installed_orders import accept
+            answer = accept(server.identity, server.attempts[-1], server.response,
+                            market_fees=getattr(server,"market_fees",False))
+            if server.response == "accept":
+                encoded = json.dumps(answer).encode()
+                self.send_response(200)
+                self.send_header("Content-Type","application/json")
+                self.send_header("Content-Length",str(len(encoded)))
+                self.end_headers()
+                self.wfile.write(encoded)
+                return
+        if server.response in ("stream","recovered"):
+            server.owner,server.wallet,server.trade = body["owner"],order["maker"].lower(),str(uuid4())
+            server.accepted = exchange_id(order)
+        if server.response == "stream":
+            server.fill = trade_event(server.owner,server.wallet,"BUY",server.accepted,server.trade,"10.00","0.50")
+            encoded = json.dumps(dict(orderID=server.accepted,status="matched",success=True,errorMsg="",
+                makingAmount="5",takingAmount="10",transactionsHashes=[],tradeIDs=[server.trade])).encode()
+            self.send_response(200)
+            self.send_header("Content-Type","application/json")
+            self.send_header("Content-Length",str(len(encoded)))
+            self.end_headers()
+            self.wfile.write(encoded)
+            server.published.set()
+            return
+        if server.response in ("lost","cut","recovered"):
+            self.connection.shutdown(socket.SHUT_RDWR)
+        else:
+            self.send_error(int(server.response))
+
+
+def run(identity, response, path):
+    isolated()
+    from polysia import execution
+    from tests import order_fixture as execution_worker
+    from polysia.foundation import connect
+    from polysia.shadow_match import ImmediateOrders
+
+    with connect() as db:
+        approval, = db.execute("SELECT approved FROM execution_intents WHERE id=%s", (identity,)).fetchone()
+    with ThreadingHTTPServer(("127.0.0.1",0), Venue) as peer:
+        peer.identity, peer.response = identity, "stream" if response=="interrupted" else response
+        peer.published = Event()
+        peer.attempts, peer.closed, peer.readbacks = [], Event(), 0
+        Thread(target=peer.serve_forever,daemon=True).start()
+        node,instrument = execution_worker.local_node(approval,peer.server_port)
+
+        # Reopen the same synthetic account, grant and peer snapshot in a fresh process.
+        from tests.test_execution import SpendReceiver
+        from polysia import account_access as access
+        subject = access.Subject.model_validate(approval["subject"])
+        account = SpendReceiver()
+        with connect() as db:
+            actor, mandate, proof = db.execute("""SELECT a.owner_ref, a.policy, g.evidence
+                FROM execution_accounts a JOIN account_access g ON g.wallet=a.wallet AND g.actor=a.owner_ref
+                WHERE a.wallet=%s AND g.operation=%s""", (subject.wallet,approval["grant_revision"])).fetchone()
+        account.actor = actor
+        account.accounts[0] = access.Identity(**{k:proof[k] for k in access.Identity.model_fields})
+        account.results[proof["operation"]] = proof
+        account.grant = execution.ImmediateMandate.model_validate(mandate)
+        account.venue = execution.ImmediateQuote.model_validate(
+            {k:v for k,v in approval["venue"].items() if k != "signal"})
+        account.cash, account.held = "12.00", "3.00"
+        account.open_buy = dict(original_size="8",size_matched="2",price="0.50")
+        if response in ("accept","cut"):
+            from tests.installed_orders import Connected, Controlled
+            venue = Connected() if actor==Connected.actor else Controlled()
+            account = venue.receiver(subject)
+
+        from polysia.errors import MatchConflict
+        peer.refused = False
+        class OneInstruction(ImmediateOrders):
+            def on_order_accepted(self,event):
+                super().on_order_accepted(event)
+                if response=="interrupted":
+                    import os
+                    Path(path).write_text(json.dumps(dict(attempts=peer.attempts,readbacks=peer.readbacks,
+                        venue=peer.accepted,trade=peer.trade,unresolved=True)))
+                    os._exit(79)
+
+            def on_start(self):
+                try:
+                    super().on_start()
+                except MatchConflict as error:
+                    if response != "fee" or "fee schedule" not in str(error):
+                        raise
+                    peer.refused = True
+
+        from polysia.execution_orders import deliver
+        def send(order, gate):
+            try:
+                return execution_worker.invoke(node,instrument,order,gate,strategy=OneInstruction)
+            finally:
+                peer.closed.set()
+                peer.shutdown()
+        unresolved = deliver(account,identity,send)
+        # Publish one complete receipt to readers polling the isolated venue.
+        completed = Path(path)
+        pending = completed.with_suffix(".writing")
+        pending.write_text(json.dumps(dict(attempts=peer.attempts,readbacks=peer.readbacks,
+                                          venue=getattr(peer,"accepted",None),trade=getattr(peer,"trade",None),
+                                          unresolved=unresolved, refused=peer.refused)))
+        pending.replace(completed)
+
+
+if __name__ == "__main__":
+    run(*sys.argv[1:])

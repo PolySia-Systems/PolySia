@@ -42,10 +42,7 @@ class BackupHeadroom(unittest.TestCase):
                 with self.subTest(size=size), patch.object(backup, "connect") as connect, \
                         patch.object(backup.subprocess, "run", side_effect=finish_dump):
                     database = connect.return_value.__enter__.return_value
-                    rows = [(True,)]
-                    if not operator:
-                        rows.append((False,))
-                    rows.append(("synthetic-snapshot",))
+                    rows = [(True,), None if operator else (False,), ("synthetic-snapshot",)]
                     database.execute.return_value.fetchone.side_effect = rows
                     if size < limit:
                         with backup.archive(operator=operator) as (stream, measured):
@@ -64,9 +61,19 @@ class BackupHeadroom(unittest.TestCase):
             with self.subTest(tail=tail), patch.object(backup, "connect") as connect, \
                     patch.object(backup.subprocess, "run", side_effect=partial):
                 db = connect.return_value.__enter__.return_value
-                db.execute.return_value.fetchone.side_effect = [(True,), ("snapshot",)]
+                db.execute.return_value.fetchone.side_effect = [(True,), None, ("snapshot",)]
                 with self.assertRaisesRegex(ValueError, "Incomplete"), backup.archive(operator=True):
                     self.fail("An incomplete dump was released.")
+
+    def test_operator_rejects_an_invalid_provider_journal_before_dumping(self):
+        with patch.object(backup,"connect") as connect, patch.object(backup.subprocess,"run") as dump, \
+                patch("polysia.read_recovery.verify_archive",side_effect=ValueError("Invalid journal")) as verify:
+            db = connect.return_value.__enter__.return_value
+            db.execute.return_value.fetchone.side_effect = [(True,), (1,)]
+            with self.assertRaisesRegex(ValueError,"Invalid journal"), backup.archive(operator=True):
+                self.fail("An unverified provider journal reached the dump.")
+            verify.assert_called_once_with(db)
+            dump.assert_not_called()
 
     def test_operator_warning_uses_completed_archive_bytes(self):
         from polysia.backup_capacity import capacity_warning
@@ -209,7 +216,7 @@ class Archive(unittest.TestCase):
             self.assertEqual(code, 200)
             state = json.loads(raw)
             self.assertTrue(state["ready"])
-            self.assertEqual(state["schema"], 14)
+            self.assertEqual(state["schema"], 15)
             self.assertEqual(state["schema"], foundation.SCHEMA_VERSION)
             self.assertEqual(state["diagnostic"]["reason"], "ok")
             code, raw = request(port, "/api/release-status")

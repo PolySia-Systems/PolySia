@@ -14,7 +14,7 @@ from polysia.strategy_policy import EXIT_POLICIES
 
 
 def main(argv=None):
-    from polysia.foundation import connect, database_instance, validate_mode
+    from polysia.foundation import connect, database_instance
     from polysia.pricing import timestamp
     from polysia.shadow_cycle import control, recover
     from polysia.shadow_store import activate_draft, create, read, subscribe
@@ -71,7 +71,6 @@ def main(argv=None):
         if name in ("pause", "resume", "gap"):
             p.add_argument("--replay-ms", type=int, help="Positive replay timestamp (replay runs only).")
     args = parser.parse_args(argv)
-    validate_mode()
     match args.action:
         case "joint":
             result = joint_cli.execute(args)

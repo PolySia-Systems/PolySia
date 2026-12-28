@@ -7,11 +7,12 @@ from pathlib import Path
 import re
 from uuid import UUID, uuid4, uuid5
 
+from tests import historical_orders as historical
 from polysia import discovery_data, explore, joint_forward, joint_shadow
 from tests.research_fixture import PublicObservations, review as stamp, reviewed, save_draft, save_selection
 from polysia.discovery_models import observation_identity
 from polysia.discovery_workspace import save_budget_review, update_settings, workspace
-from polysia.foundation import connect, validate_mode
+from polysia.foundation import connect, require_nontrading
 from polysia.shadow_cycle import replay
 from polysia.shadow_report import report
 from polysia.shadow_cycle import control, observe
@@ -185,7 +186,7 @@ def history(restored):
 
 
 def capture(action, marker, *, measure=False):
-    validate_mode()
+    require_nontrading()
     account = UUID(marker)
     project = os.environ["POLYSIA_ENVIRONMENT_NAME"]
     events = json.loads(Path(__file__).with_name("fixtures").joinpath("shadow-cycle.json").read_text())
@@ -393,9 +394,9 @@ def grant():
     subject = prepare(peer, [draft], rights=["increase", "cancel", "reconcile"])
     peer.venue = observation(peer, draft["address"])
     peer.venue.book.minimum = "1"
-    unsent = execution.reserve(peer, subject, draft["id"], peer.venue)
+    unsent = historical.reserve(peer, subject, draft["id"], peer.venue)
     execution.cancel(peer, execution.Cancel(subject=subject, action="cancel", operation=ref(), control=1, intent=unsent))
-    assert not peer.admissions and Decimal(execution.inspect(peer, subject)["committed"]) == 0
+    assert not peer.admissions and Decimal(historical.inspect(peer, subject)["committed"]) == 0
 
     # Capture an interrupted application, then its actual rejection on the original operation.
     other = peer.accounts[1]
@@ -552,16 +553,16 @@ def restrict():
     subject = access.Subject(wallet=row.wallet,revision=row.revision,session=row.session,lifetime=directory.lifetime)
     peer.venue = observation(peer,draft["address"])
     peer.venue.book.minimum = "1"
-    identity = execution.reserve(peer,subject,key,peer.venue)
+    identity = historical.reserve(peer,subject,key,peer.venue)
     peer.lost = True
     try:
-        execution.dispatch(peer,subject,identity)
+        historical.dispatch(peer,subject,identity)
     except TimeoutError:
         pass
-    assert peer.admissions==[identity] and execution.inspect(peer,subject)["committed"]=="2.020000"
-    execution.control(peer,subject,ref(),1,"tighten",maximum="3.00")
-    execution.control(peer,subject,ref(),2,"pause")
-    execution.control(peer,subject,ref(),3,"handover")
+    assert peer.admissions==[identity] and historical.inspect(peer,subject)["committed"]=="2.020000"
+    historical.control(peer,subject,ref(),1,"tighten",maximum="3.00")
+    historical.control(peer,subject,ref(),2,"pause")
+    historical.control(peer,subject,ref(),3,"handover")
     refused_seal()
     late = peer.orders_seen[identity]
     late["terminal"] = True
@@ -588,7 +589,7 @@ def restrict():
     assert sorted(value["status"] for _, value in record["access"]) == ["expired", "rejected", "revoked"]
     assert limits.admit("stale-writer", "data", True) is limits.Refusal.RESTORE
     try:
-        execution.control(peer,subject,ref(),4,"pause")
+        historical.control(peer,subject,ref(),4,"pause")
     except execution.Withheld:
         pass
     else:
@@ -673,11 +674,68 @@ def held_snapshot(connection=None):
         sequence, = db.execute("""SELECT relname FROM pg_class
             WHERE oid=pg_get_serial_sequence(%s,'seq')::regclass""", (schema+".execution_events",)).fetchone()
         return (execution_recovery.ledger(db),
-                db.execute("SELECT * FROM account_access ORDER BY operation").fetchall(),
+                [row for row, in db.execute("SELECT to_jsonb(a) FROM account_access a ORDER BY operation")],
                 db.execute("SELECT * FROM read_changes ORDER BY reference").fetchall(),
                 db.execute("SELECT * FROM read_policy").fetchall(),
                 db.execute(sql.SQL("SELECT last_value, is_called FROM {}").format(
                     sql.Identifier(schema, sequence))).fetchone())
+
+
+def recover_account_snapshot(db, actor, source, expected_hold):
+    """Compare an earlier account archive with independent stopped-source receipts in a private schema."""
+    from contextlib import nullcontext
+    from unittest.mock import patch
+    from psycopg.types.json import Jsonb
+    from polysia import read_limits, read_recovery
+
+    if not database_enabled("POLYSIA_TEST_DATABASE"):
+        raise ValueError("A disposable account fixture is required")
+    with patch.object(read_limits,"connect",return_value=nullcontext(db)):
+        for name in ("execution_accounts","execution_intents","execution_events","account_access",
+                     "read_policy","read_changes","schema_metadata"):
+            db.execute(f"CREATE TEMP TABLE {name} (LIKE public.{name} INCLUDING ALL) ON COMMIT DROP")
+        db.execute("INSERT INTO schema_metadata SELECT * FROM public.schema_metadata")
+        db.execute("INSERT INTO read_policy SELECT singleton,0,caps,'{}',false FROM public.read_policy")
+        db.execute("""INSERT INTO account_access OVERRIDING SYSTEM VALUE SELECT * FROM public.account_access
+                      WHERE actor=%s""",(actor,))
+        record = read_recovery.seal()
+        db.execute("TRUNCATE pg_temp.account_access")
+        db.execute("INSERT INTO account_access OVERRIDING SYSTEM VALUE SELECT * FROM pg_temp.saved_account")
+        target = str(uuid4())
+        db.execute("UPDATE schema_metadata SET instance_id=%s",(target,))
+        db.execute("UPDATE read_policy SET traffic=%s",(Jsonb(dict(restored_from=source)),))
+        digest = read_recovery.fingerprint(record)
+        def replay():
+            with db.transaction():
+                read_recovery.recover(record,target,digest,lambda t,d:(t,d)==(target,digest))
+        def snapshot():
+            return (db.execute("SELECT held,traffic ? 'private_held' FROM read_policy").fetchone(),
+                    db.execute("SELECT evidence FROM account_access ORDER BY operation").fetchall(),
+                    db.execute("SELECT count(*) FROM execution_events").fetchone())
+        before = snapshot()
+        try:
+            replay()
+        except ValueError as error:
+            assert expected_hold and expected_hold in str(error) and "Keep held" in str(error)
+            assert snapshot()==before and before[0]==(True,False)
+        else:
+            assert not expected_hold and snapshot()[0]==(False,True)
+            assert snapshot()[1][0][0]["status"]=="revoked"
+        after = snapshot()
+        try:
+            replay()
+        except ValueError:
+            assert snapshot()==after and after[2]==(0,)
+        else:
+            raise AssertionError("Recovery repeated an already applied or unverified handoff")
+        from polysia import account_access
+        from polysia.errors import WorkspaceError
+        from tests.account_peer import Peer
+        try:
+            account_access.directory(Peer(),db)
+        except WorkspaceError:
+            return
+        raise AssertionError("Restored private authority")
 
 
 def split_recovery(envelope):
@@ -753,7 +811,7 @@ def restrictions(envelope):
     rejected(forged)
     if not second:
         rejected(dict(record, changes=[]))
-        assert sorted(row[-1]["status"] for row in before[1]) == ["readable", "readable", "rejected"]
+        assert sorted(row["evidence"]["status"] for row in before[1]) == ["readable", "readable", "rejected"]
     for field in ("control", "dispatch", "native", "receipt", "approval", "closed", "withheld", "uncertain"):
         changed = deepcopy(record)
         ledger = changed["execution"]

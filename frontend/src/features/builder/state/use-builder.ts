@@ -2,7 +2,7 @@ import { walletSet } from "@/domain/wallet"
 import { useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { workspaceQuery, type ResearchWorkspace } from "@/platform/workspace/query"
-import { useAction, useProtect } from "@/platform/workspace/action"
+import { useAction, useProtect, usePublicText } from "@/platform/workspace/action"
 import {
   edit,
   initialExample,
@@ -17,7 +17,8 @@ import {
   type Plan,
 } from "@/domain/strategy"
 import type { Target } from "@/domain/target"
-import { assess, describe, type Proposal, type Saved, type Assessment } from "../data/requests"
+import { describe, type Proposal, type Saved } from "../data/requests"
+import { assess, type Assessment } from "@/platform/workspace/assessment"
 import { useDraftSave } from "./use-draft-save"
 import { useExample } from "./use-example"
 import { useDecision } from "./use-decision"
@@ -302,6 +303,7 @@ export function useBuilder(
   return {
     input,
     base,
+    text: usePublicText(),
     reviewing,
     example,
     exampleVisible,
@@ -320,6 +322,16 @@ export function useBuilder(
     editRules,
     current,
     request,
+    importSearch() {
+      if (!request?.search || locked || dirty || uncertain || different) return
+      const { result: data, wallet } = request.search
+      const draft = { ...blank(data), address: wallet }
+      replace(draft)
+      const next = { request, single: "" }
+      setTarget(next)
+      decisions.verify(data)
+      setResult({ target: next, data, revision: 0 })
+    },
     single,
     addresses,
     plan,

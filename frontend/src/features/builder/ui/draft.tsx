@@ -112,8 +112,9 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
             value={input.name}
             maxLength={80}
             required
-            onChange={(event) => s.change({ name: event.target.value })}
+            {...s.text.field((name) => s.change({ name }))}
           />
+          {s.text.warning && <p role="alert">{s.text.warning}</p>}
           {!receipt && (
             <>
               {current && s.dirty && (

@@ -1,6 +1,7 @@
 name: ${POLYSIA_PROJECT:-polysia-dev}
 services:
   db:
+    restart: unless-stopped
     image: postgres:19.0-trixie@sha256:a3b48114862b375a73475637947e96ac529f8833eb805f85e9b3c7257e5f03e8
     logging: &bounded_logs
       driver: json-file
@@ -24,6 +25,7 @@ services:
       timeout: 2s
       retries: 30
   app:
+    restart: unless-stopped
     image: ${COMPOSE_PROJECT_NAME}-app
     logging: *bounded_logs
     build: .
@@ -35,12 +37,15 @@ services:
       PGDATABASE: polysia
       PGUSER: nobody
       POLYSIA_ENVIRONMENT_NAME: ${COMPOSE_PROJECT_NAME}
-      POLYSIA_EXECUTION_MODE: ${POLYSIA_EXECUTION_MODE:-shadow}
-      POLYSIA_LIVE_ENABLED: ${POLYSIA_LIVE_ENABLED:-false}
+      # Only the protected host action binds a profile to this release and workspace.
+      POLYSIA_EXECUTION_MODE: ${POLYSIA_EXECUTION_MODE-shadow}
+      POLYSIA_LIVE_ENABLED: ${POLYSIA_LIVE_ENABLED-false}
+      POLYSIA_LIVE_BINDING: ${POLYSIA_LIVE_BINDING-}
     volumes:
       - socket:/var/run/postgresql:ro
       - update-state:/run/polysia-update/state:ro
       - update-inbox:/run/polysia-update/inbox
+      - order-runtime:/run/polysia-orders/writer:ro
     ports:
       - "127.0.0.1:${POLYSIA_PORT:-18765}:8000"
     healthcheck:
@@ -52,7 +57,7 @@ services:
     image: ${COMPOSE_PROJECT_NAME}-app
     pull_policy: never
     command: ["python", "-m", "polysia.shadow", "worker", "--serve"]
-    restart: on-failure:3
+    restart: unless-stopped
     depends_on:
       app:
         # Full /health still gates qualification. Research needs only initialized storage.
@@ -61,9 +66,11 @@ services:
     volumes:
       - socket:/var/run/postgresql:ro
       - update-state:/run/polysia-update/state:ro
+      - order-runtime:/run/polysia-orders/writer
     logging: *bounded_logs
 volumes:
   socket:
   database:
   update-state:
   update-inbox:
+  order-runtime:

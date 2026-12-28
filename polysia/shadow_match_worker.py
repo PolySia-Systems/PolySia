@@ -297,55 +297,7 @@ def match(history, budget, *, research=False):
         return _match(history, budget, sample, slots)
 
 
-class _Admission:
-    """Only the normalized order crosses back. The peer stays in the caller."""
-
-    def __init__(self, channel, fee_schedule):
-        self.channel = channel
-        self.fee_schedule = fee_schedule
-        self.refusal = False
-
-    def authorize(self, intent, client_id, size, price):
-        self.channel.send((intent, client_id, size, price))
-        if not self.channel.poll(30):
-            raise TimeoutError("Final admission interrupted")
-        approved = self.channel.recv() is True
-        self.refusal = not approved
-        return approved
-
-
-def _isolated(history, budget, channel, fee_schedule):
-    with channel:
-        return calculate(history, budget, final=_Admission(channel, fee_schedule))
-
-
-def _admit(pool, history, budget, final):
-    # A threaded request cannot safely construct native objects. Use the existing
-    # local simulation slot, with one synchronous admission and no replay of a grant.
-    end = monotonic() + 30
-    caller, child = Pipe()
-    with caller, child:
-        future = pool.submit(_isolated, history, budget, child, final.fee_schedule)
-        while not future.done():
-            if monotonic() >= end:
-                raise TimeoutError("Isolated simulation interrupted")
-            if caller.poll(0.01):
-                approved = final.authorize(*caller.recv())
-                caller.send(approved)
-                break
-        result = future.result(timeout=max(0, end - monotonic()))
-        if result is not None and not final.accepted:
-            raise MatchInterrupted("Missing final admission. Reconcile the original reservation.")
-        return result
-
-
-def exercise(history, budget, *, final):
-    if current_thread() is main_thread():
-        return calculate(history, budget, final=final)
-    return _match(history, budget, None, _research, final=final)
-
-
-def _match(history, budget, sample, slots, *, final=None):
+def _match(history, budget, sample, slots):
     if not available():
         raise EngineUnavailable("Matching unavailable. Repair the locked image and reconcile.")
     remaining()
@@ -360,12 +312,9 @@ def _match(history, budget, sample, slots, *, final=None):
             history = project(history)
         dispatch = monotonic()
         remaining()
-        if final is None:
-            task = calculate if sample is None else _timed_calculation
-            future = pool.submit(task, history, budget)
-            value = future.result(timeout=remaining())
-        else:
-            value = _admit(pool, history, budget, final)
+        task = calculate if sample is None else _timed_calculation
+        future = pool.submit(task, history, budget)
+        value = future.result(timeout=remaining())
         if sample is not None:
             value, started, ended = value
             sample.matcher_time(started - dispatch, ended - started, monotonic() - ended)

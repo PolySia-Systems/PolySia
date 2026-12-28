@@ -1,5 +1,5 @@
 import { checkDestinations, sampleBoard, shadowTasks } from "./destinations.ts"
-import { test, expect, type Page } from "@playwright/test"
+import { test, expect, type Page } from "./owner.ts"
 import { coverage, inScope } from "../src/features/wallets/data/coverage.js"
 import type { WalletOverview, WalletOverviewRow } from "../src/generated/api/types.gen.ts"
 import { destinations } from "../src/app/destinations.js"
@@ -400,7 +400,7 @@ const sampleTasks = {
     },
   },
   wallets: {
-    title: "Wallets",
+    title: "Accounts",
     async exercise(page: Page) {
       const wallets = watches(1)
       let reads = 0
@@ -809,11 +809,12 @@ test("wallet valuation and held positions stay with the original directory", asy
   await check.click()
   await expect(page.getByRole("heading", { name: "0 USDC fresh subtotal" })).toBeVisible()
   await expect(page.getByText(/1 of 5 watches fresh/)).toBeVisible()
-  await expect(page.getByText("Watch 1", { exact: true }).locator("..")).toContainText(
-    "fresh 0 USDC"
-  )
-  for (const status of ["stale 90 USDC", "incompatible", "unavailable", "deferred"])
-    await expect(page.getByText(status, { exact: false })).toBeVisible()
+  const statuses = ["fresh 0 USDC", "stale 90 USDC", "incompatible", "unavailable", "deferred"]
+  for (const [index, status] of statuses.entries()) {
+    const watch = page.getByText("Watch " + (index + 1), { exact: true })
+    const row = page.getByRole("button").filter({ has: watch })
+    await expect(row.getByText(status)).toBeVisible()
+  }
   const next = button(page, "Next values")
   await next.press("Enter")
   const gap = page.getByRole("alert").filter({ hasText: "Valuation page 2" })
@@ -1017,13 +1018,24 @@ test("staged approval is withdrawn on a different offer or running revision", as
   await signals(page)
   let target = "d".repeat(40)
   let holds = ["execution"]
+  let versioned = false
   const writes: string[] = []
   page.on("request", (r) => {
     if (r.method() === "POST") writes.push(r.url())
   })
   await page.route("**/api/release-status", (route) =>
     route.fulfill({
-      json: { id: "a".repeat(32), phase: "staged", target, holds, detail: "Isolated offer" },
+      json: {
+        id: "a".repeat(32),
+        phase: "staged",
+        target,
+        holds,
+        detail: "Isolated offer",
+        ...(versioned && {
+          version: "0.2.0",
+          channel: { status: "available", checked: 1800000000 },
+        }),
+      },
     })
   )
   await page.goto("/?tool=operations")
@@ -1046,6 +1058,14 @@ test("staged approval is withdrawn on a different offer or running revision", as
   await confirm.click()
   await expect(page.getByText(/Request refused/)).toBeVisible()
   await expect(confirm).toHaveCount(0)
+  versioned = true
+  await button(page, "Check release").click()
+  await expect(page.getByText(/Stable releases · available/)).toBeVisible()
+  await review.click()
+  await expect(button(page, "Update to v0.2.0")).toBeVisible()
+  versioned = false
+  await button(page, "Check release").click()
+  await expect(button(page, "Update to v0.2.0")).toHaveCount(0)
   await review.click()
   const changed = "2".repeat(40)
   await page.route("**/health", (route) =>
@@ -1131,7 +1151,7 @@ test("application readiness leaves old polls and diagnostic loss visible", async
   await button(page, "Refresh status").click()
   await expect(holder).not.toContainText("Check the gap")
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Application ready")
-  const controls = page.getByRole("link", { name: "Review controls in Wallets" })
+  const controls = page.getByRole("link", { name: "Review controls in Accounts" })
   await expect(controls).toHaveAttribute("href", "/?tool=wallets")
   await controls.click()
   await expect(button(page, "Check account access")).toBeVisible()
@@ -1201,12 +1221,15 @@ test("application readiness leaves old polls and diagnostic loss visible", async
   await zone.focus()
   await page.setViewportSize({ width: 390, height: 844 })
   await expect(zone).toBeFocused()
-  await page.locator("#default-entry").fill("4.25")
+  const entry = page.locator("#default-entry")
+  const original = await entry.inputValue()
+  const changed = original === "4.25" ? "4.50" : "4.25"
+  await entry.fill(changed)
   await button(page, "Review changes").press("Enter")
   await expect(page.getByRole("heading", { name: "2 unsaved changes" })).toBeFocused()
   await expect(page.getByRole("region", { name: "Table spacing change" })).toContainText("Compact")
-  await expect(page.getByRole("region", { name: "Per entry · USD change" })).toContainText("4.25")
-  await page.locator("#default-entry").fill("5.00")
+  await expect(page.getByRole("region", { name: "Per entry · USD change" })).toContainText(changed)
+  await entry.fill(original)
   const discard = button(page, "Discard changes")
   const keep = button(page, "Keep editing")
   await discard.press("Enter")
@@ -1326,13 +1349,13 @@ test("position continuation keeps the selected watch, page and focus through Bui
   const inspect = button(page, "Inspect market rules")
   await expect(page.getByText("Token 76", { exact: true })).toBeVisible()
   await expect(button(page, "Next positions")).toBeDisabled()
-  const other = button(page, "Watch another wallet")
+  const other = button(page, "Watch a public address")
   async function returnToPositions(interact = false) {
     await inspect.press("Enter")
     await button(page, "Use this market").click()
     const reply = Promise.withResolvers<void>()
     refresh = reply.promise
-    await button(page, "Back to Wallets").click()
+    await button(page, "Back to Accounts").click()
     await expect(page.getByText("Reading positions…")).toBeVisible()
     await page.clock.fastForward(5000)
     if (interact) await other.press("Escape")

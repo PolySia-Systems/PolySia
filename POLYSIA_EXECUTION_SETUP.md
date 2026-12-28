@@ -67,7 +67,7 @@ Python: unconditional module-level classes, explicit distinct methods, native fi
 
 For unknown impact/release use unfiltered [required CI](.github/workflows/ci.yml) on exact PR revision. Keep first failure/repro; group repeats by assertion/revision/environment/cause. [CI qualification](#ci-qualification) owns release evidence. Preserve ordered effects within a shared installation, keep privileged steps out of personal checkouts.
 
-Local Shadow and Execution: new absolute `POLYSIA_REPLAY_FILE` in writable private temp directory. Run Shadow first; mount result read-only at `/tmp/replay.json` in receiver. Same file, QA project and release for Execution; new path for new Shadow. [Preflight](frontend/tests/target.mjs) verifies handoff, receiver checks DB match.
+Local Shadow and Execution: new absolute `POLYSIA_REPLAY_FILE` in writable private temp directory. Run Shadow first; mount result read-only at `/tmp/replay.json` in the installed test process. Same file, QA project and release for Execution; new path for new Shadow. [Preflight](frontend/tests/target.mjs) verifies handoff, the fixture verifies the database handoff. The execution test uses a separate synthetic account. A matched replay never authorizes an order.
 
 Database fixtures: verify physically isolated Compose/database/socket/app/worker/writers/credentials; exact disposable project (`polysia-ci` or name with distinct `qa` segment prefixed `polysia-`), loopback origin, expected 40-hex revision. Verify ready Shadow, Live disabled and embedded revision; explicitly pass project/revision/opt-ins.
 

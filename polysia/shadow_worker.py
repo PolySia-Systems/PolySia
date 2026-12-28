@@ -9,7 +9,7 @@ from time import monotonic, sleep
 
 import psycopg
 
-from polysia.foundation import MaintenanceActive, connect, validate_mode
+from polysia.foundation import MaintenanceActive, connect
 from polysia import diagnostics, joint_forward, shadow_match_worker
 from polysia.shadow_public import poll
 from polysia.errors import EngineUnavailable, MatchConflict, MatchInterrupted
@@ -55,7 +55,6 @@ def scheduled_poll(row, deadline, stopping=None):
 
 
 def subscriptions():
-    validate_mode()
     with connect() as db:
         return db.execute("SELECT id,(state->>'generation')::integer,false FROM shadow_runs "
                           "WHERE state->>'supervised'='true' UNION ALL "
@@ -75,7 +74,9 @@ def serve(cycles, enable_monitoring, *, discretionary=None):
                 return
         providers = enable_monitoring("polysia-shadow-worker")
         try:
-            return run(cycles, stopping=stopping, discretionary=discretionary)
+            from polysia.execution_worker import supervision
+            with supervision():
+                return run(cycles, stopping=stopping, discretionary=discretionary)
         finally:
             diagnostics.flush_before_exit(providers or ())
     finally:

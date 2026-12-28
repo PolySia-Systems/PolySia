@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query"
 import { useState } from "react"
 import { workspaceQuery, type ResearchWorkspace, type Selection } from "@/platform/workspace/query"
 import { useRecord } from "@/platform/workspace/use-record"
+import { usePublicText } from "@/platform/workspace/action"
 import { compareSaved, updateBookmark, type Bookmark } from "../data/records"
 const selections = (w: ResearchWorkspace) => w.selections
 export function useSaved() {
@@ -32,6 +33,7 @@ export function useBookmark(record: Selection) {
   })
   return {
     ...editor,
+    text: usePublicText(),
     comparison,
     show,
     review: () => {

@@ -118,9 +118,9 @@ class Api(unittest.TestCase):
 
         db = Mock()
         db.execute.return_value.fetchall.return_value = []
-        for version in (14, 999):
+        for version in (15, 14, 999):
             db.execute.return_value.fetchone.return_value = ([version], True, True, True, True)
-            expected = dict(ready=True, schema=14) if version == 14 else dict(ready=False, schema=999, error="schema_mismatch")
+            expected = dict(ready=True, schema=15) if version == 15 else dict(ready=False, schema=version, error="schema_mismatch")
             self.assertEqual(storage_status(db), expected)
 
     def test_baseline_surface_distinct_registration_and_finite_scopes(self):
@@ -209,6 +209,19 @@ class Api(unittest.TestCase):
             self.assertEqual(self.client.get("/api/explore-search?" + query).status_code, 400)
         self.assertEqual(self.client.get("/api/explore-search?term=" + "x" * 8192).status_code, 414)
         self.assertEqual(self.client.get("/api/explore-search?term=As").status_code, 200)
+        marker = "0"*64
+        with patch.object(research.explore, "profile_search") as profiles, \
+                patch.object(discovery_workspace, "edit_selection") as edits:
+            for term in (marker, "@"+marker, "0x"+marker, "@0x"+marker, "https://polymarket.com/@"+marker):
+                refused = self.client.get("/api/explore-search", params={"term":term})
+                self.assertEqual(refused.status_code, 400)
+                self.assertNotIn(marker, refused.text)
+            for fields in (dict(label=marker), dict(note="keep 0x"+marker), dict(note="passphrase=fixture")):
+                refused = self.client.post("/api/selection-edit", json=EDIT | dict(note="") | fields)
+                self.assertEqual(refused.status_code, 400)
+                self.assertNotIn(marker, refused.text)
+            profiles.assert_not_called()
+            edits.assert_not_called()
         for sort, expected in (("volume", 400), ("pnl", 200)):
             reply = self.client.get("/api/explore-board?family=combos&sort=" + sort)
             self.assertEqual(reply.status_code, expected, reply.text[:150])
@@ -258,7 +271,7 @@ class Api(unittest.TestCase):
             self.assertIsNone(saved["sort"])
             self.assertEqual([x for x in saved["order"] if x not in saved["hidden"]],["markets"])
 
-    @given(st.sampled_from(["A", "é", "🌔"]), st.integers(960, 1001), st.integers(79, 81))
+    @given(st.sampled_from(["G", "é", "🌔"]), st.integers(960, 1001), st.integers(79, 81))
     def test_utf8_request_limits(self, character, count, label):
         value = dict(EDIT, note=character * count, label="L" * label)
         payload = json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()

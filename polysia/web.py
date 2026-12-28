@@ -2,7 +2,7 @@
 
 import asyncio
 import os
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, FastAPI, Request, Response, HTTPException as Refusal
@@ -22,7 +22,7 @@ from polysia import (
     public_sdk,
     release_request,
 )
-from polysia.api import accounts, models, read_controls, research, runs, shared, wallets
+from polysia.api import accounts, models, owner, read_controls, research, runs, shared, wallets
 from polysia import shadow_match_worker
 from polysia.errors import EngineUnavailable
 from polysia.api.boundary import Diagnostic, ERRORS, Operation, operation, unmatched
@@ -36,6 +36,7 @@ class Packages(Strict):
 
 
 class Release(Strict):
+    version: owner.Version | None = None
     source_revision: str | None
     packages: Packages
 
@@ -43,8 +44,8 @@ class Release(Strict):
 class Health(Strict):
     application: Literal["polysia"]
     environment: str | None
-    mode: Literal["shadow"]
-    live_enabled: Literal[False]
+    mode: Literal["shadow","live"]
+    live_enabled: bool
     python: str
     release: Release
     diagnostic: Diagnostic
@@ -73,16 +74,24 @@ class ReleaseRequest(Strict):
     id: Annotated[str, Field(pattern="^[a-f0-9]{32}$")]
 
 
+class Channel(Strict):
+    status: Literal["available", "unavailable", "current", "incompatible", "withdrawn", "rolled_back", "stale"]
+    checked: int | None = None
+
+
 class Unconfigured(Strict):
+    channel: Channel | None = None
     phase: Literal["unconfigured"]
 
 
 class ReleaseNotice(ReleaseRequest):
+    version: owner.Version | None = None
     target: Annotated[str, Field(pattern="^[a-f0-9]{40}$")]
     detail: str
 
 
 class Notice(ReleaseNotice):
+    channel: Channel | None = None
     holds: list[Literal["shadow","execution"]]
     phase: Literal[*release_request.HOST_PHASES, "requested"]
 
@@ -93,6 +102,23 @@ class AcceptedRequest(ReleaseNotice):
 
 operations = APIRouter(route_class=Operation, responses=ERRORS, tags=["Browser"])
 assets = APIRouter(route_class=Operation, include_in_schema=False)
+
+
+@operations.post("/api/sign-in", **operation("signIn", "save", response_model=owner.SignedIn, limit=256))
+async def sign_in(request: Request, body: owner.SignIn):
+    access = request.app.state.owner
+    result = access and access.sign_in(body, request.headers["host"])
+    if not result:
+        raise Refusal(403)
+    return result
+
+
+@operations.post("/api/sign-out", **operation("signOut", "save", response_model=owner.SignedOut, limit=0))
+async def sign_out(request: Request):
+    if not request.app.state.owner:
+        raise Refusal(403)
+    request.app.state.owner.sign_out()
+    return owner.SignedOut(signed_out=True)
 
 
 @operations.get(
@@ -144,17 +170,30 @@ def maintenance_holds():
         return release_request.maintenance_holds(db)
 
 
-@operations.get("/api/release-status", **operation("releaseStatus", response_model=Notice | Unconfigured))
+@operations.get("/api/release-status", response_model_exclude_none=True,
+                **operation("releaseStatus", response_model=Notice | Unconfigured))
 def release_status():
     data = release_request.notice()
+    data["channel"] = release_request.channel()
     if data["phase"]=="unconfigured":
         return data
     return dict(data,holds=maintenance_holds() if data["phase"]=="staged" else [])
 
 
 @operations.post("/api/release-request", **operation("requestRelease", "save", response_model=AcceptedRequest))
-def request_release(body: ReleaseRequest):
-    return release_request.request(body.model_dump(),check=maintenance_holds)
+def request_release(body: ReleaseRequest, request: Request):
+    @contextmanager
+    def authorize():
+        if not request.app.state.installed:
+            yield
+            return
+        access = request.app.state.owner
+        with owner.locked(access.directory, write=False):
+            if not access.verify(request.headers, fresh=True):
+                raise Refusal(403)
+            yield
+
+    return release_request.request(body.model_dump(), check=maintenance_holds, authorize=authorize)
 
 
 @operations.post(
@@ -227,6 +266,14 @@ async def providers(request: Request, factory=Depends(public_provider)):
         discovery_data.sdk_factory.reset(sdk)
 
 
+def installation():
+    # Startup must identify the database while the updater fences all normal work.
+    # Like health, this one read cannot perform a workspace operation.
+    with foundation.database() as db:
+        db.execute("SET TRANSACTION READ ONLY")
+        return foundation.database_instance(db).replace("-", "")
+
+
 def application(*, installed=False, provider=None, assets_root=graphical.ROOT, sample=False):
     @asynccontextmanager
     async def lifespan(app):
@@ -236,11 +283,20 @@ def application(*, installed=False, provider=None, assets_root=graphical.ROOT, s
 
             sinks = enable("polysia-app")
             await asyncio.to_thread(initialize_schema)
+            app.state.owner = owner.Owner(await asyncio.to_thread(installation))
+            project = os.environ["POLYSIA_ENVIRONMENT_NAME"]
+            from polysia.execution_host import installed as order_host
+            if not sample and project != "polysia-ci" and "qa" not in project.split("-"):
+                app.state.order_host = order_host()
+                app.state.account_peer = accounts.access.Provider(fence=accounts.execution.restrict_connection)
         app.state.public = (asyncio.get_running_loop(), public_sdk.public_client()) if installed else None
         app.state.perps = perps.PublicPerps() if provider is None and not sample else None
         try:
             yield
         finally:
+            account_peer = getattr(app.state, "account_peer", None)
+            if isinstance(account_peer, accounts.access.Provider):
+                account_peer.close()
             if app.state.public:
                 await app.state.public[1].close()
             if app.state.perps:
@@ -260,6 +316,8 @@ def application(*, installed=False, provider=None, assets_root=graphical.ROOT, s
         exception_handlers={HTTPException: unmatched},
     )
     app.state.provider = provider
+    app.state.installed = installed
+    app.state.owner = None
     app.state.assets = assets_root
     bindings, identities = set(), set()
 

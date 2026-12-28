@@ -40,11 +40,17 @@ export async function request(offer: Notice) {
     current.phase !== "staged" ||
     current.holds.length ||
     current.id !== offer.id ||
+    current.version !== offer.version ||
+    (current.version && current.channel?.status !== "available") ||
     current.target !== offer.target
   )
     throw new ReadError("The staged release changed. Nothing sent. Review the current offer.", 0)
   const { data } = await requestRelease({ ...policy(), body: { id: offer.id } })
-  if (data.target !== offer.target || data.id !== offer.id)
+  if (
+    data.target !== offer.target ||
+    data.id !== offer.id ||
+    (data.version ?? null) !== (offer.version ?? null)
+  )
     throw new ReadError("The request receipt did not match. Check release status.")
   return data
 }

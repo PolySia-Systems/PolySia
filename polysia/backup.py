@@ -13,7 +13,7 @@ import psycopg
 from polysia.backup_capacity import MIB, OPERATOR_MAX_BYTES
 from polysia.backup_contract import CHECK, HEADER, MAX_BYTES
 from polysia.storage_schema import TABLES
-from polysia.foundation import connect, validate_mode
+from polysia.foundation import connect, require_nontrading
 
 
 class BackupBusy(RuntimeError):
@@ -32,7 +32,7 @@ def check_dump(output, size):
 
 @contextmanager
 def archive(*, operator=False):
-    validate_mode()
+    require_nontrading()
     limit = OPERATOR_MAX_BYTES if operator else MAX_BYTES
     with tempfile.TemporaryFile(mode="w+b") as output:
         with connect() as db:
@@ -43,6 +43,9 @@ def archive(*, operator=False):
             db.execute(CHECK)
             if not operator and db.execute("SELECT EXISTS(SELECT FROM account_access) OR EXISTS(SELECT FROM execution_accounts)").fetchone()[0]:
                 raise BackupBusy("Account records require protected operator recovery.")
+            if operator and db.execute("SELECT 1 FROM execution_accounts WHERE policy->>'environment'='provider' LIMIT 1").fetchone():
+                from polysia.read_recovery import verify_archive
+                verify_archive(db)
             snapshot = db.execute("SELECT pg_export_snapshot()").fetchone()[0]
             args = ["prlimit", f"--fsize={limit}", "--", "/opt/pgclient/pg_dump",
                     "--dbname=polysia", "--no-owner", "--no-privileges", "--strict-names",

@@ -80,7 +80,7 @@ export async function preview({ request, pair }: { request: Input; pair: Pair })
           d.budget_usd === member.budget_usd &&
           identical(d.sizing, member.sizing) &&
           identical(d.rules, member.rules) &&
-          member.weight === ("tape" in request ? request.weights?.[d.id] : undefined) &&
+          member.weight === ("weights" in request ? request.weights?.[d.id] : undefined) &&
           d.policy === member.policy
         )
       })

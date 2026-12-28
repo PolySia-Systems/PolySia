@@ -8,7 +8,7 @@ from polysia import joint_shadow, strategy_policy
 from polysia.joint_tape import current_book
 from polysia.pricing import executable_price
 from polysia.public_identity import outcome_key
-from polysia.foundation import connect, validate_mode
+from polysia.foundation import connect
 from polysia.clock import bounds
 from polysia.shadow_period import Ledger, number, period_amount
 
@@ -327,7 +327,6 @@ def period_report(run, request, cfg, state, first, last, captured_ms):
 
 
 def report(run, first, last):
-    validate_mode()
     bounds(first, last)
     with connect() as db:
         row = db.execute("SELECT request,config,state,floor(extract(epoch FROM statement_timestamp())*1000)::bigint "

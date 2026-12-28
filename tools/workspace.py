@@ -17,7 +17,7 @@ from ops import ROOT, InstallError, compose, compose_args
 
 INSTALLATIONS = Path("/opt")
 RESTORED = r"polysia-r-[a-f0-9]{30}"
-AGENT_FILES = ("ops.py", "workspace.py", "release_update.py")
+AGENT_FILES = ("ops.py", "workspace.py", "release_update.py", "release_supply.py")
 # The installed agent reads both archives as data. Keep writers, retained identities,
 # admission and recovery together, including definitions reached through local imports.
 COMPATIBLE = (
@@ -38,12 +38,13 @@ COMPATIBLE = (
         "joint_source", "joint_tape", "joint_workspace", "public_books", "public_http", "public_transport",
         "public_sdk", "execution_operator", "execution_report", "backup_web", "web",
         "api/boundary", "api/models", "api/research", "api/accounts", "api/read_controls", "api/runs", "api/shared",
-        "read_limits", "read_operator", "account_access", "execution", "execution_recovery",
+        "read_limits", "read_operator", "account_access", "execution_statement", "api/owner", "execution", "execution_recovery",
+        "execution_orders", "execution_evidence", "execution_host", "execution_worker", "execution_session",
         "read_recovery", "release_request", "backup", "backup_capacity", "backup_contract",
     )),
 )
 PREFIX = "com.docker.compose."
-VOLUMES = {"database", "socket", "update-state", "update-inbox"}
+VOLUMES = {"database", "socket", "update-state", "update-inbox", "order-runtime"}
 IMAGE = r"sha256:[0-9a-f]{64}"
 REVISION = r"[0-9a-f]{40}"
 RECOVER = "Inspect the project from its matching release before retrying. Keep existing storage intact."
@@ -183,7 +184,7 @@ def check_database(info, reference, major, *, initialized):
         require(actual == f"{major}|{directory}", "The running PostgreSQL server differs.")
 
 
-def check_service(project, info, volumes, port, release, applications):
+def check_service(project, info, volumes, port, release, applications, *, operational=False):
     config = info["Config"]
     labels = config.get("Labels") or {}
     service = labels.get(PREFIX + "service")
@@ -205,16 +206,24 @@ def check_service(project, info, volumes, port, release, applications):
     else:
         require(directory in applications, "The service belongs to another release directory.")
         expected["/run/polysia-update/state"] = ("volume", project + "_update-state", False)
+        expected["/run/polysia-orders/writer"] = ("volume", project + "_order-runtime", service=="shadow-worker")
         if service == "app":
             expected["/run/polysia-update/inbox"] = ("volume", project + "_update-inbox", True)
         ports = info["HostConfig"].get("PortBindings") or {}
         bindings = {"8000/tcp": [{"HostIp": "127.0.0.1", "HostPort": str(port)}]}
+        profile = sorted(value for value in config["Env"] if value.startswith(
+            ("POLYSIA_LIVE_ENABLED=", "POLYSIA_EXECUTION_MODE=", "POLYSIA_LIVE_BINDING=")))
+        shadow = ["POLYSIA_EXECUTION_MODE=shadow", "POLYSIA_LIVE_ENABLED=false"]
+        bound = (operational and len(profile)==3 and profile[0]=="POLYSIA_EXECUTION_MODE=live"
+                 and re.fullmatch(r"POLYSIA_LIVE_BINDING=[a-f0-9-]{36}@[a-f0-9]{40}",profile[1])
+                 and profile[2]=="POLYSIA_LIVE_ENABLED=true")
         require(ports == (bindings if service == "app" else {})
-                and info["HostConfig"]["NetworkMode"] == project + "_default"
+                and (info["HostConfig"]["NetworkMode"] == project + "_default"
+                     or service=="shadow-worker" and info["HostConfig"]["NetworkMode"]=="none")
                 and not any(value.startswith(("PGHOSTADDR=", "PGSERVICE")) for value in config["Env"])
+                and (profile in (shadow,sorted(shadow+["POLYSIA_LIVE_BINDING="])) or bound)
                 and {"PGHOST=/var/run/postgresql", "PGDATABASE=polysia", "PGUSER=nobody",
-                     "POLYSIA_ENVIRONMENT_NAME=" + project, "POLYSIA_EXECUTION_MODE=shadow",
-                     "POLYSIA_LIVE_ENABLED=false"}.issubset(config["Env"]),
+                     "POLYSIA_ENVIRONMENT_NAME=" + project}.issubset(config["Env"]),
                 "Unexpected service port or runtime environment.")
     require(mounts == expected and all(m["Name"] in volumes for m in info["Mounts"]
                                        if m["Type"] == "volume"), "Storage mounts differ.")
@@ -276,7 +285,8 @@ def resources(project, action, port, release, applications, config):
         return image, volumes, network, {}
     services = {}
     for info in inspect_many("container", ids).values():
-        name = check_service(project, info, volumes, port, release, applications)
+        name = check_service(project, info, volumes, port, release, applications,
+                             operational=action in ("profile","reset","owner","stop","shadow","prepare"))
         require(name not in services, "Duplicate workspace service.")
         services[name] = info
     if network:
@@ -290,7 +300,7 @@ def resources(project, action, port, release, applications, config):
                 "Missing database or unverifiable remaining resources.")
     else:
         check_database(db, reference, major, initialized=action not in ("acquired", "stop"))
-        if action in ("clone", "backup", "shadow", "initialize", "running", "update"):
+        if action in ("clone", "backup", "shadow", "initialize", "running", "update","prepare","profile"):
             require(db["State"]["Running"], "Start the matching database first.")
     return image, volumes, network, services
 
@@ -336,7 +346,7 @@ def preflight(project, action, port=None, *, observed=None):
         return services["db"]["Id"], volumes, network and network["Id"]
     if action == "stop":
         return
-    if action == "running":
+    if action in ("running","prepare"):
         require(all(name in services and services[name]["State"]["Running"]
                     for name in ("app", "shadow-worker")), "Both workspace services must be running.")
     for service in ("app", "shadow-worker"):
@@ -349,9 +359,9 @@ def preflight(project, action, port=None, *, observed=None):
         verify_image(image, revision)
     if action != "setup":
         require(image, "The application image is unavailable. Use setup from the matching release.")
-    if action in ("setup", "start"):
+    if action in ("setup", "start","prepare","profile","reset"):
         check_update_hold(project, image, services, volumes)
-    if action == "setup" and observed is not None:
+    if action in ("setup", "running","prepare","profile","reset") and observed is not None:
         observed.update(services)
     return image
 

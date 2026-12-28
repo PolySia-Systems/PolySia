@@ -30,14 +30,32 @@ BEGIN
            WHERE c.relkind IN ('r','p','f','m') AND n.nspname !~ '^pg_'
              AND n.nspname <> 'information_schema')
            IS DISTINCT FROM ARRAY[{", ".join("'public." + name + "'" for name in TABLES)}]::text[]
-       OR EXISTS (SELECT FROM public.execution_accounts
-            WHERE policy->>'environment' IS DISTINCT FROM 'isolated')
+       OR EXISTS (SELECT FROM public.execution_accounts a
+            WHERE a.policy->>'environment' IS DISTINCT FROM 'isolated' AND (
+                a.policy->>'environment' IS DISTINCT FROM 'provider' OR NOT (a.paused AND a.stopped)
+                OR EXISTS (SELECT FROM public.execution_intents i WHERE i.wallet=a.wallet
+                           AND (i.reserve<>0 OR i.status NOT IN ('closed','withheld')))
+                OR NOT EXISTS (SELECT FROM public.execution_events e JOIN public.account_access r
+                          ON r.operation::text=e.evidence->>'grant_revision'
+                          WHERE e.wallet=a.wallet AND e.intent IS NULL AND e.evidence->>'kind'='provision'
+                          AND e.reference=a.policy->>'reference' AND r.wallet=a.wallet AND r.lifetime=a.lifetime
+                          AND r.actor=a.owner_ref AND r.evidence->>'session'=a.policy->>'session'
+                          AND r.evidence->>'signer'=a.policy->>'signer'
+                          AND r.evidence->>'status' IN ('revoked','expired'))))
        OR EXISTS (SELECT FROM public.execution_events e JOIN public.execution_intents i ON i.id=e.intent
             WHERE e.wallet IS DISTINCT FROM i.wallet)
        OR EXISTS (SELECT FROM public.account_access
             WHERE evidence->>'operation' IS DISTINCT FROM operation::text
                OR evidence->>'wallet' IS DISTINCT FROM wallet
-               OR evidence->>'permission' IS DISTINCT FROM 'read')
+               OR evidence->>'permission' IS DISTINCT FROM 'read'
+               OR activity IS NOT NULL AND (activity->>'wallet' IS DISTINCT FROM wallet
+                    OR NOT EXISTS (SELECT FROM public.account_access origin
+                        WHERE origin.operation::text=account_access.activity->>'origin'
+                        AND (origin.lifetime,origin.actor,origin.wallet)=
+                            (account_access.lifetime,account_access.actor,account_access.wallet))))
+       OR EXISTS (SELECT FROM public.account_history GROUP BY origin,reference
+            HAVING count(*) FILTER(WHERE current)<>1 OR max(version)<>count(*)
+            OR max(version) FILTER(WHERE current)<>max(version))
        OR EXISTS (SELECT FROM public.read_changes
             WHERE evidence->'request'->>'reference' IS DISTINCT FROM reference::text
                OR evidence->>'resulting_revision' IS DISTINCT FROM revision::text)

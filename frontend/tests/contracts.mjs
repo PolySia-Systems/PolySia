@@ -228,18 +228,45 @@ test("wire identities, status variants and independently owned representations s
   assert.notEqual(digest(edited), actual)
   assert.equal(
     actual,
-    "d9410717505f7415533058b4f8d01f14da6eada67d2fc119686d7c9799c09774",
+    "2695fe82efad9a849c2bc883f331db2cba50101e68509702293abeef98ea5a7b",
     "Review changed fields with git diff <reviewed-revision> -- contracts/ before accepting a new fingerprint"
   )
+  // Wallet coverage is independent of the display window.
+  const { AccountSection, OrderLimits } = entry.components.schemas
+  for (const field of [
+    AccountSection.properties.orders.anyOf[0],
+    AccountSection.properties.holdings,
+    OrderLimits.properties.uncommitted_shares,
+  ]) {
+    assert.equal(field.type, "array")
+    assert.ok(field.items.$ref)
+    assert.equal(field.maxItems, undefined)
+  }
 })
 
-test("comparison reasons permit future tokens but never prose", () => {
-  const valid = ajv.getSchema(
-    uri + "#/components/schemas/FillComparison/properties/difference_codes"
-  )
-  assert.ok(valid(["depth_differs", "future_reason_2"]))
-  for (const bad of ["", "Depth changed", "x".repeat(49), "_unknown", null])
-    assert.equal(valid([bad]), false)
+test("manual sale requires the original opening and a fee bound distinct from buy spend", () => {
+  const common = {
+    id: "509e002b-9801-4834-88fc-1b58b3b560be",
+    wallet: "0x" + "1".repeat(40),
+    asset: "8090",
+    limit: "0.49",
+    nominal: "3",
+  }
+  const buy = { ...common, maximum: "1.5" }
+  const sale = { ...common, opening: "951ca544-1858-4209-af3c-d0d15ad5906a", maximum_fee: "0.01" }
+  for (const request of ["OrderRequest", "OrderApproval"]) {
+    const valid = ajv.getSchema(uri + "#/components/schemas/" + request + "/properties/instruction")
+    assert.ok(valid(sale))
+    assert.ok(valid(buy))
+    for (const bad of [
+      { ...common, maximum_fee: "0.01" },
+      { ...common, opening: sale.opening },
+      { ...sale, maximum: "1.5" },
+      { ...buy, opening: sale.opening },
+      { ...sale, nominal: 3 },
+    ])
+      assert.equal(valid(bad), false)
+  }
 })
 
 test("common responses preserve exceptional statuses and reject broken references", async () => {
@@ -478,7 +505,7 @@ test("generated shortlist responses preserve exact quotes, timing, budgets and c
   const { status200 } = await import("../src/generated/checks/researchShortlist.validator.js")
   const server = await controlledServer()
   try {
-    const { assess } = await server.ssrLoadModule("/src/features/builder/data/requests.ts")
+    const { assess } = await server.ssrLoadModule("/src/platform/workspace/assessment.ts")
     const { ReadError, replies } = await server.ssrLoadModule("/src/platform/transport/client.ts")
     const address = "0x" + "b".repeat(40)
     const plan = { budget_usd: "50.00", entry_usd: "5.00", policy: "hold_to_resolution" }

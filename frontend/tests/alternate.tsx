@@ -11,8 +11,8 @@ import { readBack } from "@/platform/workspace/query"
 import { utc } from "@/platform/format/time"
 import { defaultScope } from "@/features/discovery/model/scope"
 import { inspect, saveObservation, type Observation } from "@/features/discovery/data/standing"
+import { assess } from "@/platform/workspace/assessment"
 import {
-  assess,
   describe,
   save,
   confirmed,

@@ -13,7 +13,7 @@ import tempfile
 from threading import Timer
 from uuid import uuid4
 
-from ops import ROOT, InstallError, compose_args, phase, progress, terminal
+from ops import ROOT, InstallError, compose_args, nontrading_environment, phase, progress, terminal
 from workspace import claim, one_off, preflight, restore_installation
 
 
@@ -219,9 +219,8 @@ def main():
     args = parser.parse_args()
     if sys.platform != "linux":
         parser.error("Use this command on the supported Linux Docker Compose host.")
-    if (os.getenv("POLYSIA_EXECUTION_MODE", "shadow") != "shadow"
-            or os.getenv("POLYSIA_LIVE_ENABLED", "false").lower() != "false"):
-        parser.error("Maintenance requires shadow mode and POLYSIA_LIVE_ENABLED=false.")
+    if not nontrading_environment(os.environ):
+        parser.error("Maintenance requires a nontrading deployment. Remove mode overrides and disable Live.")
     view = terminal(getattr(args, "project", None))
     if args.action == "backup":
         if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,40}", args.project):

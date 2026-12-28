@@ -40,6 +40,7 @@ COPY pyproject.toml uv.lock ./
 COPY --from=dependencies /app/.venv ./.venv
 COPY --from=pgclient /pgclient /opt/pgclient
 COPY polysia ./polysia
+RUN install -d -o 65534 -g 65534 -m 0700 /run/polysia-orders/writer
 ENV PATH="/app/.venv/bin:${PATH}" PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 USER 65534:65534
 RUN LD_LIBRARY_PATH=/opt/pgclient/lib /opt/pgclient/pg_dump --version | grep -F 'pg_dump (PostgreSQL) 19.0 '

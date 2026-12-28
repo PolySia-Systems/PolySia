@@ -14,7 +14,7 @@ from polysia.errors import EngineUnavailable, MatchCapacity, MatchInterrupted, S
 from polysia.joint_identity import snapshot_digest
 from polysia.public_identity import compatible_outcome, same_condition, outcome_key
 from polysia.strategy_policy import EXIT_ON_LATER_SALE, EXIT_POLICIES, HOLD_TO_RESOLUTION
-from polysia.foundation import connect, control_stamp, database_instance, validate_mode
+from polysia.foundation import connect, control_stamp, database_instance
 from polysia.lifetime import instance_stamp
 from polysia.joint_tape import PRIORITY, SALE_PRIORITY, canonical_request, current_book, schedule
 from polysia.pricing import SETTLEMENT_SECONDS, SETTLEMENT_MS, resolution_value, open_cost, MAX_DELAY_MS, executable_price, fresh_evidence, fill_totals, entry_target
@@ -41,6 +41,16 @@ def load_members(db, revisions):
         draft["leader"] = draft.pop("address")
         members[key] = draft
     return members
+
+
+def allocate(cash, members, weights):
+    if weights is None:
+        return
+    amounts = policy_rules.weighted_budgets(cash, members, weights)
+    if any(value <= 0 or value > D(members[key]["budget_usd"]) for key, value in amounts.items()):
+        raise ValueError("Each positive slice must fit its reviewed strategy budget.")
+    for key, amount in amounts.items():
+        members[key].update(weight=weights[key], allocation_usd=str(amount))
 
 
 def initial_state(start_ms, cash, members):
@@ -90,7 +100,6 @@ def check_start(db, run, mode, request, members, review, *, existing=None, confi
 
 
 def create(run, drafts, cash, start_ms, events, *, review, recorded=None, receipt=False, weights=None):
-    validate_mode()
     with connect() as db:
         db.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,7311))", (str(run),))
         existing = db.execute("SELECT request,config,state FROM shadow_shared_accounts WHERE id=%s FOR SHARE", (run,)).fetchone()
@@ -125,12 +134,7 @@ def create(run, drafts, cash, start_ms, events, *, review, recorded=None, receip
                 return view
             return {"outcome":"unchanged"} if receipt else run
         members = load_members(db, request["revisions"])
-        if weights is not None:
-            slices = policy_rules.weighted_budgets(cash, members, weights)
-            for key, amount in slices.items():
-                if amount <= 0 or amount > D(members[key]["budget_usd"]):
-                    raise ValueError("Each positive slice must fit its reviewed strategy budget.")
-                members[key].update(weight=weights[key], allocation_usd=str(amount))
+        allocate(cash, members, weights)
         if recorded and any(map(policy_rules.supplied_only, members.values())):
             raise ValueError("Recorded activity cannot verify a complete purchase. Use supplied Replay.")
         if recorded and any(member["leader"] != origin["leader"] for member in members.values()):
@@ -228,7 +232,6 @@ def resume_blocker(config, state):
 
 
 def report(run):
-    validate_mode()
     with connect() as db:
         request, config, state = _read(db, run)
         version = state_version(db, run, state)
@@ -554,7 +557,6 @@ def step_evidence(state, intent_id, expected):
 
 def advance(run, *, expected=None, intent_id=None, receipt=False):
     """Advance one decision or reconcile the already committed pending simulated IOC."""
-    validate_mode()
     with connect() as db:
         request, config, state = _read(db, run, lock=True)
         if intent_id:
@@ -619,7 +621,6 @@ def advance(run, *, expected=None, intent_id=None, receipt=False):
 
 
 def control(run, action, member_id=None, *, expected=None):
-    validate_mode()
     with connect() as db:
         _, cfg, state = _read(db, run, lock=True)
         before = state_version(db, run, state)

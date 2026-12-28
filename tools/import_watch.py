@@ -1,6 +1,7 @@
 """Import the owner's public-only wallet bookmark through the laptop SSH tunnel."""
 
 import argparse
+from getpass import getpass
 from http.client import HTTPConnection, HTTPException
 import json
 import os
@@ -30,25 +31,41 @@ def main():
     cfg = json.loads(raw.decode("utf-8-sig"))
     if (not isinstance(cfg, dict) or set(cfg) != {"trading_wallet", "label"}
             or not isinstance(cfg["trading_wallet"], str) or not re.fullmatch("0x[0-9a-fA-F]{40}", cfg["trading_wallet"])
-            or not isinstance(cfg["label"], str) or not 1 <= len(cfg["label"].strip()) <= 60 or not cfg["label"].isprintable()):
+            or not isinstance(cfg["label"], str) or not 1 <= len(cfg["label"].strip()) <= 60 or not cfg["label"].isprintable()
+            or re.search(r"(?i)(?:private[_ -]?key|passphrase|api[_ -]?secret|bearer\s+|[0-9a-f]{48})", cfg["label"])):
         raise ValueError("Expected trading_wallet and label fields.")
+
+    access = {}
 
     def call(method, route, payload=None):
         connection = HTTPConnection("127.0.0.1", args.port, timeout=10)
         try:
-            headers = {"Origin": f"http://127.0.0.1:{args.port}", "Content-Type":"application/json"}
+            headers = {"Origin": f"http://127.0.0.1:{args.port}", "Content-Type":"application/json", **access}
             connection.request(method, route, json.dumps(payload) if payload else None, headers)
             response = connection.getresponse()
             if response.status != 200:
                 raise ValueError("Workspace request failed.")
-            return json.load(response)
+            data = json.load(response)
+            if route == "/health":
+                return data, response.getheader("X-PolySia-Installation")
+            return data
         finally:
             connection.close()
 
-    health = call("GET", "/health")
+    health, target = call("GET", "/health")
     if (health.get("application") != "polysia" or health.get("environment") != args.project
             or health.get("mode") != "shadow" or health.get("ready") is not True or health.get("live_enabled") is not False):
         raise ValueError("Unexpected installation or readiness.")
+    if not target or not re.fullmatch("[0-9a-f]{32}", target) or not sys.stdin.isatty():
+        raise ValueError("Use the protected console for this installation.")
+    code = getpass(f"Match workspace {target[-8:]} and enter a new one-time owner code: ")
+    if not re.fullmatch("[0-9a-f]{16}", code):
+        raise ValueError("Invalid owner code.")
+    session = call("POST", "/api/sign-in", dict(installation=target, code=code))
+    if (not isinstance(session, dict) or session.get("installation") != target
+            or not isinstance(session.get("bearer"), str) or not re.fullmatch("[a-f0-9]{64}", session["bearer"])):
+        raise ValueError("Unverified owner session.")
+    access.update({"Authorization": "Bearer " + session["bearer"], "X-PolySia-Installation": target})
     address, label = cfg["trading_wallet"].lower(), cfg["label"].strip()
 
     def lookup():
@@ -86,5 +103,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, HTTPException, ValueError):
-        sys.exit("Import unconfirmed. Inspect the saved directory before retrying. Rename existing bookmarks explicitly.")
+    except (OSError, HTTPException, ValueError, EOFError):
+        sys.exit("Import unconfirmed. Check owner access and the saved directory before retrying. Rename existing bookmarks explicitly.")

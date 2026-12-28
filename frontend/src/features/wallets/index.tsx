@@ -1,4 +1,4 @@
-import { ActivityRequests, useActivityRequests } from "./state/use-activity"
+import { useOrderAttention } from "./state/use-wallets"
 import { Connections } from "./ui/connections"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { isWalletAddress } from "@/domain/wallet"
@@ -21,15 +21,35 @@ import { savedTarget, type Browse, type Target, type NamedMarket } from "@/domai
 import { useView, useWallets, type Wallet } from "./state/use-wallets"
 
 type State = ReturnType<typeof useWallets>
+
+function OrderWarning() {
+  const status = useOrderAttention()
+  if (status.isError || status.isPaused)
+    return <p role="status">Order status unavailable. Check account access before acting.</p>
+  if (status.data)
+    return (
+      <Alert>
+        An unresolved order may still fill, even after disconnection. Check account access to review
+        it before acting again.
+      </Alert>
+    )
+  return null
+}
 type ReturnToWatch = Browse & { visit: string; anchor?: string }
-type Props = ReturnToWatch & { active: boolean; resume: () => void; build: (p: Target) => void }
+type Props = ReturnToWatch & {
+  active: boolean
+  accountEntry?: boolean
+  reviewWallet?: string
+  resume: () => void
+  build?: (p: Target) => void
+}
 function Holdings({
   wallet,
   choose,
   browse,
 }: {
   wallet: Wallet
-  choose: (market: NamedMarket) => void
+  choose?: (market: NamedMarket) => void
   browse: ReturnToWatch
 }) {
   const { view, page, paging, current, priorPositions, priorValue } = useView(
@@ -209,9 +229,9 @@ function Detail({
   const conflict =
     edit && (edit.original.revision !== w.revision || edit.original.address !== w.address)
   const [confirm, remove] = useState(false)
-  const match = s.research.data?.find(
-    (r) => r.visible && r.address === w.address && r.family === "predictions"
-  )
+  const match =
+    !s.research.isError &&
+    s.research.data?.find((r) => r.visible && r.address === w.address && r.family === "predictions")
   const busy = s.blocked(w.address)
   return (
     <section className="grid gap-4 min-w-0 content-start text-sm">
@@ -228,7 +248,7 @@ function Detail({
             maxLength={60}
             disabled={busy || !!conflict}
             value={label}
-            onChange={(event) => s.rename(w, event.target.value)}
+            {...s.text.field((label) => s.rename(w, label))}
           />
         </FieldLabel>
       </Field>
@@ -273,7 +293,9 @@ function Detail({
           </Button>
         </Alert>
       )}
-      {match ? (
+      {!build ? (
+        <p>Saved research is unavailable. Check again before opening Builder.</p>
+      ) : match ? (
         <Button
           id={"assess-wallet-" + w.id}
           variant="outline"
@@ -287,12 +309,14 @@ function Detail({
       <Holdings
         wallet={w}
         browse={browse}
-        choose={(market) =>
-          build({
-            origin: "Public position",
-            picks: match ? savedTarget(match).picks : [],
-            market,
-          })
+        choose={
+          build &&
+          ((market) =>
+            build({
+              origin: "Public position",
+              picks: match ? savedTarget(match).picks : [],
+              market,
+            }))
         }
       />
     </section>
@@ -301,6 +325,8 @@ function Detail({
 
 export default function Wallets({
   active,
+  accountEntry,
+  reviewWallet,
   resume,
   build,
   visit,
@@ -309,9 +335,16 @@ export default function Wallets({
   anchor,
 }: Props) {
   const s = useWallets(active)
-  const requests = useActivityRequests()
   const [connecting, connect] = useState(false)
+  const [adding, add] = useState(false)
+  const [opened, markOpened] = useState<string>()
   const [tradingWallet, chooseWallet] = useState<string | null>("")
+  if (active && (accountEntry || reviewWallet) && opened !== visit) {
+    markOpened(visit)
+    connect(true)
+    add(!!accountEntry && !reviewWallet)
+    if (reviewWallet) chooseWallet(reviewWallet)
+  }
   const restored = directory?.watch
   const [choice, setChoice] = useState({ visit, watch: restored })
   if (active && choice.visit !== visit)
@@ -346,16 +379,33 @@ export default function Wallets({
   return (
     <div className="grid gap-4 wrap-anywhere">
       <div className="flex flex-wrap gap-3 items-center justify-between">
-        <h1>Wallets</h1>
-        <Button variant="outline" aria-expanded={connecting} onClick={() => connect(!connecting)}>
-          {connecting ? "Hide account details" : "Check account access"}
-        </Button>
+        <h1>Accounts</h1>
+        <div className="flex flex-wrap gap-2">
+          {!connecting && (
+            <Button
+              onClick={() => {
+                add(true)
+                chooseWallet(null)
+                connect(true)
+              }}
+            >
+              Connect Polymarket account
+            </Button>
+          )}
+          <Button
+            variant="outline"
+            aria-expanded={connecting}
+            onClick={() => {
+              add(false)
+              connect(!connecting)
+            }}
+          >
+            {connecting ? "Hide account details" : "Check account access"}
+          </Button>
+        </div>
       </div>
-      {connecting && (
-        <ActivityRequests value={requests}>
-          <Connections wallet={tradingWallet} select={chooseWallet} />
-        </ActivityRequests>
-      )}
+      {!connecting && <OrderWarning />}
+      {connecting && <Connections wallet={tradingWallet} select={chooseWallet} adding={adding} />}
       <h2 id="public-wallets" tabIndex={-1}>
         Public wallets
       </h2>
@@ -371,8 +421,8 @@ export default function Wallets({
             </Alert>
           ))}
       <p>
-        View only · Public holdings do not prove ownership or available cash. Watching a wallet
-        leaves research and simulations unchanged.
+        Watch a public address · Public holdings do not prove ownership or available cash. Watching
+        a wallet leaves research and simulations unchanged.
       </p>
       {s.records.error && (
         <ReadFailure
@@ -383,6 +433,7 @@ export default function Wallets({
         />
       )}
       {s.save.error && <Alert>{s.save.error.message}</Alert>}
+      {s.text.warning && <Alert>{s.text.warning}</Alert>}
       {s.notice && <p role="status">{s.notice}</p>}
       {s.pending.map((record) => (
         <section
@@ -533,7 +584,7 @@ export default function Wallets({
           )}
           {item && (
             <Button variant="outline" onClick={() => select("")}>
-              Watch another wallet
+              Watch a public address
             </Button>
           )}
         </div>
@@ -577,10 +628,10 @@ export default function Wallets({
                   value={text}
                   autoComplete="off"
                   placeholder="0x…"
-                  onChange={(e) => {
-                    change(e.target.value)
+                  {...s.text.field((value) => {
+                    change(value)
                     show(undefined)
-                  }}
+                  })}
                 />
               </FieldLabel>
             </Field>
@@ -616,7 +667,7 @@ export default function Wallets({
                           name="new-watch-label"
                           maxLength={60}
                           value={label}
-                          onChange={(e) => name(e.target.value)}
+                          {...s.text.field(name)}
                         />
                       </FieldLabel>
                     </Field>

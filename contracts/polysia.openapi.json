@@ -217,6 +217,18 @@
             "pattern": "^[a-f0-9]{40}$",
             "title": "Target",
             "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "pattern": "^(?:0|[1-9][0-9]{0,5})(?:\\.(?:0|[1-9][0-9]{0,5})){2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
           }
         },
         "required": [
@@ -231,6 +243,21 @@
       "Access": {
         "additionalProperties": false,
         "properties": {
+          "delegation": {
+            "anyOf": [
+              {
+                "enum": [
+                  "CLOB",
+                  "ALL"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delegation"
+          },
           "expires": {
             "format": "date-time",
             "title": "Expires",
@@ -246,6 +273,19 @@
             "const": "Polygon",
             "title": "Network",
             "type": "string"
+          },
+          "nickname": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nickname"
           },
           "operation": {
             "anyOf": [
@@ -298,10 +338,38 @@
             "title": "Status",
             "type": "string"
           },
+          "upstream_expiry": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Upstream Expiry"
+          },
           "wallet": {
             "pattern": "^0x[0-9a-fA-F]{40}$",
             "title": "Wallet",
             "type": "string"
+          },
+          "withdrawn_allocations": {
+            "anyOf": [
+              {
+                "items": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "maxItems": 128,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Withdrawn Allocations"
           }
         },
         "required": [
@@ -333,6 +401,12 @@
       "AccountSection": {
         "additionalProperties": false,
         "properties": {
+          "activity_window": {
+            "$ref": "#/components/schemas/Coverage"
+          },
+          "allowances": {
+            "$ref": "#/components/schemas/Allowances"
+          },
           "available": {
             "anyOf": [
               {
@@ -356,6 +430,21 @@
               }
             ],
             "title": "Balance"
+          },
+          "closed_covered": {
+            "title": "Closed Covered",
+            "type": "boolean"
+          },
+          "closed_only": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closed Only"
           },
           "coverage": {
             "enum": [
@@ -382,7 +471,6 @@
             "items": {
               "$ref": "#/components/schemas/Holding"
             },
-            "maxItems": 100,
             "title": "Holdings",
             "type": "array"
           },
@@ -391,10 +479,29 @@
             "title": "Lifetime",
             "type": "string"
           },
+          "movements": {
+            "items": {
+              "$ref": "#/components/schemas/Movement"
+            },
+            "maxItems": 100,
+            "title": "Movements",
+            "type": "array"
+          },
+          "next_pages": {
+            "items": {
+              "$ref": "#/components/schemas/Continuation"
+            },
+            "maxItems": 3,
+            "title": "Next Pages",
+            "type": "array"
+          },
           "observed": {
             "format": "date-time",
             "title": "Observed",
             "type": "string"
+          },
+          "order_limits": {
+            "$ref": "#/components/schemas/OrderLimits"
           },
           "orders": {
             "anyOf": [
@@ -402,7 +509,6 @@
                 "items": {
                   "$ref": "#/components/schemas/OpenOrder"
                 },
-                "maxItems": 512,
                 "type": "array"
               },
               {
@@ -410,6 +516,37 @@
               }
             ],
             "title": "Orders"
+          },
+          "portfolio_usdc": {
+            "anyOf": [
+              {
+                "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Portfolio Usdc"
+          },
+          "positions": {
+            "items": {
+              "$ref": "#/components/schemas/PositionLine"
+            },
+            "maxItems": 300,
+            "title": "Positions",
+            "type": "array"
+          },
+          "reached_end": {
+            "title": "Reached End",
+            "type": "boolean"
+          },
+          "redeemable_covered": {
+            "title": "Redeemable Covered",
+            "type": "boolean"
+          },
+          "resumed": {
+            "$ref": "#/components/schemas/Continuation"
           },
           "revision": {
             "exclusiveMaximum": 2147483647.0,
@@ -446,6 +583,10 @@
             "title": "Session",
             "type": "string"
           },
+          "signer_covered": {
+            "title": "Signer Covered",
+            "type": "boolean"
+          },
           "source": {
             "anyOf": [
               {
@@ -455,6 +596,14 @@
                 "type": "null"
               }
             ]
+          },
+          "trades": {
+            "items": {
+              "$ref": "#/components/schemas/TradeLeg"
+            },
+            "maxItems": 512,
+            "title": "Trades",
+            "type": "array"
           },
           "verified_at": {
             "format": "date-time",
@@ -518,6 +667,37 @@
         "title": "Accounts",
         "type": "object"
       },
+      "Activated": {
+        "additionalProperties": false,
+        "properties": {
+          "mandate": {
+            "format": "uuid",
+            "title": "Mandate",
+            "type": "string"
+          },
+          "reference": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Reference",
+            "type": "string"
+          },
+          "run": {
+            "format": "uuid",
+            "title": "Run",
+            "type": "string"
+          },
+          "subject": {
+            "$ref": "#/components/schemas/Subject"
+          }
+        },
+        "required": [
+          "subject",
+          "reference",
+          "mandate",
+          "run"
+        ],
+        "title": "Activated",
+        "type": "object"
+      },
       "Activation": {
         "additionalProperties": false,
         "properties": {
@@ -546,216 +726,330 @@
         "title": "Activation",
         "type": "object"
       },
-      "Activity": {
+      "Allocation": {
         "additionalProperties": false,
         "properties": {
-          "account_usd": {
-            "anyOf": [
-              {
-                "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Account Usd"
-          },
-          "assets": {
-            "items": {
-              "pattern": "^[0-9]{1,78}$",
-              "type": "string"
-            },
-            "maxItems": 64,
-            "minItems": 1,
-            "title": "Assets",
-            "type": "array"
-          },
-          "can_cancel": {
-            "title": "Can Cancel",
-            "type": "boolean"
-          },
-          "can_control": {
-            "title": "Can Control",
-            "type": "boolean"
-          },
-          "can_increase": {
-            "title": "Can Increase",
-            "type": "boolean"
-          },
-          "can_reconcile": {
-            "title": "Can Reconcile",
-            "type": "boolean"
-          },
-          "can_reduce": {
-            "title": "Can Reduce",
-            "type": "boolean"
-          },
-          "committed": {
+          "budget": {
             "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
-            "title": "Committed",
+            "title": "Budget",
             "type": "string"
           },
-          "control": {
-            "exclusiveMinimum": 0.0,
-            "maximum": 2147483647.0,
-            "title": "Control",
-            "type": "integer"
-          },
-          "currency": {
-            "const": "pUSD",
-            "title": "Currency",
-            "type": "string"
-          },
-          "engine_loaded": {
-            "title": "Engine Loaded",
-            "type": "boolean"
-          },
-          "environment": {
-            "const": "isolated",
-            "title": "Environment",
-            "type": "string"
-          },
-          "generation": {
-            "title": "Generation",
-            "type": "integer"
-          },
-          "host_target": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Host Target"
-          },
-          "last_control": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Last Control"
-          },
-          "lifetime": {
+          "draft": {
             "format": "uuid",
-            "title": "Lifetime",
+            "title": "Draft",
             "type": "string"
           },
-          "maximum": {
+          "entry": {
             "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
-            "title": "Maximum",
+            "title": "Entry",
             "type": "string"
           },
-          "mode": {
-            "const": "live",
-            "title": "Mode",
-            "type": "string"
-          },
-          "orders": {
-            "items": {
-              "$ref": "#/components/schemas/Outcome"
-            },
-            "title": "Orders",
-            "type": "array"
-          },
-          "paused": {
-            "title": "Paused",
+          "held": {
+            "title": "Held",
             "type": "boolean"
           },
-          "progress": {
-            "$ref": "#/components/schemas/ExecutionProgress"
-          },
-          "remaining": {
-            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
-            "title": "Remaining",
+          "leader": {
+            "pattern": "^0x[0-9a-fA-F]{40}$",
+            "title": "Leader",
             "type": "string"
           },
-          "report_version": {
-            "const": 1,
-            "title": "Report Version",
-            "type": "integer"
+          "name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
           },
           "revision": {
-            "exclusiveMaximum": 2147483647.0,
-            "minimum": 0.0,
+            "exclusiveMinimum": 0.0,
+            "maximum": 2147483647.0,
             "title": "Revision",
             "type": "integer"
           },
-          "session": {
-            "format": "uuid",
-            "title": "Session",
+          "strategy_run": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strategy Run"
+          },
+          "terms": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Terms",
             "type": "string"
           },
-          "stopped": {
-            "title": "Stopped",
+          "weight": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Weight",
+            "type": "string"
+          }
+        },
+        "required": [
+          "draft",
+          "terms",
+          "revision",
+          "name",
+          "leader",
+          "weight",
+          "budget",
+          "entry",
+          "held"
+        ],
+        "title": "Allocation",
+        "type": "object"
+      },
+      "AllocationOutcome": {
+        "additionalProperties": false,
+        "properties": {
+          "accepted": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AllocationReceipt"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "request": {
+            "format": "uuid",
+            "title": "Request",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "accepted",
+              "withdrawn"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "subject": {
+            "$ref": "#/components/schemas/Subject"
+          }
+        },
+        "required": [
+          "subject",
+          "request",
+          "accepted",
+          "status"
+        ],
+        "title": "AllocationOutcome",
+        "type": "object"
+      },
+      "AllocationReceipt": {
+        "additionalProperties": false,
+        "properties": {
+          "request": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request"
+          },
+          "review": {
+            "$ref": "#/components/schemas/AllocationReview"
+          }
+        },
+        "required": [
+          "review",
+          "request"
+        ],
+        "title": "AllocationReceipt",
+        "type": "object"
+      },
+      "AllocationRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "automatic": {
+            "const": true,
+            "title": "Automatic",
             "type": "boolean"
           },
-          "strategies": {
+          "fees": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Fees",
+            "type": "string"
+          },
+          "groups": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "propertyNames": {
+                  "format": "uuid"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Groups"
+          },
+          "live": {
+            "const": true,
+            "title": "Live",
+            "type": "boolean"
+          },
+          "maximum": {
+            "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
+            "title": "Maximum",
+            "type": "string"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/WeightedSelection"
+            },
+            "maxItems": 16,
+            "title": "Members",
+            "type": "array"
+          },
+          "reductions": {
+            "const": true,
+            "title": "Reductions",
+            "type": "boolean"
+          },
+          "subject": {
+            "$ref": "#/components/schemas/Subject"
+          }
+        },
+        "required": [
+          "subject",
+          "maximum",
+          "fees",
+          "members"
+        ],
+        "title": "AllocationRequest",
+        "type": "object"
+      },
+      "AllocationResult": {
+        "additionalProperties": false,
+        "properties": {
+          "accepted": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AllocationReceipt"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "control": {
+            "enum": [
+              "unverified",
+              "stopped",
+              "paused",
+              "expired",
+              "check_orders"
+            ],
+            "title": "Control",
+            "type": "string"
+          },
+          "subject": {
+            "$ref": "#/components/schemas/Subject"
+          }
+        },
+        "required": [
+          "subject",
+          "accepted",
+          "control"
+        ],
+        "title": "AllocationResult",
+        "type": "object"
+      },
+      "AllocationReview": {
+        "additionalProperties": false,
+        "properties": {
+          "budgets": {
             "additionalProperties": {
-              "pattern": "^[a-f0-9]{64}$",
+              "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
               "type": "string"
             },
             "propertyNames": {
               "format": "uuid"
             },
-            "title": "Strategies",
+            "title": "Budgets",
             "type": "object"
           },
-          "through": {
-            "title": "Through",
-            "type": "integer"
-          },
-          "wallet": {
-            "pattern": "^0x[0-9a-fA-F]{40}$",
-            "title": "Wallet",
+          "decision": {
+            "enum": [
+              "disabled",
+              "review_required"
+            ],
+            "title": "Decision",
             "type": "string"
           },
-          "writer": {
-            "title": "Writer",
-            "type": "boolean"
+          "permission": {
+            "$ref": "#/components/schemas/SessionLimit"
+          },
+          "plan": {
+            "$ref": "#/components/schemas/AllocationRequest"
+          },
+          "reference": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Reference",
+            "type": "string"
+          },
+          "replaces": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Retiring"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "residue": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Residue",
+            "type": "string"
           }
         },
         "required": [
-          "lifetime",
-          "wallet",
-          "revision",
-          "session",
-          "report_version",
-          "assets",
-          "can_cancel",
-          "can_reduce",
-          "host_target",
-          "progress",
-          "writer",
-          "mode",
-          "environment",
-          "currency",
-          "control",
-          "generation",
-          "paused",
-          "stopped",
-          "engine_loaded",
-          "can_control",
-          "can_increase",
-          "can_reconcile",
-          "maximum",
-          "account_usd",
-          "committed",
-          "remaining",
-          "strategies",
-          "orders",
-          "last_control",
-          "through"
+          "plan",
+          "budgets",
+          "residue",
+          "reference",
+          "decision"
         ],
-        "title": "Activity",
+        "title": "AllocationReview",
+        "type": "object"
+      },
+      "Allowances": {
+        "additionalProperties": false,
+        "properties": {
+          "covering_cash": {
+            "maximum": 4.0,
+            "minimum": 0.0,
+            "title": "Covering Cash",
+            "type": "integer"
+          },
+          "reported": {
+            "maximum": 4.0,
+            "minimum": 0.0,
+            "title": "Reported",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "reported",
+          "covering_cash"
+        ],
+        "title": "Allowances",
         "type": "object"
       },
       "AppliedSearch": {
@@ -866,71 +1160,6 @@
           "expires_ms"
         ],
         "title": "AppliedSearch",
-        "type": "object"
-      },
-      "Approval": {
-        "additionalProperties": false,
-        "properties": {
-          "action": {
-            "enum": [
-              "dispatch",
-              "reduce"
-            ],
-            "title": "Action",
-            "type": "string"
-          },
-          "draft": {
-            "format": "uuid",
-            "title": "Draft",
-            "type": "string"
-          },
-          "opening": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Opening"
-          },
-          "operation": {
-            "format": "uuid",
-            "title": "Operation",
-            "type": "string"
-          },
-          "review": {
-            "pattern": "^[a-f0-9]{64}$",
-            "title": "Review",
-            "type": "string"
-          },
-          "revision": {
-            "exclusiveMinimum": 0.0,
-            "maximum": 2147483647.0,
-            "title": "Revision",
-            "type": "integer"
-          },
-          "subject": {
-            "$ref": "#/components/schemas/Subject"
-          },
-          "terms_id": {
-            "pattern": "^[a-f0-9]{64}$",
-            "title": "Terms Id",
-            "type": "string"
-          }
-        },
-        "required": [
-          "subject",
-          "draft",
-          "revision",
-          "terms_id",
-          "operation",
-          "action",
-          "review"
-        ],
-        "title": "Approval",
         "type": "object"
       },
       "AskOnlyBook": {
@@ -1531,7 +1760,7 @@
         "title": "BuyerWindow",
         "type": "object"
       },
-      "Cancel": {
+      "CancelOrder": {
         "additionalProperties": false,
         "properties": {
           "action": {
@@ -1550,6 +1779,11 @@
             "title": "Intent",
             "type": "string"
           },
+          "mandate": {
+            "format": "uuid",
+            "title": "Mandate",
+            "type": "string"
+          },
           "operation": {
             "format": "uuid",
             "title": "Operation",
@@ -1564,9 +1798,10 @@
           "operation",
           "intent",
           "control",
-          "action"
+          "action",
+          "mandate"
         ],
-        "title": "Cancel",
+        "title": "CancelOrder",
         "type": "object"
       },
       "CapturedResearch": {
@@ -1751,6 +1986,40 @@
           "generation"
         ],
         "title": "ChangeSearch",
+        "type": "object"
+      },
+      "Channel": {
+        "additionalProperties": false,
+        "properties": {
+          "checked": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked"
+          },
+          "status": {
+            "enum": [
+              "available",
+              "unavailable",
+              "current",
+              "incompatible",
+              "withdrawn",
+              "rolled_back",
+              "stale"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "Channel",
         "type": "object"
       },
       "Check": {
@@ -1957,6 +2226,106 @@
           "members"
         ],
         "title": "ComparisonPanel",
+        "type": "object"
+      },
+      "ConfirmAllocation": {
+        "additionalProperties": false,
+        "properties": {
+          "mandate": {
+            "format": "uuid",
+            "title": "Mandate",
+            "type": "string"
+          },
+          "plan": {
+            "$ref": "#/components/schemas/AllocationRequest"
+          },
+          "reference": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Reference",
+            "type": "string"
+          },
+          "request": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request"
+          }
+        },
+        "required": [
+          "plan",
+          "reference",
+          "mandate"
+        ],
+        "title": "ConfirmAllocation",
+        "type": "object"
+      },
+      "ConnectionReceipt": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/Access"
+          },
+          "cash": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Cash",
+            "type": "string"
+          },
+          "currency": {
+            "const": "pUSD",
+            "title": "Currency",
+            "type": "string"
+          },
+          "observed": {
+            "format": "date-time",
+            "title": "Observed",
+            "type": "string"
+          }
+        },
+        "required": [
+          "account",
+          "cash",
+          "currency",
+          "observed"
+        ],
+        "title": "ConnectionReceipt",
+        "type": "object"
+      },
+      "Continuation": {
+        "additionalProperties": false,
+        "properties": {
+          "feed": {
+            "enum": [
+              "OPEN",
+              "REDEEMABLE",
+              "CLOSED",
+              "trades"
+            ],
+            "title": "Feed",
+            "type": "string"
+          },
+          "index": {
+            "minimum": 1.0,
+            "title": "Index",
+            "type": "integer"
+          },
+          "token": {
+            "format": "uuid",
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "feed",
+          "token",
+          "index"
+        ],
+        "title": "Continuation",
         "type": "object"
       },
       "Control": {
@@ -2171,6 +2540,79 @@
           "participation"
         ],
         "title": "CopyCoverage",
+        "type": "object"
+      },
+      "CopyLink": {
+        "additionalProperties": false,
+        "properties": {
+          "draft": {
+            "format": "uuid",
+            "title": "Draft",
+            "type": "string"
+          },
+          "execution": {
+            "default": "isolated",
+            "enum": [
+              "isolated",
+              "live"
+            ],
+            "title": "Execution",
+            "type": "string"
+          },
+          "fee": {
+            "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+            "title": "Fee",
+            "type": "string"
+          },
+          "intent": {
+            "format": "uuid",
+            "title": "Intent",
+            "type": "string"
+          },
+          "leader": {
+            "pattern": "^0x[0-9a-fA-F]{40}$",
+            "title": "Leader",
+            "type": "string"
+          },
+          "occurrence": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Occurrence",
+            "type": "string"
+          },
+          "opening": {
+            "format": "uuid",
+            "title": "Opening",
+            "type": "string"
+          },
+          "origin": {
+            "const": "copy",
+            "title": "Origin",
+            "type": "string"
+          },
+          "revision": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 2147483647.0,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "run": {
+            "format": "uuid",
+            "title": "Run",
+            "type": "string"
+          }
+        },
+        "required": [
+          "origin",
+          "intent",
+          "draft",
+          "revision",
+          "leader",
+          "occurrence",
+          "run",
+          "fee"
+        ],
+        "title": "CopyLink",
         "type": "object"
       },
       "CopyResult": {
@@ -2756,6 +3198,27 @@
         "title": "CopyRules",
         "type": "object"
       },
+      "CopySelection": {
+        "additionalProperties": false,
+        "properties": {
+          "draft": {
+            "format": "uuid",
+            "title": "Draft",
+            "type": "string"
+          },
+          "terms": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Terms",
+            "type": "string"
+          }
+        },
+        "required": [
+          "draft",
+          "terms"
+        ],
+        "title": "CopySelection",
+        "type": "object"
+      },
       "CopySize": {
         "additionalProperties": false,
         "properties": {
@@ -2803,6 +3266,67 @@
         "maximum": 512.0,
         "minimum": 0.0,
         "type": "integer"
+      },
+      "Coverage": {
+        "additionalProperties": false,
+        "properties": {
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/Revision"
+            },
+            "maxItems": 100,
+            "title": "Changes",
+            "type": "array"
+          },
+          "corrections": {
+            "minimum": 0.0,
+            "title": "Corrections",
+            "type": "integer"
+          },
+          "index": {
+            "maximum": 21474836.0,
+            "minimum": 0.0,
+            "title": "Index",
+            "type": "integer"
+          },
+          "reason": {
+            "enum": [
+              "terminal",
+              "continuing",
+              "interrupted",
+              "ambiguous",
+              "capacity"
+            ],
+            "title": "Reason",
+            "type": "string"
+          },
+          "records": {
+            "minimum": 0.0,
+            "title": "Records",
+            "type": "integer"
+          },
+          "snapshot": {
+            "format": "uuid",
+            "title": "Snapshot",
+            "type": "string"
+          },
+          "through": {
+            "format": "date-time",
+            "title": "Through",
+            "type": "string"
+          }
+        },
+        "required": [
+          "snapshot",
+          "index",
+          "through",
+          "reason",
+          "records",
+          "corrections",
+          "changes"
+        ],
+        "title": "Coverage",
+        "type": "object"
       },
       "CreateBookmark": {
         "additionalProperties": false,
@@ -2960,10 +3484,26 @@
               "reconcile",
               "pause",
               "resume",
-              "revoke"
+              "revoke",
+              "disconnect",
+              "remove",
+              "rename"
             ],
             "title": "Action",
             "type": "string"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
           },
           "lifetime": {
             "format": "uuid",
@@ -3057,117 +3597,6 @@
           "state"
         ],
         "title": "DecisionLink",
-        "type": "object"
-      },
-      "DecisionTrace": {
-        "additionalProperties": false,
-        "properties": {
-          "admitted": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/DispatchWindow"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "attempts": {
-            "title": "Attempts",
-            "type": "integer"
-          },
-          "checked_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Checked At"
-          },
-          "clock": {
-            "title": "Clock",
-            "type": "string"
-          },
-          "comparison": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/FillComparison"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "condition": {
-            "title": "Condition",
-            "type": "string"
-          },
-          "corrections": {
-            "items": {
-              "$ref": "#/components/schemas/RevisionLink"
-            },
-            "title": "Corrections",
-            "type": "array"
-          },
-          "depth": {
-            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
-            "title": "Depth",
-            "type": "string"
-          },
-          "earliest_ms": {
-            "title": "Earliest Ms",
-            "type": "integer"
-          },
-          "latest_ms": {
-            "title": "Latest Ms",
-            "type": "integer"
-          },
-          "outcome_index": {
-            "title": "Outcome Index",
-            "type": "integer"
-          },
-          "received_ms": {
-            "title": "Received Ms",
-            "type": "integer"
-          },
-          "reference_missing": {
-            "title": "Reference Missing",
-            "type": "boolean"
-          },
-          "skipped_sales": {
-            "items": {
-              "$ref": "#/components/schemas/SkippedSale"
-            },
-            "title": "Skipped Sales",
-            "type": "array"
-          },
-          "source_action": {
-            "title": "Source Action",
-            "type": "string"
-          }
-        },
-        "required": [
-          "skipped_sales",
-          "condition",
-          "outcome_index",
-          "source_action",
-          "clock",
-          "received_ms",
-          "earliest_ms",
-          "latest_ms",
-          "depth",
-          "attempts",
-          "admitted",
-          "checked_at",
-          "corrections",
-          "comparison",
-          "reference_missing"
-        ],
-        "title": "DecisionTrace",
         "type": "object"
       },
       "Definitions": {
@@ -3520,14 +3949,22 @@
             "title": "Accounts",
             "type": "array"
           },
-          "exercises": {
-            "items": {
-              "pattern": "^0x[0-9a-fA-F]{40}$",
-              "type": "string"
-            },
-            "maxItems": 16,
-            "title": "Exercises",
-            "type": "array"
+          "execution": {
+            "anyOf": [
+              {
+                "enum": [
+                  "disabled",
+                  "isolated",
+                  "live",
+                  "unavailable"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Execution"
           },
           "lifetime": {
             "format": "uuid",
@@ -3535,9 +3972,33 @@
             "type": "string"
           },
           "mode": {
-            "const": "isolated",
+            "enum": [
+              "isolated",
+              "provider"
+            ],
             "title": "Mode",
             "type": "string"
+          },
+          "more_outstanding": {
+            "title": "More Outstanding",
+            "type": "boolean"
+          },
+          "order_reviews": {
+            "items": {
+              "pattern": "^0x[0-9a-fA-F]{40}$",
+              "type": "string"
+            },
+            "maxItems": 16,
+            "title": "Order Reviews",
+            "type": "array"
+          },
+          "outstanding": {
+            "items": {
+              "$ref": "#/components/schemas/Outstanding"
+            },
+            "maxItems": 64,
+            "title": "Outstanding",
+            "type": "array"
           },
           "verified_at": {
             "format": "date-time",
@@ -3655,28 +4116,49 @@
         "title": "DiscoverySample",
         "type": "object"
       },
-      "DispatchWindow": {
+      "DisputedReport": {
         "additionalProperties": false,
         "properties": {
-          "earliest_ms": {
-            "title": "Earliest Ms",
-            "type": "integer"
+          "authoritative": {
+            "title": "Authoritative",
+            "type": "boolean"
           },
-          "generation": {
-            "title": "Generation",
-            "type": "integer"
+          "complete": {
+            "title": "Complete",
+            "type": "boolean"
           },
-          "latest_ms": {
-            "title": "Latest Ms",
-            "type": "integer"
+          "fills": {
+            "items": {
+              "$ref": "#/components/schemas/Fill"
+            },
+            "maxItems": 128,
+            "title": "Fills",
+            "type": "array"
+          },
+          "reference": {
+            "format": "uuid",
+            "title": "Reference",
+            "type": "string"
+          },
+          "terminal": {
+            "title": "Terminal",
+            "type": "boolean"
+          },
+          "venue_order": {
+            "pattern": "^0x[0-9a-f]{64}$",
+            "title": "Venue Order",
+            "type": "string"
           }
         },
         "required": [
-          "earliest_ms",
-          "latest_ms",
-          "generation"
+          "reference",
+          "venue_order",
+          "authoritative",
+          "terminal",
+          "complete",
+          "fills"
         ],
-        "title": "DispatchWindow",
+        "title": "DisputedReport",
         "type": "object"
       },
       "DraftCreate": {
@@ -4717,123 +5199,12 @@
         "title": "ExampleUnknown",
         "type": "object"
       },
-      "ExecutionProgress": {
+      "ExecutionLeg": {
         "additionalProperties": false,
         "properties": {
-          "latest": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Latest"
-          },
-          "oldest": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Oldest"
-          },
-          "outstanding": {
-            "title": "Outstanding",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "outstanding",
-          "oldest",
-          "latest"
-        ],
-        "title": "ExecutionProgress",
-        "type": "object"
-      },
-      "Exercise": {
-        "additionalProperties": false,
-        "properties": {
-          "draft": {
-            "format": "uuid",
-            "title": "Draft",
-            "type": "string"
-          },
-          "opening": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Opening"
-          },
-          "operation": {
-            "format": "uuid",
-            "title": "Operation",
-            "type": "string"
-          },
-          "revision": {
-            "exclusiveMinimum": 0.0,
-            "maximum": 2147483647.0,
-            "title": "Revision",
-            "type": "integer"
-          },
-          "subject": {
-            "$ref": "#/components/schemas/Subject"
-          },
-          "terms_id": {
-            "pattern": "^[a-f0-9]{64}$",
-            "title": "Terms Id",
-            "type": "string"
-          }
-        },
-        "required": [
-          "subject",
-          "draft",
-          "revision",
-          "terms_id",
-          "operation"
-        ],
-        "title": "Exercise",
-        "type": "object"
-      },
-      "FillComparison": {
-        "additionalProperties": false,
-        "properties": {
-          "account": {
-            "format": "uuid",
-            "title": "Account",
-            "type": "string"
-          },
-          "at_ms": {
-            "title": "At Ms",
-            "type": "integer"
-          },
-          "depth": {
+          "cost": {
             "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
-            "title": "Depth",
-            "type": "string"
-          },
-          "difference_codes": {
-            "items": {
-              "pattern": "^[a-z][a-z0-9_]{0,47}$",
-              "type": "string"
-            },
-            "title": "Difference Codes",
-            "type": "array"
-          },
-          "engine": {
-            "title": "Engine",
+            "title": "Cost",
             "type": "string"
           },
           "fee": {
@@ -4841,23 +5212,18 @@
             "title": "Fee",
             "type": "string"
           },
-          "fee_model": {
-            "title": "Fee Model",
+          "kind": {
+            "enum": [
+              "fill",
+              "settled",
+              "void"
+            ],
+            "title": "Kind",
             "type": "string"
           },
-          "gross": {
+          "price": {
             "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
-            "title": "Gross",
-            "type": "string"
-          },
-          "intent": {
-            "format": "uuid",
-            "title": "Intent",
-            "type": "string"
-          },
-          "matched": {
-            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
-            "title": "Matched",
+            "title": "Price",
             "type": "string"
           },
           "quantity": {
@@ -4865,27 +5231,140 @@
             "title": "Quantity",
             "type": "string"
           },
-          "snapshot": {
-            "pattern": "^[a-f0-9]{64}$",
-            "title": "Snapshot",
+          "side": {
+            "enum": [
+              "BUY",
+              "SELL"
+            ],
+            "title": "Side",
+            "type": "string"
+          },
+          "trade": {
+            "pattern": "^[a-zA-Z0-9._:-]{1,120}$",
+            "title": "Trade",
+            "type": "string"
+          },
+          "venue_order": {
+            "pattern": "^0x[0-9a-f]{64}$",
+            "title": "Venue Order",
             "type": "string"
           }
         },
         "required": [
-          "account",
-          "snapshot",
-          "intent",
-          "engine",
-          "fee_model",
+          "trade",
+          "venue_order",
           "quantity",
-          "matched",
-          "gross",
+          "price",
           "fee",
-          "depth",
-          "at_ms",
-          "difference_codes"
+          "cost",
+          "kind",
+          "side"
         ],
-        "title": "FillComparison",
+        "title": "ExecutionLeg",
+        "type": "object"
+      },
+      "ExistingAccount": {
+        "additionalProperties": false,
+        "properties": {
+          "delegated": {
+            "default": false,
+            "title": "Delegated",
+            "type": "boolean"
+          },
+          "hours": {
+            "default": 1,
+            "enum": [
+              1,
+              4
+            ],
+            "title": "Hours",
+            "type": "integer"
+          },
+          "key": {
+            "maxLength": 66,
+            "minLength": 64,
+            "title": "Key",
+            "type": "string",
+            "writeOnly": true
+          },
+          "lifetime": {
+            "format": "uuid",
+            "title": "Lifetime",
+            "type": "string"
+          },
+          "operation": {
+            "format": "uuid",
+            "title": "Operation",
+            "type": "string"
+          },
+          "replace": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Subject"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "lifetime",
+          "operation",
+          "key"
+        ],
+        "title": "ExistingAccount",
+        "type": "object"
+      },
+      "Fill": {
+        "additionalProperties": false,
+        "properties": {
+          "balance_verified": {
+            "title": "Balance Verified",
+            "type": "boolean"
+          },
+          "fee": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Fee",
+            "type": "string"
+          },
+          "price": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Price",
+            "type": "string"
+          },
+          "size": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Size",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "pre_broadcast",
+              "matched",
+              "mined",
+              "retrying",
+              "confirmed",
+              "failed"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "trade": {
+            "pattern": "^[a-zA-Z0-9._:-]{1,120}$",
+            "title": "Trade",
+            "type": "string"
+          }
+        },
+        "required": [
+          "trade",
+          "size",
+          "price",
+          "fee",
+          "state",
+          "balance_verified"
+        ],
+        "title": "Fill",
         "type": "object"
       },
       "FixedPlan": {
@@ -4990,6 +5469,26 @@
             "format": "uuid",
             "title": "Shared Account Id",
             "type": "string"
+          },
+          "weights": {
+            "additionalProperties": {
+              "pattern": "^[0-9]{1,2}(?:\\.[0-9]{1,6})?$",
+              "type": "string"
+            },
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "title": "Weights",
+            "type": "object",
+            "x-setting": {
+              "category": "financial",
+              "default": "Shared pool",
+              "operation": "review and confirm",
+              "owner": "Shared",
+              "scope": "shared simulation",
+              "timing": "At shared start",
+              "unit": "percent of shared cash"
+            }
           }
         },
         "required": [
@@ -5438,6 +5937,28 @@
         "title": "HistoricalTiming",
         "type": "object"
       },
+      "HistoryPage": {
+        "additionalProperties": false,
+        "properties": {
+          "index": {
+            "maximum": 21474836.0,
+            "minimum": 0.0,
+            "title": "Index",
+            "type": "integer"
+          },
+          "snapshot": {
+            "format": "uuid",
+            "title": "Snapshot",
+            "type": "string"
+          }
+        },
+        "required": [
+          "snapshot",
+          "index"
+        ],
+        "title": "HistoryPage",
+        "type": "object"
+      },
       "Holder": {
         "additionalProperties": false,
         "properties": {
@@ -5655,57 +6176,6 @@
         "title": "IgnoredSale",
         "type": "object"
       },
-      "InactiveProposal": {
-        "additionalProperties": false,
-        "properties": {
-          "account": {
-            "title": "Account",
-            "type": "null"
-          },
-          "authorized_debit": {
-            "const": "0",
-            "title": "Authorized Debit",
-            "type": "string"
-          },
-          "decision": {
-            "const": "disabled",
-            "title": "Decision",
-            "type": "string"
-          },
-          "draft": {
-            "format": "uuid",
-            "title": "Draft",
-            "type": "string"
-          },
-          "mode": {
-            "const": "live",
-            "title": "Mode",
-            "type": "string"
-          },
-          "revision": {
-            "exclusiveMinimum": 0.0,
-            "maximum": 2147483647.0,
-            "title": "Revision",
-            "type": "integer"
-          },
-          "terms_id": {
-            "pattern": "^[a-f0-9]{64}$",
-            "title": "Terms Id",
-            "type": "string"
-          }
-        },
-        "required": [
-          "draft",
-          "revision",
-          "terms_id",
-          "mode",
-          "decision",
-          "authorized_debit",
-          "account"
-        ],
-        "title": "InactiveProposal",
-        "type": "object"
-      },
       "InitialCapacity": {
         "additionalProperties": false,
         "properties": {
@@ -5756,39 +6226,34 @@
         "title": "InitialCapacity",
         "type": "object"
       },
-      "Intervention": {
+      "Instrument": {
         "additionalProperties": false,
         "properties": {
-          "action": {
-            "enum": [
-              "pause",
-              "stop"
-            ],
-            "title": "Action",
+          "asset": {
+            "pattern": "^[0-9]{1,78}$",
+            "title": "Asset",
             "type": "string"
           },
-          "control": {
-            "exclusiveMinimum": 0.0,
-            "maximum": 2147483647.0,
-            "title": "Control",
+          "outcome": {
+            "enum": [
+              0,
+              1
+            ],
+            "title": "Outcome",
             "type": "integer"
           },
-          "operation": {
-            "format": "uuid",
-            "title": "Operation",
+          "slug": {
+            "pattern": "^[a-z0-9][a-z0-9-]{0,159}$",
+            "title": "Slug",
             "type": "string"
-          },
-          "subject": {
-            "$ref": "#/components/schemas/Subject"
           }
         },
         "required": [
-          "subject",
-          "operation",
-          "control",
-          "action"
+          "slug",
+          "outcome",
+          "asset"
         ],
-        "title": "Intervention",
+        "title": "Instrument",
         "type": "object"
       },
       "Inventory": {
@@ -6104,6 +6569,216 @@
         "title": "LinkedRun",
         "type": "object"
       },
+      "LiveProposal": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "anyOf": [
+              {
+                "pattern": "^0x[0-9a-fA-F]{40}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account"
+          },
+          "authorized_debit": {
+            "const": "0",
+            "title": "Authorized Debit",
+            "type": "string"
+          },
+          "decision": {
+            "enum": [
+              "disabled",
+              "review_existing"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "draft": {
+            "format": "uuid",
+            "title": "Draft",
+            "type": "string"
+          },
+          "mode": {
+            "const": "live",
+            "title": "Mode",
+            "type": "string"
+          },
+          "revision": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 2147483647.0,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "terms_id": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Terms Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "draft",
+          "revision",
+          "terms_id",
+          "mode",
+          "decision",
+          "authorized_debit",
+          "account"
+        ],
+        "title": "LiveProposal",
+        "type": "object"
+      },
+      "ManualBuy": {
+        "additionalProperties": false,
+        "properties": {
+          "asset": {
+            "pattern": "^[0-9]{1,78}$",
+            "title": "Asset",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "limit": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Limit",
+            "type": "string"
+          },
+          "maximum": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Maximum",
+            "type": "string"
+          },
+          "nominal": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Nominal",
+            "type": "string"
+          },
+          "wallet": {
+            "pattern": "^0x[0-9a-fA-F]{40}$",
+            "title": "Wallet",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "wallet",
+          "asset",
+          "limit",
+          "nominal",
+          "maximum"
+        ],
+        "title": "ManualBuy",
+        "type": "object"
+      },
+      "ManualLink": {
+        "additionalProperties": false,
+        "properties": {
+          "execution": {
+            "default": "isolated",
+            "enum": [
+              "isolated",
+              "live"
+            ],
+            "title": "Execution",
+            "type": "string"
+          },
+          "fee": {
+            "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+            "title": "Fee",
+            "type": "string"
+          },
+          "instruction": {
+            "format": "uuid",
+            "title": "Instruction",
+            "type": "string"
+          },
+          "intent": {
+            "format": "uuid",
+            "title": "Intent",
+            "type": "string"
+          },
+          "opening": {
+            "format": "uuid",
+            "title": "Opening",
+            "type": "string"
+          },
+          "origin": {
+            "const": "manual",
+            "title": "Origin",
+            "type": "string"
+          },
+          "run": {
+            "format": "uuid",
+            "title": "Run",
+            "type": "string"
+          }
+        },
+        "required": [
+          "origin",
+          "intent",
+          "instruction",
+          "fee"
+        ],
+        "title": "ManualLink",
+        "type": "object"
+      },
+      "ManualSell": {
+        "additionalProperties": false,
+        "properties": {
+          "asset": {
+            "pattern": "^[0-9]{1,78}$",
+            "title": "Asset",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "limit": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Limit",
+            "type": "string"
+          },
+          "maximum_fee": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Maximum Fee",
+            "type": "string"
+          },
+          "nominal": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Nominal",
+            "type": "string"
+          },
+          "opening": {
+            "format": "uuid",
+            "title": "Opening",
+            "type": "string"
+          },
+          "wallet": {
+            "pattern": "^0x[0-9a-fA-F]{40}$",
+            "title": "Wallet",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "wallet",
+          "asset",
+          "limit",
+          "nominal",
+          "opening",
+          "maximum_fee"
+        ],
+        "title": "ManualSell",
+        "type": "object"
+      },
       "Market": {
         "additionalProperties": false,
         "properties": {
@@ -6193,6 +6868,30 @@
         "title": "MarketInterval",
         "type": "object"
       },
+      "MarketSelection": {
+        "additionalProperties": false,
+        "properties": {
+          "outcome": {
+            "enum": [
+              0,
+              1
+            ],
+            "title": "Outcome",
+            "type": "integer"
+          },
+          "slug": {
+            "pattern": "^[a-z0-9][a-z0-9-]{0,159}$",
+            "title": "Slug",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "outcome"
+        ],
+        "title": "MarketSelection",
+        "type": "object"
+      },
       "MatchedEvent": {
         "additionalProperties": false,
         "properties": {
@@ -6216,69 +6915,6 @@
           "control"
         ],
         "title": "MatchedEvent",
-        "type": "object"
-      },
-      "MatchedTrade": {
-        "additionalProperties": false,
-        "properties": {
-          "cost": {
-            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
-            "title": "Cost",
-            "type": "string"
-          },
-          "fee": {
-            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
-            "title": "Fee",
-            "type": "string"
-          },
-          "kind": {
-            "enum": [
-              "fill",
-              "settled",
-              "void"
-            ],
-            "title": "Kind",
-            "type": "string"
-          },
-          "price": {
-            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
-            "title": "Price",
-            "type": "string"
-          },
-          "quantity": {
-            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
-            "title": "Quantity",
-            "type": "string"
-          },
-          "side": {
-            "enum": [
-              "BUY",
-              "SELL"
-            ],
-            "title": "Side",
-            "type": "string"
-          },
-          "trade": {
-            "title": "Trade",
-            "type": "string"
-          },
-          "venue_order": {
-            "format": "uuid",
-            "title": "Venue Order",
-            "type": "string"
-          }
-        },
-        "required": [
-          "side",
-          "trade",
-          "quantity",
-          "price",
-          "fee",
-          "cost",
-          "kind",
-          "venue_order"
-        ],
-        "title": "MatchedTrade",
         "type": "object"
       },
       "Member": {
@@ -6403,9 +7039,225 @@
         "maximum": 4102444800000.0,
         "type": "integer"
       },
+      "Monitoring": {
+        "additionalProperties": false,
+        "properties": {
+          "attempted_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attempted Ms"
+          },
+          "last_signal_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Signal Ms"
+          },
+          "since_ms": {
+            "title": "Since Ms",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "current",
+              "interrupted",
+              "gap"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "through_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Through Ms"
+          }
+        },
+        "required": [
+          "status",
+          "since_ms",
+          "through_ms",
+          "last_signal_ms",
+          "attempted_ms"
+        ],
+        "title": "Monitoring",
+        "type": "object"
+      },
+      "Movement": {
+        "additionalProperties": false,
+        "properties": {
+          "amount_usdc": {
+            "anyOf": [
+              {
+                "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount Usdc"
+          },
+          "asset": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]{1,78}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asset"
+          },
+          "condition": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Condition"
+          },
+          "kind": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Kind",
+            "type": "string"
+          },
+          "market": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Market"
+          },
+          "occurred": {
+            "format": "date-time",
+            "title": "Occurred",
+            "type": "string"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome"
+          },
+          "price": {
+            "anyOf": [
+              {
+                "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price"
+          },
+          "reference": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Reference",
+            "type": "string"
+          },
+          "shares": {
+            "anyOf": [
+              {
+                "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shares"
+          },
+          "side": {
+            "anyOf": [
+              {
+                "enum": [
+                  "BUY",
+                  "SELL"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Side"
+          },
+          "transaction": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Transaction",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reference",
+          "transaction",
+          "occurred",
+          "kind",
+          "market",
+          "condition",
+          "asset",
+          "outcome",
+          "side",
+          "amount_usdc",
+          "shares",
+          "price"
+        ],
+        "title": "Movement",
+        "type": "object"
+      },
       "Notice": {
         "additionalProperties": false,
         "properties": {
+          "channel": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Channel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "detail": {
             "title": "Detail",
             "type": "string"
@@ -6445,6 +7297,18 @@
             "pattern": "^[a-f0-9]{40}$",
             "title": "Target",
             "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "pattern": "^(?:0|[1-9][0-9]{0,5})(?:\\.(?:0|[1-9][0-9]{0,5})){2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
           }
         },
         "required": [
@@ -6557,9 +7421,20 @@
             "title": "Matched",
             "type": "string"
           },
+          "order_id": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Order Id",
+            "type": "string"
+          },
           "original": {
             "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
             "title": "Original",
+            "type": "string"
+          },
+          "outside": {
+            "const": "resting_order",
+            "title": "Outside",
             "type": "string"
           },
           "price": {
@@ -6574,6 +7449,9 @@
             ],
             "title": "Side",
             "type": "string"
+          },
+          "terms": {
+            "$ref": "#/components/schemas/OrderTerms"
           }
         },
         "required": [
@@ -6586,15 +7464,331 @@
         "title": "OpenOrder",
         "type": "object"
       },
-      "Outcome": {
+      "OrderApproval": {
         "additionalProperties": false,
         "properties": {
-          "amount": {
+          "clock": {
+            "$ref": "#/components/schemas/ReviewTime"
+          },
+          "instruction": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ManualBuy"
+              },
+              {
+                "$ref": "#/components/schemas/ManualSell"
+              },
+              {
+                "$ref": "#/components/schemas/CopySelection"
+              }
+            ],
+            "title": "Instruction"
+          },
+          "intent": {
+            "format": "uuid",
+            "title": "Intent",
+            "type": "string"
+          },
+          "mandate": {
+            "format": "uuid",
+            "title": "Mandate",
+            "type": "string"
+          },
+          "observed_orders": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Observed Orders",
+            "type": "integer"
+          },
+          "review": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Review",
+            "type": "string"
+          },
+          "subject": {
+            "$ref": "#/components/schemas/Subject"
+          }
+        },
+        "required": [
+          "subject",
+          "mandate",
+          "intent",
+          "instruction",
+          "review",
+          "clock"
+        ],
+        "title": "OrderApproval",
+        "type": "object"
+      },
+      "OrderAttention": {
+        "additionalProperties": false,
+        "properties": {
+          "pending": {
+            "title": "Pending",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "pending"
+        ],
+        "title": "OrderAttention",
+        "type": "object"
+      },
+      "OrderBook": {
+        "additionalProperties": false,
+        "properties": {
+          "allocation_residue": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allocation Residue"
+          },
+          "assets": {
+            "items": {
+              "pattern": "^[0-9]{1,78}$",
+              "type": "string"
+            },
+            "title": "Assets",
+            "type": "array"
+          },
+          "automatic": {
+            "const": true,
+            "title": "Automatic",
+            "type": "boolean"
+          },
+          "committed": {
             "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
-            "title": "Amount",
+            "title": "Committed",
+            "type": "string"
+          },
+          "execution": {
+            "enum": [
+              "isolated",
+              "live"
+            ],
+            "title": "Execution",
+            "type": "string"
+          },
+          "expires_ms": {
+            "title": "Expires Ms",
+            "type": "integer"
+          },
+          "fee_limit": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Fee Limit",
+            "type": "string"
+          },
+          "host_intervention": {
+            "title": "Host Intervention",
+            "type": "boolean"
+          },
+          "mandate": {
+            "format": "uuid",
+            "title": "Mandate",
+            "type": "string"
+          },
+          "manual": {
+            "title": "Manual",
+            "type": "boolean"
+          },
+          "manual_sales": {
+            "default": false,
+            "title": "Manual Sales",
+            "type": "boolean"
+          },
+          "maximum": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Maximum",
+            "type": "string"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/Allocation"
+            },
+            "title": "Members",
+            "type": "array"
+          },
+          "monitoring": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Monitoring"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "observed": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observed"
+          },
+          "paused": {
+            "title": "Paused",
+            "type": "boolean"
+          },
+          "per_order": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Per Order",
+            "type": "string"
+          },
+          "ready": {
+            "title": "Ready",
+            "type": "boolean"
+          },
+          "records": {
+            "items": {
+              "$ref": "#/components/schemas/OrderRecord"
+            },
+            "title": "Records",
+            "type": "array"
+          },
+          "refused_intent": {
+            "format": "uuid",
+            "title": "Refused Intent",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "run": {
+            "format": "uuid",
+            "title": "Run",
+            "type": "string"
+          },
+          "skipped": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SkippedCopy"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stopped": {
+            "title": "Stopped",
+            "type": "boolean"
+          },
+          "subject": {
+            "$ref": "#/components/schemas/Subject"
+          }
+        },
+        "required": [
+          "subject",
+          "mandate",
+          "run",
+          "revision",
+          "execution",
+          "host_intervention",
+          "ready",
+          "paused",
+          "stopped",
+          "manual",
+          "expires_ms",
+          "maximum",
+          "per_order",
+          "fee_limit",
+          "committed",
+          "allocation_residue",
+          "assets",
+          "members",
+          "records"
+        ],
+        "title": "OrderBook",
+        "type": "object"
+      },
+      "OrderLimits": {
+        "additionalProperties": false,
+        "description": "The receiver attests cash, postings and inventory at a single version.",
+        "properties": {
+          "available": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Available",
+            "type": "string"
+          },
+          "debit_limit": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Debit Limit",
+            "type": "string"
+          },
+          "execution": {
+            "default": "isolated",
+            "enum": [
+              "isolated",
+              "live"
+            ],
+            "title": "Execution",
+            "type": "string"
+          },
+          "fee_limit": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Fee Limit",
+            "type": "string"
+          },
+          "instructions_left": {
+            "minimum": 0.0,
+            "title": "Instructions Left",
+            "type": "integer"
+          },
+          "mandate": {
+            "format": "uuid",
+            "title": "Mandate",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "uncommitted_shares": {
+            "items": {
+              "$ref": "#/components/schemas/Holding"
+            },
+            "title": "Uncommitted Shares",
+            "type": "array"
+          },
+          "unposted": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Unposted",
+            "type": "string"
+          }
+        },
+        "required": [
+          "mandate",
+          "revision",
+          "available",
+          "unposted",
+          "debit_limit",
+          "fee_limit",
+          "instructions_left",
+          "uncommitted_shares"
+        ],
+        "title": "OrderLimits",
+        "type": "object"
+      },
+      "OrderRecord": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "title": "Action",
             "type": "string"
           },
           "asset": {
+            "pattern": "^[0-9]{1,78}$",
             "title": "Asset",
             "type": "string"
           },
@@ -6603,42 +7797,283 @@
             "title": "Available",
             "type": "string"
           },
-          "basis": {
-            "$ref": "#/components/schemas/PriceBasis"
+          "condition": {
+            "title": "Condition",
+            "type": "string"
           },
-          "cancelled_by": {
+          "disputed_report": {
+            "$ref": "#/components/schemas/DisputedReport"
+          },
+          "exit_reason": {
             "anyOf": [
               {
-                "format": "uuid",
                 "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Cancelled By"
+            "title": "Exit Reason"
           },
-          "conflict": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Conflict"
-          },
-          "control": {
-            "exclusiveMinimum": 0.0,
-            "maximum": 2147483647.0,
-            "title": "Control",
+          "expires_ms": {
+            "title": "Expires Ms",
             "type": "integer"
           },
-          "draft": {
+          "fee": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Fee",
+            "type": "string"
+          },
+          "fills": {
+            "items": {
+              "$ref": "#/components/schemas/ExecutionLeg"
+            },
+            "title": "Fills",
+            "type": "array"
+          },
+          "intent": {
             "format": "uuid",
-            "title": "Draft",
+            "title": "Intent",
+            "type": "string"
+          },
+          "leader": {
+            "anyOf": [
+              {
+                "pattern": "^0x[0-9a-fA-F]{40}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Leader"
+          },
+          "limit": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Limit",
+            "type": "string"
+          },
+          "mandate": {
+            "format": "uuid",
+            "title": "Mandate",
+            "type": "string"
+          },
+          "maximum": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Maximum",
+            "type": "string"
+          },
+          "member": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Member"
+          },
+          "nominal": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Nominal",
+            "type": "string"
+          },
+          "opening": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Opening"
+          },
+          "origin": {
+            "enum": [
+              "manual",
+              "copy"
+            ],
+            "title": "Origin",
+            "type": "string"
+          },
+          "outcome": {
+            "enum": [
+              0,
+              1
+            ],
+            "title": "Outcome",
+            "type": "integer"
+          },
+          "per_order": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Per Order",
+            "type": "string"
+          },
+          "quote_ms": {
+            "title": "Quote Ms",
+            "type": "integer"
+          },
+          "reserve": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Reserve",
+            "type": "string"
+          },
+          "run": {
+            "format": "uuid",
+            "title": "Run",
+            "type": "string"
+          },
+          "signed": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Signed",
+            "type": "string"
+          },
+          "source_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Ms"
+          },
+          "status": {
+            "enum": [
+              "reserved",
+              "uncertain",
+              "partial",
+              "settling",
+              "disputed",
+              "closed",
+              "withheld"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "strategy_run": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strategy Run"
+          },
+          "unit": {
+            "enum": [
+              "pUSD",
+              "shares"
+            ],
+            "title": "Unit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "intent",
+          "origin",
+          "action",
+          "member",
+          "leader",
+          "source_ms",
+          "asset",
+          "condition",
+          "outcome",
+          "nominal",
+          "limit",
+          "signed",
+          "unit",
+          "fee",
+          "maximum",
+          "available",
+          "quote_ms",
+          "expires_ms",
+          "run",
+          "mandate",
+          "per_order",
+          "status",
+          "reserve",
+          "fills"
+        ],
+        "title": "OrderRecord",
+        "type": "object"
+      },
+      "OrderRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "instruction": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ManualBuy"
+              },
+              {
+                "$ref": "#/components/schemas/ManualSell"
+              },
+              {
+                "$ref": "#/components/schemas/CopySelection"
+              }
+            ],
+            "title": "Instruction"
+          },
+          "intent": {
+            "format": "uuid",
+            "title": "Intent",
+            "type": "string"
+          },
+          "mandate": {
+            "format": "uuid",
+            "title": "Mandate",
+            "type": "string"
+          },
+          "observed_orders": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Observed Orders",
+            "type": "integer"
+          },
+          "subject": {
+            "$ref": "#/components/schemas/Subject"
+          }
+        },
+        "required": [
+          "subject",
+          "mandate",
+          "intent",
+          "instruction"
+        ],
+        "title": "OrderRequest",
+        "type": "object"
+      },
+      "OrderReview": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "asset": {
+            "pattern": "^[0-9]{1,78}$",
+            "title": "Asset",
+            "type": "string"
+          },
+          "available": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Available",
+            "type": "string"
+          },
+          "clock": {
+            "$ref": "#/components/schemas/ReviewTime"
+          },
+          "condition": {
+            "title": "Condition",
             "type": "string"
           },
           "exit_reason": {
@@ -6656,33 +8091,44 @@
             "title": "Expires Ms",
             "type": "integer"
           },
-          "fee_ceiling": {
+          "fee": {
             "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
-            "title": "Fee Ceiling",
+            "title": "Fee",
             "type": "string"
           },
-          "fills": {
-            "items": {
-              "$ref": "#/components/schemas/MatchedTrade"
-            },
-            "title": "Fills",
-            "type": "array"
+          "intent": {
+            "format": "uuid",
+            "title": "Intent",
+            "type": "string"
           },
-          "holding": {
+          "leader": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/PositionBasis"
+                "pattern": "^0x[0-9a-fA-F]{40}$",
+                "type": "string"
               },
               {
                 "type": "null"
               }
-            ]
+            ],
+            "title": "Leader"
           },
-          "ioc_cancelled": {
-            "title": "Ioc Cancelled",
-            "type": "boolean"
+          "limit": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Limit",
+            "type": "string"
           },
-          "last_recheck": {
+          "mandate": {
+            "format": "uuid",
+            "title": "Mandate",
+            "type": "string"
+          },
+          "maximum": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Maximum",
+            "type": "string"
+          },
+          "member": {
             "anyOf": [
               {
                 "format": "uuid",
@@ -6692,27 +8138,11 @@
                 "type": "null"
               }
             ],
-            "title": "Last Recheck"
+            "title": "Member"
           },
-          "leader": {
-            "pattern": "^0x[0-9a-fA-F]{40}$",
-            "title": "Leader",
-            "type": "string"
-          },
-          "limit": {
+          "nominal": {
             "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
-            "title": "Limit",
-            "type": "string"
-          },
-          "minimum": {
-            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
-            "title": "Minimum",
-            "type": "string"
-          },
-          "name": {
-            "maxLength": 80,
-            "minLength": 1,
-            "title": "Name",
+            "title": "Nominal",
             "type": "string"
           },
           "opening": {
@@ -6727,131 +8157,154 @@
             ],
             "title": "Opening"
           },
-          "operation": {
-            "format": "uuid",
-            "title": "Operation",
-            "type": "string"
-          },
-          "position_before": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/PositionBasis"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "position_id": {
-            "format": "uuid",
-            "title": "Position Id",
-            "type": "string"
-          },
-          "quantity": {
-            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
-            "title": "Quantity",
-            "type": "string"
-          },
-          "reason": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+          "origin": {
+            "enum": [
+              "manual",
+              "copy"
             ],
-            "title": "Reason"
-          },
-          "reserve": {
-            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
-            "title": "Reserve",
+            "title": "Origin",
             "type": "string"
+          },
+          "outcome": {
+            "enum": [
+              0,
+              1
+            ],
+            "title": "Outcome",
+            "type": "integer"
+          },
+          "quote_ms": {
+            "title": "Quote Ms",
+            "type": "integer"
           },
           "review": {
             "pattern": "^[a-f0-9]{64}$",
             "title": "Review",
             "type": "string"
           },
-          "revision": {
-            "exclusiveMinimum": 0.0,
-            "maximum": 2147483647.0,
-            "title": "Revision",
-            "type": "integer"
-          },
-          "side": {
-            "enum": [
-              "BUY",
-              "SELL"
-            ],
-            "title": "Side",
+          "signed": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Signed",
             "type": "string"
           },
           "source_ms": {
-            "title": "Source Ms",
-            "type": "integer"
-          },
-          "status": {
-            "enum": [
-              "reserved",
-              "uncertain",
-              "partial",
-              "settling",
-              "closed",
-              "disputed",
-              "withheld"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
             ],
-            "title": "Status",
-            "type": "string"
+            "title": "Source Ms"
           },
           "subject": {
             "$ref": "#/components/schemas/Subject"
           },
-          "terms_id": {
-            "pattern": "^[a-f0-9]{64}$",
-            "title": "Terms Id",
+          "unit": {
+            "enum": [
+              "pUSD",
+              "shares"
+            ],
+            "title": "Unit",
             "type": "string"
-          },
-          "trace": {
-            "$ref": "#/components/schemas/DecisionTrace"
           }
         },
         "required": [
-          "subject",
-          "draft",
-          "revision",
-          "terms_id",
-          "operation",
-          "position_id",
-          "position_before",
-          "basis",
-          "side",
-          "exit_reason",
-          "name",
+          "intent",
+          "origin",
+          "action",
+          "member",
           "leader",
-          "control",
-          "review",
-          "asset",
-          "amount",
-          "quantity",
-          "limit",
-          "fee_ceiling",
-          "available",
-          "minimum",
           "source_ms",
+          "asset",
+          "condition",
+          "outcome",
+          "nominal",
+          "limit",
+          "signed",
+          "unit",
+          "fee",
+          "maximum",
+          "available",
+          "quote_ms",
           "expires_ms",
-          "trace",
-          "holding",
-          "ioc_cancelled",
-          "cancelled_by",
-          "status",
-          "reserve",
-          "fills",
-          "reason",
-          "conflict",
-          "last_recheck"
+          "subject",
+          "mandate",
+          "review",
+          "clock"
         ],
-        "title": "Outcome",
+        "title": "OrderReview",
+        "type": "object"
+      },
+      "OrderTerms": {
+        "additionalProperties": false,
+        "properties": {
+          "committed": {
+            "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+            "title": "Committed",
+            "type": "string"
+          },
+          "created": {
+            "format": "date-time",
+            "title": "Created",
+            "type": "string"
+          },
+          "expires": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires"
+          },
+          "kind": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Kind",
+            "type": "string"
+          },
+          "market": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Market",
+            "type": "string"
+          },
+          "outcome": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Outcome",
+            "type": "string"
+          },
+          "remaining": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Remaining",
+            "type": "string"
+          },
+          "unit": {
+            "enum": [
+              "pUSD",
+              "shares"
+            ],
+            "title": "Unit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "market",
+          "outcome",
+          "kind",
+          "created",
+          "expires",
+          "remaining",
+          "committed",
+          "unit"
+        ],
+        "title": "OrderTerms",
         "type": "object"
       },
       "OutcomeAsset": {
@@ -7026,6 +8479,45 @@
         "title": "Outcomes",
         "type": "object"
       },
+      "Outstanding": {
+        "additionalProperties": false,
+        "properties": {
+          "intent": {
+            "format": "uuid",
+            "title": "Intent",
+            "type": "string"
+          },
+          "reserve": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Reserve",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "reserved",
+              "uncertain",
+              "partial",
+              "disputed",
+              "settling"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "wallet": {
+            "pattern": "^0x[0-9a-fA-F]{40}$",
+            "title": "Wallet",
+            "type": "string"
+          }
+        },
+        "required": [
+          "wallet",
+          "intent",
+          "status",
+          "reserve"
+        ],
+        "title": "Outstanding",
+        "type": "object"
+      },
       "Overlap": {
         "additionalProperties": false,
         "properties": {
@@ -7123,6 +8615,26 @@
             "format": "uuid",
             "title": "Lifetime",
             "type": "string"
+          },
+          "more": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Continuation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "page": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HistoryPage"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "revision": {
             "exclusiveMaximum": 2147483647.0,
@@ -7413,31 +8925,117 @@
         "title": "PersistedDraft",
         "type": "object"
       },
-      "PositionBasis": {
+      "PositionLine": {
         "additionalProperties": false,
         "properties": {
-          "acquired": {
-            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
-            "title": "Acquired",
+          "archived": {
+            "title": "Archived",
+            "type": "boolean"
+          },
+          "asset": {
+            "pattern": "^[0-9]{1,78}$",
+            "title": "Asset",
             "type": "string"
           },
-          "cost": {
-            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
-            "title": "Cost",
+          "average": {
+            "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+            "title": "Average",
             "type": "string"
           },
-          "remaining": {
-            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
-            "title": "Remaining",
+          "condition": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Condition",
+            "type": "string"
+          },
+          "current_value": {
+            "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+            "title": "Current Value",
+            "type": "string"
+          },
+          "entry_cost": {
+            "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+            "title": "Entry Cost",
+            "type": "string"
+          },
+          "entry_fees": {
+            "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+            "title": "Entry Fees",
+            "type": "string"
+          },
+          "mark": {
+            "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+            "title": "Mark",
+            "type": "string"
+          },
+          "market": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Market"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome"
+          },
+          "realized": {
+            "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+            "title": "Realized",
+            "type": "string"
+          },
+          "shares": {
+            "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+            "title": "Shares",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "OPEN",
+              "REDEEMABLE",
+              "CLOSED"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "unrealized": {
+            "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+            "title": "Unrealized",
             "type": "string"
           }
         },
         "required": [
-          "acquired",
-          "cost",
-          "remaining"
+          "asset",
+          "condition",
+          "market",
+          "outcome",
+          "state",
+          "shares",
+          "average",
+          "entry_cost",
+          "entry_fees",
+          "current_value",
+          "mark",
+          "realized",
+          "unrealized",
+          "archived"
         ],
-        "title": "PositionBasis",
+        "title": "PositionLine",
         "type": "object"
       },
       "PreferenceChanges": {
@@ -7777,7 +9375,7 @@
             "$ref": "#/components/schemas/DecisionLink"
           },
           "live": {
-            "$ref": "#/components/schemas/InactiveProposal"
+            "$ref": "#/components/schemas/LiveProposal"
           },
           "preview": {
             "minLength": 1,
@@ -7818,102 +9416,6 @@
         "title": "Preview",
         "type": "object"
       },
-      "PriceBasis": {
-        "additionalProperties": false,
-        "properties": {
-          "adverse_cents": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Adverse Cents"
-          },
-          "book_ms": {
-            "title": "Book Ms",
-            "type": "integer"
-          },
-          "reference": {
-            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
-            "title": "Reference",
-            "type": "string"
-          },
-          "slippage_cents": {
-            "title": "Slippage Cents",
-            "type": "string"
-          },
-          "source_gross": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Source Gross"
-          },
-          "source_kind": {
-            "enum": [
-              "BUY",
-              "SELL",
-              "TICK"
-            ],
-            "title": "Source Kind",
-            "type": "string"
-          },
-          "source_shares": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Source Shares"
-          },
-          "taker_rate": {
-            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
-            "title": "Taker Rate",
-            "type": "string"
-          },
-          "tick": {
-            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
-            "title": "Tick",
-            "type": "string"
-          },
-          "trigger_bid": {
-            "anyOf": [
-              {
-                "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Trigger Bid"
-          }
-        },
-        "required": [
-          "source_kind",
-          "source_gross",
-          "source_shares",
-          "reference",
-          "book_ms",
-          "tick",
-          "adverse_cents",
-          "slippage_cents",
-          "taker_rate",
-          "trigger_bid"
-        ],
-        "title": "PriceBasis",
-        "type": "object"
-      },
       "Problem": {
         "additionalProperties": false,
         "properties": {
@@ -7924,6 +9426,11 @@
             "maxLength": 1024,
             "minLength": 1,
             "title": "Error",
+            "type": "string"
+          },
+          "existing_connection": {
+            "format": "uuid",
+            "title": "Existing Connection",
             "type": "string"
           },
           "outcome": {
@@ -7987,175 +9494,6 @@
           "finished"
         ],
         "title": "Progress",
-        "type": "object"
-      },
-      "ProposedOrder": {
-        "additionalProperties": false,
-        "properties": {
-          "amount": {
-            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
-            "title": "Amount",
-            "type": "string"
-          },
-          "asset": {
-            "title": "Asset",
-            "type": "string"
-          },
-          "available": {
-            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
-            "title": "Available",
-            "type": "string"
-          },
-          "basis": {
-            "$ref": "#/components/schemas/PriceBasis"
-          },
-          "control": {
-            "exclusiveMinimum": 0.0,
-            "maximum": 2147483647.0,
-            "title": "Control",
-            "type": "integer"
-          },
-          "draft": {
-            "format": "uuid",
-            "title": "Draft",
-            "type": "string"
-          },
-          "exit_reason": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Exit Reason"
-          },
-          "expires_ms": {
-            "title": "Expires Ms",
-            "type": "integer"
-          },
-          "fee_ceiling": {
-            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
-            "title": "Fee Ceiling",
-            "type": "string"
-          },
-          "leader": {
-            "pattern": "^0x[0-9a-fA-F]{40}$",
-            "title": "Leader",
-            "type": "string"
-          },
-          "limit": {
-            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
-            "title": "Limit",
-            "type": "string"
-          },
-          "minimum": {
-            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
-            "title": "Minimum",
-            "type": "string"
-          },
-          "name": {
-            "maxLength": 80,
-            "minLength": 1,
-            "title": "Name",
-            "type": "string"
-          },
-          "opening": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Opening"
-          },
-          "operation": {
-            "format": "uuid",
-            "title": "Operation",
-            "type": "string"
-          },
-          "position_before": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/PositionBasis"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "position_id": {
-            "format": "uuid",
-            "title": "Position Id",
-            "type": "string"
-          },
-          "quantity": {
-            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
-            "title": "Quantity",
-            "type": "string"
-          },
-          "review": {
-            "pattern": "^[a-f0-9]{64}$",
-            "title": "Review",
-            "type": "string"
-          },
-          "revision": {
-            "exclusiveMinimum": 0.0,
-            "maximum": 2147483647.0,
-            "title": "Revision",
-            "type": "integer"
-          },
-          "side": {
-            "enum": [
-              "BUY",
-              "SELL"
-            ],
-            "title": "Side",
-            "type": "string"
-          },
-          "source_ms": {
-            "title": "Source Ms",
-            "type": "integer"
-          },
-          "subject": {
-            "$ref": "#/components/schemas/Subject"
-          },
-          "terms_id": {
-            "pattern": "^[a-f0-9]{64}$",
-            "title": "Terms Id",
-            "type": "string"
-          }
-        },
-        "required": [
-          "subject",
-          "draft",
-          "revision",
-          "terms_id",
-          "operation",
-          "position_id",
-          "position_before",
-          "basis",
-          "side",
-          "exit_reason",
-          "name",
-          "leader",
-          "control",
-          "review",
-          "asset",
-          "amount",
-          "quantity",
-          "limit",
-          "fee_ceiling",
-          "available",
-          "minimum",
-          "source_ms",
-          "expires_ms"
-        ],
-        "title": "ProposedOrder",
         "type": "object"
       },
       "ProviderTime": {
@@ -9001,7 +10339,6 @@
             "title": "Environment"
           },
           "live_enabled": {
-            "const": false,
             "title": "Live Enabled",
             "type": "boolean"
           },
@@ -9015,7 +10352,10 @@
             "type": "string"
           },
           "mode": {
-            "const": "shadow",
+            "enum": [
+              "shadow",
+              "live"
+            ],
             "title": "Mode",
             "type": "string"
           },
@@ -9057,7 +10397,7 @@
         "exclusiveMinimum": 0.0,
         "type": "integer"
       },
-      "Recheck": {
+      "ReconcileOrder": {
         "additionalProperties": false,
         "properties": {
           "action": {
@@ -9068,6 +10408,11 @@
           "intent": {
             "format": "uuid",
             "title": "Intent",
+            "type": "string"
+          },
+          "mandate": {
+            "format": "uuid",
+            "title": "Mandate",
             "type": "string"
           },
           "operation": {
@@ -9083,9 +10428,10 @@
           "operation",
           "subject",
           "intent",
-          "action"
+          "action",
+          "mandate"
         ],
-        "title": "Recheck",
+        "title": "ReconcileOrder",
         "type": "object"
       },
       "Recording": {
@@ -9220,6 +10566,18 @@
               }
             ],
             "title": "Source Revision"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "pattern": "^(?:0|[1-9][0-9]{0,5})(?:\\.(?:0|[1-9][0-9]{0,5})){2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
           }
         },
         "required": [
@@ -10073,6 +11431,99 @@
         "title": "ResearchTrial",
         "type": "object"
       },
+      "ResolveAllocation": {
+        "additionalProperties": false,
+        "properties": {
+          "request": {
+            "format": "uuid",
+            "title": "Request",
+            "type": "string"
+          },
+          "subject": {
+            "$ref": "#/components/schemas/Subject"
+          }
+        },
+        "required": [
+          "subject",
+          "request"
+        ],
+        "title": "ResolveAllocation",
+        "type": "object"
+      },
+      "RestrictOrders": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "pause",
+              "stop"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "mandate": {
+            "format": "uuid",
+            "title": "Mandate",
+            "type": "string"
+          },
+          "member": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Member"
+          },
+          "operation": {
+            "format": "uuid",
+            "title": "Operation",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "scope": {
+            "enum": [
+              "account",
+              "strategy",
+              "member"
+            ],
+            "title": "Scope",
+            "type": "string"
+          },
+          "strategy": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strategy"
+          },
+          "subject": {
+            "$ref": "#/components/schemas/Subject"
+          }
+        },
+        "required": [
+          "subject",
+          "mandate",
+          "operation",
+          "action",
+          "scope",
+          "member",
+          "revision"
+        ],
+        "title": "RestrictOrders",
+        "type": "object"
+      },
       "Restriction": {
         "additionalProperties": false,
         "properties": {
@@ -10144,6 +11595,59 @@
           "blocked"
         ],
         "title": "Restriction",
+        "type": "object"
+      },
+      "RetireApproval": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "retire",
+            "title": "Action",
+            "type": "string"
+          },
+          "intent": {
+            "format": "uuid",
+            "title": "Intent",
+            "type": "string"
+          },
+          "mandate": {
+            "format": "uuid",
+            "title": "Mandate",
+            "type": "string"
+          },
+          "subject": {
+            "$ref": "#/components/schemas/Subject"
+          }
+        },
+        "required": [
+          "subject",
+          "mandate",
+          "action",
+          "intent"
+        ],
+        "title": "RetireApproval",
+        "type": "object"
+      },
+      "Retiring": {
+        "additionalProperties": false,
+        "properties": {
+          "mandate": {
+            "format": "uuid",
+            "title": "Mandate",
+            "type": "string"
+          },
+          "revision": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 2147483647.0,
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "mandate",
+          "revision"
+        ],
+        "title": "Retiring",
         "type": "object"
       },
       "Review": {
@@ -10254,6 +11758,30 @@
           "sale_limits"
         ],
         "title": "ReviewRules",
+        "type": "object"
+      },
+      "ReviewTime": {
+        "additionalProperties": false,
+        "properties": {
+          "earliest_ms": {
+            "title": "Earliest Ms",
+            "type": "integer"
+          },
+          "latest_ms": {
+            "title": "Latest Ms",
+            "type": "integer"
+          },
+          "observed_ms": {
+            "title": "Observed Ms",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "earliest_ms",
+          "latest_ms",
+          "observed_ms"
+        ],
+        "title": "ReviewTime",
         "type": "object"
       },
       "ReviewYield": {
@@ -10419,6 +11947,26 @@
             "format": "uuid",
             "title": "Shared Account Id",
             "type": "string"
+          },
+          "weights": {
+            "additionalProperties": {
+              "pattern": "^[0-9]{1,2}(?:\\.[0-9]{1,6})?$",
+              "type": "string"
+            },
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "title": "Weights",
+            "type": "object",
+            "x-setting": {
+              "category": "financial",
+              "default": "Shared pool",
+              "operation": "review and confirm",
+              "owner": "Shared",
+              "scope": "shared simulation",
+              "timing": "At shared start",
+              "unit": "percent of shared cash"
+            }
           }
         },
         "required": [
@@ -10624,32 +12172,27 @@
         "title": "ReviewedReplay",
         "type": "object"
       },
-      "RevisionLink": {
+      "Revision": {
         "additionalProperties": false,
         "properties": {
-          "change": {
-            "enum": [
-              "resolution",
-              "void"
-            ],
-            "title": "Change",
+          "current": {
+            "$ref": "#/components/schemas/Movement"
+          },
+          "observed": {
+            "format": "date-time",
+            "title": "Observed",
             "type": "string"
           },
-          "posting": {
-            "title": "Posting",
-            "type": "integer"
-          },
-          "reference": {
-            "title": "Reference",
-            "type": "string"
+          "prior": {
+            "$ref": "#/components/schemas/Movement"
           }
         },
         "required": [
-          "posting",
-          "reference",
-          "change"
+          "observed",
+          "prior",
+          "current"
         ],
-        "title": "RevisionLink",
+        "title": "Revision",
         "type": "object"
       },
       "Run": {
@@ -11840,6 +13383,114 @@
         "title": "SelectionReceipt",
         "type": "object"
       },
+      "SessionLimit": {
+        "additionalProperties": false,
+        "description": "Expiring operator scope for one wallet session and a finite list of outcomes.",
+        "properties": {
+          "additional": {
+            "items": {
+              "$ref": "#/components/schemas/Instrument"
+            },
+            "maxItems": 7,
+            "minItems": 1,
+            "title": "Additional",
+            "type": "array"
+          },
+          "asset": {
+            "pattern": "^[0-9]{1,78}$",
+            "title": "Asset",
+            "type": "string"
+          },
+          "automatic": {
+            "const": true,
+            "title": "Automatic",
+            "type": "boolean"
+          },
+          "entries": {
+            "maximum": 64.0,
+            "minimum": 1.0,
+            "title": "Entries",
+            "type": "integer"
+          },
+          "expires_ms": {
+            "title": "Expires Ms",
+            "type": "integer"
+          },
+          "generation": {
+            "exclusiveMinimum": 0.0,
+            "title": "Generation",
+            "type": "integer"
+          },
+          "host_intervention": {
+            "title": "Host Intervention",
+            "type": "boolean"
+          },
+          "live": {
+            "const": true,
+            "title": "Live",
+            "type": "boolean"
+          },
+          "mandate": {
+            "format": "uuid",
+            "title": "Mandate",
+            "type": "string"
+          },
+          "manual": {
+            "title": "Manual",
+            "type": "boolean"
+          },
+          "market": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MarketSelection"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "per_order": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Per Order",
+            "type": "string"
+          },
+          "reductions": {
+            "const": true,
+            "title": "Reductions",
+            "type": "boolean"
+          },
+          "route": {
+            "format": "uuid",
+            "title": "Route",
+            "type": "string"
+          },
+          "run": {
+            "format": "uuid",
+            "title": "Run",
+            "type": "string"
+          },
+          "writer": {
+            "format": "uuid",
+            "title": "Writer",
+            "type": "string"
+          }
+        },
+        "required": [
+          "mandate",
+          "run",
+          "writer",
+          "route",
+          "generation",
+          "asset",
+          "manual",
+          "host_intervention",
+          "expires_ms",
+          "entries",
+          "per_order"
+        ],
+        "title": "SessionLimit",
+        "type": "object"
+      },
       "Settings": {
         "additionalProperties": false,
         "properties": {
@@ -11994,31 +13645,93 @@
         "title": "Shortlist",
         "type": "object"
       },
+      "SignIn": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "pattern": "^[0-9a-f]{16}$",
+            "title": "Code",
+            "type": "string"
+          },
+          "installation": {
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Installation",
+            "type": "string"
+          }
+        },
+        "required": [
+          "installation",
+          "code"
+        ],
+        "title": "SignIn",
+        "type": "object"
+      },
       "Signed": {
         "pattern": "^-?[0-9]{1,28}$",
         "type": "string"
       },
-      "SkippedSale": {
+      "SignedIn": {
+        "additionalProperties": false,
+        "properties": {
+          "bearer": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Bearer",
+            "type": "string"
+          },
+          "installation": {
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Installation",
+            "type": "string"
+          },
+          "lifetime": {
+            "const": 3600,
+            "title": "Lifetime",
+            "type": "integer"
+          },
+          "version": {
+            "pattern": "^(?:0|[1-9][0-9]{0,5})(?:\\.(?:0|[1-9][0-9]{0,5})){2}$",
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "installation",
+          "bearer",
+          "lifetime"
+        ],
+        "title": "SignedIn",
+        "type": "object"
+      },
+      "SignedOut": {
+        "additionalProperties": false,
+        "properties": {
+          "signed_out": {
+            "const": true,
+            "title": "Signed Out",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "signed_out"
+        ],
+        "title": "SignedOut",
+        "type": "object"
+      },
+      "SkippedCopy": {
         "additionalProperties": false,
         "properties": {
           "action": {
             "title": "Action",
             "type": "string"
           },
-          "before": {
-            "title": "Before",
+          "member": {
+            "format": "uuid",
+            "title": "Member",
             "type": "string"
-          },
-          "posting": {
-            "title": "Posting",
-            "type": "integer"
           },
           "reason": {
             "title": "Reason",
-            "type": "string"
-          },
-          "sold": {
-            "title": "Sold",
             "type": "string"
           },
           "source_ms": {
@@ -12027,14 +13740,12 @@
           }
         },
         "required": [
-          "posting",
-          "source_ms",
+          "member",
           "action",
-          "sold",
-          "before",
+          "source_ms",
           "reason"
         ],
-        "title": "SkippedSale",
+        "title": "SkippedCopy",
         "type": "object"
       },
       "SourceClock": {
@@ -13826,6 +15537,150 @@
         "title": "Track",
         "type": "object"
       },
+      "TradeLeg": {
+        "additionalProperties": false,
+        "properties": {
+          "asset": {
+            "pattern": "^[0-9]{1,78}$",
+            "title": "Asset",
+            "type": "string"
+          },
+          "condition": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Condition"
+          },
+          "fee_rate_bps": {
+            "anyOf": [
+              {
+                "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fee Rate Bps"
+          },
+          "matched": {
+            "format": "date-time",
+            "title": "Matched",
+            "type": "string"
+          },
+          "order": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Order",
+            "type": "string"
+          },
+          "outside": {
+            "anyOf": [
+              {
+                "const": "resting_maker",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outside"
+          },
+          "price": {
+            "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+            "title": "Price",
+            "type": "string"
+          },
+          "receipt": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CopyLink"
+              },
+              {
+                "$ref": "#/components/schemas/ManualLink"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Receipt"
+          },
+          "role": {
+            "enum": [
+              "MAKER",
+              "TAKER"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "shares": {
+            "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+            "title": "Shares",
+            "type": "string"
+          },
+          "side": {
+            "enum": [
+              "BUY",
+              "SELL"
+            ],
+            "title": "Side",
+            "type": "string"
+          },
+          "state": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "State",
+            "type": "string"
+          },
+          "trade": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Trade",
+            "type": "string"
+          },
+          "transaction": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Transaction"
+          },
+          "updated": {
+            "format": "date-time",
+            "title": "Updated",
+            "type": "string"
+          }
+        },
+        "required": [
+          "trade",
+          "order",
+          "transaction",
+          "role",
+          "state",
+          "asset",
+          "side",
+          "price",
+          "shares",
+          "matched",
+          "updated",
+          "fee_rate_bps"
+        ],
+        "title": "TradeLeg",
+        "type": "object"
+      },
       "TradingProfile": {
         "additionalProperties": false,
         "properties": {
@@ -14165,6 +16020,16 @@
       "Unconfigured": {
         "additionalProperties": false,
         "properties": {
+          "channel": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Channel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "phase": {
             "const": "unconfigured",
             "title": "Phase",
@@ -14236,7 +16101,6 @@
             "type": "string"
           },
           "live_enabled": {
-            "const": false,
             "title": "Live Enabled",
             "type": "boolean"
           },
@@ -14250,7 +16114,10 @@
             "type": "string"
           },
           "mode": {
-            "const": "shadow",
+            "enum": [
+              "shadow",
+              "live"
+            ],
             "title": "Mode",
             "type": "string"
           },
@@ -14503,6 +16370,46 @@
         "title": "WalletInventory",
         "type": "object"
       },
+      "WeightedSelection": {
+        "additionalProperties": false,
+        "properties": {
+          "draft": {
+            "format": "uuid",
+            "title": "Draft",
+            "type": "string"
+          },
+          "leader": {
+            "pattern": "^0x[0-9a-fA-F]{40}$",
+            "title": "Leader",
+            "type": "string"
+          },
+          "revision": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 2147483647.0,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "terms": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Terms",
+            "type": "string"
+          },
+          "weight": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Weight",
+            "type": "string"
+          }
+        },
+        "required": [
+          "draft",
+          "terms",
+          "revision",
+          "leader",
+          "weight"
+        ],
+        "title": "WeightedSelection",
+        "type": "object"
+      },
       "WorkedEntry": {
         "additionalProperties": false,
         "properties": {
@@ -14661,245 +16568,6 @@
   },
   "openapi": "3.1.0",
   "paths": {
-    "/api/account-activity": {
-      "post": {
-        "operationId": "accountActivity",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/Subject"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Activity"
-                }
-              }
-            },
-            "description": "Successful Response",
-            "headers": {
-              "X-PolySia-Reference": {
-                "$ref": "#/components/headers/Reference"
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/Problem400"
-          },
-          "403": {
-            "$ref": "#/components/responses/Problem403"
-          },
-          "404": {
-            "$ref": "#/components/responses/Problem404"
-          },
-          "405": {
-            "$ref": "#/components/responses/Problem405"
-          },
-          "408": {
-            "$ref": "#/components/responses/Problem408"
-          },
-          "409": {
-            "$ref": "#/components/responses/Problem409"
-          },
-          "413": {
-            "$ref": "#/components/responses/Problem413"
-          },
-          "414": {
-            "$ref": "#/components/responses/Problem414"
-          },
-          "415": {
-            "$ref": "#/components/responses/Problem415"
-          },
-          "500": {
-            "$ref": "#/components/responses/Problem500"
-          },
-          "502": {
-            "$ref": "#/components/responses/Problem502"
-          },
-          "503": {
-            "$ref": "#/components/responses/Problem503"
-          }
-        },
-        "summary": "Activity",
-        "tags": [
-          "Accounts",
-          "Browser"
-        ],
-        "x-access": "same-origin",
-        "x-effect": "private-read"
-      }
-    },
-    "/api/account-command": {
-      "post": {
-        "operationId": "accountCommand",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "anyOf": [
-                  {
-                    "$ref": "#/components/schemas/Approval"
-                  },
-                  {
-                    "$ref": "#/components/schemas/Intervention"
-                  },
-                  {
-                    "$ref": "#/components/schemas/Recheck"
-                  },
-                  {
-                    "$ref": "#/components/schemas/Cancel"
-                  }
-                ],
-                "title": "Body"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Activity"
-                }
-              }
-            },
-            "description": "Successful Response",
-            "headers": {
-              "X-PolySia-Reference": {
-                "$ref": "#/components/headers/Reference"
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/Problem400"
-          },
-          "403": {
-            "$ref": "#/components/responses/Problem403"
-          },
-          "404": {
-            "$ref": "#/components/responses/Problem404"
-          },
-          "405": {
-            "$ref": "#/components/responses/Problem405"
-          },
-          "408": {
-            "$ref": "#/components/responses/Problem408"
-          },
-          "409": {
-            "$ref": "#/components/responses/Problem409"
-          },
-          "413": {
-            "$ref": "#/components/responses/Problem413"
-          },
-          "414": {
-            "$ref": "#/components/responses/Problem414"
-          },
-          "415": {
-            "$ref": "#/components/responses/Problem415"
-          },
-          "500": {
-            "$ref": "#/components/responses/Problem500"
-          },
-          "502": {
-            "$ref": "#/components/responses/Problem502"
-          },
-          "503": {
-            "$ref": "#/components/responses/Problem503"
-          }
-        },
-        "summary": "Command",
-        "tags": [
-          "Accounts",
-          "Browser"
-        ],
-        "x-access": "same-origin",
-        "x-effect": "save"
-      }
-    },
-    "/api/account-proposal": {
-      "post": {
-        "operationId": "accountProposal",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/Exercise"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProposedOrder"
-                }
-              }
-            },
-            "description": "Successful Response",
-            "headers": {
-              "X-PolySia-Reference": {
-                "$ref": "#/components/headers/Reference"
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/Problem400"
-          },
-          "403": {
-            "$ref": "#/components/responses/Problem403"
-          },
-          "404": {
-            "$ref": "#/components/responses/Problem404"
-          },
-          "405": {
-            "$ref": "#/components/responses/Problem405"
-          },
-          "408": {
-            "$ref": "#/components/responses/Problem408"
-          },
-          "409": {
-            "$ref": "#/components/responses/Problem409"
-          },
-          "413": {
-            "$ref": "#/components/responses/Problem413"
-          },
-          "414": {
-            "$ref": "#/components/responses/Problem414"
-          },
-          "415": {
-            "$ref": "#/components/responses/Problem415"
-          },
-          "500": {
-            "$ref": "#/components/responses/Problem500"
-          },
-          "502": {
-            "$ref": "#/components/responses/Problem502"
-          },
-          "503": {
-            "$ref": "#/components/responses/Problem503"
-          }
-        },
-        "summary": "Review",
-        "tags": [
-          "Accounts",
-          "Browser"
-        ],
-        "x-access": "same-origin",
-        "x-effect": "private-read"
-      }
-    },
     "/api/account-section": {
       "post": {
         "operationId": "accountSection",
@@ -15048,6 +16716,384 @@
         ],
         "x-access": "same-origin",
         "x-effect": "activate"
+      }
+    },
+    "/api/allocation-confirm": {
+      "post": {
+        "operationId": "confirmAllocation",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmAllocation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Activated"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-PolySia-Reference": {
+                "$ref": "#/components/headers/Reference"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "414": {
+            "$ref": "#/components/responses/Problem414"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Problem502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "Confirm Allocation",
+        "tags": [
+          "Accounts",
+          "Browser"
+        ],
+        "x-access": "same-origin",
+        "x-body-limit": 8192,
+        "x-effect": "save"
+      }
+    },
+    "/api/allocation-resolve": {
+      "post": {
+        "operationId": "resolveAllocation",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolveAllocation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AllocationOutcome"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-PolySia-Reference": {
+                "$ref": "#/components/headers/Reference"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "414": {
+            "$ref": "#/components/responses/Problem414"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Problem502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "Resolve Allocation",
+        "tags": [
+          "Accounts",
+          "Browser"
+        ],
+        "x-access": "same-origin",
+        "x-effect": "save"
+      }
+    },
+    "/api/allocation-result": {
+      "post": {
+        "operationId": "allocationResult",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Subject"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AllocationResult"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-PolySia-Reference": {
+                "$ref": "#/components/headers/Reference"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "414": {
+            "$ref": "#/components/responses/Problem414"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Problem502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "Allocation Result",
+        "tags": [
+          "Accounts",
+          "Browser"
+        ],
+        "x-access": "same-origin",
+        "x-effect": "private-read"
+      }
+    },
+    "/api/allocation-review": {
+      "post": {
+        "operationId": "allocationReview",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AllocationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AllocationReview"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-PolySia-Reference": {
+                "$ref": "#/components/headers/Reference"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "414": {
+            "$ref": "#/components/responses/Problem414"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Problem502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "Allocation Review",
+        "tags": [
+          "Accounts",
+          "Browser"
+        ],
+        "x-access": "same-origin",
+        "x-body-limit": 8192,
+        "x-effect": "private-read"
+      }
+    },
+    "/api/connect-account": {
+      "post": {
+        "operationId": "connectAccount",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExistingAccount"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionReceipt"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-PolySia-Reference": {
+                "$ref": "#/components/headers/Reference"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "414": {
+            "$ref": "#/components/responses/Problem414"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Problem502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "Enroll",
+        "tags": [
+          "Accounts",
+          "Browser"
+        ],
+        "x-access": "same-origin",
+        "x-body-limit": 1024,
+        "x-effect": "save"
       }
     },
     "/api/connection": {
@@ -17243,6 +19289,385 @@
         "x-effect": "read"
       }
     },
+    "/api/order-approve": {
+      "post": {
+        "operationId": "orderApprove",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrderApproval"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderBook"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-PolySia-Reference": {
+                "$ref": "#/components/headers/Reference"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "414": {
+            "$ref": "#/components/responses/Problem414"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Problem502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "Approve Order",
+        "tags": [
+          "Accounts",
+          "Browser"
+        ],
+        "x-access": "same-origin",
+        "x-effect": "save"
+      }
+    },
+    "/api/order-attention": {
+      "get": {
+        "operationId": "orderAttention",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderAttention"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-PolySia-Reference": {
+                "$ref": "#/components/headers/Reference"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "414": {
+            "$ref": "#/components/responses/Problem414"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Problem502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "Order Attention",
+        "tags": [
+          "Accounts",
+          "Browser"
+        ],
+        "x-access": "loopback",
+        "x-effect": "read"
+      }
+    },
+    "/api/order-control": {
+      "post": {
+        "operationId": "orderControl",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/RestrictOrders"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ReconcileOrder"
+                  },
+                  {
+                    "$ref": "#/components/schemas/RetireApproval"
+                  },
+                  {
+                    "$ref": "#/components/schemas/CancelOrder"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderBook"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-PolySia-Reference": {
+                "$ref": "#/components/headers/Reference"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "414": {
+            "$ref": "#/components/responses/Problem414"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Problem502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "Control Order",
+        "tags": [
+          "Accounts",
+          "Browser"
+        ],
+        "x-access": "same-origin",
+        "x-effect": "save"
+      }
+    },
+    "/api/order-review": {
+      "post": {
+        "operationId": "orderReview",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrderRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderReview"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-PolySia-Reference": {
+                "$ref": "#/components/headers/Reference"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "414": {
+            "$ref": "#/components/responses/Problem414"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Problem502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "Order Review",
+        "tags": [
+          "Accounts",
+          "Browser"
+        ],
+        "x-access": "same-origin",
+        "x-effect": "private-read"
+      }
+    },
+    "/api/orders": {
+      "post": {
+        "operationId": "orders",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Subject"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderBook"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-PolySia-Reference": {
+                "$ref": "#/components/headers/Reference"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "414": {
+            "$ref": "#/components/responses/Problem414"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Problem502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "Order Book",
+        "tags": [
+          "Accounts",
+          "Browser"
+        ],
+        "x-access": "same-origin",
+        "x-effect": "private-read"
+      }
+    },
     "/api/pause": {
       "post": {
         "operationId": "pause",
@@ -18829,6 +21254,146 @@
           "Browser"
         ],
         "x-access": "same-origin",
+        "x-effect": "save"
+      }
+    },
+    "/api/sign-in": {
+      "post": {
+        "operationId": "signIn",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignedIn"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-PolySia-Reference": {
+                "$ref": "#/components/headers/Reference"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "414": {
+            "$ref": "#/components/responses/Problem414"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Problem502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "Sign In",
+        "tags": [
+          "Browser"
+        ],
+        "x-access": "same-origin",
+        "x-body-limit": 256,
+        "x-effect": "save"
+      }
+    },
+    "/api/sign-out": {
+      "post": {
+        "operationId": "signOut",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignedOut"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-PolySia-Reference": {
+                "$ref": "#/components/headers/Reference"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "414": {
+            "$ref": "#/components/responses/Problem414"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Problem502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "Sign Out",
+        "tags": [
+          "Browser"
+        ],
+        "x-access": "same-origin",
+        "x-body-limit": 0,
         "x-effect": "save"
       }
     },

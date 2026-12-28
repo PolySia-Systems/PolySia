@@ -373,6 +373,15 @@ function Detail({ id, activity }: { id: string; activity: ControlActivity }) {
             {independentStatus(now)} ·{" "}
             {state.last_poll_ms ? "Last poll " + utc(state.last_poll_ms) : "No poll on record"}
           </p>
+          {config.source === "public" && state.supervised && !("period" in report) && (
+            <p className="mt-1">
+              {!state.last_poll_ms
+                ? "No observation verified yet. Check the reader in Operations if the first poll is overdue."
+                : state.gap || state.interrupted_ms !== undefined
+                  ? "Coverage is incomplete. Check the journal and the reader before resuming."
+                  : "This is the last completed read. Check the reader in Operations if the time stops advancing."}
+            </p>
+          )}
         </div>
       </Card>
       {!("period" in report) && (

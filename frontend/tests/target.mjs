@@ -1,5 +1,6 @@
-import { accessSync, constants, lstatSync, readFileSync } from "node:fs"
-import { dirname, isAbsolute } from "node:path"
+import { accessSync, constants, lstatSync, readFileSync, mkdtempSync, rmdirSync } from "node:fs"
+import { dirname, isAbsolute, join } from "node:path"
+import { tmpdir } from "node:os"
 import { verifyOrigin } from "../../tests/host/verify-target.js"
 
 export function verifyReplay(env) {
@@ -36,8 +37,15 @@ export default async function checkTarget() {
   const installed = process.env.POLYSIA_TEST_URL
   if (process.env.POLYSIA_TEST_EFFECTS === "1" && !installed)
     throw new Error("Installed effects require a verified QA origin")
-  if (installed) await verifyOrigin(installed)
-  else if (process.env.POLYSIA_TEST_REVISION || process.env.GITHUB_ACTIONS) {
+  if (installed) {
+    await verifyOrigin(installed)
+    if (process.env.POLYSIA_TEST_FIXTURE) return
+    // A console issues one outstanding challenge per installation. Serialize only
+    // sign-in across workers. The directory never contains credentials or sessions.
+    const directory = mkdtempSync(join(tmpdir(), "polysia-owner-"))
+    process.env.POLYSIA_TEST_ENTRY = directory
+    return () => rmdirSync(directory)
+  } else if (process.env.POLYSIA_TEST_REVISION || process.env.GITHUB_ACTIONS) {
     throw new Error("Missing installed QA target")
   }
 }

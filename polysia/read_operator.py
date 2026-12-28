@@ -14,7 +14,7 @@ from pydantic import ValidationError
 
 from polysia import read_limits as limits
 from polysia.errors import WorkspaceError
-from polysia.foundation import validate_mode
+from polysia.foundation import require_nontrading
 
 MARKER = Path("/tmp/polysia-read-operator")
 DURATION = 300
@@ -57,7 +57,7 @@ def main():
     parser.add_argument("--reference", help="Operation UUID from preview.")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
-    validate_mode()
+    require_nontrading()
     state = limits.inspect(host)
     action = args.action
     if action == "authorize":

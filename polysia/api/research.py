@@ -3,7 +3,7 @@
 from functools import partial
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Header, Query
+from fastapi import APIRouter, Depends, Header, Query, Request
 
 from polysia import (
     discovery_detail,
@@ -127,8 +127,15 @@ def entry_example(body: m.EntryExample):
 
 
 @router.post("/preview", **operation("preview", "preview", response_model=m.Preview))
-def preview(body: DraftCreate | DraftEdit):
-    return drafts.preview(body)
+def preview(request: Request, body: DraftCreate | DraftEdit):
+    result = drafts.preview(body)
+    venue = getattr(request.app.state, "order_host", None)
+    if venue and (review := result.get("live")):
+        from polysia.api.accounts import eligible_wallet
+        account = eligible_wallet(request.app.state.account_peer, venue, body.id, review["terms_id"])
+        if account:
+            review.update(account=account,decision="review_existing")
+    return result
 
 
 @router.get("/draft-receipt", **operation("draftReceipt", response_model=m.DraftResult))

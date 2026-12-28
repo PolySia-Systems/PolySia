@@ -65,7 +65,7 @@ function Opening() {
   )
   return loading
 }
-export function App() {
+export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
   const settings = usePreferences()
   const appearance = useTabAppearance(settings.data)
   const { entry, push, back } = useLocation()
@@ -104,9 +104,12 @@ export function App() {
   const { run, target } = current
   const origin = destinations.find((d) => d.id === previousVisit?.route && d.id !== route)?.label
   const [visited, setVisited] = useState(active)
+  const [reviewWallet, setReviewWallet] = useState<string>()
   // A review can outlive its destination. Back may reopen it during a reconnect.
   const restoring = useWorkspaceReturn(visited.builder || visited.wallets)
   const shield = restoring.state !== "ready"
+  const accountVisible = wallets && restoring.state !== "checking"
+  const researchReady = !!settings.data && !settings.isError && !shield
   if (!visited[route]) setVisited({ ...visited, [route]: true })
   useLayoutEffect(() => {
     document.title = (destinations.find((d) => d.id === route)?.label ?? "Workspace") + " · PolySia"
@@ -198,6 +201,7 @@ export function App() {
       {shield &&
         !independent &&
         !operations &&
+        !accountVisible &&
         !shared &&
         (restoring.state instanceof Error ? (
           <ReadFailure error={restoring.state} retry={restoring.check} />
@@ -226,6 +230,7 @@ export function App() {
       {!settings.data &&
         !operations &&
         !independent &&
+        !wallets &&
         (settings.isPending ? (
           <Opening />
         ) : (
@@ -260,21 +265,36 @@ export function App() {
           />
         </Surface>
       )}
+      {(visited.wallets || wallets) && (
+        <Surface active={accountVisible}>
+          <Wallets
+            active={accountVisible}
+            accountEntry={previousVisit?.anchor === "connect-account"}
+            reviewWallet={previousVisit?.anchor === "account-orders" ? reviewWallet : undefined}
+            resume={() => navigate("wallets")}
+            build={researchReady ? open : undefined}
+            visit={key}
+            anchor={current.anchor}
+            directory={current.directory}
+            remember={saveDirectory}
+          />
+        </Surface>
+      )}
+      {accountVisible && !researchReady && !settings.isPending && (
+        <div className="mt-4">
+          <p>Research is unavailable. Account access is checked separately.</p>
+          <ReadFailure
+            error={
+              restoring.state instanceof Error
+                ? restoring.state
+                : (settings.error ?? new Error("Check saved research again."))
+            }
+            retry={shield ? restoring.check : () => settings.refetch()}
+          />
+        </div>
+      )}
       {settings.data && (
         <>
-          {(visited.wallets || wallets) && (
-            <Surface active={wallets && !shield}>
-              <Wallets
-                active={wallets && !shield}
-                resume={() => navigate("wallets")}
-                build={open}
-                visit={key}
-                anchor={current.anchor}
-                directory={current.directory}
-                remember={saveDirectory}
-              />
-            </Surface>
-          )}
           {(visited.settings || preferences) && (
             <Surface active={preferences && !shield}>
               <Settings
@@ -288,6 +308,9 @@ export function App() {
           {(visited.discovery || discovering) && (
             <Surface active={discovering && !shield}>
               <Discovery
+                connectAccount={
+                  signedIn ? () => navigate("wallets", undefined, "connect-account") : undefined
+                }
                 startBudget={() => navigate("builder")}
                 startWallet={() => navigate("wallets")}
                 resume={() => navigate(home)}
@@ -318,6 +341,10 @@ export function App() {
               rememberEditor={building && !shield ? rememberEditor : undefined}
             >
               <Builder
+                reviewAccount={(wallet: string) => {
+                  setReviewWallet(wallet)
+                  navigate("wallets", undefined, wallet ? "account-orders" : "connect-account")
+                }}
                 zone={settings.data.zone}
                 resume={() => navigate("builder")}
                 unavailable={!!current.expired}

@@ -10,6 +10,7 @@ GET /api/joint-period
 GET /api/joint-report
 GET /api/joint-source
 GET /api/market-rules
+GET /api/order-attention
 GET /api/read-limits
 GET /api/release-status
 GET /api/resolve-wallet
@@ -24,11 +25,13 @@ GET /api/watch-view
 GET /api/watched
 GET /api/workspace
 GET /health
-POST /api/account-activity
-POST /api/account-command
-POST /api/account-proposal
 POST /api/account-section
 POST /api/activate
+POST /api/allocation-confirm
+POST /api/allocation-resolve
+POST /api/allocation-result
+POST /api/allocation-review
+POST /api/connect-account
 POST /api/connection
 POST /api/draft
 POST /api/entry-example
@@ -42,6 +45,10 @@ POST /api/joint-start
 POST /api/joint-step
 POST /api/joint-supervise
 POST /api/joint-unsupervise
+POST /api/order-approve
+POST /api/order-control
+POST /api/order-review
+POST /api/orders
 POST /api/pause
 POST /api/preview
 POST /api/read-apply
@@ -54,6 +61,8 @@ POST /api/selection
 POST /api/selection-budget
 POST /api/selection-edit
 POST /api/settings
+POST /api/sign-in
+POST /api/sign-out
 POST /api/supervise
 POST /api/unsupervise
 POST /api/unwatch

@@ -1,5 +1,6 @@
+import { sampleRead } from "./owner.ts"
 import { sample } from "./observations.ts"
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Page } from "./owner.ts"
 import { destinations, type Destination } from "../src/app/destinations.js"
 
 type Exercise = (page: Page) => Promise<void>
@@ -8,7 +9,7 @@ type Task = { title: string; exercise: Exercise }
 export async function sampleBoard(page: Page) {
   await page.route("**/api/explore-board?*", async (route) => {
     const url = new URL(route.request().url())
-    const response = await page.request.get(sample + url.pathname + url.search)
+    const response = await sampleRead(page, sample + url.pathname + url.search)
     await route.fulfill({ response })
   })
 }
@@ -21,7 +22,9 @@ export function checkDestinations<T extends Partial<Record<Destination, Task>>>(
   for (const { id, label } of destinations) {
     const task = tasks[id]
     if (!task) continue
-    test(label + " · populated decision and recovery", async ({ page }) => {
+    // Keep the wallet exercise's reviewed identity as its destination becomes Accounts.
+    const subject = id === "wallets" ? "Wallets" : label
+    test(subject + " · populated decision and recovery", async ({ page }) => {
       await page.setViewportSize({ width: 1280, height: 720 })
       const effects: string[] = []
       page.on("request", (r) => {
@@ -264,63 +267,28 @@ export async function accountFixture(page: Page) {
     verified_at: "2026-12-14T00:00:03Z",
     lifetime: crypto.randomUUID(),
     accounts: [account],
-    exercises: [] as string[],
   }
   await page.route("**/api/joint-list", (r) =>
     r.fulfill({ json: { accounts: [], next_cursor: null } })
   )
   const commands: { action: string; operation: string }[] = []
-  const protection = {
-    control: 1,
-    paused: false,
-    stopped: false,
-    last_control: null as string | null,
-  }
-  await page.route("**/api/account-command", (r) => {
+  await page.route("**/api/order-control", (r) => {
     commands.push(r.request().postDataJSON())
     return r.abort("connectionreset")
   })
-  await page.route("**/api/account-activity", (r) =>
-    r.fulfill({
-      json: {
-        ...r.request().postDataJSON(),
-        ...protection,
-        mode: "live",
-        environment: "isolated",
-        report_version: 1,
-        engine_loaded: true,
-        can_control: true,
-        can_increase: false,
-        can_reduce: false,
-        can_cancel: false,
-        can_reconcile: true,
-        writer: true,
-        generation: 1,
-        through: 1,
-        host_target: account.operation,
-        currency: "pUSD",
-        assets: ["8090"],
-        strategies: {},
-        orders: [],
-        account_usd: null,
-        committed: "0.000000",
-        maximum: "4.600000",
-        remaining: "4.600000",
-        progress: { latest: null, oldest: null, outstanding: 0 },
-      },
-    })
-  )
   const reads: string[] = []
   const state = { restored: false, book: "buys", historyAge: 0 }
   await page.route("**/api/watched", (r) => r.fulfill({ json: { wallets: [] } }))
   await page.route("**/api/connections", (r) => r.fulfill({ json: scope }))
   await page.route("**/api/account-section", async (r) => {
     const query = r.request().postDataJSON()
+    const subject = scope.accounts.find((item) => item.wallet === query.wallet)!
+    expect(subject).toBeDefined()
     expect(query).toMatchObject({
       lifetime: scope.lifetime,
-      wallet: account.wallet,
-      session: account.session,
-      revision: account.revision,
+      wallet: subject.wallet,
+      session: subject.session,
+      revision: subject.revision,
     })
     const { book, restored, historyAge } = state
     reads.push(query.section)
@@ -341,8 +309,8 @@ export async function accountFixture(page: Page) {
         history_count: query.section === "history" ? 12 : null,
         source: funds
           ? {
-              wallet: account.wallet,
-              session: account.session,
+              wallet: subject.wallet,
+              session: subject.session,
               currency: "pUSD",
               cash: "150.00",
               reserved: book === "buys" ? "23.80" : "0.00",
@@ -366,13 +334,13 @@ export async function accountFixture(page: Page) {
       },
     })
   })
-  return { scope, account, commands, protection, state, reads }
+  return { scope, account, commands, state, reads }
 }
 
 export async function interruptedHistory(page: Page, name: string) {
   const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true })
-  const { scope, account, commands, protection, state, reads } = await accountFixture(page)
-  await page.getByRole("link", { name: "Wallets", exact: true }).click()
+  const { state, reads } = await accountFixture(page)
+  await page.getByRole("link", { name: "Accounts", exact: true }).click()
   await button(page, "Check account access").click()
   const cash = page.getByRole("group", { name: "Available cash in pUSD" })
   await expect(cash).toHaveText("126.20 pUSD")
@@ -454,102 +422,6 @@ export async function interruptedHistory(page: Page, name: string) {
     }
     await button(page, "Hide account details").click()
   }
-  scope.exercises.push(account.wallet)
-  await button(page, "Check account access").click()
-  const activity = page.getByRole("region", { name: "Strategy activity" })
-  const pause = button(page, "Pause new entries")
-  const stop = button(page, "Stop this exercise")
-  await pause.press("Enter")
-  await expect(activity).toContainText(/unconfirmed/)
-  const recovery = button(page, "Check activity")
-  await expect(recovery).toBeFocused()
-  await expect(recovery).toBeInViewport({ ratio: 1 })
-  const first = commands[0].operation
-  await expect(activity).toContainText(first)
-  await page.getByRole("link", { name: "Settings", exact: true }).click()
-  await page.goBack()
-  await expect(activity).toContainText(first)
-  await expect(recovery).toBeFocused()
-  await expect(recovery).toBeInViewport({ ratio: 1 })
-  await expect(activity.getByText(first, { exact: true })).toBeInViewport({ ratio: 1 })
-  await expect(pause).toBeEnabled()
-  await expect(stop).toBeEnabled()
-  expect(commands).toHaveLength(1)
-  await page.setViewportSize({ width: 390, height: 844 })
-  await stop.click()
-  await expect.poll(() => commands.length).toBe(2)
-  const second = commands[1].operation
-  await expect(activity).toContainText(second)
-  await expect(activity).toContainText(first)
-  await expect(recovery).toBeFocused()
-  for (const target of [
-    activity.getByText(/Isolated exercise · No real funds/),
-    activity.locator("code").filter({ hasText: account.wallet }).first(),
-    activity.getByText(first, { exact: true }),
-    activity.getByText(second, { exact: true }),
-    recovery,
-  ]) {
-    await expect(target).toBeInViewport({ ratio: 1 })
-    expect(
-      await target.evaluate((el) => {
-        const r = el.getBoundingClientRect()
-        return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
-      })
-    ).toBe(true)
-  }
-  await page.setViewportSize({ width: 1280, height: 720 })
-  await button(page, "Hide account details").click()
-  await button(page, "Check account access").click()
-  await expect(pause).toBeEnabled()
-  await expect(activity).toContainText(second)
-  await expect(activity).toContainText(first)
-  await page.evaluate(() =>
-    window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }))
-  )
-  await expect(activity).toHaveCount(0)
-  await page.evaluate(() =>
-    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }))
-  )
-  await expect(activity).toContainText(first)
-  await expect(activity).toContainText(second)
-  Object.assign(protection, { paused: true, stopped: true, control: 2, last_control: first })
-  await button(page, "Check activity").click()
-  await expect(activity).toContainText("Live exercise · Stopped")
-  await expect(activity).not.toContainText("Verified by account readback")
-  protection.last_control = second
-  await button(page, "Check activity").click()
-  await expect(activity).toContainText("Verified by account readback · stop")
-  await expect(activity).toContainText("Pause unconfirmed")
-  await expect(activity).toContainText(first)
-  await expect(activity).toContainText("0 unresolved orders")
-  await expect(stop).toHaveCount(0)
-  expect(commands.map((c) => c.action)).toEqual(["pause", "stop"])
-  const older = Promise.withResolvers<void>(),
-    finish = Promise.withResolvers<void>()
-  await page.route(
-    "**/api/account-activity",
-    async (route) => {
-      older.resolve()
-      await finish.promise
-      await route.fallback()
-    },
-    { times: 1 }
-  )
-  await button(page, "Check activity").click()
-  await older.promise
-  await button(page, "Hide account details").click()
-  await page.route("**/api/connections", (r) => r.fulfill({ status: 403 }), { times: 1 })
-  await button(page, "Check account access").click()
-  await expect(page.getByText(/Access denied/)).toBeVisible()
-  await expect(activity).toHaveCount(0)
-  await button(page, "Hide account details").click()
-  account.session = crypto.randomUUID()
-  await button(page, "Check account access").click()
-  await expect(activity).toContainText("Live exercise · Stopped")
-  finish.resolve()
-  await expect(activity).not.toContainText(first)
-  expect(commands).toHaveLength(2)
-  await expect(activity).not.toContainText("Verified by account readback")
   await button(page, "Review draft save").click()
   await expect(button(page, "Check saved draft")).toBeFocused()
 }

@@ -11,7 +11,7 @@ import {
 export const destinations = [
   { id: "discovery", group: "Research", label: "Discovery", Icon: Compass },
   { id: "library", group: "Research", label: "Library", Icon: BookMarked },
-  { id: "wallets", group: "Research", label: "Wallets", Icon: Wallet },
+  { id: "wallets", group: "Research", label: "Accounts", Icon: Wallet },
   { id: "builder", group: "Research", label: "Builder", Icon: DraftingCompass },
   { id: "independent", group: "Simulations", label: "Independent", Icon: Activity },
   { id: "shared", group: "Simulations", label: "Forward & Replay", Icon: Layers },

@@ -1,6 +1,7 @@
+import { sampleRead } from "./owner.ts"
 import rules from "../src/generated/entry.json" with { type: "json" }
 import { sample, unknownShortlist, standingFacts, rejection } from "./observations.ts"
-import { test, expect } from "@playwright/test"
+import { test, expect } from "./owner.ts"
 import { AxeBuilder } from "@axe-core/playwright"
 import type { WorkspaceResponse as Workspace } from "../src/generated/api/types.gen.ts"
 import type { ExploreBoardResponse as Board } from "../src/generated/api/types.gen.ts"
@@ -11,7 +12,7 @@ test("ordered cross-page picks, explicit standing, denied save and lost reply UI
   page,
   context,
 }, info) => {
-  const snapshot: Workspace = await (await page.request.get(sample + "/api/workspace")).json()
+  const snapshot: Workspace = await (await sampleRead(page, sample + "/api/workspace")).json()
   const pages: Board[] = []
   let writes = 0,
     assessments = 0

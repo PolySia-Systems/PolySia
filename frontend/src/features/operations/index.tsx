@@ -130,11 +130,18 @@ export default function Operations({
         <div className="grid gap-5 text-sm min-w-0 content-start">
           <Card as="section" className="grid gap-2 p-5">
             <h2>
-              {health && !s.health.error && !s.moved ? "Shadow · Live disabled" : "Mode unverified"}
+              {health && !s.health.error && !s.moved
+                ? health.live_enabled
+                  ? "Live available · Check account permissions"
+                  : health.mode === "live"
+                    ? "Live held · Verify the host and release"
+                    : "Shadow · Live disabled"
+                : "Mode unverified"}
             </h2>
             <p>
               {s.health.error ? "Last known revision" : "Running revision"} ·{" "}
               <bdi>{health?.release.source_revision?.slice(0, 12) ?? "Unknown"}</bdi>
+              {health?.release.version && <> · v{health.release.version}</>}
             </p>
             {health && (
               <>
@@ -163,7 +170,7 @@ export default function Operations({
                 Account controls require separate access. Check open commitments before stopping a
                 service.
               </p>
-              <a {...wallets}>Review controls in Wallets</a>
+              {!s.moved && <a {...wallets}>Review controls in Accounts</a>}
             </div>
           </Card>
           <section className="grid gap-3">

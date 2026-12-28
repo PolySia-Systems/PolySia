@@ -4,9 +4,12 @@ import { defineConfig } from "@playwright/test"
 
 const installed = process.env.POLYSIA_TEST_URL
 const effects = process.env.POLYSIA_TEST_EFFECTS === "1"
-const mode = process.env.POLYSIA_TEST_SHADOW !== "1"
-  ? "research"
-  : process.env.POLYSIA_TEST_FIXTURE ? "execution" : "shadow"
+const mode =
+  process.env.POLYSIA_TEST_SHADOW !== "1"
+    ? "research"
+    : process.env.POLYSIA_TEST_FIXTURE
+      ? "execution"
+      : "shadow"
 export default defineConfig({
   testDir: "./tests",
   ...(effects
@@ -27,7 +30,8 @@ export default defineConfig({
     baseURL: installed || sample,
     viewport: { width: 1440, height: 980 },
     serviceWorkers: "block",
-    trace: process.env.GITHUB_ACTIONS && !effects ? "retain-on-failure" : "off",
+    // Installed contexts carry an ephemeral owner session in their request headers.
+    trace: process.env.GITHUB_ACTIONS && !effects && !installed ? "retain-on-failure" : "off",
   },
   webServer:
     effects || process.env.POLYSIA_SAMPLE_CONTAINER
@@ -36,7 +40,8 @@ export default defineConfig({
           cwd: "..",
           command:
             (process.platform === "win32" ? "python" : "python3") +
-            " -B -m tests.discovery_preview --port " + new URL(sample).port,
+            " -B -m tests.discovery_preview --port " +
+            new URL(sample).port,
           url: sample,
           reuseExistingServer: false,
         },

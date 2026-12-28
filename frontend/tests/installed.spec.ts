@@ -501,11 +501,11 @@ test("ordered research survives a denied save and a committed create with a lost
   })
   await page.setViewportSize({ width: 1440, height: 1000 })
   await page.getByRole("link", { name: "Discovery", exact: true }).click()
-  await button("Find a wallet").click()
+  await button("Find a trader").click()
   await page.getByLabel(/Name, @handle/).fill("@Birch")
   await button("Find").click()
   await button("Inspect wallet").click()
-  const lookup = page.getByRole("dialog", { name: "Find a wallet" })
+  const lookup = page.getByRole("dialog", { name: "Find a trader" })
   await lookup.getByRole("button", { name: "Review wallet standing" }).click()
   await expect(lookup).toContainText("PnL standing")
   await lookup.getByRole("button", { name: "Public profile & positions" }).click()
@@ -992,7 +992,7 @@ test("scoped account sections reject swapped balances and recover without a new 
   await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "light" })
   await page.goto("/")
   await expect(page.getByRole("button", { name: /^Compare/ }).first()).toBeVisible()
-  await page.getByRole("link", { name: "Wallets", exact: true }).click()
+  await page.getByRole("link", { name: "Accounts", exact: true }).click()
   const cash = page.getByRole("group", { name: "Available cash in pUSD" })
   const holdings = page.getByRole("table", { name: "Shares by asset" })
   const orders = page.getByRole("table", { name: "Open orders" })
@@ -1105,17 +1105,17 @@ test("scoped account sections reject swapped balances and recover without a new 
   await expect(section.getByRole("definition")).toHaveText(["5.00 pUSD", "0.40 pUSD"])
   expect(lostHistory).toBe(1)
   await expect(orders.getByRole("row")).toHaveCount(5)
-  for (const [index, [side, filled, asset]] of [
-    ["Sell", "0.50 of 1.50", "12"],
-    ["Buy", "2 of 3", "12"],
-    ["Sell", "1 of 1.25", "12"],
-    ["Sell", "0.25 of 0.50", "45"],
+  for (const [index, [id, side, filled, asset]] of [
+    ["sell", "Sell", "0.50 of 1.50", "12"],
+    ["order", "Buy", "2 of 3", "12"],
+    ["sell2", "Sell", "1 of 1.25", "12"],
+    ["sell3", "Sell", "0.25 of 0.50", "45"],
   ].entries()) {
     const cells = orders
       .getByRole("row")
       .nth(index + 1)
       .getByRole("cell")
-    await expect(cells).toHaveText([side + "#" + asset, filled, "0.40"])
+    await expect(cells).toHaveText([`${id} · Origin unknown${side}#${asset}`, filled, "0.40"])
   }
   const audit = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])

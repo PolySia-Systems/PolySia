@@ -1,6 +1,8 @@
 import { PlotBoundary } from "./ui/plot"
 import { researchPick } from "@/domain/target"
 import { SearchWallet } from "./ui/search"
+import { useBudgetVisit } from "./state/budget"
+import { BudgetSearch } from "./ui/budget"
 import { ReviewBuyers } from "./ui/review-buyers"
 import { ResearchPanel } from "./ui/research-panel"
 import { ComparisonPreview, comparisonView } from "./ui/comparison-summary"
@@ -153,6 +155,7 @@ export function Discovery({
   savedPeriod,
   startBudget,
   startWallet,
+  connectAccount,
   zone,
   visible,
   resume,
@@ -163,6 +166,7 @@ export function Discovery({
 }: {
   startBudget?: () => void
   startWallet?: () => void
+  connectAccount?: () => void
   savedPeriod: Period
   zone: string
   visible: boolean
@@ -174,6 +178,7 @@ export function Discovery({
 }) {
   const [actionsAbove, observeActions] = useAboveViewport(true)
   const [advanced, setAdvanced] = useState(false)
+  const [budgetOpen, setBudgetOpen] = useState(false)
   const [filtersOpen, setFiltersOpen] = useState(false)
   const [differences, setDifferences] = useState(false)
   const focusSearch = useRef<() => void>(null)
@@ -245,6 +250,7 @@ export function Discovery({
     board?.discovery,
     comparison.picks
   )
+  const budgetVisit = useBudgetVisit(research.scope)
   const enriched = !!board?.discovery?.buyers.some((buyer) => buyer.automatic)
   const columns = useColumns(
     comparison.picks.some((p) => p.board.discovery) ? comparison.rows.map((r) => r.address) : [],
@@ -448,6 +454,7 @@ export function Discovery({
           hiddenBoard.category ?? undefined
         )
       : undefined
+  const detailsVisible = chartOnly || (narrow ? view === "chart" : !hidePanel)
   const preview =
     !narrow &&
     !chartOnly &&
@@ -606,7 +613,6 @@ export function Discovery({
                   <RotateCcw />
                 </Button>
               )}
-              <SearchWallet research={research} zone={zone} />
               {(!sample || !hasRows) && <EvidenceSheet board={board} zone={zone} />}
               {!buyerSource && (
                 <Button
@@ -624,6 +630,46 @@ export function Discovery({
           }
         />
       </div>
+      {!focused && (
+        <div className="grid gap-3">
+          <div className="flex flex-wrap gap-2">
+            <SearchWallet research={research} zone={zone} />
+            <Button
+              variant="outline"
+              aria-expanded={budgetOpen}
+              onClick={() => setBudgetOpen(!budgetOpen)}
+            >
+              Start with a budget
+            </Button>
+            {connectAccount && (
+              <Button id="connect-account" className="ms-auto" onClick={connectAccount}>
+                Connect account
+              </Button>
+            )}
+          </div>
+          {budgetOpen &&
+            (!buyerSource && family === "predictions" ? (
+              <BudgetSearch
+                visit={budgetVisit}
+                key={[category, period, sort].join("/")}
+                scope={research.scope}
+                zone={zone}
+                research={research}
+                build={build}
+              />
+            ) : (
+              <Button
+                variant="outline"
+                onClick={() => {
+                  changeSource(false)
+                  market("predictions")
+                }}
+              >
+                Use the Predictions leaderboard
+              </Button>
+            ))}
+        </div>
+      )}
       {buyerSource && (
         <ResearchPanel
           heading={sample && !focused ? heading : null}
@@ -734,6 +780,9 @@ export function Discovery({
       >
         {board ? (
           <>
+            {board.coverage.startsWith("Synthetic sample") && (
+              <strong className="text-foreground">Synthetic sample</strong>
+            )}
             <span className="inline-flex items-center gap-1.5">
               <Database className="size-4 @max-[36rem]:hidden" />
               {board.source}
@@ -927,7 +976,7 @@ export function Discovery({
                   <EmptyHeader>
                     <EmptyTitle>No matching traders on this page</EmptyTitle>
                     <EmptyDescription>
-                      Check the name or address, or use Find a wallet to search public profiles.
+                      Check the name or address, or use Find a trader to search public profiles.
                     </EmptyDescription>
                   </EmptyHeader>
                   <Button
@@ -976,7 +1025,7 @@ export function Discovery({
                     Sample order does not indicate skill. Dashes mark unavailable values.
                   </p>
                 )}
-                <span>{board.coverage}</span>
+                <span>{board.coverage.replace(/^Synthetic sample · /, "")}</span>
               </div>
               {!focused && startBudget && startWallet && (
                 <div className="flex flex-wrap gap-x-4 px-1 mt-1 text-sm text-muted-foreground @max-[26rem]:text-caption">
@@ -993,7 +1042,7 @@ export function Discovery({
             {!sample && (
               <aside
                 className={
-                  !chartOnly && (narrow ? view === "table" : hidePanel)
+                  !detailsVisible
                     ? "hidden"
                     : "grid min-w-0 gap-4 @min-[57rem]:sticky @min-[57rem]:top-4"
                 }
@@ -1033,7 +1082,7 @@ export function Discovery({
                         <PlotBoundary returnToList={showList}>
                           <Suspense fallback={<Skeleton className="h-80" />}>
                             <RankChart
-                              visible={!preview}
+                              visible={detailsVisible && !preview}
                               position={positionChart}
                               stale={!!isStale}
                               refreshing={query.isFetching}

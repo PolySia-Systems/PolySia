@@ -1,5 +1,7 @@
 """Synthetic grant lifecycle and SDK wallet coverage through installed HTTP operations."""
+import json
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from unittest import TestCase, skipUnless
 from unittest.mock import patch
 from uuid import uuid4
@@ -7,13 +9,52 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 
 from polysia import account_access, web
+from polysia.api.boundary import Problem
 from polysia.foundation import connect
 from polysia.errors import WorkspaceError
 from tests.account_peer import A, C, Peer
 from tests.qa_database import database_enabled
 
 
+def assert_private_amount_absent(case, response, amount):
+    data = response.json()
+    Problem.model_validate(data)
+    # Seconds and milliseconds can contain the same digits as a private balance.
+    observed = data["diagnostic"].pop("observed_at")
+    parsed = datetime.fromisoformat(observed)
+    case.assertEqual(parsed.tzinfo, UTC)
+    case.assertEqual(parsed.isoformat(timespec="milliseconds"), observed)
+    case.assertNotIn(amount, json.dumps(data))
+
+
 class Coverage(TestCase):
+    def test_exact_wallet_commitments_include_expiry_and_exclude_owner_credentials(self):
+        peer = Peer()
+        peer.six_places = True
+        pages = peer.orders(peer.accounts[0], lambda: None).list_wallet_open_orders()
+        cash, sells, orders = account_access.page_commitments(pages, A, lambda: None, details=True)
+        from decimal import Decimal
+        self.assertEqual(cash, Decimal("0.4"))
+        self.assertEqual(sells, {"12": Decimal("1.25"), "45": Decimal("0.25")})
+        self.assertEqual(orders[1].terms.unit, "pUSD")
+        self.assertEqual(orders[1].terms.remaining, "1.000000")
+        self.assertEqual(Decimal(orders[1].terms.committed), cash)
+        self.assertIsNone(orders[1].terms.expires)
+        self.assertEqual(orders[0].terms.unit, "shares")
+        self.assertNotIn("nested-must-not-leak", repr(orders))
+
+    def test_idle_credential_erasure_without_a_request(self):
+        peer = account_access.Provider()
+        self.addCleanup(peer.close)
+        peer.remember("short", datetime.now(UTC) + timedelta(milliseconds=250), object())
+        peer.remember("long", datetime.now(UTC) + timedelta(hours=1), object())
+        peer._timers["short"].join(3)
+        self.assertEqual(list(peer._grants), ["long"])
+        self.assertEqual(list(peer._timers), ["long"])
+        peer.close()
+        self.assertFalse(peer._grants)
+        self.assertFalse(peer._timers)
+
     def test_second_session_and_empty_continuation(self):
         peer = Peer()
         def check():
@@ -146,10 +187,12 @@ class Lifecycle(TestCase):
                         else:
                             self.assertEqual(self.change(action).status_code, 200)
             self.peer.pages = Pages()
-            with self.subTest(action=action):
+            with self.subTest(action=action), patch(
+                "polysia.diagnostics._now", return_value="2026-12-27T16:04:25.002+00:00"
+            ):
                 result = self.client.post("/api/account-section", json=body)
                 self.assertEqual(result.status_code,409)
-                self.assertNotIn("5.00",result.text)
+                assert_private_amount_absent(self, result, "5.00")
                 self.assertEqual(self.peer.pages,[{}])
             self.peer.allowed = True
             if action == "pause":
@@ -187,7 +230,7 @@ class Lifecycle(TestCase):
         self.peer.other_wallet = True
         refusal = self.client.post("/api/account-section", json=body)
         self.assertEqual(refusal.status_code,409)
-        self.assertNotIn("5.00", refusal.text)
+        assert_private_amount_absent(self, refusal, "5.00")
         self.peer.other_wallet, self.peer.six_places = False, True
         recovered = self.client.post("/api/account-section", json=body)
         self.assertEqual(recovered.status_code, 200)
@@ -255,3 +298,1681 @@ class Lifecycle(TestCase):
         self.assertEqual(self.change("revoke").json()["status"], "revoked")
         self.peer.accounts[0].expires = (datetime.now(UTC)-timedelta(seconds=1)).isoformat()
         self.assertEqual(self.client.get("/api/connections").json()["accounts"][0]["status"], "expired")
+
+
+@skipUnless(database_enabled("POLYSIA_TEST_DATABASE"), "requires isolated account storage")
+class InstalledOwner(TestCase):
+    def isolate_metered_reads(self):
+        # SDK outages reduce the installation-wide concurrency cap even after
+        # the retry delay expires. Keep that feedback for the entire scenario.
+        from psycopg.types.json import Jsonb
+
+        def restore():
+            with connect() as db:
+                db.execute("UPDATE read_policy SET traffic=%s", (Jsonb(saved),))
+
+        with connect() as db:
+            saved, held = db.execute("SELECT traffic,held FROM read_policy FOR UPDATE").fetchone()
+            self.assertFalse(held or saved.get("active") or saved.get("waiting"))
+            db.execute("UPDATE read_policy SET traffic='{}'")
+        self.addCleanup(restore)
+
+    def setUp(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from polysia.api import owner
+
+        directory = Path(self.enterContext(TemporaryDirectory())) / "access"
+        self.peer = account_access.Provider()
+        self.peer.actor = str(uuid4())
+        self.app = web.application()
+        self.app.state.installed = True
+        self.app.state.account_peer = self.peer
+        self.app.state.owner = owner.Owner("1" * 32, directory)
+        self.client = self.enterContext(TestClient(self.app, base_url="http://localhost", headers={"origin": "http://localhost"}))
+        target, code = owner.issue(directory)
+        signed = self.client.post("/api/sign-in", json=dict(installation=target, code=code)).json()
+        self.client.headers["Authorization"] = "Bearer " + signed["bearer"]
+        self.client.headers["X-PolySia-Installation"] = target
+        self.addCleanup(self.cleanup_actor)
+        self.lifetime = self.directory()["lifetime"]
+
+    def cleanup_actor(self):
+        with connect() as db:
+            db.execute("DELETE FROM account_access WHERE actor=%s", (self.peer.actor,))
+
+    def directory(self):
+        response = self.client.get("/api/connections")
+        self.assertEqual(response.status_code, 200)
+        return response.json()
+
+    def add(self, wallet, expected=200, replace=None):
+        from types import SimpleNamespace
+        from polysia.public_sdk import ReadGrant
+
+        async def verify(_, check):
+            check()
+            return ReadGrant(C, wallet, SimpleNamespace(key='fixture')), SimpleNamespace(balance=1000001)
+
+        body = dict(lifetime=self.lifetime, operation=str(uuid4()), key="1" * 64, replace=replace)
+        with patch("polysia.public_sdk.existing_owner", verify):
+            response = self.client.post("/api/connect-account", json=body)
+        self.assertEqual(response.status_code, expected)
+        self.assertNotIn(body["key"], response.text)
+        if expected != 200:
+            return response.json()
+        self.assertEqual(response.json()["cash"], "1.000001")
+        account = response.json()["account"]
+        self.assertIn(account, self.directory()["accounts"])
+        return account
+
+    def subject(self, row):
+        return dict(lifetime=self.lifetime, wallet=row["wallet"], revision=row["revision"], session=row["session"])
+
+    def change(self, row, action):
+        return self.client.post("/api/connection", json=dict(self.subject(row), operation=row["operation"], action=action))
+
+    def test_older_archive_never_revives_replaced_removed_or_later_accounts(self):
+        from tests.account_peer import B
+        from tests.recovery_fixture import recover_account_snapshot
+        for change in ("revocation","addition","replacement","removal"):
+            with self.subTest(change=change), connect() as db:
+                first = self.add(A)
+                db.execute("""CREATE TEMP TABLE saved_account ON COMMIT DROP AS
+                              SELECT * FROM public.account_access WHERE actor=%s""",(self.peer.actor,))
+                reason = None
+                if change=="addition":
+                    self.assertEqual(self.change(self.add(B),"disconnect").status_code,200)
+                if change=="replacement":
+                    first = self.add(A,replace=self.subject(first))
+                if change in ("addition","replacement"):
+                    reason = "absent from archive"
+                stopped = self.change(first,"disconnect")
+                self.assertEqual(stopped.status_code,200)
+                if change=="removal":
+                    self.assertEqual(self.change(stopped.json(),"remove").status_code,200)
+                    reason = "absent from final evidence"
+                recover_account_snapshot(db,self.peer.actor,self.lifetime,reason)
+                self.cleanup_actor()
+
+    def test_independent_wallet_replacement_disconnect_readd_and_stale_subject(self):
+        from tests.account_peer import B
+
+        first = self.add(A)
+        other = self.add(B)
+        refused = self.add(A, 409)
+        rename = dict(self.subject(first),operation=first["operation"],action="rename",label="North")
+        named = self.client.post("/api/connection",json=rename).json()
+        self.assertEqual(named,first|dict(nickname="North",revision=first["revision"]+1))
+        self.assertEqual(self.client.post("/api/connection",json=rename).status_code,409)
+        first = named
+        self.assertEqual(refused["outcome"], "refused")
+        self.assertEqual(refused["existing_connection"], first["operation"])
+        self.assertNotIn(A, str(refused))
+        self.assertNotIn("existing_connection", self.add(B, 409, self.subject(first)))
+        self.assertCountEqual(self.directory()["accounts"], [first, other])
+        replacement = self.add(A, replace=self.subject(first))
+        self.assertNotEqual(first["session"], replacement["session"])
+        self.assertEqual(replacement["nickname"],"North")
+        self.assertEqual(self.change(first, "disconnect").status_code, 409)
+        self.assertEqual(self.change(replacement, "revoke").status_code, 409)
+        disconnected = self.change(replacement, "disconnect").json()
+        self.assertEqual(disconnected["status"], "revoked")
+        self.assertEqual(self.change(disconnected, "remove").status_code, 200)
+        self.assertEqual(self.directory()["accounts"], [other])
+        returned = self.add(A)
+        self.assertEqual(self.change(replacement, "remove").status_code, 409)
+        self.assertCountEqual(self.directory()["accounts"], [other, returned])
+        self.assertEqual(len(self.peer._grants), 2)
+        restarted = account_access.Provider()
+        restarted.actor = self.peer.actor
+        self.app.state.account_peer = restarted
+        self.assertEqual([row["status"] for row in self.directory()["accounts"]], ["expired", "expired"])
+
+    def test_read_only_plan_freezes_current_members_without_reserving(self):
+        from tests.research_fixture import save_draft, save_selection
+
+        owner = self.add(A)
+        members = []
+        for weight in ("60", "40"):
+            address = "0x77888888" + uuid4().hex
+            save_selection(dict(address=address, name="Member"))
+            draft = save_draft(dict(id=str(uuid4()), revision=0, name="Member", address=address,
+                               budget_usd="10.01", entry_usd="3.00", policy="hold_to_resolution"))
+            members.append(dict(draft=draft["id"], revision=draft["revision"], leader=address,
+                                terms=draft["terms_id"], weight=weight))
+        body = dict(subject=self.subject(owner), maximum="10.01", fees="0.10", members=members)
+
+        def review(**changes):
+            return self.client.post("/api/allocation-review", json=body | changes)
+
+        result = review()
+        self.assertEqual(result.status_code, 200)
+        receipt = result.json()
+        self.assertEqual(receipt["decision"], "disabled")
+        self.assertNotIn("permission",receipt)
+        confirmation = dict(plan=body,reference=receipt["reference"],mandate=str(uuid4()))
+        self.assertEqual(self.client.post("/api/allocation-confirm",json=confirmation).status_code,403)
+        self.assertEqual(receipt["plan"], body)
+        self.assertEqual(receipt["budgets"], {members[0]["draft"]: "6.00", members[1]["draft"]: "4.00"})
+        self.assertEqual(receipt["residue"], "0.01")
+        self.assertEqual(receipt, review().json())
+        self.assertNotEqual(review(fees="0.09").json()["reference"], receipt["reference"])
+        self.assertEqual(review(members=[members[0], members[0]]).status_code, 409)
+        for change in (dict(revision=2), dict(leader=A), dict(weight="61"), dict(terms="0"*64)):
+            self.assertEqual(review(members=[members[0] | change, members[1]]).status_code, 409)
+        self.assertEqual(review(fees="10.02").status_code, 409)
+        self.assertEqual(self.change(owner, "pause").status_code, 200)
+        self.assertEqual(review().status_code, 409)
+        with connect() as db:
+            self.assertIsNone(db.execute("SELECT FROM execution_intents WHERE wallet=%s AND "
+                "approved#>>'{subject,session}'=%s", (A, owner["session"])).fetchone())
+
+    def test_pause_stays_available_but_reopening_or_removing_requires_recent_login(self):
+        from polysia.api import owner
+        row = self.add(A)
+        with patch.object(owner, "monotonic", return_value=owner.monotonic() + 301):
+            paused = self.change(row, "pause").json()
+            self.assertTrue(paused["paused"])
+            for action in ("resume", "disconnect", "remove"):
+                self.assertEqual(self.change(paused, action).status_code, 403)
+            self.assertEqual(self.directory()["accounts"], [paused])
+        self.assertEqual(self.change(paused, "resume").status_code, 200)
+
+    def test_removing_an_account_stops_unsent_work_and_preserves_uncertain_reserve(self):
+        from psycopg.types.json import Jsonb
+        from polysia import execution
+        from tests.account_peer import B
+
+        self.peer.fence = execution.restrict_connection
+        wallet = "0x99999999" + uuid4().hex
+        first, other = self.add(wallet), self.add(B)
+        def cleanup():
+            with connect() as db:
+                for table in ("execution_events", "execution_intents", "execution_accounts"):
+                    db.execute("DELETE FROM " + table + " WHERE wallet=%s", (wallet,))
+        self.addCleanup(cleanup)
+        policy = dict(wallet=wallet, network="Polygon", environment="provider", strategies={},
+                      session=first["session"], signer=first["signer"], reference=str(uuid4()), maximum="8.00")
+        keys = {}
+        with connect() as db:
+            db.execute("INSERT INTO execution_accounts VALUES(%s,%s,%s,1,%s,false,1,false)",
+                       (wallet, self.lifetime, self.peer.actor, Jsonb(policy)))
+            for status in ("uncertain", "reserved"):
+                identity, instruction = str(uuid4()), str(uuid4())
+                keys[status] = identity
+                approved = dict(origin="manual", environment="provider", wallet=wallet,
+                                subject=self.subject(first), instruction=dict(wallet=wallet,id=instruction),
+                                source_action=instruction, order=dict(id=identity))
+                db.execute("INSERT INTO execution_intents VALUES(%s,%s,NULL,%s,%s,4,%s)",
+                           (identity, wallet, instruction, status, Jsonb(approved)))
+        self.assertEqual(len(self.directory()["outstanding"]), 2)
+        self.assertEqual(self.client.get("/api/order-attention").json(),{"pending":True})
+        self.assertEqual(self.change(first, "remove").status_code, 200)
+        directory = self.directory()
+        self.assertEqual(directory["accounts"], [other])
+        self.assertEqual(directory["outstanding"], [dict(wallet=wallet, intent=keys["uncertain"],
+                                                         status="uncertain",reserve="4.000000")])
+        self.assertNotIn(first["session"], self.peer._grants)
+        self.assertIn(other["session"], self.peer._grants)
+        self.assertEqual(self.client.get("/api/order-attention").json(),{"pending":True})
+        self.add(wallet)
+        self.assertEqual(self.directory()["outstanding"], directory["outstanding"])
+        with connect() as db:
+            self.assertEqual(db.execute("SELECT paused,stopped,generation FROM execution_accounts WHERE wallet=%s",
+                                        (wallet,)).fetchone(), (True,True,2))
+            self.assertEqual(db.execute("SELECT status,reserve FROM execution_intents WHERE id=%s",
+                                        (keys["reserved"],)).fetchone(), ("withheld",0))
+
+    def test_order_activation_requires_provider_scope_owner_and_separate_host_permission(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from types import SimpleNamespace
+        from tests import installed_orders as venue
+        from tests.research_fixture import save_draft,save_selection
+        from tests.test_execution import ref
+        from polysia import execution_orders as desk
+
+        self.peer.actor = venue.Connected.actor
+        root = Path(self.enterContext(TemporaryDirectory()))
+        self.enterContext(patch.object(venue,"ROOT",root))
+        writer = ref()
+        self.enterContext(patch.object(venue.ControlledPeer,"writer_session",return_value=writer))
+        self.app.state.order_host = venue.Connected()
+        row = self.add(A)
+        def cleanup():
+            with connect() as db:
+                for table in ("execution_events","execution_intents","execution_accounts"):
+                    db.execute("DELETE FROM "+table+" WHERE wallet=%s",(A,))
+        self.addCleanup(cleanup)
+        address = "0x77888888" + uuid4().hex
+        save_selection(dict(address=address,name="Tide"))
+        draft = save_draft(dict(id=ref(),revision=0,name="Tide",address=address,
+                                budget_usd="10.01",entry_usd="3.00",policy="hold_to_resolution",
+                                rules=dict(version=1,scope="all",clock="recorded",account_usd="10.00")))
+        member = dict(draft=draft["id"],revision=draft["revision"],terms=draft["terms_id"],weight="100",leader=address)
+        plan = dict(subject=self.subject(row),maximum="10.00",fees="0.10",members=[member])
+        self.assertEqual(self.client.post("/api/allocation-review",json=plan|dict(maximum="10.01")).status_code,409)
+        def review():
+            return self.client.post("/api/allocation-review",json=plan).json()
+        self.assertNotIn("permission",review())
+        venue.publish("offer")
+        receipt = review()
+        from concurrent.futures import ThreadPoolExecutor
+        different = plan|dict(fees="0.20")
+        alternate = self.client.post("/api/allocation-review",json=different).json()
+        self.assertEqual(receipt["permission"]["mandate"],alternate["permission"]["mandate"])
+        self.assertNotEqual(receipt["reference"],alternate["reference"])
+        self.assertEqual(self.directory()["order_reviews"],[])
+        self.assertEqual(self.client.get("/api/order-attention").json(),{"pending":False})
+        confirmation = dict(plan=plan,reference=receipt["reference"],mandate=receipt["permission"]["mandate"],request=ref())
+        def result():
+            return self.client.post("/api/allocation-result",json=plan["subject"])
+        def confirm(**changes):
+            return self.client.post("/api/allocation-confirm",json=confirmation|changes)
+        def resolve(request):
+            return self.client.post("/api/allocation-resolve",json=dict(subject=plan["subject"],request=request))
+        approvals = account_access.Allowances(reported=4,covering_cash=4)
+        funds = SimpleNamespace(source=True,_obligations=True,closed_only=True,observed=datetime.now(UTC).isoformat(),
+                                allowances=approvals)
+        from threading import Event
+        arrived, release = Event(), Event()
+        def delayed_confirmation(*args):
+            arrived.set()
+            self.assertTrue(release.wait(10))
+            return funds
+        missing = ref()
+        with patch.object(self.peer,"read",side_effect=delayed_confirmation),ThreadPoolExecutor(1) as pool:
+            funds.closed_only = False
+            late = pool.submit(confirm,request=missing)
+            self.assertTrue(arrived.wait(10))
+            try:
+                withdrawn = resolve(missing).json()
+                self.assertEqual(withdrawn["status"],"withdrawn")
+                self.assertEqual(withdrawn,resolve(missing).json())
+            finally:
+                release.set()
+            self.assertEqual(late.result().status_code,409)
+            self.assertIsNone(result().json()["accepted"])
+            funds.closed_only = True
+        with patch.object(self.peer,"read",return_value=funds):
+            self.assertEqual(confirm().status_code,409)
+            funds.closed_only = False
+            for counts in (None,account_access.Allowances(reported=3,covering_cash=3),
+                           account_access.Allowances(reported=4,covering_cash=3)):
+                funds.allowances = counts
+                self.assertEqual(confirm().status_code,409)
+            funds.allowances = approvals
+            self.assertEqual(confirm(plan=plan|dict(fees="0.20")).status_code,409)
+            self.assertEqual(confirm(mandate=ref()).status_code,409)
+            with patch.object(venue.ControlledPeer,"writer_session",return_value=ref()):
+                self.assertEqual(confirm().status_code,409)
+            self.assertFalse(self.directory()["order_reviews"])
+            self.assertIsNone(result().json()["accepted"])
+            with ThreadPoolExecutor(2) as pool:
+                responses = list(pool.map(lambda _:confirm(),range(2)))
+            self.assertEqual([r.status_code for r in responses],[200,200])
+            self.assertEqual(responses[0].json(),responses[1].json())
+        with patch.object(self.peer,"read",side_effect=AssertionError("Cannot provision twice")):
+            self.assertEqual(confirm().json(),responses[0].json())
+            self.assertEqual(confirm(plan=different,reference=alternate["reference"]).status_code,409)
+            self.assertEqual(confirm(plan=different).status_code,409)
+            self.assertEqual(confirm(mandate=ref()).status_code,409)
+        accepted = result().json()
+        self.assertEqual(resolve(confirmation["request"]).json()["accepted"],accepted["accepted"])
+        self.assertEqual(resolve(missing).json(),withdrawn)
+        self.assertEqual(confirm(request=missing).status_code,409)
+        self.assertEqual(confirm(request=ref()).status_code,409)
+        self.assertEqual(accepted["accepted"],dict(review=receipt,request=confirmation["request"]))
+        self.assertEqual(accepted["control"],"check_orders")
+        with connect() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM execution_accounts WHERE wallet=%s",(A,)).fetchone(),(1,))
+            self.assertEqual(db.execute("SELECT count(*) FROM execution_events WHERE wallet=%s",(A,)).fetchone(),(1,))
+            self.assertEqual(db.execute("SELECT count(*) FROM execution_intents WHERE wallet=%s",(A,)).fetchone(),(0,))
+        self.assertEqual(self.directory()["order_reviews"],[A])
+        book = self.client.post("/api/orders",json=plan["subject"]).json()
+        self.assertEqual((book["mandate"],book["records"]),(confirmation["mandate"],[]))
+        self.assertEqual(book["members"][0]["leader"],address)
+        self.assertEqual(desk.pending(writer=writer),[])
+        subject = account_access.Subject(**plan["subject"])
+        receiver = self.app.state.order_host.receiver(subject)
+        observation = account_access.read(receiver,subject,"funds")
+        observation.closed_only = False
+        observation.allowances = approvals
+        def statement(facts):
+            with patch.object(self.peer,"read",return_value=facts.model_copy(deep=True)):
+                return self.client.post("/api/account-section",json=dict(plan["subject"],section="funds"))
+        self.assertNotIn("order_limits",statement(observation).json())
+        observation._obligations = True
+        matched = statement(observation)
+        self.assertEqual(matched.status_code,200)
+        capacity = matched.json()["order_limits"]
+        self.assertEqual(capacity["mandate"],confirmation["mandate"])
+        # Six unfilled shares at 0.50 consume 3 of 12. The two sale assets
+        # independently retain 2 - 1.25 and 0.75 - 0.25 uncommitted shares.
+        self.assertEqual(Decimal(capacity["available"]),Decimal(9))
+        self.assertEqual((Decimal(capacity["debit_limit"]),Decimal(capacity["fee_limit"]),
+                          capacity["instructions_left"]),(6,Decimal("0.10"),4))
+        self.assertEqual({r["asset"]:Decimal(r["shares"]) for r in capacity["uncommitted_shares"]},
+                         {"12":Decimal("0.75"),"45":Decimal("0.5")})
+        for change in (dict(orders=None),dict(closed_only=True),dict(closed_only=None),dict(allowances=None),
+                       dict(allowances=account_access.Allowances(reported=4,covering_cash=3))):
+            self.assertNotIn("order_limits",statement(observation.model_copy(update=change)).json())
+        changed = observation.model_copy(deep=True)
+        changed.orders[0].order_id = "other"
+        self.assertNotIn("order_limits",statement(changed).json())
+        self.assertEqual(statement(observation.model_copy(update={"observed":"2025-01-01T00:00:00Z"})).status_code,409)
+        self.assertEqual(statement(observation).json()["order_limits"],capacity)
+        with patch.object(desk,"time_ns",return_value=receipt["permission"]["expires_ms"]*1_000_000):
+            self.assertEqual(result().json()["control"],"expired")
+            self.assertNotIn("order_limits",statement(observation).json())
+        # A paused decision can be recovered. Neither its old offer nor an edited fee can resume it.
+        control = dict(subject=plan["subject"],mandate=confirmation["mandate"],operation=ref(),
+                       scope="account",action="pause",revision=book["revision"],member=None)
+        self.assertEqual(self.client.post("/api/order-control",json=control).status_code,200)
+        self.assertEqual(result().json()["control"],"paused")
+        self.assertNotIn("permission",review())
+        self.assertNotIn("permission",self.client.post("/api/allocation-review",json=different).json())
+        self.assertEqual(confirm().json(),responses[0].json())
+        self.assertEqual(confirm(plan=different,reference=alternate["reference"]).status_code,409)
+        # A different host generation, an unused account and a deliberate review are all required.
+        import json
+        path = root/(row["session"]+".offer")
+        host = json.loads(path.read_text())
+        manual = different|dict(members=[])
+        def reoffer(serial,manual_allowed):
+            host["limit"].update(mandate=ref(),run=ref(),generation=serial,manual=manual_allowed)
+            path.write_text(json.dumps(host))
+            return self.client.post("/api/allocation-review",json=manual).json()
+        self.assertNotIn("permission",reoffer(2,False))
+        revised = reoffer(2,True)
+        self.assertEqual(revised["replaces"],dict(mandate=confirmation["mandate"],revision=2))
+        self.assertEqual(revised["budgets"],{})
+        replacement = dict(plan=manual,reference=revised["reference"],mandate=revised["permission"]["mandate"],
+                           request=ref())
+        with patch.object(self.peer,"read",return_value=funds),ThreadPoolExecutor(2) as pool:
+            answers = list(pool.map(lambda _:confirm(**replacement),range(2)))
+        self.assertEqual([a.status_code for a in answers],[200,200])
+        self.assertEqual(confirm().json(),responses[0].json())
+        current = self.client.post("/api/orders",json=plan["subject"]).json()
+        self.assertEqual((current["revision"],current["manual"],current["members"],current["records"]),(3,True,[],[]))
+        self.assertEqual(result().json()["accepted"]["request"],replacement["request"])
+        self.assertEqual(resolve(confirmation["request"]).json()["accepted"],accepted["accepted"])
+        paused = control|dict(operation=ref(),mandate=replacement["mandate"],revision=3)
+        self.assertEqual(self.client.post("/api/order-control",json=paused).status_code,200)
+        # A stop wins while both prospective successors are outside the account lock.
+        from threading import Barrier,Event
+        arrived, release = Barrier(3), Event()
+        def delayed(*args):
+            arrived.wait(6)
+            release.wait(6)
+            return funds
+        proposed = reoffer(3,True)
+        with patch.object(self.peer,"read",side_effect=delayed),ThreadPoolExecutor(2) as pool:
+            requests = [pool.submit(confirm,plan=manual,reference=proposed["reference"],
+                        mandate=proposed["permission"]["mandate"],request=ref()) for _ in range(2)]
+            try:
+                arrived.wait(6)
+                self.assertEqual(self.client.post("/api/order-control",json=paused|dict(action="stop",
+                                 operation=ref(),revision=4)).status_code,200)
+            finally:
+                release.set()
+            self.assertEqual([r.result().status_code for r in requests],[409,409])
+        self.assertNotIn("permission",reoffer(3,True))
+        self.assertEqual(confirm(**replacement).status_code,200)
+        self.assertEqual(result().json()["control"],"stopped")
+        from polysia import execution, execution_recovery
+        self.peer.fence = execution.restrict_connection
+        disconnected = self.client.post("/api/connection",json=dict(plan["subject"],operation=row["operation"],
+                                                                    action="disconnect"))
+        self.assertEqual(disconnected.status_code,200)
+        self.assertEqual(result().status_code,409)
+        self.assertNotIn(receipt["reference"],result().text)
+        with connect() as db:
+            grants = {row["operation"]:(self.peer.actor,disconnected.json())}
+            ledger = execution_recovery.ledger(db)
+            for group in ledger.values():
+                group[:] = [item for item in group if item["wallet"]==A]
+            execution_recovery.verify(db,ledger,self.lifetime,0,grants)
+            ledger["events"][0]["evidence"]["allocation"]["review"]["plan"]["fees"] = "0.20"
+            with self.assertRaisesRegex(ValueError,"Allocation"):
+                execution_recovery.verify(db,ledger,self.lifetime,0,grants)
+
+    def test_automatic_decision_settles_once_and_a_successor_keeps_the_ledger(self):
+        self.automatic_run("successor")
+
+    def test_account_entry_pause_keeps_a_queued_protective_sale(self):
+        self.automatic_run("queued")
+
+    def test_account_entry_pause_allows_a_fresh_attributed_reduction(self):
+        self.automatic_run("fresh")
+
+    def test_connection_pause_after_entry_pause_withdraws_an_unsent_sale(self):
+        self.automatic_run("suspend")
+
+    def test_expired_connection_requires_a_fresh_review_and_preserves_receipts(self):
+        self.automatic_run("renew")
+
+    def test_expired_connection_cannot_undo_a_terminal_stop(self):
+        self.automatic_run("terminal")
+
+    def automatic_run(self, scenario):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from types import SimpleNamespace
+        from time import time_ns
+        from polysia import execution as orders, execution_host as host
+        from tests import order_fixture as worker
+        from polysia import execution_orders as desk, execution_recovery
+        from tests import installed_orders as venue
+        from tests.research_fixture import save_draft, save_selection
+        from tests.test_execution import ref
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        worker.plug(self,root)
+        writer = ref()
+        self.enterContext(patch.object(host,"writer_session",return_value=writer))
+        self.app.state.order_host = venue_host = host.Host()
+        self.peer.actor = venue_host.actor
+        row = self.add(A)
+        def cleanup():
+            with connect() as db:
+                for table in ("execution_events","execution_intents","execution_accounts"):
+                    db.execute("DELETE FROM "+table+" WHERE wallet=%s",(A,))
+        self.addCleanup(cleanup)
+        subject = account_access.Subject(**self.subject(row))
+        leader = "0x77888888"+uuid4().hex
+        save_selection(dict(address=leader,name="Fjord"))
+        terms = dict(id=ref(),revision=0,name="Fjord",address=leader,
+            budget_usd="10.01",entry_usd="1.52",policy="exit_on_later_sale")
+        if scenario=="queued":
+            terms["rules"] = dict(version=1,scope="all",clock="recorded",stop_loss="10",sell_floor="0.35")
+        draft = save_draft(terms)
+        member = dict(draft=draft["id"],revision=draft["revision"],terms=draft["terms_id"],
+                      weight="100",leader=leader)
+        plan = dict(subject=subject.model_dump(),maximum="10.00",fees="0.10",automatic=True,
+                    reductions=True,members=[member])
+        def publish(suffix,body):
+            (root/(row["session"]+suffix)).write_text(json.dumps(body))
+        def offer(generation):
+            limit = dict(mandate=ref(),run=ref(),route=ref(),generation=generation,asset="8090",
+                manual=True,automatic=True,reductions=True,writer=writer,host_intervention=True,
+                expires_ms=time_ns()//1_000_000+900000,entries=4,per_order="6.00")
+            publish(".permission",dict(transport="disconnected",installation=self.lifetime,
+                release=orders.installed_release()["source_revision"],operation=row["operation"],signer=row["signer"],
+                wallet=A,session=row["session"],maximum="10.01",fees="0.10",limit=limit))
+            return self.client.post("/api/allocation-review",json=plan).json()
+        def confirm(review):
+            body = dict(request=ref(),reference=review["reference"],plan=plan,mandate=review["permission"]["mandate"])
+            funds = SimpleNamespace(source=True,_obligations=True,closed_only=False,observed=datetime.now(UTC).isoformat(),
+                                    allowances=account_access.Allowances(reported=4,covering_cash=4))
+            with patch.object(self.peer,"read",return_value=funds):
+                result = self.client.post("/api/allocation-confirm",json=body)
+                self.assertEqual(result.status_code,200)
+                self.assertEqual(self.client.post("/api/allocation-confirm",json=body).json(),result.json())
+            return body
+        def pause(approval,revision):
+            response = self.client.post("/api/order-control",json=dict(subject=plan["subject"],scope="account",
+                action="pause",operation=ref(),mandate=approval["mandate"],revision=revision,member=None))
+            self.assertEqual(response.status_code,200)
+
+        first = confirm(offer(1))
+        peer = venue_host.receiver(subject)
+        venue.publish("market")
+        observed = json.loads((root/(row["session"]+".market")).read_text())
+        observation = dict(mandate=peer.grant.reference,route=peer.grant.route,wallet=A,operation=row["operation"],
+            revision=1,observed=datetime.now(UTC).isoformat(),complete=True,permitted=True,closed_only=False,
+            allowances=dict(reported=4,covering_cash=4),
+            cash="12",reserved="3",usable="9",orders=[dict(order_id="outside",asset="12",side="BUY",
+                price="0.50",original="8",matched="2")],holdings=[],debited=[],
+            quote=observed["venue"],signals=observed["signals"])
+        event = observed["signals"][draft["id"]]
+        publish(".wallet",observation|dict(signals={draft["id"]:event|dict(source_ms=peer.grant.activation_ms)}))
+        worker.monitor()
+        self.assertEqual(desk.pending(writer=writer),[])
+        publish(".wallet",observation|dict(allowances=dict(reported=4,covering_cash=3)))
+        worker.monitor()
+        self.assertEqual(desk.pending(writer=writer),[])
+        publish(".wallet",observation)
+        worker.monitor()
+        worker.monitor()
+        identity, = desk.pending(writer=writer)
+        def dispatch(order,gate):
+            gate.authorize(order,order["id"],order["size"],order["limit"])
+            taker = Decimal(order["size"])
+            if order["side"]=="SELL":
+                taker *= Decimal(order["limit"])
+            venue.accept(order["id"],dict(wallet=A,signature=3,side=order["side"],token="8090",tif="FAK",
+                maker=int(Decimal(order["signed"]["amount"])*10**6),
+                taker=int(taker*10**6)),"accept",market_fees=True)
+        def settle(key):
+            delivered = json.loads((root/(key+".venue")).read_text())
+            for kind in ("native","report"):
+                (root/(key+"."+kind)).write_text(json.dumps(delivered[kind]))
+            worker.readback()
+            return delivered["report"]
+        desk.deliver(venue_host.receiver(subject),identity,dispatch)
+        if scenario in ("successor","renew","terminal"):
+            if scenario=="successor":
+                pause(first,1)
+                self.assertNotIn("permission",offer(2))
+            settle(identity)
+            if scenario!="successor":
+                self.peer.fence = orders.restrict_connection
+                if scenario=="terminal":
+                    response = self.client.post("/api/order-control",json=dict(subject=plan["subject"],scope="account",
+                        action="stop",operation=ref(),mandate=first["mandate"],revision=1,member=None))
+                    self.assertEqual(response.status_code,200)
+                self.peer.discard(row["session"])
+                row = self.add(A,replace=self.subject(row))
+                self.assertNotEqual(row["session"],subject.session)
+                self.assertNotEqual(self.client.post("/api/allocation-review",json=plan).status_code,200)
+                subject = account_access.Subject(**self.subject(row))
+                plan["subject"] = subject.model_dump()
+                self.assertNotIn("permission",offer(1))
+                if scenario=="terminal":
+                    self.assertNotIn("permission",offer(2))
+                    return
+            second = confirm(offer(2))
+            self.assertNotEqual(first["mandate"],second["mandate"])
+            worker.monitor()
+            self.assertFalse(desk.pending(writer=writer))
+            current = desk.report(venue_host.receiver(subject),subject)
+            earlier, = current.records
+            self.assertEqual((earlier.status,earlier.mandate),("closed",first["mandate"]))
+            self.assertEqual(Decimal(current.committed),Decimal(earlier.fills[0].cost))
+            self.assertGreater(Decimal(earlier.fills[0].fee),0)
+        else:
+            bought = settle(identity)
+            match, = bought["fills"]
+            venue.publish("market")
+            latest = json.loads((root/(row["session"]+".market")).read_text())
+            signal = latest["signals"][draft["id"]]
+            if scenario=="queued":
+                for field in ("price","shares","complete"):
+                    del signal[field]
+                signal["side"] = "TICK"
+                latest["venue"]["book"]["bid"] = "0.44"
+            else:
+                pause(first,1)
+                signal.update(side="SELL",price="0.49")
+            publish(".wallet",dict(observation,revision=2,cash="10.4925",usable="7.4925",
+                holdings=[dict(asset="8090",shares=match["size"])],
+                debited=[dict(venue_order=bought["venue_order"],trade=match["trade"],amount="1.5075")],
+                quote=latest["venue"],signals=latest["signals"]))
+            worker.monitor()
+            sale, = desk.pending(writer=writer)
+            if scenario=="queued":
+                pause(first,1)
+            self.assertEqual(desk.pending(writer=writer),[sale])
+            with patch.object(host,"writer_session",return_value=ref()):
+                with self.assertRaises(orders.Withheld):
+                    desk.deliver(venue_host.receiver(subject),sale,dispatch)
+            self.assertFalse((root/(sale+".venue")).exists())
+            if scenario=="suspend":
+                self.peer.fence = orders.restrict_connection
+                suspended = self.change(row,"pause")
+                self.assertEqual(suspended.status_code,200)
+                row = suspended.json()
+                worker.monitor()
+                self.assertFalse(desk.pending(writer=writer))
+                self.assertFalse((root/(sale+".venue")).exists())
+            else:
+                desk.deliver(venue_host.receiver(subject),sale,dispatch)
+                settle(sale)
+                worker.monitor()
+                current = desk.report(venue_host.receiver(subject),subject)
+                self.assertTrue(current.paused and not current.stopped)
+                self.assertEqual(len(current.records),2)
+                exit_order, = [r for r in current.records if r.opening]
+                self.assertEqual((exit_order.opening,exit_order.status,exit_order.exit_reason),
+                    (identity,"closed","stop loss" if scenario=="queued" else "later leader sale"))
+        self.peer.fence = orders.restrict_connection
+        disconnected = self.change(row,"disconnect")
+        self.assertEqual(disconnected.status_code,200)
+        with connect() as db:
+            ledger = execution_recovery.ledger(db)
+            for group in ledger.values():
+                group[:] = [item for item in group if item["wallet"]==A]
+            grants = {row["operation"]:(self.peer.actor,disconnected.json())}
+            if scenario=="renew":
+                from polysia import read_recovery
+                grants = read_recovery.grants_at(db,self.lifetime)
+            execution_recovery.verify(db,ledger,self.lifetime,0,grants)
+            if scenario=="renew":
+                hold = next(e["evidence"] for e in ledger["events"] if "expired_session" in e["evidence"])
+                del hold["expired_session"]
+            elif scenario=="successor":
+                old = next(e["evidence"]["previous"] for e in ledger["events"] if "previous" in e["evidence"])
+                old["monitor"] = ref()
+            else:
+                hold = next(e["evidence"] for e in ledger["events"] if e["evidence"]["kind"]=="control")
+                hold["withheld"] = [sale]
+            with self.assertRaises(ValueError):
+                execution_recovery.verify(db,ledger,self.lifetime,0,grants)
+
+    def test_order_report_failure_after_commit_requires_original_intent_readback(self):
+        from polysia import execution_orders as desk
+        from tests.test_execution import SpendReceiver, Execution, ref
+
+        peer = SpendReceiver()
+        self.addCleanup(Execution.cleanup,peer)
+        subject = peer.offer([])
+        peer.bound = lambda db,row: row.wallet==subject.wallet
+        peer.receiver = lambda _: peer
+        self.app.state.account_peer = self.app.state.order_host = peer
+        body = dict(subject=subject.model_dump(),mandate=peer.grant.reference,
+                    intent=ref(),instruction=peer.manual("4").model_dump())
+        review = self.client.post("/api/order-review",json=body)
+        self.assertEqual(review.status_code,200)
+        body["review"] = review.json()["review"]
+        body["clock"] = review.json()["clock"]
+        peer.qualified = False
+        denial = self.client.post("/api/order-approve",json=body)
+        self.assertEqual((denial.status_code,denial.json()["outcome"]),(409,"refused"))
+        self.assertNotIn(body["intent"],desk.pending())
+        peer.qualified = True
+        # A read that happens before admission is empty. Only a locked refusal
+        # can fence the still-delayed request and let the owner decide again.
+        original = dict(body)
+        control = dict(subject=body["subject"],mandate=body["mandate"],intent=body["intent"],action="retire")
+        self.assertEqual(self.client.post("/api/orders",json=body["subject"]).json()["records"],[])
+        self.assertEqual(self.client.post("/api/order-control",json=control|dict(mandate=ref())).status_code,409)
+        for _ in range(2):
+            resolved = self.client.post("/api/order-control",json=control)
+            self.assertEqual(resolved.status_code,200)
+            self.assertEqual(resolved.json()["refused_intent"],original["intent"])
+            self.assertEqual(resolved.json()["records"],[])
+        self.assertEqual(self.client.post("/api/order-approve",json=original).status_code,409)
+        with connect() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM execution_events WHERE wallet=%s AND reference=%s",
+                             (subject.wallet,"refused:"+original["intent"])).fetchone(),(1,))
+        def renewed():
+            request = dict(subject=body["subject"],mandate=body["mandate"],intent=ref(),
+                           instruction=peer.manual("4").model_dump())
+            preview = self.client.post("/api/order-review",json=request)
+            self.assertEqual(preview.status_code,200)
+            return dict(request,review=preview.json()["review"],clock=preview.json()["clock"])
+        stale = renewed()
+        body = renewed()
+        peer.venue.earliest_ms += 100
+        peer.venue.latest_ms += 100
+        peer.venue.restriction.observed_ms += 100
+        altered = dict(body,clock=dict(body["clock"],latest_ms=body["clock"]["latest_ms"]-1))
+        self.assertEqual(self.client.post("/api/order-approve",json=altered).status_code,409)
+        self.assertNotIn(body["intent"],desk.pending())
+        with patch.object(desk,"report",side_effect=ValueError("interrupted")):
+            response = self.client.post("/api/order-approve",json=body)
+        self.assertEqual((response.status_code,response.json()["outcome"]),(503,"unknown"))
+        self.assertIn(body["intent"],desk.pending())
+        read = self.client.post("/api/orders",json=body["subject"])
+        repeated = self.client.post("/api/order-approve",json=body)
+        self.assertEqual(repeated.status_code,200)
+        self.assertEqual(read.json(),repeated.json())
+        record, = read.json()["records"]
+        self.assertEqual((record["intent"],record["status"]),(body["intent"],"reserved"))
+        self.assertEqual(desk.pending().count(body["intent"]),1)
+        self.assertEqual(self.client.post("/api/order-approve",json=stale).status_code,409)
+        self.assertEqual(self.client.post("/api/order-approve",json=stale|dict(observed_orders=1)).status_code,409)
+        accepted = self.client.post("/api/order-control",json=control|dict(intent=body["intent"]))
+        self.assertEqual(accepted.json(),read.json())
+        self.assertEqual(desk.pending(writer=peer.writer_session()),[body["intent"]])
+        self.assertFalse(peer.admissions)
+        from polysia import execution as run
+        with connect() as db:
+            run.restrict_connection(db,peer,subject,"stop",lambda:True)
+        Execution.verify_stopped(self,peer,subject)
+
+    def test_failed_grant_storage_leaves_no_identity_or_secret(self):
+        with patch("polysia.account_access.store", side_effect=OSError):
+            self.add(A, 500)
+        self.assertEqual(self.directory()["accounts"], [])
+        self.assertEqual(self.peer._grants, {})
+
+    def test_delegation_requires_current_owner_and_fences_revocation_during_read(self):
+        from types import SimpleNamespace
+        from polysia.public_sdk import ReadGrant, AccountRefused
+        from tests.account_peer import B
+
+        owner = self.add(A)
+        other = self.add(B)
+        original = self.peer._grants[owner["session"]][1]
+        body = dict(lifetime=self.lifetime, operation=str(uuid4()), key="1"*64, delegated=True)
+        async def verify(_, grant, check):
+            check()
+            self.assertIs(grant, original)
+            session = ReadGrant(B, A, object(), grant, datetime.fromisoformat(owner["expires"]), "CLOB")
+            return session, SimpleNamespace(balance=0)
+
+        with patch("polysia.public_sdk.existing_session", verify):
+            self.assertEqual(self.client.post("/api/connect-account", json=body).status_code, 409)
+            body["replace"] = self.subject(owner)
+            reply = self.client.post("/api/connect-account", json=body)
+            self.assertEqual(reply.status_code, 200)
+            linked = reply.json()["account"]
+            self.assertEqual(linked["delegation"], "CLOB")
+            self.assertEqual(linked["expires"], owner["expires"])
+            self.assertNotIn(owner["session"], self.peer._grants)
+            self.assertEqual(self.change(owner, "remove").status_code, 409)
+        with patch("polysia.public_sdk.revalidate", side_effect=[None, AccountRefused()]), \
+                patch("polysia.account_access.statement") as read:
+            response = self.client.post("/api/account-section", json=dict(self.subject(linked), section="history"))
+            self.assertEqual(response.status_code, 409)
+            read.assert_awaited_once()
+        self.assertNotIn(linked["session"], self.peer._grants)
+        self.assertIn(other, self.directory()["accounts"])
+        self.assertEqual(self.change(linked, "remove").status_code, 200)
+        self.assertEqual(self.directory()["accounts"], [other])
+
+    def test_wallet_head_progresses_across_archive_and_correction_boundaries(self):
+        import asyncio
+        import httpx
+        from polysia import public_sdk as sdk, execution_statement as ledger
+
+        clock = 1797206500
+        factory = httpx.AsyncClient
+        calls = []
+
+        def movement(index, timestamp):
+            return dict(proxy_wallet=wallet, timestamp=timestamp, transaction_hash=f"0x{index:064x}",
+                type="TRADE", condition_id="0x"+"2"*64,token_id="7",side="BUY",size="10",
+                usdc_size="4.00",price="0.4",outcome="Yes",outcome_index=0,title="Test",slug="test")
+
+        def read(request):
+            self.assertEqual((request.method,request.url.path),("GET","/v2/activity"))
+            params = request.url.params
+            cursor = int(params.get("cursor","0"))
+            start,end = int(params["start"]),int(params["end"])
+            chosen = [item for item in data if start <= item["timestamp"] <= end]
+            calls.append((cursor,end))
+            more = cursor+100 < len(chosen)
+            page = dict(has_more=more, next_cursor=str(cursor+100) if more else None)
+            return httpx.Response(200,json=dict(data=chosen[cursor:cursor+100],pagination=page))
+
+        async def visit(prior, now):
+            observed = datetime.fromtimestamp(now,UTC).isoformat()
+            async with sdk.public_client() as client:
+                return await ledger.catch_up(client,wallet,prior,observed,lambda:None,row["operation"])
+
+        def fake(**opts):
+            return factory(**opts,transport=httpx.MockTransport(read),trust_env=False)
+
+        for initial, corrections in ((799,0),(800,0),(801,0),(48,32),(48,33),(150,115)):
+            with self.subTest(initial=initial, corrections=corrections):
+                wallet = "0xaa111111"+uuid4().hex
+                row = self.add(wallet)
+                data = [movement(i+1,clock-10-i) for i in range(initial)]
+                new = movement(initial+2,clock+11)
+                prior = None
+                with patch.object(httpx,"AsyncClient",side_effect=fake), \
+                        patch.object(sdk,"Metered",side_effect=lambda transport,*_:transport):
+                    for step in range(6):
+                        if step==2:
+                            for item in data[:corrections]:
+                                item["usdc_size"] = "4.01"
+                            data.insert(0,new)
+                        calls.clear()
+                        batch = asyncio.run(visit(prior,clock+step*10))
+                        self.assertLessEqual(len(calls),4)
+                        with connect() as db:
+                            ledger.apply_batch(db,batch)
+                            result = {}
+                            ledger.history_page(db,batch.state,result)
+                        prior = ledger.Checkpoint.model_validate_json(batch.state.model_dump_json())
+                        if step>=2:
+                            self.assertEqual(result["movements"][0].transaction,new["transaction_hash"])
+                            self.assertNotIn(prior.reason,("capacity","ambiguous"))
+                self.assertEqual((prior.records,prior.corrections),(initial+1,corrections))
+                with connect() as db:
+                    rows, edits = [], []
+                    for index in range(initial//100+1):
+                        page = {}
+                        ledger.history_page(db,prior,page,index)
+                        rows.extend(page["movements"])
+                        edits.extend(page["activity_window"].changes)
+                self.assertEqual([r.transaction for r in rows],[r["transaction_hash"] for r in data])
+                self.assertEqual(len(edits),corrections)
+                self.assertTrue(all((e.prior.amount_usdc,e.current.amount_usdc)==("4.00","4.01") for e in edits))
+                self.assertEqual(self.change(row,"remove").status_code,200)
+                with connect() as db:
+                    self.assertFalse(db.execute("SELECT 1 FROM account_history WHERE origin=%s",
+                                                (row["operation"],)).fetchone())
+
+        for burst,steps,expected in ((100,(1,),13),(101,(1,),18),(101,(1,3,5),25)):
+            with self.subTest(burst=burst,steps=steps), patch.object(httpx,"AsyncClient",side_effect=fake), \
+                    patch.object(sdk,"Metered",side_effect=lambda transport,*_:transport):
+                wallet = "0xaa111111"+uuid4().hex
+                row = self.add(wallet)
+                data = [movement(i+1,clock-10-i) for i in range(450)]
+                prior,trace = None,[]
+                for step in range(10):
+                    if step in steps:
+                        data[:0] = [movement(1000+500*step+i,clock+120*step-11-i) for i in range(burst)]
+                    calls.clear()
+                    batch = asyncio.run(visit(prior,clock+step*120))
+                    self.assertLessEqual(len(calls),4)
+                    trace.extend(calls)
+                    with connect() as db:
+                        ledger.apply_batch(db,batch)
+                        head = {}
+                        ledger.history_page(db,batch.state,head)
+                    prior = ledger.Checkpoint.model_validate_json(batch.state.model_dump_json())
+                    self.assertEqual(head["movements"][0].transaction,data[0]["transaction_hash"])
+                    if prior.reason=="terminal":
+                        break
+                    self.assertNotEqual(head.get("coverage"),"complete")
+                self.assertEqual((prior.reason,prior.records,prior.corrections),("terminal",len(data),0))
+                self.assertEqual([offset for offset,end in trace if end==clock],[0,100,200,300,400]*2)
+                self.assertEqual(len(trace),expected,trace)
+                with connect() as db:
+                    identities = []
+                    for index in range((len(data)+99)//100):
+                        result = {}
+                        ledger.history_page(db,prior,result,index)
+                        identities.extend(r.transaction for r in result["movements"])
+                self.assertEqual(identities,[r["transaction_hash"] for r in data])
+                self.assertEqual(self.change(row,"remove").status_code,200)
+
+        for scenario in ("missing","shift","corrected"):
+            with self.subTest(scenario=scenario), patch.object(httpx,"AsyncClient",side_effect=fake), \
+                    patch.object(sdk,"Metered",side_effect=lambda transport,*_:transport):
+                wallet = "0xaa111111"+uuid4().hex
+                row = self.add(wallet)
+                data = [movement(i+1,clock-10-i) for i in range(801)]
+                recent = movement(899,clock+5)
+                prior = None
+                for step in range(9):
+                    if step == 1:
+                        data.insert(0,recent)
+                    if step == 2:
+                        if scenario == "missing":
+                            data.remove(recent)
+                        elif scenario == "shift":
+                            displaced = data.pop(230)
+                        else:
+                            recent["usdc_size"] = "4.01"
+                    if step == 3 and scenario != "corrected":
+                        if scenario == "missing":
+                            data.insert(0,recent)
+                        else:
+                            data.insert(230,displaced)
+                    calls.clear()
+                    batch = asyncio.run(visit(prior,clock+step*10))
+                    self.assertLessEqual(len(calls),4)
+                    with connect() as db:
+                        ledger.apply_batch(db,batch)
+                        result = {}
+                        ledger.history_page(db,batch.state,result)
+                    prior = ledger.Checkpoint.model_validate_json(batch.state.model_dump_json())
+                    if step == 2:
+                        self.assertNotEqual(result.get("coverage"),"complete")
+                        self.assertEqual(result["movements"][0].transaction,recent["transaction_hash"])
+                        if scenario == "missing":
+                            self.assertEqual((prior.reason,prior.records),("ambiguous",802))
+                    if step >= 3 and prior.reason == "terminal":
+                        break
+                self.assertEqual((prior.reason,prior.records,prior.corrections),
+                                 ("terminal",802,int(scenario=="corrected")))
+                self.assertEqual(self.change(row,"remove").status_code,200)
+
+    def test_redemption_upgrade_preserves_single_booking_corrections_and_ambiguity(self):
+        from decimal import Decimal
+        from types import SimpleNamespace
+        from polysia import execution_statement as ledger
+
+        row = self.add(A)
+        when = datetime.now(UTC)
+        instant = when.isoformat()
+        def redeem(index, outcome, amount):
+            return ledger.movement(SimpleNamespace(wallet=A, timestamp=when, transaction_hash="0x"+"7"*64,
+                type="REDEEM", condition_id="0x"+"2"*64, outcome_index=index, outcome=outcome,
+                amount=Decimal(amount)))
+
+        state = ledger.Checkpoint(wallet=A, origin=row["operation"], snapshot=str(uuid4()), scan=str(uuid4()),
+            start=1, end=ledger.epoch(instant), observed=instant, cursor=None, visited=[], reason="terminal",
+            records=0, corrections=0)
+        def publish(*items):
+            state.scan, state.reason = str(uuid4()), "terminal"
+            with connect() as db:
+                ledger.apply_batch(db, ledger.Batch(state, list(items), [], False))
+                result = {}
+                ledger.history_page(db, state, result)
+            return {r.reference:r.amount_usdc for r in result["movements"]}, result["activity_window"]
+
+        legacy = redeem(None, "No", "2")
+        publish(legacy)
+        yes = redeem(0, "Yes", "0")
+        both = {legacy.reference:"2", yes.reference:"0"}
+        self.assertEqual(publish(yes, redeem(1, "No", "2"))[0], both)
+        self.assertEqual(state.reason, "terminal")
+        lines, window = publish(redeem(1, "No", "2.01"), yes)
+        both[legacy.reference] = "2.01"
+        self.assertEqual(lines, both)
+        self.assertEqual((window.reason, window.records, window.corrections), ("terminal", 2, 1))
+        edit, = window.changes
+        self.assertEqual((edit.prior.reference, edit.prior.amount_usdc, edit.current.amount_usdc),
+                         (legacy.reference, "2", "2.01"))
+        for unclear in ([redeem(None, "Yes", "5")], [redeem(1, "Changed", "7")],
+                        [redeem(0, "No", "0"), redeem(1, "No", "2")],
+                        [redeem(1, "No", "7"), redeem(1, "No", "8")]):
+            self.assertEqual(publish(*unclear)[0], both)
+            self.assertEqual((state.reason, state.corrections), ("ambiguous", 1))
+
+    def test_positions_and_signer_trades_continue_without_replaying_the_first_page(self):
+        from contextlib import asynccontextmanager
+        from decimal import Decimal as D
+        from types import SimpleNamespace as Record
+        from polysia import public_sdk
+        from tests.account_peer import B
+
+        row, other = self.add(A), self.add(B)
+        calls = []
+        when = datetime.now(UTC)
+        def page(items, cursor=None):
+            return Record(items=items,has_more=bool(cursor),next_cursor=cursor,limit_reached=False)
+
+        class Positions:
+            def __init__(self,status,**query):
+                self.status, self.cursor = status,None
+            def from_cursor(self,cursor):
+                self.cursor = cursor
+                return self
+            async def __aiter__(self):
+                calls.append((self.status,self.cursor))
+                def item(i):
+                    return Record(wallet=A,status=self.status,asset_id=str(i+1),condition_id="condition",
+                        title="Market",outcome="Yes",current_size=D(2),avg_price=D(".5"),current_price=D(".6"),
+                        entry_cost_usdc=D(1),entry_fees_usdc=D(0),current_value=D("1.2"),
+                        realized_pnl=D(0),unrealized_pnl=D(".2"),archived=False)
+                if self.status!="OPEN":
+                    yield page([])
+                elif not self.cursor:
+                    yield page([item(i) for i in range(100)],"p100" if extra else None)
+                    if extra:
+                        calls.append(("OPEN","continued"))
+                        yield page([item(100)])
+                elif self.cursor=="p100":
+                    yield page([item(100)])
+                else:
+                    raise AssertionError
+
+        async def activity(**query):
+            yield page([])
+        async def portfolio(**kwargs):
+            return Record(wallet=A,value=D(1))
+        async def trades(service,cursor=None):
+            calls.append(("trades",cursor))
+            def leg(i):
+                return Record(order_id=str(i),maker_address=A,owner="fixture",side="SELL",
+                    price=D(".4"),asset_id="12",matched_amount=D("2"),fee_rate_bps=None)
+            count = 513 if extra else 512
+            yield page([Record(id="trade",trader_side="MAKER",transaction_hash=None,matched_at=when,
+                status="MATCHED",updated_at=when,maker_orders=[leg(i) for i in range(count)])])
+
+        @asynccontextmanager
+        async def service(*args):
+            yield Record(list_positions=Positions,list_activity=activity,get_portfolio_value=portfolio)
+
+        def read(section,account=row,**extra):
+            return self.client.post("/api/account-section",json=dict(self.subject(account),section=section,**extra))
+
+        with patch.object(public_sdk,"public_client",service),patch.object(public_sdk,"account_reader",service), \
+                patch.object(public_sdk,"trade_pages",trades), \
+                patch.object(public_sdk.auth,"fetch_api_keys",return_value=["fixture"]) as keys:
+            for extra in (False,True):
+                calls.clear()
+                holdings,complete = public_sdk.protected_read(account_access.position_window(
+                    Record(list_positions=Positions),A,"OPEN",lambda:None,{},inventory=True))
+                self.assertEqual((complete,len(holdings),len(calls)),(True,100+extra,1+extra))
+                for section,feed,field,count in (("positions","OPEN","positions",100),("history","trades","trades",512)):
+                    first = read(section)
+                    self.assertEqual(first.status_code,200)
+                    data = first.json()
+                    self.assertEqual(len(data[field]),count)
+                    self.assertEqual(data["signer_covered"] if section=="history" else data["coverage"]=="complete",not extra)
+                    if not extra:
+                        self.assertFalse(data.get("next_pages"))
+                        continue
+                    link, = data["next_pages"]
+                    self.assertEqual((link["feed"],link["index"]),(feed,1))
+                    self.assertEqual(read(section,other,more=link).status_code,409)
+                    self.assertEqual(read(section,more=dict(link,index=2)).status_code,409)
+                    calls.clear()
+                    keys.reset_mock()
+                    reply = read(section,more=link)
+                    self.assertEqual(reply.status_code,200)
+                    keys.assert_awaited_once()
+                    tail = reply.json()
+                    self.assertEqual(tail["resumed"],link)
+                    self.assertTrue(tail["reached_end"])
+                    self.assertFalse(tail.get("next_pages"))
+                    self.assertEqual((tail["coverage"],tail["holdings"]),("partial",[]))
+                    key = "order" if feed=="trades" else "asset"
+                    all_rows = data[field]+tail[field]
+                    self.assertEqual(len(all_rows),count+1)
+                    self.assertEqual(len({r[key] for r in all_rows}),count+1)
+                    self.assertEqual(calls,[] if feed=="trades" else [("OPEN","p100")])
+            fresh_link, = read("history").json()["next_pages"]
+            keys.return_value = []
+            revoked = read("history", more=fresh_link)
+            self.assertEqual(revoked.status_code,409)
+            self.assertNotIn("trades", revoked.json())
+            self.assertNotIn(row["session"],self.peer._grants)
+            self.change(row,"remove")
+            self.assertNotIn(row["session"],self.peer._windows)
+            self.assertEqual(read("history",self.add(A),more=link).status_code,409)
+
+    def test_wallet_checkpoint_survives_reentry_but_never_removal(self):
+        from contextlib import asynccontextmanager
+        from decimal import Decimal
+        from types import SimpleNamespace
+        from polysia import public_sdk
+
+        wallet = "0xaa111111" + uuid4().hex
+        row = self.add(wallet)
+        amount = Decimal("2.50")
+        observed = datetime.now(UTC) - timedelta(minutes=2)
+        windows = []
+
+        @asynccontextmanager
+        async def service(*args):
+            yield SimpleNamespace(list_activity=activity)
+
+        async def activity(**query):
+            windows.append(query)
+            self.assertEqual(query["user"],wallet)
+            event = SimpleNamespace(wallet=wallet,type="DEPOSIT",timestamp=observed,
+                                    transaction_hash="0x"+"7"*64,amount=amount)
+            yield SimpleNamespace(items=[event],limit_reached=False,has_more=False,next_cursor=None)
+
+        async def trades(_):
+            yield SimpleNamespace(items=[],limit_reached=False,has_more=False,next_cursor=None)
+
+        def statement(account):
+            with patch.object(public_sdk,"public_client",service), patch.object(public_sdk,"account_reader",service), \
+                    patch.object(public_sdk,"trade_pages",trades):
+                reply = self.client.post("/api/account-section",json=dict(self.subject(account),section="history"))
+            self.assertEqual(reply.status_code,200)
+            return reply.json()
+
+        first = statement(row)
+        self.assertEqual(first["history_count"],1)
+        self.assertEqual(first["movements"][0]["amount_usdc"],"2.50")
+        self.assertNotIn("cursor",first["activity_window"])
+        self.peer.close()
+        self.assertEqual(self.directory()["accounts"][0]["status"],"expired")
+        replacement = self.add(wallet,replace=self.subject(row))
+        amount = Decimal("3.01")
+        second = statement(replacement)
+        self.assertEqual(windows[1]["start"],windows[0]["end"]-86400)
+        self.assertEqual(second["history_count"],1)
+        self.assertEqual(second["movements"][0]["amount_usdc"],"3.01")
+        self.assertEqual(second["activity_window"]["changes"][0]["prior"],first["movements"][0])
+        request = dict(self.subject(replacement),section="history",
+                       page=dict(snapshot=second["activity_window"]["snapshot"],index=0))
+        with patch.object(public_sdk.auth,"fetch_api_keys",return_value=["fixture"]) as keys:
+            page = self.client.post("/api/account-section",json=request)
+            keys.assert_awaited_once()
+        self.assertEqual(page.status_code,200)
+        self.assertEqual(page.json()["movements"],second["movements"])
+        self.assertEqual(len(windows),2)
+        with patch.object(public_sdk.auth,"fetch_api_keys",return_value=[]):
+            revoked = self.client.post("/api/account-section",json=request)
+        self.assertEqual(revoked.status_code,409)
+        self.assertNotIn("movements",revoked.json())
+        self.assertNotIn(replacement["session"],self.peer._grants)
+        request["page"]["snapshot"] = first["activity_window"]["snapshot"]
+        self.assertEqual(self.client.post("/api/account-section",json=request).status_code,409)
+        self.assertEqual(self.change(replacement,"remove").status_code,200)
+        self.assertEqual(self.client.post("/api/account-section",json=request).status_code,409)
+        self.assertEqual(statement(self.add(wallet))["activity_window"]["changes"],[])
+        self.assertEqual(windows[-1]["start"],1)
+
+    def test_independent_funds_survive_timeout_only_after_renewed_scope_checks(self):
+        from contextlib import asynccontextmanager
+        from types import SimpleNamespace
+        from polysia import public_sdk
+
+        row = self.add(A)
+        query = dict(self.subject(row), section="funds")
+        observed = []
+        @asynccontextmanager
+        async def service(check, grant):
+            check()
+            yield object()
+
+        async def orders(_):
+            if missing == "orders":
+                raise TimeoutError
+            return [SimpleNamespace(items=[], has_more=False, limit_reached=False)]
+
+        async def restrictions(_):
+            if missing != "orders":
+                raise TimeoutError
+            return False
+
+        async def verify(_, grant):
+            observed.append(grant.wallet)
+            if missing == "lost":
+                self.peer.discard(row["session"])
+            if missing == "denied":
+                raise public_sdk.AccountRefused("Permission unavailable")
+
+        with patch.object(public_sdk, "account_reader", service), \
+                patch.object(public_sdk, "collateral", return_value=SimpleNamespace(balance=10210000, allowances={})), \
+                patch.object(public_sdk, "wallet_orders", orders), patch.object(public_sdk, "closed_only", restrictions), \
+                patch.object(public_sdk, "require_existing", verify):
+            for missing in ("orders", "restrictions"):
+                result = self.client.post("/api/account-section", json=query)
+                self.assertEqual(result.status_code, 200)
+                report = result.json()
+                self.assertEqual(report["balance"], "10.210000")
+                self.assertTrue(account_access.fresh(report["observed"]))
+                self.assertEqual(report["coverage"], "partial")
+                self.assertIsNone(report["available"])
+                self.assertEqual(report["orders"], None if missing == "orders" else [])
+                self.assertIs(report["closed_only"], False if missing == "orders" else None)
+            with patch.object(account_access, "fresh", return_value=False):
+                result = self.client.post("/api/account-section", json=query)
+                self.assertEqual(result.status_code, 409)
+                assert_private_amount_absent(self, result, "10.21")
+            for missing in ("lost", "denied"):
+                if missing == "denied":
+                    row = self.add(A, replace=self.subject(row))
+                    query = dict(self.subject(row), section="funds")
+                result = self.client.post("/api/account-section", json=query)
+                self.assertEqual(result.status_code, 409)
+                assert_private_amount_absent(self, result, "10.21")
+        self.assertEqual(observed, [A]*5)
+
+    def test_owner_buying_power_requires_complete_stable_obligations(self):
+        import httpx
+        from eth_account import Account
+        from polymarket._internal.wallet import derive_beacon_deposit_wallet_address
+        from polysia import public_sdk
+
+        # Count physical SDK requests without waiting on the shared transport's
+        # production cooldown during the 137-page synthetic feed.
+        self.enterContext(patch.object(public_sdk,"Metered",side_effect=lambda http,*_:http))
+        signer = Account.create()
+        config = public_sdk.PRODUCTION_CONFIG
+        wallet = derive_beacon_deposit_wallet_address(signer.address,config.wallet_derivation).lower()
+        spenders = [config.exchange_v3,config.standard_exchange,config.neg_risk_exchange,config.neg_risk_adapter]
+        market = "0x"+"1"*64
+        order = dict(id="order",market=market,asset_id="12",maker_address=wallet,
+            signer_address=signer.address,owner="fixture",side="BUY",price="0.50",original_size="6",
+            size_matched="0",outcome="Yes",order_type="GTC",status="LIVE",created_at=1780000000,expiration="0")
+        calls = []
+        visits = []
+        lookups, offsets = [],[]
+        venue = "0x"+"7"*64
+        tx = "0x"+"2"*64
+        def wire(request):
+            self.assertEqual(request.method,"GET")
+            path = request.url.path
+            calls.append(path)
+            if path=="/v1/user/session-signers" and mode=="outage":
+                return httpx.Response(200,json={"signers":None})
+            if path=="/data/order/"+venue:
+                return httpx.Response(200,json=order|dict(id=venue,order_type="FAK",status="MATCHED",
+                    size_matched="1",original_size="1"))
+            if path=="/v2/positions":
+                query = request.url.params
+                self.assertIn(market,str(request.url))
+                offset = int(query.get("cursor",0))
+                offsets.append(offset)
+                total = 800 if mode=="eight" else 801
+                last = min(total,offset+100)
+                position = dict(proxy_wallet=wallet,condition_id=market,title="Market",outcome="Yes",
+                    current_size="2",avg_price="0.5",entry_cost_usdc="1",entry_fees_usdc="0.01",
+                    total_cost_usdc="1.01",current_price="0.6",current_value="1.2",total_size="2",
+                    realized_pnl="0",unrealized_pnl="0.2",total_pnl="0.2",percent_pnl="20",
+                    percent_realized_pnl="0",status="OPEN",redeemable=False,mergeable=False,
+                    negative_risk=False,archived=False,verified=True)
+                data = [position|dict(token_id="12" if i==total-1 else str(1000+i)) for i in range(offset,last)]
+                if offset==800 and mode=="duplicate":
+                    data[0]["token_id"] = "1000"
+                return httpx.Response(200,json=dict(data=data,pagination=dict(
+                    has_more=last<total,next_cursor=str(last) if last<total else None)))
+            signers = [dict(address=A,scopes=["CLOB"],valid_until=2050000000)] if mode=="session" else []
+            updated = mode=="changed" and calls.count(path)>1
+            trade = dict(id="leg",market=market,asset_id="12",owner="fixture",maker_address=wallet,
+                taker_order_id="other",side="BUY",trader_side="TAKER",price="0.5",size="1",outcome="Yes",
+                status="MATCHED" if mode=="pending" else "CONFIRMED",fee_rate_bps="100",bucket_index=0,
+                transaction_hash="0x"+"2"*64,maker_orders=[],match_time="1780000000",last_update="1780000001")
+            if path=="/data/trades" and mode in ("page8","page9","early","broken","expired-cursor","lag","replaced"):
+                query = request.url.params
+                offset = int(query.get("next_cursor",0))
+                last = 7 if mode=="page8" else 8
+                key = query.get("id")
+                visits.append(key or offset)
+                if mode=="expired-cursor" and offset==8:
+                    return httpx.Response(409,json={"error":"stale cursor"})
+                target = key or offset==(0 if mode in ("early","replaced") else last)
+                if mode=="lag" or mode=="replaced" and key:
+                    target = False
+                data = [trade|dict(id="late",taker_order_id=venue)] if target else [trade|dict(id=str(offset))]
+                cursor = "LTE=" if key or offset==last else str(offset+1)
+                if mode=="broken" and offset==last:
+                    cursor = "1"
+                return httpx.Response(200,json=dict(data=data,next_cursor=cursor,limit=1,count=1))
+            if path=="/data/trades" and mode in ("archive","corrected","eight","duplicate","exact"):
+                key = request.url.params.get("id")
+                if key:
+                    lookups.append(key)
+                if mode=="exact":
+                    self.assertEqual(request.url.params["asset_id"],"12")
+                    key = "late"
+                data = [trade|dict(id=key,taker_order_id=venue,
+                    price="0.4" if mode=="corrected" else "0.5")] if key else []
+                return httpx.Response(200,json=dict(data=data,next_cursor="LTE=",limit=100,count=len(data)))
+            if path=="/data/trades" and mode in ("long","repeated-leg","altered","cycle"):
+                query = request.url.params
+                offset = int(query.get("next_cursor",0))
+                visits.append((offset,query.get("after")))
+                count = 137 if mode=="long" else 9
+                identity = 0 if offset==8 and mode in ("repeated-leg","altered") else offset
+                rows = [] if "after" in query else [trade|dict(id=f"leg-{identity}",
+                    price="0.4" if mode=="altered" and offset==8 else "0.5")]
+                cursor = str(offset+1) if rows and offset+1<count else "LTE="
+                if mode=="cycle" and offset==8:
+                    cursor = "2"
+                return httpx.Response(200,json=dict(data=rows,next_cursor=cursor,limit=1,count=len(rows)))
+            if path=="/data/trades" and mode in ("512","513","901","continued","repeat","gap"):
+                query = request.url.params
+                offset = int(query.get("next_cursor",0))
+                visits.append((offset,query.get("after")))
+                count = int(mode) if mode.isdecimal() else 901
+                if "after" in query:
+                    count = 0
+                rows = [trade|dict(id=f"leg-{n}") for n in range(offset,min(offset+100,count))]
+                cursor = str(offset+100) if offset+100<count else "LTE="
+                if mode=="gap":
+                    cursor="LTE="
+                    rows=[trade,trade]
+                return httpx.Response(200,json=dict(data=rows,next_cursor=cursor,limit=100,count=len(rows)))
+            offers = [order|dict(id="changed" if updated else "order",
+                signer_address=A if mode=="foreign" else signer.address)]
+            if path=="/data/wallet-open-orders" and mode.startswith("rest-"):
+                offset = int(request.url.params.get("cursor",0))
+                total = int(mode[5:])
+                end = min(offset+(1 if total<=17 else 100),total)
+                visits.append(offset)
+                data = [order|dict(id=str(n),asset_id="12",side="SELL" if n==total-1 else "BUY",
+                    original_size="1.25" if n==total-1 else "0.01") for n in range(offset,end)]
+                return httpx.Response(200,json=dict(data=data,next_cursor=str(end) if end<total else ""))
+            if mode in ("many-sales","uncovered-sale"):
+                offers += [order|dict(id="sale-"+asset,asset_id=asset,side="SELL",
+                    original_size="3" if mode=="uncovered-sale" and asset=="12" else "1")
+                    for asset in [*map(str,range(1000,1100)),"12"]]
+            return httpx.Response(200,json={
+                "/public-profile":dict(proxyWallet=wallet),
+                "/auth/derive-api-key":dict(apiKey="fixture",passphrase="fixture",secret="dGVzdA=="),
+                "/auth/api-keys":dict(apiKeys=[] if mode=="revoked" else ["fixture"]),
+                "/balance-allowance":dict(balance="12000000",allowances={s:"12000000" for s in spenders}),
+                "/data/wallet-open-orders":dict(data=offers,next_cursor=""),
+                "/v1/user/session-signers":dict(wallet=wallet,signers=signers),
+                "/data/trades":dict(data=[trade],next_cursor="LTE=",limit=100,count=1),
+                "/auth/ban-status/closed-only":dict(closed_only=mode=="closed"),
+            }[path])
+        factory = httpx.AsyncClient
+        mode = "new"
+        with patch.object(httpx,"AsyncClient",side_effect=lambda **opts:
+                          factory(**opts,transport=httpx.MockTransport(wire),trust_env=False)):
+            result = self.client.post("/api/connect-account",json=dict(lifetime=self.lifetime,
+                operation=str(uuid4()),key=signer.key.hex()))
+            self.assertEqual(result.status_code,200)
+            body = dict(self.subject(result.json()["account"]),section="funds")
+            for mode in ("512","513","901"):
+                with connect() as db:
+                    db.execute("UPDATE account_access SET activity=NULL WHERE actor=%s",(self.peer.actor,))
+                visits.clear()
+                initial = self.client.post("/api/account-section",json=body).json()
+                self.assertEqual((initial["available"],len(visits)),
+                                 (None,8) if mode=="901" else ("9.000000",6))
+                if mode=="901":
+                    mode = "continued"
+                    self.assertIsNone(self.client.post("/api/account-section",json=body).json()["available"])
+                    self.assertEqual(visits[-2:],[(800,None),(900,None)])
+                mode = "repeat"
+                visits.clear()
+                self.assertEqual(Decimal(self.client.post("/api/account-section",json=body).json()["available"]),9)
+                self.assertEqual(len(visits),1)
+                self.assertTrue(visits[0][1])
+            for mode in ("repeated-leg","altered","cycle","long"):
+                with connect() as db:
+                    db.execute("UPDATE account_access SET activity=NULL WHERE actor=%s",(self.peer.actor,))
+                visits.clear()
+                for _ in range(18 if mode=="long" else 2):
+                    self.assertIsNone(self.client.post("/api/account-section",json=body).json()["available"])
+                self.assertEqual([o for o,_ in visits],list(range(137 if mode=="long" else 9)))
+                result_after = self.client.post("/api/account-section",json=body).json()
+                if mode=="long":
+                    self.assertEqual(result_after["available"],"9.000000")
+                    self.assertTrue(visits[-1][1])
+                else:
+                    self.assertIsNone(result_after["available"])
+                    self.assertEqual(visits[-8],(0,None))
+            from polysia import execution_session
+            with connect() as db:
+                row = account_access.selected(self.peer,db,account_access.Subject(**self.subject(result.json()["account"])))
+            grant = self.peer._grant(row)
+            def sample():
+                return public_sdk.protected_read(account_access.execution_balance(grant,row,lambda:None,
+                    [dict(asset="12",condition=market)]))
+            for count in (16,17,512,513):
+                mode = "rest-"+str(count)
+                visits.clear()
+                funds = self.client.post("/api/account-section",json=body).json()
+                expected = Decimal("12")-Decimal("0.005")*(count-1)
+                self.assertEqual(len(funds["orders"]),count)
+                self.assertEqual(Decimal(funds["available"]),expected)
+                self.assertEqual(Decimal(funds["sell_commitments"]["12"]),Decimal("1.25"))
+                sampled = sample()[0]
+                self.assertEqual(Decimal(sampled["balance"])-Decimal(sampled["source"].reserved),expected)
+                self.assertEqual(visits,list(range(0,count,1 if count<=17 else 100))*4)
+            for mode in ("page8","page9","early","expired-cursor","broken","lag","replaced"):
+                visits.clear()
+                def inspect():
+                    return self.peer.inspect_order(account_access.Subject(**self.subject(result.json()["account"])),
+                        row.operation,venue,lambda:True,interval=(1780000000000,1780000001000))
+                if mode!="page8":
+                    with self.assertRaises(WorkspaceError):
+                        inspect()
+                    self.assertEqual(visits,list(range(8)))
+                if mode in ("broken","expired-cursor","lag","replaced"):
+                    with self.assertRaises(WorkspaceError):
+                        inspect()
+                    self.assertEqual(visits,list(range(9))+(["late"] if mode=="replaced" else []))
+                    if mode in ("lag","replaced"):
+                        mode = "early"
+                        visits.clear()
+                        with self.assertRaises(WorkspaceError):
+                            inspect()
+                        self.assertEqual([leg.trade for leg in inspect()[1]],["late"])
+                        self.assertEqual(visits,list(range(9))+["late"])
+                else:
+                    self.assertEqual([leg.trade for leg in inspect()[1]],["late"])
+                    self.assertEqual(visits,list(range(8 if mode=="page8" else 9))+(["late"] if mode=="early" else []))
+            mode = "archive"
+            for count in (64,65):
+                with connect() as db:
+                    db.execute("UPDATE account_access SET activity=NULL WHERE actor=%s",(self.peer.actor,))
+                lookups.clear()
+                expected = {(str(i),venue):(account_access.ledger.settlement_key(
+                    wallet,str(i),venue,"12",tx,"BUY","1.00","0.50"),dict(side="BUY",cost="0.51"))
+                    for i in range(count)}
+                with patch.object(account_access.ledger,"settled_evidence",return_value=expected):
+                    for _ in range((count-1)//8):
+                        with self.assertRaises(WorkspaceError):
+                            sample()
+                    offsets.clear()
+                    mode = "eight" if count==64 else "archive"
+                    funds,inventory,proofs = sample()
+                    self.assertEqual((len(lookups),len(set(lookups))),(count,count))
+                    self.assertEqual(offsets,list(range(0,800+(count==65),100)))
+                    self.assertEqual([(p.asset,p.shares) for p in inventory],[("12","2")])
+                    self.assertEqual(len(execution_session.posted(wallet,proofs)),count)
+                    self.assertEqual(Decimal(funds["balance"])-Decimal(funds["source"].reserved),9)
+                    self.assertEqual(self.client.post("/api/account-section",json=body).json()["available"],"9.000000")
+                    self.assertEqual(len(lookups),count+1)
+                    mode = "corrected"
+                    with self.assertRaises(WorkspaceError):
+                        sample()
+                    mode = "archive"
+                    self.assertEqual(len(sample()[2]),count)
+            mode = "many-sales"
+            offsets.clear()
+            funds,inventory,_ = sample()
+            self.assertEqual((len(funds["sell_commitments"]),len(inventory),inventory[-1].asset),(101,101,"12"))
+            self.assertEqual(offsets,list(range(0,801,100)))
+            mode = "uncovered-sale"
+            with self.assertRaises(WorkspaceError):
+                sample()
+            mode = "duplicate"
+            with self.assertRaises(WorkspaceError):
+                sample()
+            mode = "exact"
+            offsets.clear()
+            order_row,legs,_,inventory = public_sdk.protected_read(account_access.order_evidence(
+                grant,venue,lambda:None,(1780000000000,1780000001000)))
+            self.assertEqual((order_row.id,legs[0].trade,inventory[0].asset),(venue,"late","12"))
+            self.assertEqual(offsets,list(range(0,801,100)))
+            for mode in ("full","session","foreign","pending","gap","changed","outage","closed","restored","revoked"):
+                with self.subTest(mode=mode):
+                    calls.clear()
+                    result = self.client.post("/api/account-section",json=body)
+                    if mode=="revoked":
+                        self.assertEqual(result.status_code,409)
+                        self.assertNotIn("balance",result.json())
+                        continue
+                    self.assertEqual(result.status_code,200)
+                    receipt = result.json()
+                    self.assertEqual(Decimal(receipt["balance"]),12)
+                    if mode in ("full","restored"):
+                        self.assertEqual(receipt["coverage"],"complete")
+                        self.assertEqual(Decimal(receipt["available"]),9)
+                        self.assertEqual(calls.count("/data/wallet-open-orders"),2)
+                    else:
+                        self.assertEqual(receipt["available"],"0" if mode=="closed" else None)
+
+    def test_partial_cash_after_metered_sdk_rate_limits_requires_fresh_permission(self):
+        import httpx
+        from eth_account import Account
+        from polymarket._internal.wallet import derive_beacon_deposit_wallet_address
+        from polysia import public_sdk, read_limits
+
+        self.isolate_metered_reads()
+        signer = Account.create()
+        wallet = derive_beacon_deposit_wallet_address(signer.address, public_sdk.PRODUCTION_CONFIG.wallet_derivation)
+        orders, restrictions, permission = "/data/wallet-open-orders","/auth/ban-status/closed-only","/auth/api-keys"
+        calls, limited, revoked = [],set(),False
+        def wire(request):
+            self.assertEqual(request.method,"GET")
+            path = request.url.path
+            calls.append(path)
+            if path in limited:
+                return httpx.Response(429,json={"error":"limited"},headers={"Retry-After":"0"})
+            return httpx.Response(200,json={
+                "/public-profile":dict(proxyWallet=wallet),
+                "/auth/derive-api-key":dict(apiKey="fixture",passphrase="fixture",secret="dGVzdA=="),
+                permission:dict(apiKeys=[] if revoked else ["fixture"]),
+                "/balance-allowance":dict(balance="10210000",allowances={}),
+                orders:dict(data=[],next_cursor=""), restrictions:dict(closed_only=False),
+            }[path])
+        factory = httpx.AsyncClient
+        with patch.object(httpx,"AsyncClient",side_effect=lambda **opts:
+                          factory(**opts,transport=httpx.MockTransport(wire),trust_env=False)):
+            result = self.client.post("/api/connect-account",json=dict(lifetime=self.lifetime,
+                operation=str(uuid4()),key=signer.key.hex()))
+            self.assertEqual(result.status_code,200)
+            request = dict(self.subject(result.json()["account"]),section="funds")
+            for limited in ({orders},{restrictions},{orders,restrictions},set()):
+                calls.clear()
+                response = self.client.post("/api/account-section",json=request)
+                self.assertEqual(response.status_code,200)
+                body = response.json()
+                self.assertEqual(body["balance"],"10.210000")
+                self.assertTrue(account_access.fresh(body["observed"]))
+                self.assertIsNone(body["available"])
+                self.assertEqual(body["orders"],None if orders in limited else [])
+                self.assertIs(body["closed_only"],None if restrictions in limited else False)
+                expected = ["/balance-allowance"]
+                for path in (orders,restrictions):
+                    expected.extend([path]*(read_limits.ATTEMPTS if path in limited else 1))
+                self.assertEqual(calls,expected+([permission] if limited else []))
+            limited = {restrictions}
+            with patch.object(account_access,"fresh",return_value=False):
+                result = self.client.post("/api/account-section",json=request)
+                self.assertEqual(result.status_code,409)
+                assert_private_amount_absent(self, result, "10.21")
+            revoked = True
+            calls.clear()
+            result = self.client.post("/api/account-section",json=request)
+            self.assertEqual(calls[-1],permission)
+            self.assertEqual(result.status_code,409)
+            assert_private_amount_absent(self, result, "10.21")
+
+    def test_position_feeds_survive_optional_value_outage_only_with_current_authority(self):
+        from contextlib import asynccontextmanager
+        import httpx
+        from polysia import public_sdk, read_limits
+
+        self.isolate_metered_reads()
+        row = self.add(A)
+        query = dict(self.subject(row), section="positions")
+        calls = []
+        revoked = False
+
+        @asynccontextmanager
+        async def service(*args):
+            yield object()
+
+        async def permission(_):
+            calls.append("permission")
+            return [] if revoked else ["fixture"]
+
+        def position(state, asset):
+            return dict(proxy_wallet=A, token_id=asset, condition_id="0x"+"1"*64,
+                        title="Example market", outcome="Yes", current_size="2", avg_price="0.5",
+                        entry_cost_usdc="1", entry_fees_usdc="0.01", total_cost_usdc="1.01",
+                        current_price="0.6", current_value="1.2", total_size="2", realized_pnl="0",
+                        unrealized_pnl="0.2", total_pnl="0.2", percent_pnl="20",
+                        percent_realized_pnl="0", status=state, redeemable=state=="REDEEMABLE",
+                        mergeable=False, negative_risk=False, archived=False, verified=True)
+
+        def wire(request):
+            nonlocal revoked
+            self.assertEqual(request.method, "GET")
+            feed = request.url.params.get("status", "value")
+            calls.append(feed)
+            if feed == failed:
+                revoked = revoke_during_read
+                return httpx.Response(status, json={"error":"outage"}, headers={"Retry-After":"0"})
+            if feed == "value":
+                self.assertEqual(request.url.path, "/v2/value")
+                return httpx.Response(200, json=dict(data=dict(proxy_wallet=A, value="2.4")))
+            self.assertEqual(request.url.path, "/v2/positions")
+            due = position("REDEEMABLE", "19")
+            items = {"OPEN":[position("OPEN", "17"), due], "REDEEMABLE":[due], "CLOSED":[]}
+            return httpx.Response(200, json=dict(data=items[feed], pagination=dict(has_more=False, next_cursor=None)))
+
+        factory = httpx.AsyncClient
+        with patch.object(httpx, "AsyncClient", side_effect=lambda **opts:
+                          factory(**opts, transport=httpx.MockTransport(wire), trust_env=False)), \
+                patch.object(public_sdk, "account_reader", service), \
+                patch.object(public_sdk.auth, "fetch_api_keys", permission):
+            for failed, status, revoke_during_read in (
+                (None, 200, False), ("value", 429, False), ("value", 503, False),
+                ("CLOSED", 429, False), (None, 200, False), ("value", 503, True),
+            ):
+                calls.clear()
+                response = self.client.post("/api/account-section", json=query)
+                self.assertEqual(calls, [key for key in ("OPEN","REDEEMABLE","CLOSED","value")
+                                         for _ in range(read_limits.ATTEMPTS if key == failed else 1)] + ["permission"])
+                if revoke_during_read:
+                    self.assertEqual(response.status_code, 409)
+                    assert_private_amount_absent(self, response, "Example market")
+                    continue
+                self.assertEqual(response.status_code, 200)
+                body = response.json()
+                self.assertTrue(account_access.fresh(body["observed"]))
+                self.assertEqual(body["coverage"], "complete")
+                self.assertTrue(body["redeemable_covered"])
+                self.assertEqual(body["closed_covered"], failed != "CLOSED")
+                self.assertEqual([(r["asset"], r["state"]) for r in body["positions"]],
+                                 [("17","OPEN"), ("19","REDEEMABLE")])
+                self.assertEqual(body.get("portfolio_usdc"), None if failed == "value" else "2.4")
+
+    def test_existing_permission_uses_get_only_through_the_installed_operation(self):
+        import httpx
+        from eth_account import Account
+        from polymarket._internal.wallet import derive_beacon_deposit_wallet_address
+        from polysia.public_sdk import PRODUCTION_CONFIG
+
+        self.isolate_metered_reads()
+        signer = Account.create()
+        wallet = derive_beacon_deposit_wallet_address(signer.address, PRODUCTION_CONFIG.wallet_derivation)
+        key = signer.key.hex()
+        calls = []
+
+        def read(request):
+            calls.append((request.method, request.url.path))
+            self.assertNotIn(key, str(request.url) + str(request.headers))
+            self.assertFalse(request.content)
+            if request.url.path == "/public-profile":
+                self.assertEqual(request.url.host, "gamma-api.polymarket.com")
+                return httpx.Response(200, json={"proxyWallet": wallet})
+            if request.url.path == "/v2/positions":
+                status = request.url.params["status"]
+                self.assertEqual("include_archived" in request.url.params, status != "CLOSED")
+                def position(asset, state):
+                    return dict(proxy_wallet=wallet, token_id=asset, condition_id="0x"+"1"*64,
+                        title="Open and redeemable", outcome="Yes", current_size="2", avg_price="0.5",
+                        entry_cost_usdc="1", entry_fees_usdc="0.01", total_cost_usdc="1.01", current_price="0.6",
+                        current_value="1.2", total_size="2", realized_pnl="0", unrealized_pnl="0.2",
+                        total_pnl="0.2", percent_pnl="20", percent_realized_pnl="0", status=state,
+                        redeemable=state=="REDEEMABLE", mergeable=False, negative_risk=False,
+                        archived=False, verified=True)
+                due = position("19", "REDEEMABLE")
+                data = {"OPEN": [position("17","OPEN"),due], "REDEEMABLE": [due], "CLOSED": []}
+                return httpx.Response(200, json=dict(data=data[status],
+                    pagination=dict(has_more=False, next_cursor=None)))
+            if request.url.path == "/v2/value":
+                return httpx.Response(200, json=dict(data=dict(proxy_wallet=wallet,value="2.4")))
+            self.assertEqual(request.url.host, "clob.polymarket.com")
+            return httpx.Response(200, json={
+                "/auth/derive-api-key": dict(apiKey="fixture", passphrase="fixture", secret="dGVzdA=="),
+                "/auth/api-keys": dict(apiKeys=active_keys),
+                "/balance-allowance": dict(balance="1234567", allowances={
+                    PRODUCTION_CONFIG.exchange_v3: "1234567", PRODUCTION_CONFIG.standard_exchange: "1234566",
+                    PRODUCTION_CONFIG.neg_risk_exchange.lower(): str(2**256 - 1), A: "9999999"}),
+                "/data/wallet-open-orders": dict(data=[], next_cursor=""),
+                "/auth/ban-status/closed-only": dict(closed_only=False),
+            }[request.url.path])
+
+        factory = httpx.AsyncClient
+        active_keys = ["fixture"]
+        body = dict(lifetime=self.lifetime, operation=str(uuid4()), key=key)
+        with patch.object(httpx, "AsyncClient", side_effect=lambda **options:
+                          factory(**options, transport=httpx.MockTransport(read), trust_env=False)):
+            response = self.client.post("/api/connect-account", json=body)
+        self.assertEqual(calls, [("GET", path) for path in (
+            "/public-profile", "/auth/derive-api-key", "/auth/api-keys", "/balance-allowance")])
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn(key, response.text)
+        self.assertEqual(response.json()["cash"], "1.234567")
+        account = response.json()["account"]
+        self.assertEqual(account["wallet"], wallet.lower())
+        with patch.object(httpx, "AsyncClient", side_effect=lambda **options:
+                          factory(**options, transport=httpx.MockTransport(read), trust_env=False)):
+            funds = self.client.post("/api/account-section", json=dict(self.subject(account), section="funds"))
+        self.assertEqual(funds.status_code, 200)
+        self.assertEqual(calls[4:], [("GET", path) for path in (
+            "/balance-allowance", "/data/wallet-open-orders", "/auth/ban-status/closed-only")])
+        self.assertEqual(funds.json()["allowances"], dict(reported=3, covering_cash=2))
+        self.assertFalse(funds.json()["closed_only"])
+        self.assertEqual(funds.json()["source"]["cash"], "1.234567")
+        self.assertIsNone(funds.json()["available"])
+        with patch.object(httpx, "AsyncClient", side_effect=lambda **options:
+                          factory(**options, transport=httpx.MockTransport(read), trust_env=False)):
+            positions = self.client.post("/api/account-section", json=dict(self.subject(account), section="positions"))
+        self.assertEqual(positions.status_code, 200)
+        self.assertEqual(calls[7:], [("GET","/v2/positions")]*3 + [("GET","/v2/value"),("GET","/auth/api-keys")])
+        report = positions.json()
+        self.assertTrue(report["closed_covered"] and report["redeemable_covered"])
+        self.assertEqual(report["coverage"], "complete")
+        self.assertEqual(report["portfolio_usdc"], "2.4")
+        self.assertEqual(report["holdings"], [dict(asset="17", shares="2")])
+        self.assertEqual([(p["state"],p["asset"]) for p in report["positions"]],
+                         [("OPEN","17"),("REDEEMABLE","19")])
+        active_keys.clear()
+        with patch.object(httpx, "AsyncClient", side_effect=lambda **options:
+                          factory(**options, transport=httpx.MockTransport(read), trust_env=False)):
+            revoked = self.client.post("/api/account-section", json=dict(self.subject(account), section="positions"))
+        self.assertEqual(revoked.status_code, 409)
+        self.assertNotIn("positions",revoked.json())
+        self.assertNotIn(account["session"], self.peer._grants)
+        self.assertEqual(self.change(account, "remove").status_code, 200)
+        self.assertFalse(self.directory()["accounts"])
+        self.assertFalse(self.peer._grants)

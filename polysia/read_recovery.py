@@ -22,15 +22,31 @@ def ancestry(traffic, source):
     return lineage, lineage[0] if lineage else source
 
 
-def grants_at(db, origin):
+def grants_at(db, origin, *, lock=True):
     grants = {}
     for lifetime, operation, wallet, actor, value in db.execute(
-            "SELECT lifetime::text,operation::text,wallet,actor,evidence FROM account_access ORDER BY operation FOR UPDATE"):
+            "SELECT lifetime::text,operation::text,wallet,actor,evidence FROM account_access ORDER BY operation"
+            + (" FOR UPDATE" if lock else "")):
         entry = Access.model_validate(value)
         if (lifetime, operation, wallet) != (origin, entry.operation, entry.wallet):
             raise ValueError("Inconsistent original access evidence.")
         grants[operation] = actor, value
     return grants
+
+
+def verify_archive(db):
+    """Replay the provider journals in the exact read-only snapshot exported to pg_dump."""
+    source, traffic, now = db.execute("""SELECT instance_id::text,traffic,
+        floor(extract(epoch FROM statement_timestamp())*1000)::bigint FROM schema_metadata CROSS JOIN read_policy""").fetchone()
+    lineage, origin = ancestry(traffic, source)
+    grants = grants_at(db, origin, lock=False)
+    ledger = execution_recovery.ledger(db, lock=False)
+    providers = {a["wallet"] for a in ledger["accounts"] if a["policy"]["environment"]=="provider"}
+    for _, value in grants.values():
+        if value["wallet"] in providers and value["status"]=="expired":
+            terminal(value, now)
+    evidence = {k:[row for row in rows if row["wallet"] in providers] for k,rows in ledger.items()}
+    execution_recovery.verify(db, evidence, origin, len(lineage), grants)
 
 
 def terminal(value, sealed):
@@ -119,7 +135,10 @@ def recover(record, target, trusted_digest, authorize):
         for actor, value in record["access"]:
             entry = Access.model_validate(value)
             previous = prior.pop(entry.operation, None)
-            if not previous or actor != previous[0] or terminal(value, record["sealed"]) != value:
+            if not previous:
+                raise ValueError("Final account connection absent from archive. Keep held and obtain a verified "
+                                 "archive after the addition or replacement with its matching final record.")
+            if actor != previous[0] or terminal(value, record["sealed"]) != value:
                 raise ValueError("Unresolved access. Keep the installation held.")
             original = previous[1]
             if value != original:
@@ -132,9 +151,12 @@ def recover(record, target, trusted_digest, authorize):
                 db.execute("UPDATE account_access SET evidence=%s WHERE operation=%s",
                            (Jsonb(value), entry.operation))
             grants[entry.operation] = actor, value
+        if prior:
+            raise ValueError("Archived connection absent from final evidence. Keep held and verify removal "
+                             "against a later archive with its matching final record.")
         execution_recovery.restore(db, origin, len(lineage), grants, record.get("execution"))
-        if prior or not authorize(target, trusted_digest):
-            raise ValueError("Incomplete access history or ownership changed.")
+        if not authorize(target, trusted_digest):
+            raise ValueError("Recovery ownership changed. Keep the installation held.")
         # Charge a full fresh window for any units outstanding at the seal.
         # An interrupted handoff can never increase the available amount.
         _, _, charges = limits.current(traffic, record["sealed"])

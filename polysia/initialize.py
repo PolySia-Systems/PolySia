@@ -6,20 +6,35 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from polysia import discovery_schema, joint_shadow, shadow_store, wallet_bookmarks
-from polysia.foundation import database, storage_status, validate_mode
-from polysia.storage_schema import DEFAULT_READ_CAPS, SCHEMA_VERSION
+from polysia.foundation import database, storage_status, require_nontrading
+from polysia.storage_schema import DEFAULT_READ_CAPS, INTENT_SCOPE, SCHEMA_VERSION
 
 
-def initialize_schema():
-    validate_mode()
+def initialize_schema(*, upgrade=False):
     with database() as db:
         db.execute("SELECT pg_advisory_xact_lock(81074001)")
         if db.execute("SELECT to_regclass('public.schema_metadata')").fetchone()[0]:
+            if upgrade:
+                require_nontrading()
+                # Only on a stopped, protected copy. Never upgrade from normal startup.
+                versions = db.execute("SELECT revision FROM schema_metadata FOR UPDATE").fetchall()
+                if versions != [(14,)]:
+                    raise RuntimeError("The offline transition requires schema 14.")
+                db.execute("LOCK TABLE account_access, execution_accounts, execution_intents IN ACCESS EXCLUSIVE MODE NOWAIT")
+                if db.execute("""SELECT 1 FROM execution_accounts WHERE NOT stopped
+                              UNION ALL SELECT 1 FROM execution_intents
+                              WHERE status NOT IN ('closed','withheld') OR reserve<>0 LIMIT 1""").fetchone():
+                    raise RuntimeError("Stop execution and reconcile existing work before upgrading.")
+                db.execute(INTENT_SCOPE)
+                db.execute("UPDATE schema_metadata SET revision=%s", (SCHEMA_VERSION,))
             if not storage_status(db)["ready"]:
                 raise RuntimeError(
                     "Unsupported or incomplete workspace. Check the matching release and recovery tools."
                 )
             return
+        require_nontrading()
+        if upgrade:
+            raise RuntimeError("A previous workspace is required for the offline transition.")
         discovery_schema.create_schema(db)
         db.execute("""
             CREATE TABLE account_access (
@@ -54,6 +69,7 @@ def initialize_schema():
             );
             CREATE TABLE read_changes(reference uuid PRIMARY KEY, revision integer NOT NULL, evidence jsonb NOT NULL)
         """)
+        db.execute(INTENT_SCOPE)
         db.execute("INSERT INTO read_policy VALUES (true,0,%s,'{}',false)", (Jsonb(DEFAULT_READ_CAPS),))
         wallet_bookmarks.create_schema(db)
         shadow_store.create_schema(db)
@@ -63,10 +79,10 @@ def initialize_schema():
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 1:
-        sys.exit("Usage: python -m polysia.initialize")
+    if sys.argv[1:] not in ([], ["--upgrade-from-14"]):
+        sys.exit("Usage: python -m polysia.initialize [--upgrade-from-14]")
     try:
-        initialize_schema()
+        initialize_schema(upgrade=bool(sys.argv[1:]))
     except psycopg.Error as error:
         sys.exit(f"Database operation failed ({error.sqlstate or 'connection'}). Check service status and retry.")
     except (ValueError, RuntimeError) as error:

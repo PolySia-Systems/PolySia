@@ -96,7 +96,7 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
       return warn("Choose a recorded window and two drafts following its wallet.")
     if (mode === "tape" && (!Number.isSafeInteger(Number(start)) || Number(start) <= 0))
       return warn("Use a positive start time in Unix milliseconds.")
-    const weighted = mode === "tape" && weights.some(Boolean)
+    const weighted = mode !== "recorded" && weights.some(Boolean)
     if (weighted) {
       const [left, right] = weights.map((w) =>
         /^[0-9]{1,2}(?:\.[0-9]{1,6})?$/.test(w) ? exact(w) : 0n
@@ -113,7 +113,11 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
       cash,
     }
     const request: Request = forward
-      ? { ...base, asset_cap_usd: cap }
+      ? {
+          ...base,
+          asset_cap_usd: cap,
+          ...(weighted && { weights: { [a.id]: weights[0], [b.id]: weights[1] } }),
+        }
       : mode === "recorded"
         ? { ...base, source, window }
         : {
@@ -257,7 +261,7 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
             )}
           </>
         )}
-        {mode === "tape" && (
+        {mode !== "recorded" && (
           <>
             <p>
               Optional allocation · Two different leaders can split shared cash. Leave both blank to
@@ -279,6 +283,10 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
                 </Field>
               ))}
             </div>
+          </>
+        )}
+        {mode === "tape" && (
+          <>
             <Field>
               <FieldLabel stacked>
                 Start · Unix milliseconds

@@ -10,15 +10,38 @@ import re
 
 import psycopg
 
+from polysia import STABLE_VERSION
 from polysia.errors import EngineUnavailable
 from polysia.lifetime import instance_stamp
 from polysia.storage_schema import CATALOG_ISSUES, CONTROLS, SCHEMA_VERSION
 
 
-def validate_mode():
-    if (os.getenv("POLYSIA_EXECUTION_MODE", "shadow") != "shadow"
-            or os.getenv("POLYSIA_LIVE_ENABLED", "false").lower() != "false"):
-        raise ValueError("This release requires POLYSIA_EXECUTION_MODE=shadow and POLYSIA_LIVE_ENABLED=false.")
+def require_nontrading():
+    """Maintenance, provisioning and restore never inherit the order capability."""
+    if live_profile():
+        raise ValueError("Disable Live before maintenance or recovery.")
+
+
+def live_profile():
+    """Validate a host capability. This grants no account access or right to send."""
+    mode = os.getenv("POLYSIA_EXECUTION_MODE","shadow")
+    enabled = os.getenv("POLYSIA_LIVE_ENABLED","false").lower()
+    binding = os.getenv("POLYSIA_LIVE_BINDING","")
+    if (mode,enabled,binding)==("shadow","false",""):
+        return False
+    project = os.getenv("POLYSIA_ENVIRONMENT_NAME","")
+    revision = installed_release()["source_revision"]
+    if ((mode,enabled)==("live","true") and revision and project
+            and not re.search(r"(?:^|[-_])(?:ci|qa|dev|restore|test|sample|recovery)(?:$|[-_])",project)
+            and not project.startswith("polysia-r-") and not os.getenv("CI")
+            and not any(k.startswith("POLYSIA_TEST_") for k in os.environ)
+            and re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}@"+revision,binding)):
+        return True
+    raise ValueError("Unverified execution settings. Return to Shadow and inspect the installation.")
+
+
+def order_capability(db):
+    return live_profile() and os.environ["POLYSIA_LIVE_BINDING"].split("@")[0]==database_instance(db)
 
 
 class MaintenanceActive(psycopg.OperationalError):
@@ -37,10 +60,12 @@ STATEMENT_TIMEOUT_MS = 5000
 
 
 def database():
+    live_profile()
     return psycopg.connect(connect_timeout=3, options=f"-c statement_timeout={STATEMENT_TIMEOUT_MS}")
 
 
 WORKSPACE_STATE = Path("/run/polysia-update/state")
+ORDER_RUNTIME = Path("/run/polysia-orders/writer")
 
 
 @contextmanager
@@ -68,6 +93,14 @@ def connect():
 
 
 @cache
+def product_version():
+    value = Path(__file__).with_name("version.txt").read_text(encoding="ascii").strip()
+    if not re.fullmatch(STABLE_VERSION, value):
+        raise RuntimeError("Invalid product version. Check the installed release.")
+    return value
+
+
+@cache
 def installed_release():
     try:
         revision = Path(__file__).with_name("release.txt").read_text(encoding="ascii").strip()
@@ -81,7 +114,8 @@ def installed_release():
             # A damaged dist-info directory can outlive its metadata or version.
             # Keep the independent package visible for core readiness.
             packages[package] = None
-    return {"source_revision": revision if re.fullmatch(r"[a-f0-9]{40}", revision) else None,
+    return {"version": product_version(),
+            "source_revision": revision if re.fullmatch(r"[a-f0-9]{40}", revision) else None,
             "packages": packages}
 
 
@@ -116,9 +150,9 @@ MATCHING_OUTAGE = 81074048
 
 
 def status():
-    validate_mode()
+    configured = live_profile()
     state = {"application": "polysia", "environment": os.getenv("POLYSIA_ENVIRONMENT_NAME"),
-             "mode": "shadow", "live_enabled": False, "python": platform.python_version(),
+             "mode": "live" if configured else "shadow", "live_enabled": False, "python": platform.python_version(),
              "release": installed_release()}
     missing = [name for name, installed in state["release"]["packages"].items() if not installed]
     try:
@@ -126,6 +160,8 @@ def status():
             db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
             state["database"] = db.info.parameter_status("server_version")
             storage = storage_status(db)
+            if configured and storage["ready"]:
+                state["live_enabled"] = order_capability(db)
             state["core_ready"] = storage["ready"] and "polymarket-client" not in missing
             if missing:
                 return dict(state, ready=False, error="runtime_package_missing", components=missing)

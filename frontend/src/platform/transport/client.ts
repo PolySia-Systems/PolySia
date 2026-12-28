@@ -1,4 +1,5 @@
 import { createClient } from "@/generated/api/client"
+import { authorize, lock, sessionSignal } from "./session"
 import tape from "@/generated/tape.json"
 import errorMaps from "@/generated/errors.json"
 import operations from "@/generated/operations.json"
@@ -24,8 +25,13 @@ export class UnreadyWorkspace extends Error {
   }
 }
 
+export function possibleSecret(value: string) {
+  return /(?:0x)?[0-9a-f]{64}|(?:private[_ -]?key|passphrase|api[_ -]?secret)\s*[:=]/i.test(value)
+}
+
 export class ReadError extends Error {
   diagnostic?: Diagnostic
+  existingConnection?: string
   status?: number
   field?: "tape"
   definite: boolean
@@ -57,7 +63,7 @@ export function connected() {
 
 export function policy(cancel?: AbortSignal, deadline = 18000) {
   const timeout = AbortSignal.timeout(deadline)
-  const signal = cancel ? AbortSignal.any([cancel, timeout]) : timeout
+  const signal = AbortSignal.any([sessionSignal(), timeout, ...(cancel ? [cancel] : [])])
   const client = createClient({
     cache: "no-store",
     redirect: "error",
@@ -91,6 +97,22 @@ export function policy(cancel?: AbortSignal, deadline = 18000) {
       spec.headers.filter((h) => request.headers.has(h)).map((h) => [h, request.headers.get(h)])
     )
     const { body, query, serializedBody } = options
+    if (operation !== "connectAccount") {
+      for (const fields of [query, body]) {
+        if (!fields || typeof fields !== "object") continue
+        for (const [field, value] of Object.entries(fields)) {
+          if (
+            /^(term|name|label|note|notes|address|reason|search)$/i.test(field) &&
+            typeof value === "string" &&
+            possibleSecret(value)
+          )
+            throw new ReadError(
+              "Possible secret detected. Remove it from this field. Nothing sent.",
+              0
+            )
+        }
+      }
+    }
     if (validate.tape && body && typeof body === "object" && "tape" in body) {
       try {
         if (
@@ -121,14 +143,23 @@ export function policy(cancel?: AbortSignal, deadline = 18000) {
       new TextEncoder().encode(serializedBody).length > spec.limit
     )
       throw new ReadError("This request is too large. Shorten the text. Nothing sent.", 0)
+    signal.throwIfAborted()
+    authorize(request)
     return request
   })
   client.interceptors.response.use((response) => {
+    signal.throwIfAborted()
+    const target = response.headers.get("X-PolySia-Installation")
+    if (response.status === 403 && target && /^[a-f0-9]{32}$/.test(target)) {
+      void response.body?.cancel()
+      lock(target)
+      throw new UnverifiedScope("Sign in to the intended workspace.")
+    }
     const reference = response.headers.get("X-PolySia-Reference")
     if (reference && /^[a-f0-9]{32}$/.test(reference)) hint = " Support reference " + reference
     if (privateRead && [401, 403, 409].includes(response.status)) {
       void response.body?.cancel()
-      throw new UnverifiedScope("Account access must be checked again." + hint)
+      throw new UnverifiedScope("Account access must be checked again." + hint, response.status)
     }
     if (operation === "prepareBackup" && response.status === 200) {
       if (response.headers.get("content-type") !== "application/octet-stream") {
@@ -190,19 +221,17 @@ export function policy(cancel?: AbortSignal, deadline = 18000) {
       const message =
         status === 400 && problem.diagnostic.reason === "preview_changed"
           ? "This preview is no longer current. Request a new preview and review it before saving."
-          : status === 400 && operation === "accountProposal"
-            ? "Order review unavailable. Check the current strategy and account limits."
-            : status === 403
-              ? "Access denied. Check the private workspace connection."
-              : status === 409 && reason === "reader_limit"
-                ? "Not enough reader slots. Check current holders in Operations. No reader was added."
-                : status === 409
-                  ? "This record changed or expired. Review the current record before retrying."
-                  : status === 404
-                    ? "Record unavailable. Check the selected identity."
-                    : status < 500
-                      ? "Request rejected. Check your inputs and try again."
-                      : "The source is unavailable. Try again shortly."
+          : status === 403
+            ? "Access denied. Check the private workspace connection."
+            : status === 409 && reason === "reader_limit"
+              ? "Not enough reader slots. Check current holders in Operations. No reader was added."
+              : status === 409
+                ? "This record changed or expired. Review the current record before retrying."
+                : status === 404
+                  ? "Record unavailable. Check the selected identity."
+                  : status < 500
+                    ? "Request rejected. Check your inputs and try again."
+                    : "The source is unavailable. Try again shortly."
       const failure = new ReadError(
         message + " Reference " + problem.diagnostic.reference,
         status,
@@ -210,6 +239,8 @@ export function policy(cancel?: AbortSignal, deadline = 18000) {
         problem.diagnostic.reason
       )
       failure.diagnostic = problem.diagnostic
+      if (operation === "connectAccount" && status === 409 && failure.definite)
+        failure.existingConnection = problem.existing_connection
       return failure
     }
     return new ReadError(

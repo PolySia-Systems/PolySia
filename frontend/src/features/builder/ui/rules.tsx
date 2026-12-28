@@ -258,7 +258,7 @@ export function StrategyRules({ state: s, recap, showRecap }: EffectPlacement) {
           <FieldLegend className="sr-only">Entry rules and protection</FieldLegend>
           <FieldDescription>
             {guidance.rules.timing} Custom rules require supplied Replay evidence. Public activity
-            cannot verify every trade, market clock or protective bid. Live stays off.
+            cannot verify every trade, market clock or protective bid. Rules alone cannot trade.
           </FieldDescription>
           {!r ? (
             <Button
@@ -295,7 +295,7 @@ export function StrategyRules({ state: s, recap, showRecap }: EffectPlacement) {
                     }
                   />
                   <FieldDescription>
-                    Choose a named outcome from Wallets → Public positions → Inspect market rules,
+                    Choose a named outcome from Accounts → Public positions → Inspect market rules,
                     or use comma-separated provider IDs. Match every included group. Any exclusion
                     blocks a buy. Choose at least one group for selected markets.
                   </FieldDescription>

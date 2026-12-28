@@ -3,7 +3,10 @@
 import asyncio
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
+from datetime import UTC, datetime
 from decimal import Decimal
+import re
+from time import monotonic, time
 from threading import local
 
 from polysia.public_http import retry_delay
@@ -11,9 +14,15 @@ from polysia.public_transport import Metered, urgent
 from functools import partial
 
 from polymarket import AsyncPublicClient
-from polymarket.errors import PolymarketError
+from polymarket.errors import PolymarketError, RequestRejectedError, UnexpectedResponseError
 from polymarket._internal.environment import PRODUCTION_CONFIG
 from polymarket._internal.wallet import try_classify_wallet_type
+from polymarket._internal.actions import auth, account, session_keys
+from polymarket._internal.l1_auth import sign_api_key_auth
+from polymarket.clients._transport import AsyncTransport
+from polymarket.clients.async_secure import _make_l2_header_resolver
+from eth_account import Account
+from dataclasses import dataclass, field
 
 from polysia.errors import reject_number, unique_pairs, WorkspaceError
 
@@ -115,3 +124,209 @@ def protected_read(coro):
 
 def wallet_kind(address, wallet):
     return try_classify_wallet_type(signer=address, wallet=wallet, config=PRODUCTION_CONFIG.wallet_derivation)
+
+
+class AccountRefused(Exception):
+    """Only fixed, owner-facing reasons may cross the private adapter."""
+
+
+@dataclass(frozen=True, slots=True)
+class ReadGrant:
+    address: str
+    wallet: str
+    credentials: object = field(repr=False)
+    owner: "ReadGrant | None" = field(default=None, repr=False)
+    valid_until: datetime | None = None
+    scope: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class OwnerRegistry:
+    """Only owner-authenticated registry reads enter the SDK's owner context."""
+    secure_clob: AsyncTransport
+    wallet: str
+    wallet_type = "DEPOSIT_WALLET"
+    signer_type = "OWNER"
+
+
+async def delegation(owner, address, check):
+    if (owner.owner is not None or owner.address.lower() == address.lower()
+            or wallet_kind(owner.address, owner.wallet) != "DEPOSIT_WALLET"):
+        raise AccountRefused("Verify the Deposit Wallet owner first.")
+    async with account_reader(check, owner, registry=True) as service:
+        rows = await session_keys.fetch_session_keys(OwnerRegistry(service, owner.wallet))
+    matches = [key for key in rows if key.address.lower() == address.lower()]
+    if (len(matches) != 1 or matches[0].valid_until <= datetime.now(UTC)
+            or matches[0].scopes not in (("CLOB",), ("ALL",))):
+        raise AccountRefused("No active CLOB session was verified for this wallet.")
+    return matches[0].valid_until, str(matches[0].scopes[0])
+
+
+async def revalidate(grant, check, *, authenticated=False):
+    if grant.owner:
+        current = await delegation(grant.owner, grant.address, check)
+        if current != (grant.valid_until, grant.scope):
+            raise AccountRefused("The upstream session changed. Verify access again.")
+    if not authenticated:
+        # A public position feed or a local page cannot prove that the linked
+        # signer's API credential is still active.
+        async with account_reader(check, grant) as service:
+            await require_existing(service, grant)
+
+
+@asynccontextmanager
+async def account_reader(check, grant=None, *, registry=False, venue_order=None):
+    """Never bootstrap, deploy, refresh allowance or follow a redirect on a read."""
+    origin = PRODUCTION_CONFIG.clob_url
+    if origin != "https://clob.polymarket.com" or PRODUCTION_CONFIG.chain_id != 137:
+        raise AccountRefused("The installed network could not be verified.")
+    permitted = {"/auth/derive-api-key"} if grant is None else {
+        "/auth/api-keys", "/balance-allowance", "/auth/ban-status/closed-only",
+        "/data/wallet-open-orders", "/data/trades",
+    }
+    if registry:
+        if not grant or grant.owner:
+            raise AccountRefused("Verify the wallet owner first.")
+        permitted = {"/v1/user/session-signers"}
+    if venue_order is not None:
+        if registry or not grant or not re.fullmatch(r"0x[0-9a-f]{64}", venue_order):
+            raise AccountRefused("A verified venue order is required.")
+        permitted.add("/data/order/"+venue_order)
+
+    async def verify(request):
+        if (request.method != "GET" or request.url.path not in permitted
+                or str(request.url.copy_with(query=None)) != origin + request.url.path):
+            raise AccountRefused("Unsupported account request. No change was sent.")
+        check()
+
+    # The locked L2 resolver requires only the public address and existing credentials.
+    # The private signing key is never part of a connected account.
+    resolver = _make_l2_header_resolver(grant, grant.credentials) if grant else None
+    service = AsyncTransport(base_url=origin, header_resolver=resolver)
+    try:
+        http = service._client
+        if http._mounts or http.follow_redirects:
+            raise AccountRefused("Check the private connection settings.")
+        http.event_hooks["request"].append(verify)
+        http.event_hooks["response"].append(exact_numbers)
+        http._transport = Metered(http._transport, "book", retry_delay)
+        yield service
+    finally:
+        await service.close()
+
+
+async def order_receipt(service, venue_order):
+    path, params = account.build_get_order_request(order_id=venue_order)
+    order = account.parse_open_order(await service.get_json(path, params=params), order_id=venue_order)
+    if order.id != venue_order:
+        raise UnexpectedResponseError("Order identity changed")
+    return order
+
+
+async def collateral(service):
+    path, params = account.build_balance_allowance_request(asset_type="COLLATERAL", signature_type=3)
+    balance = account.parse_balance_allowance(await service.get_json(path, params=params))
+    if not 0 <= balance.balance < 10**20 or any(value < 0 for value in balance.allowances.values()):
+        raise AccountRefused("The collateral units could not be verified.")
+    return balance
+
+
+def local_signer(secret):
+    if not re.fullmatch(r"(?:0x)?[0-9a-fA-F]{64}", secret):
+        raise AccountRefused("Check the signing key format.")
+    try:
+        return Account.from_key(secret)
+    except (ValueError, TypeError, OverflowError):
+        raise AccountRefused("Check the signing key format.") from None
+
+
+async def existing_owner(secret, check):
+    """Resolve the existing Polygon Deposit Wallet without creating any permission."""
+    signer = local_signer(secret)
+    check()
+    async with public_client() as client:
+        profile = await client.get_public_profile(signer.address)
+    wallet = profile and profile.wallet
+    if not wallet or wallet_kind(signer.address, wallet) != "DEPOSIT_WALLET":
+        raise AccountRefused("No existing owner Deposit Wallet was verified. Check the account and signer.")
+    return await existing_read(signer, wallet.lower(), check)
+
+
+async def existing_session(secret, owner, check):
+    signer = local_signer(secret)
+    expiry, scope = await delegation(owner, signer.address, check)
+    return await existing_read(signer, owner.wallet, check, owner, expiry, scope)
+
+
+async def require_existing(service, grant):
+    keys = await auth.fetch_api_keys(service)
+    if grant.credentials.key not in keys:
+        raise AccountRefused("The existing API permission is inactive. Check access at Polymarket.")
+    return keys
+
+
+async def owner_only(grant, check):
+    """Current signer coverage. A session's own trades cannot cover its siblings."""
+    if grant.owner or wallet_kind(grant.address,grant.wallet)!="DEPOSIT_WALLET":
+        return False
+    async with account_reader(check,grant,registry=True) as service:
+        signers = await session_keys.fetch_session_keys(OwnerRegistry(service,grant.wallet))
+    return not signers
+
+
+async def existing_read(signer, wallet, check, owner=None, expiry=None, scope=None):
+    async with account_reader(check) as transport:
+        signature = sign_api_key_auth(signer, chain_id=137, timestamp=int(time()), nonce=0)
+        credentials = await auth.derive_api_key(transport, signature)
+    grant = ReadGrant(signer.address, wallet, credentials, owner, expiry, scope)
+    async with account_reader(check, grant) as service:
+        await require_existing(service, grant)
+        balance = await collateral(service)
+    await revalidate(grant, check, authenticated=True)
+    check()
+    return grant, balance
+
+
+async def closed_only(service):
+    path, params = account.build_closed_only_mode_request()
+    return account.parse_closed_only_mode(await service.get_json(path, params=params))
+
+
+def activity_pages(client, wallet, start, end, cursor):
+    pages = client.list_activity(user=wallet, start=start, end=end, sort_direction="DESC", page_size=100)
+    return pages.from_cursor(cursor) if cursor else pages
+
+
+async def trade_pages(service, cursor=None, *, asset=None, after=None, before=None, trade=None):
+    while True:
+        path, params = account.build_list_account_trades_request(
+            cursor=cursor, asset_id=asset, id=trade, after=after, before=before)
+        raw = await service.get_json(path, params=params)
+        page = account.parse_account_trades_page(raw)
+        if not isinstance(raw.get("next_cursor"), str) or not raw["next_cursor"]:
+            raise UnexpectedResponseError("Missing signer trade cursor")
+        yield page
+        if not page.has_more:
+            break
+        cursor = page.next_cursor
+
+
+async def wallet_orders(service):
+    """Require the wallet route's explicit empty terminal cursor, including on empty pages."""
+    cursor, seen, pages = None, set(), []
+    # Current commitments cannot be joined across observations. Keep both reads
+    # within the freshness window and the transport's ordinary request budget.
+    deadline = monotonic()+30
+    while monotonic()<deadline:
+        path, params = account.build_list_wallet_open_orders_request(cursor=cursor)
+        page = account.parse_wallet_open_orders_page(await service.get_json(path, params=params))
+        pages.append(page)
+        if page.limit_reached:
+            return ()
+        if not page.has_more:
+            return pages
+        cursor = page.next_cursor
+        if not cursor or cursor in seen:
+            return ()
+        seen.add(cursor)
+    return ()

@@ -33,6 +33,8 @@ Official sources first; alternatives need measured benefit. Provider search/look
 
 ## 3. Application identity and Account Connections
 
+The private installation must identify itself before sign-in. A short-lived owner session permits workspace use. A separate advanced, protected input may verify an existing owner or delegated signer on a supported Deposit Wallet. Ask for the minimum evidence, disclose the credential's actual power and clear transient values. Recheck the grant and wallet at every boundary. No registration, new grant, implicit funding or financial authority follows from successful authentication.
+
 Login, public watch, trading wallet, signer, permission and readiness are distinct; Account Connections owns authorization/verification/recovery, not strategies or economics. Require actual intended wallet and grant scope/expiry (cancel permission exceeds read-only); different test account, login or adapter not proof. No default manual key copying, unproven one-click claim or root-key workaround.
 
 Preserve identity, selections, draft and navigation through rejection, interruption/expiry and reconnect. Verify actual trading wallet, available cash/equity definition, positions, scope/freshness; name/switch/manage, count underlying funds once, disclose missing/excluded/stale accounts. Rotation preserves one account, history, reservations and deliberate pauses; no duplicate grants/funds/resumption. Persist original operation identity; reconcile ambiguous consent before retry, reject changed scope. Revoke without waiting for closure; expose ongoing obligations/lost control and verified provider routes. Application limit not provider maximum loss; no custody/transfer subsystem. [Account contract](docs/architecture.md#public-wallets-and-account-authority). Secrets protected, never Git/logs/arguments/chat/screenshots/ordinary exports.
@@ -102,6 +104,8 @@ One versioned definition for validated edit/preset/preview/execution. Configure 
 Multi-leader exposure/concentration assessed by common event/outcome; rank not diversification. Instrument, policy, budget and execution technique distinct; no unsupported leg.
 
 ### Independent runs and financial truth
+
+Keep the wallet-wide statement separate from signer history and each mandate. Preserve exact units and correction evidence. A copied action binds its leader and strategy to the source occurrence. Manual instructions have their own identities. Both paths share the wallet lock and final admission. An immediate buy can authorize a maximum quote spend plus bounded fees with a price limit. Refuse an unsupported hard quantity cap. A better price can increase received shares. Preserve unexpected fills as disputed evidence and withhold further exposure until reconciled.
 
 Fixed run mode/attribution. Independent simulations share observations but not funds/results; joint simulations share cash and finite depth. Live starts fresh reviewed config/current permission, no simulated capital/positions/actions/claims. Actual concurrent runs share wallet assets and coordinated spend/exits; reconcile scoped run effects, outside activity and venue aggregate. Reject unsupported overlap; strategy budget not custody.
 

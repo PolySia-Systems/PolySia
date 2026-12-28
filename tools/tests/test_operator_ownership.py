@@ -45,6 +45,7 @@ def service(name, directory=ops.ROOT):
     else:
         host["NetworkMode"] = PROJECT + "_default"
         volume("update-state", "/run/polysia-update/state", False)
+        volume("order-runtime", "/run/polysia-orders/writer", name=="shadow-worker")
         if name == "app":
             volume("update-inbox", "/run/polysia-update/inbox", True)
             host["PortBindings"] = {"8000/tcp": [dict(HostIp="127.0.0.1", HostPort="18765")]}
@@ -122,6 +123,53 @@ class OperatorOwnership(unittest.TestCase):
             self.launch.assert_not_called()
             self.monitor.assert_not_called()
 
+    def test_qa_cannot_enable_live_and_stopped_runtime_can_only_reset_to_shadow(self):
+        shadow = dict(ready=True,mode="shadow",live_enabled=False)
+        with patch.dict(os.environ, {"POLYSIA_PROJECT":PROJECT},clear=True), \
+                patch.object(sys.stdin,"isatty",return_value=True), patch.object(ops,"status",return_value=shadow):
+            with self.assertRaisesRegex(ops.InstallError,"unavailable"):
+                ops.select_profile(PROJECT,"18765",["live"])
+            self.effects.assert_not_called()
+            self.launch.assert_not_called()
+            for entry in self.services.values():
+                entry["State"]["Running"] = False
+            def start_database(_, *args):
+                if args[0]=="up":
+                    self.assertEqual(args[-1],"db")
+                    self.services["db"]["State"]["Running"] = True
+            self.effects.side_effect = start_database
+            self.assertEqual(0,ops.select_profile(PROJECT,"18765",["shadow"]))
+            self.effects.assert_called_with(PROJECT,"stop","shadow-worker")
+            env = self.launch.call_args.kwargs["env"]
+            self.assertEqual((env["POLYSIA_EXECUTION_MODE"],env["POLYSIA_LIVE_ENABLED"],
+                              env["POLYSIA_LIVE_BINDING"]),("shadow","false",""))
+
+    def test_prepare_requires_disconnected_verified_worker_and_private_terminal(self):
+        worker = self.services["shadow-worker"]
+        with patch.dict(os.environ, {"POLYSIA_PROJECT":PROJECT},clear=True), \
+                patch.object(sys, "argv", ["ops", "execution", "prepare", "--help"]), \
+                patch.object(sys.stdin,"isatty",return_value=True) as private:
+            with self.assertRaisesRegex(ops.InstallError,"disconnected"):
+                ops.main()
+            worker["HostConfig"]["NetworkMode"] = "none"
+            private.return_value = False
+            with self.assertRaisesRegex(ops.InstallError,"private terminal"):
+                ops.main()
+            self.launch.assert_not_called()
+            private.return_value = True
+            self.assertEqual(0,ops.main())
+            self.assertEqual(self.launch.call_args.args[0],["docker","exec","-it",worker["Id"],
+                "python","-m","polysia.execution_operator","prepare","--help"])
+            self.launch.reset_mock()
+            with patch.object(sys,"argv",["ops","execution","guide","a"*32,"b"*40,"shadow"]):
+                self.assertEqual(0,ops.main())
+                self.assertEqual(self.launch.call_args.args[0],["docker","exec","-it",worker["Id"],
+                    "python","-m","polysia.execution_operator","guide","a"*32,"b"*40,"shadow"])
+            worker["Config"]["Env"].append("POLYSIA_LIVE_ENABLED=true")
+            with self.assertRaises(ops.InstallError):
+                ops.main()
+            self.launch.assert_called_once()
+
     def test_partial_or_unowned_storage_precedes_build_and_start(self):
         self.services.clear()
         self.image = ""
@@ -133,6 +181,25 @@ class OperatorOwnership(unittest.TestCase):
         self.assertEqual(workspace.preflight(PROJECT, "setup"), "")
 
     @patch.dict(os.environ, {"POLYSIA_PORT": "18765"})
+    def test_stable_install_enables_from_selected_tools_then_checks_only_the_host_agent(self):
+        root = workspace.INSTALLATIONS / PROJECT
+        release = root / "releases" / REVISION
+        with patch.object(ops, "ROOT", release), patch.object(os, "geteuid", create=True, return_value=0), \
+                patch.object(Path, "resolve", return_value=release), patch.object(Path, "is_dir", return_value=True), \
+                patch("ops.shutil.which", return_value="/usr/bin/gh"), patch("ops.install_entry") as install, \
+                redirect_stdout(StringIO()):
+            install.return_value = 1
+            self.assertEqual(ops.install_stable(PROJECT, "18765"), 1)
+            self.launch.assert_not_called()
+            install.return_value = 0
+            self.assertEqual(ops.install_stable(PROJECT, "18765"), 0)
+            self.assertEqual([(Path(call.args[0][1]),call.args[0][-1]) for call in self.launch.call_args_list], [
+                (release / "tools/release_update.py","enable"),
+                (root / "maintenance/agent/release_update.py","stable")])
+            with self.assertRaises(ops.InstallError):
+                ops.install_stable("polysia-different", "18765")
+            self.assertEqual(self.launch.call_count,2)
+
     def test_repeat_install_rechecks_readiness_but_does_not_initialize_or_restart(self):
         state = dict(ready=True, release={"source_revision": REVISION}, schema=14)
         with patch("ops.status", return_value=state) as status, patch("ops.application") as initialize, \
@@ -432,11 +499,11 @@ class OperatorRecovery(unittest.TestCase):
 
     def test_copied_updater_needs_only_its_host_files(self):
         with tempfile.TemporaryDirectory() as directory:
-            for name in ("ops.py", "workspace.py", "release_update.py"):
+            for name in ("ops.py", "workspace.py", "release_update.py", "release_supply.py"):
                 (Path(directory) / name).write_bytes((ops.ROOT / "tools" / name).read_bytes())
             code = ("import sys; sys.modules['fcntl'] = object(); import release_update as agent; "
                     "assert callable(agent.status) and callable(agent.workspace.resources); "
-                    "assert set(agent.AGENT_FILES) == {'ops.py', 'workspace.py', 'release_update.py'}; "
+                    "assert set(agent.AGENT_FILES) == {'ops.py', 'workspace.py', 'release_update.py', 'release_supply.py'}; "
                     "assert 'polysia' not in sys.modules")
             subprocess.run([sys.executable, "-B", "-S", "-c", code], cwd=directory, check=True, timeout=5)
 
@@ -492,13 +559,13 @@ class UpdaterOwnership(unittest.TestCase):
             (directory / "polysia/update-contract.txt").write_bytes((ops.ROOT / "polysia/update-contract.txt").read_bytes())
         for name in agent.AGENT_FILES:
             (self.agent_dir / name).write_bytes((ops.ROOT / "tools" / name).read_bytes())
-        for module in (agent, workspace, ops):
+        for module in (agent, workspace, ops, agent.supply):
             self.enterContext(patch.object(module, "__file__", str(self.agent_dir / Path(module.__file__).name)))
         # No Windows symlink privilege is needed for this fixture.
         self.selected = self.old
         resolve = Path.resolve
-        self.enterContext(patch.object(Path, "resolve", lambda path: (
-            self.selected if path == install.root / "current" else resolve(path))))
+        self.enterContext(patch.object(Path, "resolve", lambda path, **options: (
+            self.selected if path == install.root / "current" else resolve(path,**options))))
         self.volumes = {PROJECT + "_" + n: ("created", str(install.root / n)) for n in workspace.VOLUMES}
         self.services = {name: service(name, self.old) for name in ("db", *agent.SERVICES)}
         self.tag, self.server = IMAGE, f"{MAJOR}|{PGDATA}"
@@ -535,8 +602,9 @@ class UpdaterOwnership(unittest.TestCase):
         if action == "up":
             self.tag = self.candidate if directory == self.new else IMAGE
             self.healthy.return_value["release"]["source_revision"] = directory.name
-            for name in self.agent.SERVICES:
-                self.services[name] = dict(service(name, directory), Image=self.tag)
+            name = args[-1]
+            self.assertIn(name, self.agent.SERVICES)
+            self.services[name] = dict(service(name, directory), Image=self.tag)
         return "t"
 
     def stage(self):
@@ -560,6 +628,7 @@ class UpdaterOwnership(unittest.TestCase):
             "compose.yaml", "deploy/001-owner.sql", "deploy/monitoring/compose.yaml",
             ".dockerignore", "Dockerfile", "pyproject.toml", "uv.lock", "tools/sync.py",
             "tools/ops.py", "tools/maintenance.py", "tools/monitor.py", "tools/release_update.py", "tools/workspace.py",
+            "tools/release_supply.py",
             *("polysia/" + name + ".py" for name in (
                 "__init__", "initialize", "foundation", "storage_schema", "projections", "errors",
                 "value_types", "lifetime", "operating", "clock", "search_contract", "wallet_models", "strategy_models",
@@ -575,7 +644,8 @@ class UpdaterOwnership(unittest.TestCase):
                 "shadow_match_worker", "shadow_public", "shadow_worker", "joint_shadow", "joint_tape",
                 "joint_source", "joint_exposure", "joint_coverage", "joint_forward", "account_access", "execution",
                 "read_limits", "read_operator", "release_request", "backup", "backup_contract", "backup_capacity",
-                "read_recovery", "execution_recovery")),
+                "read_recovery", "execution_recovery", "execution_statement", "execution_orders", "api/owner",
+                "execution_evidence", "execution_host", "execution_worker", "execution_session")),
         })
         self.server = INCOMPATIBLE_MAJOR + "|" + PGDATA
         for name in workspace.COMPATIBLE:
@@ -606,6 +676,119 @@ class UpdaterOwnership(unittest.TestCase):
         (self.new / path).write_bytes(revised)
         self.stage()
 
+    def test_channel_is_bound_to_the_host_repository_and_immutable_stable_assets(self):
+        supply = self.agent.supply
+        assets = [dict(name=name, size=1, state="uploaded", digest=self.candidate) for name in supply.LIMIT]
+        info = dict(id=19, immutable=True, draft=False, prerelease=False, tag_name="v0.2.0",
+                    target_commitish=self.target, assets=assets)
+        run = Mock(return_value=json.dumps(info))
+        head = supply.latest(run)
+        self.assertEqual(head["version"], "0.2.0")
+        self.assertIn("repos/PolySia-Systems/PolySia/releases/latest", run.call_args.args)
+        for invalid in (dict(immutable=False),dict(draft=True),dict(prerelease=True),
+                        dict(tag_name="v0.2.0-beta.1"),dict(target_commitish="main"),
+                        dict(assets=assets[:-1]),dict(assets=assets+assets[:1]),dict(tag_name="v0.02.0")):
+            run.return_value=json.dumps(dict(info, **invalid))
+            with self.assertRaises(supply.Incompatible):
+                supply.latest(run)
+        (self.old/"polysia/version.txt").write_text("0.1.0")
+        files = {key:dict(bytes=1,sha256="0"*64) for key in supply.LIMIT if key!="polysia.json"}
+        package = dict(repository=supply.REPOSITORY,version="0.2.0",revision=self.target,
+                       image=self.candidate,protocol=2,schema=15,impact="application-only",files=files)
+        package["from"] = [REVISION]
+        supply.validate(package,head,self.old)
+        for invalid in (dict(repository="someone/PolySia"), {"from":[self.target]},dict(protocol=1),
+                        dict(schema=14),dict(version="0.0.1"),dict(image="latest"),dict(files={})):
+            with self.assertRaises(supply.Incompatible):
+                supply.validate(dict(package,**invalid),head,self.old)
+        self.no_effect()
+
+    def test_stable_assets_from_the_bound_candidate_reach_one_host_offer(self):
+        import shutil
+        import tarfile
+        from zipfile import ZipFile
+
+        supply = self.agent.supply
+        root = self.install.root
+        (self.old/"polysia/version.txt").write_text("0.1.0")
+        (self.new/"polysia/version.txt").write_text("0.2.0")
+        for name in supply.INPUTS:
+            path = self.new/name
+            if not path.exists():
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes((ops.ROOT/name).read_bytes())
+        with tarfile.open(root/"source.tar", "w") as archive:
+            for path in sorted(self.new.iterdir()):
+                archive.add(path, arcname=path.name)
+        bundle, proof = root/"bundle.zip", root/"receipt.zip"
+        with ZipFile(bundle,"w") as archive:
+            archive.write(root/"source.tar","source.tar")
+            archive.writestr("app.tar.zst", b"test image")
+        receipt = dict(revision=self.target, image=self.candidate, tests=IMAGE, run="189-1",
+                       inputs={path:supply.digest(self.new/path)["sha256"] for path in supply.INPUTS},
+                       assets="7"*64, cases={k:"verified 1 "+"2"*64 for k in ("host","backend","detached")},
+                       browsers={k:"9"*64 for k in ("controlled","research","shadow","execution")},
+                       candidate=dict(id=14,tree="8"*40,digest="sha256:"+supply.digest(bundle)["sha256"]))
+        with ZipFile(proof,"w") as archive:
+            archive.writestr("release-receipt.json",json.dumps(receipt))
+        assets = root/"stable"
+        with self.assertRaises(supply.Incompatible):
+            supply.prepare(bundle,proof,IMAGE,self.old,assets)
+        self.assertFalse(assets.exists())
+        supply.prepare(bundle,proof,"sha256:"+supply.digest(proof)["sha256"],self.old,assets)
+        info = dict(id=19, immutable=True, draft=False, prerelease=False, tag_name="v0.2.0",
+                    target_commitish=self.target, assets=[
+                        dict(name=p.name,state="uploaded",size=p.stat().st_size,
+                             digest="sha256:"+supply.digest(p)["sha256"]) for p in assets.iterdir()])
+        verified, loaded = [], []
+
+        def origin(*args, **kwargs):
+            if args[:2] == ("gh","api"):
+                return json.dumps(info)
+            if args[:3] == ("docker","image","load"):
+                self.assertEqual(set(verified),set(supply.LIMIT))
+                loaded.append(Path(args[-1]).read_bytes())
+                return
+            self.assertIn(supply.ORIGIN,args)
+            if args[2] == "download":
+                shutil.copyfile(assets/args[-3],Path(args[-1])/args[-3])
+            elif args[2] == "verify-asset":
+                verified.append(Path(args[4]).name)
+            else:
+                self.assertEqual(args[2],"verify")
+
+        head = supply.latest(origin)
+        image = assets/"app.tar.zst"
+        image.write_bytes(b"bad! image")
+        with self.assertRaises(supply.Incompatible):
+            supply.acquire(self.install,origin,head)
+        self.assertFalse(loaded)
+        self.no_effect()
+        verified.clear()
+        image.write_bytes(b"test image")
+        supply.acquire(self.install,origin,head)
+        self.assertEqual(loaded, [b"test image"])
+        self.publish.assert_called_once()
+        job = self.publish.call_args.args[0]
+        self.assertEqual((job["phase"],job["stable"],job["image"]),("staged",head,self.candidate))
+        self.assertEqual(list(self.install.inbox.iterdir()),[])
+
+    def test_failed_release_attestation_never_reaches_docker_or_the_inbox(self):
+        supply = self.agent.supply
+        def verify(*args,**kwargs):
+            if args[2]=="download":
+                (Path(args[-1])/"polysia.json").write_bytes(b"{}")
+            elif args[2]=="verify-asset":
+                raise self.agent.UpdateError("unverified")
+        run = Mock(side_effect=verify)
+        head = dict(version="0.2.0", revision=self.target, sizes={"polysia.json":2})
+        with self.assertRaisesRegex(self.agent.UpdateError,"unverified"):
+            supply.acquire(self.install,run,head)
+        self.assertEqual([call.args[2] for call in run.call_args_list],["verify","download","verify-asset"])
+        self.assertTrue(all(call.args[0]=="gh" and supply.ORIGIN in call.args for call in run.call_args_list))
+        self.assertEqual(list(self.install.inbox.iterdir()),[])
+        self.no_effect()
+
     def test_generation_is_checked_even_when_both_archives_agree(self):
         for release in (self.new, self.old):
             (release / "polysia/update-contract.txt").write_bytes(b"1\n")
@@ -615,7 +798,7 @@ class UpdaterOwnership(unittest.TestCase):
             self.no_effect()
 
     def test_repeated_enable_cannot_overwrite_a_different_agent_or_unit(self):
-        for module in (self.agent, workspace, ops):
+        for module in (self.agent, workspace, ops, self.agent.supply):
             self.enterContext(patch.object(module, "__file__", str(self.old / "tools" / Path(module.__file__).name)))
         self.install.enable()
         self.install.enable()
@@ -771,6 +954,26 @@ class UpdaterOwnership(unittest.TestCase):
             self.install.replace_services(dict(job, phase="failed"), rollback=True)
             self.assertEqual(self.publish.call_args.args[0]["phase"], "rolled_back")
             self.assertEqual(self.tag, IMAGE)
+
+    def test_worker_replacement_failure_retains_mixed_pair_until_operator_rollback(self):
+        job = self.stage()
+        def interrupted(directory, action, *args):
+            if action == "up" and args[-1] == "shadow-worker":
+                raise self.agent.UpdateError("worker unavailable")
+            return self.run_compose(directory, action, *args)
+        self.compose.side_effect = interrupted
+        with self.assertRaisesRegex(self.agent.UpdateError, "worker unavailable"):
+            self.install.replace_services(job)
+        failed = self.publish.call_args.args[0]
+        self.assertEqual(failed["phase"], "failed")
+        self.assertEqual(self.services["app"]["Image"], self.candidate)
+        self.assertEqual(self.services["shadow-worker"]["Image"], IMAGE)
+        self.hold.assert_called_with(self.install.state / "workspace-hold.json", {"id":job["id"]}, 0o644)
+        self.compose.side_effect = self.run_compose
+        with patch.object(Path, "symlink_to"), patch.object(os, "replace"):
+            self.install.replace_services(failed, rollback=True)
+        self.assertEqual(self.publish.call_args.args[0]["phase"], "rolled_back")
+        self.assertEqual({self.services[name]["Image"] for name in self.agent.SERVICES}, {IMAGE})
 
     def test_supported_update_then_partial_rollback_with_target_tag(self):
         job = self.stage()

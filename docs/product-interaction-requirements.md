@@ -13,6 +13,16 @@
 | Monitor and commands | Pause display only, anchor inspected UTC record, announce new activity once, resume latest verified; static report shows newer only. Wallet filters preserve Live state/commitments/unresolved count/permitted action and original order. Navigation never sends/retargets/revives review; lost scope masks private evidence. Matching readback confirms effect; pause/stop ≠ closure. |
 | Feedback | Retain wallet in Copy settings/assessment; comparison separate. Brief status Alert, details/actions outside announcement. Show conflicts/effective differences. Shared patterns need ordinary/adverse examples with same limits/recovery. |
 
+### Account review
+
+Show the selected wallet beside approval and recovery. After a missing approval reply, show unknown commitment, keep the same reference and block duplicate decisions through reload, fresh sign-in and return from another wallet. A missing row is inconclusive. Only a verified original order or durable refusal can resolve the gap.
+
+On an isolated installation, require a separate host offer before showing mandate confirmation. Bind the wallet, exact saved leaders and weights, fee and debit limits, entry count, asset, expiry and worker. Retire a stale review on edit. Distinguish the confirmed mandate from each subsequent order decision. Show the controlled balance separately from unverified provider spendability.
+
+Reject suspected credentials before forming a public search or retaining free text. Identify a verified duplicate connection by its existing record. Keep a fresh, independently verified cash reading when another fact times out. Show the missing fact, observation time and retry. Withhold spendable funds until proven. Recheck account identity on continuation expiry and mask records on access loss.
+
+Keep the account, saved revisions, weights, rounded member budgets and residue visible together. Invalidate the result on edits and account changes. Expose host recovery details only with delegated control. Distinguish an unsent refusal, an uncertain send and a settled receipt. Preserve original intent and observed units on return.
+
 ### Shadow decision
 
 Keep same-name/wallet strategies distinct by full draft reference, Item actions and revision. Reflow proposed/saved terms and exact figures. At 1280 × 720 retain draft, debit limit and Preview on edited timing; editing Shared proposal restores enabled review focus and keeps members/source.
@@ -74,7 +84,7 @@ Each layout requires at least **19/20** and every mandatory check must pass. Rec
 | UX06 | Supported names/handles/approved HTTPS profile URLs/addresses; distinct ambiguous matches, invalid input and fixed destinations. |
 | UX07 | Recent history deferred; if selected, deliberate bounded recording, dedup and clear without affecting bookmarks. |
 | UX08 | One deliberate bookmark per family/address; existing, hidden, restored, unsaved and same-name drafts without duplicate writes. |
-| UX09 | External account onboarding outside scope; future separate authorization, eligibility, destination and consent checks. Public use independent. |
+| UX09 | Verify the private installation and owner before connecting an existing account. Confirm wallet, signer, scope, expiry and fresh private evidence. Keep public watching independent. Prove late-response isolation, replacement, pause, disconnect, removal and safe re-entry. External registration stays outside scope. |
 | UX10 | Remove each provider filter independently with keyboard and pointer. Verify focus, effective scope and remaining filters. |
 | UX11 | Reset supported family/category/sort defaults and saved period, retain compatible selections/durable records; explain incompatibility. |
 | UX12 | No result, missing, stale and failed data distinct; retry retains input/scope/verified evidence without widening risk. |
@@ -126,5 +136,7 @@ At decision show fixed allowance or variable cap; zero full allowances ≠ varia
 - Signed decimal strings/scales preserved, missing ≠ zero: `-0.00000001`, `0.00`, `null`, `90071992547409931234.0100`. Fractional UTC and requested IANA zone; synthetic `2026-12-10T20:00:00.001002+03:30` = `16:30:00.001002 UTC`; chart geometry may approximate, exact evidence available.
 
 ## Qualification
+
+On returning to Accounts after removal, show unresolved order risk before inspection. Conceal amounts and identifiers until the owner opens details. Check absence, pending, unavailable, reload and a different selected account. A current grant, original mandate receipt, proposed replacement and order approval are distinct. Compare old and proposed rights, limit, fees, memberships and expiry. A manual-only review must work without creating a draft. Verify that a later draft edit cannot change a reviewed run, and that stopping an order after dispatch never promises cancellation.
 
 Apply the [full check](#required-check) to real tasks in public discovery, saved research, inactive drafts, wallet evidence, Independent Shadow, Shared Forward, Replay and authorized operations. Require independent rendered financial review against Q01/A10. Record automated results, independent findings, actual human observations and owner approval separately before installation or propagation. Headless evidence may support only unchanged verified server guarantees.

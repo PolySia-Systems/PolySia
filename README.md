@@ -2,7 +2,7 @@
 
 Self-hosted Polymarket research and strategy simulation with NautilusTrader. Explore Predictions, Combos and Perps; compare public wallets, save research and inactive drafts, and run Independent Shadow, Shared Forward or Recorded Replay.
 
-**Public research and simulation only. Funded trading is disabled.**
+**Research, simulated strategies and existing-account reads. Funded trading is disabled.**
 
 | Start here | Purpose |
 | --- | --- |
@@ -43,30 +43,67 @@ python3 tools/ops.py install
 
 Builds the locked runtime, initializes PostgreSQL and starts the app, worker and optional monitoring, with separate failure and readiness reporting. The default workspace/monitor ports are 18765/18766 (monitor = workspace + 1); override monitoring with `POLYSIA_MONITOR_PORT`. Repeat from the same directory, project and port to verify or repair a healthy matching installation. An update hold requires [operator recovery](docs/recovery.md#apply-an-operator-staged-application-update), not reinitialization. Monitoring can be repaired separately.
 
+For a root-controlled systemd installation, follow [stable update setup](docs/recovery.md#install-the-stable-channel) to include host-managed update discovery. Owner approval is required for each switch.
+
 ## Connect and verify
 
 In the authorized laptop PowerShell checkout:
 
 ```powershell
-.\tools\connect.ps1 -Server YOUR_SSH_ALIAS
+.\tools\connect.ps1 -Server YOUR_SSH_ALIAS -CreateShortcut
 ```
 
-Keep the terminal open to forward the workspace and monitoring; Ctrl+C disconnects. For workspace only: `ssh -NT -L 127.0.0.1:18765:127.0.0.1:18765 YOUR_SSH_ALIAS`.
+Use an SSH host you have independently verified. Match the workspace suffix in the private window before entering the two-minute owner code. The desktop shortcut remembers the installation and opens a new connection without storing credentials. Keep the connection window open. Choose **No** for another sign-in or sign out in the browser and choose **Cancel** to disconnect. Use `-Monitoring` to also forward the next port for private monitoring. A busy port or changed installation requires verification before you continue.
+
+On a separately approved installation with the selected release at `/opt/PROJECT/current`, **Yes** prepares a signing offer. Use the private prompt to enter the connected wallet, actions, market slug, outcome number, shared limits and duration. Compare the workspace, owner, wallet, instruments and ceilings. Enter the signing key only at the hidden prompt after confirming the wallet suffix. Check the offer and exact expiry in Builder and approve separately. If unavailable, check for an existing offer before asking the operator to verify the release and worker. Preparing an offer cannot place an order. Shadow remains the default.
+
+On the protected installation console, `python3 tools/ops.py owner issue` gives one sign-in code. Use `python3 tools/ops.py owner revoke` to invalidate outstanding codes and workspace sessions. These commands do not change provider permissions or stop background work. Browser access ends on reload or after an hour. Use a fresh code before connecting an account.
 
 1. Verify [health](http://127.0.0.1:18765/health): expected project, revision, readiness, Shadow mode and disabled Live. [Check both running images](docs/project-state.md#verify-an-authorized-installation) if uncertain.
-2. Open the [workspace](http://127.0.0.1:18765/). Discovery compares public standings; Library retains evidence and notes; Settings owns preferences; Wallets watches public addresses; Builder manages drafts and Independent runs; Forward & Replay shares simulated budgets.
+2. Open the [workspace](http://127.0.0.1:18765/). Discovery compares public standings; Library retains evidence and notes; Settings owns preferences; Accounts manages connections and public watches; Builder manages drafts and Independent runs; Forward & Replay shares simulated budgets.
 3. [Operations](http://127.0.0.1:18765/?tool=operations) shows service, reader, restrictions and recovery status. A saved draft starts no run. Inspect the original record after interruption before retrying.
 
 ## Find and revisit a trader
 
-- In Discovery, choose scope, sorting and comparison picks (up to three Predictions wallets). **/** filters locally; Escape clears. **Find a wallet** is a distinct provider lookup. **Return to ranking** restores compatible saved picks.
+- In Discovery, choose scope, sorting and comparison picks (up to three Predictions wallets). **/** filters locally. Escape clears. **Find a trader** searches public profiles and addresses. **Return to ranking** restores compatible saved picks.
+- **Start with a budget** checks up to three new Predictions wallets with reported volume per page, across at most four pages. Confirm a total, an entry allowance and a holding preference. Review the original observation in Builder before refreshing. A sampled fit does not guarantee a fill.
 - **Buyer research**: Standard, Advanced, All 17, Customize, Focus table, starred subset, original order and Data notes expose the observed sample and its limits. A dash means unavailable. Compare dates and terms; **Without best day** excludes each trader’s own best day from compatible 14 completed UTC days; not a new simulation. **Inspect matching days** aligns compatible dates.
 - Review **Scope and limits** before a search; initial check covers up to 100 all-time and 100 weekly Predictions entries and 500 public trade records. “Outside” means absent from both observed lists, not the population. Search once or use bounded cycles, including optional outcomes/history. Inspect an interrupted search receipt; cap changes pause future work, resume is explicit, and retirement retains saved decisions and journals. Open existing checks without starting another search. For a local copy test, connect the [authorized recording source](docs/acceptance.md#automatic-copy-checks), choose ≥3 checks with spare attempts, select **Simulate copying with local recordings**, review per-run budget/entry/run limit and start. Outcomes and history also use public attempts; the worker continues after you leave.
 - Use **Save research**, then **Check budget in Builder** and **Save budget evidence** to retain dated observations. Public samples alone cannot prove copy viability. [Selection and source semantics](docs/api/selection-review.md) · [Interaction requirements](docs/product-interaction-requirements.md).
 
 ## Account and public read decisions
 
-Public wallet research requires no trading credentials. Private access and funded actions require separate authority; the shipped service does not initiate private consent. Match trading wallet, signer and original receipt. Pause or revocation is not settlement. For an uncertain financial effect, preserve the reservation and reconcile before retrying; follow [recovery](docs/recovery.md).
+Public wallet research requires no trading credentials. Use **Accounts → Check account access** and select a wallet to see its private readings. For a supported Deposit Wallet, verify the installation, obtain a fresh owner code and choose **Connect Polymarket account** on your own protected installation. The advanced private key can control funds. Never put it in search, a label, a hosted form or a support request. PolySia checks an existing grant. It cannot register an account or create a missing grant. For an existing delegated signer, first verify its owner and use replacement. Check issuer, scope and expiry at Polymarket.
+
+Check the full wallet, signer, network, permission, expiry and observation time after connecting. **Access details** lets you save a local name. The name never identifies the account for a command. You can still open **Accounts** from **Operations** if research is unavailable.
+
+Cash, portfolio value and available funds answer different questions. If orders or restrictions time out, use **Check funds** again. A balance alone cannot establish spending power. **Open positions** and **Redeemable positions** show separate quantities from the same observation. If valuation fails, check the timestamp on verified positions and use **Check positions** to retry. Check incomplete or conflicting inventory at Polymarket before acting.
+
+Order commitments cover the wallet. Signer trades may be narrower. Wallet activity can contain the same trades. Filter the current page or choose **Search older records** to check up to five more pages of that snapshot. Continue if the search is incomplete. Check corrections separately. Refresh after an interruption. Partial coverage cannot establish inactivity.
+
+In Builder, save each strategy before choosing Live and **Check funding accounts**. Select the intended account and review each saved revision, weight, maximum and rounding remainder. For a manual plan choose **Review manual orders without a leader**. No saved strategy is required. Reviewing a plan grants no permission and sends no order. Choose Shadow to monitor a simulation.
+
+Live opens a review. The installation starts in Shadow. Funded use remains unqualified and requires separate owner authorization. In Accounts check the profile, wallet and time remaining on your connection. In Builder select **Review Live permission for this wallet** only if you intend to use real funds. A healthy installation, connection and prepared signing scope still need your separate approval. Compare the wallet, instruments, actions, members, expiry, shared ceiling, per-order amount and fees. Decline an unexpected change.
+
+If confirmation is interrupted, reopen the same plan and choose the original funding account. Compare the saved plan reference, members, fees and mandate. **Check and block any late confirmation** retrieves that request or permanently blocks it before a new review. A missing result cannot establish refusal. Check current controls in Accounts before continuing. A recovered receipt cannot restart a stopped strategy.
+
+A saved edit affects future reviews. Automatic copy starts off. Select the saved leaders and any separate strategies in Builder. Check the shared ceiling, weights, exit rules, expiry and worker before confirming. Fresh signals can then trigger orders with the browser closed. Manual buys still need individual approval. An immediate buy caps spend and can receive more shares at a better price. Use fixed entries here. Strategies requiring an exact quantity need a different venue guarantee.
+
+Check the wallet timestamp and the last complete check of all leaders separately. Even an empty scan advances coverage. A gap means some events may be missing. Review outstanding orders, pause new entries and arrange fresh permission before resuming. In the statement, Live and isolated identify the execution setting. Manual and copy identify the decision. An authenticated resting maker order can establish a source outside this immediate-order writer. Missing receipts leave origin unknown. Partial data or an unlinked reduction leaves the remaining split unresolved.
+
+On return, inspect the last observation, skips, orders and fees under Accounts. **Cancel unsent buy** can withdraw only a local reservation. **Pause account increases** blocks new and queued entries while authorized exits can continue. Pausing a leader or strategy also suspends its exits. **Stop account** ends new decisions and withdraws all unsent instructions. A manual sale needs its own permission, a settled opening, the share quantity, a minimum price and a fee ceiling. Existing orders can fill and positions remain open. Check settlement and manage any remaining provider orders at Polymarket. Neither a worker restart nor a saved edit resumes automatic copy.
+
+After read expiry or app restart, replace the expired connection with the same verified owner and wallet. Treat leader coverage during the interruption as unknown. Check outstanding orders and prior activity. After an owner pause or expiry, a new review requires settled orders, no blocking hold and a fresh signing offer. Confirm the new plan separately. Earlier purchases and fee commitments still count against the wallet limits. New runs cannot sell previous holdings. A terminal stop stays in force. **Download statement page** saves private JSON with matching rows, coverage and current funds. Keep the file private and check later pages separately.
+
+On returning to Accounts, check any warning before placing another order. **Check account access** opens details even if the original connection was removed. When the result is unknown, check the original order at the provider. Never send a replacement solely because a reply is missing.
+
+Pause stops new local decisions in scope. Disconnect clears local access. Remove also clears local wallet history but preserves required financial receipts. None cancels an order or revokes the provider's grant. Manage provider permissions at Polymarket. Access ends on expiry or app restart. Use a new sign-in and replace expired access to read again. Keep unknown reservations until reconciled and follow [recovery](docs/recovery.md).
+
+**Host operator · future authorized use only.** Keep the qualified release, explicit installation project and loopback port selected. Do not enable funded operation during qualification. Development, CI, QA, recovery and update environments must stay in Shadow.
+
+1. After separate approval and provider eligibility checks, stop and settle earlier scopes. Verify the current healthy Shadow installation with `python3 tools/ops.py status`. In its private terminal use `python3 tools/ops.py execution profile live` and confirm the exact project and installation suffix. This recreates both services and ends sessions. Verify status and reconnect with the shortest appropriate lifetime. No order is authorized by this switch.
+2. The authorized signer prepares a temporary offer with `python3 tools/ops.py execution prepare --wallet WALLET --slug SLUG --outcome INDEX --asset ASSET --minutes MINUTES --maximum TOTAL --per-order DEBIT --fees FEES --entries COUNT --manual`. Amounts are in pUSD. Choose only authorized actions. Use `--automatic` for copied orders and `--reductions` for permitted exits. Repeat `--also SLUG INDEX ASSET` for up to seven further outcomes sharing the same limits. Use at most 64 entries and 240 minutes within the current connection. Verify the displayed scope. Enter signing material only at the protected hidden prompt. The owner must still confirm the matching review in Builder.
+3. If identity, eligibility, time, worker status or coverage is uncertain, withhold approval. Use **Stop account** to end new decisions. Check fills and outstanding reservations. Use `python3 tools/ops.py execution profile shadow` to end signing sessions before maintenance. If the worker cannot be controlled, use `python3 tools/ops.py stop` and return with the Shadow profile command. Verify status and reconcile independently. Never resend an uncertain order. Disabling the profile cannot undo an effect.
 
 Operations → Public reads shows the current installation ceiling. Only an authorized operator may apply a reviewed change for their own tab, using the displayed command on the verified host; the tab authorization expires after five minutes, while a saved limit applies installation-wide. From the matching installation, review both effective values and use the exact lifetime/revision/reference from the preview. Omission preserves a value; `auto` resets only the named override.
 
@@ -93,7 +130,7 @@ python3 tools/ops.py status --json
 
 `python3 tools/ops.py stop` retains data. Diagnose with `docker compose ps`, `docker compose logs --tail 60 app` or `python3 tools/ops.py --help`. Set `NO_COLOR=1` for plain output. Verify the embedded revision and service identity; a working-copy build is unversioned. For monitoring see [diagnostics](docs/operations/monitoring.md).
 
-Optional public wallet bookmarks: on the authorized tunnel run `python3 tools/import_watch.py --file PATH` with a local JSON object containing only `trading_wallet` and `label`. Verify the exact bookmark before retrying an unconfirmed write; the importer never retries a write.
+For public wallet bookmarks, run `python3 tools/import_watch.py --file PATH` on the authorized tunnel with a local JSON object containing only `trading_wallet` and `label`. Match the suffix and use a new one-time owner code at the masked prompt. Verify the exact bookmark before retrying an unconfirmed write. The importer never retries a write.
 
 ## Shadow operator commands
 

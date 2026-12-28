@@ -1,4 +1,5 @@
 import { TabTheme, PageAppearance } from "./page-tools"
+import { ApprovalReference, approvalReference } from "@/platform/preferences/approval-reference"
 import type { useTabAppearance } from "@/platform/preferences/settings"
 import { utc } from "@/platform/format/time"
 import { TableSpacing, type Spacing } from "@/components/ui/table"
@@ -62,7 +63,9 @@ export function Workspace({
             <div ref={setNotices} className="mb-4 empty:hidden grid gap-2" />
             {hasTools && <PageAppearance />}
             <NoticeSlot value={hideNotices ? null : notices}>
-              <TableSpacing value={tableSpacing ?? "auto"}>{children}</TableSpacing>
+              <ApprovalReference value={approvalReference}>
+                <TableSpacing value={tableSpacing ?? "auto"}>{children}</TableSpacing>
+              </ApprovalReference>
             </NoticeSlot>
           </main>
         </SidebarProvider>

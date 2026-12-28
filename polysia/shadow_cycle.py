@@ -10,7 +10,7 @@ from psycopg.types.json import Jsonb
 from polysia.strategy_policy import EXIT_ON_LATER_SALE
 from polysia import shadow_match_worker
 from polysia.errors import EngineUnavailable, MatchCapacity, MatchConflict, MatchInterrupted
-from polysia.foundation import connect, validate_mode
+from polysia.foundation import connect
 from polysia.public_identity import condition_key, outcome_key, sale_policy_identity, ambiguous_sale, public_trade_key, same_source_facts
 from polysia.shadow_capacity import omitted_sale, ordinary_room, quarantined_future_sale, remember_omitted_sale
 from polysia.shadow_evidence import MAX_EVENTS, Observation, SaleNoticeObservation, resolution_conflict, require_sale_terms, validate_observation
@@ -74,7 +74,6 @@ def resume_blocker(state):
 
 
 def control(run_id, action, replay_ms=None, reason=None, *, generation=None, public_only=False, expected=None, receipt=False):
-    validate_mode()
     with connect() as db:
         cfg, state = read(db, run_id, locked=True)
         check_control(db, run_id, state, expected)
@@ -181,7 +180,6 @@ def observation_transaction(permit):
 
 def observe(run_id, event, *, source="replay", superseded=False, generation=None, permit=None):
     """Persist each source identity once. Commit approval before the separate match step."""
-    validate_mode()
     delivery = validate_observation(event)
     decision, _ = _record(run_id, delivery, source, superseded, generation, permit)
     return decision
@@ -189,7 +187,6 @@ def observe(run_id, event, *, source="replay", superseded=False, generation=None
 
 def _process_observation(run_id, event, *, source, superseded=False, generation=None, permit=None):
     """Match only after the recording committed with a new or prior pending intent."""
-    validate_mode()
     if type(event) not in (Observation, SaleNoticeObservation):
         raise TypeError("Expected admitted observation")
     decision, pending = _record(run_id, event, source, superseded, generation, permit)
@@ -544,7 +541,6 @@ def decide(db, run_id, cfg, state, event, superseded):
 
 def recover(run_id, *, generation=None, permit=None):
     """A local backtest has no outside effect. Reconstruct exclusively from committed inputs."""
-    validate_mode()
     with observation_transaction(permit) as db:
         cfg, state = read(db, run_id, locked=True, permit=permit)
         check_generation(state, generation)

@@ -4,6 +4,7 @@ import { Identity, WalletAddress, WalletReference } from "@/financial/identity"
 import { formatDecimal } from "@/financial/decimal"
 import { Card } from "@/components/ui/card"
 import { DraftReference, DraftSummary, Terms } from "./terms"
+import { FundingReview } from "./allocation"
 import { ArrowRight, Play, LockKeyhole, FlaskConical } from "lucide-react"
 import { Alert } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
@@ -21,16 +22,18 @@ export function ActivationReview({
   action,
   onKeyDown,
   editor,
+  reviewAccount,
   openRun,
 }: {
   onKeyDown: React.KeyboardEventHandler
   action: Activation
   editor: BuilderState
+  reviewAccount: (wallet: string) => void
   openRun: (id: string) => void
 }) {
   const step = action.stage
   if (!step) return action.error ? <Alert>{action.error.message}</Alert> : null
-  const { saved } = step.intent
+  const { saved, existingWallet } = step.intent
   const mode = step.kind === "live" ? "Live" : "Shadow"
   const title = mode + " review"
   const current = editor.drafts.find((d) => d.id === saved.id)
@@ -79,7 +82,7 @@ export function ActivationReview({
           {title}
         </h2>
         <span className={live ? "text-warning font-semibold" : "text-primary font-semibold"}>
-          {live ? "Live disabled" : "Simulation only"}
+          {live ? "Permission review" : "Simulation only"}
         </span>
       </div>
       <h3>
@@ -108,8 +111,17 @@ export function ActivationReview({
       >
         {heading}
         <div>
-          <p className="text-2xl tabular-nums font-semibold tracking-tight">0 USD authorized</p>
-          <p>No trading authorization. Saved terms only. Shadow stays unchanged.</p>
+          <p className="text-2xl tabular-nums font-semibold tracking-tight">
+            0 USD authorized by opening this review
+          </p>
+          <p>No trading authorization from a draft. Check current permissions in Accounts.</p>
+          {existingWallet && (
+            <>
+              <p>Review this member with the other allocations and the shared limit.</p>
+              <WalletAddress compact address={existingWallet} />
+              <Button onClick={() => reviewAccount(existingWallet)}>Review orders</Button>
+            </>
+          )}
         </div>
         <DraftSummary draft={saved} mode="live" />
         <div className="flex flex-wrap gap-2">
@@ -119,6 +131,12 @@ export function ActivationReview({
             Try in Shadow
           </Button>
         </div>
+        <FundingReview
+          key={saved.id + saved.terms_id}
+          saved={saved}
+          drafts={editor.drafts}
+          reviewAccount={reviewAccount}
+        />
         <Collapsible>
           <CollapsibleTrigger>Saved simulation assumptions</CollapsibleTrigger>
           <CollapsibleContent>

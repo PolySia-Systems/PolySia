@@ -4,7 +4,11 @@ Use trusted owner-created archives and the supported Linux Docker Compose host. 
 
 ## Match the release before recovery
 
-Match original release, recovery tooling, storage identity and archive digest. Verify v1 header, PostgreSQL 19 and schema 14 independently against the [archive contract](../polysia/backup_contract.py), [storage identity](../polysia/storage_schema.py) and [runtime pins](technical-baseline.md); a fresh installation uses the same pinned PostgreSQL image for server and dump. Stop on unknown provenance or mismatch. Qualify major transitions separately.
+Schema 15 separates manual instruction IDs from copy occurrences. A copy claim binds the wallet, draft, leader and source action. The database derives the scope from the approved record. A manual claim cannot include a strategy or leader. Storage support alone confers no execution permission.
+
+The schema 14 transition is offline. Preserve a verified schema 14 backup and the matching release first. Stop and fence writers and reconcile open work. On an isolated restored copy with no running app or worker, run the matching candidate's `python -m polysia.initialize --upgrade-from-14` under the database owner. The transaction refuses an active execution account, unresolved intent or incompatible approval. Verify the resulting schema, held state, receipts and recovery before any cutover. Normal startup refuses older storage. Keep the original unchanged if verification fails. Do not start the old app against migrated storage.
+
+Match original release, recovery tooling, storage identity and archive digest. Verify v1 header, PostgreSQL 19 and schema 15 independently against the [archive contract](../polysia/backup_contract.py), [storage identity](../polysia/storage_schema.py) and [runtime pins](technical-baseline.md); a fresh installation uses the same pinned PostgreSQL image for server and dump. Stop on unknown provenance or mismatch. Qualify major transitions separately.
 
 Never attach an old database/socket volume to another major, edit an archive header, stage a database switch as an application update, or treat a Git revert as a database restore. Keep the matching release and storage. Use a distinct project and free ports; verify ownership, mounts and writers before touching uncertain resources.
 
@@ -15,6 +19,12 @@ Restored searches stay stopped: verify charged reads, dated checks, original pic
 App, worker and PostgreSQL use two rotating JSON log files (2 MB each) per service. Use `docker compose logs --tail 100 db` from the matching release/project; protect needed diagnostics before rotation. Compose changes are compatibility-sensitive. Qualify changed configuration in a separate fresh project with verified restore and paused entries; never recreate an active database for log settings.
 
 ## Create and keep a recoverable copy
+
+For an installation with provider connections or orders, complete these steps in order before backup.
+
+1. Stop new decisions and verify each execution account is stopped and paused. Keep the original read grant, application and reconciliation worker available. Do not disconnect, remove or replace the connection while any order remains unresolved.
+2. Reconcile every order against the original receipts and provider evidence. Verify terminal outcomes, zero reservations, no disputes and no outstanding work across all accounts. An empty page or a missing reply is insufficient. If access expires, evidence conflicts or reconciliation is incomplete, preserve the original grant and records, keep increases stopped and obtain independent operator reconciliation. Do not proceed to disconnection or backup.
+3. Only after these checks, disconnect each local provider read connection. In a fresh authenticated owner session, check `GET /api/connections` for the intended installation, complete coverage and no outstanding work. Use the exact current operation, session, wallet, revision and lifetime to request `disconnect` at `POST /api/connection`. An expired display after restart can still have an open durable receipt. Verify `revoked`, retained history, unchanged terminal order records and zero reservations in the local ledger before sealing. This closes local access only. Never edit the receipt or suppress a backup refusal.
 
 ```sh
 umask 077
@@ -37,18 +47,35 @@ No request or preference raises these limits. Use the operator channel when brow
 
 ### Held authority and obligations
 
+An operator archive containing provider orders requires a stopped, paused account, terminal grant evidence, zero reservations and reconciled intents. The snapshot verifier replays the journal and original approval before dumping. A missing grant, unknown dispatch, disputed report or incompatible native receipt blocks the archive. Keep the original data and obtain independent reconciliation. Disconnecting or deleting a connection cannot resolve a financial effect. Revoked grant receipts cited by the ledger survive local removal. A restored target gets a fresh identity and generation with private access held. Never transfer browser or provider credentials with a backup.
+
 Restore holds all new public reads and private access. Preserve later restrictions, charges, cooldowns and revocations from independently retained complete evidence; old grants/logins cannot recreate permission.
 
 - Queue capacity/expiry: let traffic drain. Clock regression: check host clock. Duplicate: inspect the original. Never repeat a GET to repair local acknowledgment. A matching transport may close a proven unsent attempt or settle a known outcome with one bounded local retry. An unsent charge counts as a start, not provider success.
-- An expired reader lease blocks new admissions until original owner proves the attempt or a stopped operator verifies shutdown against source lifetime and digest of all expired attempts. Active requests prevent sealing. Late duplicates have no effect. Operations reports 10-second start/completion windows separately from totals; unattributed receipts remain unknown.
+- An expired reader lease blocks new admissions. Each installed HTTP reader holds a shared lock on the order runtime directory through its last local repair. After interruption, the next physical read can retire abandoned slots only under the policy row lock, with every lease expired, a matching installation, volume and attempt record for each slot, and an exclusive kernel lock proving that all those readers have stopped. The database retains the interrupted set digest and count. Charges age normally. No response, delivery, order result or permission is inferred.
+- If any reader is still running, a record predates that proof, or the mount or evidence changed, keep the hold. Require completion by the original owner or verified stopped-source recovery against the source lifetime and full outstanding digest. Active requests prevent sealing. Late duplicates have no effect. Operations reports 10-second start and completion windows separately from totals. Unattributed receipts remain unknown.
 - [Read recovery](../polysia/read_recovery.py) conservatively recharges outstanding public units for a fresh window and holds private access. Verify original lifetime, target, final digest, continuity of limit revisions and terminal account evidence; the [isolated drill](../tests/recovery_fixture.py) exercises cap/pause/revocation. No exposed protected-installation release command. Losing source and independent final record leaves the hold intact.
 - [Execution recovery](../polysia/execution_recovery.py) requires stopped source, same operator/accounts, exact backed-up posting prefix, draft receipts and all intervening restrictions. Clone starts stopped and fences the source generation. Preserve uncertain reserves; only an authorized operator may apply a verified absolute late result to the original intent, once. Conflicts, missing evidence or revoked access escalate to obligation owner. Rollback cannot reverse outside effects.
 
 Protect final sealed record and archive off-host with integrity receipts independently authenticated by the recovery operator; restrict to operator and obligation owner. Exclude credentials, connection material and provider payloads. Retain the last proven recovery point and uninterrupted history through outstanding obligations and applicable financial retention; replace only after verified successor restore. Disposable drill proves protocol, not protected off-host custody/retrieval.
 
+### When account history differs
+
+Keep the target held if an account was added or replaced after the archive, or if an account in the archive is missing from the final record. The original owner must independently reconcile the addition, rotation or removal with the stopped source. Obtain a later verified archive and matching sealed record covering the same connections, access receipts, charges and obligations. Restore to a new isolated target. Never insert an inferred receipt, reimport a removed account or clear a hold by editing the database. If the source and matching evidence are unavailable, preserve the hold and refer outstanding orders to the obligation owner.
+
+Even a verified revocation of the same connection permits only public recovery. Private access stays held. A fresh owner sign-in does not release it. Keep the recovered installation for reconciliation until a separately authorized private recovery procedure is qualified.
+
 ### Lost intervention reply
 
-Keep original operation and order. Recheck access for that trading wallet and reconcile before another command. Under separate isolated delegation, inspect the nonsecret target on the verified host:
+For an unknown order approval, sign back in to the same installation, reopen the account and check the original intent. Only the random client reference survives locally under a scoped digest. An empty list cannot establish refusal. **Resolve missing approval** returns any accepted record or permanently refuses that unaccepted intent under the account lock. It cannot cancel an order. If interrupted, use the same reference again. Resolve an accepted order through its own status check. Do not retry using a different intent.
+
+After an app restart, check outstanding orders before replacing an expired read connection. For a settled wallet, verify the same owner and wallet, prepare a new limited signing offer and review it in Builder. Archived connections identify previous receipts only. Shared spending, fees and instruction counts carry forward. A terminal stop, unresolved dispatch, dispute or independent hold cannot be cleared by reconnecting. Treat leader coverage during the interruption as unknown. Compare the next verified leader interval with the last one you saw. Never replay a signal from the gap.
+
+Refresh partial wallet evidence before relying on available funds. The signer scan advances in groups of eight pages and checks repeated identities across visits. Open orders must fit a single fresh, metered observation and agree on a second read. Each unfinished order lookup has its own continuation. An unconfirmed cash change, deposit or transfer cannot close an order. A separately authenticated, fully filled resting maker order on the same asset can explain a concurrent movement when the [fee rules](https://docs.polymarket.com/trading/fees), exact units, timing and complete trade evidence agree. It adds no local order or fee. A contradictory terminal set keeps the earlier receipt and blocks new risk and backup certification pending resolution.
+
+A native acknowledgement identifies an order. Confirm each trade and the wallet change before releasing a commitment. If acknowledgement was lost before durable capture, preserve the installation and hold the original intent for provider reconciliation. Never infer identity from price, time or size. A restarted supervisor has a different identity. It cannot inherit a signing session, resubmit or release an earlier worker's uncertain order. A historical provider label alone supplies no real settlement or current authority. Never transfer the runtime socket volume to another installation.
+
+Keep the original operation and order. Recheck access for that trading wallet and reconcile before another command. With separate intervention rights, retain the target, control revision and installation shown under **Pause from the host if this page is unavailable** or **Operator recovery**. Inspect the nonsecret target on the verified host.
 
 ```sh
 python3 tools/ops.py execution inspect --target TARGET --operation ORIGINAL --json
@@ -87,11 +114,33 @@ Inspect selections/drafts through the protected tunnel; compare IDs, cash, reser
 
 Checksum failure: retrieve verified copy. Rejected import rolls back and removes generated target. If interrupted target remains, verify identity, keep stopped and restore into a new project. Host replacement needs protected access, matching release and independent archive; verify application update and venue reconciliation separately.
 
+## Install the stable channel
+
+Use an independently trusted, root-controlled systemd host with GitHub CLI supporting `gh release verify` and `gh release verify-asset`. For the first private installation, verify the revision, image digest, storage generation and source from the maintainer's protected receipt. Place the matching archive in `/opt/<project>/releases/<revision>` and select that directory with the root-owned `/opt/<project>/current` symlink. Start in the selected directory with the chosen project and loopback port. The operator must trust these initial tools before running privileged commands.
+
+```sh
+export POLYSIA_PROJECT=polysia-dev POLYSIA_PORT=18765
+cd "/opt/$POLYSIA_PROJECT/current"
+python3 tools/ops.py install --stable
+```
+
+The installed agent checks only the stable immutable release channel for `PolySia-Systems/PolySia`. It checks again after six hours or backs off after a failure. Verify the last check, target, impact and current version in **Operations → Updates**. On a stale or unavailable channel inspect host time, network, CLI authorization, storage and the service before attempting a new check. An incompatible release needs a separately qualified transition. Withdrawal closes the offer. Keep the working application in place.
+
+Save edits and verify obligations first. Confirm the named version once. Closing the browser does not cancel the accepted request. Sign back in and compare the original attempt, version, both image IDs and worker progress. If interrupted after one service switches, keep the workspace fenced and follow [installed recovery](#apply-an-operator-staged-application-update). A rollback restores compatible services only. Check committed work and external obligations independently.
+
+For private rehearsal or subsequent approved promotion, preserve the original candidate and release-receipt ZIP files before CI expiry. Verify their identity using the trusted workflow run, tree, required checks and artifact digests. From the trusted source, prepare local files with the following command.
+
+```sh
+python3 tools/release_supply.py "$BUNDLE" "$RECEIPT" "$RECEIPT_SHA256" "$PREVIOUS_RELEASE" "$NEW_DIRECTORY"
+```
+
+Use a `sha256:` prefix on the receipt ZIP digest and a prior release directory named by its full revision. The four outputs are the manifest, original source tar, compressed image and CI receipt. The host checks the repository, immutable tag, asset attestations, version, source, image, inputs and compatibility before offering a switch. Preparation grants no publication or rollback authority. A controlled origin cannot qualify actual GitHub attestations.
+
 ## Apply an operator-staged application update
 
 Use this procedure only within [one compatible generation](architecture.md#application-update-boundary) on a qualified Linux host with systemd. Both trusted Git archives must carry the generation 2 marker and identical protected files. Keep older installations on their matching tooling. A changed agent, database initialization, durable dependency, control or recovery rule requires separate qualification and authorization.
 
-Qualify the exact target image in isolated representative fixtures. Place the target trusted Git archive at `/opt/<project>/releases/<revision>` and keep `current` pointing to the installed revision until the update verifies. Enable from the selected, healthy checkout. Verify the copied `ops.py`, `workspace.py`, `release_update.py` hashes and systemd service executable. The app receives read-only release status and a separate request volume without Docker socket access.
+Qualify the exact target image in isolated representative fixtures. Place the target trusted Git archive at `/opt/<project>/releases/<revision>` and keep `current` pointing to the installed revision until the update verifies. Enable from the selected, healthy checkout. Verify the copied `ops.py`, `workspace.py`, `release_update.py` and `release_supply.py` hashes and systemd service executable. The app receives read-only release status and a separate request volume without Docker socket access.
 
 ```sh
 python3 tools/release_update.py --project polysia-dev --port 18765 enable

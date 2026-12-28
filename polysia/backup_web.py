@@ -28,6 +28,9 @@ class Transfer(StreamingResponse):
 
     async def __call__(self, scope, receive, send):
         async def bounded(message):
+            active = scope.get("state", {}).get("owner_active")
+            if active and not active():
+                raise ConnectionAbortedError("Workspace session ended")
             async with asyncio.timeout(WRITE_SECONDS):
                 await send(message)
 

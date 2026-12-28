@@ -1,6 +1,7 @@
+import { sampleRead } from "./owner.ts"
 import { readFileSync } from "node:fs"
 import { frozenPair, sample, standingFacts } from "./observations.ts"
-import { test, expect, type Locator, type Page, type TestInfo } from "@playwright/test"
+import { test, expect, type Locator, type Page, type TestInfo } from "./owner.ts"
 import { AxeBuilder } from "@axe-core/playwright"
 import { substitute } from "./substitution.ts"
 
@@ -49,9 +50,9 @@ test("resizing preserves the Discovery query and selection", async ({ page }) =>
       await field.evaluate((el: HTMLInputElement) => [el.selectionStart, el.selectionEnd])
     ).toEqual([4, 5])
   }
-  const lookup = button(page, "Find a wallet")
+  const lookup = button(page, "Find a trader")
   await lookup.click()
-  const lookupSheet = page.getByRole("dialog", { name: "Find a wallet" })
+  const lookupSheet = page.getByRole("dialog", { name: "Find a trader" })
   const draft = lookupSheet.getByRole("textbox")
   await draft.fill("Unsubmitted lookup")
   await page.setViewportSize({ width: 620, height: 720 })
@@ -246,7 +247,7 @@ test.beforeEach(async ({ page, baseURL }) => {
     expect(url.origin).toBe(baseURL)
     if (!url.pathname.startsWith("/api/")) return route.continue()
     expect(["/api/workspace", "/api/explore-board"]).toContain(url.pathname)
-    const response = await page.request.get(sample + url.pathname + url.search)
+    const response = await sampleRead(page, sample + url.pathname + url.search)
     return route.fulfill({ response })
   })
 })
@@ -285,7 +286,7 @@ test("replace the entire feature without a ranking read or an appearance depende
   await expect(page.getByText("Revision 0", { exact: true })).toBeVisible()
   expect(reads).toEqual(["/api/workspace"])
   await page.route("**/api/workspace", async (route) => {
-    const json = await (await page.request.get(sample + "/api/workspace")).json()
+    const json = await (await sampleRead(page, sample + "/api/workspace")).json()
     json.revision = 1
     json.preferences.time_zone = "Asia/Tehran"
     await route.fulfill({ json })
@@ -396,7 +397,7 @@ test("workspace settings recover before ranking reads and a tab override survive
   })
   await page.route("**/api/workspace", async (route) => {
     if (++settings === 1) return route.fulfill({ status: 403 })
-    const json = await (await page.request.get(sample + "/api/workspace")).json()
+    const json = await (await sampleRead(page, sample + "/api/workspace")).json()
     json.preferences.appearance = mode
     json.period = "month"
     return route.fulfill({ json })
@@ -447,7 +448,7 @@ test("workspace settings recover before ranking reads and a tab override survive
   await openAppearance(page)
   await expect(page.getByRole("combobox", { name: appearance })).toContainText("Default · Light")
   await backToRankings(page)
-  const search = button(page, "Find a wallet")
+  const search = button(page, "Find a trader")
   const text = page.getByLabel(/Name, @handle/)
   const unsent = "Orchid drafts"
   let lookups = 0
@@ -455,6 +456,31 @@ test("workspace settings recover before ranking reads and a tab override survive
     if (r.url().includes("/api/explore-search")) lookups++
   })
   await search.click()
+  await page.evaluate(() => {
+    const Original = window.Request
+    window.Request = class extends Original {
+      constructor(...args: ConstructorParameters<typeof Original>) {
+        if (String(args[0]).includes("/api/explore-search"))
+          document.documentElement.dataset.searchRequest = "formed"
+        super(...args)
+      }
+    }
+  })
+  for (const prefix of [
+    "",
+    "@",
+    "0x",
+    "@0x",
+    "https://polymarket.com/@",
+    "https://polymarket.com/profile/0x",
+  ]) {
+    await text.fill(prefix + "0".repeat(64))
+    await expect(text).toHaveValue("")
+    await expect(page.getByText(/Keep private keys out of search/)).toBeVisible()
+    await text.press("Enter")
+    expect(await page.locator("html").getAttribute("data-search-request")).toBeNull()
+  }
+  expect(lookups).toBe(0)
   await text.fill(unsent)
   await text.press("Escape")
   await expect(search).toBeFocused()
@@ -535,6 +561,12 @@ test("a missing browser zone keeps public reads and saved settings accessible", 
     reads++
     return r.fulfill({ json: { wallets: [] } })
   })
+  let attention = 0
+  await page.route("**/api/order-attention", (route) => {
+    expect(route.request().method()).toBe("GET")
+    attention++
+    return route.fulfill({ json: { pending: false } })
+  })
   await page.goto("/?tool=wallets")
   await expect(page.getByText(/Showing times in UTC.*Asia/)).toBeVisible()
   await expect(page.getByRole("heading", { name: "Watching · 0" })).toBeVisible()
@@ -543,6 +575,7 @@ test("a missing browser zone keeps public reads and saved settings accessible", 
   await expect(zone).toHaveValue("Asia/Tehran")
   await zone.fill("Europe/Helsinki")
   await expect(zone).not.toHaveAttribute("aria-invalid", "true")
+  expect(attention).toBe(1)
   expect(reads).toBe(1)
   expect(writes).toBe(0)
 })
@@ -752,7 +785,7 @@ for (const [saved, system] of [
       await page.emulateMedia({ colorScheme: system })
       // The sample host renders the installed HTML using the same Python entry as the app.
       await page.route("**/", async (r) =>
-        r.fulfill({ response: await page.request.get(sample + "/", { headers }) })
+        r.fulfill({ response: await sampleRead(page, sample + "/", { headers }) })
       )
       await page.route("**/*.js", async (r) => {
         await bundle.promise
@@ -761,7 +794,7 @@ for (const [saved, system] of [
       await page.route("**/api/workspace", async (r) => {
         await settings.promise
         await r.fulfill({
-          response: await page.request.get(sample + "/api/workspace", { headers }),
+          response: await sampleRead(page, sample + "/api/workspace", { headers }),
         })
       })
       await page.addInitScript(() => {
@@ -818,6 +851,11 @@ async function visiblePlot(page: Page) {
 
 for (const appearance of ["Light", "Dark"]) {
   test("desktop " + appearance + " rankings and chart", async ({ page }, info) => {
+    const invalidSize: string[] = []
+    page.on("console", (message) => {
+      if (/width\(.*height\(.*chart should be greater than 0/i.test(message.text()))
+        invalidSize.push(message.text())
+    })
     await page.emulateMedia({ colorScheme: appearance === "Dark" ? "light" : "dark" })
     await page.goto("/")
     await expect(table(page)).toBeVisible()
@@ -843,6 +881,12 @@ for (const appearance of ["Light", "Dark"]) {
       .getByRole("button", { name: "Volume" })
       .click()
     await expect(page.getByText("Volume in shares · This page only")).toBeVisible()
+    await button(page, "Hide trader details").click()
+    await expect(bars).toHaveCount(0)
+    await button(page, "Show trader details").click()
+    await expect(bars).toHaveCount(12)
+    await expect(page.getByText("Volume in shares · This page only")).toBeVisible()
+    expect(invalidSize).toEqual([])
     await expect(page.getByText("Rank by PnL", { exact: true })).toBeVisible()
     const chart = page.getByRole("region", { name: "Rank profile" })
     const point = chart.getByRole("combobox", { name: "Inspect chart trader" })
@@ -1061,7 +1105,8 @@ test("system changes, shared tokens and restoration", async ({ page }) => {
     )
   ).toBe(0)
   const data = await (
-    await page.request.get(
+    await sampleRead(
+      page,
       sample + "/api/explore-board?family=predictions&period=week&sort=pnl&category=overall"
     )
   ).json()
@@ -1378,7 +1423,8 @@ test("keyboard and wallet selection stay scoped through pagination and history",
   await expect(dialog).toContainText("14:32")
   await page.keyboard.press("Escape")
   const old = await (
-    await page.request.get(
+    await sampleRead(
+      page,
       sample + "/api/explore-board?family=predictions&period=week&sort=pnl&category=overall"
     )
   ).json()
@@ -1484,7 +1530,7 @@ test("stale, unavailable, empty, retry and expired cursor recovery", async ({ pa
       const requested = new URL(r.request().url())
       expect(requested.searchParams.get("category")).toBe("esports")
       expect(requested.searchParams.get("period")).toBe("day")
-      const response = await page.request.get(sample + requested.pathname + requested.search)
+      const response = await sampleRead(page, sample + requested.pathname + requested.search)
       const observed = await response.json()
       expect(observed.stale).toBe(true)
       expect(observed.rows).toEqual([])
@@ -1638,7 +1684,7 @@ test.describe("constrained layouts", () => {
           if (reply === "error") return route.fulfill({ status: 503 })
           if (reply === "empty") {
             const url = new URL(route.request().url())
-            const response = await page.request.get(sample + url.pathname + url.search)
+            const response = await sampleRead(page, sample + url.pathname + url.search)
             return route.fulfill({
               json: { ...(await response.json()), rows: [], next_cursor: null },
             })
@@ -1823,7 +1869,7 @@ test.describe("constrained layouts", () => {
       board,
       async (r) => {
         const u = new URL(r.request().url())
-        const data = await (await page.request.get(sample + u.pathname + u.search)).json()
+        const data = await (await sampleRead(page, sample + u.pathname + u.search)).json()
         data.rows = data.rows.filter((row: { name: string }) => row.name !== "Quasar")
         data.observed_at = "2026-12-13T14:33:19.001002+00:00"
         await release.promise
@@ -1879,7 +1925,7 @@ test.describe("constrained layouts", () => {
       board,
       async (r) => {
         const url = new URL(r.request().url())
-        const fixture = await (await page.request.get(sample + url.pathname + url.search)).json()
+        const fixture = await (await sampleRead(page, sample + url.pathname + url.search)).json()
         fixture.rows[2].name = fixture.rows[1].name
         await r.fulfill({ json: fixture })
       },
@@ -2006,7 +2052,8 @@ test.describe("constrained layouts", () => {
     page,
   }, info) => {
     await page.route(board, async (r) => {
-      const samplePage = await page.request.get(
+      const samplePage = await sampleRead(
+        page,
         sample + new URL(r.request().url()).pathname + new URL(r.request().url()).search
       )
       const json = await samplePage.json()
@@ -2058,7 +2105,7 @@ test("malformed evidence, late response, denied read and recovery", async ({ pag
       async (r) => {
         if (kind === "denied") return r.fulfill({ status: 403 })
         const url = new URL(r.request().url())
-        const json = await (await page.request.get(sample + url.pathname + url.search)).json()
+        const json = await (await sampleRead(page, sample + url.pathname + url.search)).json()
         if (kind === "badAddress") json.rows[0].address = "0x1"
         else json.period = "day"
         json.rows[0].name = "Unverified"
@@ -2120,7 +2167,7 @@ test("a long RTL reading keeps the signed amount, unit and clipboard identity", 
   let address = ""
   await page.route(board, async (r) => {
     const url = new URL(r.request().url())
-    const json = await (await page.request.get(sample + url.pathname + url.search)).json()
+    const json = await (await sampleRead(page, sample + url.pathname + url.search)).json()
     address = json.rows[0].address
     json.rows[0].name = label
     json.rows[0].pnl = "-19002.0100"
@@ -2211,7 +2258,7 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
     },
     true
   )
-  const workspace = await (await page.request.get(sample + "/api/workspace")).json()
+  const workspace = await (await sampleRead(page, sample + "/api/workspace")).json()
   const drafts = ["a", "b"].map((digit) => ({
     id: digit + "73016db-a050-453d-8201-930b575c4224",
     address: address(digit),
@@ -2481,7 +2528,7 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
   })
   const sheet = page.getByRole("dialog")
   await expect(sheet).toContainText("Outside both sampled lists")
-  await expect(sheet.getByText(/Device dates .* UTC/)).toBeVisible()
+  await expect(sheet.getByText(/Completed server days .* UTC/)).toBeVisible()
   await button(page, "Compare 14 days of Shadow results").click()
   const result = page.getByRole("region", { name: "Shadow comparison" })
   for (const width of [1440, 320]) {
@@ -2589,7 +2636,8 @@ test("one search retains an event buyer and a leader through interrupted Shadow 
 // It has no dependency on the preceding test's substituted Shadow reports.
 async function sampleLeaders(page: Page) {
   return (
-    await page.request.get(
+    await sampleRead(
+      page,
       sample + "/api/explore-board?family=predictions&category=overall&period=all&sort=pnl"
     )
   ).json()
@@ -2599,7 +2647,7 @@ test("recover a running allowance and reopen the frozen pair across sample pages
   page,
 }) => {
   const ranked = await sampleLeaders(page)
-  const workspace = await (await page.request.get(sample + "/api/workspace")).json()
+  const workspace = await (await sampleRead(page, sample + "/api/workspace")).json()
   await test.step("Read the remaining grant without resubmitting", () => checkRunningLimit(page))
   await test.step("Reopen the original buyer and board evidence", () =>
     checkFrozenPair(page, ranked, workspace))

@@ -12,6 +12,7 @@
             "revisions": {"$ref": "joint-replay.schema.json#/$defs/Revisions"},
             "start_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
             "starting_cash_usd": {"$ref": "shadow-evidence.schema.json#/$defs/Stake"},
+            "weights": {"type":"object","minProperties":2,"maxProperties":2,"additionalProperties":{"type":"string","pattern":"^[0-9]{1,2}([.][0-9]{1,6})?$"}},
             "asset_cap_usd": {"$ref": "shadow-evidence.schema.json#/$defs/Stake"}
           },
           "required": ["revisions", "start_ms", "starting_cash_usd", "asset_cap_usd"],

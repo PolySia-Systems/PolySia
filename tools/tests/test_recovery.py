@@ -147,7 +147,8 @@ class RecoveryTarget(unittest.TestCase):
     def test_explicit_target_before_any_access(self):
         for key, value in (("POLYSIA_RECOVERY_TEST_DB", ""), ("POLYSIA_PROJECT", "polysia-dev"),
                            ("POLYSIA_TEST_REVISION", "a" * 40), ("POLYSIA_TEST_IMAGE", "latest"),
-                           ("POLYSIA_TEST_DB_ID", "short"), ("POLYSIA_LIVE_ENABLED", "true")):
+                           ("POLYSIA_TEST_DB_ID", "short"), ("POLYSIA_LIVE_ENABLED", "true"),
+                           ("POLYSIA_LIVE_BINDING", "unexpected")):
             with self.subTest(key=key), patch.dict(os.environ, {key: value}), self.assertRaises(drill.InstallError):
                 drill.main()
         with patch.dict(os.environ, dict(POLYSIA_TEST_PROJECT=CLONE, POLYSIA_PROJECT=CLONE)), \
@@ -184,6 +185,11 @@ class RecoveryTarget(unittest.TestCase):
             refused()
         with patch.dict(self.services["shadow-worker"]["Config"], {"Env": ["SIGNER=fixture"]}):
             refused()
+        for service in ("app", "shadow-worker"):
+            with patch.dict(self.services[service]["Config"], {"Env": ["POLYSIA_LIVE_BINDING="]}):
+                self.assertEqual(drill.source()[0], self.ids)
+            with patch.dict(self.services[service]["Config"], {"Env": ["POLYSIA_LIVE_BINDING=unexpected"]}):
+                refused()
         with patch.dict(os.environ, {"POLYSIA_TEST_DB_ID": "f" * 64}):
             refused()
         self.docker.return_value = "1"

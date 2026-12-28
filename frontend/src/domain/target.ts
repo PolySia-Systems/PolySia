@@ -18,6 +18,10 @@ export type NamedMarket = Pick<
   anchor: string
 }
 export type Target = {
+  search?: {
+    result: import("../generated/api/types.gen.ts").ResearchShortlistResponse
+    wallet: string
+  }
   publication?: Publication
   later?: Later
   researchPicks?: boolean
@@ -25,6 +29,7 @@ export type Target = {
   market?: NamedMarket
   origin:
     | "Rankings"
+    | "Budget search"
     | "Comparison"
     | "Public position"
     | "Saved research"

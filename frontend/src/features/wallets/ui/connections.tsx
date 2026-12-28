@@ -11,19 +11,171 @@ import {
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
+import { Checkbox } from "@/components/ui/checkbox"
+import { Label } from "@/components/ui/label"
+import { InputField } from "@/components/ui/field"
 import { Alert } from "@/components/ui/alert"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ChoiceMenu, ReadFailure, Segments } from "@/components/controls"
 import { WalletAddress } from "@/financial/identity"
 import { MetricValue } from "@/financial/values"
 import { formatDecimal } from "@/financial/decimal"
+import { scaled } from "@/domain/amounts"
 import { utc, observationTime } from "@/platform/format/time"
-import { useConnections, useAccount, type Access } from "../state/use-connections"
-import { Activity } from "./activity"
+import { useConnections, useAccount, useLocalName, type Access } from "../state/use-connections"
+import { PermissionLayout } from "./permission-layout"
 import { Exposure } from "./exposure"
+import { Statement, type Inventory } from "./statement"
+import { Orders } from "./orders"
 
 type Connection = ReturnType<typeof useConnections>
 type Facts = ReturnType<typeof useAccount>
+function ExistingAccount({ connection, adding }: { connection: Connection; adding: boolean }) {
+  const { row, busy, enroll, issue } = connection
+  const [form, show] = useState<"add" | "replace" | "session" | null>(adding ? "add" : null)
+  const [remove, confirm] = useState(false)
+  return (
+    <section className="grid gap-3 px-4 py-2 border-b">
+      <div className="flex flex-wrap gap-2">
+        <Button disabled={busy} onClick={() => show("add")}>
+          Add Polymarket account
+        </Button>
+        {row && (
+          <>
+            {row.status === "readable" && !row.delegation && !row.paused && (
+              <Button variant="outline" disabled={busy} onClick={() => show("session")}>
+                Use an existing session key
+              </Button>
+            )}
+            <Button variant="outline" disabled={busy} onClick={() => show("replace")}>
+              {row.status === "readable" ? "Replace access" : "Reconnect"} · {row.label}
+            </Button>
+            <Button variant="ghost" disabled={busy} onClick={() => confirm(true)}>
+              Remove from PolySia
+            </Button>
+          </>
+        )}
+      </div>
+      {row && remove && (
+        <div className="grid gap-2">
+          <p>
+            Remove {row.label} and local access? This clears private readings. Financial records
+            stay for recovery. Open orders may still fill. Your Polymarket account, upstream
+            permissions and other installations are unchanged.
+          </p>
+          <div className="flex gap-2">
+            <Button variant="outline" onClick={() => confirm(false)}>
+              Keep account
+            </Button>
+            <Button
+              disabled={busy}
+              onClick={() => {
+                confirm(false)
+                void connection.change("remove")
+              }}
+            >
+              Confirm removal
+            </Button>
+          </div>
+        </div>
+      )}
+      {form && (
+        <form
+          key={form}
+          className="grid gap-3 max-w-xl"
+          onSubmit={(event) => {
+            event.preventDefault()
+            const input = event.currentTarget.elements.namedItem("signer") as HTMLInputElement
+            const key = input.value.trim()
+            input.value = ""
+            show(null)
+            const duration = event.currentTarget.elements.namedItem(
+              "extended"
+            ) as HTMLInputElement | null
+            void enroll(key, form !== "add", form === "session", duration?.checked ? 4 : 1)
+          }}
+        >
+          <h3>
+            {form === "session"
+              ? "Use a session for " + row?.label
+              : form === "replace"
+                ? "Verify new access for " + row?.label
+                : "Connect an existing Deposit Wallet"}
+          </h3>
+          {form === "session" ? (
+            <p>
+              A session key can trade. Only use an existing CLOB or ALL session for this wallet.
+              This replaces local account reads. Owner API credentials remain in memory solely to
+              verify the session registry before and after each read. Disconnect clears both.
+              Earlier provider access stays in effect. Trade history may be limited to this signer.
+            </p>
+          ) : (
+            <p>
+              A delegated key requires a verified owner connection first. For owner access, use the
+              original signer for this Deposit Wallet.
+            </p>
+          )}
+          <p>
+            This key controls funds. Use only your private installation. PolySia derives existing
+            API credentials and reads your account. It cannot place orders here. The original key is
+            discarded. Local reads end after one hour by default or on app restart.
+          </p>
+          {form !== "session" && (
+            <Label className="flex items-start gap-2">
+              <Checkbox name="extended" />
+              Keep read access in memory for up to four hours on this private installation. No order
+              permission or automatic renewal.
+            </Label>
+          )}
+          <Collapsible>
+            <CollapsibleTrigger>Which key do I need?</CollapsibleTrigger>
+            <CollapsibleContent>
+              Use the owner signer for the intended wallet. A public address, API key or session key
+              cannot prove ownership. The{" "}
+              <a
+                className="underline"
+                target="_blank"
+                rel="noreferrer"
+                href="https://help.polymarket.com/en/articles/13364258-how-do-i-export-my-key"
+              >
+                Polymarket export guide
+              </a>{" "}
+              covers email sign-in. Verify the signer before use. Never share it in chat or support.
+            </CollapsibleContent>
+          </Collapsible>
+          <InputField
+            name="signer"
+            type="password"
+            autoComplete="off"
+            spellCheck={false}
+            required
+            pattern="(0x)?[0-9a-fA-F]{64}"
+            label={
+              form === "session"
+                ? "Polymarket session private key"
+                : "Polymarket account private key"
+            }
+          />
+          <div className="flex gap-2">
+            <Button type="submit" disabled={busy}>
+              {form === "add" ? "Connect account" : "Verify and replace access"}
+            </Button>
+            <Button type="button" variant="outline" onClick={() => show(null)}>
+              Cancel
+            </Button>
+          </div>
+        </form>
+      )}
+      {issue && <Alert>{issue}</Alert>}
+      {connection.duplicate && row && (
+        <p role="status">
+          {row.label} is already listed. No access changed. Check the selected wallet, then use{" "}
+          {row.status === "readable" ? "Replace access" : "Reconnect"} to verify new access.
+        </p>
+      )}
+    </section>
+  )
+}
 const states = {
   available: "Awaiting permission",
   pending: "Permission unconfirmed",
@@ -70,7 +222,13 @@ function Details({ row, facts }: { row: Access; facts?: Facts }) {
       <p>
         Session · <bdi>{row.session}</bdi>
       </p>
-      <p>Expires · {utc(row.expires)}</p>
+      <p>Local access · Expires · {utc(row.expires)}</p>
+      {row.delegation && row.upstream_expiry && (
+        <p>
+          Provider session · {row.delegation} · expires {utc(row.upstream_expiry)}. No local trading
+          mandate. A pause leaves this grant in place.
+        </p>
+      )}
       {row.operation && (
         <p>
           Request <bdi>{row.operation}</bdi> · revision {row.revision}
@@ -146,12 +304,12 @@ function Permission({
 
 function Cash({
   facts,
-  exercise,
+  hasOrders,
   orderId,
   review,
 }: {
   facts: Facts
-  exercise: boolean
+  hasOrders: boolean
   orderId: string
   review: () => void
 }) {
@@ -165,13 +323,29 @@ function Cash({
     [cash.source.cash, cash.source.reserved].some((v) => formatDecimal(v).length > 12)
   const missing = !waiting && available == null
   const historyMissing = !checking && past?.history_count == null
-  const positionsMissing = !reading && held?.coverage !== "complete"
+  const positionsMissing = !reading && !held
+  const valuationMissing = held?.positions && held.portfolio_usdc == null
+  const summary = useRef<HTMLParagraphElement>(null)
+  const retryFocus = useRef(false)
+  useLayoutEffect(() => {
+    if (!historyMissing && retryFocus.current) {
+      retryFocus.current = false
+      if (document.activeElement === document.body) summary.current?.focus()
+    }
+  }, [historyMissing])
   return (
     <>
       <div className="flex flex-wrap gap-1 items-baseline justify-between">
-        <h3 className="text-base">Available cash</h3>
+        <h3 className="text-base">
+          {cash?.closed_only !== undefined ? "Available to trade" : "Available cash"}
+        </h3>
         {cash?.source && (
           <span className="text-caption text-muted-foreground">Observed {utc(cash.observed)}</span>
+        )}
+        {cash?.closed_only !== undefined && available != null && (
+          <Button variant="outline" disabled={facts.refreshingFunds} onClick={facts.retryFunds}>
+            {facts.refreshingFunds ? "Checking funds…" : "Check funds"}
+          </Button>
         )}
       </div>
       {waiting ? (
@@ -193,6 +367,28 @@ function Cash({
           </span>{" "}
           <span className="text-lg font-medium text-muted-foreground">pUSD</span>
         </div>
+      )}
+      {held?.portfolio_usdc != null && <p>Portfolio value · {held.portfolio_usdc} USDC</p>}
+      {cash?.closed_only === null && <p>Trading restrictions unavailable. Trading is off.</p>}
+      {cash?.closed_only === false && cash.coverage === "complete" && available != null && (
+        <p className="text-caption">
+          Owner balance after open buys, including room for fees. Each order needs separate
+          approval.
+        </p>
+      )}
+      {cash?.closed_only != null && (
+        <p className="text-caption">
+          {cash.closed_only
+            ? "Account limited to closing positions."
+            : "No close-only restriction reported."}
+        </p>
+      )}
+      {cash && !cash.source && cash.balance !== null && (
+        <p>
+          Cash <MetricValue kind="amount" value={cash.balance} /> pUSD · {utc(cash.observed)}.
+          Wallet-wide orders unavailable. Commitments unknown. Trading is off. Refresh this account
+          to check all open orders together.
+        </p>
       )}
       {cash?.source && (
         <dl
@@ -227,46 +423,107 @@ function Cash({
             {sells} open {sells === 1 ? "sell" : "sells"} may still fill.{" "}
           </strong>
         )}
-        {!exercise && <span>New buys disabled.</span>}
+        {!hasOrders && <span>New buys disabled.</span>}
       </p>
       {!!cash?.orders?.length && (
         <Button variant="secondary" id={orderId + "-risk"} onClick={review}>
           Review open orders
         </Button>
       )}
-      {(missing || historyMissing || positionsMissing) && (
+      {(missing || historyMissing || positionsMissing || valuationMissing) && (
         <Alert role="group" className="mt-1 mb-0 items-center flex-wrap px-3 py-2 gap-2">
           <CircleAlert aria-hidden />
           <div role="status" className="grid gap-1 flex-1 min-w-[min(100%,8rem)]">
             <strong>{missing ? "Available cash unknown" : "Equity unknown"}</strong>
             {missing && (
               <p>
-                Funds or wallet-wide orders are unverified. A reported reserve cannot establish
-                availability.
+                {cash?.source && cash.closed_only !== undefined
+                  ? "Fees and commitments need verification."
+                  : "Funds or wallet-wide orders are unverified. A reported reserve cannot establish availability."}
               </p>
             )}
             {positionsMissing && <p>Positions unknown.</p>}
+            {valuationMissing && <p>Portfolio value unavailable.</p>}
             {historyMissing && <p>History missing. {missing && "Equity unknown."}</p>}
           </div>
-          {historyMissing && (
-            <Button
-              variant="outline"
-              type="button"
-              disabled={facts.refreshingHistory}
-              focusableWhenDisabled
-              onClick={() => facts.retryHistory()}
-            >
-              {facts.refreshingHistory ? "Checking history…" : "Retry history"}
-            </Button>
-          )}
+          <div className="grid gap-1">
+            {missing && (
+              <Button variant="outline" disabled={facts.refreshingFunds} onClick={facts.retryFunds}>
+                {facts.refreshingFunds ? "Checking funds…" : "Check funds"}
+              </Button>
+            )}
+            {(positionsMissing || valuationMissing) && (
+              <Button
+                variant="outline"
+                disabled={facts.refreshingPositions}
+                onClick={facts.retryPositions}
+              >
+                Check positions
+              </Button>
+            )}
+            {historyMissing && (
+              <Button
+                variant="outline"
+                type="button"
+                disabled={facts.refreshingHistory}
+                focusableWhenDisabled
+                onClick={() => {
+                  retryFocus.current = true
+                  void facts.retryHistory()
+                }}
+                onBlur={(e) => {
+                  if (e.relatedTarget) retryFocus.current = false
+                }}
+              >
+                {facts.refreshingHistory ? "Checking history…" : "Retry history"}
+              </Button>
+            )}
+          </div>
         </Alert>
       )}
-      {checking ? (
-        <p>Checking history…</p>
-      ) : (
-        past?.history_count != null && <p>{past.history_count} history records</p>
-      )}
+      <p
+        role="status"
+        tabIndex={-1}
+        ref={summary}
+        className="empty:hidden focus-visible:outline-2 focus-visible:outline-ring"
+      >
+        {checking
+          ? "Checking history…"
+          : past?.history_count != null && past.history_count + " history records"}
+      </p>
     </>
+  )
+}
+
+function LocalName({ row, connection }: { row: Access; connection: Connection }) {
+  const [name, edit] = useState(row.label)
+  const text = useLocalName()
+  return (
+    <div className="grid gap-1">
+      <InputField
+        name="account-name"
+        label="Local account name"
+        value={name}
+        autoComplete="off"
+        disabled={connection.busy}
+        {...text.field(edit)}
+      />
+      {text.warning && <p role="alert">{text.warning}</p>}
+      <Button
+        variant="outline"
+        disabled={
+          connection.busy ||
+          !!text.warning ||
+          !name.trim() ||
+          name.trim().length > 80 ||
+          name.trim() === row.label
+        }
+        onClick={() => void connection.change("rename", name.trim())}
+      >
+        Save local name
+      </Button>
+      <p>Only this installation uses the name. Check the full wallet before acting.</p>
+    </div>
   )
 }
 
@@ -282,88 +539,139 @@ function Account({
   const { busy, change } = connection
   const [expanded, toggle] = useState(true)
   const orderId = useId()
+  const inspect = useRef<(view: Inventory) => void>(null)
   const active = !busy && !row.paused
-  const exercise = !!connection.scope?.exercises?.includes(row.wallet)
-  const facts = useAccount(lifetime, row, active, exercise)
+  const hasOrders = !!connection.scope?.order_reviews?.includes(row.wallet)
+  const provider = connection.scope?.mode === "provider"
+  const facts = useAccount(lifetime, row, active)
   const show = active && !facts.blocked
   return (
-    <div className="grid @min-[56rem]:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]">
-      <div className="grid content-start gap-1.5 min-w-0 p-4 @min-[42rem]:px-7 @min-[42rem]:py-5">
-        {show ? (
-          <Cash
-            facts={facts}
-            exercise={exercise}
-            orderId={orderId}
-            review={() => {
-              toggle(true)
-              document.getElementById(orderId)?.focus()
-            }}
-          />
-        ) : busy ? (
-          <Skeleton className="h-12" />
-        ) : row.paused ? (
-          <p>Private readings are hidden. Resume to verify current amounts.</p>
-        ) : (
-          <Alert className="mb-0">
-            Private readings unavailable. Checking current access. No trade can start.
-          </Alert>
-        )}
-        <div className="border-t mt-2 pt-2 grid gap-1.5">
-          <p className="flex gap-2 text-caption text-muted-foreground">
-            <ShieldCheck aria-hidden className="size-4 shrink-0 mt-0.5" />
-            Pausing or revoking does not cancel open orders.
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <Button
-              variant="outline"
-              disabled={busy}
-              focusableWhenDisabled
-              onClick={() => change(row.paused ? "resume" : "pause")}
-            >
-              {row.paused ? (
-                <Play aria-hidden data-icon="inline-start" />
-              ) : (
-                <Pause aria-hidden data-icon="inline-start" />
-              )}
-              {row.paused ? "Resume reading" : "Pause reading"}
-            </Button>
-            <Button
-              variant="ghost"
-              disabled={busy}
-              focusableWhenDisabled
-              onClick={() => change("revoke")}
-            >
-              Revoke read access
-            </Button>
+    <PermissionLayout
+      cash={
+        <div className="grid content-start gap-1 min-w-0 p-3 @min-[42rem]:px-5">
+          {show ? (
+            <Cash
+              facts={facts}
+              hasOrders={hasOrders}
+              orderId={orderId}
+              review={() => {
+                toggle(true)
+                document.getElementById(orderId)?.focus()
+              }}
+            />
+          ) : busy ? (
+            <Skeleton className="h-12" />
+          ) : row.paused ? (
+            <p>Private readings are hidden. Resume to verify current amounts.</p>
+          ) : (
+            <Alert className="mb-0">
+              Private readings unavailable. Checking current access. No trade can start.
+              <Button variant="outline" onClick={facts.retryAccess}>
+                Check access again
+              </Button>
+            </Alert>
+          )}
+          <div className="border-t mt-1 pt-1 grid gap-1">
+            <p className="flex gap-2 text-caption text-muted-foreground">
+              <ShieldCheck aria-hidden className="size-4 shrink-0 mt-0.5" />
+              {provider
+                ? "Pausing or disconnecting leaves orders open."
+                : "Pausing or revoking does not cancel open orders."}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                variant="outline"
+                disabled={busy}
+                focusableWhenDisabled
+                onClick={() => change(row.paused ? "resume" : "pause")}
+              >
+                {row.paused ? (
+                  <Play aria-hidden data-icon="inline-start" />
+                ) : (
+                  <Pause aria-hidden data-icon="inline-start" />
+                )}
+                {row.paused ? "Resume reading" : "Pause reading"}
+              </Button>
+              <Button
+                variant="ghost"
+                disabled={busy}
+                focusableWhenDisabled
+                onClick={() => change(provider ? "disconnect" : "revoke")}
+              >
+                {provider ? "Disconnect" : "Revoke read access"}
+              </Button>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-x-3 items-center justify-between">
+            <Collapsible className="min-w-0">
+              <CollapsibleTrigger>Access details</CollapsibleTrigger>
+              <CollapsibleContent className="grid gap-1">
+                <p>
+                  {provider
+                    ? row.delegation
+                      ? "Existing session access. Verify revocation, open orders and completion at Polymarket."
+                      : "Existing owner access. Local expiry does not revoke the provider grant."
+                    : "Simulated reads only, at no cost. No trading, cancellation or withdrawals."}
+                </p>
+                {show && facts.cash?.allowances && (
+                  <p>
+                    Polymarket reported {facts.cash.allowances.reported} of 4 pUSD allowances.{" "}
+                    {facts.cash.balance !== null && scaled(facts.cash.balance) > 0n && (
+                      <>{facts.cash.allowances.covering_cash} cover the full cash balance. </>
+                    )}
+                    An allowance alone cannot establish buying power. Verify fees, settlement and
+                    outcome-token permissions at Polymarket.
+                  </p>
+                )}
+                <Details row={row} facts={show ? facts : undefined} />
+                {provider && <LocalName key={row.revision} row={row} connection={connection} />}
+              </CollapsibleContent>
+            </Collapsible>
+            <p className="text-caption text-muted-foreground">
+              Expires {observationTime(row.expires, "UTC")}
+            </p>
           </div>
         </div>
-        <div className="flex flex-wrap gap-x-3 items-center justify-between">
-          <Collapsible className="min-w-0">
-            <CollapsibleTrigger>Access details</CollapsibleTrigger>
-            <CollapsibleContent className="grid gap-1">
-              <p>Simulated reads only, at no cost. No trading, cancellation or withdrawals.</p>
-              <Details row={row} facts={show ? facts : undefined} />
-            </CollapsibleContent>
-          </Collapsible>
-          <p className="text-caption text-muted-foreground">
-            Expires {observationTime(row.expires, "UTC")}
-          </p>
-        </div>
-      </div>
-      {show && <Exposure facts={facts} orderId={orderId} open={expanded} toggle={toggle} />}
-      {show && exercise && (
-        <Activity key={row.revision} facts={facts} proposalFailed={connection.proposalFailed} />
-      )}
-    </div>
+      }
+      exposure={
+        show && (
+          <Exposure
+            inspect={provider ? (v) => inspect.current?.(v) : undefined}
+            facts={facts}
+            orderId={orderId}
+            open={expanded}
+            toggle={toggle}
+          />
+        )
+      }
+      decisions={
+        <>
+          {show && provider && <Statement facts={facts} ref={inspect} />}
+          {show && hasOrders && (
+            <Orders
+              key={row.wallet + row.session + row.revision}
+              subject={{
+                wallet: row.wallet,
+                session: row.session,
+                revision: row.revision,
+                lifetime,
+              }}
+            />
+          )}
+        </>
+      }
+    />
   )
 }
 
 export function Connections({
   wallet,
   select,
+  adding,
 }: {
   wallet: string | null
   select: (id: string | null) => void
+  adding: boolean
 }) {
   const connection = useConnections(wallet, select)
   const { scope, present, row, busy, failed, denied, records } = connection
@@ -377,7 +685,12 @@ export function Connections({
     }
   })
   const status =
-    row && (row.status === "readable" && row.paused ? "Reading paused" : states[row.status])
+    row &&
+    (row.status === "readable" && row.paused
+      ? "Reading paused"
+      : scope?.mode === "provider" && row.status === "revoked"
+        ? "Disconnected from this installation"
+        : states[row.status])
   return (
     <div
       role="region"
@@ -393,8 +706,6 @@ export function Connections({
     >
       {!present ? (
         <Alert>Offline. Private values hidden until access is verified again.</Alert>
-      ) : connection.rechecking ? (
-        <Alert>Private readings unavailable. Checking current access. No trade can start.</Alert>
       ) : denied ? (
         <Card className="p-4 flex-row items-start gap-3 @min-[42rem]:p-6">
           <LockKeyhole className="size-5 shrink-0 text-muted-foreground" aria-hidden />
@@ -412,7 +723,7 @@ export function Connections({
               Check availability
             </Button>
             <p className="text-muted-foreground">
-              You can still watch public wallets without granting access. Live is off.
+              You can still watch public wallets without granting access.
             </p>
             <Button
               variant="plain"
@@ -430,10 +741,61 @@ export function Connections({
         <Skeleton className="h-24" role="status" aria-label="Checking connection options" />
       ) : (
         <Card>
+          {!!scope.outstanding?.length && (
+            <Alert className="m-4">
+              <div className="grid gap-2 min-w-0 wrap-anywhere">
+                <h2>Unresolved orders across accounts</h2>
+                <p>
+                  Changing or removing access does not cancel these orders. Check each original
+                  wallet at Polymarket before acting again. Keep the intent ID for recovery.
+                </p>
+                <ul className="grid gap-2">
+                  {scope.outstanding.map((order) => (
+                    <li key={order.intent}>
+                      <strong>
+                        {order.status === "uncertain"
+                          ? "Order status unknown. It may still fill."
+                          : order.status}
+                      </strong>
+                      <div>
+                        Wallet <code>{order.wallet}</code> · {order.reserve} pUSD reserved
+                      </div>
+                      <div>
+                        Intent <code>{order.intent}</code>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+                {scope.more_outstanding && <p>Additional records require operator review.</p>}
+                <a
+                  className="underline"
+                  target="_blank"
+                  rel="noreferrer"
+                  href="https://polymarket.com/portfolio"
+                >
+                  Check the original account at Polymarket
+                </a>
+              </div>
+            </Alert>
+          )}
+          {scope.mode === "provider" && (
+            <ExistingAccount
+              key={row?.session ?? "add"}
+              connection={connection}
+              adding={adding && !wallet}
+            />
+          )}
           <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2 bg-background/50 border-b px-4 py-2 @min-[42rem]:px-7">
             <div className="flex flex-wrap max-w-full gap-x-2 @min-[49rem]:gap-x-6 gap-y-2 items-center justify-between @max-[49rem]:w-full @min-[49rem]:order-last">
               <span className="inline-flex items-center gap-1.5 text-caption font-medium">
-                <FlaskConical aria-hidden className="size-4 text-primary" /> Simulation · Live off
+                <FlaskConical aria-hidden className="size-4 text-primary" />{" "}
+                {scope.mode !== "provider"
+                  ? "Simulation · Live off"
+                  : scope.execution === "live"
+                    ? "Polymarket · Live available · Check each account"
+                    : scope.execution === "unavailable"
+                      ? "Live held · Check worker in Operations"
+                      : "Polymarket · Trading off"}
               </span>
               {!!scope.accounts.length && (
                 <Picker
@@ -467,9 +829,13 @@ export function Connections({
           </p>
           {!row ? (
             <Alert className="m-4">
-              {wallet === ""
-                ? "No eligible trading wallet."
-                : "Selected wallet no longer listed. Private readings hidden. Choose a wallet to continue."}
+              {scope.mode === "provider"
+                ? scope.accounts.length
+                  ? "Choose an account to see its private readings."
+                  : "No connected accounts. Public research is available."
+                : wallet === ""
+                  ? "No eligible trading wallet."
+                  : "Selected wallet no longer listed. Private readings hidden. Choose a wallet to continue."}
             </Alert>
           ) : row.status === "readable" ? (
             <Account
@@ -478,6 +844,14 @@ export function Connections({
               lifetime={scope.lifetime}
               connection={connection}
             />
+          ) : scope.mode === "provider" ? (
+            <Alert>
+              Local access ended.{" "}
+              {row.status === "expired" &&
+                "Private readings expire at the selected deadline or when the app restarts. Leader coverage during the interruption is unknown, even if there are no orders. Check orders and review a new permission in Builder after reconnecting. "}
+              Provider permissions are unverified. Orders may still fill. Check Polymarket or
+              reconnect to verify the current account.
+            </Alert>
           ) : (
             <Permission row={row} connection={connection} />
           )}

@@ -111,6 +111,31 @@ class Forward(unittest.TestCase):
             raise value
         return value, False, self.clock, {}
 
+    def test_weighted_forward_freezes_each_leader_and_keeps_rounding_unassigned(self):
+        run = uuid4()
+        drafts = []
+        for wallet in (A, B):
+            save_selection(dict(name="Joint allocation", address=wallet))
+            key = str(uuid4())
+            save_draft(dict(id=key, revision=0, address=wallet, name="Allocation", budget_usd="10",
+                            entry_usd="2.02", policy="exit_on_later_sale"))
+            drafts.append((key, 1))
+        weights = {drafts[0][0]: "60", drafts[1][0]: "40"}
+        args = (run, drafts, "10.01", "5.00")
+        proof = forward.create(*args, review=joint.PREVIEW, weights=weights)
+        reversed_weights = {drafts[0][0]: "40", drafts[1][0]: "60"}
+        with self.assertRaises(ValueError):
+            forward.create(*args, review=proof["review"], weights=reversed_weights)
+        forward.create(*args, review=proof["review"], weights=weights)
+        with self.assertRaises(ValueError):
+            forward.create(*args, review=proof["review"])
+        report = joint.report(run)
+        self.assertEqual(report["request"]["weights"], weights)
+        self.assertEqual([report["state"]["members"][k]["available_usd"] for k in weights], ["6.00", "4.00"])
+        self.assertEqual(report["request"]["starting_cash_usd"], "10.01")
+        self.assertFalse(report["state"]["supervised"])
+        self.assertFalse(self.reads)
+
     def new(self, wallets=(A, A), cap="4.04"):
         drafts = []
         for wallet in wallets:
