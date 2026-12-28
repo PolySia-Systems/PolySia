@@ -316,7 +316,7 @@ function Cash({
   }, [historyMissing])
   return (
     <>
-      <div className="contents @max-[30rem]:flex @max-[30rem]:flex-wrap @max-[30rem]:gap-x-2 @max-[30rem]:items-baseline">
+      <div className="contents @max-[30rem]:order-first @max-[30rem]:flex @max-[30rem]:flex-wrap @max-[30rem]:gap-x-2 @max-[30rem]:items-baseline">
         <div className="flex flex-wrap gap-1 items-baseline justify-between @max-[30rem]:contents">
           <h3 className="text-base @max-[30rem]:order-first">
             {cash?.order_limits
