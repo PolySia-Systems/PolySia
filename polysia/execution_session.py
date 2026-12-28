@@ -4,7 +4,7 @@ import socket
 import time
 from threading import Event, Thread
 from types import SimpleNamespace
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import psycopg
 
@@ -121,7 +121,34 @@ def protections(grant,lots,quote,prior):
     return observations
 
 
-async def signals(grant,terms,lots,prior,cutoff):
+def next_trade(grant,draft,inventory,prior,cutoff,rows,paused):
+    """Choose from the complete window, including sales already handled in a prior poll."""
+    follow_sales = draft["policy"]==strategy_policy.EXIT_ON_LATER_SALE
+    grouped = {}
+    for row in rows:
+        if (row["asset"] not in grant.assets or row["source_ms"]<=cutoff
+                or row["received_ms"]-row["source_ms"]>execution.pricing.MAX_DELAY_MS
+                or row["side"] not in ("BUY","SELL")):
+            continue
+        if row["side"]=="SELL" and (not follow_sales or "reduce" not in grant.actions):
+            continue
+        require(public_trade_key(row) and row["source_ms"]<=row["received_ms"]
+                and not row.get("unsupported"),"Unknown leader trade")
+        # Size/price corrections and new timestamps cannot identify another occurrence.
+        ref = trade_reference(grant,draft["address"],row)
+        require(ref not in grouped,"Ambiguous leader transaction")
+        grouped[ref] = row
+    for ref,row in sorted(grouped.items(),key=lambda pair:pair[1]["source_ms"]):
+        if ref in prior or (row["side"]=="SELL" and row["asset"] not in inventory):
+            continue
+        if row["side"]=="BUY" and (paused or follow_sales and shadow_public.increase_superseded(row,rows)):
+            continue
+        require(row.get("book") and not row.get("book_issue"),"Missing signal liquidity")
+        data = dict(row,id=ref,complete=True,clock="recorded",book=dict(row["book"]))
+        return execution.SourceTrade.model_validate(data)
+
+
+async def signals(grant,terms,lots,prior,cutoff,*,paused):
     """Use public acquisition without importing any Shadow run, decision or authority."""
     results = {}
     async with sdk.borrowed(sdk.public_client) as client:
@@ -132,31 +159,12 @@ async def signals(grant,terms,lots,prior,cutoff):
                 and lot.approval["mandate"]==grant.reference}
             config = dict(leader=draft["address"],policy=draft["policy"])
             def needs_book(event):
-                return (event["asset"] in grant.assets
+                return (event["asset"] in grant.assets and (not paused or event["side"]!="BUY")
                         and trade_reference(grant,config["leader"],event) not in prior)
             rows,clipped = await shadow_public.activity_rows(client,config,cutoff,inventory,needs_book=needs_book)
             require(not clipped,"Incomplete leader window")
-            grouped = {}
-            for row in rows:
-                if (row["asset"] not in grant.assets or row["source_ms"]<=cutoff
-                        or row["received_ms"]-row["source_ms"]>execution.pricing.MAX_DELAY_MS
-                        or row["side"] not in ("BUY","SELL")
-                        or row["side"]=="SELL" and (draft["policy"]!=strategy_policy.EXIT_ON_LATER_SALE
-                                                     or "reduce" not in grant.actions)):
-                    continue
-                require(public_trade_key(row) and row["source_ms"]<=row["received_ms"]
-                        and not row.get("unsupported"),"Unknown leader trade")
-                # Size/price corrections and new timestamps cannot identify another occurrence.
-                ref = trade_reference(grant,draft["address"],row)
-                require(ref not in grouped,"Ambiguous leader transaction")
-                grouped[ref] = row
-            for ref,row in sorted(grouped.items(),key=lambda pair:pair[1]["source_ms"]):
-                if ref in prior or (row["side"]=="SELL" and not inventory):
-                    continue
-                require(row.get("book") and not row.get("book_issue"),"Missing signal liquidity")
-                data = dict(row,id=ref,complete=True,clock="recorded",book=dict(row["book"]))
-                results[key] = execution.SourceTrade.model_validate(data)
-                break
+            if trade := next_trade(grant,draft,inventory,prior,cutoff,rows,paused):
+                results[key] = trade
     return results
 
 
@@ -262,18 +270,7 @@ class Session:
                 pass
 
     def reconcile(self,peer,identity):
-        with connect() as db:
-            original = execution.original(db,self.subject,identity)[1]
-            link = execution.captured_link(db,self.subject,identity)
-            require(link,"Native receipt unavailable")
-            dispatch, = db.execute("""SELECT evidence FROM execution_events WHERE wallet=%s
-                AND intent=%s AND reference=%s""",(self.owner.wallet,identity,"dispatch:"+identity)).fetchone()
-        native = orders.NativeLink.model_validate(link)
-        reply,tx = orders.provider_result(self.provider,self.subject,original,dispatch,native,self.alive)
-        digest = execution.instance_stamp(self.subject.lifetime,"readback",identity,[reply.model_dump(),tx])
-        command = orders.ReconcileOrder(subject=self.subject,mandate=peer.grant.reference,intent=identity,
-            action="reconcile",operation=str(UUID(digest[:32],version=4)))
-        orders.recover(peer,command,evidence=(native,reply,tx),provider=self.provider,active=self.alive)
+        orders.reconcile(peer,self.subject,peer.grant.reference,identity,provider=self.provider,active=self.alive)
 
     def refresh(self):
         self.check()
@@ -332,7 +329,7 @@ class Session:
         # Use a bounded overlap. Only previously receipted identities can be skipped.
         floor = max(grant.activation_ms,self.cutoff-execution.pricing.MAX_DELAY_MS)
         lots = execution.copy_lots(entries,fills)
-        batch = sdk.protected_read(signals(grant,terms,lots,prior,floor))
+        batch = sdk.protected_read(signals(grant,terms,lots,prior,floor,paused=paused))
         require(now()-self.cutoff<=execution.pricing.MAX_DELAY_MS,"Leader coverage expired")
         self.cutoff = start
         protected = any(lot.remaining and lot.approval["mandate"]==grant.reference and

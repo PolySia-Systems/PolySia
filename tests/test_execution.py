@@ -218,6 +218,30 @@ def stopped_provider(mixed, settled=False, inspect_receipt=None):
 
 
 class SignedOrder(TestCase):
+    def test_batch_selects_authorized_sale_before_a_paused_or_superseded_buy(self):
+        from types import SimpleNamespace
+        from polysia.execution_session import next_trade
+        from polysia.strategy_policy import EXIT_ON_LATER_SALE
+        grant = SimpleNamespace(wallet="0x"+"1"*40,assets=["77"],actions=["increase","reduce"])
+        terms = dict(address="0x"+"7"*40,policy=EXIT_ON_LATER_SALE)
+        book = dict(ask="0.50",ask_size="20",bid="0.49",bid_size="20",
+                    minimum="5",tick="0.01",source_ms=START+1020,received_ms=START+1030)
+        buy = action(START+10,transaction="0x"+"2"*64,leader=terms["address"],outcome_index=0,book=book)
+        sale = dict(buy,side="SELL",transaction="0x"+"3"*64,source_ms=START+1010,received_ms=START+1010)
+        def choose(rows,paused=False,prior=(),inventory=("77",)):
+            return next_trade(grant,terms,inventory,prior,START,rows,paused)
+        self.assertEqual(choose([buy]).side,"BUY")
+        self.assertIsNone(choose([buy],paused=True))
+        for paused in (False,True):
+            for rows in ([buy,sale],[sale,buy],[buy,dict(sale,source_ms=buy["source_ms"])]):
+                selected = choose(rows,paused)
+                self.assertEqual(selected.side,"SELL")
+                self.assertIsNone(choose(rows,paused,prior=[selected.id]))
+                self.assertIsNone(choose(rows,paused,inventory=()))
+        self.assertEqual(choose([dict(buy,book=None),sale],paused=True).side,"SELL")
+        terms["policy"] = "hold_to_resolution"
+        self.assertEqual(choose([buy,sale]).side,"BUY")
+
     def test_scoped_leader_identity_and_protection_use_the_current_settled_lot(self):
         from types import SimpleNamespace
         from polysia.execution_session import trade_reference, protections
@@ -1155,21 +1179,43 @@ class Execution(TestCase):
         mode = "new"
         grant,_ = sdk.protected_read(sdk.existing_owner(signer.key.hex(),lambda:None))
         provider.remember(subject.session,datetime.fromisoformat(peer.accounts[0].expires),grant)
+        recorded = subject
+        if response=="recovered":
+            from types import SimpleNamespace
+            from polysia import execution_host, execution_session
+            with connect() as db:
+                owner = access.selected(provider,db,subject)
+            writer = ref()
+            self.enterContext(patch.object(execution_host,"writer_session",return_value=writer))
+            self.enterContext(patch.object(execution_host.Host,"actor",peer.actor))
+            self.enterContext(patch.object(execution_host.Receiver,"actor",peer.actor))
+            permission = SimpleNamespace(installation=subject.lifetime,operation=owner.operation,
+                limit=SimpleNamespace(expires_ms=execution_session.now()+60000,writer=writer))
+            worker = execution_session.Session(None,owner,permission,provider)
         def reload():
+            if response=="recovered":
+                worker.check()
+                self.assertEqual(worker.subject,subject)
+                return worker.reconcile(execution_host.Host().receiver(worker.subject),intent)
             desk.recover(peer,desk.ReconcileOrder(subject=subject,intent=intent,operation=ref(),
                          action="reconcile",mandate=peer.grant.reference),provider=provider,active=lambda:True)
         for mode,expected in (("wrong","uncertain"),("old","uncertain"),("cash","settling"),
                               ("late","settling"),("complete","closed"),("repeat","closed")):
             with self.subTest(mode=mode):
+                if mode=="late" and response=="recovered":
+                    changed = provider.change(access.Decision(**subject.model_dump(),operation=owner.operation,
+                                              action="rename",label="North"),lambda:True)
+                    subject = subject.model_copy(update={"revision":changed.revision})
+                    self.assertGreater(subject.revision,recorded.revision)
                 if expected=="uncertain":
                     with self.assertRaises((run.Withheld,run.WorkspaceError)):
                         reload()
                 else:
                     reload()
                 with connect() as db:
-                    self.assertEqual(run.original(db,subject,intent)[0],expected)
+                    self.assertEqual(run.original(db,recorded,intent)[0],expected)
         with connect() as db:
-            self.assertEqual(run.original(db,subject,intent)[0],"closed")
+            self.assertEqual(run.original(db,recorded,intent)[0],"closed")
             self.assertEqual(run.postings(db,subject.wallet)[intent][data["trade"]]["kind"],"settled")
             self.assertEqual(db.execute("""SELECT evidence->>'kind',count(*) FROM execution_events
                 WHERE intent=%s AND evidence->>'kind' IN ('acknowledged','native','fill','settled')
@@ -1185,7 +1231,7 @@ class Execution(TestCase):
         with self.assertRaises(run.Withheld):
             reload()
         with connect() as db:
-            self.assertEqual(run.original(db,subject,intent)[0],"disputed")
+            self.assertEqual(run.original(db,recorded,intent)[0],"disputed")
             self.assertTrue(run.check_conflict(run.conflict(db,intent),approved))
         with self.assertRaises(run.Withheld):
             run.review_immediate(peer,subject,peer.manual("2"),ref())

@@ -20,6 +20,27 @@ from tests.qa_database import database_enabled
 CONDITION = "0x" + "1"*64
 
 
+def exchange_id(order):
+    """Derive the fixture's venue ID from the POST. Market version v2 selects Exchange V3."""
+    from eth_account.messages import encode_typed_data
+    from eth_utils import keccak
+    from polymarket._internal.actions.orders.typed_data import build_order_typed_data
+    from polymarket._internal.actions.orders.types import UnsignedOrder
+    from polymarket._internal.environment import PRODUCTION_CONFIG as chain
+
+    assert order["signatureType"]==3 and order["side"] in ("BUY","SELL")
+    unsigned = UnsignedOrder(chain_id=chain.chain_id,exchange_address=chain.exchange_v3,protocol_version="3",
+        maker=order["maker"],signer=order["signer"],token_id=order["tokenId"],side=order["side"],
+        maker_amount=int(order["makerAmount"]),taker_amount=int(order["takerAmount"]),
+        salt=int(order["salt"]),signature_type=order["signatureType"],timestamp=int(order["timestamp"]),
+        metadata=order["metadata"],builder=order["builder"],expiration=int(order["expiration"]),order_type="FAK")
+    # The exchange identifies the enclosed order, independently of the 1271 signing envelope.
+    typed = build_order_typed_data(unsigned)
+    message = encode_typed_data(domain_data=typed["domain"],message_types={"Order":typed["types"]["Order"]},
+                                message_data=typed["message"]["contents"])
+    return "0x"+keccak(b"\x19"+message.version+message.header+message.body).hex()
+
+
 def trade_event(owner, wallet, side, order, trade, size, price):
     now = str(int(time.time()))
     return dict(id=trade,taker_order_id=order,asset_id="8090",market=CONDITION,
@@ -88,7 +109,9 @@ class Venue(BaseHTTPRequestHandler):
                 self.send_error(503)
                 return
             s = self.server
-            s.accepted = path.split("/")[-1]
+            if path!="/data/order/"+s.accepted:
+                self.send_error(404)
+                return
             data = dict(id=s.accepted,status="MATCHED",owner=s.owner,original_size="10",size_matched="10",
                         side="BUY",maker_address=s.wallet,price="0.5",asset_id="8090",expiration="0",
                         market=CONDITION,created_at=int(time.time()),order_type="FAK",
@@ -131,8 +154,8 @@ class Venue(BaseHTTPRequestHandler):
                 return
         if server.response in ("stream","recovered"):
             server.owner,server.wallet,server.trade = body["owner"],order["maker"].lower(),str(uuid4())
+            server.accepted = exchange_id(order)
         if server.response == "stream":
-            server.accepted = "0x"+uuid4().hex+uuid4().hex
             server.fill = trade_event(server.owner,server.wallet,"BUY",server.accepted,server.trade,"10.00","0.50")
             encoded = json.dumps(dict(orderID=server.accepted,status="matched",success=True,errorMsg="",
                 makingAmount="5",takingAmount="10",transactionsHashes=[],tradeIDs=[server.trade])).encode()

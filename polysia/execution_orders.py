@@ -4,6 +4,7 @@ from decimal import Decimal as D
 from operator import is_none
 from time import time_ns
 from typing import Annotated, Literal
+from uuid import UUID
 
 from pydantic import Field
 
@@ -786,11 +787,17 @@ def provider_result(provider, subject, approved, dispatch, native, active):
 
 
 def recover(peer, body, *, evidence=None, provider=None, active=None):
-    subject, identity = body.subject, body.intent
+    return reconcile(peer,body.subject,body.mandate,body.intent,operation=body.operation,
+                     evidence=evidence,provider=provider,active=active)
+
+
+def reconcile(peer, subject, mandate, identity, *, operation=None, evidence=None, provider=None, active=None):
+    """Resolve both worker and owner reads against the original authorized instruction."""
     transactions = None
 
     def load(db):
-        _, owner, grant = check_mandate(db,peer,body)
+        _, owner, grant = orders.immediate_state(db,peer,subject)
+        require(grant.reference==mandate, "Permission changed")
         item = db.execute("SELECT approved->>'mandate' FROM execution_intents WHERE wallet=%s AND id=%s",
                           (subject.wallet,identity)).fetchone()
         original_grant = item and orders.journal_grants(db,subject,owner,grant).get(item[0])
@@ -802,9 +809,11 @@ def recover(peer, body, *, evidence=None, provider=None, active=None):
 
     with connect() as db:
         approved = load(db)
-        if orders.rechecked(db,subject,identity,body.operation):
+        if operation is not None and orders.rechecked(db,subject,identity,operation):
             return
         captured = orders.captured_link(db,subject,identity)
+        if operation is None:
+            require(captured and provider is not None and active and active(),"Native receipt unavailable")
         if captured and provider is not None:
             dispatch, = db.execute("""SELECT evidence FROM execution_events WHERE wallet=%s AND intent=%s
                 AND reference=%s""",(subject.wallet,identity,"dispatch:"+identity)).fetchone()
@@ -817,17 +826,18 @@ def recover(peer, body, *, evidence=None, provider=None, active=None):
             require(hasattr(peer,"readback"),"Authenticated settlement evidence required")
             reply = orders.ProviderReadback.model_validate(peer.readback(subject,identity))
     else:
-        if provider is not None:
-            native,reply,transactions = evidence
-        else:
-            native,reply = evidence
+        require(provider is None,"Provider evidence requires an authenticated read")
+        native,reply = evidence
+    if operation is None:
+        digest = instance_stamp(subject.lifetime,"readback",identity,[reply.model_dump(),transactions])
+        operation = str(UUID(digest[:32],version=4))
     with connect() as db:
         require(load(db)==approved and (active is None or active()), "Original approval changed")
         if provider is not None:
             current = access.selected(provider,db,subject)
             require(current.status=="readable" and not current.paused and provider._grant(current)
                     and current.operation==approved["grant_revision"], "Read permission changed")
-        if orders.rechecked(db,subject,identity,body.operation):
+        if orders.rechecked(db,subject,identity,operation):
             return
         review = orders.approval_stamp(subject.lifetime,approved)
         record = db.execute("""SELECT a.evidence->>'review',d.evidence FROM execution_events a
@@ -844,7 +854,7 @@ def recover(peer, body, *, evidence=None, provider=None, active=None):
         # A local edit advances the read revision. Post against the immutable approval
         # only after validating the current grant again under the wallet lock.
         recorded = Subject.model_validate(approved["subject"])
-        result = orders.post_readback(db,recorded,identity,approved,reply,body.operation,
+        result = orders.post_readback(db,recorded,identity,approved,reply,operation,
                                       native=native.model_dump(),transactions=transactions)
     if isinstance(result,orders.Withheld):
         raise result
