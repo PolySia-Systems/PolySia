@@ -1,18 +1,19 @@
-"""Host-only intervention on an expressly delegated isolated exercise. No submission path."""
+"""Prepare one worker scope or exercise a delegated pause. No submission path."""
 import argparse
 import json
 import sys
+import socket
 from uuid import UUID
 
 import psycopg
 
 from polysia import execution as orders
 from polysia.errors import WorkspaceError
-from polysia.foundation import connect, database_instance, validate_mode
+from polysia.foundation import connect, database_instance, require_nontrading
 
 
 def supervise(target, operation, *, revision=None, installation=None, pause=False):
-    validate_mode()
+    require_nontrading()
     with connect() as db:
         orders.intervention_lock(db)
         current = database_instance(db)
@@ -57,10 +58,48 @@ def supervise(target, operation, *, revision=None, installation=None, pause=Fals
                     paused=paused,stopped=stopped,operation=operation,receipt=receipt,**progress.model_dump())
 
 
+def prepare(options):
+    """Keep signing material inside the worker. A local offer cannot itself cause any submission."""
+    import getpass
+    import warnings
+    from polysia import execution_host as host
+    scope = host.Scope.model_validate(options)
+    scope.check()
+    writer = host.writer_session(host.WRITER)
+    orders.require(sys.stdin.isatty() and writer, "A protected worker terminal is required")
+    print("Private signing key controls funds. Existing owner only. No provider permission will be created.")
+    print("The worker forgets the key on expiry or shutdown. An independent owner review is still required.")
+    print(scope.model_dump_json())
+    if input("Type the wallet suffix to prepare this scope: ").strip()!=scope.wallet[-8:]:
+        sys.exit("Cancelled. No signing material requested.")
+    with socket.socket(socket.AF_UNIX) as channel:
+        channel.settimeout(45)
+        channel.connect(host.control_address(writer))
+        with warnings.catch_warnings():
+            warnings.simplefilter("error",getpass.GetPassWarning)
+            key = getpass.getpass("Polymarket account private key: ")
+        try:
+            channel.sendall(scope.model_dump_json().encode()+b"\n"+key.encode("ascii")+b"\n")
+        finally:
+            del key
+        if channel.recv(16)!=b"prepared":
+            sys.exit("No verified offer. Inspect the worker and current account before trying again.")
+    print("Scope prepared. Review the matching account and limits in Builder. No order has been approved.")
+
+
 def main():
-    parser = argparse.ArgumentParser(description="Inspect or pause delegated isolated entries. No trading rights.")
+    if sys.argv[1:2]==["prepare"]:
+        parser = argparse.ArgumentParser(description="Prepare one short-lived owner signing scope in the worker.")
+        for field in ("wallet","slug","asset","maximum","fees","per_order"):
+            parser.add_argument("--"+field.replace("_","-"),required=True)
+        for field in ("outcome","entries","minutes"):
+            parser.add_argument("--"+field,type=int,required=True)
+        for field in ("manual","automatic","reductions"):
+            parser.add_argument("--"+field,action="store_true")
+        return prepare(vars(parser.parse_args(sys.argv[2:])))
+    parser = argparse.ArgumentParser(description="Inspect or pause delegated entries. No trading rights.")
     parser.add_argument("action", choices=["inspect","pause"])
-    parser.add_argument("--target", type=UUID, required=True, help="Exercise reference from Wallets.")
+    parser.add_argument("--target", type=UUID, required=True, help="Mandate reference from Accounts.")
     parser.add_argument("--operation", type=UUID, help="Original control UUID to inspect or fresh pause UUID.")
     parser.add_argument("--lifetime", type=UUID, help="Installation from inspect.")
     parser.add_argument("--revision", type=int, help="Control revision from inspect.")
@@ -74,12 +113,12 @@ def main():
     if args.json:
         print(json.dumps(result,sort_keys=True))
     else:
-        print("Isolated exercise | " + ("Stopped" if result["stopped"] else "Paused" if result["paused"]
+        print("Order mandate | " + ("Stopped" if result["stopped"] else "Paused" if result["paused"]
                                         else "No pause recorded"))
         print(json.dumps(result,indent=2))
         if args.operation and not result["receipt"]:
             print("No matching control receipt. Outcome unconfirmed. Verify the target before intervening.")
-        print("Reconcile outstanding orders in Wallets. Pausing never closes positions.")
+        print("Reconcile outstanding orders in Accounts. Pausing never closes positions.")
 
 
 if __name__=="__main__":

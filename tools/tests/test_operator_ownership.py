@@ -45,6 +45,7 @@ def service(name, directory=ops.ROOT):
     else:
         host["NetworkMode"] = PROJECT + "_default"
         volume("update-state", "/run/polysia-update/state", False)
+        volume("order-runtime", "/run/polysia-orders/writer", name=="shadow-worker")
         if name == "app":
             volume("update-inbox", "/run/polysia-update/inbox", True)
             host["PortBindings"] = {"8000/tcp": [dict(HostIp="127.0.0.1", HostPort="18765")]}
@@ -121,6 +122,27 @@ class OperatorOwnership(unittest.TestCase):
             self.effects.assert_not_called()
             self.launch.assert_not_called()
             self.monitor.assert_not_called()
+
+    def test_prepare_requires_disconnected_verified_worker_and_private_terminal(self):
+        worker = self.services["shadow-worker"]
+        with patch.dict(os.environ, {"POLYSIA_PROJECT":PROJECT},clear=True), \
+                patch.object(sys, "argv", ["ops", "execution", "prepare", "--help"]), \
+                patch.object(sys.stdin,"isatty",return_value=True) as private:
+            with self.assertRaisesRegex(ops.InstallError,"disconnected"):
+                ops.main()
+            worker["HostConfig"]["NetworkMode"] = "none"
+            private.return_value = False
+            with self.assertRaisesRegex(ops.InstallError,"private terminal"):
+                ops.main()
+            self.launch.assert_not_called()
+            private.return_value = True
+            self.assertEqual(0,ops.main())
+            self.assertEqual(self.launch.call_args.args[0],["docker","exec","-it",worker["Id"],
+                "python","-m","polysia.execution_operator","prepare","--help"])
+            worker["Config"]["Env"].append("POLYSIA_LIVE_ENABLED=true")
+            with self.assertRaises(ops.InstallError):
+                ops.main()
+            self.launch.assert_called_once()
 
     def test_partial_or_unowned_storage_precedes_build_and_start(self):
         self.services.clear()
@@ -597,7 +619,7 @@ class UpdaterOwnership(unittest.TestCase):
                 "joint_source", "joint_exposure", "joint_coverage", "joint_forward", "account_access", "execution",
                 "read_limits", "read_operator", "release_request", "backup", "backup_contract", "backup_capacity",
                 "read_recovery", "execution_recovery", "execution_statement", "execution_orders", "api/owner",
-                "execution_evidence", "execution_host", "execution_worker")),
+                "execution_evidence", "execution_host", "execution_worker", "execution_session")),
         })
         self.server = INCOMPATIBLE_MAJOR + "|" + PGDATA
         for name in workspace.COMPATIBLE:

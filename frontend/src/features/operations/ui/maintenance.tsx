@@ -62,7 +62,7 @@ export function Maintenance({ state: s }: { state: OperationsState }) {
               )}
               {change.holds.includes("execution") && (
                 <Alert>
-                  Maintenance held. Stop the isolated exercise in Accounts and reconcile outstanding
+                  Maintenance held. Stop the order mandate in Accounts and reconcile outstanding
                   orders and settlements. Stopping leaves holdings in place.
                 </Alert>
               )}

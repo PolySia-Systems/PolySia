@@ -228,18 +228,34 @@ test("wire identities, status variants and independently owned representations s
   assert.notEqual(digest(edited), actual)
   assert.equal(
     actual,
-    "b9e89c39d8cc0e8ad55dad1c049627cd7dc0bf8120693182ff309ff425c253f3",
+    "ae926a5fd2fb88a14c87e2e45fbd2ba00be136fece53eb2e456c415614bb8eea",
     "Review changed fields with git diff <reviewed-revision> -- contracts/ before accepting a new fingerprint"
   )
 })
 
-test("comparison reasons permit future tokens but never prose", () => {
-  const valid = ajv.getSchema(
-    uri + "#/components/schemas/FillComparison/properties/difference_codes"
-  )
-  assert.ok(valid(["depth_differs", "future_reason_2"]))
-  for (const bad of ["", "Depth changed", "x".repeat(49), "_unknown", null])
-    assert.equal(valid([bad]), false)
+test("manual sale requires the original opening and a fee bound distinct from buy spend", () => {
+  const common = {
+    id: "509e002b-9801-4834-88fc-1b58b3b560be",
+    wallet: "0x" + "1".repeat(40),
+    asset: "8090",
+    limit: "0.49",
+    nominal: "3",
+  }
+  const buy = { ...common, maximum: "1.5" }
+  const sale = { ...common, opening: "951ca544-1858-4209-af3c-d0d15ad5906a", maximum_fee: "0.01" }
+  for (const request of ["OrderRequest", "OrderApproval"]) {
+    const valid = ajv.getSchema(uri + "#/components/schemas/" + request + "/properties/instruction")
+    assert.ok(valid(sale))
+    assert.ok(valid(buy))
+    for (const bad of [
+      { ...common, maximum_fee: "0.01" },
+      { ...common, opening: sale.opening },
+      { ...sale, maximum: "1.5" },
+      { ...buy, opening: sale.opening },
+      { ...sale, nominal: 3 },
+    ])
+      assert.equal(valid(bad), false)
+  }
 })
 
 test("common responses preserve exceptional statuses and reject broken references", async () => {

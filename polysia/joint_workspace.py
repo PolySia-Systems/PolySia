@@ -3,13 +3,12 @@
 from polysia.errors import MatchInterrupted, MatchCapacity
 from polysia.errors import SharedAccountMissing
 from polysia import joint_shadow, shadow_match_worker
-from polysia.foundation import connect, validate_mode
+from polysia.foundation import connect
 from polysia.shadow_directory import RUN_PAGE_SIZE, parse_cursor
 from polysia.errors import Failure, WorkspaceError
 
 def replay_progress(run):
     """Read the fenced view and completion state without transferring the replay tape."""
-    validate_mode()
     with connect() as db:
         row = db.execute("""
             SELECT state, CASE WHEN config->>'mode' = 'joint_shadow_replay'

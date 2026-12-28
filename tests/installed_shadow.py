@@ -317,10 +317,13 @@ def matched_replay():
     return match
 
 
-def controlled():
-    """Exercise the saved, matched late-window revision. Fixture inputs never ship."""
-    from polysia import execution, web
-    from tests.test_execution import Receiver, prepare, observation
+def execution_session():
+    """Only the external receipt and account are synthetic. Exercise installed HTTP and storage."""
+    from pathlib import Path
+    from threading import Thread
+    import time
+    from polysia import execution, execution_orders as desk, web
+    from tests.test_execution import SpendReceiver, ref
     if not database_enabled("POLYSIA_TEST_DATABASE") or not foundation.status()["ready"]:
         raise RuntimeError("Requires the verified disposable installation.")
     match = matched_replay()
@@ -337,125 +340,73 @@ def controlled():
         assert (snapshot, intent) == (match["snapshot"], match["intent"])
         draft,receipt = execution.draft_terms(db,key)
     assert draft["revision"]==1 and signal["market"]["revision"]=="7810021"
-    peer = Receiver()
-    sibling = save_draft(dict(draft,id="34954d16-fdb0-4af6-93c0-afe63b436848",address=partner(1),revision=0))
-    subject = prepare(peer,[dict(id=key,terms_id=receipt),sibling],asset=signal["asset"],host=True,exposure="4.00",
-                      rights=["increase","cancel","reduce","reconcile"],turnover="10.00")
-    assert subject.wallet==peer.accounts[0].wallet
-    now = signal["received_ms"]
-    peer.venue = observation(peer,draft["address"],signal=signal,
-        shadow=dict(account=account,snapshot=snapshot,intent=intent),
-        book=dict(signal["book"],ask_size="2"),earliest_ms=now,latest_ms=now+5,
-        expires_ms=now+5000,route_expires_ms=now+30000)
-    alternative = peer.venue.model_copy(deep=True)
-    alternative.signal.leader = sibling["address"]
-    alternative.shadow = None
-    original_offer = peer.opportunity
-    def opportunity(subject,selected):
-        return alternative if selected==sibling["id"] else original_offer(subject,selected)
-    peer.opportunity = opportunity
-    queued = peer.venue.model_copy(deep=True)
-    queued.signal.id = "prior-buy"
-    queued.shadow = None
-    execution.reserve(peer,subject,key,queued)
-    peer.lost = True
-    original = peer.readback
-    checks = iter(range(1,8))
-    def readback(account,identity):
-        step = next(checks)
-        reply = original(account,identity)
-        if step in (5,7):
-            reply["terminal"] = True
-            reply["fills"][0].update(state="confirmed",balance_verified=True)
-            peer.owned = "2" if step==5 else "1"
-            peer.serial += 1
-        if step==7:
-            peer.cash = "4.475010"
-        if step==5:
-            peer.cash = "3.99"
-            peer.debits = [dict(venue_order=reply["venue_order"],trade=reply["fills"][0]["trade"],amount="1.010000")]
-            when = now+1000
-            book = dict(signal["book"],minimum="1",bid_size="1",source_ms=when,received_ms=when+5)
-            sale = dict(signal,id="subsequent-sale",side="SELL",shares="2",price="0.49",
-                        source_ms=when,received_ms=when+5,book=book)
-            peer.venue = observation(peer,draft["address"],signal=sale,book=book,
-                earliest_ms=when+10,latest_ms=when+15,cash_min="0",
-                expires_ms=when+5000,route_expires_ms=when+30000)
-        return dict(reply,complete=step!=2)
-    peer.readback = readback
-    app = web.application(provider=PublicObservations)
-    app.state.execution_peer = app.state.account_peer = peer
+    # Replay is immutable research evidence, never authority or a wallet balance.
+    peer = SpendReceiver()
+    subject = peer.offer([],host=True)
+    peer.bound = lambda db,row: row.wallet==subject.wallet
+    peer.receiver = lambda _: peer
+    marker = Path("/tmp/approved-wallet")
+    marker.write_text(subject.wallet)
+    app = web.application(installed=True,provider=PublicObservations)
+    app.state.order_host = app.state.account_peer = peer
+
+    def execute():
+        deadline = time.monotonic()+120
+        while time.monotonic()<deadline:
+            pending = desk.pending(writer=peer.writer_session())
+            if pending:
+                identity, = pending
+                break
+            time.sleep(.25)
+        else:
+            raise TimeoutError("Missing isolated decision")
+        venue,trade = "0x"+"7"*64,ref()
+
+        def send(order,gate):
+            gate.authorize(order,identity,order["size"],order["limit"],native_client=True)
+            instrument = order["condition"]+"-"+order["asset"]+".POLYMARKET"
+            gate.acknowledge(identity,instrument,venue)
+            gate.capture(identity,instrument,venue,dict(status="CANCELED",
+                events=["OrderSubmitted","OrderAccepted","OrderFilled","OrderCanceled"],
+                fills=[dict(trade_id=trade,size="2",price="0.50",fee="0.005")]))
+        desk.deliver(peer,identity,send)
+        assert peer.admissions==[identity]
+
+        def readback(*_):
+            return dict(wallet=subject.wallet,session=subject.session,identity=identity,
+                venue_order=venue,asset="8090",condition=peer.venue.condition,
+                currency="pUSD",terminal=True,complete=True,authoritative=True,cumulative="2",
+                fills=[dict(trade=trade,size="2",price="0.50",fee="0.005",
+                            state="confirmed",balance_verified=True)])
+        peer.readback = readback
+    Thread(target=execute,daemon=True).start()
     return app
 
 
 def verify_execution():
+    from pathlib import Path
     from decimal import Decimal
     if not database_enabled("POLYSIA_TEST_DATABASE"):
         raise RuntimeError("Require isolated QA")
     match = matched_replay()
+    wallet = Path("/tmp/approved-wallet").read_text()
     with foundation.connect() as db:
-        [(wallet,identity,approved,reserve,revision,paused,stopped,original)] = db.execute("""
-            SELECT i.wallet,i.id,i.approved,i.reserve,a.revision,a.paused,a.stopped,s.state->'journal'->1
-            FROM execution_intents i JOIN execution_accounts a USING(wallet)
-            JOIN shadow_shared_accounts s ON s.config->'members' ? i.draft::text
-            WHERE i.draft = %s AND s.id = %s
-              AND s.state->'journal'->1->>'member'=i.draft::text AND i.source_action='buy' AND i.approved->'venue' ? 'shadow'
-            """, (match["draft"], match["account"])).fetchall()
-        assert (reserve,revision,paused,stopped)==(0,3,True,True)
-        assert approved["subject"]["revision"]==2
-        assert db.execute("""SELECT draft::text,approved->'subject'->>'revision' FROM execution_intents
-            WHERE wallet=%s ORDER BY approved->'subject'->>'revision'""",(wallet,)).fetchall()==[
-                (approved["draft"],"2"),(approved["draft"],"2"),(approved["draft"],"4")]
-        assert original["order"]["size"]==approved["order"]["size"]=="5.50"
-        assert original["gross_usd"] and Decimal(original["gross_usd"])+Decimal(original["fee_usd"])==Decimal("2.7775")
-        events = [r[0] for r in db.execute("SELECT evidence FROM execution_events WHERE wallet=%s ORDER BY seq",(wallet,))]
-        assert [event["kind"] for event in events]==[
-            "provision","approved","withheld","approved","dispatch","native","control","fill","order","reconcile",
-            "conflict","resolution","reconcile","reconcile","settled","order","reconcile",
-            "approved","dispatch","native","fill","order","reconcile","control","settled","order","reconcile"]
-        assert (events[0]["maximum"], events[0]["account_usd"])==("4.60","4.00")
-        assert len({e["operation"] for e in events if e["kind"]=="reconcile"})==6
-        assert events[5]["cancelled"] and events[19]["cancelled"]
-        assert events[2]["reason"]=="Cancelled before dispatch"
-        buy,sale = [e for e in events if e["kind"]=="settled"]
-        assert (buy["side"],sale["side"])==("BUY","SELL")
-        assert Decimal(buy["cost"])==Decimal("1.010000") and Decimal(buy["fee"])==Decimal("0.01")
-        assert Decimal(buy["quantity"])-Decimal(sale["quantity"])==1
-        assert Decimal(sale["cost"])+Decimal(sale["fee"])==Decimal("0.49")
-        assert approved["source_action"]==original["source_id"] and str(identity)==approved["order"]["id"]
-        from copy import deepcopy
-        from polysia.execution_report import traces
-        from polysia.execution import usage
-        _,fills = usage(db,wallet)
-        def traces_for(a):
-            return traces(db,wallet,[(str(identity),a,"closed")],fills)[str(identity)]
-        original_trace = traces_for(approved)
-        assert original_trace.comparison.matched=="5.50" and original_trace.depth=="2"
-        assert original_trace.comparison.depth=="11" and original_trace.attempts==1
-        codes = set(original_trace.comparison.difference_codes)
-        assert {"capital","currency","fees","depth_differs"} <= codes
-        assert not codes.intersection({"book_differs","target_differs","unverified_result"})
-        assert [link.change for link in original_trace.corrections]==["resolution"]
-        unlinked = deepcopy(approved)
-        del unlinked["venue"]["shadow"]
-        absent = traces_for(unlinked)
-        assert absent.comparison is None and not absent.reference_missing
-        for field in ("revision","source","intent","account"):
-            bad = deepcopy(approved)
-            if field=="revision":
-                bad["revision"] += 1
-            if field=="source":
-                bad["venue"]["signal"]["id"]="other"
-            if field=="intent":
-                bad["venue"]["shadow"]["intent"]=str(identity)
-            if field=="account":
-                bad["venue"]["shadow"]["account"]="invalid"
-            broken = traces_for(bad)
-            assert broken.reference_missing and broken.comparison is None
-        assert traces_for(approved)==original_trace
-        assert db.execute("SELECT count(*),sum(reserve) FROM execution_intents WHERE wallet=%s",(wallet,)).fetchone()==(3,0)
+        [(reserve,paused,stopped,status,approved)] = db.execute("""
+            SELECT i.reserve,a.paused,a.stopped,i.status,i.approved FROM execution_intents i
+            JOIN execution_accounts a USING(wallet) WHERE wallet=%s""",(wallet,)).fetchall()
+        assert (reserve,paused,stopped,status)==(0,True,True,"closed")
+        assert approved["origin"]=="manual" and "signal" not in approved["venue"]
+        assert approved["order"]["signed"]["unit"]=="pUSD" and Decimal(approved["order"]["signed"]["amount"])==2
+        journal = [r[0] for r in db.execute(
+            "SELECT evidence FROM execution_events WHERE wallet=%s ORDER BY seq",(wallet,))]
+        for kind in ("approved","dispatch","acknowledged","native","settled"):
+            assert sum(r["kind"]==kind for r in journal)==1, kind
+        settlement, = [r for r in journal if r["kind"]=="settled"]
+        assert Decimal(settlement["quantity"])==2 and Decimal(settlement["cost"])==Decimal("1.005")
+        assert db.execute("""SELECT config->>'snapshot_sha256',state->'journal'->0->>'intent_id'
+            FROM shadow_shared_accounts WHERE id=%s""",(match["account"],)).fetchone()==(match["snapshot"],match["intent"])
 
 
 if __name__ == "__main__":
     from polysia import server
-    server.launch("tests.installed_shadow:controlled")
+    server.launch("tests.installed_shadow:execution_session")

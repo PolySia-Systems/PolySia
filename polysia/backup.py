@@ -13,7 +13,7 @@ import psycopg
 from polysia.backup_capacity import MIB, OPERATOR_MAX_BYTES
 from polysia.backup_contract import CHECK, HEADER, MAX_BYTES
 from polysia.storage_schema import TABLES
-from polysia.foundation import connect, validate_mode
+from polysia.foundation import connect, require_nontrading
 
 
 class BackupBusy(RuntimeError):
@@ -32,7 +32,7 @@ def check_dump(output, size):
 
 @contextmanager
 def archive(*, operator=False):
-    validate_mode()
+    require_nontrading()
     limit = OPERATOR_MAX_BYTES if operator else MAX_BYTES
     with tempfile.TemporaryFile(mode="w+b") as output:
         with connect() as db:

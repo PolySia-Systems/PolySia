@@ -55,9 +55,9 @@ export function FundingReview(props: Props) {
 function Plan({ saved, drafts, reviewAccount }: Props) {
   const s = useAllocation(saved, drafts)
   const { directory, choices, row, picks, evidence } = s
-  const offer = evidence?.receipt.controlled
+  const offer = evidence?.receipt.permission
   const accepted = s.receipt?.accepted?.review
-  const original = accepted?.controlled
+  const original = accepted?.permission
   const others = drafts.filter((d) => !picks.some((pick) => pick.saved.id === d.id))
   if (directory.isPending && !directory.isPaused) return <p role="status">Checking access…</p>
   if (!choices.length)
@@ -185,7 +185,13 @@ function Plan({ saved, drafts, reviewAccount }: Props) {
           {saved && (
             <Label className="min-h-target">
               <Checkbox checked={s.automatic} onCheckedChange={s.monitor} />
-              Copy new signals automatically · Controlled venue only
+              Copy new signals automatically · Isolated execution only
+            </Label>
+          )}
+          {!saved && (
+            <Label className="min-h-target">
+              <Checkbox checked={s.manualSales} onCheckedChange={s.allowSales} />
+              Allow separately reviewed sales of settled purchases from this run
             </Label>
           )}
           {s.reason && (
@@ -245,17 +251,17 @@ function Plan({ saved, drafts, reviewAccount }: Props) {
                 {evidence.cash.available ?? "unknown"} pUSD · {utc(evidence.cash.observed)}
               </p>
               {evidence.cash.closed_only && <p>Account limited to closing positions.</p>}
-              {evidence.cash.controlled_funds && (
+              {evidence.cash.order_limits && (
                 <p>
-                  Current controlled wallet · {evidence.cash.controlled_funds.available} pUSD
-                  available after commitments · Next buy capped at{" "}
-                  {evidence.cash.controlled_funds.debit_limit} pUSD including fees. Live is off.
+                  Current wallet · {evidence.cash.order_limits.available} pUSD available after
+                  commitments · Next buy capped at {evidence.cash.order_limits.debit_limit} pUSD
+                  including fees. Live is off.
                 </p>
               )}
               {!offer && !s.book && !accepted && !s.unresolved && (
                 <p>
                   No allocation reserved. No mandate or order created. A current host offer and an
-                  available controlled worker are required.
+                  available order worker are required.
                 </p>
               )}
               <p>
@@ -265,7 +271,7 @@ function Plan({ saved, drafts, reviewAccount }: Props) {
           )}
           {accepted && original && (
             <section aria-label="Accepted mandate" className="grid gap-2 wrap-anywhere">
-              <strong>Controlled mandate accepted · Live off</strong>
+              <strong>Order mandate accepted · Live off</strong>
               <WalletAddress address={row.wallet} />
               <p>
                 Original decision · {accepted.plan.maximum} pUSD total · {accepted.plan.fees} pUSD
@@ -318,9 +324,7 @@ function Plan({ saved, drafts, reviewAccount }: Props) {
                 )}
             </section>
           )}
-          {s.book && (
-            <Button onClick={() => reviewAccount(row.wallet)}>Inspect controlled orders</Button>
-          )}
+          {s.book && <Button onClick={() => reviewAccount(row.wallet)}>Inspect orders</Button>}
           {s.outcome && !s.unresolved && (
             <p role="status" className="wrap-anywhere">
               {s.outcome.status === "withdrawn"
@@ -351,11 +355,18 @@ function Plan({ saved, drafts, reviewAccount }: Props) {
           )}
           {s.eligible && !s.unresolved && offer && evidence ? (
             <section
-              aria-label="Controlled mandate"
+              aria-label="Order mandate"
               className="grid gap-2 border-l-2 pl-3 wrap-anywhere"
             >
-              <h4>Controlled venue · No real funds</h4>
-              {offer.reductions && (
+              <h4>Isolated execution · No real funds</h4>
+              {offer.reductions && !offer.automatic && (
+                <p>
+                  Each manual sale requires a separate approval. Only settled shares from a selected
+                  purchase in this run qualify. Sales count at up to 1 pUSD per share toward the
+                  limits and do not restore the spending budget.
+                </p>
+              )}
+              {offer.reductions && offer.automatic && (
                 <p>
                   Allow automatic sales of settled shares from this run under the saved rules. The
                   per-order and total limits also bound sales at up to 1 pUSD per share. A trigger
@@ -373,6 +384,11 @@ function Plan({ saved, drafts, reviewAccount }: Props) {
                 Wallet <bdi>{row.wallet}</bdi>
               </strong>
               <p>
+                {offer.market && (
+                  <span>
+                    Market {offer.market.slug} · Outcome {offer.market.outcome + 1}.{" "}
+                  </span>
+                )}
                 Allow {saved ? (offer.manual ? "manual and copy" : "copy") : "manual"} buys of asset{" "}
                 {offer.asset} until {observationTime(offer.expires_ms, "UTC", true)}.
               </p>
@@ -409,7 +425,7 @@ function Plan({ saved, drafts, reviewAccount }: Props) {
                     ? "Confirm automatic copy"
                     : evidence.receipt.replaces
                       ? "Replace previous mandate"
-                      : "Confirm controlled mandate"}
+                      : "Confirm order mandate"}
                 </Button>
               ) : (
                 <Alert>New buys held. Check restrictions and open orders in Accounts.</Alert>

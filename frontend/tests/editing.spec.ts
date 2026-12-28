@@ -1170,7 +1170,7 @@ test("manual order review is invalid after edits on either side of the response"
     mandate: crypto.randomUUID(),
     run: crypto.randomUUID(),
     revision: 1,
-    controlled: true,
+    execution: "isolated",
     host_intervention: true,
     ready: true,
     paused: false,
@@ -1287,7 +1287,7 @@ test("manual order review is invalid after edits on either side of the response"
   await page.getByText("Pause from the host if this page is unavailable").click()
   await expect(page.getByText(book.mandate, { exact: true })).toBeVisible()
   const review = button(page, "Review manual buy"),
-    approve = button(page, "Approve controlled order")
+    approve = button(page, "Approve order")
   await page.getByLabel("Nominal shares").fill("10")
   await page.getByLabel("Limit per share").fill("0.50")
   await cap.fill("6")
@@ -1316,12 +1316,12 @@ test("manual order review is invalid after edits on either side of the response"
   await approve.click()
   await expect(page.getByText(/settled · 12.50 shares/)).toBeVisible()
   const file = page.waitForEvent("download")
-  await button(page, "Download controlled orders").click()
+  await button(page, "Download orders").click()
   const exportText = await (await (await file).createReadStream()).toArray()
   const report = JSON.parse(Buffer.concat(exportText).toString())
   expect(report).toMatchObject({
     currency: "pUSD",
-    environment: "controlled",
+    environment: "isolated",
     records: [
       {
         nominal: "10",
@@ -1431,7 +1431,7 @@ test("manual order review is invalid after edits on either side of the response"
     return r.fulfill({ json: independent })
   })
   await button(page, "Bay").click()
-  const desk = page.getByRole("region", { name: "Controlled orders" })
+  const desk = page.getByRole("region", { name: "Account orders" })
   const background = desk.getByText(/with the browser closed/)
   await expect(background).toBeVisible()
   const revisit = async () => {
@@ -3132,8 +3132,7 @@ for (const rail of [false, true])
       await expect(page.getByLabel("Draft name")).toHaveValue("Second page")
       await expect(page.getByLabel("Per entry · USD", { exact: true })).toHaveValue("5.00")
       expect(submissions).toBe(1)
-      const { scope, account, state, commands, reads } = await accountFixture(page)
-      scope.exercises.push(account.wallet)
+      const { scope, account, state, reads } = await accountFixture(page)
       scope.accounts.push({
         ...account,
         wallet: "0x" + "9".repeat(40),
@@ -3156,33 +3155,15 @@ for (const rail of [false, true])
       await page.getByRole("link", { name: "Accounts", exact: true }).click()
       await button(page, "Check account access").click()
       await started.promise
-      const activity = page.getByRole("region", { name: "Strategy activity" })
-      await expect(activity).toContainText("No new entry permission")
-      await expect(activity).toContainText(account.wallet)
       const cash = page.getByRole("group", { name: "Available cash in pUSD" })
       await expect(cash).toHaveText("126.20 pUSD")
-      await button(page, "Pause new entries").click()
-      await expect(activity).toContainText("unconfirmed")
-      await expect(button(page, "Check activity")).toBeFocused()
       state.book = "empty"
       await page.getByText("Bay", { exact: true }).click()
       await expect(cash).toHaveText("150.00 pUSD")
       reply.resolve()
       await expect.poll(() => reads.length).toBeGreaterThanOrEqual(6)
-      await expect(activity).toHaveCount(0)
       await expect(page.getByText("23.80 pUSD", { exact: true })).toHaveCount(0)
       await expect(cash).toHaveText("150.00 pUSD")
-      expect(commands).toMatchObject([
-        {
-          action: "pause",
-          subject: {
-            wallet: account.wallet,
-            session: account.session,
-            lifetime: scope.lifetime,
-            revision: account.revision,
-          },
-        },
-      ])
       expect(reads.slice().sort()).toEqual([
         "funds",
         "funds",

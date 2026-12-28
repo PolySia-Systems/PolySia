@@ -14,7 +14,7 @@ from polysia.draft_records import locked_draft
 from polysia.errors import EngineUnavailable, MatchConflict, MatchInterrupted, RunMissing
 from polysia.operating import PollOwner, READER_LIMIT
 from polysia.strategy_policy import EXIT_ON_LATER_SALE, EXIT_POLICIES, affordable
-from polysia.foundation import connect, control_stamp, database_instance, required_package_version, validate_mode
+from polysia.foundation import connect, control_stamp, database_instance, required_package_version
 from polysia.strategy_terms import review_stamp, terms_id
 from polysia.shadow_capacity import sale_capacity
 from polysia.pricing import SETTLEMENT_SECONDS, MAX_DELAY_MS, MAX_INTENTS
@@ -88,7 +88,6 @@ def read(db, run_id, *, locked=False, permit=None):
 
 def create(db, *, leader, budget, entry, policy, source, start_ms, draft=None, sizing=None, rules=None,
            reference_run=None, permit=None):
-    validate_mode()
     if not re.fullmatch(r"0x[0-9a-f]{40}", leader) or policy not in EXIT_POLICIES:
         raise ValueError("A single wallet and a supported policy are required")
     if source not in ("public", "replay"):
@@ -291,14 +290,12 @@ def set_subscription(db, run_id, enabled, *, expected=None):
 
 
 def subscribe(run_id, enabled, *, expected=None, receipt=False):
-    validate_mode()
     with connect() as db:
         state = set_subscription(db, run_id, enabled, expected=expected)
         return control_version(db, run_id, state) if receipt else state
 
 
 def activate_draft(draft_id, revision, *, review, supervised=False):
-    validate_mode()
     draft_id = str(UUID(str(draft_id)))
     with connect() as db:
         db.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,7302))", (draft_id,))

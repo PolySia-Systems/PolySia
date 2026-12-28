@@ -270,7 +270,7 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
           <Wallets
             active={accountVisible}
             accountEntry={previousVisit?.anchor === "connect-account"}
-            reviewWallet={previousVisit?.anchor === "controlled-orders" ? reviewWallet : undefined}
+            reviewWallet={previousVisit?.anchor === "account-orders" ? reviewWallet : undefined}
             resume={() => navigate("wallets")}
             build={researchReady ? open : undefined}
             visit={key}
@@ -343,7 +343,7 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
               <Builder
                 reviewAccount={(wallet: string) => {
                   setReviewWallet(wallet)
-                  navigate("wallets", undefined, wallet ? "controlled-orders" : "connect-account")
+                  navigate("wallets", undefined, wallet ? "account-orders" : "connect-account")
                 }}
                 zone={settings.data.zone}
                 resume={() => navigate("builder")}

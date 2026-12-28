@@ -7,11 +7,12 @@ from pathlib import Path
 import re
 from uuid import UUID, uuid4, uuid5
 
+from tests import historical_orders as historical
 from polysia import discovery_data, explore, joint_forward, joint_shadow
 from tests.research_fixture import PublicObservations, review as stamp, reviewed, save_draft, save_selection
 from polysia.discovery_models import observation_identity
 from polysia.discovery_workspace import save_budget_review, update_settings, workspace
-from polysia.foundation import connect, validate_mode
+from polysia.foundation import connect, require_nontrading
 from polysia.shadow_cycle import replay
 from polysia.shadow_report import report
 from polysia.shadow_cycle import control, observe
@@ -185,7 +186,7 @@ def history(restored):
 
 
 def capture(action, marker, *, measure=False):
-    validate_mode()
+    require_nontrading()
     account = UUID(marker)
     project = os.environ["POLYSIA_ENVIRONMENT_NAME"]
     events = json.loads(Path(__file__).with_name("fixtures").joinpath("shadow-cycle.json").read_text())
@@ -393,9 +394,9 @@ def grant():
     subject = prepare(peer, [draft], rights=["increase", "cancel", "reconcile"])
     peer.venue = observation(peer, draft["address"])
     peer.venue.book.minimum = "1"
-    unsent = execution.reserve(peer, subject, draft["id"], peer.venue)
+    unsent = historical.reserve(peer, subject, draft["id"], peer.venue)
     execution.cancel(peer, execution.Cancel(subject=subject, action="cancel", operation=ref(), control=1, intent=unsent))
-    assert not peer.admissions and Decimal(execution.inspect(peer, subject)["committed"]) == 0
+    assert not peer.admissions and Decimal(historical.inspect(peer, subject)["committed"]) == 0
 
     # Capture an interrupted application, then its actual rejection on the original operation.
     other = peer.accounts[1]
@@ -552,16 +553,16 @@ def restrict():
     subject = access.Subject(wallet=row.wallet,revision=row.revision,session=row.session,lifetime=directory.lifetime)
     peer.venue = observation(peer,draft["address"])
     peer.venue.book.minimum = "1"
-    identity = execution.reserve(peer,subject,key,peer.venue)
+    identity = historical.reserve(peer,subject,key,peer.venue)
     peer.lost = True
     try:
-        execution.dispatch(peer,subject,identity)
+        historical.dispatch(peer,subject,identity)
     except TimeoutError:
         pass
-    assert peer.admissions==[identity] and execution.inspect(peer,subject)["committed"]=="2.020000"
-    execution.control(peer,subject,ref(),1,"tighten",maximum="3.00")
-    execution.control(peer,subject,ref(),2,"pause")
-    execution.control(peer,subject,ref(),3,"handover")
+    assert peer.admissions==[identity] and historical.inspect(peer,subject)["committed"]=="2.020000"
+    historical.control(peer,subject,ref(),1,"tighten",maximum="3.00")
+    historical.control(peer,subject,ref(),2,"pause")
+    historical.control(peer,subject,ref(),3,"handover")
     refused_seal()
     late = peer.orders_seen[identity]
     late["terminal"] = True
@@ -588,7 +589,7 @@ def restrict():
     assert sorted(value["status"] for _, value in record["access"]) == ["expired", "rejected", "revoked"]
     assert limits.admit("stale-writer", "data", True) is limits.Refusal.RESTORE
     try:
-        execution.control(peer,subject,ref(),4,"pause")
+        historical.control(peer,subject,ref(),4,"pause")
     except execution.Withheld:
         pass
     else:

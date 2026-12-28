@@ -151,7 +151,8 @@ class Venue(BaseHTTPRequestHandler):
 
 def run(identity, response, path):
     isolated()
-    from polysia import execution, execution_worker
+    from polysia import execution
+    from tests import order_fixture as execution_worker
     from polysia.foundation import connect
     from polysia.shadow_match import ImmediateOrders
 

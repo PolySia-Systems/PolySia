@@ -210,7 +210,10 @@ export async function section(query: Query, signal: AbortSignal, expires: string
         verify(
           leg.state === "CONFIRMED" &&
             leg.role === "TAKER" &&
-            (leg.side === "BUY" || (leg.receipt.origin === "copy" && !!leg.receipt.opening)) &&
+            (leg.side === "BUY" ||
+              (!!leg.receipt.run &&
+                !!leg.receipt.opening &&
+                leg.receipt.opening !== leg.receipt.intent)) &&
             scaled(leg.receipt.fee) >= 0n
         )
       }
@@ -253,7 +256,7 @@ export async function section(query: Query, signal: AbortSignal, expires: string
       )
     }
   }
-  const capacity = data.controlled_funds
+  const capacity = data.order_limits
   if (capacity) {
     verify(
       data.section === "funds" &&

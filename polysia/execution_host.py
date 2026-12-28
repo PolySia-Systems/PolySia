@@ -1,18 +1,13 @@
-"""Local authority for disconnected execution rehearsals.
-
-An operator mounts a read-only evidence directory separately from the writer lock.
-Neither account credentials, browser input nor a switch can produce this evidence.
-There is no remote order endpoint or signing material in this binding.
-"""
+"""Bounded local snapshots from the active native session. No signer is available to the web process."""
 from datetime import datetime, UTC
 from decimal import Decimal as D
 import json
 import os
 from pathlib import Path
-import stat
+import socket
 import time
 from types import SimpleNamespace
-from typing import Annotated, Literal
+from typing import Annotated
 
 from pydantic import Field
 
@@ -24,8 +19,13 @@ from polysia.value_types import Address, Identifier, Strict
 
 
 ROOT = Path("/run/polysia-orders")
-PROOFS = ROOT / "evidence"
 WRITER = ROOT / "writer"
+
+
+def control_address(writer):
+    require(execution.canonical_id(writer),"Writer unavailable")
+    # Linux abstract sockets remain in the worker's own network namespace.
+    return "\0polysia-"+writer
 
 
 def writer_session(root):
@@ -47,30 +47,47 @@ def writer_session(root):
 
 
 def installed():
-    if PROOFS.is_dir() and WRITER.is_dir():
-        require("qa" in os.environ.get("POLYSIA_ENVIRONMENT_NAME","").split("-"),
-                "The disconnected host requires an isolated QA project")
+    if WRITER.is_dir():
         return Host()
     return None
 
 
-def read(key, suffix):
-    require(execution.canonical_id(key), "Invalid host reference")
+def read(key, section):
+    """Query the process holding this session. There is no disk replay or writable command."""
+    require(execution.canonical_id(key) and section in ("permission","wallet"), "Invalid host reference")
     try:
-        # Atomic rename on the producer side. Never follow a link, wait on a FIFO,
-        # deserialize code, or accept a path or a URL supplied by a client.
-        descriptor = os.open(PROOFS/(key+suffix), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        with os.fdopen(descriptor,"rb") as stream:
-            require(stat.S_ISREG(os.fstat(stream.fileno()).st_mode), "Invalid host evidence")
-            data = stream.read(2_000_001)
+        with socket.socket(socket.AF_UNIX) as channel:
+            channel.settimeout(.25)
+            channel.connect(str(WRITER/key))
+            channel.sendall(section.encode("ascii")+b"\n")
+            with channel.makefile("rb") as stream:
+                data = stream.readline(2_000_001)
         require(len(data)<=2_000_000, "Host evidence exceeds the read limit")
         return json.loads(data,object_pairs_hook=unique_pairs)
     except (OSError,ValueError,RecursionError,WorkspaceError) as error:
         raise ValueError("Current host evidence unavailable") from error
 
 
+class Scope(orders.MarketSelection):
+    """Local operator ceilings. The workspace owner still has to approve the exact mandate."""
+    wallet: Address
+    asset: execution.Asset
+    maximum: access.Money
+    fees: access.Money
+    per_order: access.Money
+    entries: Annotated[int,Field(ge=1,le=64)]
+    minutes: Annotated[int,Field(ge=1,le=60)]
+    manual: bool
+    automatic: bool
+    reductions: bool
+
+    def check(self):
+        require((self.manual or self.automatic)
+                and execution.token_id(self.asset) and D(self.maximum)>=D(self.per_order)>0
+                and D(self.fees)<=D(self.maximum),"Check instrument, actions and ceilings")
+
+
 class Permission(Strict):
-    transport: Literal["disconnected"]
     installation: Identifier
     release: str
     operation: Identifier
@@ -79,11 +96,7 @@ class Permission(Strict):
     session: Identifier
     maximum: access.Money
     fees: access.Money
-    limit: orders.ControlledLimit
-
-
-class Open(access.OpenOrder):
-    order_id: Annotated[str, Field(min_length=1,max_length=256)]
+    limit: orders.SessionLimit
 
 
 class Observation(Strict):
@@ -101,7 +114,7 @@ class Observation(Strict):
     cash: access.Money
     usable: access.Money
     reserved: access.Money
-    orders: Annotated[list[Open], Field(max_length=512)]
+    orders: Annotated[list[access.OpenOrder], Field(max_length=512)]
     holdings: Annotated[list[access.Holding], Field(max_length=100)]
     debited: Annotated[list[execution.PostedDebit], Field(max_length=8192)]
     quote: execution.ImmediateQuote | None
@@ -109,7 +122,7 @@ class Observation(Strict):
 
 
 def permission(row, lifetime):
-    proof = Permission.model_validate(read(row.session,".permission"))
+    proof = Permission.model_validate(read(row.session,"permission"))
     require((proof.installation,proof.release,proof.operation,proof.signer,proof.wallet,proof.session)==
             (lifetime,installed_release()["source_revision"],row.operation,row.signer,row.wallet,row.session)
             and proof.limit.writer==writer_session(WRITER)
@@ -130,10 +143,11 @@ class Host:
         try:
             proof = permission(row,plan.subject.lifetime)
             if (D(plan.maximum)<=D(proof.maximum) and D(plan.fees)<=D(proof.fees)
-                    and (not plan.automatic or proof.limit.automatic)
+                    and (proof.limit.automatic if plan.automatic else proof.limit.manual)
                     and (not plan.reductions or proof.limit.reductions)
-                    and (proof.limit.manual or plan.members)):
+                    and (not plan.automatic or plan.members)):
                 return proof.limit.model_copy(update={"automatic":plan.automatic,"reductions":plan.reductions,
+                    "manual":proof.limit.manual and not plan.members,
                     "per_order":min(proof.limit.per_order,plan.maximum,key=D)})
         except ValueError:
             pass
@@ -194,11 +208,12 @@ class Receiver:
             proof = permission(self.row,subject.lifetime)
             limit = proof.limit
             return (self.controls(subject) and self.owns(grant) and grant.revision==release["source_revision"]
-                    and (not grant.monitor or limit.automatic and grant.monitor==limit.writer)
+                    and (limit.automatic and grant.monitor==limit.writer if grant.monitor else limit.manual)
                     and ("reduce" not in grant.actions or limit.reductions)
-                    and (limit.mandate,limit.run,limit.generation,limit.route,limit.manual,limit.entries,
+                    and (not grant.manual or limit.manual and not grant.strategies)
+                    and (limit.mandate,limit.run,limit.generation,limit.route,limit.entries,
                          limit.expires_ms,[limit.asset])==
-                        (grant.reference,grant.run,grant.generation,grant.route,grant.manual,grant.entries,
+                        (grant.reference,grant.run,grant.generation,grant.route,grant.entries,
                          grant.expires_ms,grant.assets)
                     and D(grant.maximum)<=D(proof.maximum) and D(grant.fees)<=D(proof.fees)
                     and D(grant.per_order)<=D(limit.per_order))
@@ -206,7 +221,7 @@ class Receiver:
             return False
 
     def observe(self):
-        r = Observation.model_validate(read(self.row.session,".wallet"))
+        r = Observation.model_validate(read(self.row.session,"wallet"))
         require((r.wallet,r.operation,r.mandate,r.route)==
                 (self.row.wallet,self.row.operation,self.grant.reference,self.grant.route)
                 and r.permitted and not r.closed_only and r.allowances.covers and r.complete and access.fresh(r.observed)
@@ -257,9 +272,3 @@ class Receiver:
             return False
         receive()
         return True
-
-    def native_receipt(self,subject,identity):
-        return read(identity,".native")
-
-    def readback(self,subject,identity):
-        return read(identity,".report")

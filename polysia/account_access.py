@@ -63,7 +63,6 @@ OUTSTANDING = """FROM execution_intents i JOIN execution_accounts a USING(wallet
 
 class Directory(Strict):
     verified_at: Time
-    exercises: Annotated[list[Address], Field(max_length=16)] = None
     order_reviews: Annotated[list[Address], Field(max_length=16)] = None
     lifetime: Identifier
     mode: Literal["isolated", "provider"]
@@ -163,7 +162,7 @@ class Allowances(Strict):
         return self.reported==self.covering_cash==4
 
 
-class ControlledFunds(Strict):
+class OrderLimits(Strict):
     """The isolated receiver attests cash, postings and inventory at a single version."""
     mandate: Identifier
     revision: int
@@ -200,7 +199,7 @@ class AccountSection(Subject):
     reached_end: bool = None
     closed_only: bool | None = None
     allowances: Allowances = None
-    controlled_funds: ControlledFunds = None
+    order_limits: OrderLimits = None
 
 
 class ExistingConnection(Exception):
@@ -905,7 +904,7 @@ async def order_evidence(grant, venue_order, check):
     return order,legs,Decimal(balance.balance).scaleb(-6),[p for p in positions if p.asset==asset]
 
 
-async def current_obligations(grant, service, check, balance, pages):
+async def current_obligations(grant, service, check, balance, pages, *, confirmed=None):
     """Bound a read-only observation to one owner and a stable, terminal order window."""
     if any(order.signer_address.lower()!=grant.address.lower() or order.owner!=grant.credentials.key
            or order.order_type not in ("GTC","GTD") for page in pages for order in page.items):
@@ -919,10 +918,14 @@ async def current_obligations(grant, service, check, balance, pages):
         return False
     if pages!=await public_sdk.wallet_orders(service) or balance!=await public_sdk.collateral(service):
         return False
-    return await public_sdk.owner_only(grant,check) and not await public_sdk.closed_only(service)
+    if not await public_sdk.owner_only(grant,check) or await public_sdk.closed_only(service):
+        return False
+    if confirmed is not None:
+        confirmed.extend(leg for leg in legs if leg.state=="CONFIRMED")
+    return True
 
 
-async def statement(grant, section, row, check, result, previous):
+async def statement(grant, section, row, check, result, previous, *, confirmed=None):
     wallet = grant.wallet
     if section == "funds":
         async with public_sdk.account_reader(check, grant) as service:
@@ -935,7 +938,7 @@ async def statement(grant, section, row, check, result, previous):
                     and fresh(result["observed"])):
                 try:
                     covered = await optional_fact(
-                        lambda reader:current_obligations(grant,reader,check,balance,pages),service,check)
+                        lambda reader:current_obligations(grant,reader,check,balance,pages,confirmed=confirmed),service,check)
                 except UnexpectedResponseError:
                     covered = False
                 keys = await public_sdk.require_existing(service,grant)
@@ -989,6 +992,22 @@ async def statement(grant, section, row, check, result, previous):
             check()
             await signer_window(grant,check,result)
             return checkpoint
+
+
+async def execution_balance(grant, row, check):
+    """The same complete wallet observation as Accounts, including signer coverage."""
+    data = dict(observed=datetime.now(UTC).isoformat())
+    confirmed = []
+    await statement(grant,"funds",row,check,data,None,confirmed=confirmed)
+    if not data.get("_covered") or not data.get("source"):
+        raise private_failure()
+    async with public_sdk.borrowed(public_sdk.public_client) as client:
+        positions, complete = await position_window(client,grant.wallet,"OPEN",check,{})
+    if not complete or any(p.archived for p in positions) or not fresh(data["observed"]):
+        raise private_failure()
+    await public_sdk.revalidate(grant,check)
+    check()
+    return data,positions,confirmed
 
 
 async def position_window(client,wallet,state,check,result,prior=None):

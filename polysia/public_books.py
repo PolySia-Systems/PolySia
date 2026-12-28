@@ -65,6 +65,31 @@ def market_event(market, row):
     return key if valid_event_id(key) else None
 
 
+async def immediate_market(client, slug, outcome, asset):
+    """Qualify the actual outcome against the market, fee schedule and current CLOB book."""
+    market, _ = await public_read(client,"get_market",slug=slug)
+    leg = (market.outcomes.yes,market.outcomes.no)[outcome]
+    state, terms = market.state,market.trading
+    fees = terms.fee_schedule
+    if (str(market.version)!="v2" or market.slug!=slug or str(leg.position_id)!=asset
+            or state.active is not True or state.closed is not False or state.archived is not False
+            or state.accepting_orders is not True or state.enable_order_book is not True
+            or not isinstance(state.neg_risk,bool) or terms.fees_enabled is not True
+            or not fees or fees.exponent!=1 or fees.taker_only is not True or fees.rebate_rate!=0
+            or terms.taker_delay_ms not in (0,None) or not 0<=fees.rate<=1):
+        raise ValueError("Current immediate market unavailable")
+    book, received = await public_read(client,"get_order_book",asset_id=asset)
+    if (str(book.asset_id)!=asset or not same_condition(book.condition_id,market.condition_id)
+            or book.neg_risk is not state.neg_risk or not book.timestamp or not book.asks or not book.bids
+            or terms.minimum_order_size!=book.min_order_size or terms.minimum_tick_size!=book.tick_size):
+        raise ValueError("Market and book disagree")
+    prices, issue = public_book_values(book,received)
+    if issue:
+        raise ValueError(issue)
+    return dict(asset=asset,condition=str(book.condition_id),outcome_index=outcome,protocol="v2",
+                neg_risk=book.neg_risk,book=prices,fee_rate=decimal_text(fees.rate))
+
+
 async def executable_book(client, row, *, allow_one_sided):
     """Return matched liquidity, issue and optional event identity from the same market."""
     try:

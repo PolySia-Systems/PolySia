@@ -295,15 +295,16 @@ def provider_claim(a, intent, key, grant, subject, owner, receipts, control, gen
     fee = (orders.maximum_fee(size,limit,D(quote.fee_rate),True) if sale else
            (amount*D(quote.fee_rate)).quantize(orders.pricing.MICRO,rounding="ROUND_CEILING"))
     require(fee==D(a["max_fee"]) and 0<=D(quote.fee_rate)<=1
-            and (D(a["reserve"])==0 and draft and a.get("opening") and 0<limit<=prices["bid"] if sale else
-                 amount+fee==D(a["reserve"])<=D(a["available"]) and prices["ask"]<=limit<1 and not a.get("opening"))
+            and (D(a["reserve"])==0 and orders.sale_opening(a) and 0<limit<=prices["bid"] if sale else
+                 amount+fee==D(a["reserve"])<=D(a["available"]) and prices["ask"]<=limit<1 and not orders.sale_opening(a))
             and size>=D(order["minimum"]) and limit%D(order["tick"])==0, "Invalid provider economics")
     if draft is None:
-        manual = orders.ManualBuy.model_validate(a["instruction"])
+        manual = orders.manual_terms(a)
         require(a["origin"]=="manual" and "draft" not in a and "signal" not in venue and grant.manual
                 and manual.id==a["source_action"] and manual.wallet==grant.wallet
                 and manual.asset==quote.asset and D(manual.nominal)==size and D(manual.limit)==limit
-                and amount+fee<=D(manual.maximum),"Invalid manual order")
+                and "opening" not in a and (fee<=D(manual.maximum_fee) if sale else amount+fee<=D(manual.maximum)),
+                "Invalid manual order")
         return "manual",manual.id
     terms = a["terms"]
     signal = (orders.SourceClock if venue["signal"]["side"]=="TICK" else orders.SourceTrade).model_validate(venue["signal"])
@@ -379,7 +380,10 @@ def verify_provider_limits(events,intents,grant,chain=None):
             if sale:
                 venue = approved["venue"]
                 quote = orders.ImmediateQuote.model_validate({k:v for k,v in venue.items() if k!="signal"})
-                size,limit,fee,fields = orders.exit_terms(portfolio(),fills,grant,approved["draft"],venue["signal"],quote)
+                if approved["origin"]=="manual":
+                    size,limit,fee,fields = orders.manual_exit(portfolio(),fills,grant,orders.manual_terms(approved),quote)
+                else:
+                    size,limit,fee,fields = orders.exit_terms(portfolio(),fills,grant,approved["draft"],venue["signal"],quote)
                 require(all(approved[k]==v for k,v in fields.items()) and size==D(approved["order"]["size"])
                         and limit==D(approved["order"]["limit"]) and fee==D(approved["max_fee"]),
                         "Unverified reduction quantity or opening")
@@ -458,7 +462,7 @@ def verify_account(account, events, intents, receipts, grants, depth):
         orders.verified_terms(grant,provision["terms"],receipts)
     require(not provider or not grant.monitor or "allocation" in provision, "Missing monitoring permission")
     if "allocation" in provision:
-        require(provider, "Unexpected controlled allocation")
+        require(provider, "Unexpected order allocation")
         receipt = desk.checked_receipt(provision,subject,owner,grant)
         require(receipt.request not in (owner.withdrawn_allocations or []),"Withdrawn decision")
         require(bool(receipt.review.replaces)==(initial!=1),"Missing predecessor")
@@ -524,7 +528,7 @@ def verify_account(account, events, intents, receipts, grants, depth):
             removed = pending.copy()
             if "entry_only" in entry:
                 require(entry["entry_only"] is True and request["action"]=="pause", "Invalid pause scope")
-                removed = {i for i in pending if not intents[i]["approved"].get("opening")}
+                removed = {i for i in pending if not orders.sale_opening(intents[i]["approved"])}
             require(key is None and request["revision"] == revision and entry["revision"] == revision + 1
                     and request["session"] == grant.session and entry["withheld"] == sorted(removed),
                     "Financial control gap.")
@@ -544,7 +548,7 @@ def verify_account(account, events, intents, receipts, grants, depth):
             intent = intents[key]
             a, draft = intent["approved"], intent["draft"]
             if provider:
-                orders.check_action(grant,a.get("opening"),paused,stopped)
+                orders.check_action(grant,orders.sale_opening(a),paused,stopped)
                 require(a.get("observed_orders",len(history))==len(history),"Incomplete review history")
                 at_review = grant.model_copy(update={"maximum":maximum})
                 source = provider_claim(a,intent,key,at_review,subject,owner,receipts,revision,generation,entry,held)
@@ -583,7 +587,7 @@ def verify_account(account, events, intents, receipts, grants, depth):
                     raise ValueError("Invalid dispatch evidence") from exc
                 require(type(entry["at"]) is int and entry["at"] < grant.expires_ms, "Expired dispatch evidence")
                 original = intents[key]["approved"]
-                orders.check_action(grant,original.get("opening"),paused,stopped)
+                orders.check_action(grant,orders.sale_opening(original),paused,stopped)
                 if provider:
                     require(entry["client_id"]==key and entry["signed"]==original["order"]["signed"]
                             and entry.get("writer")==original.get("writer")

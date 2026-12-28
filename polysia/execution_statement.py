@@ -376,6 +376,8 @@ class CopyLink(Strict):
 
 class ManualLink(Strict):
     origin: Literal["manual"]
+    opening: Identifier = None
+    run: Identifier = None
     intent: Identifier
     instruction: Identifier
     fee: Exact
@@ -452,8 +454,14 @@ def receipt_for(leg, wallet, lifetime, evidence):
         if approved["origin"] == "manual":
             instruction = approved["instruction"]
             if (instruction["id"] == action and instruction["wallet"] == wallet
-                    and "draft" not in approved and "signal" not in approved["venue"]):
-                return ManualLink(origin="manual", intent=identity, instruction=action, fee=exact(fee))
+                    and "draft" not in approved and "signal" not in approved["venue"]
+                    and bool(instruction.get("opening"))==(leg.side=="SELL")):
+                if leg.side=="SELL" and (order["signed"].get("unit")!="shares"
+                        or instruction["opening"]==identity or not approved.get("run")):
+                    return None
+                return ManualLink(origin="manual", intent=identity, instruction=action, fee=exact(fee),
+                    **({"opening":instruction.get("opening",identity),"run":approved["run"]}
+                       if approved.get("run") else {}))
         elif approved["origin"] == "copy":
             draft, signal = approved["terms"], approved["venue"]["signal"]
             if leg.side=="SELL" and (not approved.get("opening") or

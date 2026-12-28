@@ -37,12 +37,15 @@ services:
       PGDATABASE: polysia
       PGUSER: nobody
       POLYSIA_ENVIRONMENT_NAME: ${COMPOSE_PROJECT_NAME}
-      POLYSIA_EXECUTION_MODE: ${POLYSIA_EXECUTION_MODE:-shadow}
-      POLYSIA_LIVE_ENABLED: ${POLYSIA_LIVE_ENABLED:-false}
+      # The default simulation mode is independent of per-wallet authority.
+      # Pass incompatible overrides through so every entry point refuses them.
+      POLYSIA_EXECUTION_MODE: ${POLYSIA_EXECUTION_MODE-shadow}
+      POLYSIA_LIVE_ENABLED: ${POLYSIA_LIVE_ENABLED-false}
     volumes:
       - socket:/var/run/postgresql:ro
       - update-state:/run/polysia-update/state:ro
       - update-inbox:/run/polysia-update/inbox
+      - order-runtime:/run/polysia-orders/writer:ro
     ports:
       - "127.0.0.1:${POLYSIA_PORT:-18765}:8000"
     healthcheck:
@@ -63,9 +66,11 @@ services:
     volumes:
       - socket:/var/run/postgresql:ro
       - update-state:/run/polysia-update/state:ro
+      - order-runtime:/run/polysia-orders/writer
     logging: *bounded_logs
 volumes:
   socket:
   database:
   update-state:
   update-inbox:
+  order-runtime:

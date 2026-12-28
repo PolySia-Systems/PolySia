@@ -16,10 +16,12 @@ from polysia.lifetime import instance_stamp
 from polysia.storage_schema import CATALOG_ISSUES, CONTROLS, SCHEMA_VERSION
 
 
-def validate_mode():
-    if (os.getenv("POLYSIA_EXECUTION_MODE", "shadow") != "shadow"
-            or os.getenv("POLYSIA_LIVE_ENABLED", "false").lower() != "false"):
-        raise ValueError("This release requires POLYSIA_EXECUTION_MODE=shadow and POLYSIA_LIVE_ENABLED=false.")
+def require_nontrading():
+    """Reject funded deployment settings. Neither a simulation nor this check authorizes a writer."""
+    if os.getenv("POLYSIA_LIVE_ENABLED","false").lower()!="false":
+        raise ValueError("Funded operation is unavailable on this release.")
+    if os.getenv("POLYSIA_EXECUTION_MODE") not in (None,"shadow"):
+        raise ValueError("Remove the unsupported execution mode override before starting this release.")
 
 
 class MaintenanceActive(psycopg.OperationalError):
@@ -38,6 +40,7 @@ STATEMENT_TIMEOUT_MS = 5000
 
 
 def database():
+    require_nontrading()
     return psycopg.connect(connect_timeout=3, options=f"-c statement_timeout={STATEMENT_TIMEOUT_MS}")
 
 
@@ -126,7 +129,7 @@ MATCHING_OUTAGE = 81074048
 
 
 def status():
-    validate_mode()
+    require_nontrading()
     state = {"application": "polysia", "environment": os.getenv("POLYSIA_ENVIRONMENT_NAME"),
              "mode": "shadow", "live_enabled": False, "python": platform.python_version(),
              "release": installed_release()}

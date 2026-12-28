@@ -239,7 +239,7 @@ def publish(kind):
 def supervise():
     import subprocess
     from threading import Event
-    from polysia import execution_worker
+    from tests import order_fixture as execution_worker
 
     isolated()
 

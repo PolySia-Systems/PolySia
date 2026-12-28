@@ -33,7 +33,7 @@ export function ActivationReview({
 }) {
   const step = action.stage
   if (!step) return action.error ? <Alert>{action.error.message}</Alert> : null
-  const { saved, controlledWallet } = step.intent
+  const { saved, existingWallet } = step.intent
   const mode = step.kind === "live" ? "Live" : "Shadow"
   const title = mode + " review"
   const current = editor.drafts.find((d) => d.id === saved.id)
@@ -113,16 +113,14 @@ export function ActivationReview({
         <div>
           <p className="text-2xl tabular-nums font-semibold tracking-tight">0 USD authorized</p>
           <p>No trading authorization. Saved terms only. Shadow stays unchanged.</p>
-          {controlledWallet && (
+          {existingWallet && (
             <>
               <p>
-                Controlled venue · No real funds. Review this member with the other allocations and
-                the shared limit.
+                Isolated execution · No real funds. Review this member with the other allocations
+                and the shared limit.
               </p>
-              <WalletAddress compact address={controlledWallet} />
-              <Button onClick={() => reviewAccount(controlledWallet)}>
-                Review controlled orders
-              </Button>
+              <WalletAddress compact address={existingWallet} />
+              <Button onClick={() => reviewAccount(existingWallet)}>Review orders</Button>
             </>
           )}
         </div>

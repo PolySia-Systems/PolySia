@@ -1,4 +1,3 @@
-import { ActivityRequests, useActivityRequests } from "./state/use-activity"
 import { useOrderAttention } from "./state/use-wallets"
 import { Connections } from "./ui/connections"
 import { Field, FieldLabel } from "@/components/ui/field"
@@ -336,7 +335,6 @@ export default function Wallets({
   anchor,
 }: Props) {
   const s = useWallets(active)
-  const requests = useActivityRequests()
   const [connecting, connect] = useState(false)
   const [adding, add] = useState(false)
   const [opened, markOpened] = useState<string>()
@@ -407,11 +405,7 @@ export default function Wallets({
         </div>
       </div>
       {!connecting && <OrderWarning />}
-      {connecting && (
-        <ActivityRequests value={requests}>
-          <Connections wallet={tradingWallet} select={chooseWallet} adding={adding} />
-        </ActivityRequests>
-      )}
+      {connecting && <Connections wallet={tradingWallet} select={chooseWallet} adding={adding} />}
       <h2 id="public-wallets" tabIndex={-1}>
         Public wallets
       </h2>

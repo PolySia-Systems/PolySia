@@ -1,17 +1,14 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { useContext, useState, useEffect, useLayoutEffect, useRef } from "react"
+import { useState, useEffect, useLayoutEffect, useRef } from "react"
 import { usePage } from "@/platform/workspace/paging"
 import { useAction } from "@/platform/workspace/action"
 export { usePublicText as useLocalName } from "@/platform/workspace/action"
-import { ActivityRequests, useActivityRead } from "./use-activity"
 import { useCurrent, useDirectory } from "@/platform/workspace/use-directory"
 import * as api from "@/platform/workspace/connections"
 
 export function useConnections(id: string | null, select: (id: string | null) => void) {
   const client = useQueryClient()
   const records = useDirectory()
-  const [, updateRequests] = useContext(ActivityRequests)!
-  const [rechecking, setRechecking] = useState(false)
   const [present, setPresent] = useState(navigator.onLine)
   useEffect(() => {
     function clear() {
@@ -29,25 +26,7 @@ export function useConnections(id: string | null, select: (id: string | null) =>
       window.removeEventListener("online", reconnect)
     }
   }, [client])
-  const scope = !present || rechecking || records.error ? undefined : records.data
-  useLayoutEffect(() => {
-    if (api.unsupported(records.error)) updateRequests([])
-    else if (scope)
-      updateRequests((previous) => {
-        const current = previous.filter(
-          ({ subject }) =>
-            subject.lifetime === scope.lifetime &&
-            scope.accounts.some(
-              (a) =>
-                a.wallet === subject.wallet &&
-                a.revision === subject.revision &&
-                a.session === subject.session &&
-                a.status === "readable"
-            )
-        )
-        return current.length === previous.length ? previous : current
-      })
-  }, [scope, records.error, updateRequests])
+  const scope = !present || records.error ? undefined : records.data
   // Only the very first verified directory may offer a default. Once removed,
   // even a returning wallet needs an explicit choice before private reads.
   const selected =
@@ -169,16 +148,6 @@ export function useConnections(id: string | null, select: (id: string | null) =>
       action.clear()
     },
     denied: api.unsupported(records.error),
-    rechecking,
-    proposalFailed: async (error: unknown) => {
-      if (!api.scopeLost(error)) return
-      setRechecking(true)
-      await client.cancelQueries({ queryKey: ["account-section"] })
-      client.removeQueries({ queryKey: ["account-section"] })
-      // A directory request started before the denial cannot restore access.
-      await client.resetQueries({ queryKey: ["connections"] })
-      setRechecking(false)
-    },
     records,
   }
 }
@@ -210,7 +179,7 @@ function useSection(
     refetchOnWindowFocus: !more,
   })
 }
-export function useAccount(lifetime: string, row: api.Access, enabled: boolean, exercise = false) {
+export function useAccount(lifetime: string, row: api.Access, enabled: boolean) {
   const client = useQueryClient()
   const funds = useSection(lifetime, row, "funds", enabled)
   const positions = useSection(lifetime, row, "positions", enabled)
@@ -228,17 +197,12 @@ export function useAccount(lifetime: string, row: api.Access, enabled: boolean, 
     undefined,
     more
   )
-  const activity = useActivityRead(
-    { wallet: row.wallet, session: row.session, lifetime, revision: row.revision },
-    enabled && exercise
-  )
   const blocked = [
     funds,
     positions,
     history,
     ...(page ? [archive] : []),
     ...(more ? [continuation] : []),
-    ...(exercise ? [activity] : []),
   ].some((r) => api.scopeLost(r.error))
   const [attempt, retry] = useState(0)
   const [returned, setReturned] = useState(false)
@@ -308,7 +272,6 @@ export function useAccount(lifetime: string, row: api.Access, enabled: boolean, 
     if (enabled && current && !query.error && !blocked) return query.data
   }
   return {
-    activity,
     blocked: enabled && blocked,
     retryAccess: () => retry((n) => n + 1),
     returned,

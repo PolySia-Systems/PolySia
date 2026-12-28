@@ -5,7 +5,7 @@ import { refused, useAction } from "@/platform/workspace/action"
 import { activate, describe, inspectActivation, type Saved } from "../data/requests"
 import { edit } from "@/domain/strategy"
 
-type Intent = { saved: Saved; review: string; controlledWallet?: string }
+type Intent = { saved: Saved; review: string; existingWallet?: string }
 type Stage =
   | { kind: "live"; intent: Intent }
   | { kind: "review"; intent: Intent }
@@ -37,8 +37,8 @@ export function useActivation() {
       intent: {
         saved,
         review: proposal.activation_review,
-        controlledWallet:
-          live && proposal.live?.decision === "controlled_review"
+        existingWallet:
+          live && proposal.live?.decision === "review_existing"
             ? (proposal.live.account ?? undefined)
             : undefined,
       },

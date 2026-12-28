@@ -22,7 +22,6 @@ import { scaled } from "@/domain/amounts"
 import { utc, observationTime } from "@/platform/format/time"
 import { useConnections, useAccount, useLocalName, type Access } from "../state/use-connections"
 import { PermissionLayout } from "./permission-layout"
-import { Activity } from "./activity"
 import { Exposure } from "./exposure"
 import { Statement, type Inventory } from "./statement"
 import { Orders } from "./orders"
@@ -293,12 +292,12 @@ function Permission({
 
 function Cash({
   facts,
-  exercise,
+  hasOrders,
   orderId,
   review,
 }: {
   facts: Facts
-  exercise: boolean
+  hasOrders: boolean
   orderId: string
   review: () => void
 }) {
@@ -361,7 +360,8 @@ function Cash({
       {cash?.closed_only === null && <p>Trading restrictions unavailable. Trading is off.</p>}
       {cash?.closed_only === false && cash.coverage === "complete" && available != null && (
         <p className="text-caption">
-          Owner balance after open buys, including room for fees. Each order needs separate approval.
+          Owner balance after open buys, including room for fees. Each order needs separate
+          approval.
         </p>
       )}
       {cash?.closed_only != null && (
@@ -410,7 +410,7 @@ function Cash({
             {sells} open {sells === 1 ? "sell" : "sells"} may still fill.{" "}
           </strong>
         )}
-        {!exercise && <span>New buys disabled.</span>}
+        {!hasOrders && <span>New buys disabled.</span>}
       </p>
       {!!cash?.orders?.length && (
         <Button variant="secondary" id={orderId + "-risk"} onClick={review}>
@@ -528,9 +528,9 @@ function Account({
   const orderId = useId()
   const inspect = useRef<(view: Inventory) => void>(null)
   const active = !busy && !row.paused
-  const exercise = !!connection.scope?.exercises?.includes(row.wallet)
+  const hasOrders = !!connection.scope?.order_reviews?.includes(row.wallet)
   const provider = connection.scope?.mode === "provider"
-  const facts = useAccount(lifetime, row, active, exercise)
+  const facts = useAccount(lifetime, row, active)
   const show = active && !facts.blocked
   return (
     <PermissionLayout
@@ -539,7 +539,7 @@ function Account({
           {show ? (
             <Cash
               facts={facts}
-              exercise={exercise}
+              hasOrders={hasOrders}
               orderId={orderId}
               review={() => {
                 toggle(true)
@@ -634,7 +634,7 @@ function Account({
       decisions={
         <>
           {show && provider && <Statement facts={facts} ref={inspect} />}
-          {show && connection.scope?.order_reviews?.includes(row.wallet) && (
+          {show && hasOrders && (
             <Orders
               key={row.wallet + row.session + row.revision}
               subject={{
@@ -644,9 +644,6 @@ function Account({
                 lifetime,
               }}
             />
-          )}
-          {show && exercise && (
-            <Activity key={row.revision} facts={facts} proposalFailed={connection.proposalFailed} />
           )}
         </>
       }
@@ -696,8 +693,6 @@ export function Connections({
     >
       {!present ? (
         <Alert>Offline. Private values hidden until access is verified again.</Alert>
-      ) : connection.rechecking ? (
-        <Alert>Private readings unavailable. Checking current access. No trade can start.</Alert>
       ) : denied ? (
         <Card className="p-4 flex-row items-start gap-3 @min-[42rem]:p-6">
           <LockKeyhole className="size-5 shrink-0 text-muted-foreground" aria-hidden />

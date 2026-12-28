@@ -651,7 +651,7 @@ class LiveProposal(Strict):
     revision: SavedRevision
     terms_id: ObservationId
     mode: Literal["live"]
-    decision: Literal["disabled","controlled_review"]
+    decision: Literal["disabled","review_existing"]
     authorized_debit: Literal["0"]
     account: Address | None
 

@@ -6,12 +6,12 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from polysia import discovery_schema, joint_shadow, shadow_store, wallet_bookmarks
-from polysia.foundation import database, storage_status, validate_mode
+from polysia.foundation import database, storage_status, require_nontrading
 from polysia.storage_schema import DEFAULT_READ_CAPS, INTENT_SCOPE, SCHEMA_VERSION
 
 
 def initialize_schema(*, upgrade=False):
-    validate_mode()
+    require_nontrading()
     with database() as db:
         db.execute("SELECT pg_advisory_xact_lock(81074001)")
         if db.execute("SELECT to_regclass('public.schema_metadata')").fetchone()[0]:

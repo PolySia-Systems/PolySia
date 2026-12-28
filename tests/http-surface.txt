@@ -25,9 +25,6 @@ GET /api/watch-view
 GET /api/watched
 GET /api/workspace
 GET /health
-POST /api/account-activity
-POST /api/account-command
-POST /api/account-proposal
 POST /api/account-section
 POST /api/activate
 POST /api/allocation-confirm

@@ -11,17 +11,17 @@ import { exact, unit } from "@/domain/amounts"
 
 export type { AllocationRequest, AllocationReview }
 export async function activate(receipt: AllocationReview, request: string) {
-  const { controlled, plan, reference } = receipt
-  if (!controlled) throw new ReadError("No current controlled offer.")
+  const { permission, plan, reference } = receipt
+  if (!permission) throw new ReadError("No current operator scope.")
   const { data } = await confirmAllocation({
     ...policy(),
-    body: { plan, reference, mandate: controlled.mandate, request },
+    body: { plan, reference, mandate: permission.mandate, request },
   })
   if (
     !identical(plan.subject, data.subject) ||
     data.reference !== reference ||
-    data.mandate !== controlled.mandate ||
-    data.run !== controlled.run
+    data.mandate !== permission.mandate ||
+    data.run !== permission.run
   )
     throw new ReadError("Check the original account before continuing.")
   return data
@@ -41,7 +41,7 @@ export async function resolveDecision(subject: AllocationRequest["subject"], req
     (data.status === "accepted" ? !receipt : receipt !== null) ||
     (receipt &&
       (receipt.request !== request ||
-        !receipt.review.controlled ||
+        !receipt.review.permission ||
         receipt.review.plan.subject.revision > subject.revision ||
         !identical({ ...receipt.review.plan.subject, revision: subject.revision }, subject)))
   ) {
@@ -58,7 +58,7 @@ export async function decision(subject: AllocationRequest["subject"], signal: Ab
     !identical(subject, data.subject) ||
     !!review !== (data.control !== "unverified") ||
     (review &&
-      (!review.controlled ||
+      (!review.permission ||
         review.plan.subject.revision > subject.revision ||
         !identical({ ...review.plan.subject, revision: subject.revision }, subject)))
   ) {
@@ -80,13 +80,13 @@ function checked(body: AllocationRequest, data: AllocationReview) {
   const invalid = () =>
     new ReadError("Allocation evidence changed. Review the current limits again.")
   if (
-    data.decision !== "disabled" ||
+    data.decision !== (data.permission ? "review_required" : "disabled") ||
     (body.automatic && !body.members.length) ||
-    (data.controlled && data.controlled.automatic !== body.automatic) ||
-    (body.reductions && !body.automatic) ||
-    (data.controlled && data.controlled.reductions !== body.reductions) ||
-    (data.replaces && (!data.controlled || data.controlled.mandate === data.replaces.mandate)) ||
-    (data.controlled && !body.members.length && !data.controlled.manual) ||
+    (data.permission && data.permission.automatic !== body.automatic) ||
+    (body.reductions && body.members.length > 0 && !body.automatic) ||
+    (data.permission && data.permission.reductions !== body.reductions) ||
+    (data.replaces && (!data.permission || data.permission.mandate === data.replaces.mandate)) ||
+    (data.permission && !body.members.length && !data.permission.manual) ||
     !identical(body, data.plan) ||
     Object.keys(data.budgets).length !== body.members.length
   )
@@ -98,9 +98,9 @@ function checked(body: AllocationRequest, data: AllocationReview) {
     used += budget
   }
   if (used + exact(data.residue) !== cap) throw invalid()
-  if (data.controlled) {
-    const perOrder = exact(data.controlled.per_order)
-    if (perOrder <= 0n || perOrder > cap || data.controlled.expires_ms <= 0) throw invalid()
+  if (data.permission) {
+    const perOrder = exact(data.permission.per_order)
+    if (perOrder <= 0n || perOrder > cap || data.permission.expires_ms <= 0) throw invalid()
   }
   return data
 }

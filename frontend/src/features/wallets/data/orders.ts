@@ -33,7 +33,7 @@ function terms(book: OrderBook, order: OrderTerms) {
       limit < unit &&
       bound > 0n &&
       (sale
-        ? order.origin === "copy" &&
+        ? (order.origin === "copy" || retired || book.manual_sales) &&
           !!order.opening &&
           !!order.exit_reason &&
           size === bound &&
@@ -65,7 +65,7 @@ function terms(book: OrderBook, order: OrderTerms) {
 export function checkedOrders(subject: Subject, data: OrderBook) {
   verify(
     identical(data.subject, subject) &&
-      data.controlled &&
+      data.execution === "isolated" &&
       new Set(data.records.map((r) => r.intent)).size === data.records.length
   )
   if (data.members.length) {
@@ -99,6 +99,7 @@ export function checkedOrders(subject: Subject, data: OrderBook) {
         data.records.some(
           (r) =>
             r.intent === order.opening &&
+            r.origin === order.origin &&
             r.unit === "pUSD" &&
             r.asset === order.asset &&
             r.member === order.member &&
@@ -182,7 +183,11 @@ export async function prepare(book: OrderBook, body: OrderRequest) {
         choice.asset === result.asset &&
         exact(result.limit) === exact(choice.limit) &&
         exact(result.nominal) === exact(choice.nominal) &&
-        exact(result.maximum) <= exact(choice.maximum)
+        ("opening" in choice
+          ? result.opening === choice.opening &&
+            result.unit === "shares" &&
+            exact(result.fee) <= exact(choice.maximum_fee)
+          : result.unit === "pUSD" && exact(result.maximum) <= exact(choice.maximum))
     )
   terms(book, result)
   return { body, result }

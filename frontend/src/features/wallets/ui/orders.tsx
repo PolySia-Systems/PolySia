@@ -58,6 +58,8 @@ export function Orders({ subject }: { subject: Subject }) {
     setPrice,
     maximum,
     setMaximum,
+    opening,
+    setOpening,
     asset,
     setAsset,
     proposal,
@@ -98,16 +100,26 @@ export function Orders({ subject }: { subject: Subject }) {
       Wallet <bdi>{subject.wallet}</bdi>
     </strong>
   )
-  const blocked =
+  const unavailable =
     busy ||
     unknown === null ||
     !book.ready ||
-    book.paused ||
     book.stopped ||
     review.isPending ||
     !!waiting ||
     book.records.some((r) => !["closed", "withheld"].includes(r.status))
   const selected = asset || book.assets[0]
+  const blocked = unavailable || book.paused
+  const purchases = book.records.filter(
+    (row) =>
+      row.mandate === book.mandate &&
+      row.origin === "manual" &&
+      row.asset === selected &&
+      row.unit === "pUSD" &&
+      row.status === "closed" &&
+      row.fills.some((fill) => fill.kind === "settled")
+  )
+  const saleAllowed = book.manual_sales && purchases.some((row) => row.intent === opening)
   const stop = (
     scope: "account" | "strategy" | "member",
     action: "pause" | "stop",
@@ -126,19 +138,19 @@ export function Orders({ subject }: { subject: Subject }) {
     })
   return (
     <section
-      id="controlled-orders"
-      aria-label="Controlled orders"
+      id="account-orders"
+      aria-label="Account orders"
       className="grid gap-4 p-4 border-t wrap-anywhere tabular-nums min-w-0 @min-[56rem]:col-span-2"
     >
       <div className="flex flex-wrap gap-3 justify-between items-center">
-        <h2>Controlled orders · No real funds</h2>
+        <h2>Account orders · No real funds</h2>
         <span className="text-warning font-semibold" role="status">
           {book.stopped
             ? "Account stopped"
             : book.paused
               ? "Account increases paused"
               : book.ready
-                ? "Live off · Controlled venue"
+                ? "Isolated execution · Live off"
                 : "Writer unavailable · Increases held"}
         </span>
       </div>
@@ -175,7 +187,7 @@ export function Orders({ subject }: { subject: Subject }) {
           className="w-fit"
           onClick={() => {
             const report = {
-              environment: "controlled",
+              environment: "isolated",
               currency: "pUSD",
               wallet: subject.wallet,
               installation: subject.lifetime,
@@ -196,11 +208,11 @@ export function Orders({ subject }: { subject: Subject }) {
             }
             download(
               new Blob([JSON.stringify(report, null, 2)], { type: "application/json" }),
-              "polysia-controlled-orders.json"
+              "polysia-account-orders.json"
             )
           }}
         >
-          Download controlled orders
+          Download orders
         </Button>
       )}
       <p>
@@ -323,7 +335,26 @@ export function Orders({ subject }: { subject: Subject }) {
       )}
       {book.manual && (
         <div className="grid gap-2">
-          <h3>Manual buy · Immediate or cancel</h3>
+          <h3>Manual {opening ? "sale" : "buy"} · Immediate or cancel</h3>
+          {book.manual_sales && purchases.length > 0 && (
+            <ChoiceMenu
+              label="Manual instruction"
+              value={opening || "buy"}
+              options={{
+                buy: "Buy",
+                ...Object.fromEntries(
+                  purchases.map((row) => [row.intent, "Sell from purchase " + row.intent])
+                ),
+              }}
+              onChange={(v) => {
+                setOpening(v === "buy" ? "" : v)
+                setSize("")
+                setPrice("")
+                setMaximum("")
+                discard()
+              }}
+            />
+          )}
           <div className="grid gap-3 items-end @min-[42rem]:grid-cols-2 @min-[56rem]:grid-cols-4">
             <ChoiceMenu
               label="Outcome asset"
@@ -331,6 +362,8 @@ export function Orders({ subject }: { subject: Subject }) {
               options={Object.fromEntries(book.assets.map((a) => [a, a]))}
               onChange={(v) => {
                 setAsset(v)
+                setOpening("")
+                setMaximum("")
                 discard()
               }}
             />
@@ -356,7 +389,7 @@ export function Orders({ subject }: { subject: Subject }) {
             />
             <InputField
               name="maximum"
-              label="Maximum debit in pUSD"
+              label={opening ? "Maximum sale fee in pUSD" : "Maximum debit in pUSD"}
               inputMode="decimal"
               value={maximum}
               onChange={(e) => {
@@ -365,7 +398,9 @@ export function Orders({ subject }: { subject: Subject }) {
               }}
             />
             <Button
-              disabled={blocked || !size || !price || !maximum}
+              disabled={
+                unavailable || (opening ? !saleAllowed : book.paused) || !size || !price || !maximum
+              }
               onClick={() =>
                 review.run({
                   id: id(),
@@ -373,11 +408,11 @@ export function Orders({ subject }: { subject: Subject }) {
                   asset: selected,
                   limit: price,
                   nominal: size,
-                  maximum,
+                  ...(opening ? { opening, maximum_fee: maximum } : { maximum }),
                 })
               }
             >
-              Review manual buy
+              Review manual {opening ? "sale" : "buy"}
             </Button>
           </div>
         </div>
@@ -390,13 +425,16 @@ export function Orders({ subject }: { subject: Subject }) {
       )}
       {proposal && proposal.body.mandate === book.mandate && (
         <section aria-label="Final order review" className="grid gap-3 border rounded-lg p-4">
-          <h3>Review one controlled order</h3>
+          <h3>Review one order</h3>
           {wallet}
           <Terms order={proposal.result} />
           <p>
-            Controlled funds available {proposal.result.available} pUSD · Expires{" "}
-            {time(proposal.result.expires_ms)}. A better price can deliver more shares. The unfilled
-            remainder cancels.
+            Mandate limits available {proposal.result.available} pUSD · Expires{" "}
+            {time(proposal.result.expires_ms)}.{" "}
+            {proposal.result.unit === "shares"
+              ? "The sale cannot exceed the signed shares."
+              : "A better price can deliver more shares."}{" "}
+            The unfilled remainder cancels.
           </p>
           <p>
             Closing this page does not withdraw approval. A stop can release an unsent reservation
@@ -405,11 +443,12 @@ export function Orders({ subject }: { subject: Subject }) {
           <div className="flex gap-2 flex-wrap">
             <Button
               disabled={
-                blocked || !!book.members.find((m) => m.draft === proposal.result.member && m.held)
+                (proposal.result.unit === "shares" ? unavailable || !saleAllowed : blocked) ||
+                !!book.members.find((m) => m.draft === proposal.result.member && m.held)
               }
               onClick={() => commit.run(proposal)}
             >
-              Approve controlled order
+              Approve order
             </Button>
             <Button variant="outline" onClick={() => discard()}>
               Discard review

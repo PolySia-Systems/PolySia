@@ -142,6 +142,48 @@ class ImmediateOrders(QuoteOrders):
         return expected, Quantity.from_decimal_dp(Decimal(intent["size"]), verified.size_precision)
 
 
+class SessionOrders(ImmediateOrders):
+    """One native node per authorized wallet and instrument. Only its actor can submit."""
+    def on_start(self):
+        if not getattr(self,"started",False):
+            self.started = True
+            self.session = self.final
+            self.pending = {}
+            self.clock.set_timer_ns("orders",250_000_000)
+            self.session.connected.set()
+
+    def on_time_event(self,event):
+        self.session.pulse()
+        self.session.process(self.send)
+
+    def send(self,order,gate):
+        identity = order["id"]
+        if identity in self.pending:
+            raise MatchConflict("The native client already owns this order")
+        self.orders,self.final = iter([order]),gate
+        self.pending[identity] = gate
+        try:
+            self.submit_approved()
+        finally:
+            if not gate.accepted:
+                self.pending.pop(identity,None)
+
+    def on_order_accepted(self,event):
+        gate = self.pending.get(str(event.client_order_id))
+        if gate:
+            gate.acknowledge(str(event.client_order_id),str(event.instrument_id),str(event.venue_order_id))
+
+    def capture(self,event):
+        gate = self.pending.get(str(event.client_order_id))
+        if gate:
+            self.final = gate
+            super().capture(event)
+
+    def on_stop(self):
+        self.session.connected.clear()
+        self.clock.cancel_timer("orders")
+
+
 class DepthOrders(QuoteOrders):
     def on_start(self):
         self.subscribe_book_deltas(self.instrument.id, BookType.L2_MBP)

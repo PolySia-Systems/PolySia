@@ -14,10 +14,14 @@ function contributions(facts: Facts, asset: string, shares: string) {
   const past = facts.historyRetained ? undefined : facts.past
   const legs = past?.trades?.filter((leg) => leg.asset === asset) ?? []
   const sums = { manual: 0n, copy: 0n, fees: 0n, sold: 0n }
+  const reductions = { manual: 0n, copy: 0n }
   for (const leg of legs) {
     if (!leg.receipt) continue
     if (leg.side === "BUY") sums[leg.receipt.origin] += scaled(leg.shares)
-    else sums.sold += scaled(leg.shares)
+    else {
+      sums.sold += scaled(leg.shares)
+      reductions[leg.receipt.origin] += scaled(leg.shares)
+    }
     sums.fees += scaled(leg.receipt.fee)
   }
   if (!sums.manual && !sums.copy && !sums.sold) return null
@@ -30,19 +34,20 @@ function contributions(facts: Facts, asset: string, shares: string) {
     difference + sums.sold === 0n &&
     sold.every((leg) => {
       const link = leg.receipt
-      if (link?.origin !== "copy" || !link.opening) return false
-      const group = legs.filter(
-        (l) => l.receipt?.origin === "copy" && l.receipt.opening === link.opening
-      )
+      if (!link?.opening || !link.run) return false
+      const group = legs.filter((l) => l.receipt?.opening === link.opening)
       return (
         group.some((l) => l.side === "BUY" && l.receipt?.intent === link.opening) &&
         group.every(
           (l) =>
-            l.receipt?.origin === "copy" &&
+            !!l.receipt &&
             l.receipt.run === link.run &&
-            l.receipt.draft === link.draft &&
-            l.receipt.revision === link.revision &&
-            l.receipt.leader === link.leader
+            (link.origin === "manual"
+              ? l.receipt.origin === "manual"
+              : l.receipt.origin === "copy" &&
+                l.receipt.draft === link.draft &&
+                l.receipt.revision === link.revision &&
+                l.receipt.leader === link.leader)
         ) &&
         group.reduce((sum, l) => sum + (l.side === "BUY" ? 1n : -1n) * scaled(l.shares), 0n) >= 0n
       )
@@ -53,7 +58,10 @@ function contributions(facts: Facts, asset: string, shares: string) {
     feesPusd: differenceText(sums.fees),
     sales: differenceText(sums.sold),
     remaining: linked
-      ? { manual: differenceText(sums.manual), copy: differenceText(sums.copy - sums.sold) }
+      ? {
+          manual: differenceText(sums.manual - reductions.manual),
+          copy: differenceText(sums.copy - reductions.copy),
+        }
       : null,
     signerObserved: past?.observed,
     unresolved: linked
@@ -230,7 +238,15 @@ export function Statement({ facts, ref }: { facts: Facts; ref: Ref<(view: Invent
                         </p>
                       </>
                     ) : (
-                      <p>Manual instruction {t.receipt.instruction}</p>
+                      <p>
+                        Manual instruction {t.receipt.instruction}
+                        {t.receipt.opening && (
+                          <>
+                            {" "}
+                            · Opening {t.receipt.opening} · Run {t.receipt.run}
+                          </>
+                        )}
+                      </p>
                     )}
                   </CollapsibleContent>
                 </Collapsible>
@@ -327,7 +343,7 @@ export function Statement({ facts, ref }: { facts: Facts; ref: Ref<(view: Invent
             availableToTrade: cash.available,
             closedOnly: cash.closed_only,
             allowances: cash.allowances,
-            controlledOnly: cash.controlled_funds ?? null,
+            orderLimits: cash.order_limits ?? null,
           }
         : null,
       rows: activity ?? trades ?? inventory,
@@ -392,20 +408,20 @@ export function Statement({ facts, ref }: { facts: Facts; ref: Ref<(view: Invent
           settlement.
         </p>
       )}
-      {cash?.controlled_funds && (
-        <section aria-label="Controlled funds" className="grid gap-1">
-          <h3>Controlled venue · No real funds</h3>
+      {cash?.order_limits && (
+        <section aria-label="Mandate limits" className="grid gap-1">
+          <h3>Isolated execution · No real funds</h3>
           <p>
-            Available for debits including fees {cash.controlled_funds.available} pUSD · Local
-            commitments still to post {cash.controlled_funds.unposted} pUSD · {utc(cash.observed)}
+            Available for debits including fees {cash.order_limits.available} pUSD · Local
+            commitments still to post {cash.order_limits.unposted} pUSD · {utc(cash.observed)}
           </p>
           <p>
-            Next buy ceiling {cash.controlled_funds.debit_limit} pUSD including fees · Fee budget
-            remaining {cash.controlled_funds.fee_limit} pUSD · Instructions remaining{" "}
-            {cash.controlled_funds.instructions_left}. Each order still needs a current price and
+            Next buy ceiling {cash.order_limits.debit_limit} pUSD including fees · Fee budget
+            remaining {cash.order_limits.fee_limit} pUSD · Instructions remaining{" "}
+            {cash.order_limits.instructions_left}. Each order still needs a current price and
             permission check.
           </p>
-          {cash.controlled_funds.uncommitted_shares.map(({ asset, shares }) => (
+          {cash.order_limits.uncommitted_shares.map(({ asset, shares }) => (
             <p key={asset}>
               Asset {asset} · {shares} shares after open sells. Sale permission unverified.
             </p>

@@ -19,6 +19,7 @@ export function useOrders(subject: api.Subject) {
   const [size, setSize] = useState("")
   const [price, setPrice] = useState("")
   const [maximum, setMaximum] = useState("")
+  const [opening, setOpening] = useState("")
   const [asset, setAsset] = useState("")
   const [retired, setRetired] = useState("")
   const generation = useRef(0)
@@ -52,6 +53,7 @@ export function useOrders(subject: api.Subject) {
     book?.stopped,
     book?.members,
     book?.manual,
+    book?.manual_sales,
     book?.assets,
     book?.records.length,
     unknown,
@@ -69,7 +71,9 @@ export function useOrders(subject: api.Subject) {
         input.wallet === subject.wallet &&
         input.nominal === size &&
         input.limit === price &&
-        input.maximum === maximum &&
+        ("opening" in input
+          ? input.opening === opening && input.maximum_fee === maximum && book.manual_sales
+          : !opening && input.maximum === maximum) &&
         input.asset === (asset || book.assets[0]))
       ? approved
       : undefined
@@ -123,6 +127,8 @@ export function useOrders(subject: api.Subject) {
     setPrice,
     maximum,
     setMaximum,
+    opening,
+    setOpening,
     asset,
     setAsset,
     proposal,

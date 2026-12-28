@@ -18,6 +18,16 @@ from time import monotonic
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def nontrading_environment(environment):
+    """Only deployment safety. This says nothing about a particular account or session."""
+    return (environment.get("POLYSIA_EXECUTION_MODE") in (None, "shadow")
+            and environment.get("POLYSIA_LIVE_ENABLED", "false").lower() == "false")
+
+
+def nontrading_status(state):
+    return state.get("live_enabled") is False and state.get("mode") == "shadow"
+
+
 HEALTH_ERRORS = {"unexpected_http_response", "app_unavailable", "unexpected_service",
                  "database_unavailable", "schema_missing", "schema_incompatible",
                  "schema_uninitialized", "schema_mismatch", "runtime_package_missing", "matching_unavailable"}
@@ -401,8 +411,7 @@ def status(project, port):
     finally:
         connection.close()
     if (not isinstance(state, dict) or state.get("application") != "polysia"
-            or state.get("environment") != project or state.get("mode") != "shadow"
-            or state.get("live_enabled") is not False):
+            or state.get("environment") != project or not nontrading_status(state)):
         return {"ready": False, "error": "unexpected_service"}
     if type(state.get("ready")) is not bool or state["ready"] != (response.status == 200):
         return {"ready": False, "error": "unexpected_http_response"}
@@ -431,7 +440,7 @@ def main():
     owner = sub.add_parser("owner", help="Issue a one-time sign-in code or revoke workspace sessions.")
     owner.add_argument("operation", choices=("issue", "revoke"))
     monitoring.add_argument("operation", choices=("start", "stop"))
-    sub.add_parser("execution", add_help=False, help="Inspect or pause a delegated isolated exercise.")
+    sub.add_parser("execution", add_help=False, help="Inspect, pause or prepare a disconnected worker scope.")
     sub.add_parser("reads", add_help=False, help="Inspect and manage public read limits. Use reads --help.")
     shadow = sub.add_parser("shadow", add_help=False,
                             help="Manage persisted Shadow runs. Use shadow --help for commands.")
@@ -446,9 +455,8 @@ def main():
         parser.error("Use a lowercase Compose project name of up to 41 characters.")
     if not port.isascii() or not port.isdecimal() or not 1 <= int(port) <= 65535:
         parser.error("Set POLYSIA_PORT to a TCP port between 1 and 65535.")
-    if args.action != "stop" and (os.getenv("POLYSIA_EXECUTION_MODE", "shadow") != "shadow"
-            or os.getenv("POLYSIA_LIVE_ENABLED", "false").lower() != "false"):
-        parser.error("Use POLYSIA_EXECUTION_MODE=shadow and POLYSIA_LIVE_ENABLED=false.")
+    if args.action != "stop" and not nontrading_environment(os.environ):
+        parser.error("Remove execution mode overrides and keep POLYSIA_LIVE_ENABLED=false.")
 
     # The separately installed updater imports status from this file alone.
     if args.action == "status":
@@ -513,6 +521,15 @@ def dispatch(args, project, port):
                           *args.arguments, capture=True, timeout=30), end="")
         case "shadow" | "execution":
             from workspace import one_off, preflight
+            if args.action=="execution" and args.arguments[:1]==["prepare"]:
+                observed = {}
+                preflight(project,"running",port,observed=observed)
+                worker = observed["shadow-worker"]
+                if worker["HostConfig"]["NetworkMode"]!="none" or not sys.stdin.isatty():
+                    raise InstallError("Preparation requires a disconnected worker and a private terminal.")
+                subprocess.run(["docker","exec","-it",worker["Id"],"python","-m",
+                                "polysia.execution_operator",*args.arguments],cwd=ROOT,check=True,timeout=120)
+                return 0
             image = preflight(project, "shadow", port)
             module = "execution_operator" if args.action=="execution" else "shadow"
             with one_off(project, image, module, *args.arguments) as command:

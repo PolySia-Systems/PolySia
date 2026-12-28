@@ -71,6 +71,7 @@ export function useAllocation(saved: Saved | undefined, drafts: Saved[]) {
   const [cap, limit] = useState(saved?.budget_usd ?? "")
   const [fees, setFees] = useState("")
   const [monitor, authorize] = useState("")
+  const [saleScope, allowSales] = useState("")
   const [request, freeze] = useState<AllocationRequest>()
   const [present, online] = useState(navigator.onLine)
   useEffect(() => {
@@ -133,10 +134,13 @@ export function useAllocation(saved: Saved | undefined, drafts: Saved[]) {
   )
   const scopeId = JSON.stringify(subject)
   const automatic = !!subject && monitor === scopeId && picks.length > 0
-  const reductions = picks.some(
-    ({ saved }) =>
-      saved.policy !== "hold_to_resolution" || saved.rules?.stop_loss || saved.rules?.take_profit
-  )
+  const manualSales = !!subject && !saved && saleScope === scopeId
+  const reductions =
+    manualSales ||
+    picks.some(
+      ({ saved }) =>
+        saved.policy !== "hold_to_resolution" || saved.rules?.stop_loss || saved.rules?.take_profit
+    )
   const reason = changed
     ? "Saved terms changed. Reopen the current drafts."
     : row
@@ -150,6 +154,7 @@ export function useAllocation(saved: Saved | undefined, drafts: Saved[]) {
     groups[saved.id] = anchor
   }
   if (monitor && !automatic) authorize("")
+  if (saleScope && !manualSales) allowSales("")
   const plan =
     subject && !reason
       ? {
@@ -191,7 +196,7 @@ export function useAllocation(saved: Saved | undefined, drafts: Saved[]) {
   const retiring = review.data?.receipt.replaces
   const eligible = retiring
     ? book &&
-      retiring.mandate === accepted?.review.controlled?.mandate &&
+      retiring.mandate === accepted?.review.permission?.mandate &&
       (record?.data.control === "paused" || record?.data.control === "expired")
     : !book && !accepted
   const [submitted, mark] = useState<AllocationReview>()
@@ -255,6 +260,8 @@ export function useAllocation(saved: Saved | undefined, drafts: Saved[]) {
     automatic,
     groups,
     monitor: (enabled: boolean) => edit(() => authorize(enabled ? scopeId : "")),
+    manualSales,
+    allowSales: (enabled: boolean) => edit(() => allowSales(enabled ? scopeId : "")),
     plan,
     choose: (value: string) => edit(() => choose(value)),
     update: (next: Picked[]) => edit(() => select(next)),

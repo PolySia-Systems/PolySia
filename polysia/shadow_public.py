@@ -74,7 +74,7 @@ def record_continuity(run_id, generation, previous, received, issue=None, resolu
         return status
 
 
-async def activity_rows(client, cfg, floor_ms, lots):
+async def activity_rows(client, cfg, floor_ms, lots, *, needs_book=None):
     async with asyncio.timeout(16):
         page, arrival = await public_books.public_read(client, "list_activity", user=cfg["leader"], sort_direction="DESC",
                                           page_size=ACTIVITY_PAGE_SIZE, start=floor_ms // 1000)
@@ -102,7 +102,8 @@ async def activity_rows(client, cfg, floor_ms, lots):
                          and Decimal(lot["size"]) > 0 and same_condition(lot["condition"],event["condition"])
                          and lot["outcome_index"] == event["outcome_index"])
             if ((event["side"] == "BUY" or open_sale) and not page.next_cursor and
-                    floor_ms < source_ms <= arrival and arrival - source_ms <= MAX_DELAY_MS):
+                    floor_ms < source_ms <= arrival and arrival - source_ms <= MAX_DELAY_MS
+                    and (needs_book is None or needs_book(event))):
                 key = (row.asset_id, row.condition_id, row.slug, row.outcome, row.outcome_index)
                 waiting.append((key, event, row))
         rows.append(event)

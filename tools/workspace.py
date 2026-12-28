@@ -39,12 +39,12 @@ COMPATIBLE = (
         "public_sdk", "execution_operator", "execution_report", "backup_web", "web",
         "api/boundary", "api/models", "api/research", "api/accounts", "api/read_controls", "api/runs", "api/shared",
         "read_limits", "read_operator", "account_access", "execution_statement", "api/owner", "execution", "execution_recovery",
-        "execution_orders", "execution_evidence", "execution_host", "execution_worker",
+        "execution_orders", "execution_evidence", "execution_host", "execution_worker", "execution_session",
         "read_recovery", "release_request", "backup", "backup_capacity", "backup_contract",
     )),
 )
 PREFIX = "com.docker.compose."
-VOLUMES = {"database", "socket", "update-state", "update-inbox"}
+VOLUMES = {"database", "socket", "update-state", "update-inbox", "order-runtime"}
 IMAGE = r"sha256:[0-9a-f]{64}"
 REVISION = r"[0-9a-f]{40}"
 RECOVER = "Inspect the project from its matching release before retrying. Keep existing storage intact."
@@ -206,16 +206,20 @@ def check_service(project, info, volumes, port, release, applications):
     else:
         require(directory in applications, "The service belongs to another release directory.")
         expected["/run/polysia-update/state"] = ("volume", project + "_update-state", False)
+        expected["/run/polysia-orders/writer"] = ("volume", project + "_order-runtime", service=="shadow-worker")
         if service == "app":
             expected["/run/polysia-update/inbox"] = ("volume", project + "_update-inbox", True)
         ports = info["HostConfig"].get("PortBindings") or {}
         bindings = {"8000/tcp": [{"HostIp": "127.0.0.1", "HostPort": str(port)}]}
         require(ports == (bindings if service == "app" else {})
-                and info["HostConfig"]["NetworkMode"] == project + "_default"
+                and (info["HostConfig"]["NetworkMode"] == project + "_default"
+                     or service=="shadow-worker" and info["HostConfig"]["NetworkMode"]=="none")
                 and not any(value.startswith(("PGHOSTADDR=", "PGSERVICE")) for value in config["Env"])
+                and sorted(value for value in config["Env"] if value.startswith(
+                    ("POLYSIA_LIVE_ENABLED=", "POLYSIA_EXECUTION_MODE="))) ==
+                    ["POLYSIA_EXECUTION_MODE=shadow", "POLYSIA_LIVE_ENABLED=false"]
                 and {"PGHOST=/var/run/postgresql", "PGDATABASE=polysia", "PGUSER=nobody",
-                     "POLYSIA_ENVIRONMENT_NAME=" + project, "POLYSIA_EXECUTION_MODE=shadow",
-                     "POLYSIA_LIVE_ENABLED=false"}.issubset(config["Env"]),
+                     "POLYSIA_ENVIRONMENT_NAME=" + project}.issubset(config["Env"]),
                 "Unexpected service port or runtime environment.")
     require(mounts == expected and all(m["Name"] in volumes for m in info["Mounts"]
                                        if m["Type"] == "volume"), "Storage mounts differ.")
@@ -352,7 +356,7 @@ def preflight(project, action, port=None, *, observed=None):
         require(image, "The application image is unavailable. Use setup from the matching release.")
     if action in ("setup", "start"):
         check_update_hold(project, image, services, volumes)
-    if action == "setup" and observed is not None:
+    if action in ("setup", "running") and observed is not None:
         observed.update(services)
     return image
 

@@ -450,7 +450,7 @@ class InstalledOwner(TestCase):
         self.assertEqual(result.status_code, 200)
         receipt = result.json()
         self.assertEqual(receipt["decision"], "disabled")
-        self.assertNotIn("controlled",receipt)
+        self.assertNotIn("permission",receipt)
         confirmation = dict(plan=body,reference=receipt["reference"],mandate=str(uuid4()))
         self.assertEqual(self.client.post("/api/allocation-confirm",json=confirmation).status_code,403)
         self.assertEqual(receipt["plan"], body)
@@ -524,7 +524,7 @@ class InstalledOwner(TestCase):
             self.assertEqual(db.execute("SELECT status,reserve FROM execution_intents WHERE id=%s",
                                         (keys["reserved"],)).fetchone(), ("withheld",0))
 
-    def test_controlled_activation_requires_provider_scope_owner_and_separate_host_permission(self):
+    def test_order_activation_requires_provider_scope_owner_and_separate_host_permission(self):
         from pathlib import Path
         from tempfile import TemporaryDirectory
         from types import SimpleNamespace
@@ -538,7 +538,7 @@ class InstalledOwner(TestCase):
         self.enterContext(patch.object(venue,"ROOT",root))
         writer = ref()
         self.enterContext(patch.object(venue.ControlledPeer,"writer_session",return_value=writer))
-        self.app.state.controlled = venue.Connected()
+        self.app.state.order_host = venue.Connected()
         row = self.add(A)
         def cleanup():
             with connect() as db:
@@ -555,17 +555,17 @@ class InstalledOwner(TestCase):
         self.assertEqual(self.client.post("/api/allocation-review",json=plan|dict(maximum="10.01")).status_code,409)
         def review():
             return self.client.post("/api/allocation-review",json=plan).json()
-        self.assertNotIn("controlled",review())
+        self.assertNotIn("permission",review())
         venue.publish("offer")
         receipt = review()
         from concurrent.futures import ThreadPoolExecutor
         different = plan|dict(fees="0.20")
         alternate = self.client.post("/api/allocation-review",json=different).json()
-        self.assertEqual(receipt["controlled"]["mandate"],alternate["controlled"]["mandate"])
+        self.assertEqual(receipt["permission"]["mandate"],alternate["permission"]["mandate"])
         self.assertNotEqual(receipt["reference"],alternate["reference"])
         self.assertEqual(self.directory()["order_reviews"],[])
         self.assertEqual(self.client.get("/api/order-attention").json(),{"pending":False})
-        confirmation = dict(plan=plan,reference=receipt["reference"],mandate=receipt["controlled"]["mandate"],request=ref())
+        confirmation = dict(plan=plan,reference=receipt["reference"],mandate=receipt["permission"]["mandate"],request=ref())
         def result():
             return self.client.post("/api/allocation-result",json=plan["subject"])
         def confirm(**changes):
@@ -635,7 +635,7 @@ class InstalledOwner(TestCase):
         self.assertEqual(book["members"][0]["leader"],address)
         self.assertEqual(desk.pending(writer=writer),[])
         subject = account_access.Subject(**plan["subject"])
-        receiver = self.app.state.controlled.receiver(subject)
+        receiver = self.app.state.order_host.receiver(subject)
         observation = account_access.read(receiver,subject,"funds")
         observation.closed_only = False
         observation.allowances = approvals
@@ -644,7 +644,7 @@ class InstalledOwner(TestCase):
                 return self.client.post("/api/account-section",json=dict(plan["subject"],section="funds"))
         matched = statement(observation)
         self.assertEqual(matched.status_code,200)
-        capacity = matched.json()["controlled_funds"]
+        capacity = matched.json()["order_limits"]
         self.assertEqual(capacity["mandate"],confirmation["mandate"])
         # Six unfilled shares at 0.50 consume 3 of 12. The two sale assets
         # independently retain 2 - 1.25 and 0.75 - 0.25 uncommitted shares.
@@ -655,22 +655,22 @@ class InstalledOwner(TestCase):
                          {"12":Decimal("0.75"),"45":Decimal("0.5")})
         for change in (dict(orders=None),dict(closed_only=True),dict(closed_only=None),dict(allowances=None),
                        dict(allowances=account_access.Allowances(reported=4,covering_cash=3))):
-            self.assertNotIn("controlled_funds",statement(observation.model_copy(update=change)).json())
+            self.assertNotIn("order_limits",statement(observation.model_copy(update=change)).json())
         changed = observation.model_copy(deep=True)
         changed.orders[0].order_id = "other"
-        self.assertNotIn("controlled_funds",statement(changed).json())
+        self.assertNotIn("order_limits",statement(changed).json())
         self.assertEqual(statement(observation.model_copy(update={"observed":"2025-01-01T00:00:00Z"})).status_code,409)
-        self.assertEqual(statement(observation).json()["controlled_funds"],capacity)
-        with patch.object(desk,"time_ns",return_value=receipt["controlled"]["expires_ms"]*1_000_000):
+        self.assertEqual(statement(observation).json()["order_limits"],capacity)
+        with patch.object(desk,"time_ns",return_value=receipt["permission"]["expires_ms"]*1_000_000):
             self.assertEqual(result().json()["control"],"expired")
-            self.assertNotIn("controlled_funds",statement(observation).json())
+            self.assertNotIn("order_limits",statement(observation).json())
         # A paused decision can be recovered. Neither its old offer nor an edited fee can resume it.
         control = dict(subject=plan["subject"],mandate=confirmation["mandate"],operation=ref(),
                        scope="account",action="pause",revision=book["revision"],member=None)
         self.assertEqual(self.client.post("/api/order-control",json=control).status_code,200)
         self.assertEqual(result().json()["control"],"paused")
-        self.assertNotIn("controlled",review())
-        self.assertNotIn("controlled",self.client.post("/api/allocation-review",json=different).json())
+        self.assertNotIn("permission",review())
+        self.assertNotIn("permission",self.client.post("/api/allocation-review",json=different).json())
         self.assertEqual(confirm().json(),responses[0].json())
         self.assertEqual(confirm(plan=different,reference=alternate["reference"]).status_code,409)
         # A different host generation, an unused account and a deliberate review are all required.
@@ -682,11 +682,11 @@ class InstalledOwner(TestCase):
             host["limit"].update(mandate=ref(),run=ref(),generation=serial,manual=manual_allowed)
             path.write_text(json.dumps(host))
             return self.client.post("/api/allocation-review",json=manual).json()
-        self.assertNotIn("controlled",reoffer(2,False))
+        self.assertNotIn("permission",reoffer(2,False))
         revised = reoffer(2,True)
         self.assertEqual(revised["replaces"],dict(mandate=confirmation["mandate"],revision=2))
         self.assertEqual(revised["budgets"],{})
-        replacement = dict(plan=manual,reference=revised["reference"],mandate=revised["controlled"]["mandate"],
+        replacement = dict(plan=manual,reference=revised["reference"],mandate=revised["permission"]["mandate"],
                            request=ref())
         with patch.object(self.peer,"read",return_value=funds),ThreadPoolExecutor(2) as pool:
             answers = list(pool.map(lambda _:confirm(**replacement),range(2)))
@@ -708,7 +708,7 @@ class InstalledOwner(TestCase):
         proposed = reoffer(3,True)
         with patch.object(self.peer,"read",side_effect=delayed),ThreadPoolExecutor(2) as pool:
             requests = [pool.submit(confirm,plan=manual,reference=proposed["reference"],
-                        mandate=proposed["controlled"]["mandate"],request=ref()) for _ in range(2)]
+                        mandate=proposed["permission"]["mandate"],request=ref()) for _ in range(2)]
             try:
                 arrived.wait(6)
                 self.assertEqual(self.client.post("/api/order-control",json=paused|dict(action="stop",
@@ -716,7 +716,7 @@ class InstalledOwner(TestCase):
             finally:
                 release.set()
             self.assertEqual([r.result().status_code for r in requests],[409,409])
-        self.assertNotIn("controlled",reoffer(3,True))
+        self.assertNotIn("permission",reoffer(3,True))
         self.assertEqual(confirm(**replacement).status_code,200)
         self.assertEqual(result().json()["control"],"stopped")
         from polysia import execution, execution_recovery
@@ -753,18 +753,18 @@ class InstalledOwner(TestCase):
         from tempfile import TemporaryDirectory
         from types import SimpleNamespace
         from time import time_ns
-        from polysia import execution as orders, execution_host as host, execution_worker as worker
+        from polysia import execution as orders, execution_host as host
+        from tests import order_fixture as worker
         from polysia import execution_orders as desk, execution_recovery
         from tests import installed_orders as venue
         from tests.research_fixture import save_draft, save_selection
         from tests.test_execution import ref
 
         root = Path(self.enterContext(TemporaryDirectory()))
-        self.enterContext(patch.object(host,"PROOFS",root))
-        self.enterContext(patch.object(venue,"ROOT",root))
+        worker.plug(self,root)
         writer = ref()
         self.enterContext(patch.object(host,"writer_session",return_value=writer))
-        self.app.state.controlled = venue_host = host.Host()
+        self.app.state.order_host = venue_host = host.Host()
         self.peer.actor = venue_host.actor
         row = self.add(A)
         def cleanup():
@@ -795,7 +795,7 @@ class InstalledOwner(TestCase):
                 wallet=A,session=row["session"],maximum="10.01",fees="0.10",limit=limit))
             return self.client.post("/api/allocation-review",json=plan).json()
         def confirm(review):
-            body = dict(request=ref(),reference=review["reference"],plan=plan,mandate=review["controlled"]["mandate"])
+            body = dict(request=ref(),reference=review["reference"],plan=plan,mandate=review["permission"]["mandate"])
             funds = SimpleNamespace(source=True,closed_only=False,observed=datetime.now(UTC).isoformat(),
                                     allowances=account_access.Allowances(reported=4,covering_cash=4))
             with patch.object(self.peer,"read",return_value=funds):
@@ -846,7 +846,7 @@ class InstalledOwner(TestCase):
         desk.deliver(venue_host.receiver(subject),identity,dispatch)
         if scenario=="successor":
             pause(first,1)
-            self.assertNotIn("controlled",offer(2))
+            self.assertNotIn("permission",offer(2))
             settle(identity)
             second = confirm(offer(2))
             self.assertNotEqual(first["mandate"],second["mandate"])
@@ -929,7 +929,7 @@ class InstalledOwner(TestCase):
         subject = peer.offer([])
         peer.bound = lambda db,row: row.wallet==subject.wallet
         peer.receiver = lambda _: peer
-        self.app.state.account_peer = self.app.state.controlled = peer
+        self.app.state.account_peer = self.app.state.order_host = peer
         body = dict(subject=subject.model_dump(),mandate=peer.grant.reference,
                     intent=ref(),instruction=peer.manual("4").model_dump())
         review = self.client.post("/api/order-review",json=body)

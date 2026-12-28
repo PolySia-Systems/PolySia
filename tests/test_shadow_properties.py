@@ -50,16 +50,15 @@ class ShadowProperties(unittest.TestCase):
         db = Mock()
         terms = dict(leader="0x"+"1"*40, budget=Decimal("10"), entry=Decimal("5.00"),
                      policy="hold_to_resolution", start_ms=1000)
-        with patch.object(store, "validate_mode"):
-            for source in ("public", "replay"):
-                with self.assertRaisesRegex(ValueError, "advanced rules"):
-                    store.create(db, **terms, source=source,
-                                 rules=dict(version=1, scope="all", clock="recorded", price_max="0.40"))
-            for sizing in (dict(mode="percentage", percent="50"), dict(mode="mirror")):
-                with self.assertRaisesRegex(ValueError, "recorded"):
-                    store.create(db, **terms, source="public", sizing=sizing)
-            db.execute.assert_not_called()
-            run = store.create(db, **terms, source="replay", sizing=dict(mode="minimum"))
+        for source in ("public", "replay"):
+            with self.assertRaisesRegex(ValueError, "advanced rules"):
+                store.create(db, **terms, source=source,
+                             rules=dict(version=1, scope="all", clock="recorded", price_max="0.40"))
+        for sizing in (dict(mode="percentage", percent="50"), dict(mode="mirror")):
+            with self.assertRaisesRegex(ValueError, "recorded"):
+                store.create(db, **terms, source="public", sizing=sizing)
+        db.execute.assert_not_called()
+        run = store.create(db, **terms, source="replay", sizing=dict(mode="minimum"))
         config, initial = [v.obj for v in db.execute.call_args_list[0].args[1][1:]]
         book = dict(source_ms=2000, received_ms=2000, ask="0.50", ask_size="20", bid="0.49",
                     bid_size="20", minimum="5", tick="0.01")

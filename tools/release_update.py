@@ -348,8 +348,8 @@ WantedBy=multi-user.target
             check(last["phase"] in ("verified", "rolled_back", "withdrawn"),
                   "Finish or recover the existing staged release before offering another.")
         health = status(self.project,self.port)
-        check(health.get("ready") and health.get("mode") == "shadow" and health.get("live_enabled") is False,
-              "The current Shadow installation must be healthy.")
+        check(health.get("ready") and ops.nontrading_status(health),
+              "Verify the current installation is healthy with Live disabled.")
         previous = health.get("release",{}).get("source_revision") or ""
         old, target = self.release(previous), self.release(revision)
         check(previous != revision and (self.root/"current").resolve() == old, "Current release mismatch.")

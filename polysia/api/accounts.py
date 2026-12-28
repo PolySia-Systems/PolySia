@@ -35,12 +35,9 @@ def connections(request: Request):
         directory = access.directory(peer, db)
         if isinstance(peer, access.Provider):
             peer.obligations(db, directory)
-        if venue := getattr(request.app.state, "controlled", None):
+        if venue := getattr(request.app.state, "order_host", None):
             directory.order_reviews = [row.wallet for row in directory.accounts
                 if row.status=="readable" and not row.paused and venue.bound(db,row)]
-        if getattr(request.app.state, "execution_peer", None) is peer:
-            directory.exercises = [row.wallet for row in directory.accounts
-                                   if row.status=="readable" and not row.paused and peer.controls(row)]
         return directory
 
 
@@ -94,36 +91,9 @@ def section(request: Request, body: Panel):
             raise HTTPException(400)
         return peer.read(subject, body.section, active, page=body.page)
     facts = access.read(peer, subject, body.section, active=active)
-    if body.section=="funds" and isinstance(peer,access.Provider) and (venue:=getattr(request.app.state,"controlled",None)):
-        return orders.controlled_funds(peer,venue,subject,facts,active)
+    if body.section=="funds" and isinstance(peer,access.Provider) and (venue:=getattr(request.app.state,"order_host",None)):
+        return orders.with_order_limits(peer,venue,subject,facts,active)
     return facts
-
-
-def isolated(request, operation, body):
-    peer = authorized(request)
-    if getattr(request.app.state, "execution_peer", None) is not peer:
-        raise HTTPException(403)
-    subject = body if isinstance(body,access.Subject) else body.subject
-    try:
-        result = operation(peer,body)
-    except execution.Withheld as error:
-        if operation is execution.preview:
-            # Distinguish an ineligible quote from private scope loss.
-            try:
-                with connect() as db:
-                    execution.authorized_position(db,peer,subject)
-            except (execution.Withheld,WorkspaceError):
-                return problem(403,"Check current account access.")
-            return problem(400,str(error))
-        return problem(409,str(error))
-    except (TimeoutError,ConnectionError):
-        return problem(503,"Check the original account before taking another action.",unknown=True)
-    try:
-        with connect() as db:
-            execution.authority(db,peer,subject)
-    except (execution.Withheld,WorkspaceError):
-        return problem(409,"Check current account access.",unknown=operation is execution.exercise)
-    return result
 
 
 @router.post("/allocation-review", **operation("allocationReview", "private-read", response_model=orders.AllocationReview,limit=8192))
@@ -132,7 +102,7 @@ def allocation_review(request: Request, body: orders.AllocationRequest):
     if not request.app.state.installed or not isinstance(peer, access.Provider):
         raise HTTPException(403)
     try:
-        return orders.allocation_review(peer, body, getattr(request.app.state,"controlled",None))
+        return orders.allocation_review(peer, body, getattr(request.app.state,"order_host",None))
     except ValueError:
         return problem(409, "Check account access, distinct leaders, limits and current saved terms.")
 
@@ -162,28 +132,13 @@ def resolve_allocation(request: Request, body: orders.ResolveAllocation):
 @router.post("/allocation-confirm", **operation("confirmAllocation","save",response_model=orders.Activated,limit=8192))
 def confirm_allocation(request: Request, body: orders.ConfirmAllocation):
     provider = authorized(request)
-    venue = getattr(request.app.state,"controlled",None)
+    venue = getattr(request.app.state,"order_host",None)
     if not request.app.state.installed or not isinstance(provider,access.Provider) or not venue:
         raise HTTPException(403)
     try:
         return orders.activate(provider,venue,body,request.state.owner_active)
     except ValueError:
-        return problem(409,"Verify this account, the controlled writer and the current allocation.")
-
-
-@router.post("/account-activity", **operation("accountActivity","private-read",response_model=execution.Activity))
-def activity(request: Request, body: access.Subject):
-    return isolated(request,lambda peer,subject:execution.inspect(peer,subject,activity=True),body)
-
-
-@router.post("/account-proposal", **operation("accountProposal","private-read",response_model=execution.ProposedOrder))
-def review(request: Request, body: execution.Exercise):
-    return isolated(request,execution.preview,body)
-
-
-@router.post("/account-command", **operation("accountCommand","save",response_model=execution.Activity))
-def command(request: Request, body: execution.Approval | execution.Intervention | execution.Recheck | execution.Cancel):
-    return isolated(request,execution.exercise,body)
+        return problem(409,"Verify this account, the active order worker and the current allocation.")
 
 
 def eligible_wallet(provider, venue, draft, terms):
@@ -202,9 +157,9 @@ def eligible_wallet(provider, venue, draft, terms):
         return matches[0] if len(matches)==1 else None
 
 
-def controlled(request, body, operation):
+def order_operation(request, body, operation):
     provider = authorized(request)
-    venue = getattr(request.app.state,"controlled",None)
+    venue = getattr(request.app.state,"order_host",None)
     if not request.app.state.installed or not venue:
         raise HTTPException(403)
     subject = body if isinstance(body,access.Subject) else body.subject
@@ -235,19 +190,19 @@ def controlled(request, body, operation):
 
 @router.post("/orders", **operation("orders","private-read",response_model=orders.OrderBook))
 def order_book(request: Request, body: access.Subject):
-    return controlled(request,body,orders.report)
+    return order_operation(request,body,orders.report)
 
 
 @router.post("/order-review", **operation("orderReview","private-read",response_model=orders.OrderReview))
 def order_review(request: Request, body: orders.OrderRequest):
-    return controlled(request,body,orders.proposal)
+    return order_operation(request,body,orders.proposal)
 
 
 @router.post("/order-approve", **operation("orderApprove","save",response_model=orders.OrderBook))
 def approve_order(request: Request, body: orders.OrderApproval):
-    return controlled(request,body,orders.command)
+    return order_operation(request,body,orders.command)
 
 
 @router.post("/order-control", **operation("orderControl","save",response_model=orders.OrderBook))
 def control_order(request: Request, body: orders.RestrictOrders | orders.ReconcileOrder | orders.RetireApproval | orders.CancelOrder):
-    return controlled(request,body,orders.command)
+    return order_operation(request,body,orders.command)

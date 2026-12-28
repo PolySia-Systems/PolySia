@@ -10,7 +10,7 @@ from pydantic import Field
 from polysia import account_access as access, execution as orders
 from polysia.account_access import Subject, Money
 from polysia.execution import require, stamp
-from polysia.foundation import connect, installed_release, validate_mode, workspace_operation
+from polysia.foundation import connect, installed_release, require_nontrading, workspace_operation
 from polysia.lifetime import instance_stamp
 from polysia.value_types import Money as Budget
 from polysia.value_types import Address, Asset, Identifier, Name, ObservationId, SavedRevision, Strict
@@ -37,14 +37,20 @@ class AllocationRequest(Strict):
     reductions: Literal[True] = Field(default=None, exclude_if=is_none)
 
 
-class ControlledLimit(Strict):
-    """Local, host-issued permission for the disconnected approval exercise only."""
+class MarketSelection(Strict):
+    slug: Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9-]{0,159}$")]
+    outcome: Literal[0,1]
+
+
+class SessionLimit(Strict):
+    """Expiring operator scope for one wallet session and instrument."""
     mandate: Identifier
     run: Identifier
     writer: Identifier
     route: Identifier
     generation: Annotated[int, Field(gt=0)]
     asset: Asset
+    market: MarketSelection | None = Field(default=None, exclude_if=is_none)
     manual: bool
     host_intervention: bool
     expires_ms: int
@@ -64,8 +70,8 @@ class AllocationReview(Strict):
     budgets: dict[Identifier, Money]
     residue: Money
     reference: ObservationId
-    decision: Literal["disabled"]
-    controlled: ControlledLimit = None
+    decision: Literal["disabled","review_required"]
+    permission: SessionLimit = None
     replaces: Retiring | None = None
 
 
@@ -97,11 +103,22 @@ class AllocationOutcome(ResolveAllocation):
     status: Literal["accepted","withdrawn"]
 
 
+def stored_receipt(data):
+    """Decode pre-session journal evidence for readback only. Never issue a permission."""
+    review = data["review"]
+    if "controlled" in review:
+        require("permission" not in review and review["decision"]=="disabled","Ambiguous prior receipt")
+        archived = dict(review)
+        archived["permission"] = archived.pop("controlled")
+        data = dict(data,review=archived)
+    return AllocationReceipt.model_validate(data)
+
+
 def checked_receipt(evidence, subject, owner, grant):
     """Reconstruct the original decision independently of today's drafts or available offer."""
-    receipt = AllocationReceipt.model_validate(evidence["allocation"])
+    receipt = stored_receipt(evidence["allocation"])
     review = receipt.review
-    plan, limit = review.plan, review.controlled
+    plan, limit = review.plan, review.permission
     members = {m.draft: dict(leader=m.leader) for m in plan.members}
     require(limit and len(plan.members)==len(members)
             and plan.subject.model_copy(update={"revision":subject.revision})==subject
@@ -123,7 +140,7 @@ def checked_receipt(evidence, subject, owner, grant):
             and [limit.asset]==grant.assets and limit.manual==grant.manual
             and plan.automatic==limit.automatic
             and plan.reductions==limit.reductions
-            and (not plan.reductions or plan.automatic)
+            and (not plan.reductions or plan.automatic or (not plan.members and limit.manual))
             and plan.groups==grant.groups and (not grant.groups or grant.monitor and
                 grant.groups.keys()==members.keys() and all(grant.groups.get(k)==k for k in grant.groups.values()))
             and grant.monitor==(limit.writer if plan.automatic else None)
@@ -146,6 +163,7 @@ def checked_receipt(evidence, subject, owner, grant):
 def allocation_reference(owner, plan, limit, replaces=None):
     facts = plan.model_dump()
     if limit:
+        # Version 1 receipts commit to this original field name.
         facts["controlled"] = limit.model_dump()
     if replaces:
         facts["replaces"] = replaces.model_dump()
@@ -167,11 +185,11 @@ def resolve_allocation(provider, body, active):
         receipt = None
         if rows:
             require(len(rows)==1 and request not in withdrawn,"Conflicting decision")
-            receipt = AllocationReceipt.model_validate(rows[0][0]["allocation"])
+            receipt = stored_receipt(rows[0][0]["allocation"])
             review = receipt.review
-            require(review.controlled and review.plan.subject.model_copy(update={"revision":subject.revision})==subject
+            require(review.permission and review.plan.subject.model_copy(update={"revision":subject.revision})==subject
                     and 0<review.plan.subject.revision<=subject.revision and
-                    review.reference==allocation_reference(owner,review.plan,review.controlled,review.replaces),
+                    review.reference==allocation_reference(owner,review.plan,review.permission,review.replaces),
                     "Unverified original permission")
         elif request not in withdrawn:
             require(len(withdrawn)<128,"Connection decision capacity reached")
@@ -219,7 +237,7 @@ class Activated(Strict):
 def allocation_review(peer, body, venue=None):
     """Planning alone creates neither an execution permission nor a reservation."""
     strategies = {m.draft: m.terms for m in body.members}
-    require(not body.reductions or body.automatic, "Reductions require an explicit monitor")
+    require(not body.reductions or body.automatic or not body.members, "Copy exits require an explicit monitor")
     require(body.groups is None or body.automatic and body.groups and body.groups.keys()==strategies.keys()
             and all(body.groups.get(k)==k for k in body.groups.values()),"Invalid strategy partition")
     require(len(strategies) == len(body.members) and D(body.fees) <= D(body.maximum)
@@ -242,7 +260,7 @@ def allocation_review(peer, body, venue=None):
             access.conflict()
         offer = replaces = None
         if venue and (proposed := venue.offer(owner,body)):
-            offer = ControlledLimit.model_validate(proposed)
+            offer = SessionLimit.model_validate(proposed)
             if offer.automatic!=body.automatic or offer.reductions!=body.reductions or not body.members and not offer.manual:
                 offer = None
             if offer and db.execute("SELECT 1 FROM execution_accounts WHERE wallet=%s",(owner.wallet,)).fetchone():
@@ -253,10 +271,10 @@ def allocation_review(peer, body, venue=None):
                 else:
                     offer = None
         return AllocationReview(plan=body, budgets={key: stamp(value) for key,value in shares.items()},
-            residue=stamp(D(body.maximum)-sum(shares.values())), decision="disabled",
+            residue=stamp(D(body.maximum)-sum(shares.values())), decision="review_required" if offer else "disabled",
             reference=allocation_reference(owner,body,offer,replaces),
             **({"replaces":replaces} if replaces else {}),
-            **({"controlled":offer} if offer else {}))
+            **({"permission":offer} if offer else {}))
 
 
 def verified_funds(provider, subject, active):
@@ -266,7 +284,7 @@ def verified_funds(provider, subject, active):
     return funds
 
 
-def controlled_funds(provider, venue, subject, funds, active):
+def with_order_limits(provider, venue, subject, funds, active):
     """Report only a matched, versioned receiver snapshot. This does not authorize an order."""
     if not active() or not orders.fresh_provider_cash(funds,subject):
         access.conflict()
@@ -295,7 +313,7 @@ def controlled_funds(provider, venue, subject, funds, active):
             for asset, shares in private[0].sell_commitments.items():
                 require(holdings.get(asset,D(0)) >= D(shares), "Unverified sale commitments")
                 holdings[asset] -= D(shares)
-            funds.controlled_funds = access.ControlledFunds(mandate=grant.reference, revision=revision,
+            funds.order_limits = access.OrderLimits(mandate=grant.reference, revision=revision,
                 available=stamp(room.available), unposted=stamp(room.unposted),
                 debit_limit=stamp(room.debit),fee_limit=stamp(room.fee),instructions_left=room.remaining,
                 uncommitted_shares=[access.Holding(asset=k,shares=stamp(v)) for k,v in holdings.items()])
@@ -312,14 +330,14 @@ def controlled_funds(provider, venue, subject, funds, active):
 
 def activate(provider, venue, confirmation, active):
     """An identical retry returns the prior receipt without reopening the grant."""
-    validate_mode()
+    require_nontrading()
     require(orders.canonical_id(confirmation.request), "A confirmation reference is required")
     def previous():
         old = allocation_result(provider,confirmation.plan.subject,active).accepted
         if not old:
             return None
         receipt = old
-        review, limit = old.review, old.review.controlled
+        review, limit = old.review, old.review.permission
         if limit.mandate!=confirmation.mandate:
             # Only a recorded decision can be replayed. A new one must pass a fresh locked review.
             with connect() as db:
@@ -331,9 +349,9 @@ def activate(provider, venue, confirmation, active):
                     return None
                 require(active() and owner.status=="readable" and not owner.paused and "allocation" in history[0],
                         "Original receipt unavailable")
-                receipt = AllocationReceipt.model_validate(history[0]["allocation"])
+                receipt = stored_receipt(history[0]["allocation"])
                 review = receipt.review
-                limit = review.controlled
+                limit = review.permission
         require(receipt.request==confirmation.request and review.plan==confirmation.plan and review.reference==confirmation.reference
                 and limit and limit.mandate==confirmation.mandate, "Another allocation was accepted")
         return Activated(subject=review.plan.subject,reference=review.reference,mandate=limit.mandate,run=limit.run)
@@ -353,7 +371,7 @@ def provision_allocation(provider, venue, confirmation, active):
     plan = confirmation.plan
     subject = plan.subject
     review = allocation_review(provider, plan, venue)
-    limit = review.controlled
+    limit = review.permission
     require(limit and review.reference==confirmation.reference and limit.mandate==confirmation.mandate,
             "No matching host offer")
     funds = verified_funds(provider, subject, active)
@@ -386,9 +404,9 @@ def provision_allocation(provider, venue, confirmation, active):
                 and receiver.writer_session()==limit.writer
                 and 0<D(accepted.per_order)<=D(accepted.maximum)
                 and accepted.activation_ms<=time_ns()//1_000_000<accepted.expires_ms
-                <=int(datetime.fromisoformat(row.expires).timestamp()*1000), "Controlled permission changed")
+                <=int(datetime.fromisoformat(row.expires).timestamp()*1000), "Operator permission changed")
         proposed = venue.offer(row,plan)
-        require(proposed and ControlledLimit.model_validate(proposed)==limit,
+        require(proposed and SessionLimit.model_validate(proposed)==limit,
                 "Offer changed while confirming")
         if accepted.monitor:
             # Start after the final locked consent check, never at the earlier preview.
@@ -406,7 +424,7 @@ class OrderRequest(Strict):
     mandate: Identifier
     intent: Identifier
     observed_orders: Annotated[int, Field(ge=0)] = 0
-    instruction: orders.ManualBuy | CopySelection
+    instruction: orders.ManualBuy | orders.ManualSell | CopySelection
 
 
 class OrderApproval(OrderRequest):
@@ -526,9 +544,10 @@ class OrderBook(Strict):
     mandate: Identifier
     run: Identifier
     revision: int
-    controlled: Literal[True]
+    execution: Literal["isolated"]
     host_intervention: bool
     refused_intent: Identifier = None
+    manual_sales: bool = False
     ready: bool
     paused: bool
     stopped: bool
@@ -552,7 +571,7 @@ def describe(approved):
     signal = approved["venue"].get("signal")
     unit, bound = orders.signed_quantity(approved)
     return dict(intent=order["id"], origin=approved["origin"], action=approved["source_action"],
-                opening=approved.get("opening"),exit_reason=approved.get("exit_reason"),
+                opening=orders.sale_opening(approved),exit_reason=approved.get("exit_reason"),
                 member=approved.get("draft"), leader=signal["leader"] if signal else None,
                 source_ms=signal["source_ms"] if signal else None, asset=order["asset"],
                 condition=order["condition"], outcome=approved["venue"]["outcome_index"],
@@ -628,8 +647,9 @@ def report(peer, subject):
         return OrderBook(subject=subject,mandate=grant.reference,run=grant.run,revision=revision,
             observed=observed,skipped=skipped,
             **({"automatic":True} if grant.monitor else {}),
-            controlled=True,host_intervention=grant.host_intervention,
+            execution="isolated",host_intervention=grant.host_intervention,
             ready=ready,paused=paused,stopped=stopped,manual=grant.manual,
+            manual_sales=grant.manual and "reduce" in grant.actions,
             expires_ms=grant.expires_ms,maximum=grant.maximum,per_order=grant.per_order,
             fee_limit=grant.fees,committed=stamp(used),allocation_residue=residue,assets=grant.assets,
             members=members,records=records)
@@ -642,7 +662,7 @@ def check_mandate(db,peer,body):
 
 
 def proposal(peer, body, active, *, corroboration=None):
-    validate_mode()
+    require_nontrading()
     with connect() as db:
         _, _, grant = check_mandate(db,peer,body)
     instruction = body.instruction
@@ -740,7 +760,9 @@ def provider_result(provider, subject, approved, dispatch, native, active):
                 and access.ledger.within_dispatch(leg,approved,dispatch),
                 "Unlinked trade or invalid execution time")
         size, price, fee = expected[leg.trade]
-        require((size,price)==(D(leg.shares),D(leg.price)), "Different trade economics")
+        # A scoped contradiction must reach the wallet lock. verify_coverage compares
+        # the actual price and quantity against the immutable native fill and persists
+        # a dispute, including when a previously settled trade changes.
         if leg.state=="CONFIRMED":
             require(leg.transaction,"No settlement transaction")
             change += orders.trade_cost(order,size,price,fee)
@@ -751,7 +773,8 @@ def provider_result(provider, subject, approved, dispatch, native, active):
             "Incomplete trade window")
     direction = 1 if order["side"]=="BUY" else -1
     shares = D(positions[0].shares) if positions else D(0)
-    if (all(f.state in ("confirmed","failed") for f in matches)
+    if (all(f.state in ("confirmed","failed") and (D(f.size),D(f.price))==expected[f.trade][:2]
+            for f in matches)
             and cash==D(dispatch["cash"])-direction*change
             and shares==D(dispatch["shares"])+direction*quantity):
         for fill in matches:
@@ -786,13 +809,18 @@ def recover(peer, body, *, evidence=None, provider=None, active=None):
             dispatch, = db.execute("""SELECT evidence FROM execution_events WHERE wallet=%s AND intent=%s
                 AND reference=%s""",(subject.wallet,identity,"dispatch:"+identity)).fetchone()
     if evidence is None:
+        require(captured or hasattr(peer,"native_receipt"),"Native identity not established")
         native = NativeLink.model_validate(captured or peer.native_receipt(subject,identity))
         if captured and provider is not None:
             reply,transactions = provider_result(provider,subject,approved,dispatch,native,active)
         else:
+            require(hasattr(peer,"readback"),"Authenticated settlement evidence required")
             reply = orders.ProviderReadback.model_validate(peer.readback(subject,identity))
     else:
-        native,reply = evidence
+        if provider is not None:
+            native,reply,transactions = evidence
+        else:
+            native,reply = evidence
     with connect() as db:
         require(load(db)==approved and (active is None or active()), "Original approval changed")
         if provider is not None:
@@ -866,7 +894,7 @@ def retire_approval(peer, body, active):
 
 
 def command(peer, body, active, *, corroboration=None, provider=None):
-    validate_mode()
+    require_nontrading()
     refused = None
     if isinstance(body, OrderApproval):
         if not saved_approval(body):
@@ -907,7 +935,7 @@ def command(peer, body, active, *, corroboration=None, provider=None):
 
 def follow(peer, draft, signal):
     """Use only the original reviewed monitoring authority, under the reservation lock."""
-    orders.validate_mode()
+    orders.require_nontrading()
     subject = peer.subject
     identity = orders.copy_identity(subject,peer.grant,draft,signal)
     private = orders.facts(peer,subject)
@@ -954,7 +982,8 @@ def pending_window(*, writer, after):
         return db.execute("""SELECT e.seq,i.id::text FROM execution_intents i
             JOIN execution_accounts a USING(wallet) JOIN execution_events e ON i.id=e.intent
             WHERE i.status='reserved' AND NOT a.stopped AND e.evidence->>'kind'='approved'
-            AND (NOT a.paused OR (a.policy->'actions' ? 'reduce' AND i.approved->>'opening' IS NOT NULL
+            AND (NOT a.paused OR (a.policy->'actions' ? 'reduce'
+                 AND coalesce(i.approved->>'opening',i.approved#>>'{instruction,opening}') IS NOT NULL
                  AND i.approved#>>'{order,side}'='SELL'))
             AND i.approved->>'environment'='provider' AND (%s::text IS NULL OR i.approved->>'writer'=%s)
             AND e.seq>%s ORDER BY e.seq LIMIT 16""",(writer,writer,after)).fetchall()
@@ -962,7 +991,7 @@ def pending_window(*, writer, after):
 
 def deliver(peer, identity, send):
     """One explicit IOC invocation. Reconstruct the entire admission from immutable local terms."""
-    validate_mode()
+    require_nontrading()
     with workspace_operation():
         with connect() as db:
             row = db.execute("SELECT approved FROM execution_intents WHERE id=%s AND status='reserved'",
@@ -972,7 +1001,22 @@ def deliver(peer, identity, send):
             subject = Subject.model_validate(approved["subject"])
             require(orders.original(db,subject,identity)==("reserved",approved),"Original order changed")
             orders.immediate_state(db,peer,subject)
-        instruction = (orders.ManualBuy.model_validate(approved["instruction"]) if approved["origin"]=="manual"
+        instruction = (orders.manual_terms(approved) if approved["origin"]=="manual"
             else orders.CopyBuy(draft=approved["draft"],signal=approved["venue"]["signal"]))
         gate = NativeAdmission(peer,subject,instruction,approved)
         return send(approved["order"],gate)
+
+
+def expire_unsent(peer,subject,identity,approval):
+    """A missing feed must not leave a proven unsent claim in a hot retry loop."""
+    deadline = min(approval["mandate_expires_ms"],orders.dispatch_deadline(approval["venue"]))
+    if time_ns()//1_000_000 < deadline:
+        return False
+    with connect() as db:
+        state, owner, grant = orders.immediate_state(db,peer,subject)
+        orders.verified_reservation(db,peer,subject,identity,approval,authorization=(owner,grant))
+        orders.require(grant.reference==approval["mandate"] and grant.expires_ms==approval["mandate_expires_ms"]
+            and state[3]==approval["generation"]==grant.generation and owner.operation==approval["grant_revision"]
+            and time_ns()//1_000_000 >= deadline, "Not a provably expired local reservation")
+        orders.withhold_unsent(db,subject,identity,"Unsent order expired before dispatch")
+    return True

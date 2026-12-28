@@ -14,7 +14,7 @@ Use shared type, tabular digits and aligned comparable decimals. Keep subject, s
 
 ## Layout
 
-At first entry keep the evidence source, search, budget and next decision visible. Give the comparison table priority over optional charts. The account decision groups wallet, access, cash, limits and intervention before long lists. Preserve the same labels, focus, exact values and scope when a side panel becomes a stacked section. Use text alongside color to distinguish controlled exercises, incomplete reports, held reservations and confirmed effects.
+At first entry keep the evidence source, search, budget and next decision visible. Give the comparison table priority over optional charts. The account decision groups wallet, access, cash, limits and intervention before long lists. Preserve the same labels, focus, exact values and scope when a side panel becomes a stacked section. Use text alongside color to distinguish simulations and signed order reviews, incomplete reports, held reservations and confirmed effects.
 
 The shell fits one set of destinations into a full sidebar, compact rail or labelled overlay. Each toolbar fits search and actions to its own width. Pages use available capabilities and data.
 

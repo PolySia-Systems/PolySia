@@ -12,7 +12,7 @@ from polysia import joint_shadow as ledger
 from polysia.strategy_policy import EXIT_ON_LATER_SALE
 from polysia.joint_coverage import retain_receipt
 from polysia import shadow_public, shadow_match_worker
-from polysia.foundation import connect, validate_mode
+from polysia.foundation import connect
 from polysia.joint_tape import SALE_PRIORITY, canonical_revisions, schedule
 from polysia.public_identity import condition_key, same_condition, public_trade_key, same_source_facts
 from polysia.shadow_capacity import omitted_sale, quarantined_future_sale, remember_omitted_sale
@@ -33,7 +33,6 @@ SOURCE_FACTS = ("side", "source_ms", "asset", "condition", "outcome_index", "pri
 
 
 def create(run, drafts, cash, asset_cap, *, review, receipt=False, weights=None):
-    validate_mode()
     revisions = canonical_revisions(drafts)
     budget = number(cash, maximum=Decimal(1000000), places=2)
     cap = number(asset_cap, maximum=budget, places=2)
@@ -91,7 +90,6 @@ def discard_pending(state, reason):
 
 
 def subscribe(run, enabled, expected=None, *, receipt=False):
-    validate_mode()
     with connect() as db:
         db.execute("SELECT pg_advisory_xact_lock(81074021)")
         _, cfg, state = ledger._read(db, run, lock=True)
@@ -685,7 +683,6 @@ async def poll_readers(run, owner, cfg, initial):
 
 
 def poll(run, generation):
-    validate_mode()
     with connect() as guard:
         if not guard.execute("SELECT pg_try_advisory_xact_lock(hashtextextended(%s,7312))", (str(run),)).fetchone()[0]:
             return dict(deferred="another joint poll is running")

@@ -274,7 +274,7 @@ def installation():
         return foundation.database_instance(db).replace("-", "")
 
 
-def application(*, installed=False, provider=None, assets_root=graphical.ROOT, sample=False, controlled=None):
+def application(*, installed=False, provider=None, assets_root=graphical.ROOT, sample=False):
     @asynccontextmanager
     async def lifespan(app):
         sinks = ()
@@ -286,12 +286,8 @@ def application(*, installed=False, provider=None, assets_root=graphical.ROOT, s
             app.state.owner = owner.Owner(await asyncio.to_thread(installation))
             project = os.environ["POLYSIA_ENVIRONMENT_NAME"]
             from polysia.execution_host import installed as order_host
-            venue = controlled if controlled is not None else order_host()
-            if venue is not None:
-                if "qa" not in project.split("-") or sample:
-                    raise RuntimeError("The controlled venue requires an isolated QA installation")
-                app.state.controlled = venue
-            if venue is not None or (project != "polysia-ci" and "qa" not in project.split("-")):
+            if not sample and project != "polysia-ci" and "qa" not in project.split("-"):
+                app.state.order_host = order_host()
                 app.state.account_peer = accounts.access.Provider(fence=accounts.execution.restrict_connection)
         app.state.public = (asyncio.get_running_loop(), public_sdk.public_client()) if installed else None
         app.state.perps = perps.PublicPerps() if provider is None and not sample else None
@@ -352,5 +348,5 @@ def application(*, installed=False, provider=None, assets_root=graphical.ROOT, s
     return app
 
 
-def installed(*, controlled=None):
-    return application(installed=True, controlled=controlled)
+def installed():
+    return application(installed=True)
