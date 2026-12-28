@@ -199,11 +199,14 @@ export function useAllocation(saved: Saved | undefined, drafts: Saved[]) {
   })
   const fresh = useCurrent(review.data?.cash.validUntil)
   const retiring = review.data?.receipt.replaces
-  const eligible = retiring
-    ? book &&
+  // The directory and decision receipt are scoped to this read session. After
+  // reconnecting, only the server's locked review can identify a retired session.
+  // Never import its receipt or treat an unavailable current decision as empty.
+  const eligible = book
+    ? !!retiring &&
       retiring.mandate === accepted?.review.permission?.mandate &&
       (record?.data.control === "paused" || record?.data.control === "expired")
-    : !book && !accepted
+    : record?.data.control === "unverified" && accepted === null
   const [submitted, mark] = useState<AllocationReview>()
   const [outcome, resolved] = useState<Awaited<ReturnType<typeof resolveDecision>>>()
   const resolve = useAction(async () => {
