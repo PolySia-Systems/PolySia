@@ -215,7 +215,7 @@ def update_settings(body, *, authorize=nullcontext):
         except ValueError:
             raise WorkspaceError(Failure.INVALID,"Check the research column layout.") from None
     with connect() as db:
-        current = db.execute("SELECT period,preferences FROM discovery_settings WHERE singleton AND revision=%s "
+        current = db.execute("SELECT period,preferences,change_record->>'command' FROM discovery_settings WHERE singleton AND revision=%s "
                              "FOR UPDATE", (revision,)).fetchone()
         if not current:
             raise WorkspaceError(Failure.CONFLICT, "Settings revision changed. Read back the current settings before retrying.")
@@ -244,6 +244,8 @@ def update_settings(body, *, authorize=nullcontext):
         if not keys:
             return dict(period=period, revision=revision, preferences=prefs)
         previous = dict(period=current[0], revision=revision, preferences=current[1])
+        if current[2]:
+            previous["command"] = current[2]
         with authorize():
             change = dict(previous=previous, keys=sorted(keys), changed_at=datetime.now(UTC).isoformat(), **receipt)
             db.execute("""UPDATE discovery_settings SET period=%s,preferences=%s,revision=revision+1,

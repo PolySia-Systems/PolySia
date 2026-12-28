@@ -216,7 +216,11 @@ class PostgresTests(unittest.TestCase):
                 change = store.read_settings()["change"]
                 self.assertEqual(change["keys"], ["operations_refresh"])
                 store.update_settings(dict(revision=2,preferences=change["previous"]["preferences"]))
-                self.assertEqual(store.read_settings()["preferences"]["operations_refresh"],"normal")
+                recovered = store.read_settings()
+                self.assertEqual(recovered["preferences"]["operations_refresh"],"normal")
+                self.assertEqual(recovered["change"]["previous"]["command"],command)
+                self.assertEqual(recovered["change"]["previous"]["revision"],2)
+                self.assertNotIn("change", recovered["change"]["previous"])
             workspace = store.workspace()
             self.assertEqual(workspace["period"], "day")
             self.assertEqual([{k:s["evidence"][k] for k in first} for s in workspace["selections"]], [first])

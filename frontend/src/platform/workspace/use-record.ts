@@ -9,7 +9,8 @@ export function useRecord<T extends { revision: number; receipt?: string }>(
   fields: readonly (keyof T)[],
   send: (input: T, command: string) => Promise<T | void>,
   select: (data: ResearchWorkspace) => T | undefined,
-  read?: () => Promise<T>
+  read?: () => Promise<T>,
+  previous?: () => Promise<T | undefined>
 ) {
   const client = useQueryClient()
   const [edit, setEdit] = useState<{ base: T; typed: T }>()
@@ -60,6 +61,22 @@ export function useRecord<T extends { revision: number; receipt?: string }>(
             : "No matching change yet. The earlier request may still complete. Check again or retry these exact values on the same revision."
         )
         return
+      }
+      if (interrupted && !denied && previous && actual.revision === value.revision + 2) {
+        const prior = await previous()
+        if (
+          prior?.revision === value.revision + 1 &&
+          prior.receipt === command &&
+          fields.every((key) => prior[key] === value[key])
+        ) {
+          setPending(undefined)
+          setMessage(
+            "Your request was confirmed at revision " +
+              prior.revision +
+              ". A later edit is saved. Review both versions before changing your draft."
+          )
+          return
+        }
       }
       setPending(undefined)
       if (same && interrupted && "receipt" in value) {

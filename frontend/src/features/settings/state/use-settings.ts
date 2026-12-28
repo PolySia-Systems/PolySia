@@ -47,7 +47,13 @@ export function useDefaults(active: boolean) {
         publishPreferences(client, await saveOptions(settings(value), settings(current), command))
       ),
     options,
-    narrow.data ? read : undefined
+    narrow.data ? read : undefined,
+    async () => {
+      const { data, error } = await narrow.refetch()
+      if (error || !data) throw error
+      const prior = data.change?.previous
+      return prior && prior.revision + 1 === data.revision ? options(prior) : undefined
+    }
   )
   const blocked = disputedPreferences(client)
   const change = narrow.data?.revision === current.revision ? narrow.data.change : undefined
