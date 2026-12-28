@@ -220,7 +220,9 @@ def settings_recovery(db, confirmation=None):
     restore = change["previous"]["preferences"]
     if prior.revision+1!=revision or revision>=2147483647 or not valid(restore):
         raise ValueError("No compatible checkpoint")
-    changes = sorted(key for key in preferences.keys()|restore.keys() if preferences.get(key)!=restore.get(key))
+    absent = object()
+    changes = sorted(key for key in preferences.keys()|restore.keys()
+                     if preferences.get(key,absent)!=restore.get(key,absent))
     if prior.period!=period:
         changes.append("period")
     review = foundation.control_stamp(db,"settings-recovery",revision,[release,period,preferences,change])

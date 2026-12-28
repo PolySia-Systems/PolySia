@@ -219,11 +219,11 @@ class Archive(unittest.TestCase):
         with foundation.database() as db, db.transaction(force_rollback=True):
             previous = dict(period="day",revision=6,preferences=dict(DEFAULT_PREFERENCES,time_zone="Europe/Helsinki"))
             change = dict(previous=previous,keys=["operations_refresh"],changed_at="2026-12-28T00:00:00+00:00")
-            damaged = dict(previous["preferences"],operations_refresh="invalid")
+            damaged = dict(previous["preferences"],operations_refresh="invalid",discovery_layout=None)
             db.execute("UPDATE discovery_settings SET period='day',revision=7,preferences=%s,change_record=%s",
                        (Jsonb(damaged),Jsonb(change)))
             initial = owner.settings_recovery(db)
-            self.assertEqual(initial["replace"],["operations_refresh"])
+            self.assertEqual(initial["replace"],["discovery_layout","operations_refresh"])
             self.assertNotIn("invalid",json.dumps(initial))
             self.assertEqual(settings(db)["revision"],7)
             db.execute("UPDATE discovery_settings SET preferences=preferences-'time_zone'")
