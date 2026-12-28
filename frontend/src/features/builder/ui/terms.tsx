@@ -1,3 +1,4 @@
+import { Fragment } from "react"
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible"
 import { RuleSummary } from "./rules"
 import { formatDecimal } from "@/financial/decimal"
@@ -17,29 +18,59 @@ export function DraftReference({ id }: { id: string }) {
 export function DraftSummary({
   draft,
   mode = "draft",
+  compact = false,
 }: {
   draft: Draft
   mode?: "draft" | "live" | "shadow"
+  compact?: boolean
 }) {
+  const metrics = [
+    [
+      mode === "live" ? "Draft budget" : "Budget",
+      <strong
+        key="budget"
+        className={
+          mode === "draft"
+            ? compact
+              ? "text-base font-semibold"
+              : "text-xl font-semibold tracking-tight"
+            : ""
+        }
+      >
+        {draft.budget_usd || "—"} {mode === "shadow" ? "simulated USD" : "USD"}
+      </strong>,
+    ],
+    ["Max per buy", (draft.entry_usd || "—") + " USD"],
+    ["Copy size", sizeLabel(draft.sizing)],
+    ["Exit", exitLabel(draft)],
+  ] as const
   return (
     <>
       <div className="@container">
-        <dl className="grid grid-cols-1 @min-[18rem]:grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-4 gap-y-1.5 border-y py-3 [&>dt]:text-muted-foreground [&>dd]:font-medium @min-[18rem]:[&>dd]:text-end tabular-nums">
-          <dt>{mode === "live" ? "Draft budget" : "Budget"}</dt>
-          <dd>
-            <strong className={mode === "draft" ? "text-xl font-semibold tracking-tight" : ""}>
-              {draft.budget_usd || "—"} {mode === "shadow" ? "simulated USD" : "USD"}
-            </strong>
-          </dd>
-          <dt>Max per buy</dt>
-          <dd>{draft.entry_usd || "—"} USD</dd>
-          <dt>Copy size</dt>
-          <dd>{sizeLabel(draft.sizing)}</dd>
-          <dt>Exit</dt>
-          <dd>{exitLabel(draft)}</dd>
-        </dl>
+        {compact ? (
+          <dl className="grid grid-cols-1 @min-[25rem]:grid-cols-2 gap-x-4 gap-y-1.5 border-y py-1.5 tabular-nums">
+            {metrics.map(([label, value]) => (
+              <div
+                key={label}
+                className="flex items-baseline flex-wrap justify-between gap-x-2 gap-y-0.5 min-w-0"
+              >
+                <dt className="text-muted-foreground">{label}</dt>
+                <dd className="font-medium text-end min-w-0">{value}</dd>
+              </div>
+            ))}
+          </dl>
+        ) : (
+          <dl className="grid grid-cols-1 @min-[18rem]:grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-4 gap-y-1.5 border-y py-3 [&>dt]:text-muted-foreground [&>dd]:font-medium @min-[18rem]:[&>dd]:text-end tabular-nums">
+            {metrics.map(([label, value]) => (
+              <Fragment key={label}>
+                <dt>{label}</dt>
+                <dd>{value}</dd>
+              </Fragment>
+            ))}
+          </dl>
+        )}
       </div>
-      <RuleSummary value={draft.rules} />
+      <RuleSummary value={draft.rules} compact={compact} />
     </>
   )
 }

@@ -74,16 +74,16 @@ export const defaults: Rules = { version: 1, scope: "all", clock: "recorded" }
 const entries = <T extends object>(record: T) =>
   Object.entries(record) as [keyof T & string, T[keyof T]][]
 
-export function RuleSummary({ value: r }: { value?: Rules }) {
+export function RuleSummary({ value: r, compact = false }: { value?: Rules; compact?: boolean }) {
   if (!r) return null
   const timed = hasEntryWindow(r)
   return (
     <div
-      className="grid gap-1.5 text-sm wrap-anywhere tabular-nums"
+      className={"grid text-sm wrap-anywhere tabular-nums " + (compact ? "gap-1" : "gap-1.5")}
       aria-label="Entry and protection terms"
       role="group"
     >
-      <div className="grid gap-1 rounded-control bg-picked px-3 py-2">
+      <div className={"grid gap-1 rounded-control bg-picked px-3 " + (compact ? "py-1.5" : "py-2")}>
         <div className="flex items-baseline gap-2 justify-between text-primary">
           <strong>Entry window</strong>
           <strong className="text-end">

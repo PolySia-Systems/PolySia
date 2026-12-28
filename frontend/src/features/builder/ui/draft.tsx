@@ -55,7 +55,11 @@ export function DraftEditor({
     else if (!receipt && (base !== prior.base || prior.discard)) name.current?.focus()
   }, [base, discard, receipt])
   return (
-    <section className="grid min-w-0 border-t pt-3 gap-2 wrap-anywhere">
+    <section
+      className={
+        "grid min-w-0 border-t wrap-anywhere " + (s.rulesOpen ? "pt-2 gap-1.5" : "pt-3 gap-2")
+      }
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="flex items-center gap-2 text-base">
           <FileText aria-hidden className="size-4 shrink-0 text-primary" />{" "}
@@ -111,7 +115,7 @@ export function DraftEditor({
           s.preview()
         }}
       >
-        <FieldGroup className={s.rulesOpen ? "gap-2" : "gap-3"}>
+        <FieldGroup className={s.rulesOpen ? "gap-1.5" : "gap-3"}>
           <InputField
             label="Draft name"
             ref={name}
@@ -132,18 +136,29 @@ export function DraftEditor({
                 </div>
               )}
               <MarketLabel value={input.rules} market={s.request?.market} />
-              <DraftSummary draft={input} />
+              <DraftSummary draft={input} compact={s.rulesOpen} />
             </>
           )}
-          {s.rulesOpen && (
-            <p className="text-caption text-muted-foreground">
-              {needsSuppliedReplay(input) && "Supplied Replay only · "}Live off. Maximum debit
-              unavailable without a current quote.
-            </p>
-          )}
-          <Button variant={canPreview ? "default" : "outline"} type="submit" disabled={!canPreview}>
-            {s.previewing ? "Preparing preview…" : "Preview draft"}
-          </Button>
+          <div
+            className={
+              "grid items-center gap-2 " +
+              (s.rulesOpen ? "@min-[26rem]/field-group:grid-cols-[minmax(0,1fr)_auto]" : "")
+            }
+          >
+            {s.rulesOpen && (
+              <p className="text-caption text-muted-foreground">
+                {needsSuppliedReplay(input) && "Supplied Replay only · "}Live off. Maximum debit
+                unavailable without a current quote.
+              </p>
+            )}
+            <Button
+              variant={canPreview ? "default" : "outline"}
+              type="submit"
+              disabled={!canPreview}
+            >
+              {s.previewing ? "Preparing preview…" : "Preview draft"}
+            </Button>
+          </div>
           {current && !receipt && s.dirty && (
             <div className="bg-muted p-3 rounded-lg">
               <p className="font-medium">
