@@ -54,7 +54,14 @@ class Outstanding(Strict):
     reserve: Money
 
 
+class FillCallbacks(Strict):
+    """First and last observed native fills, measured from the same local handoff."""
+    first_us: Annotated[int, Field(ge=0)]
+    last_us: Annotated[int, Field(ge=0)]
+
+
 class CopySample(Strict):
+    fill_callbacks: FillCallbacks = Field(default=None, exclude_if=is_none)
     intent: Identifier
     leader: Address
     checks_us: Annotated[int, Field(ge=0)]

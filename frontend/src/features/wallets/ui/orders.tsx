@@ -158,6 +158,8 @@ function Timing({ order }: { order: Extract<OrderTerms, { status: string }> }) {
             {[
               ["Final checks to handoff", cue.native.checks_us],
               ["Handoff to acceptance", cue.native.accepted_us],
+              ["Handoff to first fill callback", cue.native.fill_callbacks?.first_us],
+              ["Handoff to last fill callback", cue.native.fill_callbacks?.last_us],
               ["Handoff to terminal update", cue.native.terminal_us],
             ].map(([label, elapsed]) => (
               <div key={String(label)}>
@@ -173,7 +175,10 @@ function Timing({ order }: { order: Extract<OrderTerms, { status: string }> }) {
                 )}
               </div>
             ))}
-            <p>Acceptance and completion share the same starting point. Their times overlap.</p>
+            <p>
+              All callback times start at handoff and overlap. A native fill still requires
+              independent settlement.
+            </p>
           </div>
         )}
         <p>

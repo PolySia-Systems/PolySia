@@ -90,7 +90,6 @@ export function useOverview() {
     !control.isPaused
       ? control.data
       : undefined
-  const known = online && !attention.isError && !attention.isPaused
   const scans =
     online &&
     scansCurrent &&
@@ -107,7 +106,7 @@ export function useOverview() {
     alerts,
     scans,
     session,
-    connections: known ? attention.data?.snapshot?.connections : undefined,
+    connections: record?.snapshot?.connections,
     async refresh() {
       const tasks = [attention.refetch(), status.refetch(), supervised.refetch()]
       if (attention.isError) await Promise.all([...tasks, control.refetch()])

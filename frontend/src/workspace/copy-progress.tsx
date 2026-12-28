@@ -9,8 +9,7 @@ import {
 import { utc } from "@/platform/format/time"
 import { useSession } from "@/platform/preferences/session"
 
-export function CopyProgress({ work }: { work: AccountWork }) {
-  const sample = work.recent
+export function CopyProgress({ work, summary = false }: { work: AccountWork; summary?: boolean }) {
   return (
     <div className="grid gap-1 text-sm tabular-nums wrap-anywhere">
       <p>
@@ -32,6 +31,15 @@ export function CopyProgress({ work }: { work: AccountWork }) {
       ) : work.status === "paused" ? (
         <p>Entries paused. Check exit authority separately.</p>
       ) : null}
+      {!summary && <CopyTiming work={work} />}
+    </div>
+  )
+}
+
+export function CopyTiming({ work }: { work: AccountWork }) {
+  const sample = work.recent
+  return (
+    <div className="grid gap-1 tabular-nums wrap-anywhere">
       {sample ? (
         <Collapsible>
           <CollapsibleTrigger>
@@ -45,8 +53,9 @@ export function CopyProgress({ work }: { work: AccountWork }) {
             </p>
             <p>
               Last 256 journal events across the installation. Only completed native reports for the
-              same permission, leader, strategy, route, release, side, asset, signed amount and
-              quoted depth with measured acceptance. Skips and lost replies have no sample.
+              same permission, leader, strategy, route, release, side, asset, signed amount, size,
+              price limit, quote and depth with measured acceptance. Skips and lost replies have no
+              sample.
             </p>
             <p>
               Latest intent <bdi>{sample.intent}</bdi> · Leader to observation{" "}
@@ -56,8 +65,15 @@ export function CopyProgress({ work }: { work: AccountWork }) {
             <p>
               Latest receipt · Leader <bdi>{sample.leader}</bdi>. Local checks {sample.checks_us}{" "}
               µs. From native handoff to acceptance {sample.accepted_us} µs and to terminal callback{" "}
-              {sample.terminal_us} µs. Both intervals start at handoff. The outbound instant is
-              unverified.
+              {sample.terminal_us} µs.
+              {sample.fill_callbacks && (
+                <>
+                  {" "}
+                  First fill callback {sample.fill_callbacks.first_us} µs · Last fill callback{" "}
+                  {sample.fill_callbacks.last_us} µs.
+                </>
+              )}{" "}
+              Callback times overlap and start at handoff. Physical outbound time is unverified.
             </p>
           </CollapsibleContent>
         </Collapsible>

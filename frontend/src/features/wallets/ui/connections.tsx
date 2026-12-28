@@ -351,7 +351,12 @@ function Cash({
           <span className="text-lg font-medium text-muted-foreground">pUSD</span>
         </div>
       )}
-      {held?.portfolio_usdc != null && <p>Portfolio value · {held.portfolio_usdc} USDC</p>}
+      {held?.portfolio_usdc != null && (
+        <p>
+          Provider position value · {held.portfolio_usdc} USDC. Inactive markets or combinations may
+          be missing. Full equity is unverified.
+        </p>
+      )}
       {cash?.closed_only === null && <p>Trading restrictions unavailable. Trading is off.</p>}
       {cash?.closed_only === false && cash.coverage === "complete" && available != null && (
         <p className="text-caption">

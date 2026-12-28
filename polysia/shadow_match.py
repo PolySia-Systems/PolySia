@@ -102,6 +102,9 @@ class ImmediateOrders(QuoteOrders):
     def capture(self, event):
         """Snapshot the native IOC before node shutdown. Accounting still needs independent readback."""
         order = self.cache.order(event.client_order_id)
+        if order and isinstance(event,OrderFilled) and event.instrument_id==self.instrument.id:
+            self.final.observe_fill(str(event.client_order_id),str(event.instrument_id),
+                                    str(event.venue_order_id),str(event.trade_id))
         if not order or order.status not in (OrderStatus.FILLED, OrderStatus.CANCELED):
             return
         venue = order.venue_order_id

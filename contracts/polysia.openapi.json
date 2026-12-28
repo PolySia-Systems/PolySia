@@ -3700,6 +3700,9 @@
             "title": "Count",
             "type": "integer"
           },
+          "fill_callbacks": {
+            "$ref": "#/components/schemas/FillCallbacks"
+          },
           "first": {
             "format": "date-time",
             "title": "First",
@@ -5947,6 +5950,28 @@
         "title": "Fill",
         "type": "object"
       },
+      "FillCallbacks": {
+        "additionalProperties": false,
+        "description": "First and last observed native fills, measured from the same local handoff.",
+        "properties": {
+          "first_us": {
+            "minimum": 0.0,
+            "title": "First Us",
+            "type": "integer"
+          },
+          "last_us": {
+            "minimum": 0.0,
+            "title": "Last Us",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "first_us",
+          "last_us"
+        ],
+        "title": "FillCallbacks",
+        "type": "object"
+      },
       "FixedPlan": {
         "additionalProperties": false,
         "properties": {
@@ -8003,6 +8028,9 @@
             "minimum": 0.0,
             "title": "Checks Us",
             "type": "integer"
+          },
+          "fill_callbacks": {
+            "$ref": "#/components/schemas/FillCallbacks"
           },
           "terminal_us": {
             "minimum": 0.0,

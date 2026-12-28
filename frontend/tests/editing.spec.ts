@@ -956,6 +956,7 @@ test("statement continues position and signer pages independently", async ({ pag
     shares: null,
     price: null,
   }
+  let damage: "lineage" | "total" | undefined
   let interruptPeriod = false
   let cashOnly = false
   let roundTrip = false
@@ -1084,9 +1085,16 @@ test("statement continues position and signer pages independently", async ({ pag
           complete: false,
           records: 1,
           corrections: 0,
-          entries: [{ version: 1, current: true, observed, event: movement }],
+          entries: [
+            { version: damage === "lineage" ? 2 : 1, current: true, observed, event: movement },
+          ],
           totals: [
-            { kind: movement.kind, side: null, records: 1, amount_usdc: movement.amount_usdc },
+            {
+              kind: movement.kind,
+              side: null,
+              records: 1,
+              amount_usdc: damage === "total" ? "-0.123456789012345679" : movement.amount_usdc,
+            },
           ],
         },
       },
@@ -1281,8 +1289,18 @@ test("statement continues position and signer pages independently", async ({ pag
   await expect(statement).toContainText("Wallet activity")
   const details = page.getByText("Review and download an activity period", { exact: true })
   await details.click()
+  for (const defect of ["lineage", "total"] as const) {
+    damage = defect
+    const reply = page.waitForResponse("**/api/activity-period")
+    await button(page, "Review period").click()
+    await reply
+    await expect(statement).toContainText("No file created")
+    await expect(button(page, "Download reviewed period")).toHaveCount(0)
+  }
+  damage = undefined
   await button(page, "Review period").click()
   await expect(statement).toContainText("Partial coverage · continuing")
+  await button(page, "Download reviewed period").press("Enter")
   await expect(statement).toContainText(
     "live · 3 verified legs · Settled cash -2.03 pUSD · Fees 0.03 pUSD"
   )
@@ -1332,6 +1350,7 @@ test("statement continues position and signer pages independently", async ({ pag
   await button(page, "Review period").click()
   await expect(statement).toContainText("Period checked.")
   interruptPeriod = true
+  await button(page, "Download reviewed period").click()
   await button(page, "Download period JSON").click()
   await expect(statement).toContainText("No file created")
   expect(files).toBe(0)
@@ -1339,6 +1358,7 @@ test("statement continues position and signer pages independently", async ({ pag
   cashOnly = true
   await button(page, "Review period").click()
   await expect(statement).toContainText("Cash income after external flows · 2 USDC")
+  await button(page, "Download reviewed period").click()
   for (const format of ["JSON", "CSV"]) {
     const file = page.waitForEvent("download")
     await button(page, "Download period " + format).click()
@@ -1374,6 +1394,7 @@ test("statement continues position and signer pages independently", async ({ pag
       await button(page, "Review period").click()
       await expect(statement).toContainText("Period checked.")
       await expect(statement.getByText(/Realized 0.28 pUSD/)).toHaveCount(extra ? 0 : 1)
+      await button(page, "Download reviewed period").click()
     }
   }
   roundTrip = false

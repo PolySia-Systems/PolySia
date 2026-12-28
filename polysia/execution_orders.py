@@ -541,6 +541,7 @@ class DisputedReport(Strict):
 
 class NativeElapsed(Strict):
     """Microsecond offsets from one process clock. No wall-clock subtraction."""
+    fill_callbacks: access.FillCallbacks = Field(default=None, exclude_if=is_none)
     checks_us: Annotated[int, Field(ge=0)]
     accepted_us: Annotated[int, Field(ge=0)] | None
     terminal_us: Annotated[int, Field(ge=0)]
@@ -718,11 +719,13 @@ def copy_sample(rows, grant, operation):
         order, venue = approval["order"], approval["venue"]
         book, signal = order["book"],venue["signal"]
         key = (approval["draft"],signal["leader"],venue["route"],order["asset"],order["side"],
-               order["signed"],book["bid_size"],book["ask_size"],order["protocol"])
+               order["signed"],order["size"],order["limit"],book["bid"],book["ask"],
+               book["bid_size"],book["ask_size"],order["protocol"])
         if cohort is None:
             cohort = key
             age = signal["received_ms"]-signal["source_ms"]
             sample = dict(intent=identity,leader=signal["leader"],latest=at.isoformat(),
+                          **({"fill_callbacks":timing.fill_callbacks} if timing.fill_callbacks else {}),
                           checks_us=timing.checks_us,accepted_us=timing.accepted_us,terminal_us=timing.terminal_us,
                           side=order["side"],asset=order["asset"],
                           observation_ms=age if age>=0 else None)
@@ -912,6 +915,28 @@ class NativeAdmission(orders.ImmediateAdmission):
     # Keep offsets only with an original terminal callback. No new journal
     # write, RPC, timer or estimate for an interrupted or recovered stream.
     checking = handed = accepted_at = finished = None
+    callbacks = None
+
+    def observe_fill(self, identity, instrument, venue, trade):
+        # Record only local receipt. Never use an offset to authorize or settle a fill.
+        if self.handed is None or self.finished is not None:
+            return
+        if self.callbacks is None:
+            self.callbacks = {}
+        if len(self.callbacks)<128:
+            self.callbacks.setdefault((identity,instrument,venue,trade),monotonic_ns())
+
+    def fill_offsets(self, identity, instrument, venue, fills):
+        if not self.callbacks or not fills or len(fills)!=len(self.callbacks):
+            return {}
+        keys = {(identity,instrument,venue,f["trade_id"]) for f in fills}
+        if self.callbacks.keys()!=keys:
+            return {}
+        times = self.callbacks.values()
+        if not self.handed<=min(times)<=max(times)<=self.finished:
+            return {}
+        return {"fill_callbacks":dict(first_us=(min(times)-self.handed)//1000,
+                                      last_us=(max(times)-self.handed)//1000)}
 
     def authorize(self, *args, **kwargs):
         self.checking = monotonic_ns()
@@ -937,7 +962,8 @@ class NativeAdmission(orders.ImmediateAdmission):
             if (self.handed>=self.checking and elapsed>=0 and (accepted is None or 0<=accepted<=elapsed)
                     and not result.get("recovered")):
                 result = dict(result,elapsed=dict(checks_us=(self.handed-self.checking)//1000,
-                                                  accepted_us=accepted,terminal_us=elapsed))
+                                                  accepted_us=accepted,terminal_us=elapsed,
+                                                  **self.fill_offsets(identity,instrument,venue,result["fills"])))
         self._persist(identity, instrument, venue, result)
 
     def _persist(self, identity, instrument, venue, result):

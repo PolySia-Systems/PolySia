@@ -246,6 +246,8 @@ export function useAccount(lifetime: string, row: api.Access, enabled: boolean) 
     if (enabled && current && !query.error && !blocked) return query.data
   }
   return {
+    signer: row.signer,
+    grant: row.operation,
     blocked: enabled && blocked,
     retryAccess: () => retry((n) => n + 1),
     returned,

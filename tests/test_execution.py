@@ -1336,6 +1336,10 @@ class Execution(TestCase):
                 self.assertGreater(timing.native.checks_us,0)
                 self.assertGreaterEqual(timing.native.terminal_us,timing.native.accepted_us)
                 self.assertEqual(timing.native.model_dump(),native["result"]["elapsed"])
+                callbacks = timing.native.fill_callbacks
+                self.assertIsNotNone(callbacks)
+                self.assertEqual(callbacks.first_us,callbacks.last_us)
+                self.assertLessEqual(callbacks.last_us,timing.native.terminal_us)
                 if copy:
                     at, = db.execute("SELECT booked_at FROM execution_events WHERE reference=%s",
                                      ("native:"+intent,)).fetchone()
@@ -1344,6 +1348,18 @@ class Execution(TestCase):
                     self.assertEqual((measured.intent,measured.count,measured.p95_us),(intent,1,None))
                     self.assertEqual(int(measured.median_us),timing.native.accepted_us)
                     self.assertEqual(measured.leader,self.leader)
+                    self.assertEqual(measured.fill_callbacks,callbacks)
+                    gate=desk.NativeAdmission(peer,subject,instruction,approved)
+                    gate.handed=1_000_000
+                    with patch("polysia.execution_orders.monotonic_ns",side_effect=[1_100_000,1_150_000,1_500_000]):
+                        for trade_key in ("a","a","b"):
+                            gate.observe_fill(intent,"instrument","venue",trade_key)
+                    gate.finished=1_700_000
+                    fills=[dict(trade_id=k) for k in ("b","a")]
+                    self.assertEqual(gate.fill_offsets(intent,"instrument","venue",fills),
+                                     {"fill_callbacks":{"first_us":100,"last_us":500}})
+                    self.assertEqual(gate.fill_offsets(intent,"instrument","other",fills),{})
+                    self.assertEqual(gate.fill_offsets(intent,"instrument","venue",fills[:1]),{})
                     self.assertEqual((measured.checks_us,measured.accepted_us,measured.terminal_us),
                                      (timing.native.checks_us,timing.native.accepted_us,timing.native.terminal_us))
                     self.assertEqual(measured.observation_ms,signal["received_ms"]-signal["source_ms"])

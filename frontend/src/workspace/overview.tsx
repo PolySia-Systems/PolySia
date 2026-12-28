@@ -1,4 +1,5 @@
-import { CopyProgress } from "./copy-progress"
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
+import { CopyProgress, CopyTiming } from "./copy-progress"
 import type { AccountWork } from "@/platform/preferences/attention"
 import { TradingWallet } from "@/components/trading-wallet"
 import { Alert } from "@/components/ui/alert"
@@ -19,7 +20,15 @@ type Selection = {
 }
 type Account = NonNullable<ReturnType<typeof useOverviewAccounts>["row"]>
 
-function Funds({ lifetime, row }: { lifetime: string; row: Account }) {
+function Funds({
+  lifetime,
+  row,
+  restricted,
+}: {
+  lifetime: string
+  row: Account
+  restricted: boolean
+}) {
   const { cash, held, checking, blocked } = useOverviewFunds(lifetime, row)
   if (blocked) return <p role="alert">Access changed. Verify this account before continuing.</p>
   const value = (n: string | null | undefined, currency: string) =>
@@ -28,14 +37,12 @@ function Funds({ lifetime, row }: { lifetime: string; row: Account }) {
     <div className="grid gap-1">
       <dl className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))] tabular-nums">
         <div>
-          <dt>Cash</dt>
+          <dt>Cash balance</dt>
           <dd className="font-semibold">{value(cash?.balance, "pUSD")}</dd>
         </div>
         <div>
-          <dt>{cash?.order_limits ? "Available for debits" : "After open orders"}</dt>
-          <dd className="font-semibold">
-            {value(cash?.order_limits?.available ?? cash?.available, "pUSD")}
-          </dd>
+          <dt>Available for debits</dt>
+          <dd>{restricted ? "Withheld" : value(cash?.order_limits?.available, "pUSD")}</dd>
         </div>
         <div>
           <dt>Open buy commitments</dt>
@@ -54,6 +61,9 @@ function Funds({ lifetime, row }: { lifetime: string; row: Account }) {
           <dd>{value(held?.portfolio_usdc, "USDC")}</dd>
         </div>
       </dl>
+      {cash && !cash.order_limits && cash.available != null && (
+        <p>After open buys {value(cash.available, "pUSD")} · Local debit capacity unverified.</p>
+      )}
       {cash?.order_limits && (
         <p>
           Local commitments {cash.order_limits.unposted} pUSD · Mandate ceiling before installation
@@ -73,9 +83,11 @@ function Funds({ lifetime, row }: { lifetime: string; row: Account }) {
             Positions {utc(held.observed)} · {held.coverage}.{" "}
           </>
         )}
-        {cash?.available == null
-          ? "Check wallet-wide orders, holds and allowances. "
-          : "Each order still needs a price and fee check. "}
+        {restricted
+          ? "Trading capacity is withheld until restrictions and obligations are verified. "
+          : cash?.available == null
+            ? "Check wallet-wide orders, holds and allowances. "
+            : "Each order still needs a price and fee check. "}
         {cash?.closed_only && "Closing only. "}
         {held?.portfolio_usdc != null &&
           "Provider valuation may omit inactive markets or combinations. Full equity is unverified."}
@@ -84,7 +96,13 @@ function Funds({ lifetime, row }: { lifetime: string; row: Account }) {
   )
 }
 
-function AccountSummary({ selected, select, open, work }: Selection & { work: AccountWork[] }) {
+function AccountSummary({
+  selected,
+  select,
+  open,
+  work,
+  restricted,
+}: Selection & { work: AccountWork[]; restricted: boolean }) {
   const { scope, row, readable } = useOverviewAccounts(selected)
   const activity =
     row && readable
@@ -114,11 +132,14 @@ function AccountSummary({ selected, select, open, work }: Selection & { work: Ac
             </Button>
           </div>
           {activity ? (
-            <CopyProgress work={activity} />
+            <CopyProgress work={activity} summary />
           ) : (
             readable && <p>Copy activity unverified. Check the account before acting.</p>
           )}
-          {readable && <Funds key={row.session} lifetime={scope.lifetime} row={row} />}
+          {readable && (
+            <Funds key={row.session} lifetime={scope.lifetime} row={row} restricted={restricted} />
+          )}
+          {activity && <CopyTiming key={row.session} work={activity} />}
         </>
       ) : (
         <p>Select a wallet to check its balances and commitments.</p>
@@ -151,6 +172,7 @@ export function Overview({
   const summary = record?.snapshot
   const state = summary?.restriction ?? fallback?.state
   const item = summary?.priority
+  const urgent = !!record?.pending || pendingUnverified
   return (
     <section aria-label="Owner overview" className="grid gap-2 border-b pb-3 text-sm wrap-anywhere">
       <div className="flex flex-wrap gap-x-4 gap-y-1 items-baseline">
@@ -168,6 +190,50 @@ export function Overview({
         <span>
           Installation {session.target?.slice(-8)} · v{session.version}
         </span>
+      </div>
+      {urgent && (
+        <section aria-label="Order requiring attention" className="grid gap-1">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <p role="alert" className="font-medium">
+              {pendingUnverified ? (
+                "An earlier order was unresolved. Current status unknown."
+              ) : (
+                <>
+                  Unresolved order
+                  {item && (
+                    <>
+                      {" "}
+                      · {item.status} ·{" "}
+                      <strong className="tabular-nums">{item.reserve} pUSD</strong> reserved
+                    </>
+                  )}
+                  . It may still fill.
+                </>
+              )}
+            </p>
+            <a {...accounts(item?.intent)}>Inspect obligations</a>
+          </div>
+          {item && (
+            <Collapsible key={item.intent}>
+              <CollapsibleTrigger className="max-w-full">
+                {selection.selected
+                  ? selection.selected === item.wallet
+                    ? "Selected wallet"
+                    : "Another wallet"
+                  : "Order wallet"}{" "}
+                · <bdi>{item.wallet}</bdi>
+              </CollapsibleTrigger>
+              <CollapsibleContent>
+                <p>
+                  Intent <bdi>{item.intent}</bdi> · The reserve belongs to this instruction only.
+                  Open orders alone cannot establish spendable cash.
+                </p>
+              </CollapsibleContent>
+            </Collapsible>
+          )}
+        </section>
+      )}
+      <div className="flex flex-wrap gap-x-3 items-center">
         {summary && (
           <span>As of {utc(summary.observed)} · Separate trading permission required</span>
         )}
@@ -194,25 +260,17 @@ export function Overview({
           </>
         )}
       </p>
-      {pendingUnverified && (
-        <p role="alert">
-          An earlier order was unresolved. Current status unknown. Check obligations before acting
-          again.
-        </p>
+      {!!connections && (
+        <AccountSummary
+          {...selection}
+          work={summary?.work ?? []}
+          restricted={
+            !summary ||
+            state !== "open" ||
+            (urgent && (!item || item.wallet === selection.selected))
+          }
+        />
       )}
-      {record?.pending && (
-        <p role="alert" className="font-medium">
-          Unresolved order · Check before acting again.{" "}
-          {item && (
-            <>
-              {item.status} · {item.reserve} pUSD reserved for this instruction · Wallet{" "}
-              <bdi>{item.wallet}</bdi> · Intent <bdi>{item.intent}</bdi> An earlier order may still
-              fill. Open orders alone cannot establish spendable cash.
-            </>
-          )}
-        </p>
-      )}
-      {!!connections && <AccountSummary {...selection} work={summary?.work ?? []} />}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           {summary && (
@@ -232,9 +290,7 @@ export function Overview({
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <a {...accounts(item?.intent)}>
-            {record?.pending || pendingUnverified ? "Inspect obligations" : "Account access"}
-          </a>
+          {!urgent && <a {...accounts()}>Account access</a>}
           <a {...operations}>Controls and alerts</a>
           <Button variant="ghost" disabled={checking} onClick={() => void refresh()}>
             Refresh overview

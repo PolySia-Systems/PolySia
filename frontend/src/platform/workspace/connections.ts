@@ -10,7 +10,7 @@ import {
 import type { AccountSectionData, Decision, Access } from "@/generated/api/types.gen"
 import { policy, ReadError, UnverifiedScope } from "@/platform/transport/client"
 import { snapshot } from "@/platform/transport/session"
-import { instant, displayDeadline } from "@/domain/instant"
+import { instant, displayDeadline, validFillClock } from "@/domain/instant"
 import { scaled, sourceUnit, signedScale } from "@/domain/amounts"
 
 export type { Access, Decision }
@@ -109,8 +109,8 @@ export async function period(
         signedScale(cash.change_usdc) - signedScale(cash.external_usdc) === scaled(cash.income_usdc)
     )
   }
-  const live = new Set<string>()
-  const revisions = new Set<string>()
+  const versions = new Map<string, number>()
+  const totals = new Map<string, { records: number; amount: bigint | null }>()
   for (const entry of entries) {
     const stamp = instant(entry.event.occurred),
       at = instant(entry.observed)
@@ -121,14 +121,38 @@ export async function period(
         at !== undefined &&
         at <= observed
     )
-    const ref = entry.event.reference
-    if (entry.current) live.add(ref)
-    verify(live.has(ref))
-    revisions.add(ref + "/" + entry.version)
+    const { reference, kind, side, amount_usdc: amount } = entry.event
+    const newer = versions.get(reference)
+    verify(
+      entry.current === (newer === undefined) &&
+        (newer === undefined || entry.version === newer - 1)
+    )
+    versions.set(reference, entry.version)
+    if (entry.current) {
+      const key = JSON.stringify([kind, side])
+      const total = totals.get(key) ?? { records: 0, amount: 0n }
+      total.records++
+      total.amount =
+        amount === null || total.amount === null ? null : total.amount + signedScale(amount)
+      totals.set(key, total)
+    }
+  }
+  for (const { kind, side, records, amount_usdc } of report.totals) {
+    const key = JSON.stringify([kind, side])
+    const total = totals.get(key)
+    verify(
+      total &&
+        total.records === records &&
+        total.amount === (amount_usdc === null ? null : signedScale(amount_usdc))
+    )
+    totals.delete(key)
   }
   const until = displayDeadline(started, verified, expires, observed)
   verify(
-    live.size === report.records && revisions.size === entries.length && performance.now() < until
+    versions.size === report.records &&
+      [...versions.values()].every((version) => version === 1) &&
+      !totals.size &&
+      performance.now() < until
   )
   return { data, until }
 }
@@ -155,7 +179,8 @@ export async function outstanding(signal: AbortSignal) {
     const sample = row.recent
     if (sample)
       verify(
-        Number.isFinite(Date.parse(sample.first)) &&
+        validFillClock(sample) &&
+          Number.isFinite(Date.parse(sample.first)) &&
           sample.accepted_us <= sample.terminal_us &&
           (sample.count !== 1 || Number(sample.median_us) === sample.accepted_us) &&
           Date.parse(sample.latest) >= Date.parse(sample.first) &&

@@ -333,6 +333,11 @@ export function Statement({ facts, ref }: { facts: Facts; ref: Ref<(view: Invent
     const report = {
       version: 2,
       wallet: section.wallet,
+      installation: section.lifetime,
+      revision: section.revision,
+      signer: facts.signer,
+      grant: facts.grant,
+      filter: search,
       source:
         view === "trades" ? "Polymarket CLOB · current signer" : "Polymarket Data API · wallet",
       view,
@@ -347,6 +352,7 @@ export function Statement({ facts, ref }: { facts: Facts; ref: Ref<(view: Invent
         ? {
             coverage: past.activity_window.reason,
             cutoff: past.activity_window.through,
+            snapshot: past.activity_window.snapshot,
             pageCorrections: past.activity_window.changes,
           }
         : {}),

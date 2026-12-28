@@ -26,6 +26,26 @@ export function validZone(timeZone: string) {
   }
 }
 
+// Optional on historical receipts. Never compare callback offsets to the device clock.
+export function validFillClock({
+  fill_callbacks: fills,
+  terminal_us: terminal,
+}: {
+  fill_callbacks?: { first_us: number; last_us: number }
+  terminal_us: number
+}) {
+  return (
+    Number.isSafeInteger(terminal) &&
+    terminal >= 0 &&
+    (!fills ||
+      (Number.isSafeInteger(fills.first_us) &&
+        Number.isSafeInteger(fills.last_us) &&
+        fills.first_us >= 0 &&
+        fills.first_us <= fills.last_us &&
+        fills.last_us <= terminal))
+  )
+}
+
 // Start before transport and round down. Neither a rerender nor a calendar adjustment
 // can extend the grant or the independent 30-second freshness window.
 export function displayDeadline(
