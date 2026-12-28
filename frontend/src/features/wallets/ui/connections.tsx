@@ -59,9 +59,10 @@ function ExistingAccount({ connection, adding }: { connection: Connection; addin
       {row && remove && (
         <div className="grid gap-2">
           <p>
-            Remove {row.label} and local access? This clears private readings. Financial records
-            stay for recovery. Open orders may still fill. Your Polymarket account, upstream
-            permissions and other installations are unchanged.
+            Remove {row.label} and local access? Download any needed activity period before removal.
+            This clears private readings and their local history. Reconnection can leave coverage
+            gaps. Financial records stay for recovery. Open orders may still fill. Your Polymarket
+            account, upstream permissions and other installations are unchanged.
           </p>
           <div className="flex gap-2">
             <Button variant="outline" onClick={() => confirm(false)}>

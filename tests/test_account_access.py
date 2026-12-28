@@ -372,6 +372,20 @@ class InstalledOwner(TestCase):
     def change(self, row, action):
         return self.client.post("/api/connection", json=dict(self.subject(row), operation=row["operation"], action=action))
 
+    def test_commit_denial_clears_the_session_and_leaves_no_grant(self):
+        from polysia.api import accounts,owner
+        from tests.account_peer import B
+        check = accounts.owner_commit
+        def revoked(request,**kw):
+            owner.issue(self.app.state.owner.directory,reset=True)
+            return check(request,**kw)
+        with patch.object(accounts,"owner_commit",revoked):
+            self.add(B,403)
+        self.assertFalse(self.peer._grants)
+        with connect() as db:
+            self.assertIsNone(db.execute("SELECT 1 FROM account_access WHERE actor=%s",
+                                         (self.peer.actor,)).fetchone())
+
     def test_older_archive_never_revives_replaced_removed_or_later_accounts(self):
         from tests.account_peer import B
         from tests.recovery_fixture import recover_account_snapshot
@@ -507,7 +521,11 @@ class InstalledOwner(TestCase):
                 db.execute("INSERT INTO execution_intents VALUES(%s,%s,NULL,%s,%s,4,%s)",
                            (identity, wallet, instruction, status, Jsonb(approved)))
         self.assertEqual(len(self.directory()["outstanding"]), 2)
-        self.assertEqual(self.client.get("/api/order-attention").json(),{"pending":True})
+        overview = self.client.get("/api/order-attention").json()
+        self.assertTrue(overview["pending"])
+        self.assertEqual(overview["snapshot"]["priority"],dict(wallet=wallet,intent=keys["uncertain"],
+                         status="uncertain",reserve="4.000000"))
+        self.assertEqual(overview["snapshot"]["connections"],2)
         self.assertEqual(self.change(first, "remove").status_code, 200)
         directory = self.directory()
         self.assertEqual(directory["accounts"], [other])
@@ -515,7 +533,7 @@ class InstalledOwner(TestCase):
                                                          status="uncertain",reserve="4.000000")])
         self.assertNotIn(first["session"], self.peer._grants)
         self.assertIn(other["session"], self.peer._grants)
-        self.assertEqual(self.client.get("/api/order-attention").json(),{"pending":True})
+        self.assertEqual(self.client.get("/api/order-attention").json()["pending"],True)
         self.add(wallet)
         self.assertEqual(self.directory()["outstanding"], directory["outstanding"])
         with connect() as db:
@@ -564,7 +582,7 @@ class InstalledOwner(TestCase):
         self.assertEqual(receipt["permission"]["mandate"],alternate["permission"]["mandate"])
         self.assertNotEqual(receipt["reference"],alternate["reference"])
         self.assertEqual(self.directory()["order_reviews"],[])
-        self.assertEqual(self.client.get("/api/order-attention").json(),{"pending":False})
+        self.assertEqual(self.client.get("/api/order-attention").json()["pending"],False)
         confirmation = dict(plan=plan,reference=receipt["reference"],mandate=receipt["permission"]["mandate"],request=ref())
         def result():
             return self.client.post("/api/allocation-result",json=plan["subject"])
@@ -1250,6 +1268,16 @@ class InstalledOwner(TestCase):
         self.assertEqual(lines, both)
         self.assertEqual((window.reason, window.records, window.corrections), ("terminal", 2, 1))
         edit, = window.changes
+        period = ledger.PeriodRequest(operation=row["operation"],snapshot=state.snapshot,
+            start=state.end,end=state.end+1,search="REDEEM")
+        with connect() as db:
+            report = ledger.period_report(db,state,period)
+            self.assertEqual((report.records,report.corrections,len(report.entries)),(2,1,3))
+            self.assertEqual(report.totals[0].amount_usdc,"2.01")
+            prior = period.model_copy(update=dict(start=state.end-1,end=state.end))
+            self.assertEqual(ledger.period_report(db,state,prior).entries,[])
+            with self.assertRaises(ledger.WorkspaceError):
+                ledger.period_report(db,state,period.model_copy(update=dict(operation=str(uuid4()))))
         self.assertEqual((edit.prior.reference, edit.prior.amount_usdc, edit.current.amount_usdc),
                          (legacy.reference, "2", "2.01"))
         for unclear in ([redeem(None, "Yes", "5")], [redeem(1, "Changed", "7")],

@@ -206,7 +206,13 @@ class PostgresTests(unittest.TestCase):
                 current = store.read_settings()
                 self.assertEqual(current["change"]["previous"]["period"], "week")
                 self.assertEqual(store.update_settings(dict(revision=1,period="day"))["revision"], 1)
-                store.update_settings(dict(revision=1,preferences={"operations_refresh":"reduced"}))
+                command = str(uuid4())
+                patch_values = dict(revision=1,preferences={"operations_refresh":"reduced"})
+                store.update_settings(dict(patch_values,command=command))
+                for identity in (command,str(uuid4())):
+                    with self.assertRaises(WorkspaceError):
+                        store.update_settings(dict(patch_values,command=identity))
+                self.assertEqual(store.read_settings()["command"],command)
                 change = store.read_settings()["change"]
                 self.assertEqual(change["keys"], ["operations_refresh"])
                 store.update_settings(dict(revision=2,preferences=change["previous"]["preferences"]))

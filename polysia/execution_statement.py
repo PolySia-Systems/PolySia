@@ -341,6 +341,81 @@ def apply_batch(db, batch):
         state.cursor, state.visited, state.witness = None, [], None
 
 
+class PeriodRequest(Strict):
+    operation: Identifier
+    snapshot: Identifier
+    start: Annotated[int, Field(ge=1,le=253402300799)]
+    end: Annotated[int, Field(ge=2,le=253402300799)]
+    search: Annotated[str, Field(max_length=64)]
+
+
+class PeriodEntry(Strict):
+    version: Annotated[int, Field(ge=1)]
+    observed: Instant
+    current: bool
+    event: Movement
+
+
+class ActivityTotal(Strict):
+    kind: Text
+    side: Literal["BUY","SELL"] | None
+    records: int
+    amount_usdc: Exact | None
+
+
+class ActivityPeriod(Strict):
+    interval: PeriodRequest
+    through: Instant
+    observed: Instant
+    reason: Reason
+    complete: bool
+    records: int
+    corrections: int
+    entries: Annotated[list[PeriodEntry], Field(max_length=512)]
+    totals: list[ActivityTotal]
+
+
+def period_report(db, state, interval):
+    """One indexed grant and cutoff. Never join signer trades or sum superseded versions."""
+    from decimal import localcontext
+    if (interval.operation!=state.origin or interval.snapshot!=state.snapshot
+            or not 0 < interval.end-interval.start <= 31*86400 or interval.end>state.end+1):
+        reject()
+    rows = db.execute("""SELECT reference,version,observed,current,event FROM account_history
+        WHERE origin=%s AND occurred>=%s AND occurred<%s
+        ORDER BY occurred DESC,reference,version DESC LIMIT 513""",
+        (state.origin,interval.start,interval.end)).fetchall()
+    if len(rows)>512:
+        raise WorkspaceError(Failure.CONFLICT, "More than 512 activity versions. Choose a shorter period.")
+    versions, entries, matched = {}, [], set()
+    groups = defaultdict(list)
+    needle = interval.search.strip().casefold()
+    for reference, version, observed, current, raw in rows:
+        event = Movement.model_validate(raw)
+        if (reference!=event.reference or not interval.start<=epoch(event.occurred)<interval.end
+                or current!=(reference not in versions) or versions.get(reference,version)!=version):
+            reject()
+        versions[reference]=version-1
+        if current and any(needle in (value or "").casefold() for value in (
+                event.market,event.kind,event.asset,event.side,event.transaction,event.condition,
+                event.outcome,event.occurred)):
+            matched.add(reference)
+            groups[event.kind,event.side].append(event.amount_usdc)
+        if reference in matched:
+            entries.append(PeriodEntry(version=version,observed=stamp(observed),current=current,event=event))
+    if any(versions.values()):
+        reject()
+    totals = []
+    with localcontext() as precision:
+        precision.prec = 48
+        for (kind,side),values in groups.items():
+            total = None if None in values else exact(sum(map(Decimal,values),Decimal(0)))
+            totals.append(ActivityTotal(kind=kind,side=side,records=len(values),amount_usdc=total))
+    return ActivityPeriod(interval=interval,through=stamp(datetime.fromtimestamp(state.end,UTC)),
+        observed=state.observed,reason=state.reason,complete=state.reason=="terminal",
+        records=len(matched),corrections=len(entries)-len(matched),entries=entries,totals=totals)
+
+
 def history_page(db, state, result, index=0):
     offset = PAGE*index
     if offset and offset >= max(state.records,state.corrections):

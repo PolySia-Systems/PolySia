@@ -59,11 +59,11 @@ def saved_selections(db):
 
 
 def settings(db):
-    period, revision, prefs = db.execute("SELECT period,revision,preferences FROM discovery_settings "
+    period, revision, prefs, command = db.execute("SELECT period,revision,preferences,change_record->>'command' FROM discovery_settings "
                                          "WHERE singleton").fetchone()
     if "discovery_layout" in prefs:
         prefs["discovery_layout"] = stored_layout(prefs["discovery_layout"])
-    return dict(period=period, revision=revision, preferences=prefs)
+    return dict(period=period, revision=revision, preferences=prefs, **({"command":command} if command else {}))
 
 
 def read_settings():
@@ -202,7 +202,8 @@ def edit_selection(body):
 
 
 def update_settings(body, *, authorize=nullcontext):
-    if set(body) - {"period","preferences","revision"} or not ("period" in body or "preferences" in body):
+    receipt = {"command":body["command"]} if "command" in body else {}
+    if set(body) - {"period","preferences","revision","command"} or not ("period" in body or "preferences" in body):
         raise WorkspaceError(Failure.INVALID, "Supply the changed preferences and current revision.")
     revision = revision_value(body.get("revision"))
     updates = body.get("preferences", {})
@@ -244,8 +245,8 @@ def update_settings(body, *, authorize=nullcontext):
             return dict(period=period, revision=revision, preferences=prefs)
         previous = dict(period=current[0], revision=revision, preferences=current[1])
         with authorize():
-            change = dict(previous=previous, keys=sorted(keys), changed_at=datetime.now(UTC).isoformat())
+            change = dict(previous=previous, keys=sorted(keys), changed_at=datetime.now(UTC).isoformat(), **receipt)
             db.execute("""UPDATE discovery_settings SET period=%s,preferences=%s,revision=revision+1,
                        change_record=%s WHERE singleton""", (period,Jsonb(prefs),Jsonb(change)))
             db.commit()
-        return dict(period=period,revision=revision+1,preferences=prefs)
+        return dict(period=period,revision=revision+1,preferences=prefs,**receipt)

@@ -122,6 +122,28 @@ export function checkedOrders(subject: Subject, data: OrderBook) {
             r.mandate === order.mandate
         )
       )
+    if (order.timing) {
+      const t = order.timing
+      verify(
+        Number.isSafeInteger(t.reviewed_from_ms) &&
+          Number.isSafeInteger(t.reviewed_to_ms) &&
+          t.reviewed_from_ms <= t.reviewed_to_ms &&
+          t.reviewed_to_ms < order.expires_ms &&
+          ((t.admitted_from_ms === null && t.admitted_to_ms === null) ||
+            (t.admitted_from_ms !== null &&
+              t.admitted_to_ms !== null &&
+              t.admitted_from_ms >= t.reviewed_from_ms &&
+              t.admitted_to_ms >= t.admitted_from_ms &&
+              t.admitted_to_ms < order.expires_ms)) &&
+          exact(t.bid_or_ask) > 0n &&
+          [
+            t.reserved_at,
+            t.acknowledged_at,
+            t.first_fill_recorded_at,
+            t.last_settlement_recorded_at,
+          ].every((value) => value === null || Number.isFinite(Date.parse(value)))
+      )
+    }
     if (order.disputed_report) verify(order.status === "disputed")
     let principal = 0n,
       fees = 0n

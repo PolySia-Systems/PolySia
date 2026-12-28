@@ -3,6 +3,7 @@ import { Component, type ReactNode, lazy, Suspense, useState, useRef, useLayoutE
 import { useVisits } from "./visits"
 import { destinations, destinationUrl, home, type Destination } from "./destinations"
 import { Navigation, destinationLink } from "@/workspace/navigation"
+import { Overview } from "@/workspace/overview"
 import { Workspace } from "@/workspace/shell"
 import { ReadFailure } from "@/components/controls"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -209,6 +210,12 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
         ) : (
           <p role="status">Checking workspace access and saved revisions…</p>
         ))}
+      {signedIn && discovering && !shield && (
+        <Overview
+          accounts={link("wallets", "overview-account")}
+          operations={link("operations", "overview-operations")}
+        />
+      )}
       {settings.data?.unsupportedZone && !shield && (
         <Alert>
           Showing times in UTC. This browser cannot display {settings.data.unsupportedZone}. Choose
@@ -237,7 +244,10 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
         (settings.isPending ? (
           <Opening />
         ) : (
-          <ReadFailure error={settings.error ?? new Error("Check saved settings.")} retry={() => settings.refetch()} />
+          <ReadFailure
+            error={settings.error ?? new Error("Check saved settings.")}
+            retry={() => settings.refetch()}
+          />
         ))}
       {(visited.shared || shared) && (
         <Surface active={shared}>

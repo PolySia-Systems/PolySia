@@ -167,7 +167,7 @@ def restriction(refresh: Literal["1"] = None):
 
 
 class Incident(Strict):
-    category: Literal["worker","application","storage","orders","access","maintenance"]
+    category: Literal["worker","application","storage","orders","access","maintenance","backup"]
     active: bool
     since: int
     reference: Annotated[str, Field(pattern="^[a-f0-9]{32}$")]
@@ -179,7 +179,7 @@ class AlertStatus(Strict):
     mode: Literal["off","enabled","unverified"]
     destination: Annotated[str, Field(pattern="^[0-9]{3}$")] | None = None
     observed: int | None = None
-    events: Annotated[list[Incident], Field(max_length=6)]
+    events: Annotated[list[Incident], Field(max_length=7)]
 
 
 def alert_status(installation):

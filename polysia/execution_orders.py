@@ -183,7 +183,7 @@ def allocation_reference(owner, plan, limit, replaces=None):
     return instance_stamp(plan.subject.lifetime, "allocation-review-v1", owner.operation, facts)
 
 
-def resolve_allocation(provider, body, active):
+def resolve_allocation(provider, body, active, *, authorize=nullcontext):
     """Linearize withdrawal with final provision, including a confirmation still reading funds."""
     subject, request = body.subject, body.request
     with connect() as db:
@@ -214,6 +214,8 @@ def resolve_allocation(provider, body, active):
             require(updated.rowcount==1, "Connection changed")
             owner.withdrawn_allocations = [*withdrawn,request]
         require(active() and owner==access.selected(provider,db,subject),"Access changed")
+        with authorize():
+            db.commit()
         return AllocationOutcome(subject=subject,request=request,accepted=receipt,
                                  status="accepted" if receipt else "withdrawn")
 
@@ -343,7 +345,7 @@ def with_order_limits(provider, venue, subject, funds, active):
     return funds
 
 
-def activate(provider, venue, confirmation, active):
+def activate(provider, venue, confirmation, active, *, authorize=nullcontext):
     """An identical retry returns the prior receipt without reopening the grant."""
     require(orders.canonical_id(confirmation.request), "A confirmation reference is required")
     def previous():
@@ -373,7 +375,7 @@ def activate(provider, venue, confirmation, active):
     if saved := previous():
         return saved
     try:
-        return provision_allocation(provider,venue,confirmation,active)
+        return provision_allocation(provider,venue,confirmation,active,authorize=authorize)
     except ValueError:
         # Another confirmation could commit while this one awaited provider evidence.
         if saved := previous():
@@ -381,7 +383,7 @@ def activate(provider, venue, confirmation, active):
         raise
 
 
-def provision_allocation(provider, venue, confirmation, active):
+def provision_allocation(provider, venue, confirmation, active, *, authorize=nullcontext):
     plan = confirmation.plan
     subject = plan.subject
     review = allocation_review(provider, plan, venue)
@@ -429,7 +431,7 @@ def provision_allocation(provider, venue, confirmation, active):
             require(accepted.activation_ms<limit.expires_ms,"Offer expired while confirming")
         return AllocationReceipt(review=review,request=confirmation.request).model_dump(exclude_unset=True)
 
-    orders.provision(receiver,subject,verify=verify,
+    orders.provision(receiver,subject,verify=verify,authorize=authorize,
                      replaces=review.replaces.model_dump() if review.replaces else None)
     return Activated(subject=subject,reference=review.reference,mandate=grant.reference,run=grant.run)
 
@@ -536,7 +538,59 @@ class DisputedReport(Strict):
     fills: Annotated[list[orders.Fill],Field(max_length=128)]
 
 
+class ReceiptTiming(Strict):
+    """Server journal timestamps are receipt times, never the physical outbound instant."""
+    observed_ms: int | None
+    reviewed_from_ms: int
+    reviewed_to_ms: int
+    bid_or_ask: Money
+    release: Annotated[str, Field(pattern="^[0-9a-f]{40}$")]
+    reserved_at: str
+    admitted_from_ms: int | None
+    admitted_to_ms: int | None
+    acknowledged_at: str | None
+    first_fill_recorded_at: str | None
+    last_settlement_recorded_at: str | None
+
+
+def receipt_times(db, wallet):
+    result = {}
+    for key,at,event in db.execute("""SELECT intent::text,booked_at,evidence
+            FROM execution_events WHERE wallet=%s AND intent IS NOT NULL AND
+            evidence->>'kind' IN ('approved','dispatch','acknowledged','fill','settled')
+            ORDER BY seq""",(wallet,)):
+        record = result.setdefault(key,{})
+        kind = event["kind"]
+        if kind=="settled":
+            record[kind]=at.isoformat()
+        elif kind=="dispatch":
+            require(kind not in record,"Duplicate dispatch")
+            record[kind]=event
+        else:
+            record.setdefault(kind,at.isoformat())
+    return result
+
+
+def receipt_timing(approval, events):
+    from polysia.execution_evidence import RouteCheck, valid_dispatch
+    venue, order = approval["venue"],approval["order"]
+    dispatch = events.get("dispatch")
+    if dispatch:
+        require(dispatch["client_id"]==order["id"] and dispatch["generation"]==approval["generation"]
+                and valid_dispatch(venue,dispatch["earliest"],dispatch["at"],
+                                   RouteCheck.model_validate(dispatch["route_check"])),
+                "Unverified dispatch window")
+    return ReceiptTiming(observed_ms=(venue.get("signal") or {}).get("received_ms"),
+        reviewed_from_ms=venue["earliest_ms"],reviewed_to_ms=venue["latest_ms"],
+        bid_or_ask=order["book"]["ask" if order["side"]=="BUY" else "bid"],
+        release=approval["release"]["source_revision"],reserved_at=events["approved"],
+        admitted_from_ms=dispatch and dispatch["earliest"],admitted_to_ms=dispatch and dispatch["at"],
+        acknowledged_at=events.get("acknowledged"),first_fill_recorded_at=events.get("fill"),
+        last_settlement_recorded_at=events.get("settled"))
+
+
 class OrderRecord(OrderTerms):
+    timing: ReceiptTiming = None
     strategy_run: Identifier | None = Field(default=None, exclude_if=is_none)
     run: Identifier
     mandate: Identifier
@@ -661,6 +715,7 @@ def report(peer, subject):
                 residue = stamp(D(grant.maximum)-sum(budgets.values()))
         fills = orders.postings(db,subject.wallet)
         grants = orders.journal_grants(db,subject,owner,grant)
+        timings = receipt_times(db,subject.wallet)
         records, used = [], D(0)
         for key,status,reserve,approved in db.execute("""SELECT id::text,status,reserve,approved
                 FROM execution_intents WHERE wallet=%s ORDER BY id""",(subject.wallet,)):
@@ -668,6 +723,7 @@ def report(peer, subject):
             earlier,original = grants[approved["mandate"]]
             orders.verify_ownership(approved,key,orders.receipt_subject(subject,earlier),earlier,original)
             records.append(OrderRecord(**describe(approved), status=status,reserve=stamp(reserve),
+                                       timing=receipt_timing(approved,timings[key]),
                                        run=original.run,mandate=original.reference,per_order=original.per_order,
                                        strategy_run=approved.get("strategy_run"),
                                        fills=list(fills.get(key,{}).values()),
@@ -978,7 +1034,7 @@ def saved_approval(body):
         return True
 
 
-def retire_approval(peer, body, active):
+def retire_approval(peer, body, active, *, authorize=nullcontext):
     """Resolve a missing reply without sending an order or cancelling a reservation."""
     with connect() as db:
         _, _, grant = check_mandate(db,peer,body)
@@ -996,6 +1052,8 @@ def retire_approval(peer, body, active):
         else:
             orders.record(db,grant.wallet,reference,evidence)
         require(active() and peer.controls(body.subject),"Operator access expired")
+        with authorize():
+            db.commit()
         return body.intent
 
 
@@ -1013,9 +1071,9 @@ def command(peer, body, active, *, corroboration=None, provider=None, authorize=
     elif isinstance(body, ReconcileOrder):
         recover(peer,body,provider=provider,active=active)
     elif isinstance(body, CancelOrder):
-        orders.cancel(peer,body,active=active)
+        orders.cancel(peer,body,active=active,authorize=authorize)
     elif isinstance(body, RetireApproval):
-        refused = retire_approval(peer,body,active)
+        refused = retire_approval(peer,body,active,authorize=authorize)
     else:
         require((body.scope=="member")==bool(body.member) and (not body.strategy or body.scope=="strategy"),
                 "Invalid control scope")
@@ -1024,10 +1082,13 @@ def command(peer, body, active, *, corroboration=None, provider=None, authorize=
             if body.scope == "account":
                 orders.intervene(db,body.subject.wallet,state,body.operation,body.revision,
                     body.action,None,peer.actor,lambda:active() and peer.controls(body.subject))
+                with authorize():
+                    db.commit()
         if body.scope != "account":
             require(active(), "Owner access ended")
             orders.hold_copy(peer,body.subject,body.operation,grant.run,member=body.member,
-                             stop=body.action=="stop", mandate=body.mandate,strategy=body.strategy)
+                             stop=body.action=="stop", mandate=body.mandate,strategy=body.strategy,
+                             authorize=authorize)
     try:
         result = report(peer,body.subject)
         if refused:

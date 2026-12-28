@@ -10,7 +10,7 @@ const values = (record: Options) => ({
 })
 const sameSettings = (a: Options, b: Options) =>
   a.period === b.period && identical(values(a), values(b))
-export async function saveOptions(body: Options, current: Options) {
+export async function saveOptions(body: Options, current: Options, command: string) {
   const plan = amounts(body.preferences)
   if (!plan) throw new ReadError("Check budget and allowance.", 0)
   const normalized = { ...body, preferences: { ...body.preferences, ...plan } }
@@ -28,8 +28,12 @@ export async function saveOptions(body: Options, current: Options) {
           period: body.period,
           ...(Object.keys(changes).length && { preferences: changes }),
         }
-  const value = (await callSettings({ ...policy(), body: request })).data
-  if (value.revision !== body.revision + 1 || !sameSettings(normalized, value))
+  const value = (await callSettings({ ...policy(), body: { ...request, command } })).data
+  if (
+    (value.command && value.command !== command) ||
+    value.revision !== body.revision + 1 ||
+    !sameSettings(normalized, value)
+  )
     throw new ReadError("Unverified preferences.")
   return value
 }

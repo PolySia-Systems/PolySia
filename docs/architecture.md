@@ -166,6 +166,14 @@ HTTP success ≠ validated delivery. [Acquisition](../polysia/discovery_data.py)
 
 Operations opens independent of research. Typed health 503 only if status/reference/diagnostic/cause/release agree. Zero-body backup POST, bounded stream/verified SHA-256; transfer is not durable storage evidence. Standard JSON 18 s, Replay step 55 s, backup 120 s; unknown write target-specific readback. Pinned client lacks server restriction API: fixed [official endpoint](https://docs.polymarket.com/api-reference/geoblock) through bounded adapter, validate/discard network address; view only server egress/country/region/restriction/workspace/freshness, no permission. Public acquisition obeys scope-specific Retry-After delay/HTTP-date including zero; malformed/missing 30 s fallback, no automatic retry.
 
+## Owner control and account evidence
+
+The [request boundary](../polysia/api/boundary.py) serializes final owner commits against revocation. Delegated read edits also hold the policy row. [Settings](../polysia/discovery_workspace.py) bind the latest command to the revision and sanitized prior values. Other tabs can independently change the same setting. Matching values alone cannot attribute a lost reply.
+
+[Final admission](../polysia/execution.py) consumes the dispatch opportunity before native I/O. [The writer](../polysia/shadow_match.py) then rechecks the installation, mandate, member, terms and current writer under the intervention and shared installation locks for the local enqueue only. A crash between those steps retains the reservation as uncertain. The host excludes workspace operations for the final shutdown review. [Alert delivery](../tools/alerts.py) runs outside the app. A quiet subscription scan can establish worker progress. Active subscriptions also require successful observation of the current generation.
+
+[Account attention](../polysia/account_access.py) projects the priority obligation and local restrictions at a consistent read cutoff. It never requests provider funds. The [period projection](../polysia/execution_statement.py) selects one grant and UTC interval from versioned activity. [Downloads](../frontend/src/domain/activity.ts) use the reviewed result after a fresh authorized read. Receipt journal time never establishes a network send time.
+
 ## Ownership and change checks
 
 | Rule | Owner and direction | Independent check |

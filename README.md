@@ -130,11 +130,15 @@ python3 tools/ops.py status --json
 
 ### Protect the workspace and return
 
-Use **Operations → Halt Live** before shutdown. New submissions including exits are blocked at admission. Earlier orders may still fill. Review orders, pause supervision and reconcile obligations. **Pause entries everywhere** leaves separately authorized reductions available. **Review resume** removes only the installation hold. Never use it to resolve a lost reply.
+Use **Operations → Halt Live** before shutdown. The hold blocks new submissions including exits at admission and native handoff. A dispatch recorded before interruption remains uncertain until reconciled. Earlier orders may still fill. Review orders, pause supervision and reconcile obligations. **Pause entries everywhere** leaves separately authorized reductions available. **Review resume** removes only the installation hold. Never use it to resolve a lost reply.
 
 On the protected host, `python3 tools/ops.py stop` reviews the target without stopping it. Read the scope and run the printed confirmation to stop the app, worker and database. An unverified handover blocks shutdown. Leaving the review retains the hold. Data stays in the project. Open the saved private shortcut and choose Start if the app is down. Check identity, supervision and outstanding orders before resuming. Sign-out alone leaves independently authorized work running.
 
 **Settings → Advanced** shows saved and shipped defaults and the last change. Review the previous defaults before saving a new revision. The display download omits accounts, money and credentials. Operations refresh affects the visible display only. **Operations → Private host details** shows a short-lived host sample from the launcher. Reconnect for a new observation. The host interface does not establish execution egress or trading eligibility.
+
+The signed-in overview shows a dated local snapshot. Select **Account access** to check current cash, commitments and positions. Under **Account statement → Wallet activity**, open **Review and download an activity period**. Choose a UTC interval of up to 31 days. More than 512 versions requires a shorter period. Check coverage before downloading. The JSON preserves exact source values. CSV cells use a text prefix. Feed subtotals exclude superseded entries and have no inferred trading origin or net return. Keep both formats private.
+
+In Accounts, expand **Decision timing and price** on a reviewed order. An admission time bounds the local decision. The journal separately records when evidence arrived. Acceptance and settlement require their own receipts.
 
 ### Diagnose problems
  Diagnose with `docker compose ps`, `docker compose logs --tail 60 app` or `python3 tools/ops.py --help`. Set `NO_COLOR=1` for plain output. Verify the embedded revision and service identity; a working-copy build is unversioned. For monitoring see [diagnostics](docs/operations/monitoring.md).

@@ -1,5 +1,6 @@
 import {
   accountSection,
+  activityPeriod,
   connections,
   orderAttention,
   changeConnection,
@@ -13,9 +14,69 @@ import { scaled, sourceUnit } from "@/domain/amounts"
 export type { Access, Decision }
 export type Query = AccountSectionData["body"]
 
+export async function period(
+  body: import("@/generated/api/types.gen").PeriodSelection,
+  signal: AbortSignal,
+  row: Access
+) {
+  const started = performance.now()
+  const { data } = await activityPeriod({ ...policy(signal), body })
+  signal.throwIfAborted()
+  const report = data.report
+  const { interval, entries } = report
+  const observed = instant(report.observed),
+    verified = instant(data.verified_at),
+    expires = instant(row.expires)
+  const through = instant(report.through)
+  verify(
+    data.lifetime === body.lifetime &&
+      data.wallet === row.wallet &&
+      data.signer === row.signer &&
+      data.revision === row.revision &&
+      data.session === row.session &&
+      interval.operation === row.operation &&
+      interval.snapshot === body.interval.snapshot &&
+      interval.start === body.interval.start &&
+      interval.end === body.interval.end &&
+      interval.search === body.interval.search &&
+      observed !== undefined &&
+      verified !== undefined &&
+      expires !== undefined &&
+      through !== undefined &&
+      through <= observed &&
+      BigInt(interval.end - 1) * 1000000000n <= through &&
+      report.complete === (report.reason === "terminal") &&
+      entries.length === report.records + report.corrections &&
+      report.totals.reduce((n, t) => n + t.records, 0) === report.records
+  )
+  const live = new Set<string>()
+  const revisions = new Set<string>()
+  for (const entry of entries) {
+    const stamp = instant(entry.event.occurred),
+      at = instant(entry.observed)
+    verify(
+      stamp !== undefined &&
+        stamp >= BigInt(interval.start) * 1000000000n &&
+        stamp < BigInt(interval.end) * 1000000000n &&
+        at !== undefined &&
+        at <= observed
+    )
+    const ref = entry.event.reference
+    if (entry.current) live.add(ref)
+    verify(live.has(ref))
+    revisions.add(ref + "/" + entry.version)
+  }
+  const until = displayDeadline(started, verified, expires, observed)
+  verify(
+    live.size === report.records && revisions.size === entries.length && performance.now() < until
+  )
+  return { data, until }
+}
+
 export async function outstanding(signal: AbortSignal) {
   const { data } = await orderAttention(policy(signal))
-  return data.pending
+  verify(!data.snapshot || data.pending === !!data.snapshot.priority)
+  return data
 }
 
 export async function connect(

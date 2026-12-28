@@ -1,4 +1,5 @@
 """Nontrading account evidence. Only a separately verified peer can attest an identity."""
+from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from operator import is_none
@@ -53,8 +54,19 @@ class Outstanding(Strict):
     reserve: Money
 
 
+class AttentionSnapshot(Strict):
+    observed: Time
+    restriction: Literal["open","entries_paused","halted"]
+    connections: int
+    blocked: int
+    supervised: int
+    # The first priority claim is one wallet's original reserve, never portfolio cash.
+    priority: Outstanding | None
+
+
 class OrderAttention(Strict):
     pending: bool
+    snapshot: AttentionSnapshot = None
 
 
 OUTSTANDING = """FROM execution_intents i JOIN execution_accounts a USING(wallet)
@@ -185,6 +197,16 @@ class OrderLimits(Strict):
     uncommitted_shares: DecisionHoldings
 
 
+class PeriodSelection(Subject):
+    interval: ledger.PeriodRequest
+
+
+class PeriodEvidence(Subject):
+    signer: Address
+    verified_at: Time
+    report: ledger.ActivityPeriod
+
+
 class AccountSection(Subject):
     # Server-only decision evidence. A public partial projection may also mean a
     # local reservation, which the locked wallet calculation handles separately.
@@ -296,12 +318,12 @@ def store(db, peer, subject, entry, status):
                    values)
 
 
-def decide(peer, subject, *, active=None):
+def decide(peer, subject, *, active=None, authorize=nullcontext):
     if (subject.action=="rename") != (subject.label is not None) or (
             subject.action=="rename" and not isinstance(peer,Provider)):
         conflict()
     if isinstance(peer, Provider):
-        return peer.change(subject, active)
+        return peer.change(subject, active, authorize=authorize)
     action = subject.action
     with connect() as db:
         entry = selected(peer, db, subject, locked=True)
@@ -537,12 +559,22 @@ class Provider:
         return Directory(verified_at=now.isoformat(), lifetime=instance, mode="provider", accounts=accounts)
 
     def attention(self,db):
-        # A first visit needs no private connection list or provider request.
-        if db.execute("SELECT held OR traffic ? 'private_held' FROM read_policy").fetchone() != (False,):
-            conflict()
-        pending, = db.execute("SELECT EXISTS(SELECT 1 "+OUTSTANDING+")",
-                              (self.actor,database_instance(db))).fetchone()
-        return OrderAttention(pending=pending)
+        db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        instance = database_instance(db)
+        claim = db.execute("""SELECT i.wallet, i.id::text, i.status, i.reserve """+OUTSTANDING+"""
+            ORDER BY (i.status IN ('uncertain','disputed')) DESC,i.wallet,i.id LIMIT 1""",
+            (self.actor,instance)).fetchone()
+        item = Outstanding(wallet=claim[0],intent=claim[1],status=claim[2],reserve=exact(claim[3])) if claim else None
+        state, running = db.execute("""SELECT send_state,
+            (SELECT count(*) FROM shadow_runs WHERE state->>'supervised'='true')
+            + (SELECT count(*) FROM shadow_shared_accounts
+               WHERE config->>'mode'='joint_shadow_forward' AND state->>'supervised'='true'
+               AND state->>'restore_hold'='false') FROM schema_metadata""").fetchone()
+        scope = directory(self,db)
+        blocked = sum(row.status!="readable" or row.paused for row in scope.accounts)
+        return OrderAttention(pending=bool(item),snapshot=AttentionSnapshot(
+            observed=scope.verified_at,restriction=state,supervised=running,
+            connections=len(scope.accounts),blocked=blocked,priority=item))
 
     def obligations(self, db, scope):
         # Execution records are independent of installed read connections and survive removal.
@@ -560,7 +592,7 @@ class Provider:
                         (subject.wallet,)).fetchone():
             conflict()
 
-    def enroll(self, body, active):
+    def enroll(self, body, active, *, authorize=nullcontext):
         verifier = None
         def check():
             if not active():
@@ -644,8 +676,10 @@ class Provider:
                     db.execute("UPDATE account_access SET archived=true WHERE operation=%s", (previous.operation,))
                 receipt = ConnectionReceipt(account=entry, cash=exact(Decimal(balance.balance).scaleb(-6)),
                                             currency="pUSD", observed=now.isoformat())
-                check()
-                self.remember(session, expires, grant)
+                with authorize():
+                    check()
+                    self.remember(session, expires, grant)
+                    db.commit()
         except BaseException:
             self.discard(session)
             raise
@@ -653,7 +687,7 @@ class Provider:
             self.discard(previous.session)
         return receipt
 
-    def change(self, subject, active):
+    def change(self, subject, active, *, authorize=nullcontext):
         with connect() as db:
             entry = selected(self, db, subject, locked=True)
             if not active or not active() or subject.operation != entry.operation:
@@ -663,6 +697,8 @@ class Provider:
                     conflict()
                 entry.nickname = subject.label.strip()
                 store(db, self, subject, entry, entry.status)
+                with authorize():
+                    db.commit()
                 return entry
             if subject.action in ("pause", "resume"):
                 if entry.status != "readable" or entry.paused == (subject.action == "pause"):
@@ -671,11 +707,12 @@ class Provider:
                 if entry.paused:
                     self.restrict(db, subject, "pause", active)
                 store(db, self, subject, entry, entry.status)
+                with authorize():
+                    db.commit()
                 return entry
             if subject.action not in ("remove", "disconnect"):
                 conflict()
             self.restrict(db, subject, "stop", active)
-            self.discard(entry.session)
             store(db, self, subject, entry, "revoked")
             if subject.action == "remove":
                 scope = (self.actor, subject.lifetime, entry.wallet)
@@ -687,6 +724,9 @@ class Provider:
                 db.execute("""DELETE FROM account_access a WHERE actor=%s AND lifetime=%s AND wallet=%s
                     AND NOT EXISTS (SELECT FROM execution_events e WHERE e.wallet=a.wallet
                         AND e.evidence->>'kind'='provision' AND e.evidence->>'grant_revision'=a.operation::text)""", scope)
+            with authorize():
+                db.commit()
+                self.discard(entry.session)
             return entry
 
     def _resume(self, row, more):
@@ -829,6 +869,24 @@ class Provider:
                 ledger.trace(db, row.wallet, subject.lifetime, result["trades"])
             if check() != row or not fresh(result["observed"]):
                 conflict()
+        if isinstance(page,ledger.PeriodRequest):
+            if page.operation!=row.operation or previous.wallet!=row.wallet:
+                conflict()
+            with connect() as db:
+                db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+                db.execute("SET LOCAL statement_timeout='2s'")
+                if not db.execute("""SELECT 1 FROM account_access WHERE operation=%s AND
+                        activity->>'snapshot'=%s""",(row.operation,page.snapshot)).fetchone():
+                    conflict()
+                report = ledger.period_report(db,previous,page)
+            if (check()!=row or not self._grant(row) or not active() or not fresh(previous.observed)):
+                conflict()
+            with connect() as db:
+                if not db.execute("""SELECT 1 FROM account_access WHERE operation=%s AND
+                        activity->>'snapshot'=%s AND NOT archived""",(row.operation,page.snapshot)).fetchone():
+                    conflict()
+            return PeriodEvidence(**subject.model_dump(),signer=row.signer,
+                                  verified_at=datetime.now(UTC).isoformat(),report=report)
         self._publish(row,result,more)
         if section == "history" and (batch or page):
             with connect() as db:

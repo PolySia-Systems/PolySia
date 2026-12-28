@@ -1,4 +1,4 @@
-import { useOrderAttention } from "./state/use-wallets"
+import { OrderWarning } from "@/workspace/overview"
 import { Connections } from "./ui/connections"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { isWalletAddress } from "@/domain/wallet"
@@ -22,19 +22,6 @@ import { useView, useWallets, type Wallet } from "./state/use-wallets"
 
 type State = ReturnType<typeof useWallets>
 
-function OrderWarning() {
-  const status = useOrderAttention()
-  if (status.isError || status.isPaused)
-    return <p role="status">Order status unavailable. Check account access before acting.</p>
-  if (status.data)
-    return (
-      <Alert>
-        An unresolved order may still fill, even after disconnection. Check account access to review
-        it before acting again.
-      </Alert>
-    )
-  return null
-}
 type ReturnToWatch = Browse & { visit: string; anchor?: string }
 type Props = ReturnToWatch & {
   active: boolean

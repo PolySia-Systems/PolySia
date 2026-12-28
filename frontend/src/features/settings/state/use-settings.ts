@@ -11,17 +11,18 @@ import {
 import { useRecord } from "@/platform/workspace/use-record"
 import { saveOptions, type Options } from "@/platform/workspace/options"
 import { assessAmounts } from "@/domain/strategy"
-function options({ period, revision, preferences }: ResearchWorkspace | Options) {
+function options({ period, revision, preferences, command }: ResearchWorkspace | Options) {
   return {
     period,
     revision,
+    receipt: command,
     ...preferences,
     operations_refresh: preferences.operations_refresh ?? "normal",
   }
 }
 type Defaults = ReturnType<typeof options>
-function settings({ period, revision, ...preferences }: Defaults) {
-  return { period, revision, preferences }
+function settings({ period, revision, receipt, ...preferences }: Defaults) {
+  return { period, revision, preferences, command: receipt }
 }
 export function useDefaults(active: boolean) {
   const client = useQueryClient()
@@ -41,8 +42,10 @@ export function useDefaults(active: boolean) {
   const editor = useRecord(
     current,
     editable,
-    async (value) =>
-      options(publishPreferences(client, await saveOptions(settings(value), settings(current)))),
+    async (value, command) =>
+      options(
+        publishPreferences(client, await saveOptions(settings(value), settings(current), command))
+      ),
     options,
     narrow.data ? read : undefined
   )

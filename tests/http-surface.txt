@@ -31,6 +31,7 @@ GET /api/workspace
 GET /health
 POST /api/account-section
 POST /api/activate
+POST /api/activity-period
 POST /api/allocation-confirm
 POST /api/allocation-resolve
 POST /api/allocation-result

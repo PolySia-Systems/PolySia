@@ -4,17 +4,22 @@ import { useAction, readbackConflict, useProtect } from "@/platform/workspace/ac
 import { readBack, type ResearchWorkspace } from "@/platform/workspace/query"
 import { compareEdit } from "@/domain/edits"
 
-export function useRecord<T extends { revision: number }>(
+export function useRecord<T extends { revision: number; receipt?: string }>(
   current: T,
   fields: readonly (keyof T)[],
-  send: (input: T) => Promise<T | void>,
+  send: (input: T, command: string) => Promise<T | void>,
   select: (data: ResearchWorkspace) => T | undefined,
   read?: () => Promise<T>
 ) {
   const client = useQueryClient()
   const [edit, setEdit] = useState<{ base: T; typed: T }>()
   const [message, setMessage] = useState("")
-  const [pending, setPending] = useState<{ value: T; conflict: boolean; retry: boolean }>()
+  const [pending, setPending] = useState<{
+    value: T
+    command: string
+    conflict: boolean
+    retry: boolean
+  }>()
   const [discard, setDiscard] = useState(false)
   const input = edit?.typed ?? current,
     base = edit?.base ?? current
@@ -27,18 +32,19 @@ export function useRecord<T extends { revision: number }>(
   const conflict = !!edit && current.revision !== base.revision
   const changed = conflict ? edited : changedFields.length > 0
   const action = useAction(async ({ value, check }: { value: T; check: boolean }) => {
+    const command = pending?.command ?? crypto.randomUUID()
     let interrupted = check,
       denied = pending?.conflict ?? false
     let verified: T | void = undefined
     if (!check) {
       try {
-        verified = await send(value)
+        verified = await send(value, command)
       } catch (error) {
         if (readbackConflict(error)) denied = true
         interrupted = true
       }
     }
-    setPending({ value, conflict: denied, retry: false })
+    setPending({ value, command, conflict: denied, retry: false })
     setMessage(
       denied ? "Revision conflict. Loading the saved values…" : "Checking the saved record…"
     )
@@ -47,7 +53,7 @@ export function useRecord<T extends { revision: number }>(
       if (!actual || actual.revision < value.revision) throw new Error()
       const same = fields.every((key) => actual[key] === value[key])
       if (actual.revision === value.revision) {
-        setPending({ value, conflict: denied, retry: !denied })
+        setPending({ value, command, conflict: denied, retry: !denied })
         setMessage(
           denied
             ? "Conflict. Check the current revision again."
@@ -56,6 +62,19 @@ export function useRecord<T extends { revision: number }>(
         return
       }
       setPending(undefined)
+      if (same && interrupted && "receipt" in value) {
+        if (actual.receipt === command && actual.revision === value.revision + 1) {
+          setEdit(undefined)
+          setMessage(
+            "Matching values found. Your request was confirmed at revision " + actual.revision + "."
+          )
+        } else {
+          setMessage(
+            "Matching values found. The original request cannot be identified. Review the saved revision before discarding your draft."
+          )
+        }
+        return
+      }
       if (same) {
         setEdit(undefined)
         setMessage(

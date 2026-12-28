@@ -554,12 +554,14 @@ class PreferenceChanges(Strict):
 
 
 class ChangePeriod(Strict):
+    command: Identifier = None
     revision: Revision
     period: Period = choice("ranking window", owner="Settings")
     preferences: PreferenceChanges = None
 
 
 class ChangePreferences(Strict):
+    command: Identifier = None
     revision: Revision
     preferences: PreferenceChanges
 
@@ -568,12 +570,14 @@ UpdateSettings = ChangePeriod | ChangePreferences
 
 
 class Settings(Strict):
+    command: Identifier = None
     period: Period
     revision: Annotated[int, Field(ge=0, le=2147483647)]
     preferences: Preferences
 
 
 class SettingsChange(Strict):
+    command: Identifier = None
     previous: Settings
     changed_at: str
     keys: list[str]

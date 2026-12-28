@@ -5,6 +5,7 @@ import { InputField } from "@/components/ui/field"
 import { ChoiceMenu } from "@/components/controls"
 import { MetricValue } from "@/financial/values"
 import { utc } from "@/platform/format/time"
+import { Period } from "./period"
 import { download } from "@/platform/format/download"
 import { differenceText, scaled } from "@/domain/amounts"
 import type { useAccount } from "../state/use-connections"
@@ -597,6 +598,14 @@ export function Statement({ facts, ref }: { facts: Facts; ref: Ref<(view: Invent
                   : "End of this feed"
                 : "Partial coverage. Additional or ambiguous events may be missing.")}
       </p>
+      {view === "activity" && summary && facts.period && (
+        <Period
+          key={summary.snapshot}
+          through={summary.through}
+          read={facts.period}
+          search={search}
+        />
+      )}
       {section && results && !walking && (
         <div className="flex items-center flex-wrap gap-2">
           <Button variant="outline" onClick={exportPage}>

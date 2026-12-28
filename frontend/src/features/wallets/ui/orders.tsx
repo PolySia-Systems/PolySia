@@ -5,6 +5,7 @@ import { Alert } from "@/components/ui/alert"
 import { ChoiceMenu } from "@/components/controls"
 import { useOrders, type Subject, type OrderTerms } from "../state/use-orders"
 
+import { decimal, exact } from "@/domain/amounts"
 import { observationTime } from "@/platform/format/time"
 import { download } from "@/platform/format/download"
 
@@ -46,6 +47,103 @@ function Terms({ order }: { order: OrderTerms }) {
         Market {order.condition} · Quote {time(order.quote_ms)}
       </p>
     </div>
+  )
+}
+
+function Timing({ order }: { order: Extract<OrderTerms, { status: string }> }) {
+  const cue = order.timing
+  if (!cue) return <p>Receipt timings unavailable for this instruction.</p>
+  const observed = cue.observed_ms
+  const source = order.source_ms
+  const age = observed !== null && source !== null && observed >= source ? observed - source : null
+  const lower =
+    observed === null || cue.admitted_from_ms === null ? null : cue.admitted_from_ms - observed
+  const upper =
+    observed === null || cue.admitted_to_ms === null ? null : cue.admitted_to_ms - observed
+  const comparable = lower !== null && upper !== null && lower >= 0 && upper >= lower
+  const maximum = Math.max(1, age ?? 0, comparable ? upper : 0)
+  const fills = order.fills.filter((f) => f.kind !== "void")
+  const quantity = fills.reduce((n, f) => n + exact(f.quantity), 0n)
+  const paid = fills.reduce((n, f) => n + exact(f.quantity) * exact(f.price), 0n)
+  const fees = fills.reduce((n, f) => n + exact(f.fee), 0n)
+  const drift = (paid - quantity * exact(cue.bid_or_ask)) * (order.unit === "shares" ? -1n : 1n)
+  const magnitude = drift < 0n ? -drift : drift
+  return (
+    <Collapsible>
+      <CollapsibleTrigger>Decision timing and price</CollapsibleTrigger>
+      <CollapsibleContent className="grid gap-2 text-sm tabular-nums">
+        {order.origin === "copy" && (
+          <>
+            <p>Leader to observation · {age === null ? "Timing unverified" : age + " ms"}</p>
+            {age !== null && (
+              <meter aria-label="Leader to observation in milliseconds" max={maximum} value={age} />
+            )}
+            <p>
+              Observation to admission ·{" "}
+              {comparable ? lower + "–" + upper + " ms" : "No comparable interval"}
+            </p>
+            {comparable && (
+              <meter
+                aria-label="Upper bound to admission in milliseconds"
+                max={maximum}
+                value={upper}
+              />
+            )}
+          </>
+        )}
+        <p>
+          Review window {time(cue.reviewed_from_ms)} – {time(cue.reviewed_to_ms)}
+        </p>
+        <p>Reservation recorded {observationTime(cue.reserved_at, "UTC", true)}</p>
+        <p>
+          {cue.admitted_from_ms !== null && cue.admitted_to_ms !== null
+            ? "Admitted " +
+              time(cue.admitted_from_ms) +
+              " – " +
+              time(cue.admitted_to_ms) +
+              ". The exact outbound time is unknown."
+            : "No dispatch receipt."}
+        </p>
+        <p>
+          Acceptance recorded{" "}
+          {cue.acknowledged_at ? observationTime(cue.acknowledged_at, "UTC", true) : "· unknown"}
+        </p>
+        <p>
+          First fill recorded{" "}
+          {cue.first_fill_recorded_at
+            ? observationTime(cue.first_fill_recorded_at, "UTC", true)
+            : "· unknown"}{" "}
+          · Last settlement posting{" "}
+          {cue.last_settlement_recorded_at
+            ? observationTime(cue.last_settlement_recorded_at, "UTC", true)
+            : "· unknown"}
+        </p>
+        <p>
+          Journal times show when evidence arrived here. Venue and network delays cannot be
+          separated.
+        </p>
+        <p>
+          Reviewed {order.unit === "shares" ? "bid" : "ask"} {cue.bid_or_ask} pUSD per share
+        </p>
+        {quantity > 0n && (
+          <p>
+            Posted {decimal(quantity)} shares · Weighted price {paid % quantity ? "≈ " : ""}
+            {decimal(paid / quantity)} pUSD ·{" "}
+            {drift === 0n
+              ? "At quote"
+              : (drift > 0n ? "Worse" : "Better") +
+                " by " +
+                (magnitude % quantity ? "≈ " : "") +
+                decimal(magnitude / quantity) +
+                " pUSD per share"}{" "}
+            · Fees {decimal(fees)} pUSD
+          </p>
+        )}
+        <p>
+          Release <bdi>{cue.release}</bdi>
+        </p>
+      </CollapsibleContent>
+    </Collapsible>
   )
 }
 
@@ -542,6 +640,7 @@ export function Orders({ subject }: { subject: Subject }) {
             Reserved {r.reserve} pUSD
           </h3>
           <Terms order={r} />
+          <Timing order={r} />
           {r.strategy_run && (
             <p>
               Strategy run · <bdi>{r.strategy_run}</bdi>

@@ -3,21 +3,9 @@ import { coverage, inScope } from "../data/coverage"
 import { useMemo, useState } from "react"
 import { useAction, refused, useProtect, usePublicText } from "@/platform/workspace/action"
 import { workspaceQuery } from "@/platform/workspace/query"
-import { outstanding } from "@/platform/workspace/connections"
 import * as api from "../data/wallets"
 import { usePage, type Browse } from "@/platform/workspace/paging"
 export type { Wallet } from "../data/wallets"
-
-export function useOrderAttention() {
-  return useQuery({
-    queryKey: ["account-section", "attention"],
-    queryFn: ({ signal }) => outstanding(signal),
-    retry: false,
-    gcTime: 0,
-    refetchOnWindowFocus: "always",
-    refetchOnReconnect: "always",
-  })
-}
 
 type OpenWatch = {
   edit: api.Edit

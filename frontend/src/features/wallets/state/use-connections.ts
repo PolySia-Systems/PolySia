@@ -286,6 +286,21 @@ export function useAccount(lifetime: string, row: api.Access, enabled: boolean) 
     continuationFailed:
       !!more && !continuation.isPending && (!!continuation.error || !freshContinuation),
     past: enabled && freshHistory && !blocked ? history.data : undefined,
+    period:
+      enabled && freshHistory && !blocked && !history.error && row.operation && snapshot
+        ? (start: number, end: number, search: string, signal: AbortSignal) =>
+            api.period(
+              {
+                lifetime,
+                wallet: row.wallet,
+                session: row.session,
+                revision: row.revision,
+                interval: { start, end, search, snapshot, operation: row.operation! },
+              },
+              signal,
+              row
+            )
+        : undefined,
     pageIndex: page?.index ?? 0,
     older: page && freshHistory ? latest(archive, freshArchive) : undefined,
     pageFailed: !!page && !archive.isPending && (!!archive.error || !freshArchive),

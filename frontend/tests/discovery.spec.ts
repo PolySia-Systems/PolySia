@@ -2676,6 +2676,7 @@ async function exerciseColumns(
       revision: current.revision + 1,
       preferences: { ...current.preferences, ...body.preferences },
     }
+    Object.assign(current, { command: body.command })
     if (writes === 1) return route.abort()
     return route.fulfill({
       json: {

@@ -941,6 +941,50 @@ test("statement continues position and signer pages independently", async ({ pag
     draft = crypto.randomUUID()
   const pending = crypto.randomUUID()
   let attribution: "partial" | "mixed" | "corrected" = "partial"
+  const snapshot = crypto.randomUUID()
+  const movement = {
+    reference: "b".repeat(64),
+    transaction: "1234567890123456789012345",
+    occurred: "2026-12-14T00:00:02Z",
+    kind: "TRANSFER",
+    market: '=HYPERLINK("test","x")\t',
+    condition: null,
+    asset: null,
+    outcome: null,
+    side: null,
+    amount_usdc: "-0.123456789012345678",
+    shares: null,
+    price: null,
+  }
+  let interruptPeriod = false
+  await page.route("**/api/activity-period", async (route) => {
+    if (interruptPeriod) return route.abort("connectionreset")
+    const { interval, ...subject } = route.request().postDataJSON()
+    expect(interval.operation).toBe(account.operation)
+    expect(interval.snapshot).toBe(snapshot)
+    expect(interval.end - interval.start).toBe(86400)
+    const observed = scope.verified_at
+    return route.fulfill({
+      json: {
+        ...subject,
+        signer: account.signer,
+        verified_at: observed,
+        report: {
+          interval,
+          through: observed,
+          observed,
+          reason: "continuing",
+          complete: false,
+          records: 1,
+          corrections: 0,
+          entries: [{ version: 1, current: true, observed, event: movement }],
+          totals: [
+            { kind: movement.kind, side: null, records: 1, amount_usdc: movement.amount_usdc },
+          ],
+        },
+      },
+    })
+  })
   await page.route("**/api/account-section", async (route) => {
     const { more, ...subject } = route.request().postDataJSON()
     if (subject.section === "funds") return route.fallback()
@@ -977,7 +1021,20 @@ test("statement continues position and signer pages independently", async ({ pag
     const complete = attribution !== "partial" && subject.wallet === account.wallet
     const line = history
       ? {
-          movements: [],
+          movements: more || complete ? [] : [movement],
+          ...(!more && !complete
+            ? {
+                activity_window: {
+                  through: observed,
+                  reason: "continuing",
+                  snapshot,
+                  index: 0,
+                  records: 1,
+                  corrections: 0,
+                  changes: [],
+                },
+              }
+            : {}),
           signer_covered: complete,
           trades: [
             {
@@ -1114,6 +1171,37 @@ test("statement continues position and signer pages independently", async ({ pag
   await expect(page.getByText(/Incomplete positions/)).toBeVisible()
   await expect(page.getByText(/^No positions/)).toHaveCount(0)
   await expect(statement).toContainText("Wallet activity")
+  const details = page.getByText("Review and download an activity period", { exact: true })
+  await details.click()
+  await button(page, "Review period").click()
+  await expect(statement).toContainText("Partial coverage · continuing")
+  for (const format of ["JSON", "CSV"]) {
+    const download = page.waitForEvent("download")
+    await button(page, "Download period " + format).click()
+    const bytes = Buffer.concat(
+      await (await (await download).createReadStream()).toArray()
+    ).toString()
+    expect(bytes).not.toContain(account.session)
+    expect(bytes).toContain(movement.transaction)
+    expect(bytes).toContain(movement.amount_usdc)
+    if (format === "JSON") {
+      const data = JSON.parse(bytes)
+      expect(data.report.entries[0].event).toEqual(movement)
+      expect(data.report.totals[0].amount_usdc).toBe(movement.amount_usdc)
+      expect(data.report.complete).toBe(false)
+    } else {
+      expect(bytes).toContain('"\'=HYPERLINK(""test"",""x"")\\t"')
+      expect(bytes).not.toContain("\t")
+      expect(bytes.split("\r\n")).toHaveLength(5)
+    }
+  }
+  interruptPeriod = true
+  let files = 0
+  page.on("download", () => files++)
+  await button(page, "Download period JSON").click()
+  await expect(statement).toContainText("No file created")
+  expect(files).toBe(0)
+  await details.click()
   const readsAtSummary = firstReads
   await button(page, "Redeemable positions").click()
   await expect(statement).toContainText("REDEEMABLE · 12 shares")
@@ -1899,6 +1987,7 @@ test("a concurrent default already saved is not a change to save again", async (
     expect(body.revision).toBe(data.revision)
     expect(Object.keys(body.preferences)).toEqual(["table_spacing"])
     changes.push(body.preferences.table_spacing)
+    Object.assign(data, { command: body.command })
     data.revision++
     Object.assign(data.preferences, body.preferences)
     if (changes.length === 2) return route.abort("connectionreset")
@@ -1923,6 +2012,8 @@ test("a concurrent default already saved is not a change to save again", async (
     await expect(page.getByRole("heading", { name: "Saved defaults" })).toBeVisible()
     await expect(choice(label)).toHaveAttribute("aria-pressed", "true")
     expect(changes).toHaveLength(before + 1)
+    if (changes.length === 2)
+      await expect(page.getByText(/Your request was confirmed/)).toBeVisible()
     await page.getByRole("link", { name: "Discovery", exact: true }).click()
     await expect(row).toHaveCSS("height", height)
     if (label === "Compact") {

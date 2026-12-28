@@ -145,7 +145,7 @@ export function reviewedSettings(document) {
       ["jointReview", "jointStart", "jointForwardStart"],
       ["shared_account_id", "review", "source", "window", "tape"],
     ],
-    ["Settings", ["settings"], ["revision", "preferences"]],
+    ["Settings", ["settings"], ["revision", "command", "preferences"]],
   ]
   const result = {}
   const operations = Object.values(document.paths).flatMap((path) => Object.values(path))

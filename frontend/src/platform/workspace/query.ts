@@ -12,7 +12,7 @@ import { instant, validZone } from "@/domain/instant"
 export type ResearchWorkspace = import("@/generated/api/types.gen").WorkspaceResponse
 type Stored = ResearchWorkspace["drafts"][number]
 export type Selection = ResearchWorkspace["selections"][number]
-export type Defaults = Pick<ResearchWorkspace, "period" | "revision" | "preferences">
+export type Defaults = Pick<ResearchWorkspace, "period" | "revision" | "preferences" | "command">
 const key = (r: Selection) => r.family + ":" + r.address
 const positive = (v: number) => Number.isSafeInteger(v) && v > 0
 function version(s: Selection) {
@@ -250,12 +250,18 @@ export function publishPreferences(client: QueryClient, value: Defaults) {
   const data = publishReceipt(client, (current) => ({
     ...current,
     period: value.period,
+    command: value.command,
     preferences: value.preferences,
     revision: value.revision,
   }))
   if (client.getQueryData(preferencesQuery.queryKey))
     client.setQueryData(preferencesQuery.queryKey, value)
-  return { period: data.period, preferences: data.preferences, revision: data.revision }
+  return {
+    period: data.period,
+    preferences: data.preferences,
+    revision: data.revision,
+    command: data.command,
+  }
 }
 export function publishDraft(client: QueryClient, draft: Stored) {
   const data = publishReceipt(client, (current) => ({
