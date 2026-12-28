@@ -653,12 +653,73 @@ class Limits(TestCase):
                 self.assertEqual(len(sent),1)
                 refused("provider_unavailable",2)
 
+    def test_interrupted_physical_read_needs_exclusive_quiescence_and_retains_charge(self):
+        sent = []
+        request = httpx.Request("GET","https://example.invalid")
+
+        async def receive(_):
+            sent.append("retry")
+            return httpx.Response(200,content=b"new")
+
+        next_read = Metered(httpx.MockTransport(receive), "data", None)
+        async def interrupted(_):
+            sent.append("original")
+            # Even an expired lease remains occupied while the transport can still run.
+            with self.assertRaisesRegex(httpx.TransportError,"outstanding"):
+                await next_read.handle_async_request(request)
+            return httpx.Response(200,content=b"unrecorded")
+
+        first = Metered(httpx.MockTransport(interrupted), "book", None)
+        with (patch.object(limits,"LEASE_MS",0), patch.object(limits,"finish",side_effect=psycopg.OperationalError),
+              self.assertRaisesRegex(httpx.TransportError,"database")):
+            asyncio.run(first.handle_async_request(request))
+        with limits.locked() as (_,source,_,_,traffic,_,_):
+            [(token,entry)] = traffic["active"].items()
+        self.assertEqual(sent,["original"])
+        self.assertEqual(self.state()["unresolved"],1)
+        self.assertIs(limits.admit("plain","data",False),limits.Refusal.UNRESOLVED)
+        self.assertEqual(asyncio.run(next_read.handle_async_request(request)).content,b"new")
+        limits.finish(token,200,owner=entry[4])
+        with limits.locked() as (_,_,_,_,traffic,_,_):
+            self.assertFalse(traffic["active"])
+            self.assertEqual(len(traffic["charges"]),2)
+            self.assertEqual(traffic["interrupted"]["source"],source)
+            self.assertEqual(traffic["interrupted"]["count"],1)
+            book = traffic["routes"]["book"]
+            self.assertEqual((book["total_starts"],book["total_outcomes"],book["successes"]),(1,0,0))
+            self.assertEqual(traffic["routes"]["data"]["total_outcomes"],1)
+        self.assertEqual(sent,["original","retry"])
+
+    def test_reader_fence_rejects_mixed_leases_wrong_mount_and_changed_evidence(self):
+        with limits.reader_fence() as reader:
+            self.assertEqual(limits.admit("open","data",False,owner="one",reader=reader),0)
+        with patch.object(limits,"LEASE_MS",0), limits.reader_fence() as reader:
+            self.assertEqual(limits.admit("lost","book",True,owner="two",reader=reader),0)
+
+        def refused():
+            with limits.reader_fence() as reader:
+                self.assertIs(limits.admit("next","book",True,owner="new",reader=reader),limits.Refusal.UNRESOLVED)
+            with limits.locked() as (_,_,_,_,traffic,_,_):
+                self.assertNotIn("interrupted",traffic)
+                self.assertIn("lost",traffic["active"])
+        refused()
+        limits.finish("open",200,owner="one")
+        with patch.object(limits,"ORDER_RUNTIME",Path(self.marker.name)):
+            refused()
+        with limits.locked(write=True) as (db,_,_,_,traffic,_,_):
+            traffic["active"]["lost"][2] = "data"
+            limits.update(db,traffic)
+        refused()
+        self.assertEqual(self.state()["protected_spent"],1)
+
     def test_expired_unresolved_survives_traffic_and_requires_shutdown(self):
         from polysia import read_recovery
         self.assertEqual(limits.admit("cool","book",False),0)
         limits.finish("cool",429,60000)
         with patch.object(limits, "LEASE_MS", 0):
             self.assertEqual(limits.admit("lost","data",False),0)
+        with limits.reader_fence() as reader:
+            self.assertIs(limits.admit("physical","gamma",True,reader=reader),limits.Refusal.UNRESOLVED)
         for intervening in (False, True):
             with self.subTest(intervening=intervening):
                 if intervening:

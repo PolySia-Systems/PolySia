@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 from contextvars import ContextVar
 from enum import Enum
+import os
 from time import monotonic
 from typing import Annotated, Literal
 
@@ -11,7 +12,8 @@ from pydantic import Field, model_validator
 
 from polysia import diagnostics
 from polysia.errors import Failure, WorkspaceError
-from polysia.foundation import connect
+from polysia.foundation import ORDER_RUNTIME, connect
+from polysia.lifetime import instance_stamp
 from polysia.value_types import Identifier, Revision, Strict
 from polysia.operating import POLL_INTERVAL_MS, READER_LIMIT
 
@@ -282,7 +284,38 @@ class Refusal(Enum):
     DUPLICATE = "read_duplicate"
 
 
-def admit(token, route, protected, *, cost=1, retry=False, wait_ms=0, owner=None):
+@contextmanager
+def reader_fence():
+    """Keep the installed volume open through dispatch, cancellation and final repair."""
+    descriptor = os.open(ORDER_RUNTIME, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        yield descriptor
+    finally:
+        os.close(descriptor)
+
+
+def reader_stamp(descriptor, lifetime, token, row):
+    stat = os.fstat(descriptor)
+    return instance_stamp(lifetime, "physical_read", token, [stat.st_dev, stat.st_ino, row[:5]])
+
+
+def quiescent(descriptor, lifetime, unresolved):
+    """Prove the entire expired set stopped on this mount while holding the policy row."""
+    import fcntl
+    if descriptor is None or any(row[5:] != [reader_stamp(descriptor, lifetime, key, row)]
+                                 for key, row in unresolved.items()):
+        return False
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return False
+    # Admissions serialize on the same row. Drop exclusivity before any commit,
+    # including a cooldown or a refusal, so another reader can proceed immediately.
+    fcntl.flock(descriptor, fcntl.LOCK_UN)
+    return True
+
+
+def admit(token, route, protected, *, cost=1, retry=False, wait_ms=0, owner=None, reader=None):
     """Zero grants this attempt. A positive delay never grants permission to send."""
     if route not in GROUPS or type(cost) is not int or cost < 1:
         raise ValueError("Invalid public request group or weight")
@@ -293,7 +326,11 @@ def admit(token, route, protected, *, cost=1, retry=False, wait_ms=0, owner=None
             return Refusal.CLOCK
         active, unresolved, charges = current(traffic, now)
         if unresolved:
-            return Refusal.UNRESOLVED
+            if active or token in unresolved or not quiescent(reader, lifetime, unresolved):
+                return Refusal.UNRESOLVED
+            # No HTTP outcome, delivery, refund, retry or order evidence is inferred.
+            traffic["interrupted"] = dict(source=lifetime, at=now, count=len(unresolved),
+                digest=instance_stamp(lifetime, "stopped_reads", now, unresolved))
         queued = traffic.get("waiting", {}).get(token)
         if token in active or queued and (queued[1:3]!=[route,protected] or queued[4:]!=[owner]):
             return Refusal.DUPLICATE
@@ -346,7 +383,12 @@ def admit(token, route, protected, *, cost=1, retry=False, wait_ms=0, owner=None
             return Refusal.EXPIRED
         waiting.pop(token, None)
         charges.append([now, cost, protected])
-        active[token] = [now+LEASE_MS, protected, route, now, owner]
+        entry = active[token] = [now+LEASE_MS, protected, route, now, owner]
+        if reader is not None:
+            import fcntl
+            # Publish the lease only after acquiring the lock for this attempt.
+            fcntl.flock(reader, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            entry.append(reader_stamp(reader, lifetime, token, entry))
         data["total_starts"] += 1
         data["attempts"] += 1
         data["retries"] += int(retry)
@@ -362,7 +404,7 @@ def unsent(token, owner):
             return
         for bucket in ("waiting", "active"):
             entries = traffic.get(bucket, {})
-            if token in entries and entries[token][4:] == [owner]:
+            if token in entries and len(entries[token]) in (5, 6) and entries[token][4] == owner:
                 del entries[token]
                 update(db, traffic)
                 return
@@ -371,7 +413,7 @@ def unsent(token, owner):
 def finish(token, status, cooldown_ms=0, size=0, *, owner=None):
     with locked(write=True) as (db, _, _, _, traffic, held, now):
         entry = traffic.get("active", {}).get(token)
-        if held or not entry or entry[4:] != [owner]:
+        if held or not entry or len(entry) not in (5, 6) or entry[4] != owner:
             return
         del traffic["active"][token]
         route, started = entry[2:4]

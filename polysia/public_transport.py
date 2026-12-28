@@ -77,8 +77,9 @@ class Metered(httpx.AsyncBaseTransport):
         try:
             while True:
                 active.enter_context(workspace_operation())
+                reader = active.enter_context(read_limits.reader_fence())
                 pending = asyncio.create_task(asyncio.to_thread(
-                    read_limits.admit, token, self.group, urgent.get(), retry=retry, owner=owner,
+                    read_limits.admit, token, self.group, urgent.get(), retry=retry, owner=owner, reader=reader,
                     wait_ms=int((monotonic()-started)*1000)))
                 delay = await asyncio.shield(pending)
                 if isinstance(delay, read_limits.Refusal):

@@ -65,6 +65,7 @@ def database():
 
 
 WORKSPACE_STATE = Path("/run/polysia-update/state")
+ORDER_RUNTIME = Path("/run/polysia-orders/writer")
 
 
 @contextmanager

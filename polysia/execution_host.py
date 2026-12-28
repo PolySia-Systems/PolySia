@@ -3,7 +3,6 @@ from datetime import datetime, UTC
 from decimal import Decimal as D
 import json
 import os
-from pathlib import Path
 import socket
 import time
 from types import SimpleNamespace
@@ -14,12 +13,11 @@ from pydantic import Field
 from polysia import account_access as access, execution, execution_orders as orders
 from polysia.errors import WorkspaceError, unique_pairs
 from polysia.execution import require
-from polysia.foundation import connect, installed_release, live_profile
+from polysia.foundation import ORDER_RUNTIME, connect, installed_release, live_profile
 from polysia.value_types import Address, Identifier, Strict
 
 
-ROOT = Path("/run/polysia-orders")
-WRITER = ROOT / "writer"
+WRITER = ORDER_RUNTIME
 
 
 def control_address(writer):
