@@ -14997,6 +14997,35 @@
         "title": "SessionLimit",
         "type": "object"
       },
+      "SettingOrigin": {
+        "additionalProperties": false,
+        "properties": {
+          "changed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Changed At"
+          },
+          "revision": {
+            "maximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision",
+          "changed_at"
+        ],
+        "title": "SettingOrigin",
+        "type": "object"
+      },
       "Settings": {
         "additionalProperties": false,
         "properties": {
@@ -15044,6 +15073,13 @@
             "format": "uuid",
             "title": "Command",
             "type": "string"
+          },
+          "earlier": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/SettingOrigin"
+            },
+            "title": "Earlier",
+            "type": "object"
           },
           "keys": {
             "items": {

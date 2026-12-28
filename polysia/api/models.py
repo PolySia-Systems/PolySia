@@ -577,7 +577,13 @@ class Settings(Strict):
     preferences: Preferences
 
 
+class SettingOrigin(Strict):
+    revision: Annotated[int, Field(ge=0, le=2147483647)]
+    changed_at: Instant | None
+
+
 class SettingsChange(Strict):
+    earlier: dict[str, SettingOrigin] = Field(default_factory=dict)
     command: Identifier = None
     previous: Settings
     changed_at: str

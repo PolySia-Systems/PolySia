@@ -217,7 +217,7 @@ def update_settings(body, *, authorize=nullcontext):
         except ValueError:
             raise WorkspaceError(Failure.INVALID,"Check the research column layout.") from None
     with connect() as db:
-        current = db.execute("SELECT period,preferences,change_record->>'command' FROM discovery_settings WHERE singleton AND revision=%s "
+        current = db.execute("SELECT period,preferences,change_record FROM discovery_settings WHERE singleton AND revision=%s "
                              "FOR UPDATE", (revision,)).fetchone()
         if not current:
             raise WorkspaceError(Failure.CONFLICT, "Settings revision changed. Read back the current settings before retrying.")
@@ -246,10 +246,22 @@ def update_settings(body, *, authorize=nullcontext):
         if not keys:
             return dict(period=period, revision=revision, preferences=prefs)
         previous = dict(period=current[0], revision=revision, preferences=current[1])
-        if current[2]:
-            previous["command"] = current[2]
+        last = current[2] or {}
+        if last.get("command"):
+            previous["command"] = last["command"]
+        # Keep a bounded last-write stamp, never a chain of previous settings.
+        # Missing evidence after an older upgrade or console restore stays unknown.
+        earlier = {}
+        for key in (current[1].keys() | {"period"}) - set(keys):
+            if revision == 0:
+                earlier[key] = dict(revision=0,changed_at=None)
+            elif key in last.get("keys",()):
+                earlier[key] = dict(revision=revision,changed_at=last["changed_at"])
+            elif key in last.get("earlier",{}):
+                earlier[key] = last["earlier"][key]
         with authorize():
-            change = dict(previous=previous, keys=sorted(keys), changed_at=datetime.now(UTC).isoformat(), **receipt)
+            change = dict(previous=previous, keys=sorted(keys), earlier=earlier,
+                          changed_at=datetime.now(UTC).isoformat(), **receipt)
             db.execute("""UPDATE discovery_settings SET period=%s,preferences=%s,revision=revision+1,
                        change_record=%s WHERE singleton""", (period,Jsonb(prefs),Jsonb(change)))
             db.commit()

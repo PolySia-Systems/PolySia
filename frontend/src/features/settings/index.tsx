@@ -118,6 +118,7 @@ export default function Settings({
             <dl className="grid gap-2">
               {editable.map((key) => {
                 const meta = guidance(key)
+                const prior = defaults.changeRecord?.earlier?.[key]
                 return (
                   <div
                     key={key}
@@ -157,9 +158,11 @@ export default function Settings({
                     <dd className="text-caption text-muted-foreground @min-[49rem]:text-end">
                       {defaults.changeRecord?.keys.includes(key)
                         ? "Changed in this revision · " + utc(defaults.changeRecord.changed_at)
-                        : defaults.current.revision === 0
+                        : defaults.current.revision === 0 || prior?.revision === 0
                           ? "Initial workspace"
-                          : "Earlier value · original source unverified"}
+                          : prior?.changed_at && prior.revision < defaults.current.revision
+                            ? "Saved in revision " + prior.revision + " · " + utc(prior.changed_at)
+                            : "Earlier value · original source unverified"}
                     </dd>
                   </div>
                 )
