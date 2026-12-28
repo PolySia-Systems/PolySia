@@ -124,6 +124,16 @@ export function checkedOrders(subject: Subject, data: OrderBook) {
       )
     if (order.timing) {
       const t = order.timing
+      if (t.native) {
+        const { checks_us, accepted_us, terminal_us } = t.native
+        verify(
+          t.admitted_to_ms !== null &&
+            !!t.acknowledged_at &&
+            [checks_us, terminal_us].every((v) => Number.isSafeInteger(v) && v >= 0) &&
+            (accepted_us === null ||
+              (Number.isSafeInteger(accepted_us) && accepted_us >= 0 && accepted_us <= terminal_us))
+        )
+      }
       verify(
         Number.isSafeInteger(t.reviewed_from_ms) &&
           Number.isSafeInteger(t.reviewed_to_ms) &&

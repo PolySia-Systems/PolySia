@@ -1255,6 +1255,9 @@ class Execution(TestCase):
     def test_native_stream_repeats_a_trade_without_double_posting(self):
         self.native_settlement("stream")
 
+    def test_native_copy_timing_tracks_the_settled_receipt(self):
+        self.native_settlement("stream", copy=True)
+
     def test_native_acknowledgment_survives_exit_before_terminal_capture(self):
         self.native_settlement("interrupted")
 
@@ -1279,7 +1282,7 @@ class Execution(TestCase):
     def test_native_aggregate_custody_excludes_independently_proven_maker_fill(self):
         self.native_settlement("interrupted",maker=True)
 
-    def native_settlement(self,response,*,initially_empty=None,maker=False,unavailable=None):
+    def native_settlement(self,response,*,initially_empty=None,maker=False,unavailable=None,copy=False):
         from datetime import datetime
         import json
         import httpx
@@ -1297,8 +1300,17 @@ class Execution(TestCase):
         signer = Account.create()
         wallet = derive_beacon_deposit_wallet_address(signer.address,sdk.PRODUCTION_CONFIG.wallet_derivation).lower()
         peer.accounts[0].wallet,peer.accounts[0].signer = wallet,signer.address.lower()
-        subject, intent = peer.offer([]), ref()
-        instruction = peer.manual()
+        intent = ref()
+        if copy:
+            draft = save_draft(dict(id=ref(),revision=0,name="Timed native receipt",address=self.leader,
+                budget_usd="12.00",entry_usd="5.05",policy="hold_to_resolution"))
+            subject = peer.offer([draft],weights={draft["id"]:"100"})
+            signal = action(START+240000,id=ref(),leader=self.leader,asset="8090",price="0.50",
+                            complete=True,outcome_index=0)
+            instruction = run.CopyBuy(draft=draft["id"],signal=signal)
+        else:
+            subject = peer.offer([])
+            instruction = peer.manual()
         approved, proof = run.review_immediate(peer,subject,instruction,intent)
         run.review_immediate(peer,subject,instruction,intent,review=proof)
         with TemporaryDirectory() as folder:
@@ -1317,6 +1329,24 @@ class Execution(TestCase):
                 native = run.acknowledgment(db,subject,intent)
             self.assertIsNotNone(native)
             self.assertEqual((native["review"],native["venue_order"]),(proof,data["venue"]))
+            timing = desk.receipt_timing(approved,desk.receipt_times(db,wallet)[intent])
+            if interrupted or native.get("result",{}).get("recovered"):
+                self.assertIsNone(timing.native)
+            else:
+                self.assertGreater(timing.native.checks_us,0)
+                self.assertGreaterEqual(timing.native.terminal_us,timing.native.accepted_us)
+                self.assertEqual(timing.native.model_dump(),native["result"]["elapsed"])
+                if copy:
+                    at, = db.execute("SELECT booked_at FROM execution_events WHERE reference=%s",
+                                     ("native:"+intent,)).fetchone()
+                    samples = [(at,intent,approved,native)]
+                    measured = desk.copy_sample(samples,peer.grant,approved["grant_revision"])
+                    self.assertEqual((measured.intent,measured.count,measured.p95_us),(intent,1,None))
+                    self.assertEqual(int(measured.median_us),timing.native.accepted_us)
+                    self.assertEqual(measured.observation_ms,signal["received_ms"]-signal["source_ms"])
+                    self.assertIsNone(desk.copy_sample(samples,peer.grant,ref()))
+                    self.assertIsNone(desk.copy_sample(samples,peer.grant.model_copy(update={"revision":"0"*40}),
+                                                       approved["grant_revision"]))
             if not interrupted:
                 self.assertEqual(run.native_fills(approved,native),{data["trade"]:(D(10),D(".50"),D(".025"))})
             self.assertEqual(run.original(db,subject,intent)[0],"uncertain")
@@ -1500,6 +1530,26 @@ class Execution(TestCase):
                 WHERE intent=%s AND evidence->>'kind' IN ('acknowledged','native','fill','settled')
                 GROUP BY 1 ORDER BY 1""",(intent,)).fetchall(),
                 [("acknowledged",1),("fill",1),("native",1),("settled",1)])
+        if copy:
+            from datetime import UTC
+            from polysia import execution_statement as ledger, execution_host
+            host = execution_host.Host()
+            host.actor = peer.actor
+            with connect() as db:
+                summary = provider.attention(db, host)
+                self.assertFalse(summary.pending)
+                activity, = summary.snapshot.work
+                self.assertEqual(activity.recent,measured)
+            stamp = datetime.fromtimestamp(moment,UTC).isoformat()
+            leg = ledger.TradeLeg(trade=trade["id"],order=venue,transaction=trade["transaction_hash"],
+                role="TAKER",state="CONFIRMED",asset=trade["asset_id"],side=trade["side"],price=trade["price"],
+                shares=trade["size"],matched=stamp,updated=stamp,fee_rate_bps=trade["fee_rate_bps"],
+                condition=trade["market"])
+            with connect() as db:
+                ledger.trace(db,wallet,subject.lifetime,[leg])
+            self.assertEqual((leg.receipt.intent,leg.receipt.draft,leg.receipt.leader),
+                             (activity.recent.intent,draft["id"],self.leader))
+            self.assertEqual(D(leg.shares)*D(leg.price)+D(leg.receipt.fee),D("5.025"))
         if maker:
             # Only the native fill belongs to this wallet journal.
             entry, = desk.report(peer,subject).records

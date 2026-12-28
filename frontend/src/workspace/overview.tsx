@@ -1,3 +1,5 @@
+import { CopyProgress } from "./copy-progress"
+import type { AccountWork } from "@/platform/preferences/attention"
 import { TradingWallet } from "@/components/trading-wallet"
 import { Alert } from "@/components/ui/alert"
 import {
@@ -30,8 +32,10 @@ function Funds({ lifetime, row }: { lifetime: string; row: Account }) {
           <dd className="font-semibold">{value(cash?.balance, "pUSD")}</dd>
         </div>
         <div>
-          <dt>After commitments</dt>
-          <dd className="font-semibold">{value(cash?.available, "pUSD")}</dd>
+          <dt>{cash?.order_limits ? "Available for debits" : "After open orders"}</dt>
+          <dd className="font-semibold">
+            {value(cash?.order_limits?.available ?? cash?.available, "pUSD")}
+          </dd>
         </div>
         <div>
           <dt>Reserved to buy</dt>
@@ -42,10 +46,20 @@ function Funds({ lifetime, row }: { lifetime: string; row: Account }) {
           <dd>{cash?.orders?.length ?? "Unknown"}</dd>
         </div>
         <div>
-          <dt>Position value</dt>
+          <dt>Open positions</dt>
+          <dd>{held?.coverage === "complete" ? held.holdings.length : "Unknown"}</dd>
+        </div>
+        <div>
+          <dt>Provider position value</dt>
           <dd>{value(held?.portfolio_usdc, "USDC")}</dd>
         </div>
       </dl>
+      {cash?.order_limits && (
+        <p>
+          Local commitments {cash.order_limits.unposted} pUSD · Next buy ceiling{" "}
+          {cash.order_limits.debit_limit} pUSD including fees · {cash.order_limits.execution}
+        </p>
+      )}
       <p className="text-muted-foreground" role="status">
         {checking && "Checking balances… "}
         {cash && (
@@ -67,8 +81,15 @@ function Funds({ lifetime, row }: { lifetime: string; row: Account }) {
   )
 }
 
-function AccountSummary({ selected, select, open }: Selection) {
+function AccountSummary({ selected, select, open, work }: Selection & { work: AccountWork[] }) {
   const { scope, row, readable } = useOverviewAccounts(selected)
+  const activity =
+    row && readable
+      ? work.find(
+          (w) =>
+            w.wallet === row.wallet && w.operation === row.operation && w.revision === row.revision
+        )
+      : undefined
   if (!scope) return <p role="status">Account access unverified. Private balances hidden.</p>
   return (
     <div className="grid gap-2">
@@ -89,6 +110,11 @@ function AccountSummary({ selected, select, open }: Selection) {
               Inspect this account
             </Button>
           </div>
+          {activity ? (
+            <CopyProgress work={activity} />
+          ) : (
+            readable && <p>Copy activity unverified. Check the account before acting.</p>
+          )}
           {readable && <Funds key={row.session} lifetime={scope.lifetime} row={row} />}
         </>
       ) : (
@@ -103,7 +129,12 @@ export function Overview({
   operations,
   ...selection
 }: Selection & { accounts: VisitLink; operations: VisitLink }) {
-  const { record, fallback, checking, refresh } = useOverview()
+  const { record, fallback, checking, refresh, alerts, scans, session, connections } = useOverview()
+  const active = alerts?.events.filter((e) => e.active) ?? []
+  const lastPoll =
+    scans?.holders.length && scans.holders.every((h) => h.last_poll_ms !== null)
+      ? Math.min(...scans.holders.map((h) => h.last_poll_ms!))
+      : undefined
   const summary = record?.snapshot
   const state = summary?.restriction ?? fallback?.state
   const item = summary?.priority
@@ -121,6 +152,9 @@ export function Overview({
               ? "Checking restrictions…"
               : "Restrictions unverified"}
         </h2>
+        <span>
+          Installation {session.target?.slice(-8)} · v{session.version}
+        </span>
         {summary && (
           <span>As of {utc(summary.observed)} · Separate trading permission required</span>
         )}
@@ -131,6 +165,22 @@ export function Overview({
           unverified.
         </p>
       )}
+      <p>
+        Alerts {alerts?.mode ?? "unverified"}
+        {alerts?.observed && <> · {utc(alerts.observed * 1000)}</>}
+        {active.length > 0 && <> · Needs attention · {active.map((e) => e.category).join(", ")}</>}
+        {scans && (
+          <>
+            {" "}
+            · {scans.holders.length} Shadow subscriptions
+            {lastPoll !== undefined
+              ? " · Oldest last poll " + utc(lastPoll)
+              : scans.holders.length
+                ? " · Polls unverified"
+                : ""}
+          </>
+        )}
+      </p>
       {record?.pending && (
         <p role="alert" className="font-medium">
           Unresolved order · Check before acting again.{" "}
@@ -142,7 +192,7 @@ export function Overview({
           )}
         </p>
       )}
-      {summary && summary.connections > 0 && <AccountSummary {...selection} />}
+      {!!connections && <AccountSummary {...selection} work={summary?.work ?? []} />}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           {summary && (
@@ -153,11 +203,11 @@ export function Overview({
                   summary.blocked +
                   " paused or unavailable"
                 : "No connected account"}{" "}
-              · {summary.supervised} Shadow subscriptions
+              {!scans && <> · {summary.supervised} Shadow subscriptions</>}
             </p>
           )}
           <p className="text-muted-foreground">
-            {!summary?.connections && "Explore traders or open account access. "}
+            {!connections && "Explore traders or open account access. "}
             Check current supervision and alerts in Operations.
           </p>
         </div>

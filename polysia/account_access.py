@@ -54,12 +54,38 @@ class Outstanding(Strict):
     reserve: Money
 
 
+class CopySample(Strict):
+    intent: Identifier
+    first: Time
+    latest: Time
+    count: Annotated[int, Field(ge=1,le=256)]
+    median_us: str
+    p95_us: int | None
+    observation_ms: int | None
+    side: Literal["BUY","SELL"]
+    asset: Asset
+
+
+class AccountWork(Strict):
+    wallet: Address
+    operation: Identifier
+    revision: Revision
+    mode: Literal["live","isolated"]
+    status: Literal["stopped","paused","unverified","manual","current","interrupted","pending","gap"]
+    strategies: int | None
+    leaders: int | None
+    through_ms: int | None
+    last_signal_ms: int | None
+    recent: CopySample | None
+
+
 class AttentionSnapshot(Strict):
     observed: Time
     restriction: Literal["open","entries_paused","halted"]
     connections: int
     blocked: int
     supervised: int
+    work: Annotated[list[AccountWork], Field(max_length=16)] = None
     # The first priority claim is one wallet's original reserve, never portfolio cash.
     priority: Outstanding | None
 
@@ -576,7 +602,7 @@ class Provider:
             accounts.append(entry)
         return Directory(verified_at=now.isoformat(), lifetime=instance, mode="provider", accounts=accounts)
 
-    def attention(self,db):
+    def attention(self,db,host=None):
         db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         instance = database_instance(db)
         claim = db.execute("""SELECT i.wallet, i.id::text, i.status, i.reserve """+OUTSTANDING+"""
@@ -590,8 +616,10 @@ class Provider:
                AND state->>'restore_hold'='false') FROM schema_metadata""").fetchone()
         scope = directory(self,db)
         blocked = sum(row.status!="readable" or row.paused for row in scope.accounts)
+        from polysia.execution_orders import account_work
+        work = account_work(db,host,scope) if host else []
         return OrderAttention(pending=bool(item),snapshot=AttentionSnapshot(
-            observed=scope.verified_at,restriction=state,supervised=running,
+            observed=scope.verified_at,restriction=state,supervised=running,work=work,
             connections=len(scope.accounts),blocked=blocked,priority=item))
 
     def obligations(self, db, scope):

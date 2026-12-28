@@ -66,12 +66,10 @@ class ArrivalSample(Strict):
 
 def arrival_sample(delays):
     """One scoped replay cohort. Half-ms medians stay exact, p95 uses nearest rank."""
-    rows = sorted(value for value in delays if type(value) is int and value >= 0)
-    n = len(rows)
-    if n:
-        middle = Decimal(rows[(n - 1) // 2] + rows[n // 2]) / 2
-        return ArrivalSample(count=n, median_ms=format(middle, "f"),
-                             p95_ms=rows[n - n // 20 - 1] if n >= 20 else None)
+    from polysia.clock import duration_statistics
+    if summary := duration_statistics(delays):
+        count, median, p95 = summary
+        return ArrivalSample(count=count, median_ms=median, p95_ms=p95)
 
 
 class ReplayProof(Strict):

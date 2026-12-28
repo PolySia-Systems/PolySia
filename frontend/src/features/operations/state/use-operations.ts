@@ -4,13 +4,12 @@ import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useAction, refused } from "@/platform/workspace/action"
 import { nextAction, scanSeconds } from "@/domain/signals"
 import { readers } from "@/platform/workspace/readers"
-import { readiness } from "@/platform/workspace/readiness"
+import { readiness, historyQuery } from "@/platform/workspace/readiness"
 import { readControl } from "@/platform/workspace/connections"
 import {
   changeControl,
   discover,
   hostDetails,
-  incidents,
   type SendCommand,
   release,
   request,
@@ -60,12 +59,7 @@ export function useOperations(active: boolean, reduced: boolean, installed: bool
     queryFn: ({ signal }) => hostDetails(signal),
     retry: false,
   })
-  const history = useQuery({
-    enabled: false,
-    queryKey: ["recent-diagnostics"],
-    queryFn: ({ signal }) => incidents(signal),
-    retry: false,
-  })
+  const history = useQuery({ ...historyQuery, enabled: false })
   const [attempted, setAttempted] = useState<SendCommand>()
   const protect = useAction(async (change: SendCommand) => {
     setAttempted(change)

@@ -152,6 +152,30 @@ function Timing({ order }: { order: Extract<OrderTerms, { status: string }> }) {
             ? observationTime(cue.last_settlement_recorded_at, "UTC", true)
             : "· unknown"}
         </p>
+        {cue.native && (
+          <div className="grid gap-1">
+            <h4>Native execution · One monotonic clock</h4>
+            {[
+              ["Final checks to handoff", cue.native.checks_us],
+              ["Handoff to acceptance", cue.native.accepted_us],
+              ["Handoff to terminal update", cue.native.terminal_us],
+            ].map(([label, elapsed]) => (
+              <div key={String(label)}>
+                <p>
+                  {label} · {typeof elapsed === "number" ? elapsed + " µs" : "unknown"}
+                </p>
+                {typeof elapsed === "number" && (
+                  <meter
+                    aria-label={String(label) + " in microseconds"}
+                    max={Math.max(1, cue.native!.checks_us, cue.native!.terminal_us)}
+                    value={elapsed}
+                  />
+                )}
+              </div>
+            ))}
+            <p>Acceptance and completion share the same starting point. Their times overlap.</p>
+          </div>
+        )}
         <p>
           Journal times show when evidence arrived here. Venue and network delays cannot be
           separated.

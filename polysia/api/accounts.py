@@ -41,7 +41,7 @@ def order_attention(request: Request):
     if not request.app.state.installed or not isinstance(peer, access.Provider):
         raise HTTPException(403)
     with connect() as db:
-        return peer.attention(db)
+        return peer.attention(db,getattr(request.app.state,"order_host",None))
 
 
 @router.get("/connections", **operation("connections", response_model=access.Directory))

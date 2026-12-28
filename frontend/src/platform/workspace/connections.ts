@@ -77,9 +77,27 @@ export async function period(
 export const readControl = async (signal: AbortSignal) => (await sendControl(policy(signal))).data
 
 export async function outstanding(signal: AbortSignal) {
+  const started = performance.now()
   const { data } = await orderAttention(policy(signal))
   verify(!data.snapshot || data.pending === !!data.snapshot.priority)
-  return data
+  const work = data.snapshot?.work ?? []
+  verify(new Set(work.map((row) => row.wallet)).size === work.length)
+  for (const row of work) {
+    verify(
+      row.status !== "current" ||
+        (row.through_ms !== null && row.strategies !== null && row.leaders !== null)
+    )
+    const sample = row.recent
+    if (sample)
+      verify(
+        Number.isFinite(Date.parse(sample.first)) &&
+          Date.parse(sample.latest) >= Date.parse(sample.first) &&
+          sample.count >= 20 === (sample.p95_us !== null) &&
+          /^[0-9]+(?:[.]5)?$/.test(sample.median_us) &&
+          (sample.observation_ms === null || sample.observation_ms >= 0)
+      )
+  }
+  return { ...data, validUntil: started + 30000 }
 }
 
 export async function connect(

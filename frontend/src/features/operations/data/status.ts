@@ -1,7 +1,6 @@
 import {
   changeSendControl,
   checkStable,
-  recentDiagnostics,
   hostObservation,
   restriction,
   releaseStatus,
@@ -46,8 +45,6 @@ export function diagnostic(error: unknown): Diagnostic | undefined {
 
 export const hostDetails = async (signal: AbortSignal) =>
   (await hostObservation(policy(signal))).data
-export const incidents = async (signal: AbortSignal) =>
-  (await recentDiagnostics(policy(signal))).data
 export type SendCommand = import("@/generated/api/types.gen").ChangeSendControl
 export async function changeControl(body: SendCommand) {
   const { data } = await changeSendControl({ ...policy(), body })

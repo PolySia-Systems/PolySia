@@ -10,6 +10,7 @@ import { nextAction } from "@/domain/signals"
 import { useOperations } from "./state/use-operations"
 import { Limits } from "./ui/limits"
 import { Protection, PrivateEvidence } from "./ui/protection"
+import { CopyBreakdown } from "@/workspace/copy-progress"
 import { Maintenance } from "./ui/maintenance"
 
 export default function Operations({
@@ -307,6 +308,14 @@ export default function Operations({
           </Card>
           {!s.moved && <Limits control={s.limits} />}
           {installed && active && !s.moved && <PrivateEvidence state={s} />}
+          {installed && active && !s.moved && (
+            <Collapsible>
+              <CollapsibleTrigger>Copy coverage and delays</CollapsibleTrigger>
+              <CollapsibleContent>
+                <CopyBreakdown />
+              </CollapsibleContent>
+            </Collapsible>
+          )}
           <Maintenance state={s} />
         </div>
       </div>

@@ -3,7 +3,7 @@ from contextlib import nullcontext
 from datetime import datetime
 from decimal import Decimal as D
 from operator import is_none
-from time import time_ns
+from time import monotonic_ns, time_ns
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -539,8 +539,16 @@ class DisputedReport(Strict):
     fills: Annotated[list[orders.Fill],Field(max_length=128)]
 
 
+class NativeElapsed(Strict):
+    """Microsecond offsets from one process clock. No wall-clock subtraction."""
+    checks_us: Annotated[int, Field(ge=0)]
+    accepted_us: Annotated[int, Field(ge=0)] | None
+    terminal_us: Annotated[int, Field(ge=0)]
+
+
 class ReceiptTiming(Strict):
     """Server journal timestamps are receipt times, never the physical outbound instant."""
+    native: NativeElapsed | None = Field(default=None, exclude_if=is_none)
     basis: PriceBasis | None
     observed_ms: int | None
     reviewed_from_ms: int
@@ -558,12 +566,17 @@ class ReceiptTiming(Strict):
 
 def receipt_times(db, wallet):
     result = {}
-    for key,at,event in db.execute("""SELECT intent::text,booked_at,evidence
+    for key,at,kind,event in db.execute("""SELECT intent::text,booked_at,evidence->>'kind',
+            CASE evidence->>'kind' WHEN 'dispatch' THEN evidence
+                 WHEN 'native' THEN evidence#>'{result,elapsed}' END
             FROM execution_events WHERE wallet=%s AND intent IS NOT NULL AND
-            evidence->>'kind' IN ('approved','dispatch','acknowledged','fill','settled')
+            evidence->>'kind' IN ('approved','dispatch','acknowledged','native','fill','settled')
             ORDER BY seq""",(wallet,)):
         record = result.setdefault(key,{})
-        kind = event["kind"]
+        if kind=="native":
+            if event:
+                record[kind]=NativeElapsed.model_validate(event)
+            continue
         if kind=="fill":
             record["last_fill"]=at.isoformat()
         if kind=="settled":
@@ -585,7 +598,8 @@ def receipt_timing(approval, events):
                 and valid_dispatch(venue,dispatch["earliest"],dispatch["at"],
                                    RouteCheck.model_validate(dispatch["route_check"])),
                 "Unverified dispatch window")
-    return ReceiptTiming(basis=price_basis(approval) if approval["origin"]=="copy" else None,
+    return ReceiptTiming(native=events.get("native"),
+        basis=price_basis(approval) if approval["origin"]=="copy" else None,
         observed_ms=(venue.get("signal") or {}).get("received_ms"),
         reviewed_from_ms=venue["earliest_ms"],reviewed_to_ms=venue["latest_ms"],
         bid_or_ask=order["book"]["ask" if order["side"]=="BUY" else "bid"],
@@ -677,6 +691,110 @@ def disputed_report(db,key,approved):
         authoritative=reply.authoritative,terminal=reply.terminal,complete=reply.complete,fills=reply.fills))
 
 
+def activity_members(terms, grant, holds):
+    return {key for key in terms if not any((not member or member==key) and
+            (not run or run==grant.strategy_run(key)) for member,run in holds)}
+
+
+def copy_sample(rows, grant, operation):
+    """Only original adapter receipts in one mandate, leader, route and liquidity cohort."""
+    from polysia.clock import duration_statistics
+    cohort = sample = None
+    durations = []
+    for at, identity, approval, native in rows:
+        if (approval["mandate"]!=grant.reference or approval["grant_revision"]!=operation
+                or approval["generation"]!=grant.generation or approval["origin"]!="copy"
+                or approval["release"]["source_revision"]!=grant.revision
+                or approval["wallet"]!=grant.wallet or approval["order"]["id"]!=identity
+                or bool(approval.get("live"))!=bool(grant.live)):
+            continue
+        orders.check_native_link(native,approval,native["venue_order"])
+        elapsed = native["result"].get("elapsed")
+        if not elapsed or native["result"].get("recovered"):
+            continue
+        timing = NativeElapsed.model_validate(elapsed)
+        if timing.accepted_us is None or timing.accepted_us>timing.terminal_us:
+            continue
+        order, venue = approval["order"], approval["venue"]
+        book, signal = order["book"],venue["signal"]
+        key = (approval["draft"],signal["leader"],venue["route"],order["asset"],order["side"],
+               order["signed"],book["bid_size"],book["ask_size"],order["protocol"])
+        if cohort is None:
+            cohort = key
+            age = signal["received_ms"]-signal["source_ms"]
+            sample = dict(intent=identity,latest=at.isoformat(),side=order["side"],asset=order["asset"],
+                          observation_ms=age if age>=0 else None)
+        if cohort==key:
+            durations.append(timing.accepted_us)
+            sample["first"]=at.isoformat()
+    if summary := duration_statistics(durations):
+        count, median, p95 = summary
+        return access.CopySample(**sample,count=count,median_us=median,p95_us=p95)
+
+
+def account_work(db,host,scope):
+    """No new provider read. Bound the evidence window before inspecting any bodies."""
+    from polysia.execution_host import Host, Receiver
+    if not isinstance(host,Host):
+        return []
+    visible = {r.wallet:r for r in scope.accounts if r.status=="readable" and not r.paused and r.operation}
+    if not visible:
+        return []
+    recent = {}
+    for wallet,at,identity,approval,native in db.execute("""WITH tail AS MATERIALIZED (
+            SELECT seq,booked_at,wallet,intent,evidence FROM execution_events ORDER BY seq DESC LIMIT 256)
+            SELECT t.wallet,t.booked_at,t.intent::text,i.approved,t.evidence FROM tail t
+            JOIN execution_intents i ON i.id=t.intent AND i.wallet=t.wallet
+            WHERE t.wallet=ANY(%s) AND t.evidence->>'kind'='native'
+                AND i.approved->>'origin'='copy' AND t.evidence#>'{result,elapsed}' IS NOT NULL
+            ORDER BY t.seq DESC""",(list(visible),)):
+        recent.setdefault(wallet,[]).append((at,identity,approval,native))
+    result = []
+    for wallet,policy,paused,stopped,generation,operation in db.execute("""SELECT a.wallet,a.policy,a.paused,
+            a.stopped,a.generation,p.evidence->>'grant_revision' FROM execution_accounts a
+            JOIN execution_events p ON p.wallet=a.wallet AND p.reference=a.policy->>'reference'
+            WHERE a.wallet=ANY(%s) AND a.owner_ref=%s AND a.lifetime=%s
+            AND a.policy->>'environment'='provider' AND p.evidence->>'kind'='provision' LIMIT 16""",
+            (list(visible),host.actor,scope.lifetime)):
+        row = visible[wallet]
+        if operation!=row.operation or policy.get("session")!=row.session or policy.get("signer")!=row.signer:
+            continue
+        try:
+            grant = orders.ImmediateMandate.model_validate(policy)
+            if grant.wallet!=wallet:
+                continue
+            subject = Subject(wallet=wallet,lifetime=scope.lifetime,session=row.session,revision=row.revision)
+            peer = Receiver(row,subject,grant)
+            status = "stopped" if stopped else "paused" if paused else "unverified"
+            strategies = leaders = through = last = None
+            if (not stopped and not paused and generation==grant.generation and
+                    peer.ready_for_dispatch(subject,grant,installed_release())):
+                if grant.monitor:
+                    proof = peer.monitoring()
+                    status,through,last = proof.status,proof.through_ms,proof.last_signal_ms
+                    if status=="current":
+                        terms,_ = orders.immediate_terms(db,grant)
+                        keys = activity_members(terms,grant,member_holds(db,wallet,grant))
+                        strategies = len({grant.strategy_run(k) if grant.groups else k for k in keys})
+                        leaders = len({terms[k]["address"] for k in keys})
+                else:
+                    status = "manual"
+            sample = copy_sample(recent.get(wallet,()),grant,operation)
+            result.append(access.AccountWork(wallet=wallet,operation=operation,revision=row.revision,
+                mode="live" if grant.live else "isolated",status=status,strategies=strategies,leaders=leaders,
+                through_ms=through,last_signal_ms=last,recent=sample))
+        except (ValueError,KeyError,TypeError,OSError):
+            # A missing scan or incompatible prior receipt cannot hide an outstanding reserve.
+            continue
+    return result
+
+
+def member_holds(db,wallet,grant):
+    return db.execute("""SELECT evidence->>'member',evidence->>'strategy' FROM execution_events
+        WHERE wallet=%s AND evidence->>'kind'='hold_copy' AND evidence->>'mandate'=%s""",
+        (wallet,grant.reference)).fetchall()
+
+
 def report(peer, subject):
     with connect() as db:
         state, owner, grant = orders.immediate_state(db,peer,subject)
@@ -701,9 +819,7 @@ def report(peer, subject):
                 (subject.wallet,grant.reference)).fetchone()
             if latest:
                 skipped = SkippedCopy.model_validate(latest[0])
-        holds = db.execute("""SELECT evidence->>'member',evidence->>'strategy' FROM execution_events
-            WHERE wallet=%s AND evidence->>'kind'='hold_copy' AND evidence->>'mandate'=%s""",
-            (subject.wallet,grant.reference)).fetchall()
+        holds = member_holds(db,subject.wallet,grant)
         members = []
         residue = None
         try:
@@ -711,12 +827,12 @@ def report(peer, subject):
         except ValueError:
             ready = False
         else:
+            active_members = activity_members(terms,grant,holds)
             for key, draft in terms.items():
                 members.append(Allocation(draft=key,terms=grant.strategies[key],revision=draft["revision"],
                     name=draft["name"],leader=draft["address"],weight=grant.weights[key],budget=stamp(budgets[key]),
                     entry=draft["entry_usd"],strategy_run=grant.strategy_run(key) if grant.groups else None,
-                    held=any((not member or member==key) and (not run or run==grant.strategy_run(key))
-                             for member,run in holds)))
+                    held=key not in active_members))
             if terms:
                 residue = stamp(D(grant.maximum)-sum(budgets.values()))
         fills = orders.postings(db,subject.wallet)
@@ -771,6 +887,7 @@ def proposal(peer, body, active, *, corroboration=None, authorize=nullcontext):
 
 
 class NativeResult(Strict):
+    elapsed: NativeElapsed = Field(default=None, exclude_if=is_none)
     status: Literal["CANCELED","FILLED"]
     events: Annotated[list[str],Field(max_length=134)]
     fills: Annotated[list[orders.NativeFill],Field(max_length=128)]
@@ -793,10 +910,35 @@ class NativeLink(NativeAcknowledgment):
 
 
 class NativeAdmission(orders.ImmediateAdmission):
+    # Keep offsets only with an original terminal callback. No new journal
+    # write, RPC, timer or estimate for an interrupted or recovered stream.
+    checking = handed = accepted_at = finished = None
+
+    def authorize(self, *args, **kwargs):
+        self.checking = monotonic_ns()
+        return super().authorize(*args, **kwargs)
+
+    def handoff(self, submit):
+        def enqueue():
+            self.handed = monotonic_ns()
+            return submit()
+        return super().handoff(enqueue)
+
     def acknowledge(self, identity, instrument, venue):
+        if self.accepted_at is None and self.finished is None:
+            self.accepted_at = monotonic_ns()
         self._persist(identity, instrument, venue, None)
 
     def capture(self, identity, instrument, venue, result):
+        if self.finished is None:
+            self.finished = monotonic_ns()
+        if self.handed is not None and self.checking is not None:
+            accepted = None if self.accepted_at is None else (self.accepted_at-self.handed)//1000
+            elapsed = (self.finished-self.handed)//1000
+            if (self.handed>=self.checking and elapsed>=0 and (accepted is None or 0<=accepted<=elapsed)
+                    and not result.get("recovered")):
+                result = dict(result,elapsed=dict(checks_us=(self.handed-self.checking)//1000,
+                                                  accepted_us=accepted,terminal_us=elapsed))
         self._persist(identity, instrument, venue, result)
 
     def _persist(self, identity, instrument, venue, result):

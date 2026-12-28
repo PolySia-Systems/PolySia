@@ -1,7 +1,15 @@
 import { useSyncExternalStore } from "react"
+import { historyQuery } from "@/platform/workspace/readiness"
+import { readers } from "@/platform/workspace/readers"
+import { useRuntime, useSession } from "./session"
 import { useQuery } from "@tanstack/react-query"
 import { useCurrent, useDirectory, useSection } from "@/platform/workspace/use-directory"
 import { scopeLost, type Access, outstanding, readControl } from "@/platform/workspace/connections"
+
+export { useCurrent }
+export type AccountWork = NonNullable<
+  NonNullable<Awaited<ReturnType<typeof outstanding>>["snapshot"]>["work"]
+>[number]
 
 function observeNetwork(wake: () => void) {
   window.addEventListener("offline", wake)
@@ -49,6 +57,12 @@ export function useOverviewFunds(lifetime: string, row: Access) {
 
 export function useOverview() {
   const attention = useOrderAttention()
+  const session = useSession()
+  const runtime = useRuntime(session.active)
+  const status = useQuery(historyQuery)
+  const supervised = useQuery(readers)
+  const alertsCurrent = useCurrent(status.data?.validUntil)
+  const scansCurrent = useCurrent(supervised.data && supervised.data.requested + 30000)
   const online = useSyncExternalStore(observeNetwork, () => navigator.onLine)
   // The account owner can be unavailable even while installation holds remain readable.
   const control = useQuery({
@@ -61,11 +75,34 @@ export function useOverview() {
     refetchOnReconnect: "always",
   })
   const checking = attention.isFetching || (attention.isError && control.isFetching)
+  const current = useCurrent(attention.data?.validUntil)
   const record =
-    !online || attention.isError || attention.isPaused || checking ? undefined : attention.data
+    !online || attention.isError || attention.isPaused || !current ? undefined : attention.data
   const fallback =
     online && attention.isError && !checking && !control.isError && !control.isPaused
       ? control.data
       : undefined
-  return { record, fallback, checking, refresh: attention.refetch }
+  const known = online && !attention.isError && !attention.isPaused
+  const scans =
+    online &&
+    scansCurrent &&
+    !supervised.error &&
+    supervised.data?.workspace === runtime.data?.environment
+      ? supervised.data
+      : undefined
+  const alerts = online && alertsCurrent && !status.error ? status.data?.notifications : undefined
+  return {
+    record,
+    fallback,
+    checking,
+    alerts,
+    scans,
+    session,
+    connections: known ? attention.data?.snapshot?.connections : undefined,
+    async refresh() {
+      const tasks = [attention.refetch(), status.refetch(), supervised.refetch()]
+      if (attention.isError) await Promise.all([...tasks, control.refetch()])
+      else await Promise.all(tasks)
+    },
+  }
 }

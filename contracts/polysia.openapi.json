@@ -636,6 +636,117 @@
         "title": "AccountSection",
         "type": "object"
       },
+      "AccountWork": {
+        "additionalProperties": false,
+        "properties": {
+          "last_signal_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Signal Ms"
+          },
+          "leaders": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Leaders"
+          },
+          "mode": {
+            "enum": [
+              "live",
+              "isolated"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "operation": {
+            "format": "uuid",
+            "title": "Operation",
+            "type": "string"
+          },
+          "recent": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CopySample"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "revision": {
+            "exclusiveMaximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "stopped",
+              "paused",
+              "unverified",
+              "manual",
+              "current",
+              "interrupted",
+              "pending",
+              "gap"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "strategies": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strategies"
+          },
+          "through_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Through Ms"
+          },
+          "wallet": {
+            "pattern": "^0x[0-9a-fA-F]{40}$",
+            "title": "Wallet",
+            "type": "string"
+          }
+        },
+        "required": [
+          "wallet",
+          "operation",
+          "revision",
+          "mode",
+          "status",
+          "strategies",
+          "leaders",
+          "through_ms",
+          "last_signal_ms",
+          "recent"
+        ],
+        "title": "AccountWork",
+        "type": "object"
+      },
       "Accounts": {
         "additionalProperties": false,
         "properties": {
@@ -1560,6 +1671,14 @@
           "supervised": {
             "title": "Supervised",
             "type": "integer"
+          },
+          "work": {
+            "items": {
+              "$ref": "#/components/schemas/AccountWork"
+            },
+            "maxItems": 16,
+            "title": "Work",
+            "type": "array"
           }
         },
         "required": [
@@ -3488,6 +3607,84 @@
           "clock"
         ],
         "title": "CopyRules",
+        "type": "object"
+      },
+      "CopySample": {
+        "additionalProperties": false,
+        "properties": {
+          "asset": {
+            "pattern": "^[0-9]{1,78}$",
+            "title": "Asset",
+            "type": "string"
+          },
+          "count": {
+            "maximum": 256.0,
+            "minimum": 1.0,
+            "title": "Count",
+            "type": "integer"
+          },
+          "first": {
+            "format": "date-time",
+            "title": "First",
+            "type": "string"
+          },
+          "intent": {
+            "format": "uuid",
+            "title": "Intent",
+            "type": "string"
+          },
+          "latest": {
+            "format": "date-time",
+            "title": "Latest",
+            "type": "string"
+          },
+          "median_us": {
+            "title": "Median Us",
+            "type": "string"
+          },
+          "observation_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observation Ms"
+          },
+          "p95_us": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P95 Us"
+          },
+          "side": {
+            "enum": [
+              "BUY",
+              "SELL"
+            ],
+            "title": "Side",
+            "type": "string"
+          }
+        },
+        "required": [
+          "intent",
+          "first",
+          "latest",
+          "count",
+          "median_us",
+          "p95_us",
+          "observation_ms",
+          "side",
+          "asset"
+        ],
+        "title": "CopySample",
         "type": "object"
       },
       "CopySelection": {
@@ -7695,6 +7892,41 @@
         "title": "Movement",
         "type": "object"
       },
+      "NativeElapsed": {
+        "additionalProperties": false,
+        "description": "Microsecond offsets from one process clock. No wall-clock subtraction.",
+        "properties": {
+          "accepted_us": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Accepted Us"
+          },
+          "checks_us": {
+            "minimum": 0.0,
+            "title": "Checks Us",
+            "type": "integer"
+          },
+          "terminal_us": {
+            "minimum": 0.0,
+            "title": "Terminal Us",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "checks_us",
+          "accepted_us",
+          "terminal_us"
+        ],
+        "title": "NativeElapsed",
+        "type": "object"
+      },
       "Notice": {
         "additionalProperties": false,
         "properties": {
@@ -11218,6 +11450,16 @@
               }
             ],
             "title": "Last Settlement Recorded At"
+          },
+          "native": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NativeElapsed"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "observed_ms": {
             "anyOf": [

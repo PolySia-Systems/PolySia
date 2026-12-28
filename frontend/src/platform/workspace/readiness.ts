@@ -1,4 +1,4 @@
-import { health } from "@/generated/api/sdk.gen"
+import { health, recentDiagnostics } from "@/generated/api/sdk.gen"
 import { policy, ReadError, UnreadyWorkspace } from "@/platform/transport/client"
 import { snapshot } from "@/platform/transport/session"
 
@@ -28,4 +28,15 @@ export async function readiness(signal: AbortSignal) {
       return error.state
     throw error
   }
+}
+
+export const historyQuery = {
+  queryKey: ["recent-diagnostics"] as const,
+  queryFn: async ({ signal }: { signal: AbortSignal }) => {
+    const started = performance.now()
+    const { data } = await recentDiagnostics(policy(signal))
+    return { ...data, validUntil: started + 30000 }
+  },
+  retry: false,
+  staleTime: 30000,
 }
