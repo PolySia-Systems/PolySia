@@ -1481,10 +1481,16 @@ class InstalledOwner(TestCase):
             return Record(wallet=wallet,type=kind,timestamp=datetime.fromtimestamp(at,UTC),
                           transaction_hash="0x"+format(at,"064x"),amount=Decimal(amount),**facts)
         # 101 deposited, 10 principal and 1 already-paid fee. 90 cash + 10 marked.
-        items = [event(start,"DEPOSIT","10"),
-                 event(start-5,"TRADE","11",asset_id="12",condition_id=condition,
-                       shares=Decimal(20),side="BUY",price=Decimal(".50")),
-                 event(start-10,"DEPOSIT","101")]
+        purchases = [event(start-offset,"TRADE","5.5",asset_id="12",condition_id=condition,
+                           shares=Decimal(10),side="BUY",price=Decimal(".50")) for offset in (4,5)]
+        items = [event(start,"DEPOSIT","10"),*purchases,event(start-10,"DEPOSIT","101")]
+        def fill(i, purchase):
+            return Record(id=f"trade-{i}",taker_order_id=f"order-{i}",trader_side="TAKER",
+                          status="CONFIRMED",owner="fixture",maker_address=wallet,
+                          transaction_hash=purchase.transaction_hash,condition_id=condition,
+                          asset_id="12",side="BUY",size=purchase.shares,price=purchase.price,
+                          matched_at=purchase.timestamp,updated_at=purchase.timestamp,fee_rate_bps=None)
+        legs = []
         position = Record(asset_id="12",condition_id=condition,wallet=wallet,status="OPEN",
                           archived=False,redeemable=False,current_size=Decimal(20),
                           total_size=Decimal(20),entry_cost_usdc=Decimal(10),entry_fees_usdc=Decimal(1))
@@ -1494,7 +1500,7 @@ class InstalledOwner(TestCase):
             self.assertEqual(query["user"],wallet)
             yield page(items)
         async def trades(_):
-            yield page([])
+            yield page(legs)
         def pages(rows):
             async def first_page():
                 return page(rows)
@@ -1537,6 +1543,17 @@ class InstalledOwner(TestCase):
                               ("opening_cash","opening","closing_cash","closing","external","net")],
                              [90,100,100,112,10,2])
             self.assertEqual(valuation["holdings"][0]["entry_fees_usdc"],"1")
+            legs.extend(fill(i,item) for i,item in enumerate(purchases))
+            self.assertEqual(result()["valuation"],valuation)
+            calls.clear()
+            # Distinct signer IDs cannot both consume the first acquisition.
+            legs[1] = fill(1,purchases[0])
+            conflict = result()
+            self.assertIsNone(conflict.get("valuation"))
+            self.assertEqual(conflict["entries"],complete["entries"])
+            self.assertEqual(calls,[])
+            legs.pop()
+            self.assertEqual(result()["valuation"],valuation)
             for defect in ("missing","bucket","stale"):
                 withheld=result()
                 self.assertIsNone(withheld.get("valuation"))

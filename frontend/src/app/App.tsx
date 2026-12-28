@@ -102,7 +102,7 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
     previousVisit,
     rememberEditor,
     reviewStanding,
-  } = useVisits(route, key, !!entry.state.context)
+  } = useVisits(route, key, !!entry.state.context, signedIn)
   const { run, target } = current
   const origin = destinations.find((d) => d.id === previousVisit?.route && d.id !== route)?.label
   const [visited, setVisited] = useState(active)

@@ -963,11 +963,12 @@ test("statement continues position and signer pages independently", async ({ pag
   let damage: "lineage" | "total" | undefined
   let interruptPeriod = false
   let cashOnly = false
-  let marked: "verified" | "changed" | undefined
+  let marked: "verified" | "changed" | "conflict" | undefined
   let roundTrip = false
   let outsidePeriod = false
   let verification = 0
   let voided = false
+  let replaceGrant = false
   let signerLegs: unknown[] = []
   await page.route("**/api/activity-period", async (route) => {
     if (interruptPeriod) return route.abort("connectionreset")
@@ -976,6 +977,12 @@ test("statement continues position and signer pages independently", async ({ pag
     expect(interval.snapshot).toBe(snapshot)
     expect(interval.end - interval.start).toBe(86400)
     const observed = scope.verified_at
+    // The response below still belongs to the reviewed interval. Only the
+    // directory can reveal a replacement during the pending request.
+    if (replaceGrant) {
+      account.operation = crypto.randomUUID()
+      replaceGrant = false
+    }
     if (roundTrip) {
       const pair = [signerLegs[1], signerLegs[3]].map((raw, i) => ({
         ...(raw as object),
@@ -1054,31 +1061,32 @@ test("statement continues position and signer pages independently", async ({ pag
             complete: true,
             records: current.length,
             corrections: 0,
-            valuation: marked
-              ? {
-                  basis: "unchanged_open_inventory",
-                  opening_records: 2,
-                  opening_cash_usdc: "90",
-                  closing_cash_usdc: "100",
-                  opening_usdc: "100",
-                  closing_usdc: "112",
-                  external_usdc: "10",
-                  income_usdc: "0",
-                  unrealized_change_usdc: "2",
-                  net_usdc: "2",
-                  holdings: [
-                    {
-                      asset: "12",
-                      condition: "0x" + "7".repeat(64),
-                      shares: "20",
-                      entry_cost_usdc: "10",
-                      entry_fees_usdc: "1",
-                      opening_price: "0.50",
-                      closing_price: marked === "changed" ? "0.59" : "0.60",
-                    },
-                  ],
-                }
-              : null,
+            valuation:
+              marked && marked !== "conflict"
+                ? {
+                    basis: "unchanged_open_inventory",
+                    opening_records: 2,
+                    opening_cash_usdc: "90",
+                    closing_cash_usdc: "100",
+                    opening_usdc: "100",
+                    closing_usdc: "112",
+                    external_usdc: "10",
+                    income_usdc: "0",
+                    unrealized_change_usdc: "2",
+                    net_usdc: "2",
+                    holdings: [
+                      {
+                        asset: "12",
+                        condition: "0x" + "7".repeat(64),
+                        shares: "20",
+                        entry_cost_usdc: "10",
+                        entry_fees_usdc: "1",
+                        opening_price: "0.50",
+                        closing_price: marked === "changed" ? "0.59" : "0.60",
+                      },
+                    ],
+                  }
+                : null,
             cash: marked
               ? null
               : {
@@ -1441,6 +1449,21 @@ test("statement continues position and signer pages independently", async ({ pag
     }
   }
   const countBefore = files
+  for (const format of ["CSV", "JSON"]) {
+    marked = "conflict"
+    await button(page, "Download period " + format).click()
+    await expect(statement).toContainText("Activity or coverage changed")
+    await expect(valued).toHaveCount(0)
+    await button(page, "Review period").click()
+    await expect(statement).toContainText("Net performance needs")
+    await expect(statement).toContainText("credit-0")
+    await expect(valued).toHaveCount(0)
+    expect(files).toBe(countBefore)
+    marked = "verified"
+    await button(page, "Review period").click()
+    await expect(valued).toBeVisible()
+    await button(page, "Download reviewed period").click()
+  }
   marked = "changed"
   await button(page, "Download period JSON").click()
   await expect(statement).toContainText("No file created")
@@ -1469,8 +1492,6 @@ test("statement continues position and signer pages independently", async ({ pag
       await button(page, "Download reviewed period").click()
     }
   }
-  roundTrip = false
-  await details.click()
   const downloadPage = button(page, "Download statement page")
   const cash = page.getByRole("group", { name: "Available cash in pUSD" })
   const harbor = button(page, "Harbor")
@@ -1523,6 +1544,16 @@ test("statement continues position and signer pages independently", async ({ pag
     }
     expect(files).toBe(count)
   }
+  const beforeReplacement = files
+  replaceGrant = true
+  await button(page, "Download period CSV").click()
+  await expectHidden()
+  expect(files).toBe(beforeReplacement)
+  expect(replaceGrant).toBe(false)
+  roundTrip = false
+  await harbor.click()
+  await expect(statement).toContainText(movement.transaction)
+  await expect(downloadPage).toBeEnabled()
   await rejectPage("access")
   const activityFile = page.waitForEvent("download")
   await button(page, "Download statement page").click()
@@ -2077,7 +2108,9 @@ test("the signed-in overview keeps only the selected grant when an older positio
     }
     await r.fallback()
   })
+  await page.setViewportSize({ width: 640, height: 360 })
   await page.goto("/")
+  await page.addStyleTag({ content: "html { font-size: 200% !important }" })
   await page.getByLabel("One-time owner code").fill("a".repeat(16))
   await button(page, "Sign in").press("Enter")
   const overview = page.getByRole("region", { name: "Owner overview" })
@@ -2089,6 +2122,11 @@ test("the signed-in overview keeps only the selected grant when an older positio
   })
   await expect(inspectRisk).toBeInViewport()
   await expect(inspectRisk).toHaveAccessibleDescription(/Order wallet .*uncertain/)
+  await expect(warning).toBeInViewport({ ratio: 1 })
+  await page.evaluate(() =>
+    document.documentElement.style.setProperty("font-size", "100%", "important")
+  )
+  await page.setViewportSize({ width: 1280, height: 720 })
   const refresh = button(page, "Refresh overview")
   await expect(refresh).toBeEnabled()
   const gate = Promise.withResolvers<void>()

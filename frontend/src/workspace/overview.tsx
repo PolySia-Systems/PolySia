@@ -218,45 +218,31 @@ export function Overview({
         }`
       : "Unresolved order. It may still fill."
   const StatusIcon = blocked || !state ? ShieldAlert : ShieldCheck
+  const status = (
+    <h2
+      className={
+        "flex items-center gap-2 text-base " +
+        (blocked || !state ? "text-warning" : "text-foreground")
+      }
+    >
+      <StatusIcon aria-hidden className="size-[1.125rem] shrink-0" />
+      {stateLabel}
+    </h2>
+  )
   return (
     <section
       aria-label="Owner overview"
+      data-entry-decision={urgent ? "order" : record || !checking ? "normal" : undefined}
       className="@container grid gap-2 border-b pb-3 text-caption wrap-anywhere"
     >
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
-        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-          <h2
-            className={
-              "flex items-center gap-2 text-base " +
-              (blocked || !state ? "text-warning" : "text-foreground")
-            }
-          >
-            <StatusIcon aria-hidden className="size-[1.125rem] shrink-0" />
-            {stateLabel}
-          </h2>
-          <span className="text-muted-foreground">
-            Installation {session.target?.slice(-8)} · v{session.version}
-          </span>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {!urgent && <a {...accounts()}>Account access</a>}
-          <a {...operations}>Controls and alerts</a>
-          <Button
-            variant="ghost"
-            disabled={checking}
-            focusableWhenDisabled
-            onClick={() => void refresh()}
-          >
-            <RefreshCw aria-hidden /> Refresh overview
-          </Button>
-        </div>
-      </div>
       {urgent && (
         <section
           aria-label="Order requiring attention"
-          className="grid gap-1 rounded-control border border-warning/40 bg-warning/5 px-3 py-1"
+          data-entry-end=""
+          className="grid gap-1 rounded-control border border-warning/40 bg-warning/5 px-3 py-1 leading-tight @max-[22rem]:px-1"
         >
-          <div className="flex flex-wrap items-center justify-between gap-2">
+          {status}
+          <div className="flex flex-wrap items-center justify-between gap-1">
             <div
               role="alert"
               className="flex min-w-0 items-center gap-2 font-semibold text-warning"
@@ -274,7 +260,7 @@ export function Overview({
           </div>
           {item && (
             <Collapsible key={item.intent}>
-              <CollapsibleTrigger className="max-w-full">
+              <CollapsibleTrigger className="max-w-full py-1">
                 <span className="min-w-0" id="order-wallet">
                   {selection.selected
                     ? selection.selected === item.wallet
@@ -301,6 +287,26 @@ export function Overview({
           )}
         </section>
       )}
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+          {!urgent && status}
+          <span className="text-muted-foreground">
+            Installation {session.target?.slice(-8)} · v{session.version}
+          </span>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {!urgent && <a {...accounts()}>Account access</a>}
+          <a {...operations}>Controls and alerts</a>
+          <Button
+            variant="ghost"
+            disabled={checking}
+            focusableWhenDisabled
+            onClick={() => void refresh()}
+          >
+            <RefreshCw aria-hidden /> Refresh overview
+          </Button>
+        </div>
+      </div>
       {fallback && (
         <p role="status" className="text-warning">
           Installation revision {fallback.revision} · Account access and outstanding orders

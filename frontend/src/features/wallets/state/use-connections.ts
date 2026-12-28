@@ -284,23 +284,24 @@ export function useAccount(
   function latest(query: typeof funds, current: boolean) {
     if (enabled && current && !query.error && !blocked) return query.data
   }
-  // These explicit reads do not pass through useSection. Apply the same
-  // scope guard, without letting a cancelled check clear a new selection.
-  async function checkPrivate<T>(
+  // Page and period responses can arrive after a grant changes. Both must
+  // finish with a fresh directory read before displaying or saving evidence.
+  async function checkPrivate<T extends { until: number }>(
     signal: AbortSignal,
-    read: (refresh: typeof access.refreshDirectory) => Promise<T>
+    read: (active: AbortSignal) => Promise<T>
   ) {
+    const active = AbortSignal.any([signal, denial.signal])
     let checkedDirectory = false
     try {
-      denial.signal.throwIfAborted()
-      const result = await read(async () => {
-        denial.signal.throwIfAborted()
-        const directory = await access.refreshDirectory()
-        checkedDirectory = true
-        return directory
-      })
-      denial.signal.throwIfAborted()
-      return result
+      active.throwIfAborted()
+      const result = await read(active)
+      active.throwIfAborted()
+      const directory = await access.refreshDirectory()
+      checkedDirectory = true
+      active.throwIfAborted()
+      const until = Math.min(result.until, api.grantDeadline(lifetime, row, directory))
+      if (!navigator.onLine || performance.now() >= until) throw Error()
+      return { ...result, until }
     } catch (error) {
       if (!signal.aborted && !denial.signal.aborted && api.scopeLost(error)) {
         denial.abort()
@@ -324,17 +325,17 @@ export function useAccount(
             withAttribution: boolean,
             signal: AbortSignal
           ) =>
-            checkPrivate(signal, (refresh) =>
-              api.verifyPage(
+            checkPrivate(signal, (active) =>
+              api.pageEvidence(
+                lifetime,
                 row,
                 section,
                 view,
                 latest(funds, freshFunds),
                 withAttribution ? latest(history, freshHistory) : undefined,
-                AbortSignal.any([signal, denial.signal]),
-                refresh
+                active
               )
-            )
+            ).then(({ until }) => until)
         : undefined,
     held: latest(positions, freshPositions),
     more,
@@ -351,7 +352,7 @@ export function useAccount(
         ? async (start: number, end: number, search: string, signal: AbortSignal) => {
             const evidence = history.data
             if (!evidence) throw Error()
-            const result = await checkPrivate(signal, () =>
+            const result = await checkPrivate(signal, (active) =>
               api.period(
                 {
                   lifetime,
@@ -360,7 +361,7 @@ export function useAccount(
                   revision: row.revision,
                   interval: { start, end, search, snapshot, operation: row.operation! },
                 },
-                AbortSignal.any([signal, denial.signal]),
+                active,
                 row
               )
             )

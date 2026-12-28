@@ -316,49 +316,56 @@ function Cash({
   }, [historyMissing])
   return (
     <>
-      <div className="flex flex-wrap gap-1 items-baseline justify-between">
-        <h3 className="text-base">
-          {cash?.order_limits
-            ? "Cash after commitments"
-            : cash?.closed_only !== undefined
-              ? "After open orders"
-              : "Available cash"}
-        </h3>
-        {cash?.source && (
-          <span className="text-caption text-muted-foreground">Observed {utc(cash.observed)}</span>
-        )}
-        <Button
-          variant="outline"
-          disabled={waiting || facts.refreshingFunds}
-          focusableWhenDisabled
-          aria-describedby={missing ? orderId + "-cash-warning" : undefined}
-          onClick={facts.retryFunds}
-        >
-          {waiting || facts.refreshingFunds ? "Checking funds…" : "Check funds"}
-        </Button>
-      </div>
-      {waiting ? (
-        <Skeleton className="h-10 w-36 max-w-full" role="status" aria-label="Checking cash" />
-      ) : available == null ? (
-        <strong className="text-2xl">Unknown</strong>
-      ) : (
-        <div
-          className="font-semibold tabular-nums leading-tight"
-          aria-label={
-            cash?.order_limits ? "Cash after commitments in pUSD" : "Available cash in pUSD"
-          }
-          role="group"
-        >
-          <span
-            className={
-              digits > 16 ? "text-xl" : digits > 9 ? "text-2xl" : "text-4xl @min-[48rem]:text-5xl"
-            }
+      <div className="contents @max-[30rem]:flex @max-[30rem]:flex-wrap @max-[30rem]:gap-x-2 @max-[30rem]:items-baseline">
+        <div className="flex flex-wrap gap-1 items-baseline justify-between @max-[30rem]:contents">
+          <h3 className="text-base @max-[30rem]:order-first">
+            {cash?.order_limits
+              ? "Cash after commitments"
+              : cash?.closed_only !== undefined
+                ? "After open orders"
+                : "Available cash"}
+          </h3>
+          {cash?.source && (
+            <span className="text-caption text-muted-foreground">
+              Observed {utc(cash.observed)}
+            </span>
+          )}
+          <Button
+            variant="outline"
+            disabled={waiting || facts.refreshingFunds}
+            focusableWhenDisabled
+            aria-describedby={missing ? orderId + "-cash-warning" : undefined}
+            onClick={facts.retryFunds}
           >
-            <MetricValue kind="amount" value={available} />
-          </span>{" "}
-          <span className="text-lg font-medium text-muted-foreground">pUSD</span>
+            {waiting || facts.refreshingFunds ? "Checking funds…" : "Check funds"}
+          </Button>
         </div>
-      )}
+        {waiting ? (
+          <Skeleton className="h-10 w-36 max-w-full" role="status" aria-label="Checking cash" />
+        ) : available == null ? (
+          <strong data-entry-end="" className="text-2xl @max-[30rem]:order-first">
+            Unknown
+          </strong>
+        ) : (
+          <div
+            data-entry-end=""
+            className="font-semibold tabular-nums leading-tight @max-[30rem]:order-first @max-[30rem]:[&>span]:text-base"
+            aria-label={
+              cash?.order_limits ? "Cash after commitments in pUSD" : "Available cash in pUSD"
+            }
+            role="group"
+          >
+            <span
+              className={
+                digits > 16 ? "text-xl" : digits > 9 ? "text-2xl" : "text-4xl @min-[48rem]:text-5xl"
+              }
+            >
+              <MetricValue kind="amount" value={available} />
+            </span>{" "}
+            <span className="text-lg font-medium text-muted-foreground">pUSD</span>
+          </div>
+        )}
+      </div>
       {cash?.closed_only !== undefined && <p>Next buy ceiling · {buyCeiling(cash.order_limits)}</p>}
       {held?.portfolio_usdc != null && (
         <p>
@@ -432,7 +439,7 @@ function Cash({
       {(missing || historyMissing || positionsMissing || valuationMissing) && (
         <Alert
           role="group"
-          className="mt-1 mb-0 items-center flex-wrap px-3 py-2 gap-2 @max-[20rem]:px-2 @max-[20rem]:gap-1"
+          className="mt-1 mb-0 items-center flex-wrap px-3 py-2 gap-2 @max-[30rem]:order-first @max-[20rem]:px-2 @max-[20rem]:gap-1"
         >
           <CircleAlert aria-hidden />
           <div
@@ -453,7 +460,6 @@ function Cash({
             {historyMissing && <p>History missing. {missing && "Equity unknown."}</p>}
           </div>
           <div className="grid gap-1">
-
             {(positionsMissing || valuationMissing) && (
               <Button
                 variant="outline"
@@ -534,17 +540,15 @@ function ReadControls({ connection, row }: { connection: Connection; row: Access
   const { busy, change } = connection
   const provider = connection.scope?.mode === "provider"
   return (
-    <div className={provider ? "grid max-w-full gap-0.5" : "border-t mt-1 pt-1 grid gap-1"}>
-      <p className="flex gap-2 text-caption text-muted-foreground">
+    <div className="grid min-w-0 max-w-full gap-0.5 @max-[30rem]:col-span-full">
+      <p className="flex gap-2 text-caption text-muted-foreground leading-tight">
         <ShieldCheck aria-hidden className="size-4 shrink-0 mt-0.5" />
-        {provider
-          ? "Pausing or disconnecting leaves orders open."
-          : "Pausing or revoking does not cancel open orders."}
+        Orders can still fill after access stops.
       </p>
-      <div className="flex flex-wrap gap-2 @max-[22rem]:grid @max-[22rem]:grid-cols-2 @max-[22rem]:gap-1 @max-[16rem]:grid-cols-1">
+      <div className="flex flex-wrap gap-2 @max-[30rem]:grid @max-[30rem]:grid-cols-2 @max-[30rem]:gap-1 @max-[13rem]:grid-cols-1">
         <Button
           variant="outline"
-          className="@max-[22rem]:px-1.5"
+          className="@max-[30rem]:px-1 @max-[30rem]:py-0 @max-[30rem]:min-h-[44px] @max-[30rem]:leading-tight @max-[22rem]:[&_svg]:hidden"
           disabled={busy}
           focusableWhenDisabled
           onClick={() => change(row.paused ? "resume" : "pause")}
@@ -558,7 +562,7 @@ function ReadControls({ connection, row }: { connection: Connection; row: Access
         </Button>
         <Button
           variant="ghost"
-          className="@max-[22rem]:px-1.5"
+          className="@max-[30rem]:px-1 @max-[30rem]:py-0 @max-[30rem]:min-h-[44px] @max-[30rem]:leading-tight @max-[22rem]:[&_svg]:hidden"
           disabled={busy}
           focusableWhenDisabled
           onClick={() => change(provider ? "disconnect" : "revoke")}
@@ -591,7 +595,7 @@ function Account({
   return (
     <PermissionLayout
       cash={
-        <div className="grid content-start gap-1 min-w-0 py-2 px-3 @min-[42rem]:px-4">
+        <div className="grid content-start gap-1 min-w-0 py-2 px-3 @min-[42rem]:px-4 @max-[30rem]:px-1 @max-[30rem]:py-1">
           {show ? (
             <Cash
               facts={facts}
@@ -614,7 +618,6 @@ function Account({
               </Button>
             </Alert>
           )}
-          {!provider && <ReadControls connection={connection} row={row} />}
           <div className="flex flex-wrap gap-x-3 items-center justify-between">
             <Collapsible className="min-w-0">
               <CollapsibleTrigger>Access details</CollapsibleTrigger>
@@ -817,8 +820,15 @@ export function Connections({
               adding={adding && !wallet}
             />
           )}
-          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-2 bg-muted border-b px-3 py-1 @min-[42rem]:px-4">
-            <div className="flex flex-wrap max-w-full gap-x-2 @min-[49rem]:gap-x-3 gap-y-2 items-center justify-between @max-[49rem]:w-full @min-[49rem]:order-last">
+          <div
+            data-entry-decision={
+              row?.status === "readable" && !row.paused && !scope.outstanding?.length && !failed
+                ? "account"
+                : "normal"
+            }
+            className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 bg-muted border-b px-3 py-1 @min-[42rem]:px-4 @min-[49rem]:has-[h2]:grid @min-[49rem]:grid-cols-[minmax(0,1.3fr)_minmax(0,1.2fr)_minmax(0,0.8fr)] @max-[30rem]:grid @max-[30rem]:px-1 @max-[30rem]:gap-1 @min-[17rem]:@max-[30rem]:grid-cols-2"
+          >
+            <div className="flex flex-wrap min-w-0 max-w-full gap-x-2 @min-[49rem]:gap-x-3 gap-y-1 items-center justify-between @max-[49rem]:w-full @min-[49rem]:order-last">
               <span className="inline-flex items-center gap-1.5 text-caption font-medium">
                 <FlaskConical aria-hidden className="size-4 text-primary" />{" "}
                 {scope.mode !== "provider"
@@ -842,7 +852,7 @@ export function Connections({
               )}
             </div>
             {row && (
-              <div className="max-w-full">
+              <div className="min-w-0 max-w-full @min-[32rem]:@max-[49rem]:flex-1 @max-[30rem]:[&_h2]:leading-tight @max-[30rem]:[&_span]:leading-tight">
                 <div className="flex items-center flex-wrap gap-x-2">
                   <Wallet className="text-primary size-5" aria-hidden />
                   <h2 className="text-base">{row.label}</h2>
@@ -850,14 +860,12 @@ export function Connections({
                     · {row.network} · <span className="font-medium text-body">{status}</span>
                   </span>
                 </div>
-                <div className="w-fit max-w-full">
+                <div className="w-fit max-w-full @max-[30rem]:[&_code]:leading-none @max-[30rem]:[&_bdi]:leading-none @max-[30rem]:[&_button]:min-h-[44px] @max-[30rem]:[&_button]:min-w-[44px] @max-[30rem]:[&_button]:size-[44px]">
                   <WalletAddress compact address={row.wallet} />
                 </div>
               </div>
             )}
-            {scope.mode === "provider" && row?.status === "readable" && (
-              <ReadControls connection={connection} row={row} />
-            )}
+            {row?.status === "readable" && <ReadControls connection={connection} row={row} />}
           </div>
           <p className="sr-only" role="status">
             {busy ? "Verifying the same request" : row && row.label + " · " + status}

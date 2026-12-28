@@ -30,7 +30,7 @@ function visitBook() {
   return { remember, update, get: (key: string) => entries.get(key) }
 }
 
-export function useVisits(route: Destination, key: string, expected: boolean) {
+export function useVisits(route: Destination, key: string, expected: boolean, signedIn: boolean) {
   const [book] = useState(visitBook)
   const [dismissed, dismiss] = useState<Target>()
   const current = useMemo((): Visit => {
@@ -49,7 +49,26 @@ export function useVisits(route: Destination, key: string, expected: boolean) {
         row.scrollIntoView({ block: "nearest" })
       }
     }
+    const source = current.parent ? book.get(current.parent)?.anchor : undefined
+    const entry =
+      signedIn &&
+      !anchor &&
+      !editorField &&
+      scroll === undefined &&
+      (route === "discovery" || (route === "wallets" && source?.startsWith("inspect-account-")))
     const restore = () => {
+      if (entry) {
+        const start = document.querySelector<HTMLElement>("main [data-entry-decision]")
+        if (!start || !start.getClientRects().length) return false
+        if (start.dataset.entryDecision === "normal") return true
+        const end = document.querySelector<HTMLElement>("main [data-entry-end]")
+        if (!end || !end.getClientRects().length) return false
+        // Align the decision once on explicit entry. Never move a return
+        // anchor or chase later polls, text resizing or a change of selection.
+        if (end.getBoundingClientRect().bottom > window.innerHeight)
+          start.scrollIntoView({ block: "start" })
+        return true
+      }
       const row = anchor
         ? document.getElementById(anchor)
         : editorField &&
@@ -71,16 +90,17 @@ export function useVisits(route: Destination, key: string, expected: boolean) {
       watch.disconnect()
       input.abort()
     }
+    if (entry) reset()
     if (!restore()) {
-      reset()
+      if (!entry) reset()
       // The anchor can require a lazy import and a fresh read. New input takes priority.
-      if (anchor || editorField) {
+      if (anchor || editorField || entry) {
         watch.observe(document.body, {
           childList: true,
           subtree: true,
-          attributeFilter: ["id", "name", "disabled"],
+          attributeFilter: ["id", "name", "disabled", "data-entry-decision", "data-entry-end"],
         })
-        for (const event of ["keydown", "pointerdown", "wheel"])
+        for (const event of ["keydown", "pointerdown", "wheel", "touchstart"])
           window.addEventListener(event, stop, { signal: input.signal })
       }
     }
@@ -92,7 +112,7 @@ export function useVisits(route: Destination, key: string, expected: boolean) {
       stop()
       window.removeEventListener("scroll", save)
     }
-  }, [book, current, key, route])
+  }, [book, current, key, route, signedIn])
   function next(destination: Destination, target?: Target, run?: string, anchor?: string) {
     const token = crypto.randomUUID()
     // A linked return overrides the editor's last position for this visit.

@@ -609,19 +609,20 @@ function evidence(reading: Reading, part: "funds" | "positions" | "trades" | "ac
   ]
 }
 
-export async function verifyPage(
+export async function pageEvidence(
+  installation: string,
   row: Access,
   current: Reading,
   part: "positions" | "trades" | "activity",
   cash: Reading | undefined,
   attribution: Reading | undefined,
-  signal: AbortSignal,
-  refreshDirectory: () => Promise<Awaited<ReturnType<typeof offers>> | undefined>
+  signal: AbortSignal
 ) {
   const { lifetime, wallet, revision, session } = current
   const subject = { lifetime, wallet, revision, session }
   verify(
-    row.operation &&
+    lifetime === installation &&
+      row.operation &&
       row.wallet === wallet &&
       row.revision === revision &&
       row.session === session &&
@@ -646,28 +647,32 @@ export async function verifyPage(
     verifyContent(JSON.stringify(evidence(latest, kind)) === JSON.stringify(evidence(prior, kind)))
     until.push(prior.validUntil, latest.validUntil)
   }
-  // Serialize bounded reads. A later directory check also catches local revocation
-  // or replacement while the final private response was in flight.
   await check(current, part)
   if (attribution) await check(attribution, "trades")
   if (cash) await check(cash, "funds")
-  signal.throwIfAborted()
-  const directory = await refreshDirectory()
-  signal.throwIfAborted()
+  return { until: Math.min(...until) }
+}
+
+export function grantDeadline(
+  lifetime: string,
+  row: Access,
+  directory: Awaited<ReturnType<typeof offers>> | undefined
+) {
   verify(directory)
-  const owner = directory.accounts.find((entry) => entry.wallet === wallet)
+  const owner = directory.accounts.find((entry) => entry.wallet === row.wallet)
   verify(
     directory.mode === "provider" &&
       directory.lifetime === lifetime &&
+      row.operation &&
       owner?.status === "readable" &&
       !owner.paused &&
       owner.operation === row.operation &&
-      owner.session === session &&
+      owner.session === row.session &&
       owner.signer === row.signer &&
-      owner.revision === revision &&
+      owner.revision === row.revision &&
       owner.expires === row.expires
   )
-  return Math.min(owner.deadline, ...until)
+  return owner.deadline
 }
 
 export function unsupported(error: unknown) {

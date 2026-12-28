@@ -1,5 +1,5 @@
 """Bounded read-side projections. Never infer a submission channel from a wallet event."""
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 from uuid import uuid4
 from datetime import UTC, datetime
@@ -459,15 +459,21 @@ def period_basis(db, state, interval, entries, trades):
         if (len(buys)>4 or interval.end!=state.end+1 or interval.operation!=state.origin
                 or state.cursor or state.witness or state.corrections):
             return None
-        # A signer is a separate source. A conflicting or pending leg prevents
-        # valuation. It can never supply an extra movement in the wallet book.
+        # A signer may account for only a subset of the wallet. Every signer
+        # fill needs a distinct acquisition, even within a shared transaction.
+        def purchase(row):
+            return (row.transaction.lower(), row.asset, row.condition,
+                    Decimal(row.shares), Decimal(row.price))
+
+        remaining = Counter(purchase(event) for events in buys.values() for event in events)
         for leg in trades:
             if (leg.state!="CONFIRMED" or not leg.transaction or leg.side!="BUY"
-                    or epoch(leg.matched)>=interval.start or not any(
-                        leg.transaction.lower()==event.transaction.lower()
-                        and leg.condition==event.condition and Decimal(leg.shares)==Decimal(event.shares)
-                        and Decimal(leg.price)==Decimal(event.price) for event in buys.get(leg.asset,()))):
+                    or epoch(leg.matched)>=interval.start):
                 return None
+            key = purchase(leg)
+            if not remaining[key]:
+                return None
+            remaining[key] -= 1
     cash = CashPeriod(basis="reported_cash_only",opening_usdc=exact(opening),closing_usdc=exact(balance),
         external_usdc=exact(external),change_usdc=exact(balance-opening),income_usdc=exact(income),
         opening_records=len(prior))
