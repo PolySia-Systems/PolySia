@@ -1,6 +1,5 @@
 import { checkDestinations, sampleBoard, shadowTasks } from "./destinations.ts"
 import { test, expect, type Page } from "./owner.ts"
-import { coverage, inScope } from "../src/features/wallets/data/coverage.js"
 import type { WalletOverview, WalletOverviewRow } from "../src/generated/api/types.gen.ts"
 import { destinations } from "../src/app/destinations.js"
 import { AxeBuilder } from "@axe-core/playwright"
@@ -434,6 +433,11 @@ for (const searched of [false, true]) {
   test(
     "menu focus follows the destination at 1215 to 1216" + (searched ? " after search" : ""),
     async ({ page }) => {
+      const shell = page.locator("[data-navigation]")
+      const resize = async (width: number, mode: string) => {
+        await page.setViewportSize({ width, height: 720 })
+        await expect(shell).toHaveAttribute("data-navigation", mode)
+      }
       await page.setViewportSize({ width: 1215, height: 720 })
       await signals(page)
       await page.goto("/")
@@ -446,22 +450,28 @@ for (const searched of [false, true]) {
       await expect(dialog.getByRole("link", { name: "Discovery" })).toBeFocused()
       await page.keyboard.press("Tab")
       await expect(dialog.getByRole("link", { name: "Research library" })).toBeFocused()
-      await page.setViewportSize({ width: 1216, height: 720 })
+      await resize(1216, "wide")
       await expect(dialog).toHaveCount(0)
       const nav = page.getByRole("navigation", { name: "Workspace" })
       await expect(nav.getByRole("link", { name: "Research library" })).toBeFocused()
       await page.keyboard.press("Tab")
       await expect(nav.getByRole("link").nth(2)).toBeFocused()
-      await page.setViewportSize({ width: 1215, height: 720 })
+      await resize(1215, "rail")
       await expect(nav.getByRole("link").nth(2)).toBeFocused()
-      await page.setViewportSize({ width: 980, height: 720 })
+      await resize(980, "bar")
+      await expect(menu).toBeFocused()
+      await resize(1100, "rail")
+      await expect(menu).toBeFocused()
+      await resize(980, "bar")
       await expect(menu).toBeFocused()
       await menu.press("Enter")
       await page.keyboard.press("Escape")
       await expect(menu).toBeFocused()
       await page.keyboard.press("/")
       await expect(field).toBeFocused()
-      await page.setViewportSize({ width: 1216, height: 720 })
+      await resize(1100, "rail")
+      await expect(field).toBeFocused()
+      await resize(1216, "wide")
       await expect(field).toBeFocused()
       if (searched) await expect(field).toHaveValue("North")
     }
@@ -677,32 +687,6 @@ function values(wallets: WalletOverviewRow[], subtotal: string | null): WalletOv
     fresh_seconds: 60,
   }
 }
-
-test("wallet coverage uses one index and bounded lookups regardless of order", () => {
-  for (const n of [1, 5, 1000]) {
-    const rows = watches(n)
-    let reads = 0
-    const input = values(
-      rows.toReversed().map((w) => ({
-        ...w,
-        get id() {
-          reads++
-          return w.id
-        },
-        status: "deferred",
-      })),
-      null
-    )
-    const result = coverage(input)
-    expect(inScope(rows, result)).toBe(true)
-    expect(rows.map((w) => result.values.get(w.id)?.address)).toEqual(rows.map((w) => w.address))
-    expect(reads).toBe(n)
-    expect(
-      inScope([{ ...rows[0], address: "0x" + "f".repeat(40) }, ...rows.slice(1)], result)
-    ).toBe(false)
-    expect(inScope([{ ...rows[0], revision: 2 }, ...rows.slice(1)], result)).toBe(false)
-  }
-})
 
 test("wallet valuation and held positions stay with the original directory", async ({ page }) => {
   const original = watches(5)

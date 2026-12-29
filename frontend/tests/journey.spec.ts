@@ -1,4 +1,4 @@
-import { sampleRead } from "./owner.ts"
+import { captureDiagnostics, sampleRead } from "./owner.ts"
 import rules from "../src/generated/entry.json" with { type: "json" }
 import { sample, unknownShortlist, standingFacts, rejection } from "./observations.ts"
 import { test, expect } from "./owner.ts"
@@ -255,11 +255,13 @@ test("ordered cross-page picks, explicit standing, denied save and lost reply UI
     page.getByRole("status").filter({ hasText: "Readback found the exact inactive draft" })
   ).toBeVisible()
   expect(writes).toBe(2)
-  await page.screenshot({
-    path: info.outputPath("readback.png"),
-    fullPage: true,
-    animations: "disabled",
-  })
+  if (captureDiagnostics) {
+    await page.screenshot({
+      path: info.outputPath("readback.png"),
+      fullPage: true,
+      animations: "disabled",
+    })
+  }
   const { violations } = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
     .analyze()

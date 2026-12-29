@@ -560,43 +560,47 @@ test("ordered research survives a denied save and a committed create with a lost
   expect((await snapshot(page)).selections).toHaveLength(1)
   // Substitute only the test layout for a distinct, deliberate edit. Dispatch and
   // storage stay on the installed server, verified by response peers and SQL.
-  const beforeLayout = calls.length
-  await exerciseWorkbench(page, info, restored.drafts[0])
-  const edited = await snapshot(page)
-  expect(edited.drafts).toHaveLength(1)
-  expect(edited.drafts[0]).toMatchObject({
-    id: committed?.id,
-    revision: 3,
-    address: aspen,
-    budget_usd: "65.00",
-    entry_usd: "7.25",
+  await test.step("Verify the substituted editor against stored data and request order", async () => {
+    const beforeLayout = calls.length
+    await exerciseWorkbench(page, info, restored.drafts[0])
+    const edited = await snapshot(page)
+    expect(edited.drafts).toHaveLength(1)
+    expect(edited.drafts[0]).toMatchObject({
+      id: committed?.id,
+      revision: 3,
+      address: aspen,
+      budget_usd: "65.00",
+      entry_usd: "7.25",
+    })
+    expect(calls.slice(beforeLayout)).toEqual([
+      operations.workspace.path,
+      "/api/preview",
+      operations.draft.path,
+    ])
   })
-  expect(calls.slice(beforeLayout)).toEqual([
-    operations.workspace.path,
-    "/api/preview",
-    operations.draft.path,
-  ])
-  const target = new URL(page.url())
-  // An independent Fetch caller uses the exported directory contract without the UI.
-  const options = {
-    baseUrl: target.origin,
-    redirect: "error",
-    cache: "no-store",
-    throwOnError: false,
-  } as const
-  const directory = await runs(options)
-  expect(directory.response?.status).toBe(200)
-  expect(directory.data).toEqual({ runs: [], next_cursor: null })
-  const invalid = await runs({ ...options, query: { cursor: "invalid" } })
-  expect(invalid.response?.status).toBe(400)
-  expect(invalid.error?.outcome).toBe("refused")
-  expect(invalid.error?.diagnostic.reference).toBe(
-    invalid.response?.headers.get("X-PolySia-Reference")
-  )
-  expect(peers.length).toBeGreaterThan(0)
-  for (const peer of await Promise.all(peers)) {
-    expect(peer).toEqual({ ipAddress: target.hostname, port: Number(target.port) })
-  }
+  await test.step("Read the directory independently and verify response peers", async () => {
+    const target = new URL(page.url())
+    // An independent Fetch caller uses the exported directory contract without the UI.
+    const options = {
+      baseUrl: target.origin,
+      redirect: "error",
+      cache: "no-store",
+      throwOnError: false,
+    } as const
+    const directory = await runs(options)
+    expect(directory.response?.status).toBe(200)
+    expect(directory.data).toEqual({ runs: [], next_cursor: null })
+    const invalid = await runs({ ...options, query: { cursor: "invalid" } })
+    expect(invalid.response?.status).toBe(400)
+    expect(invalid.error?.outcome).toBe("refused")
+    expect(invalid.error?.diagnostic.reference).toBe(
+      invalid.response?.headers.get("X-PolySia-Reference")
+    )
+    expect(peers.length).toBeGreaterThan(0)
+    for (const peer of await Promise.all(peers)) {
+      expect(peer).toEqual({ ipAddress: target.hostname, port: Number(target.port) })
+    }
+  })
 })
 
 test("budget-first replacement verifies the inactive save after losing its reply", async ({
@@ -1181,7 +1185,10 @@ test("scoped account sections reject swapped balances and recover without a new 
       animations: "disabled",
       mask: [page.locator("code"), page.locator("bdi").filter({ hasText: /^0x/ })],
     })
-    writeFileSync(process.env.RUNNER_TEMP + "/account.sha256", createHash("sha256").update(capture).digest("hex"))
+    writeFileSync(
+      process.env.RUNNER_TEMP + "/account.sha256",
+      createHash("sha256").update(capture).digest("hex")
+    )
   }
   // The account summary stacks below its two-column fit. Keep the decision together.
   await page.setViewportSize({ width: 620, height: 844 })

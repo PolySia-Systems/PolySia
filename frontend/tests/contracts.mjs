@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { coverage, inScope } from "../src/features/wallets/data/coverage.ts"
 import { operationIndex } from "../src/platform/transport/operations.ts"
 import { createHash } from "node:crypto"
 import { execFile, execFileSync } from "node:child_process"
@@ -464,6 +465,32 @@ test("skipped decisions distinguish insufficient capacity from a missing quote",
     ["missing quote", "0", "2.525000"],
   ])
     assert.equal(skipped(reason, available, cost), false)
+})
+
+test("wallet coverage uses one index and bounded lookups regardless of order", () => {
+  for (const n of [1, 5, 1000]) {
+    const rows = Array.from({ length: n }, (_, i) => ({
+      id: "b0000000-1212-4c34-8dcb-" + String(i).padStart(12, "0"),
+      address: "0x" + (i + 1).toString(16).padStart(40, "0"),
+      revision: 1,
+      label: "Watch " + (i + 1),
+    }))
+    let reads = 0
+    const wallets = rows.toReversed().map((w) => ({
+      ...w,
+      get id() {
+        reads++
+        return w.id
+      },
+      status: "deferred",
+    }))
+    const result = coverage({ wallets })
+    assert.equal(inScope(rows, result), true)
+    assert.deepEqual(rows.map((w) => result.values.get(w.id)?.address), rows.map((w) => w.address))
+    assert.equal(reads, n)
+    for (const change of [{ address: "0x" + "f".repeat(40) }, { revision: 2 }, { label: "Other" }])
+      assert.equal(inScope([{ ...rows[0], ...change }, ...rows.slice(1)], result), false)
+  }
 })
 
 test("directory and nullable wallet identity", () => {

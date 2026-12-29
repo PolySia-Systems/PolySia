@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react"
 import type { BuilderState } from "@/features/builder/state/use-builder"
 import { Assessment } from "@/features/builder/ui/assessment"
-import { DraftEditor } from "@/features/builder/ui/draft"
+import { DraftEditor, DraftRecovery } from "@/features/builder/ui/draft"
 import { Button } from "@/components/ui/button"
 
 // Test-only layout. Replace both form subtrees without replacing the feature owner.
@@ -9,6 +9,7 @@ export function Workbench({ state, children }: { state: BuilderState; children: 
   const [review, setReview] = useState(false)
   return (
     <>
+      <DraftRecovery state={state} />
       <Button aria-pressed={review} onClick={() => setReview(!review)}>
         Review layout
       </Button>

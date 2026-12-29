@@ -7,6 +7,9 @@ import { setTimeout as delay } from "node:timers/promises"
 
 export { expect, type Locator, type Page, type TestInfo, type Request } from "@playwright/test"
 
+export const captureDiagnostics =
+  process.env.POLYSIA_TEST_SCREENSHOTS === "1" && !process.env.GITHUB_ACTIONS
+
 // The existing suites exercise the installed API through the real owner boundary.
 // No fixture can turn off authentication on a running installation.
 type Headers = Record<string, string>
