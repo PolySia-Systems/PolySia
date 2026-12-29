@@ -229,6 +229,8 @@ function Timing({ order }: { order: Extract<OrderTerms, { status: string }> }) {
   )
 }
 
+export const receiptId = (wallet: string, intent: string) => `receipt-${wallet}-${intent}`
+
 export function Orders({ subject }: { subject: Subject }) {
   const {
     read,
@@ -716,8 +718,17 @@ export function Orders({ subject }: { subject: Subject }) {
         )
       )}
       {book.records.map((r) => (
-        <article key={r.intent} className="border-t pt-3 grid gap-2 wrap-anywhere">
+        <article
+          key={r.intent}
+          id={receiptId(subject.wallet, r.intent)}
+          tabIndex={-1}
+          className="border-t pt-3 grid gap-2 wrap-anywhere scroll-mt-20 focus-visible:outline-2 focus-visible:outline-ring"
+        >
           <Progress order={r} />
+          <p>
+            {book.execution === "live" ? "Live · Real funds" : "No real funds"} · Wallet{" "}
+            <code>{subject.wallet}</code>
+          </p>
           <Terms order={r} />
           <Timing order={r} />
           {r.strategy_run && (
@@ -806,6 +817,7 @@ export function Orders({ subject }: { subject: Subject }) {
             <Button
               variant="outline"
               disabled={busy}
+              focusableWhenDisabled
               onClick={() =>
                 commit.run({
                   subject,

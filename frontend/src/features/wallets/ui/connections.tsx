@@ -28,7 +28,7 @@ import { useConnections, useAccount, useLocalName, type Access } from "../state/
 import { PermissionLayout, type AccountArea } from "./permission-layout"
 import { Exposure } from "./exposure"
 import { Statement, useStatementSelection, type Inventory } from "./statement"
-import { Orders } from "./orders"
+import { Orders, receiptId } from "./orders"
 
 type Connection = ReturnType<typeof useConnections>
 type Facts = ReturnType<typeof useAccount>
@@ -825,6 +825,25 @@ function AccountReading({
   )
 }
 
+function ReceiptLink({ wallet, intent }: { wallet: string; intent: string }) {
+  const [unavailable, setUnavailable] = useState(false)
+  function inspect() {
+    const receipt = document.getElementById(receiptId(wallet, intent))
+    setUnavailable(!receipt)
+    if (!receipt) return
+    receipt.focus({ preventScroll: true })
+    receipt.scrollIntoView({ block: "start" })
+  }
+  return (
+    <>
+      <Button variant="outline" className="mt-1" onClick={inspect}>
+        View order receipt
+      </Button>
+      {unavailable && <p role="status">Receipt unavailable. Check account access and try again.</p>}
+    </>
+  )
+}
+
 export function Connections({
   priorityIntent,
   wallet,
@@ -939,6 +958,13 @@ export function Connections({
                       <div>
                         Intent <code>{order.intent}</code>
                       </div>
+                      {row?.wallet === order.wallet &&
+                        row.status === "readable" &&
+                        !row.paused &&
+                        !busy &&
+                        scope.order_reviews?.includes(row.wallet) && (
+                          <ReceiptLink wallet={row.wallet} intent={order.intent} />
+                        )}
                     </li>
                   ))}
                 </ul>

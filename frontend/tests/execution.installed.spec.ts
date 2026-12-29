@@ -154,6 +154,19 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
       await expect(statement).toContainText("4 matching records")
       await expect(statement).toContainText("Totals unavailable")
       await button("Orders").click()
+    }
+    await page
+      .getByRole("listitem")
+      .filter({ hasText: sale.intent })
+      .getByRole("button", {
+        name: "View order receipt",
+      })
+      .press("Enter")
+    await expect(article).toBeFocused()
+    await expect(article.getByRole("heading")).toBeInViewport()
+    await expect(article).toContainText("No real funds · Wallet")
+    await expect(check).toBeInViewport()
+    if (variant === "S5") {
       if (capture)
         await article.screenshot({
           path: test.info().outputPath("interrupted.png"),
@@ -161,13 +174,16 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
           maskColor: "#d5dde5",
         })
     }
-    await check.focus()
+    await page.keyboard.press("Tab")
+    await expect(article.getByRole("button", { name: "Decision timing and price" })).toBeFocused()
+    await page.keyboard.press("Tab")
     await expect(check).toBeFocused()
     await page.keyboard.press("Enter")
     await expect(article).toContainText(
       variant === "S5" ? "Net proceeds 3.124850" : "Net proceeds 3.930740"
     )
     await expect(article).not.toContainText("Do not resend")
+    await expect(check).toBeFocused()
     await check.click()
     await expect(article.getByText(/settled ·/)).toHaveCount(1)
     if (variant === "S3") {
