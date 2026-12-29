@@ -49,9 +49,10 @@ class DiscoveryTests(unittest.TestCase):
         status, answer = self.request("POST", "/api/preview", json.dumps(body).encode())
         self.assertEqual(status, 200)
         from polysia.strategy_terms import terms_id
+        expected_base = dict(body, budget_usd="75.00")
         for key in ("budget_usd", "entry_usd", "policy", "address"):
-            self.assertEqual(answer["base"][key], body[key], key)
-        self.assertEqual(answer["terms_id"], terms_id(body))
+            self.assertEqual(answer["base"][key], expected_base[key], key)
+        self.assertEqual(answer["terms_id"], terms_id(expected_base))
         self.assertEqual(answer["rules"]["policy"], "hold_to_resolution")
         self.assertIsNone(answer["rules"].get("sale_limits"))
         for expected in (ADDRESS, "First strategy", "$75.00", "$5.25"):
@@ -88,8 +89,8 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(response["base"]["policy"], body["policy"])
         self.assertEqual(response["rules"]["policy"], body["policy"])
         self.assertEqual(response["rules"]["sale_limits"], sale_capacity())
-        self.assertEqual(response["terms_id"], terms_id(body))
-        self.assertNotEqual(response["terms_id"], terms_id(dict(body, policy="hold_to_resolution")))
+        self.assertEqual(response["terms_id"], terms_id(dict(body, budget_usd="75.00")))
+        self.assertNotEqual(response["terms_id"], terms_id(dict(body, budget_usd="75.00", policy="hold_to_resolution")))
 
     def test_mutation_requires_http_loopback_origin_and_host(self):
         for origin, host in [(None, "localhost"), ("https://localhost", "localhost"),
