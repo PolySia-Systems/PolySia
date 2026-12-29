@@ -127,14 +127,27 @@ def application(project, image, *, quiet=False, stderr=None):
                        stdout=subprocess.DEVNULL if quiet else sys.stderr, stderr=stderr)
 
 
-def setup(project, view=None, *, install=False):
-    from workspace import preflight
+def setup(project, view=None, *, install=False, image_id=None):
+    from workspace import IMAGE, docker, preflight, verify_image
     port = os.getenv("POLYSIA_PORT", "18765")
     services = {}
     with phase(view, "Check host and release ownership"):
         revision = check_install(project, port)
         image = preflight(project, "setup", port, observed=services)
     expected = os.getenv("POLYSIA_TEST_PRELOADED_IMAGE")
+    if image_id is not None:
+        if (not re.fullmatch(IMAGE, image_id) or expected and expected != image_id
+                or image and image != image_id):
+            raise InstallError("The selected application image differs. Inspect the matching installation; do not replace it.")
+        if not image:
+            with phase(view, "Select the verified application image"):
+                try:
+                    verify_image(image_id, revision)
+                    docker("image", "tag", image_id, project + "-app:latest")
+                except subprocess.SubprocessError as exc:
+                    raise InstallError("The verified application image is unavailable. Repeat the candidate install; no build was started.") from exc
+                image = preflight(project, "setup", port)
+        expected = image_id
     if expected and image != expected:
         raise InstallError("The preloaded qualification image is missing or changed.")
     if not image:
@@ -151,6 +164,8 @@ def setup(project, view=None, *, install=False):
             compose(project, "up", "-d", "--no-recreate", "--wait", "--wait-timeout", "90", "db",
                     quiet=bool(view))
             image = preflight(project, "initialize")
+            if expected and image != expected:
+                raise InstallError("The selected application image changed. Inspect the installation before retrying.")
         psql = ("exec", "-T", "--user", "postgres", "db", "psql", "-X", "-v", "ON_ERROR_STOP=1",
                 "-d", "polysia")
         owner = compose(project, *psql, "-Atc",
@@ -187,7 +202,7 @@ class MonitoringError(InstallError):
     """The workspace passed its HTTP check but monitoring still needs repair."""
 
 
-def check_install(project, port):
+def check_host():
     if not sys.platform.startswith("linux") or platform.machine() not in ("x86_64", "amd64"):
         raise InstallError("Open the trusted release on the supported Linux x86_64 host.")
     if not shutil.which("docker"):
@@ -200,6 +215,8 @@ def check_install(project, port):
         except (OSError, subprocess.SubprocessError) as exc:
             raise InstallError(repair + " Repeat Quick Install when it is available.") from exc
 
+def check_install(project, port):
+    check_host()
     revision = (ROOT / "polysia/release.txt").read_text(encoding="ascii").strip()
     if not re.fullmatch(r"[a-f0-9]{40}", revision):
         raise InstallError("Use the trusted git archive of the qualified commit for Quick Install.")
@@ -212,9 +229,9 @@ def check_install(project, port):
     return revision
 
 
-def install(project, port, view):
+def install(project, port, view, *, image_id=None):
     started = monotonic()
-    revision, image, running = setup(project, view, install=True)
+    revision, image, running = setup(project, view, install=True, image_id=image_id)
     from monitor import provision
     monitoring_failure = None
     try:
@@ -225,9 +242,9 @@ def install(project, port, view):
             f"Monitoring setup failed ({type(exc).__name__}). Read its status.")
     if not running:
         with phase(view, "Start workspace and Shadow worker"):
-            start(project, port, view)
+            start(project, port, view, expected_image=image_id)
     with phase(view, "Verify both images and workspace readiness"):
-        state = verify_install(project, port, revision)
+        state = verify_install(project, port, revision, expected_image=image_id)
     if view:
         facts = status_facts(state)
         if not monitoring_failure:
@@ -243,9 +260,10 @@ def install(project, port, view):
                               "Verify fresh app and worker heartbeats. Collection is unverified.")
 
 
-def start(project, port, view):
+def start(project, port, view, *, expected_image=None):
     from workspace import preflight
-    preflight(project, "start", port)
+    if preflight(project, "start", port) != expected_image and expected_image is not None:
+        raise InstallError("The selected application image changed. Inspect the installation before restarting it.")
     compose(project, "up", "-d", "--no-build", "--pull", "never", "--no-recreate",
             "--wait", "--wait-timeout", "90", quiet=bool(view))
 
@@ -321,13 +339,14 @@ def return_to_installation(project, port, target):
     verify_database()
 
 
-def verify_install(project, port, revision, state=None):
+def verify_install(project, port, revision, state=None, *, expected_image=None):
     from workspace import preflight
     if state is None:
         state = status(project, port)
     if not state.get("ready") or state.get("release", {}).get("source_revision") != revision:
         raise InstallError("Workspace readiness or release identity failed. Run python3 tools/ops.py status --json.")
-    preflight(project, "running", port)
+    if preflight(project, "running", port) != expected_image and expected_image is not None:
+        raise InstallError("The running image differs from the selected application image.")
     return state
 
 
@@ -486,10 +505,10 @@ def returning_command(args, project, port):
     return 0
 
 
-def install_entry(project, port):
+def install_entry(project, port, *, image_id=None):
     view = terminal(project)
     try:
-        install(project, port, view)
+        install(project, port, view, image_id=image_id)
     except (KeyboardInterrupt, InstallError, OSError, subprocess.SubprocessError, ValueError) as error:
         if not view:
             raise
@@ -501,7 +520,7 @@ def install_entry(project, port):
         if view.current:
             facts.append(("Unfinished", view.current))
         if not isinstance(error, MonitoringError):
-            facts.append(("Retry", "Repeat Quick Install from this release after checking its state."))
+            facts.append(("Retry", "Repeat the original install command after checking its state."))
         view.report("Install interrupted" if interrupted else "Install incomplete", action, facts, failed=True)
         return 130 if interrupted else 1
     return 0
@@ -644,6 +663,12 @@ def main():
         if name == "install":
             command.add_argument("--stable", action="store_true",
                 help="Enable host-managed stable discovery on the selected root-controlled systemd installation.")
+            image = command.add_mutually_exclusive_group()
+            image.add_argument("--candidate", nargs=4,
+                metavar=("BUNDLE", "RECEIPT", "SHA256", "DIRECTORY"),
+                help="Install an approved CI candidate into a new or identical release directory; never build the app.")
+            image.add_argument("--image-id", metavar="SHA256",
+                help=argparse.SUPPRESS)
         if name == "stop":
             command.add_argument("--confirm", help="Confirm the installation and hold from this stop review.")
         if name == "start":
@@ -683,8 +708,15 @@ def main():
         return notifications.run(project, port, args)
     if args.action == "status":
         return dispatch(args, project, port)
-    if args.action == "install" and args.stable:
-        return install_stable(project, port)
+    if args.action == "install":
+        if args.stable and (args.candidate or args.image_id is not None):
+            parser.error("A private candidate cannot enable the stable release channel.")
+        if args.candidate:
+            from release_supply import install_candidate
+            bundle, receipt, digest, directory = args.candidate
+            return install_candidate(Path(bundle), Path(receipt), digest, Path(directory))
+        if args.stable:
+            return install_stable(project, port)
     from workspace import claim
     with claim(project):
         return dispatch(args, project, port)
@@ -695,7 +727,7 @@ def dispatch(args, project, port):
         case "setup" | "start" | "stop" | "monitoring":
             return returning_command(args, project, port)
         case "install":
-            return install_entry(project, port)
+            return install_entry(project, port, image_id=args.image_id)
         case "status":
             view = None if args.json else terminal(project)
             with view.phase("Read workspace health") if view else nullcontext():
@@ -774,6 +806,8 @@ def dispatch(args, project, port):
 
 
 if __name__ == "__main__":
+    # Release directories contain verified source bytes, not generated host caches.
+    sys.dont_write_bytecode = True
     sys.modules.setdefault("ops", sys.modules[__name__])
     try:
         sys.exit(main())

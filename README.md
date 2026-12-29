@@ -35,7 +35,21 @@ For an isolated component check: `npm --prefix frontend run required -- selected
 
 ## Quick Install
 
-Use a trusted Git archive of a qualified revision on Linux x86_64, host Python 3.10+, Docker Engine with Compose and operator access. Choose an unused project, volumes and loopback ports. A populated workspace requires its [matching release and recovery tools](docs/recovery.md#match-the-release-before-recovery).
+Use Linux x86_64, host Python 3.10+, Docker Engine with Compose and operator access. Choose an unused project, volumes and loopback ports. A populated workspace requires its [matching release and recovery tools](docs/recovery.md#match-the-release-before-recovery).
+
+### Install a qualified candidate
+
+For private qualification, use the trusted operator tools and the **original candidate and release-receipt ZIP files from the same successful CI run**. Obtain the receipt ZIP's SHA-256 independently from that run's artifact metadata, not from an unverified download. Select a candidate containing this install path. Choose a new release directory under an existing, operator-owned path that other users cannot modify.
+
+```sh
+python3 tools/ops.py install --candidate candidate.zip release-receipt.zip sha256:RECEIPT_SHA256 "$HOME/polysia-release"
+```
+
+The command verifies the archives, selects the exact source and imports the tested application image before using the normal installation workflow. It never falls back to building the application. PostgreSQL and the private monitoring companion still use their pinned dependencies (the companion may assemble its own Grafana image). Repeat the same command with the same project, ports, archives and directory after checking an interruption. A different or modified target is refused, not overwritten.
+
+Enter the selected release directory for subsequent operator commands; continue with [Connect and verify](#connect-and-verify). This path does not publish a release or enable stable-channel updates or Live.
+
+### Build a development release
 
 ```sh
 python3 tools/ops.py install

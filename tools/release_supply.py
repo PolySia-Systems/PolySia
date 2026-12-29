@@ -1,12 +1,16 @@
-"""Host-only stable channel. Incoming source is data, never privileged updater code."""
+"""Verified CI candidates and stable-channel assets, shared by host operations."""
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import re
 import shutil
+import stat
+import subprocess
+import sys
 import tarfile
 import tempfile
-from zipfile import ZipFile
+from zipfile import BadZipFile, ZipFile
 
 REPOSITORY = "PolySia-Systems/PolySia"
 ORIGIN = "github.com/" + REPOSITORY
@@ -25,7 +29,7 @@ class Incompatible(ValueError):
 
 def require(condition):
     if not condition:
-        raise Incompatible("The stable release is incompatible or its evidence does not match.")
+        raise Incompatible("The release is incompatible or its evidence does not match.")
 
 
 def version(value):
@@ -126,29 +130,128 @@ def check_receipt(receipt, files, source):
         require(digest(source/path)["sha256"] == receipt["inputs"][path])
 
 
+def verified_zip(path, expected, snapshot, limit, names, assets):
+    """Hash a bounded private snapshot, then extract those exact verified bytes."""
+    require(isinstance(expected, str) and re.fullmatch(r"sha256:[0-9a-f]{64}", expected))
+    result, size = sha256(), 0
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+        require(stat.S_ISREG(os.fstat(stream.fileno()).st_mode))
+        with snapshot.open("xb") as out:
+            while block := stream.read(1024 * 1024):
+                size += len(block)
+                require(size <= limit)
+                result.update(block)
+                out.write(block)
+    require(size and "sha256:" + result.hexdigest() == expected)
+    with ZipFile(snapshot) as source:
+        for name in names:
+            entries = [item for item in source.infolist() if item.filename == name]
+            require(len(entries) == 1 and 0 < entries[0].file_size <= LIMIT[name])
+            with source.open(entries[0]) as stream, (assets/name).open("xb") as out:
+                shutil.copyfileobj(stream, out)
+    snapshot.unlink()
+
+
+def candidate_files(bundle, evidence, evidence_digest, temp):
+    """Verify the original receipt and candidate archives before selecting any source."""
+    assets = temp / "assets"
+    assets.mkdir()
+    verified_zip(evidence, evidence_digest, temp/"receipt.zip", 128 << 20,
+                 ("release-receipt.json",), assets)
+    receipt = json.loads((assets/"release-receipt.json").read_bytes(), object_pairs_hook=fields)
+    verified_zip(bundle, receipt["candidate"]["digest"], temp/"candidate.zip",
+                 LIMIT["source.tar"] + LIMIT["app.tar.zst"] + (1 << 20),
+                 ("source.tar", "app.tar.zst"), assets)
+    source = temp / "source"
+    source.mkdir(mode=0o755)
+    unpack(assets/"source.tar", source)
+    revision = (source/"polysia/release.txt").read_text().strip()
+    require(re.fullmatch(r"[0-9a-f]{40}", revision)
+            and re.fullmatch(r"sha256:[0-9a-f]{64}", receipt["image"]))
+    check_receipt(receipt, dict(revision=revision, image=receipt["image"]), source)
+    return assets, source, receipt
+
+
+def operator_owned(path):
+    info = path.lstat()
+    require(info.st_uid == os.geteuid() and not info.st_mode & 0o022
+            and (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode) and info.st_nlink == 1))
+
+
+def operator_parent(parent):
+    operator_owned(parent)
+    for path in parent.parents:
+        info = path.lstat()
+        require(stat.S_ISDIR(info.st_mode) and info.st_uid in (0, os.geteuid())
+                and (not info.st_mode & 0o022 or info.st_uid == 0 and info.st_mode & stat.S_ISVTX))
+
+
+def select_source(source, target, *, operator=False):
+    """Reuse only an identical release directory; never replace existing files."""
+    if target.exists() or target.is_symlink():
+        require(not target.is_symlink() and target.is_dir())
+        if operator:
+            operator_owned(target)
+        for path in source.rglob("*"):
+            prior = target/path.relative_to(source)
+            require(not prior.is_symlink() and (prior.is_dir() if path.is_dir() else
+                    prior.is_file() and digest(prior) == digest(path)))
+            if operator:
+                operator_owned(prior)
+                if path.is_file():
+                    require(prior.stat().st_mode & 0o111 == path.stat().st_mode & 0o111)
+        require({p.relative_to(source) for p in source.rglob("*")} ==
+                {p.relative_to(target) for p in target.rglob("*")})
+    else:
+        source.rename(target)
+
+
+def install_candidate(bundle, evidence, evidence_digest, destination):
+    """Select an owner-approved qualified candidate, then run its normal install."""
+    import workspace
+    from ops import InstallError, check_host, present
+
+    check_host()
+    workspace.local_docker()
+    destination = Path(os.path.abspath(destination))
+    if not destination.parent.is_dir() or destination.parent.resolve() != destination.parent:
+        raise InstallError("Choose a release directory in an existing operator-owned directory.")
+    try:
+        operator_parent(destination.parent)
+    except (ValueError, OSError) as exc:
+        raise InstallError("Choose a protected operator-owned directory for the release.") from exc
+    present("Check", "Verify the original CI candidate and receipt before installing.", stream=sys.stderr)
+    # Serialize selection of this release path; the child owns the separate project lock.
+    with workspace.claim("candidate-" + sha256(os.fsencode(destination)).hexdigest()[:32]):
+        with tempfile.TemporaryDirectory(dir=destination.parent) as scratch:
+            try:
+                assets, source, receipt = candidate_files(bundle, evidence, evidence_digest, Path(scratch))
+                select_source(source, destination, operator=True)
+            except (BadZipFile, tarfile.TarError, KeyError, TypeError, ValueError, OSError) as exc:
+                raise InstallError("Candidate verification failed. Check the original CI archives, receipt digest and release directory.") from exc
+            image, revision = receipt["image"], receipt["revision"]
+            present("Check", "Load only the qualified application image; no source build.", stream=sys.stderr)
+            try:
+                workspace.inspect("image", image)
+            except subprocess.CalledProcessError:
+                # The original CI archive contains the image ID, not an installed project tag.
+                subprocess.run(["docker", "image", "load", "--input", str(assets/"app.tar.zst")],
+                               check=True, timeout=600)
+            workspace.verify_image(image, revision)
+        present("Release", str(destination))
+        # The selected release owns the normal project lock, ownership checks and install.
+        # Do not publish or retag anything in the acquisition path.
+        return subprocess.run([sys.executable, "-B", str(destination/"tools/ops.py"),
+                               "install", "--image-id", image], cwd=destination).returncode
+
+
 def prepare(bundle, evidence, evidence_digest, old, destination):
     """Prepare four offline assets from the original CI downloads. No upload or claim of trust."""
     import workspace
 
     require(not destination.exists() and not destination.is_symlink())
-    require("sha256:" + digest(evidence)["sha256"] == evidence_digest)
     with tempfile.TemporaryDirectory(dir=destination.parent) as scratch:
-        temp = Path(scratch)
-        assets = temp / "assets"
-        assets.mkdir()
-        for archive, names in ((evidence, ("release-receipt.json",)), (bundle, ("source.tar", "app.tar.zst"))):
-            with ZipFile(archive) as source:
-                for name in names:
-                    entries = [item for item in source.infolist() if item.filename == name]
-                    require(len(entries) == 1 and 0 < entries[0].file_size <= LIMIT[name])
-                    with source.open(entries[0]) as stream, (assets/name).open("xb") as out:
-                        shutil.copyfileobj(stream, out)
-            if archive == evidence:
-                receipt = json.loads((assets/"release-receipt.json").read_bytes(), object_pairs_hook=fields)
-                require("sha256:" + digest(bundle)["sha256"] == receipt["candidate"]["digest"])
-        revision = temp / "source"
-        revision.mkdir()
-        unpack(assets/"source.tar", revision)
+        assets, revision, receipt = candidate_files(bundle, evidence, evidence_digest, Path(scratch))
         require(workspace.same_storage(old, revision)
                 and (old/"polysia/release.txt").read_text().strip() == old.name)
         files = {path.name: digest(path) for path in assets.iterdir()}
@@ -158,7 +261,6 @@ def prepare(bundle, evidence, evidence_digest, old, destination):
         meta["from"] = [old.name]
         require(re.fullmatch("[0-9a-f]{40}", meta["revision"]) and meta["revision"] != old.name)
         validate(meta, dict(meta, sizes={k: v["bytes"] for k, v in files.items()}), old)
-        check_receipt(receipt, meta, revision)
         (assets/"polysia.json").write_text(json.dumps(meta, sort_keys=True, indent=2) + "\n")
         assets.rename(destination)
         return meta
@@ -187,16 +289,7 @@ def acquire(install, run, head):
         install.compatible(old, source)
         image = fetch(run, head, temp, "app.tar.zst")
         require(digest(image) == data["files"][image.name] and latest(run) == head)
-        if target.exists() or target.is_symlink():
-            require(not target.is_symlink() and target.is_dir())
-            for path in source.rglob("*"):
-                prior = target/path.relative_to(source)
-                require(not prior.is_symlink() and (prior.is_dir() if path.is_dir() else
-                        prior.is_file() and digest(prior) == digest(path)))
-            require({p.relative_to(source) for p in source.rglob("*")} ==
-                    {p.relative_to(target) for p in target.rglob("*")})
-        else:
-            source.rename(target)
+        select_source(source, target)
         # Production packaging saves the untagged image ID. Never retag an active installation here.
         run("docker", "image", "load", "--input", str(image), timeout=200)
         require(install.image_revision(data["image"]) == revision)
