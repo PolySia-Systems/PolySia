@@ -918,7 +918,7 @@ class UpdaterOwnership(unittest.TestCase):
         package["from"] = [REVISION]
         supply.validate(package,head,self.old)
         for invalid in (dict(repository="someone/PolySia"), {"from":[self.target]},dict(protocol=1),
-                        dict(schema=SCHEMA_VERSION),dict(version="0.0.1"),dict(image="latest"),dict(files={})):
+                        dict(schema=14),dict(version="0.0.1"),dict(image="latest"),dict(files={})):
             with self.assertRaises(supply.Incompatible):
                 supply.validate(dict(package,**invalid),head,self.old)
         self.no_effect()

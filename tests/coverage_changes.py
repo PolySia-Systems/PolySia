@@ -78,6 +78,8 @@ def inventory(root):
     for path in (root / "tests/host").rglob("*"):
         if path.suffix in {".js", ".cjs", ".mjs", ".json"} and "node_modules" not in path.parts:
             cases[path.relative_to(root).as_posix(), "host source"] = sha256(path.read_bytes()).hexdigest()
+    for path in (root / "tools/tests").rglob("*.ps1"):
+        cases[path.relative_to(root).as_posix(), "launcher fixture"] = sha256(path.read_bytes()).hexdigest()
     return cases
 
 

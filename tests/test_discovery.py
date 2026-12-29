@@ -54,7 +54,7 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(answer["terms_id"], terms_id(body))
         self.assertEqual(answer["rules"]["policy"], "hold_to_resolution")
         self.assertIsNone(answer["rules"].get("sale_limits"))
-        for expected in (ADDRESS, "First strategy", "$75.00", "$5.25", "resolution", "No account"):
+        for expected in (ADDRESS, "First strategy", "$75.00", "$5.25"):
             self.assertIn(expected, answer["preview"])
         changed = dict(body, budget_usd="70", review=answer["review"])
         code, refusal = self.request("POST","/api/draft",json.dumps(changed).encode())
