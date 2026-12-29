@@ -62,7 +62,7 @@ function SidebarProvider({ children }: { children: React.ReactNode }) {
     const isPageControl = (element: Element) =>
       element !== content && (content.contains(element) || !!element.closest("[data-page-tools]"))
     let previous: Mode = "bar"
-    let contentWidth: number | undefined
+    let dimensions: { width: number; rem: number } | undefined
     // ResizeObserver runs before the new intersections are delivered. Restore
     // focus visibility only if the reader hadn't already scrolled away.
     let offscreen: Element | null = null
@@ -82,7 +82,8 @@ function SidebarProvider({ children }: { children: React.ReactNode }) {
     root.addEventListener("focusout", trackFocus)
     trackFocus()
     function update() {
-      const width = root.clientWidth / unit.current!.getBoundingClientRect().width
+      const rem = unit.current!.getBoundingClientRect().width
+      const width = root.clientWidth / rem
       const next = width >= wideRem ? "wide" : width >= railRem ? "rail" : "bar"
       const active = document.activeElement
       if (previous !== next) {
@@ -96,11 +97,13 @@ function SidebarProvider({ children }: { children: React.ReactNode }) {
         if (next === "wide") setOpen(false)
       }
       setLimited(width < 99)
-      const before = contentWidth
-      contentWidth = content.clientWidth
+      // Larger text can move a focused receipt below the viewport even
+      // when the available width in pixels has not changed.
+      const before = dimensions
+      dimensions = { width: content.clientWidth, rem }
       if (
-        before === undefined ||
-        before === contentWidth ||
+        !before ||
+        (before.width === dimensions.width && before.rem === rem) ||
         !(active instanceof HTMLElement) ||
         active === content ||
         active === offscreen ||

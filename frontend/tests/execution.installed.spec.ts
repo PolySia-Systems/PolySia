@@ -212,6 +212,15 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
     for (const width of [1024, 600, 320, 600, 1280]) {
       await page.setViewportSize({ width, height: 720 })
       await expect(article).toBeVisible()
+      if (width === 320) {
+        await expect(check).toBeInViewport()
+        for (const size of ["200%", ""]) {
+          await page.evaluate((value) => (document.documentElement.style.fontSize = value), size)
+          await expect(check).toBeFocused()
+          await expect(check).toBeInViewport()
+          await expect(article).toContainText("Net proceeds 3.124850")
+        }
+      }
       expect(await article.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
     }
     mark("complete-history")
