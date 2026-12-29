@@ -562,13 +562,21 @@ interrupt("install")
                         self.assertNotEqual(result.returncode, 0)
                         self.assertFalse(any(c.startswith("python ") for c in calls))
 
+            # A background runner can ignore SIGINT. A new session isolates the
+            # group but only the child should restore terminal signal handling.
+            foreground = """import os, signal, sys
+signal.signal(signal.SIGINT, signal.SIG_DFL)
+signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGINT})
+os.environ["FIXTURE_GROUP"] = str(os.getpid())
+os.execvp(sys.argv[1], sys.argv[1:])
+"""
             for interpreter, stage in (("sh", "installer"), ("bash", "installer"), ("sh", "download"), ("sh", "install")):
                 with self.subTest(shell=interpreter, interrupt=stage):
                     trace.write_text("")
-                    result = subprocess.run([interpreter, "-c", 'export FIXTURE_GROUP=$$; ' + shell],
+                    result = subprocess.run([sys.executable, "-c", foreground, interpreter, "-c", shell],
                                             env=dict(env, INTERRUPT_STAGE=stage), start_new_session=True,
                                             capture_output=True, text=True, timeout=15)
-                    self.assertIn(result.returncode, (130, -signal.SIGINT))
+                    self.assertIn(result.returncode, (130, -signal.SIGINT), result.stderr)
                     self.assertFalse(list(root.glob("tmp.*")))
                     self.assertNotIn("Failed", result.stderr)
                     calls = trace.read_text().splitlines()
