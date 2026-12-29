@@ -5,6 +5,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from io import StringIO
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -189,7 +190,7 @@ class OperatorContract(unittest.TestCase):
     def test_workspace_progress_counts_checks_and_leaves_final_action_to_caller(self):
         for width in (40, 80, 120):
             def monitoring(*args, **kwargs):
-                self.assertIn("[##---] 2/5 verified", err.getvalue())
+                self.assertIn("2/5 verified", err.getvalue())
                 self.assertNotIn("3/5", err.getvalue())
                 return 9101, "fixture"
 
@@ -205,7 +206,7 @@ class OperatorContract(unittest.TestCase):
                 self.assertEqual(out.getvalue(), "")
                 self.assertNotIn("Ready", err.getvalue())
                 self.assertEqual(err.getvalue().count("5/5 verified"), 1)
-                self.assertIn("\r", err.getvalue())
+                self.assertNotIn("\x1b[K", err.getvalue())
 
     def test_wallet_import_reconciles_identity_without_reposting(self):
         from http.client import RemoteDisconnected
@@ -367,7 +368,7 @@ class OperatorContract(unittest.TestCase):
                 self.assertIn("Ready", out.getvalue())
                 self.assertEqual("\x1b[" in text, mode == "color")
                 self.assertTrue(compose.call_args_list[0].kwargs["quiet"])
-                self.assertEqual("\r" in text, mode == "color")
+                self.assertNotIn("\x1b[K", text)
                 if mode != "redirect":
                     init.assert_called_once_with("example", "image", quiet=True, stderr=ANY)
                     self.assertIn("elapsed", err.getvalue())
@@ -452,6 +453,69 @@ class OperatorContract(unittest.TestCase):
             self.assertIn("a" * 40, "".join(text.split()))
             self.assertNotIn("\x1b", text)
             self.assertNotIn("\u202e", text)
+
+    def test_width_does_not_hide_elapsed_time_or_split_diagnostic_commands(self):
+        command = "docker compose --project-name example logs --no-color --no-log-prefix --tail 250 app | grep -F " + "a" * 32
+        tag_command = "export POLYSIA_RELEASE_TAG=" + "v" * 48
+        for width in (40, 80, 120):
+            stream = Console()
+            with (self.subTest(width=width), redirect_stdout(stream), redirect_stderr(stream),
+                  patch.dict(os.environ, {"TERM": "xterm", "COLUMNS": str(width)}, clear=True)):
+                ops.line(stream, "Verify candidate archives and select release", label="Done", right="10.5s")
+                ops.line(stream, "Workspace storage", label="Done", right="17.8s")
+                timing = re.sub(r"\x1b\[[0-9;]*m", "", stream.getvalue()).splitlines()
+                self.assertTrue(all(len(row) <= width for row in timing))
+                self.assertEqual(len([row for row in timing if row.endswith(("10.5s", "17.8s"))]), 2)
+                self.assertEqual(len(next(row for row in timing if row.endswith("10.5s"))),
+                                 len(next(row for row in timing if row.endswith("17.8s"))))
+                ops.Terminal("example").report("Read status", "Check service status.", [("Find event", command)], stream=stream)
+                ops.present("Retry", "Set the tag below.\n" + tag_command, stream=stream)
+                self.assertIn(command, stream.getvalue().splitlines())
+                self.assertIn(tag_command, stream.getvalue().splitlines())
+
+    def test_phase_that_may_emit_diagnostics_never_erases_them(self):
+        stream = Console()
+        warning = "Cleanup failed  Inspect the temporary verification container in Docker."
+        with (redirect_stdout(stream), redirect_stderr(stream),
+              patch.dict(os.environ, {"TERM": "xterm", "COLUMNS": "40"}, clear=True)):
+            view = ops.Terminal("example", install=True)
+            view.workspace = True
+            with self.assertRaises(ops.InstallError), view.phase("Host and image"):
+                print(warning, file=sys.stderr)
+                raise ops.InstallError("Verification failed.")
+        self.assertIn(warning, stream.getvalue().splitlines())
+        self.assertNotIn("\x1b[K", stream.getvalue())
+        self.assertNotIn("Done", stream.getvalue())
+        self.assertEqual(view.completed, [])
+        # Acquisition failures have no workspace meter yet, but still identify
+        # which phase failed before the caller reports the overall error.
+        with redirect_stdout(stream), redirect_stderr(stream):
+            view = ops.Terminal(None, install=True)
+            with self.assertRaises(ops.InstallError), view.phase("Verify release"):
+                raise ops.InstallError("Verification failed.")
+        self.assertIn("Incomplete", stream.getvalue())
+        self.assertIn("Verify release", stream.getvalue())
+
+    def test_truecolor_roles_are_legible_on_reference_backgrounds(self):
+        def luminance(rgb):
+            parts = [int(rgb[i:i+2], 16) / 255 for i in (0, 2, 4)]
+            linear = [p / 12.92 if p <= .04045 else ((p + .055) / 1.055) ** 2.4 for p in parts]
+            return sum(c * w for c, w in zip(linear, (.2126, .7152, .0722)))
+
+        stream = Console()
+        with redirect_stdout(stream), redirect_stderr(stream):
+            for hint, background in (("15;0", "101820"), ("0;15", "ffffff")):
+                with patch.dict(os.environ, {"TERM": "xterm", "COLORTERM": "truecolor", "COLORFGBG": hint}, clear=True):
+                    for label in ("Running", "Done", "Partial", "Failed"):
+                        rendered = ops.emphasis(stream, label, label=label)
+                        rgb = re.search(r"\x1b\[1;38;2;(\d+);(\d+);(\d+)m", rendered)
+                        self.assertIsNotNone(rgb)
+                        color = "".join(f"{int(value):02x}" for value in rgb.groups())
+                        a, b = sorted((luminance(color), luminance(background)))
+                        self.assertGreaterEqual((b + .05) / (a + .05), 4.5)
+            for hint in ("7;8", "0;7", ""):
+                with patch.dict(os.environ, {"TERM": "xterm", "COLORTERM": "truecolor", "COLORFGBG": hint}, clear=True):
+                    self.assertNotIn(";38;2;", ops.emphasis(stream, "Done", label="Done"))
 
     def test_shutdown_review_keeps_its_own_line_on_a_shared_terminal(self):
         stream = Console()

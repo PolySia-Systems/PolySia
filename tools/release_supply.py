@@ -282,7 +282,7 @@ def install_selected(directory, env, image):
 def install_candidate(bundle, evidence, evidence_digest, destination, project, port):
     """Select an owner-approved qualified candidate, then run its normal install."""
     import workspace
-    from ops import InstallError, check_host, install_ready, phase, present, terminal
+    from ops import InstallError, check_host, fact, install_ready, phase, present, terminal
 
     check_host()
     workspace.local_docker()
@@ -298,6 +298,7 @@ def install_candidate(bundle, evidence, evidence_digest, destination, project, p
     except (ValueError, OSError) as exc:
         raise InstallError("Choose a protected operator-owned directory for the release.") from exc
     view = terminal(None, install=True)
+    view.section("PolySia / Release acquisition")
     # Serialize selection of this release path; the child owns the separate project lock.
     with workspace.claim("candidate-" + sha256(os.fsencode(destination)).hexdigest()[:32]):
         with tempfile.TemporaryDirectory(dir=destination.parent) as scratch:
@@ -317,7 +318,7 @@ def install_candidate(bundle, evidence, evidence_digest, destination, project, p
                     subprocess.run(["docker", "image", "load", "--input", str(assets/"app.tar.zst")],
                                    check=True, timeout=600, stdout=output, stderr=output)
                 workspace.verify_image(image, revision)
-        present("Release", str(destination), stream=sys.stderr)
+        fact(sys.stderr, "Directory", destination, exact=True)
         # The selected release owns the normal project lock, ownership checks and install.
         # Do not publish or retag anything in the acquisition path.
         env = dict(os.environ, POLYSIA_PROJECT=project, POLYSIA_PORT=str(port))
@@ -419,7 +420,7 @@ def initial_target(root, binding):
 def install_published(tag, bootstrap, project, port, *, run=command):
     """Acquire an immutable official release, then delegate to its normal stable install."""
     import workspace
-    from ops import InstallError, check_host, finish_stable, phase, present, stable_host, terminal
+    from ops import InstallError, check_host, fact, finish_stable, phase, present, stable_host, terminal
     from release_update import sync_directory, write_json
 
     check_host()
@@ -427,12 +428,13 @@ def install_published(tag, bootstrap, project, port, *, run=command):
     workspace.local_docker()
     root = workspace.INSTALLATIONS/project
     view = terminal(project, install=True)
+    view.section("PolySia / Release acquisition")
     try:
         operator_parent(workspace.INSTALLATIONS)
         with phase(view, "Verify immutable release metadata"):
             head = latest(run, tag)
-        retry = (f"Inspect status first. After repair, export POLYSIA_RELEASE_TAG={tag} "
-                 "and repeat the original install with the same project and ports.")
+        retry = ("Inspect status first. After repair, set the tag below and repeat the original install with the same project and ports.\n"
+                 f"export POLYSIA_RELEASE_TAG={tag}")
         with workspace.claim("published-" + project):
             with tempfile.TemporaryDirectory(dir=workspace.INSTALLATIONS) as scratch:
                 temp = Path(scratch)
@@ -476,7 +478,7 @@ def install_published(tag, bootstrap, project, port, *, run=command):
                     current = root/"current"
                     if not current.is_symlink():
                         current.symlink_to(target, target_is_directory=True)
-            present("Release", str(target), stream=sys.stderr)
+            fact(sys.stderr, "Directory", target, exact=True)
             # The selected release owns the project lock and readiness. Only the
             # authenticated published path subsequently enables its stable agent.
             def complete():
