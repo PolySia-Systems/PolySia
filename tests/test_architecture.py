@@ -68,11 +68,17 @@ class ProviderRoles(ast.NodeVisitor):
 
     def provider(self, node):
         if isinstance(node, ast.Call):
+            if self.name(node.func) == "borrowed" and node.args:
+                return self.provider(node.args[0])
             return self.provider(node.func)
         if isinstance(node, ast.Name) and node.id in self.bindings:
             return self.bindings[node.id]
-        name = node.id if isinstance(node, ast.Name) else getattr(node, "attr", "")
-        return name.lower().endswith(("client", "sdk", "provider", "clob", "transport", "service", "account_reader"))
+        return self.name(node).lower().endswith(
+            ("client", "sdk", "provider", "clob", "transport", "service", "account_reader"))
+
+    @staticmethod
+    def name(node):
+        return node.id if isinstance(node, ast.Name) else getattr(node, "attr", "")
 
     def visit_FunctionDef(self, node):
         outer = self.bindings
@@ -92,6 +98,11 @@ class ProviderRoles(ast.NodeVisitor):
         for target in node.targets:
             if isinstance(target, ast.Name):
                 self.bindings[target.id] = source
+
+    def visit_AnnAssign(self, node):
+        self.generic_visit(node)
+        if isinstance(node.target, ast.Name):
+            self.bindings[node.target.id] = self.provider(node.value or node.annotation)
 
     def visit_withitem(self, node):
         self.visit(node.context_expr)
@@ -271,12 +282,16 @@ assert not any(m.startswith(("polysia.api.models", "polysia.api.runs", "fastapi"
                 for source in (direct, indirect, f"s = provider\ns.{method}()",
                                f"s = service\ngetattr(s, '{method}')()",
                                f"api = client\nf = api.{method}\nf()",
+                               f"async with sdk.borrowed(sdk.public_client) as client:\n    client.{method}()",
+                               f"from fixture.public_sdk import public_client as make\napi = make()\napi.{method}()",
                                f"async with sdk.account_reader(check) as api:\n    api.{method}()"):
                     self.assertTrue(check_fixture(shadow_worker=source))
-                    self.assertEqual(bool(check_fixture(shadow_worker="", public_sdk=source)), not read)
+                    self.assertEqual(bool(check_fixture(shadow_worker="", public_books=source, public_sdk="")), not read)
                 self.assertEqual(check_fixture(shadow_worker=f"record.{method}()"), [])
                 local = f"wallet_client = LocalRecord()\nwallet_client.{method}()"
                 self.assertEqual(check_fixture(shadow_worker=local), [])
+                local_pool = f"async with borrowed(LocalRecord) as client:\n    client.{method}()"
+                self.assertEqual(check_fixture(shadow_worker=local_pool), [])
 
     def test_nested_import_and_reexport_report_the_full_chain(self):
         sources = {"shadow_worker": "def later(): from .shadow_helpers import acquire",
