@@ -37,7 +37,7 @@ For an isolated component check: `npm --prefix frontend run required -- selected
 
 Use Linux x86_64, host Python 3.10+, Docker Engine with Compose and operator access. Choose an unused project, volumes and loopback ports. A populated workspace requires its [matching release and recovery tools](docs/recovery.md#match-the-release-before-recovery).
 
-On a UTF-8 terminal, installation shows each phase, elapsed time and what to do next. Set `NO_COLOR=1` for plain labels. Redirected output stays plain. The HTTP readiness timer covers setup through verification, excluding archive acquisition and image import. Verify worker progress separately.
+On a UTF-8 terminal, installation shows each phase, elapsed time and what to do next. Set `NO_COLOR=1` for plain labels. Redirected output stays plain. The HTTP readiness timer covers setup through verification, excluding archive acquisition and image import. Verify worker progress separately. On a cold install, Compose pulls missing monitoring images while building Grafana. Both must finish before monitoring starts. A matching installation skips this preparation.
 
 ### Install an official release
 

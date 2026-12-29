@@ -515,6 +515,79 @@ class MonitoringOwnership(unittest.TestCase):
         with patch.dict(labels, {workspace.PREFIX + "project": "other"}), self.assertRaises(ops.InstallError):
             matches()
 
+    def test_monitoring_prepares_images_together_before_start_and_skips_warm_work(self):
+        import monitor
+
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        password = folder / "password"
+        password.write_bytes(b"fixture")
+        # Each real child waits for the other. A sequential implementation cannot pass.
+        command = [sys.executable, "-c", """
+from pathlib import Path
+import sys, time
+root, task, *args = sys.argv[1:]
+root = Path(root)
+if task == "up":
+    assert (root / "pull.done").exists() and (root / "build.done").exists()
+    (root / "started").touch()
+else:
+    if task == "pull":
+        assert "--ignore-buildable" in args and args[args.index("--policy")+1] == "missing"
+        other = "build"
+    else:
+        assert task == "build" and args == ["grafana"]
+        other = "pull"
+    (root / task).touch(exist_ok=False)
+    deadline = time.monotonic() + 5
+    while not (root / other).exists():
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+    (root / (task + ".done")).touch()
+""", str(folder)]
+        with (patch("monitor.compose_args", return_value=command), patch("monitor.running_companions"),
+              patch("monitor.credential", return_value=password), patch("monitor.set_marker") as marker,
+              patch("monitor.render_configuration", return_value=(folder, folder)),
+              patch("monitor.reusable_grafana", side_effect=[False, True, True, True]),
+              patch("monitor.HTTPConnection") as http, patch.dict(os.environ, {"POLYSIA_MONITOR_PORT":"18766"})):
+            response = http.return_value.getresponse.return_value
+            response.status = 200
+            response.read.return_value = b'{"status":"success","data":{"result":[{"value":[0,"1"]}]}}'
+            for attempt in (1, 2):
+                self.assertEqual(monitor.provision(PROJECT, "18765", IMAGE, quiet=True), (18766, password))
+                self.assertEqual(marker.call_count, attempt)
+                (folder / "started").unlink()
+
+    def test_monitoring_never_starts_on_image_failure_timeout_or_interrupt(self):
+        import monitor
+        from unittest.mock import MagicMock
+
+        for failure in ("pull", "build", "timeout", "interrupt"):
+            jobs = [MagicMock(pid=i, args=[name, "PRIVATE-MARKER"]) for i, name in enumerate(("pull", "build"))]
+            for job in jobs:
+                job.__enter__.return_value = job
+                job.returncode = 1 if job.args[0] == failure else None
+                job.poll.return_value = job.returncode
+            with (self.subTest(failure=failure), patch("monitor.running_companions"),
+                  patch("monitor.credential", return_value=Path("fixture")),
+                  patch("monitor.render_configuration", return_value=("dashboards", "alerts")),
+                  patch("monitor.reusable_grafana", return_value=False), patch("monitor.set_marker") as marker,
+                  patch("monitor.subprocess.Popen", side_effect=jobs), patch("monitor.subprocess.run") as up,
+                  patch("monitor.monotonic", side_effect=[0, 601 if failure == "timeout" else 1]),
+                  patch("monitor.sleep", side_effect=KeyboardInterrupt), patch("monitor.os.killpg", create=True) as kill):
+                with self.assertRaises(KeyboardInterrupt if failure == "interrupt" else ops.InstallError) as error:
+                    monitor.provision(PROJECT, "18765", IMAGE, quiet=True)
+                if failure != "interrupt":
+                    message = str(error.exception)
+                    self.assertIn("timed out" if failure == "timeout" else failure, message)
+                    self.assertIn("registry access", message)
+                    self.assertNotIn("PRIVATE-MARKER", message)
+                up.assert_not_called()
+                marker.assert_not_called()
+                self.assertEqual([call.args[0] for call in kill.call_args_list],
+                                 [job.pid for job in jobs if job.returncode is None])
+                for job in jobs:
+                    job.__exit__.assert_called_once()
+
     def test_stop_with_missing_credentials_checks_every_owner_before_effect(self):
         import monitor
 

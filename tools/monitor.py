@@ -1,5 +1,6 @@
 """Install the private Grafana companion for one verified local product project."""
 
+from contextlib import ExitStack, suppress
 from http.client import HTTPConnection
 import base64
 import hashlib
@@ -8,10 +9,12 @@ import os
 from pathlib import Path
 import re
 import secrets
+import signal
 import stat
 import subprocess
 import sys
 import tempfile
+from time import monotonic, sleep
 
 from ops import ROOT, InstallError, compose_args, present
 
@@ -204,6 +207,38 @@ def reusable_grafana(monitor, inputs):
             and installed["Name"] == f"/{monitor}-grafana-1" and installed["Image"] == built["Id"])
 
 
+def prepare_images(command, env, output):
+    """Overlap only image preparation. No service starts until both jobs succeed."""
+    jobs = {}
+    repair = "Check Docker Compose support, registry access and free disk space before retrying."
+    with ExitStack() as stack:
+        deadline = monotonic() + 600
+        try:
+            for label, args in (("Monitoring image pull", ["pull", "--ignore-buildable", "--policy", "missing"]),
+                                ("Grafana build", ["build", "grafana"])):
+                jobs[label] = stack.enter_context(subprocess.Popen(
+                    command + args, env=env, stdout=output, stderr=output, start_new_session=True))
+            while jobs:
+                for label, job in jobs.copy().items():
+                    if job.poll() is None:
+                        continue
+                    if job.returncode:
+                        raise InstallError(f"{label} failed. {repair}")
+                    del jobs[label]
+                if jobs:
+                    if monotonic() >= deadline:
+                        raise InstallError(f"{' and '.join(jobs)} timed out after 600 s. {repair}")
+                    sleep(0.1)
+        except OSError as exc:
+            raise InstallError(f"Could not prepare monitoring images. {repair}") from exc
+        finally:
+            # A Docker CLI child can itself have a Compose plugin process.
+            for job in jobs.values():
+                if job.poll() is None:
+                    with suppress(ProcessLookupError):
+                        os.killpg(job.pid, signal.SIGKILL)
+
+
 def provision(project, port, image, *, stop=False, quiet=False):
     if stop:
         return stop_companion(project, image)
@@ -225,8 +260,7 @@ def provision(project, port, image, *, stop=False, quiet=False):
     output = subprocess.DEVNULL if quiet else None
     try:
         if not reusable_grafana(monitor, inputs):
-            subprocess.run(command + ["build", "grafana"], env=env, check=True, timeout=600,
-                           stdout=output, stderr=output)
+            prepare_images(command, env, output)
         subprocess.run(command + ["up", "-d", "--no-build", "--wait", "--wait-timeout", "130"],
                        env=env, check=True, timeout=600, stdout=output, stderr=output)
         if not reusable_grafana(monitor, inputs):
