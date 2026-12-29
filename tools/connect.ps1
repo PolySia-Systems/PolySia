@@ -119,12 +119,14 @@ function Save-WorkspaceShortcut {
     $name = "PolySia $Project $($target.Substring(24)).lnk"
     # Recheck the cached bytes before returning. Only the disposable connection
     # process may allow the local script on an unconfigured Windows default.
-    $local = [System.Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($PSCommandPath)
+    # Keep the directory out of the command line; Windows stores it separately.
+    $directory = [IO.Path]::GetDirectoryName($PSCommandPath)
+    $local = [System.Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent([IO.Path]::GetFileName($PSCommandPath))
     $digest = (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash
     $invocation = '& $p -Server ' + $Server + ' -Project ' + $Project + ' -Port ' + $Port + ' -Installation ' + $target
     if ($ReleaseDirectory) { $invocation += ' -ReleaseDirectory ' + $ReleaseDirectory }
     if ($Monitoring) { $invocation += ' -Monitoring' }
-    $arguments = '-NoProfile -WindowStyle Hidden -Command "& { $ErrorActionPreference=''Stop''; try { $p=''' +
+    $arguments = '-NoProfile -WindowStyle Hidden -Command "& { $ErrorActionPreference=''Stop''; try { $p=Join-Path $PWD ''' +
         $local + '''; if ((Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash -ine ''' + $digest +
         ''') { throw ''Launcher checksum differs.'' }; ' +
         'if ((Get-ExecutionPolicy) -eq ''Restricted'' -and -not (Get-ExecutionPolicy -List | Where-Object { ' +
@@ -132,29 +134,39 @@ function Save-WorkspaceShortcut {
         $invocation + ' } catch { Add-Type -AssemblyName System.Windows.Forms; [void][Windows.Forms.MessageBox]::Show(' +
         '''Check the verified launcher and PowerShell execution policy.'',''PolySia connection unavailable''); exit 1 } }"'
 
+    $executable = (Get-Process -Id $PID).Path
+    function Test-Shortcut($link) {
+        # Only Windows paths ignore case. SSH arguments and installation identity remain exact.
+        [string]::Equals($link.TargetPath, $executable, [StringComparison]::OrdinalIgnoreCase) -and
+            [string]::Equals($link.WorkingDirectory, $directory, [StringComparison]::OrdinalIgnoreCase) -and
+            [string]::Equals($link.Arguments, $arguments, [StringComparison]::Ordinal)
+    }
+    $remedy = "Could not verify or create '$name'. Do not open it. Move any existing file with " +
+        'that name off the desktop, then rerun the verified connection command from the server.'
     try {
         $desktop = [Environment]::GetFolderPath('DesktopDirectory')
         $path = Join-Path $desktop $name
-        $executable = (Get-Process -Id $PID).Path
         $shell = New-Object -ComObject WScript.Shell
         if (Test-Path -LiteralPath $path) {
-            $link = $shell.CreateShortcut($path)
-            if ([string]::Equals($link.TargetPath, $executable, [StringComparison]::Ordinal) -and
-                [string]::Equals($link.Arguments, $arguments, [StringComparison]::Ordinal)) { return }
+            if (Test-Shortcut ($shell.CreateShortcut($path))) { return }
             throw 'Shortcut differs.'
         }
-        # Move without replacement, even if another file appears during Save.
+        # Verify the persisted link before publishing it without replacement.
         $temporary = Join-Path $desktop "$([guid]::NewGuid()).lnk"
         try {
             $link = $shell.CreateShortcut($temporary)
             $link.TargetPath = $executable
+            $link.WorkingDirectory = $directory
             $link.Arguments = $arguments
             $link.Save()
+            if (!(Test-Shortcut ($shell.CreateShortcut($temporary)))) {
+                $remedy = 'Windows did not preserve the shortcut. Use a shorter workspace path and retry the verified connection command.'
+                throw 'Saved shortcut differs.'
+            }
             [IO.File]::Move($temporary, $path)
         } finally { [IO.File]::Delete($temporary) }
     } catch {
-        $script:Remedy = "Could not verify or create '$name'. Do not open it. Move any existing file with " +
-            'that name off the desktop, then rerun the verified connection command from the server.'
+        $script:Remedy = $remedy
         throw
     }
 }

@@ -833,7 +833,8 @@ function scp.exe {
         # The receiver supplies the native dialog and Windows/HTTP APIs, and shadows
         # process and SSH commands in a fresh shell with no external executables.
         with tempfile.TemporaryDirectory() as directory:
-            copy = Path(directory) / "O'B\u2018\u2019\u201a\u201b rien" / "connect.ps1"
+            copy = (Path(directory) / ("long local path " * 11)
+                    / ("connect-O'B\u2018\u2019\u201a\u201b rien-" + "0" * 50 + ".ps1"))
             copy.parent.mkdir()
             copy.write_text(script.replace("[Net.HttpWebRequest]", "[Health]")
                             .replace("function Show-ConnectionDialog {", "function Unused-NativeDialog {")
@@ -846,10 +847,10 @@ function scp.exe {
             self.assertEqual(result.returncode, 0, result.stderr)
             records = json.loads(result.stdout)
         ports = {"default": 18765, "last-pair": 65534, "last": 65535, "overflow": 65535}
-        conflicts = ("alias", "unrelated", "unreadable")
+        conflicts = ("alias", "unrelated", "other-directory", "arguments-case", "unreadable")
         self.assertCountEqual([(r["directory"], r["mode"]) for r in records],
-                              [(d, m) for d in ("", "/home/operator/release")
-                               for m in ("verify", "open", "saved", "repeat", *conflicts, "recover", "wrong", "busy", "decline",
+                              [(d, m) for d in ("", "/home/operator/" + "long-release-" * 8 + "Release")
+                               for m in ("verify", "open", "saved", "repeat", "case", "truncated", *conflicts, "recover", "wrong", "busy", "decline",
                                          "retry", "changed", "limited", "cancel", "close")]
                               + [("", m) for m in ports] + [("/tmp/../other", "invalid")])
         target = "a"*32
@@ -874,6 +875,12 @@ function scp.exe {
                 alias = "other" if mode == "alias" else "fixture"
                 self.assertTrue(events[0].endswith(forward + " " + alias))
                 self.assertEqual(events[-1], "closed")
+                if mode == "truncated":
+                    self.assertEqual(len(events), 5)
+                    self.assertTrue(events[1].startswith("shortcut "))
+                    self.assertEqual(events[2], "inspect")
+                    self.assertIn("Windows did not preserve the shortcut", events[-2])
+                    continue
                 if mode in conflicts:
                     self.assertEqual(len(events), 4)
                     self.assertEqual(events[1], "inspect")
@@ -888,13 +895,15 @@ function scp.exe {
                     if directory:
                         suffix += " -ReleaseDirectory " + directory
                     self.assertTrue(events[1].startswith('shortcut -NoProfile -WindowStyle Hidden -Command "& {'))
-                    escaped = re.sub(r"['\u2018\u2019\u201a\u201b]", lambda match: match[0] * 2, str(copy))
-                    self.assertIn(f"$p='{escaped}'", events[1])
+                    escaped = re.sub(r"['\u2018\u2019\u201a\u201b]", lambda match: match[0] * 2, copy.name)
+                    self.assertIn(f"$p=Join-Path $PWD '{escaped}'", events[1])
+                    self.assertNotIn(str(copy.parent), events[1])
+                    self.assertLessEqual(len(events[1].removeprefix("shortcut ")), 1023)
                     self.assertIn("Get-FileHash -LiteralPath $p -Algorithm SHA256", events[1])
                     self.assertIn("Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned", events[1])
                     self.assertIn("& $p" + suffix + " } catch", events[1])
-                    expected.append(events[1])
-                if mode == "repeat":
+                    expected.extend([events[1], "inspect"])
+                if mode in ("repeat", "case"):
                     expected.append("inspect")
                 if mode == "recover":
                     expected.append(f"{env} python3 -B {operator} start --installation {target}")
