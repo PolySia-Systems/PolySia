@@ -37,6 +37,8 @@ For an isolated component check: `npm --prefix frontend run required -- selected
 
 Use Linux x86_64, host Python 3.10+, Docker Engine with Compose and operator access. Choose an unused project, volumes and loopback ports. A populated workspace requires its [matching release and recovery tools](docs/recovery.md#match-the-release-before-recovery).
 
+On a UTF-8 terminal, installation shows each phase, elapsed time and what to do next. Set `NO_COLOR=1` for plain labels. Redirected output stays plain. The HTTP readiness timer covers setup through verification, excluding archive acquisition and image import. Verify worker progress separately.
+
 ### Install an official release
 
 An approved immutable release must be published first. Use a root shell on a systemd server with curl and an authenticated GitHub CLI. Both the root account and the update service need access to `gh release verify` and `gh release verify-asset`. The installer checks the tools before downloading the release and never prompts for a token.

@@ -260,7 +260,7 @@ def select_source(source, target, *, operator=False):
 def install_candidate(bundle, evidence, evidence_digest, destination):
     """Select an owner-approved qualified candidate, then run its normal install."""
     import workspace
-    from ops import InstallError, check_host, present
+    from ops import InstallError, check_host, phase, present, terminal
 
     check_host()
     workspace.local_docker()
@@ -276,24 +276,26 @@ def install_candidate(bundle, evidence, evidence_digest, destination):
         operator_parent(destination.parent)
     except (ValueError, OSError) as exc:
         raise InstallError("Choose a protected operator-owned directory for the release.") from exc
-    present("Check", "Verify the original CI candidate and receipt before installing.", stream=sys.stderr)
+    view = terminal(None, install=True)
     # Serialize selection of this release path; the child owns the separate project lock.
     with workspace.claim("candidate-" + sha256(os.fsencode(destination)).hexdigest()[:32]):
         with tempfile.TemporaryDirectory(dir=destination.parent) as scratch:
             try:
-                assets, source, receipt = candidate_files(bundle, evidence, evidence_digest, Path(scratch))
-                select_source(source, destination, operator=True)
+                with phase(view, "Verify candidate archives and select release"):
+                    assets, source, receipt = candidate_files(bundle, evidence, evidence_digest, Path(scratch))
+                    select_source(source, destination, operator=True)
             except (BadZipFile, tarfile.TarError, KeyError, TypeError, ValueError, OSError) as exc:
                 raise InstallError("Candidate verification failed. Check the original CI archives, receipt digest and release directory.") from exc
             image, revision = receipt["image"], receipt["revision"]
-            present("Check", "Load only the qualified application image; no source build.", stream=sys.stderr)
-            try:
-                workspace.inspect("image", image)
-            except subprocess.CalledProcessError:
-                # The original CI archive contains the image ID, not an installed project tag.
-                subprocess.run(["docker", "image", "load", "--input", str(assets/"app.tar.zst")],
-                               check=True, timeout=600)
-            workspace.verify_image(image, revision)
+            with phase(view, "Load or reuse the verified application image"):
+                try:
+                    workspace.inspect("image", image)
+                except subprocess.CalledProcessError:
+                    # The original CI archive contains the image ID, not an installed project tag.
+                    output = subprocess.DEVNULL if view else None
+                    subprocess.run(["docker", "image", "load", "--input", str(assets/"app.tar.zst")],
+                                   check=True, timeout=600, stdout=output, stderr=output)
+                workspace.verify_image(image, revision)
         present("Release", str(destination))
         # The selected release owns the normal project lock, ownership checks and install.
         # Do not publish or retag anything in the acquisition path.
@@ -391,13 +393,14 @@ def initial_target(root, binding):
 def install_published(tag, bootstrap, project, port, *, run=command):
     """Acquire an immutable official release, then delegate to its normal stable install."""
     import workspace
-    from ops import InstallError, check_host, enable_stable, stable_host, present
+    from ops import InstallError, check_host, enable_stable, phase, present, stable_host, terminal
     from release_update import write_json
 
     check_host()
     stable_host(project)
     workspace.local_docker()
     root = workspace.INSTALLATIONS/project
+    view = terminal(project, install=True)
     try:
         operator_parent(workspace.INSTALLATIONS)
         present("Check", "Verify the selected immutable release: " + tag, stream=sys.stderr)
@@ -423,10 +426,10 @@ def install_published(tag, bootstrap, project, port, *, run=command):
                     try:
                         workspace.inspect("image", image)
                     except subprocess.CalledProcessError:
-                        present("Check", "Download the qualified application image; no source build.", stream=sys.stderr)
-                        path = fetch(run, head, temp, "app.tar.zst")
-                        require(digest(path) == data["files"][path.name])
-                        run("docker", "image", "load", "--input", str(path), timeout=600)
+                        with phase(view, "Download and load the verified application image"):
+                            path = fetch(run, head, temp, "app.tar.zst")
+                            require(digest(path) == data["files"][path.name])
+                            run("docker", "image", "load", "--input", str(path), timeout=600)
                     workspace.verify_image(image, revision)
                     root.mkdir(mode=0o755, exist_ok=True)
                     target.parent.mkdir(mode=0o755, exist_ok=True)

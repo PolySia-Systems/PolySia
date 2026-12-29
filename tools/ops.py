@@ -11,7 +11,9 @@ import re
 import shutil
 import subprocess
 import sys
+import textwrap
 import unicodedata
+from threading import Event, Thread
 from time import monotonic
 
 
@@ -74,14 +76,76 @@ def progress(message):
 
 
 def interactive():
-    return (sys.stdout.isatty() and sys.stderr.isatty() and "NO_COLOR" not in os.environ
-            and os.getenv("TERM") != "dumb" and hasattr(os, "geteuid") and os.geteuid() != 0
-            and sys.stderr.encoding and sys.stderr.encoding.lower().replace("-", "") == "utf8")
+    return (sys.stdout.isatty() and sys.stderr.isatty() and os.getenv("TERM") != "dumb"
+            and all((s.encoding or "").lower().replace("-", "") == "utf8" for s in (sys.stdout, sys.stderr)))
 
 
-def terminal(project):
-    if interactive():
-        from operator_view import Terminal
+def highlight(text, label, stream):
+    # Only decorate trusted labels after sanitizing and wrapping the operator text.
+    color = {"Running": 36, "Waiting": 33, "Check": 36, "Release": 36,
+             "Done": 32, "OK": 32, "Retry": 33, "Failed": 31, "Interrupted": 33}.get(label)
+    if not color or "NO_COLOR" in os.environ or not stream.isatty() or not interactive():
+        return text
+    return f"\033[{color}m{label}\033[0m" + text[len(label):]
+
+
+def line(stream, text, indent="", *, label=""):
+    width = max(20, min(100, shutil.get_terminal_size().columns - 1))
+    prefix = f"{label:<7}  " if label else ""
+    wrapped = textwrap.fill(prefix + literal(text), width, subsequent_indent=indent, break_on_hyphens=False)
+    print(highlight(wrapped, label, stream), file=stream, flush=True)
+
+
+class Terminal:
+    def __init__(self, project):
+        self.project = project
+        self.completed = []
+        self.current = None
+        self.start = monotonic()
+
+    @contextmanager
+    def phase(self, title):
+        self.current = title
+        started = monotonic()
+        done = Event()
+        line(sys.stderr, title, label="Running")
+
+        def progress():
+            while not done.wait(5):
+                line(sys.stderr, f"{monotonic()-started:.0f} s  {title}", label="Waiting")
+
+        timer = Thread(target=progress, daemon=True)
+        try:
+            timer.start()
+        except RuntimeError:
+            timer = None
+        try:
+            yield
+        finally:
+            if timer:
+                done.set()
+                timer.join()
+        self.completed.append(title)
+        self.current = None
+        line(sys.stderr, f"{monotonic()-started:.1f} s  {title}", label="Done")
+
+    def report(self, title, action, facts, *, failed=False, stream=None):
+        if stream is None:
+            stream = sys.stderr if failed else sys.stdout
+        rows = [("Workspace", self.project)] if self.project else []
+        rows.extend(facts)
+        rows.append(("Elapsed", f"{monotonic()-self.start:.2f} s"))
+        label = "Failed" if failed else "OK"
+        line(stream, title, label=label)
+        line(stream, action)
+        print(file=stream)
+        for label, value in rows:
+            line(stream, f"{label:<12}  {value}", "  ")
+
+
+def terminal(project, *, install=False):
+    # The privileged bootstrap and updater carry ops.py without optional UI modules.
+    if interactive() and (install or getattr(os, "geteuid", lambda: 0)() != 0):
         return Terminal(project)
     return None
 
@@ -98,9 +162,10 @@ def phase(view, title):
 
 def present(label, message, *, stream=None):
     stream = sys.stdout if stream is None else stream
-    line = label + "  " + literal(message)
+    text = label + "  " + literal(message)
+    text = highlight(text, label, stream)
     encoding = stream.encoding or "utf-8"
-    print(line.encode(encoding, errors="backslashreplace").decode(encoding), file=stream, flush=True)
+    print(text.encode(encoding, errors="backslashreplace").decode(encoding), file=stream, flush=True)
 
 
 def compose_args(project, directory, *overrides):
@@ -220,13 +285,18 @@ def setup(project, view=None, *, install=False, image_id=None):
             if not state.get("ready") or state.get("release", {}).get("source_revision") != revision:
                 raise InstallError("Check readiness with python3 tools/ops.py status before repeating install.")
             return revision, image, "shadow-worker" in running
-        if view:
+        if view and getattr(os, "geteuid", lambda: 0)() != 0:
             from operator_diagnostics import diagnostic_tail, initializer_failure
             try:
                 with diagnostic_tail() as (stderr, tail):
                     application(project, image, quiet=True, stderr=stderr)
             except subprocess.CalledProcessError as exc:
                 raise InstallError(initializer_failure(project, tail)) from exc
+        elif view:
+            try:
+                application(project, image, quiet=True, stderr=subprocess.DEVNULL)
+            except subprocess.CalledProcessError as exc:
+                raise InstallError(f"Initialization failed. Check docker compose --project-name {project} logs --tail 60 db.") from exc
         else:
             application(project, image)
     return revision, image, False
@@ -298,6 +368,8 @@ def install(project, port, view, *, image_id=None):
         facts = status_facts(state)
         if not monitoring_failure:
             facts.append(("Monitoring", f"Port {monitor_port} / sign-in file {literal(sign_in)}"))
+        else:
+            facts.append(("Monitoring", "Incomplete. See repair instructions."))
         view.report("Workspace HTTP ready", open_workspace(port), facts)
     else:
         present("OK", f"{project} HTTP ready in {monotonic()-started:.1f} s | Shadow | schema {state['schema']} | {revision}")
@@ -402,7 +474,7 @@ def verify_install(project, port, revision, state=None, *, expected_image=None):
 
 
 def open_workspace(port):
-    return (f"Check http://127.0.0.1:{port}/health through the workspace SSH tunnel. "
+    return (f"Use the SSH tunnel to check http://127.0.0.1:{port}/health and open http://127.0.0.1:{port}/. "
             "Check worker progress and telemetry separately.")
 
 
@@ -557,7 +629,7 @@ def returning_command(args, project, port):
 
 
 def install_entry(project, port, *, image_id=None):
-    view = terminal(project)
+    view = terminal(project, install=True)
     try:
         install(project, port, view, image_id=image_id)
     except (KeyboardInterrupt, InstallError, OSError, subprocess.SubprocessError, ValueError) as error:

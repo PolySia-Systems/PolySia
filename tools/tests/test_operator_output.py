@@ -27,6 +27,10 @@ class Terminal(StringIO):
         return True
 
 
+class Console(Terminal):
+    encoding = "utf-8"
+
+
 class OperatorContract(unittest.TestCase):
     def test_missing_docker_requires_install_not_companion_repair(self):
         with (patch.object(sys, "platform", "linux"), patch("ops.platform.machine", return_value="x86_64"),
@@ -232,13 +236,47 @@ class OperatorContract(unittest.TestCase):
                 patch("builtins.__import__", side_effect=AssertionError("privileged optional import")):
             ops.present("OK", "Readback", stream=Terminal())
 
+    def test_root_install_shows_checked_phases_and_preserves_plain_output(self):
+        for mode, settings in (("color", {}), ("plain", {"NO_COLOR": ""}), ("redirect", {})):
+            out = StringIO() if mode == "redirect" else Console()
+            with (self.subTest(mode=mode), redirect_stdout(out), redirect_stderr(Console()) as err,
+                  patch.dict(os.environ, dict(settings, TERM="xterm"), clear=True),
+                  patch.object(os, "geteuid", create=True, return_value=0),
+                  patch("ops.check_install", return_value="a"*40), patch("workspace.preflight", return_value="image"),
+                  patch("ops.compose", return_value="nobody") as compose, patch("ops.application") as init,
+                  patch("monitor.provision", return_value=(9101, "private\x1b[2J\u202e")),
+                  patch("ops.start"), patch("ops.verify_install", return_value=READY)):
+                self.assertEqual(ops.install_entry("example", 9100), 0)
+                text = out.getvalue() + err.getvalue()
+                self.assertNotIn("\x1b[2J", text)
+                self.assertNotIn("\u202e", text)
+                self.assertIn("HTTP ready", out.getvalue())
+                self.assertEqual("\x1b[" in text, mode == "color")
+                self.assertEqual(compose.call_args_list[0].kwargs["quiet"], mode != "redirect")
+                if mode != "redirect":
+                    init.assert_called_once_with("example", "image", quiet=True, stderr=subprocess.DEVNULL)
+                    self.assertIn("Elapsed", out.getvalue())
+                    self.assertIn("Done", err.getvalue())
+                    self.assertNotIn("Running", out.getvalue())
+
+    def test_root_install_interruption_does_not_report_completion_or_retry(self):
+        with (redirect_stdout(Console()) as out, redirect_stderr(Console()) as err,
+              patch.dict(os.environ, {"TERM": "xterm"}, clear=True),
+              patch.object(os, "geteuid", create=True, return_value=0),
+              patch("ops.check_install", side_effect=KeyboardInterrupt) as check, patch("ops.compose") as compose):
+            self.assertEqual(ops.install_entry("example", 9100), 130)
+            check.assert_called_once()
+            compose.assert_not_called()
+            self.assertEqual(out.getvalue(), "")
+            self.assertIn("Unfinished", err.getvalue())
+            self.assertNotIn("Done", err.getvalue())
+
     def test_interactive_view_wraps_literal_output_and_keeps_interrupted_phase(self):
-        import operator_view
         for width in (38, 96):
             stream = StringIO()
-            with patch("operator_view.shutil.get_terminal_size", return_value=os.terminal_size((width, 25))), \
+            with patch("ops.shutil.get_terminal_size", return_value=os.terminal_size((width, 25))), \
                     redirect_stderr(stream):
-                view = operator_view.Terminal("polysia-qa")
+                view = ops.Terminal("polysia-qa")
                 with view.phase("Verify images"):
                     pass
                 with self.assertRaises(KeyboardInterrupt), view.phase("Wait for readiness"):
