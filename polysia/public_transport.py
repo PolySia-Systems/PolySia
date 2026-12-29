@@ -11,7 +11,7 @@ import httpx
 import psycopg
 
 from polysia import diagnostics, read_limits
-from polysia.errors import WorkspaceError
+from polysia.errors import WorkspaceError, decode
 from polysia.foundation import workspace_operation
 
 urgent = ContextVar("protected_observation", default=False)
@@ -173,9 +173,9 @@ def retry_seconds(response):
     if "application/json" not in response.headers.get("content-type", "").lower():
         return None
     try:
-        value = response.json().get("retry_after_seconds")
+        value = decode(response.content).get("retry_after_seconds")
         if type(value) in (float, int) and isfinite(value) and value >= 0:
             return value
-    except (AttributeError, ValueError, OverflowError, RecursionError):
+    except (AttributeError, WorkspaceError, OverflowError):
         pass
     return None

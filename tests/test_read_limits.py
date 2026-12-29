@@ -18,11 +18,17 @@ from psycopg.types.json import Jsonb
 
 from polysia import discovery_data, public_http, read_limits as limits, read_operator, web
 from polysia.foundation import connect
-from polysia.public_transport import Metered
+from polysia.public_transport import Metered, retry_seconds
 from tests.qa_database import database_enabled
 
 
 class EvidenceAge(TestCase):
+    def test_quota_hint_requires_one_unambiguous_interval(self):
+        def hint(content):
+            return retry_seconds(httpx.Response(429, content=content, headers={"content-type":"application/json"}))
+        self.assertEqual(hint(b'{"retry_after_seconds":60}'), 60)
+        self.assertIsNone(hint(b'{"retry_after_seconds":60,"retry_after_seconds":0}'))
+
     def test_server_restriction_lifetime_is_independent_of_wallet_tuning(self):
         async def venue(_):
             return dict(country="FI", region=None, blocked=False)
