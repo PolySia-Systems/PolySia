@@ -20,7 +20,7 @@ case "$1" in
     test "$(docker image inspect -f '{{.Id}}' polysia-ci-tested-app)" = "$APP_IMAGE"
     test "$(docker image inspect -f '{{.Id}}' "$POLYSIA_TEST_IMAGE")" = "$TEST_IMAGE"
     docker tag "$APP_IMAGE" "$POLYSIA_PROJECT-app"
-    if [[ $2 != recovery && $2 != execution ]]; then
+    if [[ $2 != recovery ]]; then
       zstd -dc browser.zst | tar -C "$RUNNER_TEMP" -xf -
       export PATH="$RUNNER_TEMP/npm/node_modules/.bin:$PATH"
       test "$(npm --version)" = "$(node -p 'require("../polysia-release/tests/host/package.json").engines.npm')"

@@ -3,20 +3,17 @@
 from hashlib import sha256
 import json
 import math
-import struct
-import zlib
 import os
 from pathlib import Path
 import re
 from shutil import copyfile
+import struct
 import sys
+import zlib
 
 
-SPLIT = os.getenv("POLYSIA_SPLIT") == "true"
-LANES = ("prepare", "browser", "backend", "decisions", "recovery") + (("execution",) if SPLIT else ())
+LANES = ("prepare", "browser", "backend", "decisions", "recovery")
 CASES = {"prepare": ("host",), "backend": ("detached", "backend")}
-if SPLIT:
-    CASES["execution"] = ("execution",)
 BROWSERS = {"browser": ("controlled", "research"), "decisions": ("shadow", "execution")}
 FILES = {"prepare": ("manifest.txt",), "browser": ("assets.txt", "discovery.txt", "account-1440.png"),
          "recovery": ("recovery-receipt.txt",)}
@@ -158,7 +155,7 @@ def summary(ids):
     return f"verified {len(ids)} " + sha256("\n".join(ids).encode()).hexdigest()
 
 
-def native_results(plan, passed, split):
+def native_results(plan, passed):
     require(set(plan) == {"backend", "host"}, "Missing discovery plan")
     backend = plan["backend"]
     totals = {key: summary(ids) for key, ids in plan.items()}
@@ -168,15 +165,10 @@ def native_results(plan, passed, split):
     require("tests." + health in detached and len(detached) > 1, "Missing detached obligations")
     totals["detached"] = summary(detached)
     expected = dict(plan, detached=detached)
-    if split:
-        for owner in ("execution", "backend"):
-            expected[owner] = [i for i in backend if i.startswith("test_execution.") == (owner == "execution")]
     require(set(expected) == set(passed), "Missing native owner")
     for owner, ids in passed.items():
         summary(ids)
         require(ids == expected[owner], "Wrong native results for " + owner)
-    require(summary(sorted(passed["backend"] + passed.get("execution", []))) == totals["backend"],
-            "Incomplete backend union")
     return totals
 
 
@@ -238,7 +230,7 @@ def record(root, lane, expected):
     receipt = dict(expected, lane=lane, cases=cases)
     if lane == "prepare":
         receipt["plan"] = {name: json.loads((root / (name + ".json")).read_bytes()) for name in ("backend", "host")}
-    if lane in ("backend", "execution"):
+    if lane == "backend":
         receipt["database"] = (root / "database.id").read_text().strip()
     if lane == "browser":
         account = image_digest(root / "account-1440.png", 1440, 965, exact=True)
@@ -256,7 +248,6 @@ def reconcile(root, expected):
     records = root / "records"
     require({p.name for p in records.iterdir()} == set(LANES), "Missing or unexpected job")
     cases = {}
-    databases = set()
     discovery = None
     for lane in LANES:
         folder = records / lane
@@ -267,11 +258,9 @@ def reconcile(root, expected):
         results = data.pop("cases")
         if lane == "prepare":
             plan = data.pop("plan")
-        if lane in ("backend", "execution"):
+        if lane == "backend":
             database = data.pop("database")
-            require(re.fullmatch("[0-9a-f]{64}", database) and database not in databases,
-                    "Invalid or shared test database")
-            databases.add(database)
+            require(re.fullmatch("[0-9a-f]{64}", database), "Invalid test database")
         if lane == "browser":
             account = data.pop("account", None)
             discovery = data.pop("discovery", None)
@@ -284,8 +273,8 @@ def reconcile(root, expected):
             copy_evidence(folder / name, root / name, discovery)
     recovery = json.loads((root / "recovery-receipt.txt").read_bytes())
     recovery_result(recovery, expected)
-    require(recovery["database"] not in databases, "Shared recovery database")
-    cases = native_results(plan, cases, SPLIT)
+    require(recovery["database"] != database, "Shared recovery database")
+    cases = native_results(plan, cases)
     require(image_digest(root / "account-1440.png", 1440, 965, exact=True) == account, "Changed account capture")
     manifest = (root / "manifest.txt").read_bytes()
     require(manifest == (root / "assets.txt").read_bytes(), "Installed assets differ")

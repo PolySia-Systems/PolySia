@@ -1,24 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
-run_native() {
-  local owner=$1
-  local options=()
-  if [[ $POLYSIA_SPLIT == true ]]; then options=(-e "POLYSIA_PYTHON_OWNER=$owner"); fi
-  docker compose -f compose.yaml -f tests/ci.compose.yaml run --rm --no-deps -T \
-    -e GITHUB_ACTIONS -e POLYSIA_CASE_RECEIPT=1 -e POLYSIA_TEST_RUN "${options[@]}" app \
-    python -m tests.required_unittest tests | tee "$RUNNER_TEMP/$owner.log"
-}
-if [[ $1 == execution ]]; then
-  test "$POLYSIA_SPLIT" = true
-  run_native execution
-  exit
-fi
 image=$(docker inspect -f '{{.Image}}' "$(docker compose ps -q app)")
 docker run --rm --network none "$image" python -m polysia.api.export --stdout | cmp - contracts/polysia.openapi.json
 (
 tar -cf - Dockerfile pyproject.toml uv.lock tools/sync.py polysia | docker build --target core -t polysia-ci-core -
 export POLYSIA_TEST_IMAGE=polysia-ci-core
-docker compose -f compose.yaml -f tests/ci.compose.yaml run --rm --no-deps -T -e POLYSIA_CASE_RECEIPT=1 -e POLYSIA_TEST_RUN app python - <<'PY' | tee "$RUNNER_TEMP/detached.log"
+docker compose -f compose.yaml -f tests/ci.compose.yaml run --rm --no-deps -T -e POLYSIA_CASE_RECEIPT=1 -e POLYSIA_TEST_RUN app python - <<'PY' | tee "$RUNNER_TEMP/detached.log" | sed '/^passed {/d'
 import json
 from pathlib import Path
 from tests.required_unittest import detached
@@ -35,6 +22,7 @@ if not detached(ResearchDecisions, Archive("test_headless_health_and_retired_rou
     raise SystemExit(1)
 PY
 )
-run_native backend
+docker compose -f compose.yaml -f tests/ci.compose.yaml run --rm --no-deps -T -e GITHUB_ACTIONS -e POLYSIA_CASE_RECEIPT=1 -e POLYSIA_TEST_RUN app \
+  python -m tests.required_unittest tests | tee "$RUNNER_TEMP/backend.log" | sed '/^passed {/d'
 docker compose -f compose.yaml -f tests/ci.compose.yaml run --rm --no-deps -T app \
   python -m tests.api_samples | (cd frontend && node tests/installed-contracts.mjs)

@@ -77,7 +77,6 @@ def integration(repo, pr, tree, get, download):
     require({"Quick Install and early checks", "Full qualification", "Repository check",
              "Qualify backend", "Qualify browser", "Qualify decisions", "Qualify recovery"} <= passed,
             "missing full qualification")
-    require("Qualify execution" not in passed, "Pilot results never authorize reuse")
     items = get(f"{root}/artifacts")["artifacts"]
     evidence = artifact(items, f"release-receipt-{key}")
     receipt = read_receipt(evidence, download)

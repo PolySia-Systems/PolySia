@@ -60,10 +60,9 @@ class Qualification(unittest.TestCase):
         for name, ids in self.plan.items():
             (self.root / (name + ".json")).write_text(json.dumps(ids))
         self.passed = dict(self.plan, detached=["tests." + i for i in core])
-        if evidence.SPLIT:
-            self.passed.update(backend=core, execution=self.plan["backend"][:1])
         for suite, ids in self.passed.items():
-            (self.root / (suite + ".log")).write_text("passed " + json.dumps(dict(run=self.identity["run"], ids=ids)) + "\n" + evidence.summary(ids))
+            report = json.dumps(dict(run=self.identity["run"], ids=ids))
+            (self.root / (suite + ".log")).write_text("passed " + report + "\n" + evidence.summary(ids))
         for lane in evidence.LANES:
             for name in evidence.files(lane, self.identity):
                 if name != "discovery.txt":
@@ -96,7 +95,7 @@ class Qualification(unittest.TestCase):
 
     def record_all(self):
         for lane in evidence.LANES:
-            (self.root / "database.id").write_text(("a" if lane == "execution" else "b") * 64)
+            (self.root / "database.id").write_text("b" * 64)
             evidence.record(self.root, lane, self.identity)
 
     def test_only_approved_captures_survive_collection_and_transfer(self):
@@ -155,6 +154,13 @@ class Qualification(unittest.TestCase):
             evidence.record(self.root, "browser", self.identity)
 
     def test_validly_formatted_change_before_recording_is_rejected(self):
+        account = self.root / "account-1440.png"
+        for invalid in (png()[:22], png(1439), png(pixel=1)):
+            account.write_bytes(invalid)
+            with self.assertRaisesRegex(ValueError, "PNG|account"):
+                evidence.record(self.root, "browser", self.identity)
+            self.browser.rmdir()
+        account.write_bytes(png())
         self.manifest.write_bytes(b"0" * 64 + self.manifest.read_bytes()[64:])
         with self.assertRaisesRegex(ValueError, "Discovery digest"):
             evidence.record(self.root, "browser", self.identity)
@@ -249,13 +255,12 @@ class Qualification(unittest.TestCase):
 
     def test_omitted_prerequisite_and_unfinished_native_run(self):
         ids = self.plan["backend"]
-        good = dict(self.passed, backend=ids[1:], execution=ids[:1])
-        self.assertEqual(evidence.native_results(self.plan, good, True)["backend"], evidence.summary(ids))
-        for bad in (dict(good, execution=[]), dict(good, execution=ids[1:2]), dict(good, backend=ids),
-                    dict(good, execution=ids[:1]*2), dict(good, backend=ids[:1], execution=ids[1:]),
-                    dict(good, execution=["test_execution.E.test_other"]), dict(good, backend=ids[2:])):
+        for bad in (dict(self.passed, backend=ids[1:]), dict(self.passed, backend=ids + ids[:1]),
+                    dict(self.passed, backend=["test_execution.E.test_other", *ids[1:]]),
+                    dict(self.passed, host=ids, backend=self.plan["host"]),
+                    dict(self.passed, detached=self.passed["detached"][1:])):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
-                evidence.native_results(self.plan, bad, True)
+                evidence.native_results(self.plan, bad)
         host = self.root / "host.log"
         host.write_text(host.read_text().replace("11-1", "11-2"))
         with self.assertRaisesRegex(ValueError, "Stale"):
