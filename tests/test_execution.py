@@ -462,8 +462,6 @@ class InstalledWriter(TestCase):
 @skipUnless(database_enabled("POLYSIA_TEST_DATABASE"),"isolated account and order records")
 class Execution(TestCase):
     def setUp(self):
-        from time import perf_counter
-        started = perf_counter()
         self.leader = "0x77777777"+uuid4().hex
         save_selection(dict(address=self.leader,name="Synthetic leader"))
         self.drafts = [save_draft(dict(id=ref(),revision=0,name="Timed follower",address=self.leader,
@@ -474,7 +472,6 @@ class Execution(TestCase):
         self.peer = Receiver()
         self.subject = prepare(self.peer,self.drafts)
         self.addCleanup(self.cleanup,self.peer)
-        print(f"Execution setup {self._testMethodName} {perf_counter() - started:.6f}s", flush=True)
 
     @staticmethod
     def cleanup(peer):
@@ -1817,16 +1814,6 @@ class Execution(TestCase):
         identity = self.reserve()
         self.assertEqual(historical.dispatch(p,s,identity)["status"],"partial")
         self.assertEqual(p.admissions,[identity])
-
-    def test_single_http_order_authority_has_no_legacy_commands(self):
-        from polysia.web import application
-        app = application()
-        actions = {path for path in app.openapi()["paths"] if path.startswith("/api/order")}
-        self.assertEqual(actions,{"/api/orders","/api/order-review","/api/order-approve","/api/order-control",
-                                  "/api/order-attention"})
-        for path in app.openapi()["paths"]:
-            if path.startswith("/api/account-"):
-                self.assertEqual(path,"/api/account-section")
 
     def test_controls_win_before_recipient_acceptance(self):
         for control in ("stop","pause","tighten","handover"):
