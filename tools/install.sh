@@ -2,12 +2,13 @@
 # The Quick Install command authenticates this file before invoking it.
 set -eu
 umask 077
-fail() { printf 'Failed  %s\n' "$1" >&2; exit 1; }
+report() { printf '%-13s  %s\n' "$1" "$2" >&2; }
+fail() { report Failed "$1"; exit 1; }
 
 # Keep the command in the terminal's foreground group so Ctrl+C reaches it.
 bounded() { timeout --foreground -k 5 "$@" 2>/dev/null; }
 trap 'exit 129' HUP
-trap 'printf "Interrupted  Setup stopped before installation. Repeat Quick Install when ready.\n" >&2; exit 130' INT
+trap 'report Interrupted "Setup stopped before installation. Repeat Quick Install when ready."; exit 130' INT
 trap 'exit 143' TERM
 
 github() {
@@ -22,7 +23,7 @@ github() {
   }
 }
 
-printf 'PolySia  Checking server requirements...\n' >&2
+report Running 'Checking server requirements...'
 [ "$(id -u)" = 0 ] || fail 'Use a root shell on the installation host.'
 [ "$(uname -s)/$(uname -m)" = Linux/x86_64 ] || fail 'Use a Linux x86_64 server.'
 command -v timeout >/dev/null || fail 'Install GNU coreutils.'
@@ -43,13 +44,15 @@ for flag in --active --no-refresh; do
 done
 GH_PROMPT_DISABLED=1 bounded 20 gh auth status --hostname github.com --active --no-refresh >/dev/null ||
   fail 'Check the active github.com account and configure access for the host and its update service.'
+report Done 'Server requirements verified.'
 
 repo=github.com/PolySia-Systems/PolySia
 tag=${POLYSIA_RELEASE_TAG:-$(github 20 'Stable release lookup' release view --repo "$repo" --json tagName --jq .tagName)}
 case "$tag" in *[!0-9.v]*) fail 'Expected a stable tag such as v1.2.3.' ;; esac
 printf '%s\n' "$tag" | grep -Eq '^v(0|[1-9][0-9]{0,5})(\.(0|[1-9][0-9]{0,5})){2}$' ||
   fail 'Expected a stable tag such as v1.2.3.'
-printf 'Check  Verifying %s. To retry, export POLYSIA_RELEASE_TAG=%s and repeat.\n' "$tag" "$tag" >&2
+report Check "Verifying $tag. For a retry, set this version first."
+printf 'export POLYSIA_RELEASE_TAG=%s\n' "$tag" >&2
 asset=$(github 20 'Release metadata lookup' api --hostname github.com "repos/PolySia-Systems/PolySia/releases/tags/$tag" --jq '
   select(.immutable == true and .draft == false and .prerelease == false and (.target_commitish | test("^[0-9a-f]{40}$")))
   | . as $release
@@ -61,12 +64,13 @@ set -- $asset
 github 60 'Release verification' release verify "$tag" --repo "$repo" >/dev/null
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
-printf 'Running  Downloading and verifying source.tar...\n' >&2
+report Running 'Downloading and verifying source.tar...'
 github 200 'Source download' release download "$tag" --repo "$repo" --pattern source.tar --dir "$work" >/dev/null
 github 60 'Source verification' release verify-asset "$tag" "$work/source.tar" --repo "$repo" >/dev/null
 [ "$(wc -c < "$work/source.tar")" -eq "$2" ] &&
   [ "sha256:$(sha256sum "$work/source.tar" | cut -d ' ' -f1)" = "$3" ] ||
   fail 'The archive size or checksum differs from the verified release.'
+report Done 'Release source verified.'
 tar --no-same-owner --no-same-permissions -xf "$work/source.tar" -C "$work" \
   tools/ops.py tools/workspace.py tools/release_supply.py tools/release_update.py
 umask 022

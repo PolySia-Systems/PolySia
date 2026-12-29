@@ -5,10 +5,11 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from io import StringIO
 import json
 import os
-from pathlib import Path
+import re
+from pathlib import Path, PurePosixPath
 import subprocess
 import sys
-from tempfile import TemporaryFile
+from tempfile import TemporaryDirectory, TemporaryFile
 from threading import Thread
 import unittest
 from unittest.mock import ANY, patch
@@ -99,6 +100,9 @@ class OperatorContract(unittest.TestCase):
                                       timeout=15, stderr=subprocess.DEVNULL)
 
     def test_ready_command_uses_the_workspace_port_independently_of_monitoring(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        (root/"tools").mkdir()
+        (root/"tools/connect.ps1").write_bytes(b"fixture launcher")
         for port, override, expected in (("18765", "", 18766), ("65534", "", 65535), ("65535", "18800", 18800)):
             with (self.subTest(port=port), patch.object(sys, "argv", ["ops", "install"]),
                   patch.dict(os.environ, {"POLYSIA_PORT": port, "POLYSIA_MONITOR_PORT": override}, clear=True),
@@ -108,7 +112,7 @@ class OperatorContract(unittest.TestCase):
                   patch("monitor.render_configuration", return_value=("dashboards", "alerting")),
                   patch("monitor.reusable_grafana", return_value=True), patch("monitor.subprocess.run") as up,
                   patch("monitor.HTTPConnection") as http, patch("monitor.set_marker"),
-                  patch("ops.ROOT", Path("/opt/release")), redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err):
+                  patch("ops.ROOT", root), patch("ops.launcher_identity", return_value="9"*32), redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err):
                 credential.return_value.read_bytes.return_value = b"private"
                 response = http.return_value.getresponse.return_value
                 response.status = 200
@@ -117,10 +121,51 @@ class OperatorContract(unittest.TestCase):
                 self.assertEqual(up.call_args.kwargs["env"]["POLYSIA_MONITOR_PORT"], str(expected))
                 http.assert_called_once_with("127.0.0.1", expected, timeout=6)
                 self.assertIn("Ready", out.getvalue())
-                command = r".\tools\connect.ps1 -CreateShortcut"
-                if port != "18765":
-                    command += f" -Port {port}"
-                self.assertIn(command + " -ReleaseDirectory /opt/release", out.getvalue().splitlines())
+                command, = [line for line in out.getvalue().splitlines() if line.startswith("& {")]
+                self.assertIn(f'${{s}}:{root}/tools/connect.ps1', command)
+                self.assertIn(f" -Port {port} -Installation {'9'*32} -ReleaseDirectory {root} -CreateShortcut }} finally", command)
+
+    def test_laptop_handoff_requires_exact_running_release_and_full_identity(self):
+        directory = Path(self.enterContext(TemporaryDirectory()))
+        (directory/"tools").mkdir()
+        (directory/"tools/connect.ps1").write_bytes(b"launcher")
+        (directory/"polysia").mkdir()
+        (directory/"polysia/release.txt").write_text("a"*40)
+        good = dict(ready=True, core_ready=True, application="polysia", environment="example",
+                    mode="shadow", live_enabled=False, release={"source_revision": "a"*40})
+        with patch("ops.HTTPConnection") as http:
+            response = http.return_value.getresponse.return_value
+            response.status = 200
+            response.read.return_value = json.dumps(good).encode()
+            response.getheader.return_value = "9"*32
+            with redirect_stdout(StringIO()) as out:
+                self.assertEqual(ops.install_ready("example", "18765", directory=directory), 0)
+            self.assertIn("-Installation " + "9"*32, out.getvalue())
+            response.getheader.assert_called_with("X-PolySia-Installation")
+            for changes, header in (({}, None), ({}, "9"*64), ({"release": {"source_revision": "b"*40}}, "9"*32),
+                                    ({"core_ready": False}, "9"*32), ({"environment": "other"}, "9"*32)):
+                response.read.return_value = json.dumps(good | changes).encode()
+                response.getheader.return_value = header
+                with redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err:
+                    self.assertEqual(ops.install_ready("example", "18765", directory=directory), 1)
+                self.assertEqual(out.getvalue(), "")
+                self.assertIn("Partial", err.getvalue())
+                self.assertNotIn("scp.exe", err.getvalue())
+
+    def test_regenerate_laptop_command_without_issuing_code_or_starting_services(self):
+        for verify in (False, True):
+            with (self.subTest(verify=verify),
+                  patch.object(sys, "argv", ["ops", "connect"] + (["--verify-only"] if verify else [])),
+                  patch.dict(os.environ, {"POLYSIA_PROJECT": "example", "POLYSIA_PORT": "19000"}, clear=True),
+                  patch("workspace.claim"), patch("workspace.preflight") as preflight,
+                  patch("ops.launcher_identity", return_value="9"*32), patch("ops.compose") as compose,
+                  patch("ops.start") as start, redirect_stdout(StringIO()) as out):
+                self.assertEqual(ops.main(), 0)
+                preflight.assert_called_once_with("example", "owner", "19000")
+                compose.assert_not_called()
+                start.assert_not_called()
+                command, = [line for line in out.getvalue().splitlines() if line.startswith("& {")]
+                self.assertIn(" -VerifyOnly } finally" if verify else " -CreateShortcut } finally", command)
 
     def test_missing_or_invalid_monitor_port_blocks_install_only_before_any_selection(self):
         with (patch.dict(os.environ, {"POLYSIA_PORT": "65535"}, clear=True), patch("workspace.claim") as claim,
@@ -189,9 +234,9 @@ class OperatorContract(unittest.TestCase):
     def test_workspace_progress_counts_checks_and_leaves_final_action_to_caller(self):
         for width in (40, 80, 120):
             def monitoring(*args, **kwargs):
-                self.assertIn("[##---] 2/5 verified", err.getvalue())
+                self.assertIn("2/5 verified", err.getvalue())
                 self.assertNotIn("3/5", err.getvalue())
-                return 9101, "fixture"
+                self.assertEqual((kwargs["stdout"], kwargs["stderr"]), (subprocess.DEVNULL, subprocess.DEVNULL))
 
             with (self.subTest(width=width), redirect_stdout(Console()) as out, redirect_stderr(Console()) as err,
                   patch.dict(os.environ, {"TERM": "xterm"}, clear=True),
@@ -199,13 +244,28 @@ class OperatorContract(unittest.TestCase):
                   patch("ops.check_install", return_value="a"*40),
                   patch("workspace.preflight", return_value="sha256:" + "b"*64),
                   patch("ops.compose", return_value="nobody"), patch("ops.application"),
-                  patch("monitor.provision", side_effect=monitoring), patch("ops.start"),
-                  patch("ops.verify_install", return_value=READY)):
+                  patch("monitor.running_companions", side_effect=lambda *_: print("Before", file=err)),
+                  patch("monitor.credential") as credential,
+                  patch("monitor.render_configuration", return_value=("dashboards", "alerting")),
+                  patch("monitor.reusable_grafana", return_value=True),
+                  patch("monitor.subprocess.run", side_effect=monitoring) as child,
+                  patch("monitor.HTTPConnection") as http,
+                  patch("monitor.set_marker", side_effect=lambda *_: print("After", file=err)),
+                  patch("ops.start"), patch("ops.verify_install", return_value=READY)):
+                credential.return_value.read_bytes.return_value = b"private"
+                response = http.return_value.getresponse.return_value
+                response.status = 200
+                response.read.return_value = b'{"status":"success","data":{"result":[{"value":[0,"1"]}]}}'
                 self.assertEqual(ops.install_entry("example", 9100, image_id="sha256:" + "b"*64), 0)
+                child.assert_called_once()
                 self.assertEqual(out.getvalue(), "")
                 self.assertNotIn("Ready", err.getvalue())
                 self.assertEqual(err.getvalue().count("5/5 verified"), 1)
-                self.assertIn("\r", err.getvalue())
+                before, during = err.getvalue().split("Before\n")
+                during, after = during.split("After\n")
+                self.assertIn("\r\x1b[K", during)
+                self.assertTrue(before.endswith("\n"))
+                self.assertNotIn("\x1b[K", after)
 
     def test_wallet_import_reconciles_identity_without_reposting(self):
         from http.client import RemoteDisconnected
@@ -336,7 +396,9 @@ class OperatorContract(unittest.TestCase):
                 patch("workspace.claim"), patch.object(ops, "setup") as operation, patch.object(sys, "argv", ["ops", "setup"]):
             self.assertEqual(ops.main(), 0)
             operation.assert_called_once_with("polysia-dev", None)
-            self.assertRegex(stream.getvalue().strip(), r"^OK\s+.*\bpython3 tools/ops\.py start\b")
+            self.assertTrue(stream.getvalue().startswith("OK "))
+            self.assertNotIn("\x1b", stream.getvalue())
+            self.assertEqual(stream.getvalue().splitlines()[-1], "python3 tools/ops.py start")
 
     def test_plain_terminal_is_literal_and_privileged_import_isolated(self):
         for setting in ({"TERM":"dumb"}, {"NO_COLOR":""}):
@@ -359,7 +421,8 @@ class OperatorContract(unittest.TestCase):
                   patch("ops.check_install", return_value="a"*40), patch("workspace.preflight", return_value="image"),
                   patch("ops.compose", return_value="nobody") as compose, patch("ops.application") as init,
                   patch("monitor.provision", return_value=(9101, "private\x1b[2J\u202e")),
-                  patch("ops.start"), patch("ops.verify_install", return_value=READY)):
+                  patch("ops.start"), patch("ops.verify_install", return_value=READY),
+                  patch("ops.launcher_identity", return_value="9"*32)):
                 self.assertEqual(ops.install_entry("example", 9100), 0)
                 text = out.getvalue() + err.getvalue()
                 self.assertNotIn("\x1b[2J", text)
@@ -367,11 +430,11 @@ class OperatorContract(unittest.TestCase):
                 self.assertIn("Ready", out.getvalue())
                 self.assertEqual("\x1b[" in text, mode == "color")
                 self.assertTrue(compose.call_args_list[0].kwargs["quiet"])
-                self.assertEqual("\r" in text, mode == "color")
+                self.assertEqual("\x1b[K" in text, mode == "color")
                 if mode != "redirect":
                     init.assert_called_once_with("example", "image", quiet=True, stderr=ANY)
                     self.assertIn("elapsed", err.getvalue())
-                    self.assertIn("Done", err.getvalue())
+                    self.assertEqual(err.getvalue().count("✓" if mode == "color" else "Done"), 5)
                     self.assertNotIn("Running", out.getvalue())
 
     def test_root_install_interruption_does_not_report_completion_or_retry(self):
@@ -384,7 +447,8 @@ class OperatorContract(unittest.TestCase):
             compose.assert_not_called()
             self.assertEqual(out.getvalue(), "")
             self.assertIn("Unfinished", err.getvalue())
-            self.assertNotIn("Done", err.getvalue())
+            self.assertIn("Interrupted", err.getvalue())
+            self.assertNotIn("✓", err.getvalue())
 
     def test_interactive_install_shares_safe_initializer_diagnostics_across_roles(self):
         cases = (
@@ -410,8 +474,10 @@ class OperatorContract(unittest.TestCase):
                       patch("ops.check_install", return_value="a"*40), patch("workspace.preflight", return_value="image"),
                       patch("ops.compose", return_value="nobody"), patch("workspace.one_off", return_value=nullcontext(command)) as init,
                       patch("monitor.provision", return_value=(9101, "fixture")) as provision,
-                      patch("ops.start") as start, patch("ops.verify_install", return_value=READY) as verify):
+                      patch("ops.start") as start, patch("ops.verify_install", return_value=READY) as verify,
+                      patch("ops.launcher_identity", return_value="9"*32) as handoff):
                     self.assertEqual(ops.install_entry("example", 9100), code)
+                    self.assertEqual(handoff.call_count, int(not code))
                     raw.seek(0)
                     self.assertEqual(raw.read(), b"")
                     init.assert_called_once_with("example", "image", "initialize")
@@ -452,6 +518,184 @@ class OperatorContract(unittest.TestCase):
             self.assertIn("a" * 40, "".join(text.split()))
             self.assertNotIn("\x1b", text)
             self.assertNotIn("\u202e", text)
+
+    def test_width_does_not_hide_elapsed_time_or_split_diagnostic_commands(self):
+        command = "docker compose --project-name example logs --no-color --no-log-prefix --tail 250 app | grep -F " + "a" * 32
+        tag_command = "export POLYSIA_RELEASE_TAG=" + "v" * 48
+        for width in (40, 80, 120):
+            stream = Console()
+            with (self.subTest(width=width), redirect_stdout(stream), redirect_stderr(stream),
+                  patch.dict(os.environ, {"TERM": "xterm", "COLUMNS": str(width)}, clear=True)):
+                ops.line(stream, "Verify and select candidate", label="Done", right="10.5s")
+                ops.line(stream, "Workspace storage", label="Done", right="17.8s")
+                timing = re.sub(r"\x1b\[[0-9;]*m", "", stream.getvalue()).splitlines()
+                self.assertTrue(all(len(row) <= width for row in timing))
+                self.assertEqual(len([row for row in timing if row.endswith(("10.5s", "17.8s"))]), 2)
+                self.assertEqual(len(next(row for row in timing if row.endswith("10.5s"))),
+                                 len(next(row for row in timing if row.endswith("17.8s"))))
+                ops.Terminal("example").report("Read status", "Check service status.", [("Find event", command)], stream=stream)
+                ops.present("Retry", "Set the tag below.\n" + tag_command, stream=stream)
+                self.assertIn(command, stream.getvalue().splitlines())
+                self.assertIn(tag_command, stream.getvalue().splitlines())
+
+    def test_phase_that_may_emit_diagnostics_never_erases_them(self):
+        stream = Console()
+        warning = "Cleanup failed  Inspect the temporary verification container in Docker."
+        with (redirect_stdout(stream), redirect_stderr(stream),
+              patch.dict(os.environ, {"TERM": "xterm", "COLUMNS": "40"}, clear=True)):
+            view = ops.Terminal("example", install=True)
+            view.workspace = True
+            with self.assertRaises(ops.InstallError), view.phase("Host and image"):
+                print(warning, file=sys.stderr)
+                raise ops.InstallError("Verification failed.")
+        self.assertIn(warning, stream.getvalue().splitlines())
+        self.assertNotIn("\x1b[K", stream.getvalue())
+        self.assertIn("Incomplete", stream.getvalue())
+        self.assertNotIn("✓", stream.getvalue())
+        self.assertEqual(view.completed, [])
+        # Acquisition failures have no workspace meter yet, but still identify
+        # which phase failed before the caller reports the overall error.
+        stream = Console()
+        with redirect_stdout(stream), redirect_stderr(stream):
+            view = ops.Terminal(None, install=True)
+            with self.assertRaises(ops.InstallError), view.phase("Verify release"):
+                raise ops.InstallError("Verification failed.")
+        self.assertIn("Incomplete", stream.getvalue())
+        self.assertIn("Verify release", stream.getvalue())
+
+    def test_help_keeps_independent_examples_on_separate_lines(self):
+        for width in (40, 80, 120):
+            with (self.subTest(width=width), redirect_stdout(StringIO()) as out,
+                  patch.dict(os.environ, {"COLUMNS": str(width)}, clear=True),
+                  patch.object(sys, "argv", ["ops", "--help"]), self.assertRaises(SystemExit) as result):
+                ops.main()
+            self.assertEqual(result.exception.code, 0)
+            for example in ("python3 tools/ops.py setup", "python3 tools/ops.py status --json"):
+                self.assertIn(example, out.getvalue().splitlines())
+
+    def test_install_status_command_targets_the_selected_release_from_any_directory(self):
+        project, port = "polysia-demo", "19400"
+        for root in ("/opt/polysia-demo/releases/" + "a"*40, "/srv/qa/selected", "/tmp/bad;path"):
+            with (self.subTest(root=root), patch("ops.ROOT", PurePosixPath(root)),
+                  patch.dict(os.environ, {"TERM": "xterm", "COLUMNS": "40"}, clear=True),
+                  redirect_stdout(Console()) as out, redirect_stderr(Console()) as err,
+                  patch("ops.check_install", return_value="a"*40),
+                  patch("workspace.preflight", return_value="sha256:" + "b"*64),
+                  patch("ops.compose", return_value="nobody"), patch("ops.application"),
+                  patch("monitor.provision", return_value=(19401, "fixture")),
+                  patch("ops.start"), patch("ops.status", return_value={"ready": False})):
+                self.assertEqual(ops.install_entry(project, port, image_id="sha256:" + "b"*64), 1)
+                self.assertEqual(out.getvalue(), "")
+                text = err.getvalue()
+                self.assertIn("4/5 verified", text)
+                if ";" in root:
+                    self.assertNotIn(root, text)
+                    self.assertNotIn("python3", text)
+                    self.assertIn("release directory", " ".join(text.split()))
+                else:
+                    command = f"POLYSIA_PROJECT={project} POLYSIA_PORT={port} python3 -B {root}/tools/ops.py status --json"
+                    self.assertEqual(text.splitlines().count(command), 1)
+
+    def test_status_recovery_command_is_one_literal_line_at_every_width(self):
+        command = "docker compose --project-name polysia-dev ps --all"
+        with (patch("ops.status", return_value={"ready": False, "error": "app_unavailable"}),
+              patch.object(sys, "argv", ["ops", "status"])):
+            for uid in (0, 1000):
+                for width in range(40, 121):
+                    with (self.subTest(uid=uid, width=width), redirect_stdout(Console()) as out,
+                          redirect_stderr(Console()) as err, patch.object(os, "geteuid", create=True, return_value=uid),
+                          patch.dict(os.environ, {"TERM": "xterm", "COLUMNS": str(width)}, clear=True)):
+                        self.assertEqual(ops.main(), 1)
+                        self.assertEqual(out.getvalue(), "")
+                        self.assertEqual(err.getvalue().splitlines().count(command), 1)
+
+    def test_only_status_markers_use_the_native_palette(self):
+        stream = Console()
+        for hint in ("15;0", "0;15", ""):
+            with (redirect_stdout(stream), redirect_stderr(stream),
+                  patch.dict(os.environ, {"TERM": "xterm", "COLORTERM": "truecolor", "COLORFGBG": hint}, clear=True)):
+                for label in ("Running", "Done", "Partial", "Failed"):
+                    row, = ops.operator_rows(stream, "Private monitoring", label=label)
+                    self.assertRegex(row, r"^\x1b\[3[1236]m.\x1b\[0m ")
+                    plain = re.sub(r"\x1b\[(0|1)m", "", row.split(" ", 1)[1])
+                    self.assertNotIn("\x1b", plain)
+                    self.assertIn("Private monitoring", plain)
+                    self.assertIn(label, plain)
+
+    def test_slow_steps_report_immediately_and_keep_a_five_second_heartbeat(self):
+        for title in ("Download and load app image", "App + Shadow worker"):
+            stream = Console()
+            with (self.subTest(title=title), redirect_stdout(stream), redirect_stderr(stream),
+                  patch.dict(os.environ, {"TERM": "xterm", "COLUMNS": "80"}, clear=True),
+                  patch("ops.monotonic", return_value=0) as clock,
+                  patch("ops.Thread") as timer, patch("ops.Event") as stop):
+                view = ops.Terminal("example", install=True)
+                view.workspace = title.startswith("App")
+                if view.workspace:
+                    view.completed = ["Host and image", "Workspace storage", "Private monitoring"]
+
+                def tick(seconds):
+                    clock.return_value += seconds
+                    return clock.return_value > 10
+
+                stop.return_value.wait.side_effect = tick
+                with view.phase(title):
+                    self.assertIn(title, stream.getvalue())
+                    timer.call_args.kwargs["target"]()
+                    active = stream.getvalue()
+                    self.assertEqual(re.findall(r" (\d+)s$", active, re.MULTILINE), ["0", "5", "10"])
+                    self.assertEqual(active.count("[###--] 3/5 verified"), 3 if view.workspace else 0)
+                self.assertEqual(stream.getvalue().count("Done"), 1)
+
+    def test_live_progress_reserves_space_once_and_repaints_without_clearing(self):
+        stream = Console()
+        with (redirect_stdout(stream), redirect_stderr(stream),
+              patch.dict(os.environ, {"TERM": "xterm", "COLUMNS": "40", "LINES": "3"}, clear=True),
+              patch("ops.Thread") as timer, patch("ops.Event") as stop):
+            view = ops.Terminal("example", install=True)
+            view.workspace = True
+            with self.assertRaises(KeyboardInterrupt), view.phase("Private monitoring", quiet=True):
+                # Exercise two timer ticks without sleeping or depending on scheduling.
+                stop.return_value.wait.side_effect = [False, False, True]
+                timer.call_args.kwargs["target"]()
+                active = stream.getvalue()
+                self.assertTrue(active.startswith("\n\x1b[A"))
+                self.assertEqual(active.count("\n"), 1)
+                self.assertEqual(active.count("0/5 verified"), 3)
+                self.assertNotIn("\x1b[K", active)
+                raise KeyboardInterrupt
+        self.assertEqual(stream.getvalue().count("\x1b[K"), 1)
+        self.assertIn("Incomplete", stream.getvalue())
+        self.assertEqual(view.completed, [])
+
+    def test_live_progress_uses_actual_window_and_requires_room_below(self):
+        for width, height in ((40, 3), (40, 1), (26, 3), (0, 0)):
+            stream = Console()
+            with (self.subTest(width=width, height=height), redirect_stdout(stream), redirect_stderr(stream),
+                  patch.dict(os.environ, {"TERM": "xterm", "COLUMNS": "120", "LINES": "24"}, clear=True),
+                  patch.object(stream, "fileno", return_value=2),
+                  patch("ops.os.get_terminal_size", return_value=os.terminal_size((width, height)))):
+                view = ops.Terminal("example", install=True)
+                view.workspace = True
+                with view.phase("Private monitoring") as quiet_output, quiet_output():
+                    active = stream.getvalue()
+                    self.assertIn("0/5 verified", active)
+                    self.assertEqual("\x1b[A" in active, (width, height) == (40, 3))
+                    if width:
+                        plain = re.sub(r"\x1b\[[0-9;]*[mA]", "", active)
+                        self.assertTrue(all(len(row) < width for row in plain.splitlines()))
+
+    def test_resizing_a_live_phase_relinquishes_the_row(self):
+        for width, height in ((40, 24), (120, 24), (80, 8), (80, 1)):
+            stream = Console()
+            with (self.subTest(width=width, height=height), redirect_stdout(stream), redirect_stderr(stream),
+                  patch.dict(os.environ, {"TERM": "xterm", "COLUMNS": "80", "LINES": "24"}, clear=True)):
+                with ops.Terminal("example", install=True).phase("Private monitoring") as quiet_output:
+                    with quiet_output():
+                        os.environ.update(COLUMNS=str(width), LINES=str(height))
+                        offset = stream.tell()
+                    self.assertEqual(stream.getvalue()[offset:], "\n")
+                self.assertNotIn("\x1b[K", stream.getvalue()[offset:])
 
     def test_shutdown_review_keeps_its_own_line_on_a_shared_terminal(self):
         stream = Console()

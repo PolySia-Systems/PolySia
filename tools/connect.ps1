@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)]
-    [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9._-]*$')]
+    [ValidatePattern('\A(?:[A-Za-z0-9_][A-Za-z0-9_.-]*@)?[A-Za-z0-9][A-Za-z0-9._-]*\z')]
     [string] $Server,
     [ValidatePattern('^[a-z0-9][a-z0-9_-]{0,40}$')]
     [string] $Project = 'polysia-dev',
@@ -117,34 +117,60 @@ function Assert-PrivateConnection {
 
 function Save-WorkspaceShortcut {
     $name = "PolySia $Project $($target.Substring(24)).lnk"
-    $arguments = '-NoProfile -WindowStyle Hidden -File "' + $PSCommandPath +
-        '" -Server ' + $Server + ' -Project ' + $Project + ' -Port ' + $Port + ' -Installation ' + $target
-    if ($ReleaseDirectory) { $arguments += ' -ReleaseDirectory ' + $ReleaseDirectory }
-    if ($Monitoring) { $arguments += ' -Monitoring' }
+    # The server pins the cached launcher in its filename before SSH starts.
+    $fileName = [IO.Path]::GetFileName($PSCommandPath)
+    $digest = (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash
+    if ($fileName -match '\Aconnect-([a-f0-9]{64})\.ps1\z' -and $digest -ine $Matches[1]) {
+        $script:Remedy = "The saved launcher changed. Move $PSCommandPath aside and rerun the verified connection command."
+        throw $script:Remedy
+    }
+    # Keep the directory out of the command line; Windows stores it separately.
+    $directory = [IO.Path]::GetDirectoryName($PSCommandPath)
+    $local = [System.Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($fileName)
+    $invocation = '& $p -Server ' + $Server + ' -Project ' + $Project + ' -Port ' + $Port + ' -Installation ' + $target
+    if ($ReleaseDirectory) { $invocation += ' -ReleaseDirectory ' + $ReleaseDirectory }
+    if ($Monitoring) { $invocation += ' -Monitoring' }
+    $arguments = '-NoProfile -WindowStyle Hidden -Command "& { $ErrorActionPreference=''Stop''; try { $p=Join-Path $PWD ''' +
+        $local + '''; if ((Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash -ine ''' + $digest +
+        ''') { throw ''Launcher checksum differs.'' }; ' +
+        'if ((Get-ExecutionPolicy) -eq ''Restricted'' -and -not (Get-ExecutionPolicy -List | Where-Object { ' +
+        '$_.ExecutionPolicy -ne ''Undefined'' })) { Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned -Force }; ' +
+        $invocation + ' } catch { Add-Type -AssemblyName System.Windows.Forms; [void][Windows.Forms.MessageBox]::Show(' +
+        '''Check the verified launcher and PowerShell execution policy.'',''PolySia connection unavailable''); exit 1 } }"'
 
+    $executable = (Get-Process -Id $PID).Path
+    function Test-Shortcut($link) {
+        # Only Windows paths ignore case. SSH arguments and installation identity remain exact.
+        [string]::Equals($link.TargetPath, $executable, [StringComparison]::OrdinalIgnoreCase) -and
+            [string]::Equals($link.WorkingDirectory, $directory, [StringComparison]::OrdinalIgnoreCase) -and
+            [string]::Equals($link.Arguments, $arguments, [StringComparison]::Ordinal)
+    }
+    $remedy = "Could not verify or create '$name'. Do not open it. Move any existing file with " +
+        'that name off the desktop, then rerun the verified connection command from the server.'
     try {
         $desktop = [Environment]::GetFolderPath('DesktopDirectory')
         $path = Join-Path $desktop $name
-        $executable = (Get-Process -Id $PID).Path
         $shell = New-Object -ComObject WScript.Shell
         if (Test-Path -LiteralPath $path) {
-            $link = $shell.CreateShortcut($path)
-            if ([string]::Equals($link.TargetPath, $executable, [StringComparison]::Ordinal) -and
-                [string]::Equals($link.Arguments, $arguments, [StringComparison]::Ordinal)) { return }
+            if (Test-Shortcut ($shell.CreateShortcut($path))) { return }
             throw 'Shortcut differs.'
         }
-        # Move without replacement, even if another file appears during Save.
+        # Verify the persisted link before publishing it without replacement.
         $temporary = Join-Path $desktop "$([guid]::NewGuid()).lnk"
         try {
             $link = $shell.CreateShortcut($temporary)
             $link.TargetPath = $executable
+            $link.WorkingDirectory = $directory
             $link.Arguments = $arguments
             $link.Save()
+            if (!(Test-Shortcut ($shell.CreateShortcut($temporary)))) {
+                $remedy = 'Windows did not preserve the shortcut. Use a shorter workspace path and retry the verified connection command.'
+                throw 'Saved shortcut differs.'
+            }
             [IO.File]::Move($temporary, $path)
         } finally { [IO.File]::Delete($temporary) }
     } catch {
-        $script:Remedy = "Could not verify or create '$name'. Do not open it. Move any existing file with " +
-            'that name off the desktop, then rerun the verified -CreateShortcut command.'
+        $script:Remedy = $remedy
         throw
     }
 }
@@ -175,7 +201,7 @@ try {
         Start-Sleep -Milliseconds 250
     }
     if ($tunnel.HasExited -or !$listener -or $listener.OwningProcess -ne $tunnel.Id) {
-        $script:Remedy = 'SSH forwarding failed. Check your verified SSH alias, key and local ports.'
+        $script:Remedy = 'SSH forwarding failed. Check your verified SSH target, key and local ports.'
         throw $script:Remedy
     }
     try {

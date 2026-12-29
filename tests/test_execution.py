@@ -1613,7 +1613,11 @@ class Execution(TestCase):
         import subprocess
         import sys
         from tempfile import TemporaryDirectory
-        for variant in ("eight", "stream", "revoked", "changed"):
+        for variant, refusal in (
+                ("eight", None),
+                ("stream", None),
+                ("revoked", "Changed wallet or permission"),
+                ("changed", "Native terms changed before handoff")):
             with self.subTest(variant=variant), TemporaryDirectory() as folder:
                 peer = SpendReceiver()
                 self.addCleanup(self.cleanup, peer)
@@ -1626,14 +1630,14 @@ class Execution(TestCase):
                 subprocess.run([sys.executable, "-m", "tests.native_receiver", key, variant, str(path)],
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=25, check=True)
                 observed = json.loads(path.read_text())
+                self.assertEqual(observed["intent"], key)
                 self.assertEqual(observed["loaded"], assets)
                 self.assertTrue(observed["lookups"])
                 if variant == "eight":
                     self.assertGreater(observed["outside_reads"], 0)
                     self.assertFalse(any("0x"+c*64 in url for url in observed["lookups"] for c in "ab"))
-                refused = variant in ("revoked", "changed")
-                self.assertEqual(observed["refused"], refused)
-                self.assertEqual(len(observed["attempts"]), int(not refused))
+                self.assertEqual(observed["refusal"], refusal)
+                self.assertEqual(len(observed["attempts"]), int(refusal is None))
                 funds = access.read(peer, subject, "funds")
                 self.assertEqual((funds.coverage, D(funds.source.reserved)), ("complete", D(3)))
 
@@ -2269,7 +2273,7 @@ class Execution(TestCase):
                 evidence=json.loads(path.read_text())
                 self.assertEqual(len(evidence["attempts"]),int(response=="lost"))
                 if response=="halt":
-                    self.assertTrue(evidence["refused"])
+                    self.assertTrue(evidence["refusal"])
                 with connect() as db:
                     self.assertEqual(run.original(db,subject,key),("uncertain",approval))
                     timing=desk.receipt_timing(approval,desk.receipt_times(db,subject.wallet)[key])
@@ -2306,7 +2310,7 @@ class Execution(TestCase):
                 if reply == "fee":
                     self.assertEqual(data["order_responses"], [])
                     self.assertEqual(data["fee_rates"], [0.02])
-                    self.assertTrue(data["refused"])
+                    self.assertTrue(data["refusal"])
                     self.assertEqual(data["attempts"], [])
                     with connect() as db:
                         self.assertEqual(run.original(db, subject, intent)[0], "reserved")

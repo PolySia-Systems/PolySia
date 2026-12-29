@@ -1,6 +1,6 @@
 """Install the private Grafana companion for one verified local product project."""
 
-from contextlib import ExitStack, suppress
+from contextlib import ExitStack, nullcontext, suppress
 from http.client import HTTPConnection, HTTPException
 import base64
 import hashlib
@@ -239,7 +239,7 @@ def prepare_images(command, env, output):
                         os.killpg(job.pid, signal.SIGKILL)
 
 
-def provision(project, port, image, *, stop=False, quiet=False):
+def provision(project, port, image, *, stop=False, quiet=False, quiet_output=nullcontext):
     if stop:
         return stop_companion(project, image)
     monitor_port = monitoring_port(port)
@@ -257,10 +257,12 @@ def provision(project, port, image, *, stop=False, quiet=False):
         present("Running", "Preparing the private monitoring services and Grafana overview.", stream=sys.stderr)
     output = subprocess.DEVNULL if quiet else None
     try:
-        if not reusable_grafana(monitor, inputs):
-            prepare_images(command, env, output)
-        subprocess.run(command + ["up", "-d", "--no-build", "--wait", "--wait-timeout", "130"],
-                       env=env, check=True, timeout=600, stdout=output, stderr=output)
+        # Only these Compose children redirect both streams during installation.
+        with quiet_output() if quiet else nullcontext():
+            if not reusable_grafana(monitor, inputs):
+                prepare_images(command, env, output)
+            subprocess.run(command + ["up", "-d", "--no-build", "--wait", "--wait-timeout", "130"],
+                           env=env, check=True, timeout=600, stdout=output, stderr=output)
         if not reusable_grafana(monitor, inputs):
             raise InstallError("Grafana build inputs or installed image differ. Check the monitoring project.")
     except (OSError, subprocess.SubprocessError) as exc:

@@ -37,6 +37,10 @@ class Health {
     [object] GetResponse() { return (Read-Health) }
 }
 function Read-Health {
+    if ($global:editLauncher) {
+        [IO.File]::AppendAllText($global:editLauncher, "`n# changed during connection")
+        $global:editLauncher = $null
+    }
     if ($global:recover) { $global:recover = $false; throw 'Stopped' }
     $status = if ($global:limited) { 503 } else { 200 }
     $response = [pscustomobject]@{StatusCode=$status; Headers=@{'X-PolySia-Installation'=$installationId}}
@@ -86,9 +90,14 @@ function New-Object {
             $global:launchEvents.Add('inspect')
             return (ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($Path)))
         }
-        $link = [pscustomobject]@{Path=$Path; TargetPath=''; Arguments=''}
+        $link = [pscustomobject]@{Path=$Path; TargetPath=''; WorkingDirectory=''; Arguments=''}
         $link | Add-Member ScriptMethod Save {
             $global:launchEvents.Add("shortcut " + $this.Arguments)
+            # Model the native receiver's reported truncation and path normalization.
+            $this.TargetPath = $this.TargetPath.ToUpperInvariant()
+            if ($global:truncate -or $this.Arguments.Length -gt 1023) {
+                $this.Arguments = $this.Arguments.Substring(0, [Math]::Min(1023, $this.Arguments.Length - 1))
+            }
             [IO.File]::WriteAllText($this.Path, (ConvertTo-Json -InputObject $this))
         }
         return $link
@@ -100,6 +109,7 @@ function Check-Launch {
     $global:launchEvents = [Collections.Generic.List[string]]::new()
     $global:recover = $Mode -in 'recover','decline'
     $global:busy = $Mode -eq 'busy'
+    $global:truncate = $Mode -eq 'truncated'
     $global:limited = $Mode -eq 'limited'
     $global:changed = $Mode -eq 'changed'
     $global:answers = [Collections.Queue]::new()
@@ -108,6 +118,8 @@ function Check-Launch {
         'decline' { 'No' }
         'open'    { 'OK','Yes','Yes','OK','Cancel' }
         'repeat'  { 'Cancel' }
+        'case'    { 'Cancel' }
+        'saved'   { 'Cancel' }
         'retry'   { 'Retry','OK','Retry','Cancel' }
         'changed' { 'Retry' }
         'limited' { 'OK','Yes','Yes','OK','Cancel' }
@@ -118,7 +130,11 @@ function Check-Launch {
     $params = @{Server='fixture'; Project=$projectName; Port=19821; Installation=$installationId}
     if ($Directory) { $params.ReleaseDirectory = $Directory }
     if ($Mode -in 'verify','busy') { $params.VerifyOnly = $true }
-    if ($Mode -in 'open','repeat','alias','unrelated','unreadable') {
+    if ($Mode -eq 'edited') {
+        $params.CreateShortcut = $true
+        $global:editLauncher = $Launcher
+    }
+    if ($Mode -in 'open','repeat','case','alias','unrelated','unreadable','other-directory','arguments-case','truncated') {
         $params.Remove('Installation')
         $params.CreateShortcut = $true
         if ($Mode -eq 'alias') { $params.Server = 'other' }
@@ -133,7 +149,18 @@ function Check-Launch {
     $global:fixturePort = if ($params.Port) { $params.Port } else { 18765 }
     if ($Mode -eq 'wrong') { $params.Installation = 'c' * 32; $params.VerifyOnly = $true }
     try {
-        & $Launcher @params | Out-Null
+        if ($Mode -eq 'saved') {
+            $prefix = '-NoProfile -WindowStyle Hidden -Command "'
+            $link = ConvertFrom-Json -InputObject $saved
+            $stored = $link.Arguments
+            if (!$stored.StartsWith($prefix) -or !$stored.EndsWith('"')) { throw 'Invalid shortcut command' }
+            Push-Location -LiteralPath $link.WorkingDirectory
+            try {
+                & ([scriptblock]::Create($stored.Substring($prefix.Length, $stored.Length - $prefix.Length - 1))) | Out-Null
+            } finally { Pop-Location }
+        } else {
+            & $Launcher @params | Out-Null
+        }
         if ($Mode -in 'invalid','wrong','busy') { throw 'Accepted rejected input' }
     } catch {
         if ($Mode -notin 'invalid','wrong','busy' -or $_.Exception.Message -eq 'Accepted rejected input') { throw }
@@ -141,18 +168,35 @@ function Check-Launch {
     if ($global:answers.Count) { throw "Unused choices for $Mode" }
     [pscustomobject]@{directory=$Directory; mode=$Mode; events=$global:launchEvents}
 }
-$results = foreach ($directory in '', '/home/operator/release') {
+$standalone = $Launcher
+$results = foreach ($directory in '', ('/home/operator/' + ('long-release-' * 8) + 'Release')) {
+    $Launcher = $standalone
     $global:fixtureDesktop = Join-Path (Split-Path -Parent $Launcher) ([guid]::NewGuid().ToString())
     [void][IO.Directory]::CreateDirectory($global:fixtureDesktop)
     $path = Join-Path $global:fixtureDesktop "PolySia $projectName aaaaaaaa.lnk"
+    if (!$directory) {
+        # Exercise the server-pinned cache as well as a standalone launcher.
+        $pin = (Get-FileHash -LiteralPath $standalone -Algorithm SHA256).Hash.ToLowerInvariant()
+        $Launcher = Join-Path (Split-Path -Parent $standalone) "connect-$pin.ps1"
+        [IO.File]::Copy($standalone, $Launcher)
+        Check-Launch $directory 'edited'
+        if ([IO.File]::Exists($path)) { throw 'Trusted an edited launcher' }
+        [IO.File]::Copy($standalone, $Launcher, $true)
+    }
+    Check-Launch $directory 'truncated'
+    if ([IO.Directory]::GetFiles($global:fixtureDesktop).Length) { throw 'Published an incomplete shortcut' }
     Check-Launch $directory 'open'
     $saved = [IO.File]::ReadAllText($path)
-    foreach ($mode in 'repeat','alias','unrelated','unreadable') {
-        if ($mode -eq 'unrelated') {
-            $other = ConvertFrom-Json -InputObject $saved
-            $other.TargetPath = 'unrelated.exe'
-            [IO.File]::WriteAllText($path, (ConvertTo-Json -InputObject $other))
+    Check-Launch $directory 'saved'
+    foreach ($mode in 'repeat','case','alias','unrelated','other-directory','arguments-case','unreadable') {
+        $other = ConvertFrom-Json -InputObject $saved
+        switch ($mode) {
+            'case' { $other.WorkingDirectory = $other.WorkingDirectory.ToUpperInvariant() }
+            'unrelated' { $other.TargetPath = 'unrelated.exe' }
+            'other-directory' { $other.WorkingDirectory += '-other' }
+            'arguments-case' { $other.Arguments = $other.Arguments.Replace('-Server fixture', '-Server Fixture') }
         }
+        [IO.File]::WriteAllText($path, (ConvertTo-Json -InputObject $other))
         if ($mode -eq 'unreadable') { [IO.File]::WriteAllText($path, 'unreadable') }
         $before = [IO.File]::ReadAllText($path)
         Check-Launch $directory $mode

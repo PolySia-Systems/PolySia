@@ -14,11 +14,12 @@ import subprocess
 import sys
 import textwrap
 import unicodedata
-from threading import Event, Thread
+from threading import Event, Lock, Thread
 from time import monotonic
 
 
 ROOT = Path(__file__).resolve().parents[1]
+PROJECT_NAME = r"[a-z0-9][a-z0-9_-]{0,40}"
 
 
 def nontrading_environment(environment):
@@ -81,29 +82,97 @@ def interactive():
             and all((s.encoding or "").lower().replace("-", "") == "utf8" for s in (sys.stdout, sys.stderr)))
 
 
-def highlight(text, label, stream):
-    # Only decorate trusted labels after sanitizing and wrapping the operator text.
-    color = {"Running": 36, "Waiting": 33, "Check": 36, "Release": 36,
-             "Done": 32, "OK": 32, "Ready": 32, "Retry": 33, "Failed": 31,
-             "Incomplete": 33, "Partial": 33, "Interrupted": 33}.get(label)
-    if not color or "NO_COLOR" in os.environ or not stream.isatty() or not interactive():
-        return text
-    symbol = {"Running": "›", "Done": "✓", "Ready": "✓", "Failed": "×",
-              "Partial": "!", "Interrupted": "!", "Incomplete": "!"}.get(label)
-    prefix = symbol + " " if symbol else ""
-    return f"\033[{color}m{prefix}{label}\033[0m" + text[len(label):]
+# Keep meaning in the text. Only the marker uses the terminal's own palette.
+MARKERS = {
+    "Running": ("›", 36), "Check": ("›", 36),
+    "Done": ("✓", 32), "OK": ("✓", 32), "Ready": ("✓", 32),
+    "Retry": ("!", 33), "Incomplete": ("!", 33), "Partial": ("!", 33),
+    "Interrupted": ("!", 33), "Failed": ("×", 31),
+}
 
 
-def line(stream, text, indent="", *, label=""):
-    width = max(20, min(116, shutil.get_terminal_size().columns - 3))
-    prefix = f"{label:<7}  " if label else ""
-    wrapped = textwrap.fill(prefix + literal(text), width, subsequent_indent=indent, break_on_hyphens=False)
-    present_text(stream, highlight(wrapped, label, stream))
+def styled(stream):
+    return "NO_COLOR" not in os.environ and stream.isatty() and interactive()
+
+
+def terminal_size():
+    # COLUMNS and LINES can outlive a resize. Progress owns only the stderr TTY.
+    if sys.stderr.isatty():
+        try:
+            return os.get_terminal_size(sys.stderr.fileno())
+        except (AttributeError, OSError):
+            pass
+    return shutil.get_terminal_size()
+
+
+def columns(size=None):
+    width = (size or terminal_size()).columns or 80
+    return max(16, min(78, width - 2))
 
 
 def present_text(stream, text):
     encoding = stream.encoding or "utf-8"
     print(text.encode(encoding, errors="backslashreplace").decode(encoding), file=stream, flush=True)
+
+
+def operator_rows(stream, text, *, label="", right="", strong=False, width=None):
+    """Wrap the plain text before adding styling. Never drop the final timing."""
+    width = columns() if width is None else width
+    color = styled(stream)
+    marker = MARKERS.get(label) if color else None
+    step = label in ("Done", "Running")
+    if marker:
+        symbol, code = marker
+        prefix = f"{symbol} {label}  "
+        if step and len(prefix) + len(text) + len(right) + 1 > width:
+            prefix = symbol + " "
+    elif label in MARKERS:
+        prefix = (label + "  ").ljust(9 if step and width >= 58 else 0)
+    else:
+        prefix = label
+    indent = " " * len(prefix)
+    continuation = indent if width >= 58 else ("  " if prefix else "")
+    rows = textwrap.wrap(literal(text), width, initial_indent=indent,
+                         subsequent_indent=continuation, break_on_hyphens=False) or [indent]
+    if right:
+        if len(rows[-1]) + 1 + len(right) > width:
+            rows.append("")
+        rows[-1] = rows[-1].ljust(width - len(right)) + right
+    if marker:
+        prefix = f"\033[{code}m{symbol}\033[0m" + prefix[1:]
+        if label in ("Ready", "Partial", "Interrupted", "Failed"):
+            prefix = prefix.replace(label, f"\033[1m{label}\033[0m")
+    rows[0] = prefix + rows[0][len(indent):]
+    return [f"\033[1m{row}\033[0m" if strong and color else row.rstrip() for row in rows]
+
+
+def line(stream, text, *, label="", right="", strong=False):
+    for row in operator_rows(stream, text, label=label, right=right, strong=strong):
+        present_text(stream, row)
+
+
+def fact(stream, label, value, *, exact=False):
+    width = columns()
+    prefix = (label + " ").ljust(11 if width < 41 else 14)
+    if not exact:
+        line(stream, value, label=prefix)
+        return
+    value = literal(value)
+    if len(prefix) + len(value) > width:
+        present_text(stream, label)
+        prefix = ""
+    present_text(stream, prefix + value)
+
+
+def guidance(stream, message, *, label=""):
+    # Operators can copy a whole command even when the terminal soft-wraps it.
+    explanation, _, command = str(message).partition("\n")
+    if label and (label not in MARKERS or not styled(stream)):
+        present_text(stream, label + "  " + literal(explanation))
+    else:
+        line(stream, explanation, label=label)
+    if command:
+        present_text(stream, literal(command))
 
 
 class Terminal:
@@ -115,40 +184,71 @@ class Terminal:
         self.start = monotonic()
         self.workspace = False
 
-    def meter(self):
+    def meter(self, width=None):
+        width = columns() if width is None else width
         count = len(self.completed)
-        return f"[{'#'*count}{'-'*(5-count)}] {count}/5 verified"
+        cells = f"[{'#'*count}{'-'*(5-count)}] " if width >= 60 else ""
+        return f"{cells}{count}/5 verified"
 
     @contextmanager
-    def phase(self, title):
+    def phase(self, title, *, quiet=False):
+        """Only redraw an entirely quiet step or a guarded span inside a noisy step."""
         self.current = title
         started = monotonic()
         done = Event()
-        # Other operations can print a review or a confirmation during a phase.
-        redraw = self.install and interactive() and "NO_COLOR" not in os.environ
-        width = shutil.get_terminal_size().columns
-        compact = self.workspace and width < 78
-        if compact:
-            line(sys.stderr, self.meter())
-        message = f"{self.meter()}  " if self.workspace and not compact else ""
-        message += title + "  "
-        if redraw and len(message) + 16 >= width:
-            line(sys.stderr, title)
-            message = ""
+        lock = Lock()
+        live_size = None
 
-        def active():
+        def update(*, begin=False):
+            nonlocal live_size
+            size = terminal_size()
+            width = columns(size)
             elapsed = f"{monotonic()-started:.0f}s"
-            text = f"Running  {message}{elapsed}"
-            if redraw and len(text) + 2 < width:
-                print("\r\033[K" + highlight(text, "Running", sys.stderr), end="", file=sys.stderr, flush=True)
-            else:
-                line(sys.stderr, message + elapsed, label="Running")
+            right = f"{self.meter(width)} {elapsed}" if self.workspace else elapsed
+            rows = operator_rows(sys.stderr, title, label="Running", width=width, right=right)
+            if live_size is not None and (size != live_size or len(rows) != 1):
+                # After reflow, show a fresh reading without clearing the old row.
+                print(file=sys.stderr, flush=True)
+                live_size = None
+            if begin and size.columns and size.lines > 1 and len(rows) == 1:
+                live_size = size
+            if live_size is not None:
+                # Reserve the row below once. Overwrite the fixed-width line without flashing it blank.
+                prefix = "\n\033[A\r" if begin else "\r"
+                print(prefix + rows[0], end="", file=sys.stderr, flush=True)
+                return
+            for row in rows:
+                present_text(sys.stderr, row)
+
+        @contextmanager
+        def quiet_output():
+            # Leave the terminal clear before a child can print diagnostics.
+            nonlocal live_size
+            if not self.install or not styled(sys.stderr):
+                yield
+                return
+            try:
+                with lock:
+                    update(begin=True)
+                yield
+            finally:
+                with lock:
+                    if live_size is not None:
+                        end = "\r\033[K" if terminal_size() == live_size else "\n"
+                        print(end, end="", file=sys.stderr, flush=True)
+                        live_size = None
 
         def progress():
-            while not done.wait(5):
-                active()
+            interval = 5 if interactive() else 30
+            next_log = started + 5
+            while not done.wait(1):
+                with lock:
+                    if live_size is not None or monotonic() >= next_log:
+                        update()
+                        next_log = monotonic() + interval
 
-        active()
+        if not quiet or not self.install or not styled(sys.stderr):
+            update()
         timer = Thread(target=progress, daemon=True)
         try:
             timer.start()
@@ -156,20 +256,18 @@ class Terminal:
             timer = None
         finished = False
         try:
-            yield
+            with quiet_output() if quiet else nullcontext():
+                yield quiet_output
             finished = True
         finally:
             done.set()
             if timer:
                 timer.join()
-            if redraw:
-                print("\r\033[K", end="", file=sys.stderr, flush=True)
-            if not finished and self.workspace:
-                line(sys.stderr, title, label="Incomplete")
+            if not finished and self.install:
+                line(sys.stderr, title, label="Incomplete", right=f"{monotonic()-started:.1f}s")
         self.completed.append(title)
         self.current = None
-        duration = f"  {monotonic()-started:.1f}s"
-        line(sys.stderr, title + (duration if len(title + duration) + 11 < width else ""), label="Done")
+        line(sys.stderr, title, label="Done", right=f"{monotonic()-started:.1f}s")
 
     def report(self, title, action, facts, *, failed=False, stream=None, label=None):
         if stream is None:
@@ -178,15 +276,12 @@ class Terminal:
         rows.extend(facts)
         rows.append(("Elapsed", f"{monotonic()-self.start:.2f} s"))
         label = label or ("Failed" if failed else "OK")
+        print(file=stream, flush=True)
         line(stream, title, label=label)
-        # A diagnostic command must remain one copyable line even on a narrow terminal.
-        explanation, _, command = action.partition("\n")
-        line(stream, explanation)
-        if command:
-            present_text(stream, literal(command))
-        print(file=stream)
+        guidance(stream, action)
+        print(file=stream, flush=True)
         for label, value in rows:
-            line(stream, f"{label:<12}  {value}", "  ")
+            fact(stream, label, value, exact=label in ("Release", "Reference", "SHA-256", "Find event"))
 
 
 def terminal(project, *, install=False):
@@ -196,20 +291,16 @@ def terminal(project, *, install=False):
     return None
 
 
-@contextmanager
-def phase(view, title):
+def phase(view, title, *, quiet=False):
     if view:
-        with view.phase(title):
-            yield
-    else:
-        progress(title + ".")
-        yield
+        return view.phase(title, quiet=quiet)
+    progress(title + ".")
+    return nullcontext(nullcontext)
 
 
 def present(label, message, *, stream=None):
     stream = sys.stdout if stream is None else stream
-    text = label + "  " + literal(message)
-    present_text(stream, highlight(text, label, stream))
+    guidance(stream, message, label=label)
 
 
 def compose_args(project, directory, *overrides):
@@ -299,7 +390,7 @@ def setup(project, view=None, *, install=False, image_id=None):
     from workspace import IMAGE, docker, ownership_operation, preflight, verify_image
     port = os.getenv("POLYSIA_PORT", "18765")
     services = {}
-    with phase(view, "Host and image"):
+    with phase(view, "Host and image") as quiet_output:
         revision = check_install(project, port)
         candidate = {"candidate_image": image_id} if image_id is not None else {}
         try:
@@ -323,22 +414,24 @@ def setup(project, view=None, *, install=False, image_id=None):
             raise InstallError("The preloaded qualification image is missing or changed.")
         if not image:
             try:
-                compose(project, "build", "app", timeout=900, quiet=bool(view))
+                with quiet_output():
+                    compose(project, "build", "app", timeout=900, quiet=bool(view))
             except subprocess.SubprocessError as exc:
                 raise InstallError("Application build failed. Inspect the build from this checkout.\n"
                                    f"docker compose --project-name {project} build app") from exc
             image = preflight(project, "setup")
             if not image:
                 raise InstallError("The build did not produce the expected image. Check Docker image status.")
-    with phase(view, "Workspace storage"):
+    with phase(view, "Workspace storage") as quiet_output:
         running = {name for name, info in services.items() if info["State"]["Running"]}
         if any(info["State"].get(key) for info in services.values()
                for key in ("Paused", "Restarting", "Dead")):
             raise InstallError("Inspect paused or unstable services before repeating setup.")
         db_ready = services.get("db", {}).get("State", {}).get("Health", {}).get("Status") == "healthy"
         if not install or "db" not in running or image_id is not None and not db_ready:
-            compose(project, "up", "-d", "--no-build", "--no-recreate", "--wait", "--wait-timeout", "90", "db",
-                    quiet=bool(view))
+            with quiet_output():
+                compose(project, "up", "-d", "--no-build", "--no-recreate", "--wait", "--wait-timeout", "90", "db",
+                        quiet=bool(view))
             image = preflight(project, "initialize", **({"observed": services} if image_id is not None else {}))
             if expected and image != expected:
                 raise InstallError("The selected application image changed. Inspect the installation before retrying.")
@@ -389,11 +482,11 @@ def setup(project, view=None, *, install=False, image_id=None):
             # and the immutable release were checked in this claim before trusting it.
             state = status(project, port)
             if not state.get("ready") or state.get("release", {}).get("source_revision") != revision:
-                raise InstallError("Check readiness with python3 tools/ops.py status before repeating install.")
+                raise InstallError("Check readiness before repeating install.\n" + status_command(project, port))
             return revision, image, "shadow-worker" in running
         if install or view:
             try:
-                with diagnostic_tail() as (stderr, tail):
+                with diagnostic_tail() as (stderr, tail), quiet_output():
                     application(project, image, quiet=True, stderr=stderr)
             except subprocess.CalledProcessError as exc:
                 raise InstallError(initializer_failure(project, tail)) from exc
@@ -464,40 +557,37 @@ def check_install(project, port):
 def install(project, port, view, *, image_id=None):
     if view:
         view.workspace = True
-        line(sys.stderr, f"PolySia / {project} / Shadow")
+        line(sys.stderr, f"Workspace / {project} / Shadow", strong=True)
     revision, image, running = setup(project, view, install=True, image_id=image_id)
     from monitor import provision
     monitoring_failure = None
     try:
-        with phase(view, "Private monitoring"):
-            monitor_port, sign_in = provision(project, port, image, quiet=bool(view))
+        with phase(view, "Private monitoring") as quiet_output:
+            monitor_port, sign_in = provision(project, port, image, quiet=bool(view), quiet_output=quiet_output)
     except (OSError, ValueError, subprocess.SubprocessError, InstallError) as exc:
         monitoring_failure = str(exc) if isinstance(exc, InstallError) else (
             f"Monitoring setup failed ({type(exc).__name__}). Read its status.")
-    with phase(view, "App and Shadow worker" if not running else "App and worker running"):
+    with phase(view, "App + Shadow worker" if not running else "App + worker running") as quiet_output:
         if not running:
-            start(project, port, view, expected_image=image_id)
+            start(project, port, view, expected_image=image_id, quiet_output=quiet_output)
     with phase(view, "HTTP and images"):
         state = verify_install(project, port, revision, expected_image=image_id)
     if view:
-        line(sys.stderr, f"{view.meter()}  {monotonic()-view.start:.1f}s elapsed")
+        line(sys.stderr, f"Checks  {view.meter()}", right=f"{monotonic()-view.start:.1f}s elapsed")
     if monitoring_failure is not None:
         raise MonitoringError(monitoring_failure)
     for label, value in status_facts(state):
-        if label == "Release":
-            present_text(sys.stderr, f"{label:<12}  {value}")
-        else:
-            line(sys.stderr, f"{label:<12}  {value}", "  ")
-    line(sys.stderr, f"Grafana {monitor_port} / sign-in file")
-    present_text(sys.stderr, literal(sign_in))
+        fact(sys.stderr, label, value, exact=label == "Release")
+    fact(sys.stderr, "Grafana", f"Loopback port {monitor_port}")
+    fact(sys.stderr, "Sign-in file", sign_in, exact=True)
 
 
-def start(project, port, view, *, expected_image=None):
+def start(project, port, view, *, expected_image=None, quiet_output=nullcontext):
     from workspace import application_image, preflight
     image = preflight(project, "start", port)
     if expected_image is not None and image != expected_image:
         raise InstallError("The selected application image changed. Inspect the installation before restarting it.")
-    with application_image(image) as override:
+    with application_image(image) as override, quiet_output():
         compose(project, "up", "-d", "--no-build", "--pull", "never", "--no-recreate",
                 "--wait", "--wait-timeout", "90", quiet=bool(view), overrides=(override,))
 
@@ -578,7 +668,7 @@ def verify_install(project, port, revision, state=None, *, expected_image=None):
     if state is None:
         state = status(project, port)
     if not state.get("ready") or state.get("release", {}).get("source_revision") != revision:
-        raise InstallError("Workspace readiness or release identity failed. Run python3 tools/ops.py status --json.")
+        raise InstallError("Workspace readiness or release identity failed.\n" + status_command(project, port, as_json=True))
     if preflight(project, "running", port) != expected_image and expected_image is not None:
         raise InstallError("The running image differs from the selected application image.")
     return state
@@ -603,7 +693,7 @@ def status_facts(state):
 
 
 def inspect_services(project):
-    return f"From this release directory run docker compose --project-name {project} ps --all."
+    return f"From this release directory, run:\ndocker compose --project-name {project} ps --all"
 
 
 @contextmanager
@@ -653,8 +743,8 @@ def review_stop(project, port, confirmation, view):
     target, token = review()
     if not confirmation:
         present("Review", f"{project} | installation {target} | Live halted. Stopping ends app, worker "
-                f"supervision and database access. Data stays here. To proceed run python3 tools/ops.py "
-                f"stop --confirm {token}. Leaving keeps services running and Live halted.")
+                "supervision and database access. Data stays here. Leaving keeps services running and Live halted. "
+                f"To proceed, run:\npython3 tools/ops.py stop --confirm {token}")
         return False
     require(confirmation == token, "Shutdown review changed. Review again. No stop requested.")
     with maintenance_window(services):
@@ -684,13 +774,13 @@ def returning_command(args, project, port):
         if args.action == "monitoring":
             from monitor import provision
             stopped = args.operation == "stop"
-            repair = f"Inspect docker ps -a --filter label=com.docker.compose.project={project}-monitor."
+            repair = f"Inspect the monitoring containers.\ndocker ps -a --filter label=com.docker.compose.project={project}-monitor"
             with phase(view, "Stop private monitoring" if stopped else "Start and verify private monitoring"):
                 from workspace import preflight
                 image = preflight(project, "monitoring", port)
                 result = provision(project, port, image, stop=stopped, quiet=bool(view))
             if stopped:
-                title, action = "Monitoring stopped", "Monitoring data is retained. Check /health or run python3 tools/ops.py status."
+                title, action = "Monitoring stopped", "Monitoring data is retained. Check /health or run:\n" + status_command(project, port)
             else:
                 monitor_port, _ = result
                 title = "Grafana reachable"
@@ -699,12 +789,12 @@ def returning_command(args, project, port):
                 facts.append(("Grafana", f"Loopback port {monitor_port}"))
         elif args.action == "setup":
             setup(project, view)
-            title, action = "Storage initialized", "Run python3 tools/ops.py start."
+            title, action = "Storage initialized", "Start the workspace.\npython3 tools/ops.py start"
         elif args.action == "stop":
             with phase(view, "Check shutdown and retained hold"):
                 if not review_stop(project, port, args.confirm, view):
                     return
-            title, action = "Workspace stopped", "Resume with python3 tools/ops.py start."
+            title, action = "Workspace stopped", "To resume, run:\npython3 tools/ops.py start"
             facts.append(("Storage", "Database volume retained"))
         else:
             with phase(view, "Start services and wait for readiness"):
@@ -739,26 +829,100 @@ def returning_command(args, project, port):
     return 0
 
 
-def install_ready(project, port, *, directory=None, updater=False):
-    """Only the outer route can confirm all of its installation work."""
+def valid_target(project, port, directory):
     from release_supply import LAUNCHER_PATH
 
+    return (re.fullmatch(PROJECT_NAME, project) is not None and valid_port(port)
+            and (directory is None or re.fullmatch(LAUNCHER_PATH, str(directory)) is not None))
+
+
+def status_command(project, port, *, as_json=False):
+    # Quick Install changes the child's working directory, never the caller's shell.
+    if not valid_target(project, port, ROOT):
+        return "Check status from the verified release directory with the original project and port."
+    return (f"POLYSIA_PROJECT={project} POLYSIA_PORT={int(port)} python3 -B {ROOT}/tools/ops.py status"
+            + (" --json" if as_json else ""))
+
+
+def launcher_identity(project, port, directory):
+    """Bind the copy-ready command to the selected, running workspace."""
+    revision = (directory / "polysia/release.txt").read_text(encoding="ascii").strip()
+    state = status(project, port, operational=True, handoff=True)
+    release = state.get("release")
+    limited = (state.get("ready") is False and state.get("error") == "matching_unavailable"
+               and state.get("matching") == "unavailable")
+    target = state.get("installation")
+    if (not re.fullmatch(r"[a-f0-9]{40}", revision)
+            or not isinstance(release, dict) or release.get("source_revision") != revision
+            or not (state.get("ready") is True or limited) or state.get("core_ready") is not True
+            or not (nontrading_status(state) or state.get("mode") == "live" and state.get("live_enabled") is True)
+            or not isinstance(target, str) or not re.fullmatch(r"[a-f0-9]{32}", target)):
+        raise InstallError("Verify the selected running workspace before requesting its laptop command.")
+    return target
+
+
+def connection_command(project, port, directory, *, stable=False, verify_only=False):
+    """Use only the existing launcher, OpenSSH and PowerShell's native file checks."""
+    from hashlib import sha256
+    from workspace import INSTALLATIONS
+
+    remote = INSTALLATIONS / project / "current" if stable else directory
+    if not valid_target(project, port, directory) or not valid_target(project, port, remote):
+        raise InstallError("Use the matching release at a shell-safe absolute path.")
+    target = launcher_identity(project, port, directory)
+    digest = sha256((directory / "tools/connect.ps1").read_bytes()).hexdigest()
+    # The pin comes from the verified selected release, not from the download.
+    # Cache by content; do not overwrite a different file or other installations' launchers.
+    command = (
+        "& { $ErrorActionPreference='Stop'; $s=Read-Host 'Verified SSH target (alias or user@host)'; "
+        r"if ($s -cnotmatch '\A(?:[A-Za-z0-9_][A-Za-z0-9_.-]*@)?[A-Za-z0-9][A-Za-z0-9._-]*\z') "
+        "{ throw 'Enter a verified SSH alias or user@host.' }; "
+        f"$h='{digest}'; "
+        "$d=Join-Path $env:LOCALAPPDATA 'PolySia'; "
+        '$p=Join-Path $d "connect-$h.ps1"; '
+        "$null=New-Item -ItemType Directory -Force -Path $d; "
+        "if (!(Test-Path -LiteralPath $p)) { "
+        "$t=Join-Path $d ([guid]::NewGuid().ToString()+'.ps1'); "
+        "try { & scp.exe -B -o StrictHostKeyChecking=yes -o ForwardAgent=no -o ConnectTimeout=10 "
+        '-o ServerAliveInterval=20 -o ServerAliveCountMax=3 -o ClearAllForwardings=yes '
+        f'"${{s}}:{remote}/tools/connect.ps1" $t; '
+        "if ($LASTEXITCODE -ne 0 -or (Get-FileHash -LiteralPath $t -Algorithm SHA256).Hash -ine $h) "
+        "{ throw 'Launcher transfer or checksum failed. Check SSH and the trusted server command.' }; "
+        "[IO.File]::Move($t,$p) } finally { [IO.File]::Delete($t) } }; "
+        "if ((Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash -ine $h) "
+        '{ throw "Saved launcher checksum differs. Do not run it. Move $p aside and retry." }; '
+        "$defaultPolicy=(Get-ExecutionPolicy) -eq 'Restricted' -and "
+        "-not (Get-ExecutionPolicy -List | Where-Object { $_.ExecutionPolicy -ne 'Undefined' }); "
+        "try { if ($defaultPolicy) { Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned -Force }; "
+        f"& $p -Server $s -Project {project} -Port {int(port)} -Installation {target}"
+    )
+    if not stable:
+        command += f" -ReleaseDirectory {directory}"
+    command += " -VerifyOnly" if verify_only else " -CreateShortcut"
+    return command + " } finally { if ($defaultPolicy) { Set-ExecutionPolicy -Scope Process -ExecutionPolicy Undefined -Force } } }"
+
+
+def print_connection(command):
+    line(sys.stdout, "Laptop / PowerShell: copy the entire command. Enter your verified SSH target.")
+    print(command, flush=True)
+
+
+def install_ready(project, port, *, directory, updater=False):
+    """Only the outer route can confirm all of its installation work."""
+    try:
+        command = connection_command(project, port, directory, stable=updater)
+    except (InstallError, OSError, ValueError):
+        line(sys.stderr, "Workspace installed; laptop handoff unavailable.", label="Partial")
+        line(sys.stderr, "Check the selected release and request the laptop command again.")
+        if valid_target(project, port, directory):
+            print(f"POLYSIA_PROJECT={project} POLYSIA_PORT={int(port)} python3 -B {directory}/tools/ops.py connect",
+                  file=sys.stderr, flush=True)
+        return 1
+    print(flush=True)
     line(sys.stdout, f"{project} / Shadow server", label="Ready")
     if updater:
         line(sys.stdout, "Updater enabled. Check feed status in Operations.")
-    if (not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,40}", project) or not valid_port(port)
-            or directory is not None and not re.fullmatch(LAUNCHER_PATH, str(directory))):
-        line(sys.stdout, "Follow Connect and verify in the matching README for this workspace.")
-        return 0
-    command = r".\tools\connect.ps1 -CreateShortcut"
-    if project != "polysia-dev":
-        command += " -Project " + project
-    if int(port) != 18765:
-        command += f" -Port {int(port)}"
-    if directory is not None:
-        command += f" -ReleaseDirectory {directory}"
-    line(sys.stdout, "Laptop / PowerShell in the matching checkout. Enter your verified SSH alias when prompted.")
-    print(command, flush=True)
+    print_connection(command)
     return 0
 
 
@@ -831,7 +995,7 @@ def finish_stable(project, port, release, *, record=None):
         if isinstance(error, InstallError):
             line(sys.stderr, str(error))
         return 1
-    return install_ready(project, port, updater=True)
+    return install_ready(project, port, directory=release, updater=True)
 
 
 def enable_stable(project, port, release):
@@ -841,11 +1005,12 @@ def enable_stable(project, port, release):
     agent = root / "maintenance" / "agent" / "release_update.py"
     options = ["--project", project, "--port", str(port)]
     view = terminal(None, install=True)
+    line(sys.stderr, "Host updater", strong=True)
     try:
         for title, script, action, timeout in (
                 ("Enable host updater", release / "tools/release_update.py", "enable", 180),
                 ("Request feed check", agent, "stable", 1200)):
-            with phase(view, title):
+            with phase(view, title, quiet=True):
                 subprocess.run([sys.executable, "-B", str(script), *options, action], check=True,
                                timeout=timeout, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError) as error:
@@ -862,7 +1027,7 @@ def _health_body(stream):
     return json.loads(raw)
 
 
-def status(project, port, *, operational=False):
+def status(project, port, *, operational=False, handoff=False):
     connection = HTTPConnection("127.0.0.1", int(port), timeout=6)
     try:
         connection.request("GET", "/health")
@@ -882,6 +1047,8 @@ def status(project, port, *, operational=False):
         return {"ready": False, "error": "unexpected_service"}
     if type(state.get("ready")) is not bool or state["ready"] != (response.status == 200):
         return {"ready": False, "error": "unexpected_http_response"}
+    if handoff:
+        state["installation"] = response.getheader("X-PolySia-Installation")
     return state
 
 
@@ -950,10 +1117,11 @@ def select_profile(project,port,arguments):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__,
-        **({"color": False} if sys.version_info >= (3, 14) else {}),
-        epilog="Examples: python3 tools/ops.py setup | python3 tools/ops.py status --json")
-    sub = parser.add_subparsers(dest="action", required=True)
+    parser = argparse.ArgumentParser(
+        description=textwrap.fill(__doc__, columns()), formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="Examples\npython3 tools/ops.py setup\npython3 tools/ops.py status --json",
+        **({"color": False} if sys.version_info >= (3, 14) else {}))
+    sub = parser.add_subparsers(dest="action", metavar="COMMAND", required=True)
     for name, summary in (
         ("install", "Install a trusted release and verify both services and the Shadow workspace."),
         ("setup", "Build the locked image, start PostgreSQL and initialize workspace storage."),
@@ -982,6 +1150,8 @@ def main():
     alerts = sub.add_parser("alerts", help="Manage one private Telegram destination on the protected host.")
     alerts.add_argument("operation", choices=("status","enroll","check","ack","off"))
     alerts.add_argument("--reference", help="Acknowledge this incident without clearing its cause.")
+    connect = sub.add_parser("connect", help="Print the verified, copy-ready laptop command without issuing a code.")
+    connect.add_argument("--verify-only", action="store_true", help="Verify private return without signing in.")
     observe = sub.add_parser("observe", help="Refresh private host details for the named installation.")
     observe.add_argument("installation")
     monitoring = sub.add_parser("monitoring", help="Operate the private Grafana companion.")
@@ -999,7 +1169,7 @@ def main():
         args.arguments = sys.argv[2:] or ["--help"]
     project = os.getenv("POLYSIA_PROJECT", "polysia-dev")
     port = os.getenv("POLYSIA_PORT", "18765")
-    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,40}", project):
+    if not re.fullmatch(PROJECT_NAME, project):
         parser.error("Use a lowercase Compose project name of up to 41 characters.")
     if not valid_port(port):
         parser.error("Set POLYSIA_PORT to a TCP port between 1 and 65535.")
@@ -1059,10 +1229,16 @@ def dispatch(args, project, port):
                     view.report("Workspace unavailable", action, [
                         ("Observed", detail), ("Endpoint", f"Loopback port {port}"), *evidence], failed=True)
                 else:
-                    present("Failed", f"Readiness check: {detail}. {action}")
+                    stream = sys.stderr if interactive() else sys.stdout
+                    present("Failed", f"Readiness check: {detail}. {action}", stream=stream)
                     for label, value in evidence:
-                        print(f"{label}  {value}")
+                        fact(stream, label, value, exact=True)
             return int(not state["ready"])
+        case "connect":
+            from workspace import INSTALLATIONS, preflight
+            preflight(project, "owner", port)
+            stable = ROOT.parent == INSTALLATIONS / project / "releases"
+            print_connection(connection_command(project, port, ROOT, stable=stable, verify_only=args.verify_only))
         case "observe":
             host_sample(project, port, args.installation)
             present("OK", "Host observation refreshed. Inspect Operations privately.")

@@ -272,7 +272,7 @@ def run(identity, response, path):
         peer.additional = [SimpleNamespace(asset=a, condition="0x"+str(i)*64, protocol="v2")
                            for i, a in enumerate(account.grant.assets[1:], 2)]
         node,instrument = order_fixture.local_node(approval,peer.server_port,additional=peer.additional)
-        peer.refused = False
+        peer.refusal = None
         class OneInstruction(ImmediateOrders):
             def handoff(self,order):
                 if response=="worker_exit":
@@ -286,8 +286,8 @@ def run(identity, response, path):
                         account.venue.book.ask = "0.51"
                     try:
                         super().handoff(order)
-                    except execution.Withheld:
-                        peer.refused = True
+                    except execution.Withheld as error:
+                        peer.refusal = str(error)
                     return
                 if response!="halt":
                     return super().handoff(order)
@@ -307,7 +307,7 @@ def run(identity, response, path):
                         except execution.Withheld as error:
                             if "Installation send restriction" not in str(error):
                                 raise
-                            peer.refused = True
+                            peer.refusal = str(error)
 
             def on_order_accepted(self,event):
                 super().on_order_accepted(event)
@@ -328,7 +328,7 @@ def run(identity, response, path):
                 except MatchConflict as error:
                     if response != "fee" or "fee schedule" not in str(error):
                         raise
-                    peer.refused = True
+                    peer.refusal = str(error)
 
         from polysia.execution_orders import deliver
         def send(order, gate):
@@ -343,7 +343,7 @@ def run(identity, response, path):
         pending = completed.with_suffix(".writing")
         pending.write_text(json.dumps(dict(attempts=peer.attempts,readbacks=peer.readbacks,
                                           venue=getattr(peer,"accepted",None),trade=getattr(peer,"trade",None),
-                                          unresolved=unresolved, refused=peer.refused,
+                                          unresolved=unresolved, refusal=peer.refusal,
                                           intent=peer.identity, order_responses=peer.order_responses,
                                           loaded=peer.loaded, lookups=peer.lookups, outside_reads=peer.outside_reads,
                                           fee_rates=sorted(peer.fee_rates))))
