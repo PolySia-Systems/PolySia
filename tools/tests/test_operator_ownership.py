@@ -334,12 +334,13 @@ class OperatorOwnership(unittest.TestCase):
         with patch.object(ops, "ROOT", release), patch.object(os, "geteuid", create=True, return_value=0), \
                 patch.object(Path, "resolve", return_value=release), patch.object(Path, "is_dir", return_value=True), \
                 patch("ops.shutil.which", return_value="/usr/bin/gh"), patch("ops.install_entry") as install, \
-                redirect_stdout(StringIO()):
+                patch("ops.connection_command", return_value="verified command") as handoff, redirect_stdout(StringIO()):
             install.return_value = 1
             self.assertEqual(ops.install_stable(PROJECT, "18765"), 1)
             self.launch.assert_not_called()
             install.return_value = 0
             self.assertEqual(ops.install_stable(PROJECT, "18765"), 0)
+            handoff.assert_called_once_with(PROJECT, "18765", release, stable=True)
             parser = argparse.ArgumentParser(allow_abbrev=False)
             parser.add_argument("script", type=Path)
             parser.add_argument("--project", required=True)
@@ -371,7 +372,8 @@ class OperatorOwnership(unittest.TestCase):
                     self.assertEqual(out.getvalue(), "")
 
     def test_repeat_install_rechecks_readiness_but_does_not_initialize_or_restart(self):
-        state = dict(ready=True, release={"source_revision": REVISION}, schema=SCHEMA_VERSION)
+        state = dict(ready=True, release={"source_revision": REVISION}, schema=SCHEMA_VERSION,
+                     core_ready=True, mode="shadow", live_enabled=False, installation="9"*32)
         with patch("ops.status", return_value=state) as status, patch("ops.application") as initialize, \
                 patch("ops.start") as start, patch("ops.present"):
             self.effects.return_value = "nobody"
@@ -380,7 +382,7 @@ class OperatorOwnership(unittest.TestCase):
             self.assertIn("5/5 verified", log.getvalue())
             self.assertIn("Ready", out.getvalue())
             self.monitor.assert_called_once()
-            self.assertEqual(status.call_count, 2)
+            self.assertEqual(status.call_count, 3)
             initialize.assert_not_called()
             start.assert_not_called()
             self.effects.return_value = "unexpected"

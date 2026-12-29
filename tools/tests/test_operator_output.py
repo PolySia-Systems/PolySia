@@ -9,7 +9,7 @@ import re
 from pathlib import Path, PurePosixPath
 import subprocess
 import sys
-from tempfile import TemporaryFile
+from tempfile import TemporaryDirectory, TemporaryFile
 from threading import Thread
 import unittest
 from unittest.mock import ANY, patch
@@ -100,6 +100,9 @@ class OperatorContract(unittest.TestCase):
                                       timeout=15, stderr=subprocess.DEVNULL)
 
     def test_ready_command_uses_the_workspace_port_independently_of_monitoring(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        (root/"tools").mkdir()
+        (root/"tools/connect.ps1").write_bytes(b"fixture launcher")
         for port, override, expected in (("18765", "", 18766), ("65534", "", 65535), ("65535", "18800", 18800)):
             with (self.subTest(port=port), patch.object(sys, "argv", ["ops", "install"]),
                   patch.dict(os.environ, {"POLYSIA_PORT": port, "POLYSIA_MONITOR_PORT": override}, clear=True),
@@ -109,7 +112,7 @@ class OperatorContract(unittest.TestCase):
                   patch("monitor.render_configuration", return_value=("dashboards", "alerting")),
                   patch("monitor.reusable_grafana", return_value=True), patch("monitor.subprocess.run") as up,
                   patch("monitor.HTTPConnection") as http, patch("monitor.set_marker"),
-                  patch("ops.ROOT", PurePosixPath("/opt/release")), redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err):
+                  patch("ops.ROOT", root), patch("ops.launcher_identity", return_value="9"*32), redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err):
                 credential.return_value.read_bytes.return_value = b"private"
                 response = http.return_value.getresponse.return_value
                 response.status = 200
@@ -118,10 +121,51 @@ class OperatorContract(unittest.TestCase):
                 self.assertEqual(up.call_args.kwargs["env"]["POLYSIA_MONITOR_PORT"], str(expected))
                 http.assert_called_once_with("127.0.0.1", expected, timeout=6)
                 self.assertIn("Ready", out.getvalue())
-                command = r".\tools\connect.ps1 -CreateShortcut"
-                if port != "18765":
-                    command += f" -Port {port}"
-                self.assertIn(command + " -ReleaseDirectory /opt/release", out.getvalue().splitlines())
+                command, = [line for line in out.getvalue().splitlines() if line.startswith("& {")]
+                self.assertIn(f'${{s}}:{root}/tools/connect.ps1', command)
+                self.assertIn(f" -Port {port} -Installation {'9'*32} -ReleaseDirectory {root} -CreateShortcut }} finally", command)
+
+    def test_laptop_handoff_requires_exact_running_release_and_full_identity(self):
+        directory = Path(self.enterContext(TemporaryDirectory()))
+        (directory/"tools").mkdir()
+        (directory/"tools/connect.ps1").write_bytes(b"launcher")
+        (directory/"polysia").mkdir()
+        (directory/"polysia/release.txt").write_text("a"*40)
+        good = dict(ready=True, core_ready=True, application="polysia", environment="example",
+                    mode="shadow", live_enabled=False, release={"source_revision": "a"*40})
+        with patch("ops.HTTPConnection") as http:
+            response = http.return_value.getresponse.return_value
+            response.status = 200
+            response.read.return_value = json.dumps(good).encode()
+            response.getheader.return_value = "9"*32
+            with redirect_stdout(StringIO()) as out:
+                self.assertEqual(ops.install_ready("example", "18765", directory=directory), 0)
+            self.assertIn("-Installation " + "9"*32, out.getvalue())
+            response.getheader.assert_called_with("X-PolySia-Installation")
+            for changes, header in (({}, None), ({}, "9"*64), ({"release": {"source_revision": "b"*40}}, "9"*32),
+                                    ({"core_ready": False}, "9"*32), ({"environment": "other"}, "9"*32)):
+                response.read.return_value = json.dumps(good | changes).encode()
+                response.getheader.return_value = header
+                with redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err:
+                    self.assertEqual(ops.install_ready("example", "18765", directory=directory), 1)
+                self.assertEqual(out.getvalue(), "")
+                self.assertIn("Partial", err.getvalue())
+                self.assertNotIn("scp.exe", err.getvalue())
+
+    def test_regenerate_laptop_command_without_issuing_code_or_starting_services(self):
+        for verify in (False, True):
+            with (self.subTest(verify=verify),
+                  patch.object(sys, "argv", ["ops", "connect"] + (["--verify-only"] if verify else [])),
+                  patch.dict(os.environ, {"POLYSIA_PROJECT": "example", "POLYSIA_PORT": "19000"}, clear=True),
+                  patch("workspace.claim"), patch("workspace.preflight") as preflight,
+                  patch("ops.launcher_identity", return_value="9"*32), patch("ops.compose") as compose,
+                  patch("ops.start") as start, redirect_stdout(StringIO()) as out):
+                self.assertEqual(ops.main(), 0)
+                preflight.assert_called_once_with("example", "owner", "19000")
+                compose.assert_not_called()
+                start.assert_not_called()
+                command, = [line for line in out.getvalue().splitlines() if line.startswith("& {")]
+                self.assertIn(" -VerifyOnly } finally" if verify else " -CreateShortcut } finally", command)
 
     def test_missing_or_invalid_monitor_port_blocks_install_only_before_any_selection(self):
         with (patch.dict(os.environ, {"POLYSIA_PORT": "65535"}, clear=True), patch("workspace.claim") as claim,
@@ -377,7 +421,8 @@ class OperatorContract(unittest.TestCase):
                   patch("ops.check_install", return_value="a"*40), patch("workspace.preflight", return_value="image"),
                   patch("ops.compose", return_value="nobody") as compose, patch("ops.application") as init,
                   patch("monitor.provision", return_value=(9101, "private\x1b[2J\u202e")),
-                  patch("ops.start"), patch("ops.verify_install", return_value=READY)):
+                  patch("ops.start"), patch("ops.verify_install", return_value=READY),
+                  patch("ops.launcher_identity", return_value="9"*32)):
                 self.assertEqual(ops.install_entry("example", 9100), 0)
                 text = out.getvalue() + err.getvalue()
                 self.assertNotIn("\x1b[2J", text)
@@ -429,8 +474,10 @@ class OperatorContract(unittest.TestCase):
                       patch("ops.check_install", return_value="a"*40), patch("workspace.preflight", return_value="image"),
                       patch("ops.compose", return_value="nobody"), patch("workspace.one_off", return_value=nullcontext(command)) as init,
                       patch("monitor.provision", return_value=(9101, "fixture")) as provision,
-                      patch("ops.start") as start, patch("ops.verify_install", return_value=READY) as verify):
+                      patch("ops.start") as start, patch("ops.verify_install", return_value=READY) as verify,
+                      patch("ops.launcher_identity", return_value="9"*32) as handoff):
                     self.assertEqual(ops.install_entry("example", 9100), code)
+                    self.assertEqual(handoff.call_count, int(not code))
                     raw.seek(0)
                     self.assertEqual(raw.read(), b"")
                     init.assert_called_once_with("example", "image", "initialize")

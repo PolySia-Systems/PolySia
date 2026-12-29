@@ -108,6 +108,7 @@ function Check-Launch {
         'decline' { 'No' }
         'open'    { 'OK','Yes','Yes','OK','Cancel' }
         'repeat'  { 'Cancel' }
+        'saved'   { 'Cancel' }
         'retry'   { 'Retry','OK','Retry','Cancel' }
         'changed' { 'Retry' }
         'limited' { 'OK','Yes','Yes','OK','Cancel' }
@@ -133,7 +134,14 @@ function Check-Launch {
     $global:fixturePort = if ($params.Port) { $params.Port } else { 18765 }
     if ($Mode -eq 'wrong') { $params.Installation = 'c' * 32; $params.VerifyOnly = $true }
     try {
-        & $Launcher @params | Out-Null
+        if ($Mode -eq 'saved') {
+            $prefix = '-NoProfile -WindowStyle Hidden -Command "'
+            $stored = (ConvertFrom-Json -InputObject $saved).Arguments
+            if (!$stored.StartsWith($prefix) -or !$stored.EndsWith('"')) { throw 'Invalid shortcut command' }
+            & ([scriptblock]::Create($stored.Substring($prefix.Length, $stored.Length - $prefix.Length - 1))) | Out-Null
+        } else {
+            & $Launcher @params | Out-Null
+        }
         if ($Mode -in 'invalid','wrong','busy') { throw 'Accepted rejected input' }
     } catch {
         if ($Mode -notin 'invalid','wrong','busy' -or $_.Exception.Message -eq 'Accepted rejected input') { throw }
@@ -147,6 +155,7 @@ $results = foreach ($directory in '', '/home/operator/release') {
     $path = Join-Path $global:fixtureDesktop "PolySia $projectName aaaaaaaa.lnk"
     Check-Launch $directory 'open'
     $saved = [IO.File]::ReadAllText($path)
+    Check-Launch $directory 'saved'
     foreach ($mode in 'repeat','alias','unrelated','unreadable') {
         if ($mode -eq 'unrelated') {
             $other = ConvertFrom-Json -InputObject $saved

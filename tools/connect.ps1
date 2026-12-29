@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)]
-    [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9._-]*$')]
+    [ValidatePattern('\A(?:[A-Za-z0-9_][A-Za-z0-9_.-]*@)?[A-Za-z0-9][A-Za-z0-9._-]*\z')]
     [string] $Server,
     [ValidatePattern('^[a-z0-9][a-z0-9_-]{0,40}$')]
     [string] $Project = 'polysia-dev',
@@ -117,10 +117,20 @@ function Assert-PrivateConnection {
 
 function Save-WorkspaceShortcut {
     $name = "PolySia $Project $($target.Substring(24)).lnk"
-    $arguments = '-NoProfile -WindowStyle Hidden -File "' + $PSCommandPath +
-        '" -Server ' + $Server + ' -Project ' + $Project + ' -Port ' + $Port + ' -Installation ' + $target
-    if ($ReleaseDirectory) { $arguments += ' -ReleaseDirectory ' + $ReleaseDirectory }
-    if ($Monitoring) { $arguments += ' -Monitoring' }
+    # Recheck the cached bytes before returning. Only the disposable connection
+    # process may allow the local script on an unconfigured Windows default.
+    $local = [System.Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($PSCommandPath)
+    $digest = (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash
+    $invocation = '& $p -Server ' + $Server + ' -Project ' + $Project + ' -Port ' + $Port + ' -Installation ' + $target
+    if ($ReleaseDirectory) { $invocation += ' -ReleaseDirectory ' + $ReleaseDirectory }
+    if ($Monitoring) { $invocation += ' -Monitoring' }
+    $arguments = '-NoProfile -WindowStyle Hidden -Command "& { $ErrorActionPreference=''Stop''; try { $p=''' +
+        $local + '''; if ((Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash -ine ''' + $digest +
+        ''') { throw ''Launcher checksum differs.'' }; ' +
+        'if ((Get-ExecutionPolicy) -eq ''Restricted'' -and -not (Get-ExecutionPolicy -List | Where-Object { ' +
+        '$_.ExecutionPolicy -ne ''Undefined'' })) { Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned -Force }; ' +
+        $invocation + ' } catch { Add-Type -AssemblyName System.Windows.Forms; [void][Windows.Forms.MessageBox]::Show(' +
+        '''Check the verified launcher and PowerShell execution policy.'',''PolySia connection unavailable''); exit 1 } }"'
 
     try {
         $desktop = [Environment]::GetFolderPath('DesktopDirectory')
@@ -144,7 +154,7 @@ function Save-WorkspaceShortcut {
         } finally { [IO.File]::Delete($temporary) }
     } catch {
         $script:Remedy = "Could not verify or create '$name'. Do not open it. Move any existing file with " +
-            'that name off the desktop, then rerun the verified -CreateShortcut command.'
+            'that name off the desktop, then rerun the verified connection command from the server.'
         throw
     }
 }
@@ -175,7 +185,7 @@ try {
         Start-Sleep -Milliseconds 250
     }
     if ($tunnel.HasExited -or !$listener -or $listener.OwningProcess -ne $tunnel.Id) {
-        $script:Remedy = 'SSH forwarding failed. Check your verified SSH alias, key and local ports.'
+        $script:Remedy = 'SSH forwarding failed. Check your verified SSH target, key and local ports.'
         throw $script:Remedy
     }
     try {

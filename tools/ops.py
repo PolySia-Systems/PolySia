@@ -844,24 +844,85 @@ def status_command(project, port, *, as_json=False):
             + (" --json" if as_json else ""))
 
 
-def install_ready(project, port, *, directory=None, updater=False):
+def launcher_identity(project, port, directory):
+    """Bind the copy-ready command to the selected, running workspace."""
+    revision = (directory / "polysia/release.txt").read_text(encoding="ascii").strip()
+    state = status(project, port, operational=True, handoff=True)
+    release = state.get("release")
+    limited = (state.get("ready") is False and state.get("error") == "matching_unavailable"
+               and state.get("matching") == "unavailable")
+    target = state.get("installation")
+    if (not re.fullmatch(r"[a-f0-9]{40}", revision)
+            or not isinstance(release, dict) or release.get("source_revision") != revision
+            or not (state.get("ready") is True or limited) or state.get("core_ready") is not True
+            or not (nontrading_status(state) or state.get("mode") == "live" and state.get("live_enabled") is True)
+            or not isinstance(target, str) or not re.fullmatch(r"[a-f0-9]{32}", target)):
+        raise InstallError("Verify the selected running workspace before requesting its laptop command.")
+    return target
+
+
+def connection_command(project, port, directory, *, stable=False, verify_only=False):
+    """Use only the existing launcher, OpenSSH and PowerShell's native file checks."""
+    from hashlib import sha256
+    from workspace import INSTALLATIONS
+
+    remote = INSTALLATIONS / project / "current" if stable else directory
+    if not valid_target(project, port, directory) or not valid_target(project, port, remote):
+        raise InstallError("Use the matching release at a shell-safe absolute path.")
+    target = launcher_identity(project, port, directory)
+    digest = sha256((directory / "tools/connect.ps1").read_bytes()).hexdigest()
+    # The pin comes from the verified selected release, not from the download.
+    # Cache by content; do not overwrite a different file or other installations' launchers.
+    command = (
+        "& { $ErrorActionPreference='Stop'; $s=Read-Host 'Verified SSH target (alias or user@host)'; "
+        r"if ($s -cnotmatch '\A(?:[A-Za-z0-9_][A-Za-z0-9_.-]*@)?[A-Za-z0-9][A-Za-z0-9._-]*\z') "
+        "{ throw 'Enter a verified SSH alias or user@host.' }; "
+        f"$h='{digest}'; "
+        "$d=Join-Path $env:LOCALAPPDATA 'PolySia'; "
+        '$p=Join-Path $d "connect-$h.ps1"; '
+        "$null=New-Item -ItemType Directory -Force -Path $d; "
+        "if (!(Test-Path -LiteralPath $p)) { "
+        "$t=Join-Path $d ([guid]::NewGuid().ToString()+'.ps1'); "
+        "try { & scp.exe -B -o StrictHostKeyChecking=yes -o ForwardAgent=no -o ConnectTimeout=10 "
+        '-o ServerAliveInterval=20 -o ServerAliveCountMax=3 -o ClearAllForwardings=yes '
+        f'"${{s}}:{remote}/tools/connect.ps1" $t; '
+        "if ($LASTEXITCODE -ne 0 -or (Get-FileHash -LiteralPath $t -Algorithm SHA256).Hash -ine $h) "
+        "{ throw 'Launcher transfer or checksum failed. Check SSH and the trusted server command.' }; "
+        "[IO.File]::Move($t,$p) } finally { [IO.File]::Delete($t) } }; "
+        "if ((Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash -ine $h) "
+        '{ throw "Saved launcher checksum differs. Do not run it. Move $p aside and retry." }; '
+        "$defaultPolicy=(Get-ExecutionPolicy) -eq 'Restricted' -and "
+        "-not (Get-ExecutionPolicy -List | Where-Object { $_.ExecutionPolicy -ne 'Undefined' }); "
+        "try { if ($defaultPolicy) { Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned -Force }; "
+        f"& $p -Server $s -Project {project} -Port {int(port)} -Installation {target}"
+    )
+    if not stable:
+        command += f" -ReleaseDirectory {directory}"
+    command += " -VerifyOnly" if verify_only else " -CreateShortcut"
+    return command + " } finally { if ($defaultPolicy) { Set-ExecutionPolicy -Scope Process -ExecutionPolicy Undefined -Force } } }"
+
+
+def print_connection(command):
+    line(sys.stdout, "Laptop / PowerShell: copy the entire command. Enter your verified SSH target.")
+    print(command, flush=True)
+
+
+def install_ready(project, port, *, directory, updater=False):
     """Only the outer route can confirm all of its installation work."""
+    try:
+        command = connection_command(project, port, directory, stable=updater)
+    except (InstallError, OSError, ValueError):
+        line(sys.stderr, "Workspace installed; laptop handoff unavailable.", label="Partial")
+        line(sys.stderr, "Check the selected release and request the laptop command again.")
+        if valid_target(project, port, directory):
+            print(f"POLYSIA_PROJECT={project} POLYSIA_PORT={int(port)} python3 -B {directory}/tools/ops.py connect",
+                  file=sys.stderr, flush=True)
+        return 1
     print(flush=True)
     line(sys.stdout, f"{project} / Shadow server", label="Ready")
     if updater:
         line(sys.stdout, "Updater enabled. Check feed status in Operations.")
-    if not valid_target(project, port, directory):
-        line(sys.stdout, "Follow Connect and verify in the matching README for this workspace.")
-        return 0
-    command = r".\tools\connect.ps1 -CreateShortcut"
-    if project != "polysia-dev":
-        command += " -Project " + project
-    if int(port) != 18765:
-        command += f" -Port {int(port)}"
-    if directory is not None:
-        command += f" -ReleaseDirectory {directory}"
-    line(sys.stdout, "Laptop / PowerShell: use the matching checkout and your verified SSH alias.")
-    print(command, flush=True)
+    print_connection(command)
     return 0
 
 
@@ -934,7 +995,7 @@ def finish_stable(project, port, release, *, record=None):
         if isinstance(error, InstallError):
             line(sys.stderr, str(error))
         return 1
-    return install_ready(project, port, updater=True)
+    return install_ready(project, port, directory=release, updater=True)
 
 
 def enable_stable(project, port, release):
@@ -966,7 +1027,7 @@ def _health_body(stream):
     return json.loads(raw)
 
 
-def status(project, port, *, operational=False):
+def status(project, port, *, operational=False, handoff=False):
     connection = HTTPConnection("127.0.0.1", int(port), timeout=6)
     try:
         connection.request("GET", "/health")
@@ -986,6 +1047,8 @@ def status(project, port, *, operational=False):
         return {"ready": False, "error": "unexpected_service"}
     if type(state.get("ready")) is not bool or state["ready"] != (response.status == 200):
         return {"ready": False, "error": "unexpected_http_response"}
+    if handoff:
+        state["installation"] = response.getheader("X-PolySia-Installation")
     return state
 
 
@@ -1087,6 +1150,8 @@ def main():
     alerts = sub.add_parser("alerts", help="Manage one private Telegram destination on the protected host.")
     alerts.add_argument("operation", choices=("status","enroll","check","ack","off"))
     alerts.add_argument("--reference", help="Acknowledge this incident without clearing its cause.")
+    connect = sub.add_parser("connect", help="Print the verified, copy-ready laptop command without issuing a code.")
+    connect.add_argument("--verify-only", action="store_true", help="Verify private return without signing in.")
     observe = sub.add_parser("observe", help="Refresh private host details for the named installation.")
     observe.add_argument("installation")
     monitoring = sub.add_parser("monitoring", help="Operate the private Grafana companion.")
@@ -1169,6 +1234,11 @@ def dispatch(args, project, port):
                     for label, value in evidence:
                         fact(stream, label, value, exact=True)
             return int(not state["ready"])
+        case "connect":
+            from workspace import INSTALLATIONS, preflight
+            preflight(project, "owner", port)
+            stable = ROOT.parent == INSTALLATIONS / project / "releases"
+            print_connection(connection_command(project, port, ROOT, stable=stable, verify_only=args.verify_only))
         case "observe":
             host_sample(project, port, args.installation)
             present("OK", "Host observation refreshed. Inspect Operations privately.")

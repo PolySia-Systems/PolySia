@@ -9,7 +9,7 @@ Self-hosted Polymarket research and strategy simulation with NautilusTrader. Exp
 Start here for a new private workspace. **Ready** means the server is ready for a private connection. Confirm your first sign-in by matching the installation in the browser.
 
 - **Linux server** — x86_64, systemd, root shell, Python 3.10+, Docker Engine with Compose, curl, GNU coreutils, grep, tar and an authenticated GitHub CLI. Reserve unused project storage and loopback ports 18765 and 18766. For existing data, use the [matching release and recovery tools](docs/recovery.md#match-the-release-before-recovery).
-- **Windows laptop** — interactive PowerShell, OpenSSH with a verified host alias and working key access, and the matching [launcher](#connect-and-verify). The browser connects through a private tunnel. Keep the ports private.
+- **Windows laptop** — interactive PowerShell and OpenSSH (SSH and SCP) with a verified host and working key access. No checkout or GitHub login is needed on the laptop. The browser connects through a private tunnel. Keep the ports private.
 
 ### Install an official release
 
@@ -35,17 +35,17 @@ The bootstrap prints plain text. In interactive UTF-8 terminals, only status sym
 
 ## Connect and verify
 
-1. On the **Windows laptop**, use the verified release’s `source.tar` or a trusted checkout of its exact revision from [PolySia](https://github.com/PolySia-Systems/PolySia). Compare the revision with the server’s **Release** value. Keep the folder in place for the shortcut. Open PowerShell in its root, where you see `README.md` and `tools`.
-2. Run the command printed by the server. For the default protected installation use the line below. At **Server**, enter your verified SSH alias. You can also supply `-Server YOUR_SSH_ALIAS` explicitly.
+1. On the **Windows laptop**, paste the complete PowerShell command printed by the server after **Ready**. Enter the independently verified SSH target (an alias or `user@host`, for example `root@192.0.2.10`). Establish trusted host-key and key access first if necessary. Use an alias for custom SSH configuration. The command retrieves only the matching launcher over SSH, checks its pinned SHA-256 and keeps it in your local PolySia folder. It refuses unknown hosts and changed files. On an unconfigured Windows default, it allows the verified local script with process-only RemoteSigned and restores the original policy afterward. Explicit execution policies and SSH verification remain enforced.
+2. The browser and private connection window open. Compare the last eight workspace characters, then enter the two-minute owner code. **Stop if they differ.** Choose **New sign-in** if the code expires. Never share it.
+3. After sign-in, confirm **Installation** shows the same eight characters. Choose **Hide code** and keep the private window open. Sign out in the browser, then choose **Disconnect**. Server work may continue. Next time, open the saved PolySia desktop shortcut.
 
-```powershell
-.\tools\connect.ps1 -CreateShortcut
+The shortcut keeps the SSH target and installation identity, not credentials. If the shortcut is lost, the launcher changes, or a previous shortcut cannot be verified, use the same verified server connection command again. Never open an unrelated shortcut. In case of conflict, move that shortcut off the desktop before retrying. To print a fresh command on the server without starting services or issuing a code, run from the selected release:
+
+```sh
+python3 -B tools/ops.py connect
 ```
 
-3. Compare the last eight workspace characters in the private window and browser. **Stop if they differ.** If they match, enter the two-minute owner code in the browser. If it expires, choose **New sign-in** without closing the tunnel. Never share the code.
-4. In the owner overview, check that **Installation** shows the same eight characters. Select **Hide code** and keep the private window open. When finished, sign out in the browser, then choose **Disconnect**. Disconnect closes the tunnel. Server work may continue. Next time, open the saved PolySia shortcut.
-
-For a custom installation keep the printed `-Project` and `-Port`. For a private candidate outside `/opt/PROJECT/current`, include `-ReleaseDirectory /home/OPERATOR/polysia-release` with the exact absolute Linux path. Each segment starts with a letter, digit, underscore or hyphen and may also contain dots. The shortcut saves the path and installation identity without credentials. If the launcher cannot verify an existing shortcut, leave it closed. Move it off the desktop and repeat step 2. Use `-Monitoring` only when monitoring uses the next port. Forward any other monitoring port separately.
+For custom installations use the original `POLYSIA_PROJECT` and `POLYSIA_PORT`. The command includes the correct installation, release path and workspace port automatically. Follow the [private monitoring guide](docs/operations/monitoring.md) for its separate loopback port. For private candidates, use a shell-safe absolute release directory: each segment starts with a letter, digit, underscore or hyphen and may also contain dots.
 
 ### Operator access
 
@@ -67,7 +67,7 @@ On a separately approved installation using its verified selected release, selec
 
 ### Install a qualified candidate
 
-For private qualification, use the trusted operator tools and the **original candidate and release-receipt ZIP files from the same successful CI run**. Obtain the receipt ZIP's SHA-256 independently from that run's artifact metadata, not from an unverified download. Select a candidate containing this install path. Choose a new release directory under an existing, operator-owned path that other users cannot modify. Use the shell-safe absolute path described under [Connect and verify](#connect-and-verify) so the private shortcut can use the same release.
+For private qualification, use the trusted operator tools and the **original candidate and release-receipt ZIP files from the same successful CI run**. Obtain the receipt ZIP's SHA-256 independently from that run's artifact metadata, not from an unverified download. Select a candidate containing this install path. Choose a new release directory under an existing, operator-owned path that other users cannot modify. Use the shell-safe absolute path described under [Connect and verify](#connect-and-verify). The server prints the exact laptop command.
 
 ```sh
 python3 tools/ops.py install --candidate candidate.zip release-receipt.zip sha256:RECEIPT_SHA256 "$HOME/polysia-release"

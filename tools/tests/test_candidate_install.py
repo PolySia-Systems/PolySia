@@ -35,7 +35,7 @@ class CandidateHandoff(unittest.TestCase):
         source = self.root / "source"
         additions = {"polysia/version.txt": "0.2.19\n", "polysia/update-contract.txt": "2\n"}
         for name in {*supply.INPUTS, "tools/ops.py", "tools/workspace.py", "tools/release_supply.py",
-                     "tools/release_update.py", *additions}:
+                     "tools/release_update.py", "tools/connect.ps1", *additions}:
             path = source/name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(REVISION if name == "polysia/release.txt" else additions.get(name, name))
@@ -61,6 +61,7 @@ class CandidateHandoff(unittest.TestCase):
             return result
         for target in ("ops.check_host", "workspace.local_docker", "workspace.claim"):
             mocked(target)
+        mocked("ops.launcher_identity", return_value="9"*32)
         self.load = mocked("subprocess.run", return_value=subprocess.CompletedProcess([], 0))
         def selected(*args, **kwargs):
             # Record image load, child launches and status in one ordered command history.
@@ -83,8 +84,11 @@ class CandidateHandoff(unittest.TestCase):
         self.inspect.side_effect = [subprocess.CalledProcessError(1, ["docker"]), {"Id":IMAGE}]
         with redirect_stdout(StringIO()) as out:
             self.assertEqual(self.install(), 0)
-        self.assertIn(f".\\tools\\connect.ps1 -CreateShortcut -Project {PROJECT} -Port 19200 "
-                      f"-ReleaseDirectory {self.destination}", out.getvalue().splitlines())
+        command, = [line for line in out.getvalue().splitlines() if line.startswith("& {")]
+        self.assertIn(f'${{s}}:{self.destination}/tools/connect.ps1', command)
+        self.assertIn(supply.digest(self.destination/"tools/connect.ps1")["sha256"], command)
+        self.assertIn(f" -Project {PROJECT} -Port 19200 -Installation {'9'*32}"
+                      f" -ReleaseDirectory {self.destination} -CreateShortcut }} finally", command)
         self.assertNotIn("Updater", out.getvalue())
         self.assertEqual(self.destination.joinpath("polysia/release.txt").read_text(), REVISION)
         self.assertEqual(self.load.call_args_list[0].args[0][:3], ["docker","image","load"])
@@ -326,7 +330,11 @@ class CandidateHandoff(unittest.TestCase):
             self.assertEqual(self.published_install(), 0)
             self.assertTrue(json.loads(marker.read_bytes())["complete"])
             self.assertEqual(out.getvalue().count("Ready"), 1)
-            self.assertIn(f".\\tools\\connect.ps1 -CreateShortcut -Project {PROJECT}", out.getvalue().splitlines())
+            command, = [line for line in out.getvalue().splitlines() if line.startswith("& {")]
+            self.assertIn(f'${{s}}:{self.host}/{PROJECT}/current/tools/connect.ps1', command)
+            self.assertIn(supply.digest(target/"tools/connect.ps1")["sha256"], command)
+            self.assertIn(f" -Project {PROJECT} -Port 18765 -Installation {'9'*32} -CreateShortcut }} finally", command)
+            self.assertNotIn("-ReleaseDirectory", command)
         self.load.return_value = subprocess.CompletedProcess([], 1)
         with redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err:
             self.assertEqual(self.published_install(), 1)
@@ -719,13 +727,114 @@ class ExactInstallImage(unittest.TestCase):
 
 
 class PrivateLauncherContract(unittest.TestCase):
+    def test_first_connection_fetches_only_the_pinned_launcher_and_reuses_it(self):
+        # Exercise the exact server-emitted command, not a reconstruction of its steps.
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            source = root/"release"
+            (source/"tools").mkdir(parents=True)
+            launcher = source/"tools/connect.ps1"
+            launcher.write_text("""
+param($Server,$Project,$Port,$Installation,$ReleaseDirectory,[switch]$CreateShortcut,[switch]$VerifyOnly)
+if ($env:POLICY_MODE -eq 'explicit') { throw 'Simulated policy refusal' }
+[IO.File]::AppendAllText($env:EVENTS, ("run " + (@($Server,$Project,$Port,$Installation,$ReleaseDirectory,
+    [string]$CreateShortcut,[string]$VerifyOnly) -join " ") + [Environment]::NewLine))
+""", encoding="utf-8")
+            target = "9"*32
+            with patch("ops.launcher_identity", return_value=target):
+                command = ops.connection_command(PROJECT, "65535", source)
+                verify = ops.connection_command(PROJECT, "65535", source, verify_only=True)
+            events = root/"events"
+            cache = root/"laptop user"/"PolySia"
+            saved = cache/("connect-"+supply.digest(launcher)["sha256"]+".ps1")
+            receiver = root/"receiver.ps1"
+            fixture = """
+$ErrorActionPreference = 'Stop'
+function Read-Host { return $env:SSH_TARGET }
+function Get-ExecutionPolicy {
+    param([switch]$List)
+    if ($List) {
+        return [pscustomobject]@{ExecutionPolicy=if ($env:POLICY_MODE -eq 'explicit') {'Restricted'} else {'Undefined'}}
+    }
+    if ($env:POLICY_MODE) { return 'Restricted' }
+    return 'Unrestricted'
+}
+function Set-ExecutionPolicy {
+    param($Scope,$ExecutionPolicy,[switch]$Force)
+    [IO.File]::AppendAllText($env:EVENTS, ("policy $Scope $ExecutionPolicy" + [Environment]::NewLine))
+}
+function scp.exe {
+    [IO.File]::AppendAllText($env:EVENTS, ("copy " + ($args -join " ") + [Environment]::NewLine))
+    if ($env:TRANSFER -eq 'corrupt') { [IO.File]::WriteAllText($args[-1], 'untrusted content') }
+    else { [IO.File]::Copy($env:LAUNCHER, $args[-1]) }
+    $global:LASTEXITCODE = if ($env:TRANSFER -eq 'fail') { 1 } else { 0 }
+}
+"""
+            for mode, ssh, statement, success in (
+                    ("corrupt", "fixture", command, False), ("fail", "fixture", command, False),
+                    ("ok", "-oProxyCommand=bad", command, False),
+                    ("ok", "root@192.0.2.10", command, True), ("ok", "root@192.0.2.10", command, True),
+                    ("ok", "root@192.0.2.10", verify, True)):
+                with self.subTest(mode=mode, ssh=ssh, verify=statement==verify):
+                    before = events.read_text().splitlines() if events.exists() else []
+                    receiver.write_text(fixture + statement, encoding="utf-8")
+                    result = subprocess.run([shutil.which("pwsh"), "-NoProfile", "-NonInteractive", "-File", str(receiver)],
+                                            env=dict(os.environ, LOCALAPPDATA=str(cache.parent), SSH_TARGET=ssh,
+                                                     LAUNCHER=str(launcher), EVENTS=str(events), TRANSFER=mode),
+                                            cwd=root, capture_output=True, text=True, timeout=15)
+                    self.assertEqual(result.returncode == 0, success, result.stderr)
+                    observed = (events.read_text().splitlines() if events.exists() else [])[len(before):]
+                    if ssh.startswith("-"):
+                        self.assertEqual(observed, [])
+                    elif success:
+                        copies = [line for line in observed if line.startswith("copy ")]
+                        self.assertEqual(len(copies), int(not any(line.startswith("run ") for line in before)))
+                        if copies:
+                            self.assertIn("StrictHostKeyChecking=yes", copies[0])
+                            self.assertIn(f"{ssh}:{source}/tools/connect.ps1", copies[0])
+                        self.assertEqual(observed[-1], f"run {ssh} {PROJECT} 65535 {target} {source} "
+                                                       + ("False True" if statement == verify else "True False"))
+                        self.assertEqual(saved.read_bytes(), launcher.read_bytes())
+                    else:
+                        self.assertEqual(len(observed), 1)
+                        self.assertTrue(observed[0].startswith("copy "))
+                        self.assertFalse(saved.exists())
+                    self.assertEqual(list(cache.glob("*.ps1")), [saved] if saved.exists() else [])
+            for policy, success in (("default", True), ("explicit", False)):
+                with self.subTest(policy=policy):
+                    before = events.read_text().splitlines()
+                    receiver.write_text(fixture + command, encoding="utf-8")
+                    result = subprocess.run([shutil.which("pwsh"), "-NoProfile", "-NonInteractive", "-File", str(receiver)],
+                                            env=dict(os.environ, LOCALAPPDATA=str(cache.parent), SSH_TARGET="fixture",
+                                                     LAUNCHER=str(launcher), EVENTS=str(events), TRANSFER="ok",
+                                                     POLICY_MODE=policy), cwd=root, capture_output=True, text=True, timeout=15)
+                    self.assertEqual(result.returncode == 0, success, result.stderr)
+                    observed = events.read_text().splitlines()[len(before):]
+                    if success:
+                        self.assertEqual(observed[0], "policy Process RemoteSigned")
+                        self.assertTrue(observed[1].startswith("run "))
+                        self.assertEqual(observed[2:], ["policy Process Undefined"])
+                    else:
+                        self.assertEqual(observed, [])
+            saved.write_bytes(b"unexpected local file")
+            before = events.read_bytes()
+            receiver.write_text(fixture + command, encoding="utf-8")
+            result = subprocess.run([shutil.which("pwsh"), "-NoProfile", "-NonInteractive", "-File", str(receiver)],
+                                    env=dict(os.environ, LOCALAPPDATA=str(cache.parent), SSH_TARGET="fixture",
+                                             LAUNCHER=str(launcher), EVENTS=str(events), TRANSFER="ok"),
+                                    cwd=root, capture_output=True, text=True, timeout=15)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(events.read_bytes(), before)
+            self.assertEqual(saved.read_bytes(), b"unexpected local file")
+
     def test_explicit_release_path_is_used_by_every_remote_host_operation(self):
         import re
         script = (ops.ROOT / "tools/connect.ps1").read_text(encoding="utf-8")
         # The receiver supplies the native dialog and Windows/HTTP APIs, and shadows
         # process and SSH commands in a fresh shell with no external executables.
         with tempfile.TemporaryDirectory() as directory:
-            copy = Path(directory) / "connect.ps1"
+            copy = Path(directory) / "O'B\u2018\u2019\u201a\u201b rien" / "connect.ps1"
+            copy.parent.mkdir()
             copy.write_text(script.replace("[Net.HttpWebRequest]", "[Health]")
                             .replace("function Show-ConnectionDialog {", "function Unused-NativeDialog {")
                             .replace("[Windows.Forms.MessageBox]", "[Prompt]")
@@ -740,7 +849,7 @@ class PrivateLauncherContract(unittest.TestCase):
         conflicts = ("alias", "unrelated", "unreadable")
         self.assertCountEqual([(r["directory"], r["mode"]) for r in records],
                               [(d, m) for d in ("", "/home/operator/release")
-                               for m in ("verify", "open", "repeat", *conflicts, "recover", "wrong", "busy", "decline",
+                               for m in ("verify", "open", "saved", "repeat", *conflicts, "recover", "wrong", "busy", "decline",
                                          "retry", "changed", "limited", "cancel", "close")]
                               + [("", m) for m in ports] + [("/tmp/../other", "invalid")])
         target = "a"*32
@@ -770,7 +879,7 @@ class PrivateLauncherContract(unittest.TestCase):
                     self.assertEqual(events[1], "inspect")
                     self.assertIn(f"PolySia {project} aaaaaaaa.lnk", events[-2])
                     self.assertIn("off the desktop", events[-2])
-                    self.assertIn("-CreateShortcut", events[-2])
+                    self.assertIn("verified connection command", events[-2])
                     continue
                 operator = (directory or f"/opt/{project}/current") + "/tools/ops.py"
                 expected = []
@@ -778,7 +887,12 @@ class PrivateLauncherContract(unittest.TestCase):
                     suffix = f" -Server fixture -Project {project} -Port 19821 -Installation {target}"
                     if directory:
                         suffix += " -ReleaseDirectory " + directory
-                    self.assertEqual(events[1], f'shortcut -NoProfile -WindowStyle Hidden -File "{copy}"' + suffix)
+                    self.assertTrue(events[1].startswith('shortcut -NoProfile -WindowStyle Hidden -Command "& {'))
+                    escaped = re.sub(r"['\u2018\u2019\u201a\u201b]", lambda match: match[0] * 2, str(copy))
+                    self.assertIn(f"$p='{escaped}'", events[1])
+                    self.assertIn("Get-FileHash -LiteralPath $p -Algorithm SHA256", events[1])
+                    self.assertIn("Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned", events[1])
+                    self.assertIn("& $p" + suffix + " } catch", events[1])
                     expected.append(events[1])
                 if mode == "repeat":
                     expected.append("inspect")

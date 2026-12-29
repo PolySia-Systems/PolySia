@@ -1,6 +1,6 @@
 # Diagnose the Shadow workspace
 
-Open Grafana at the loopback port reported by Quick Install or monitoring start; authenticate as `operator` using the indicated private file. [Connect](../../README.md#connect-and-verify) forwards the workspace port. Add `-Monitoring` to forward the next port too. A different monitor port needs separate forwarding. Select the affected workspace, revision and time window. Verify **Check PolySia health** against the installed identity.
+Open Grafana at the loopback port reported by Quick Install or monitoring start; authenticate as `operator` using the indicated private file. [Connect](../../README.md#connect-and-verify) forwards the workspace port. For Grafana, open a separate verified SSH forward to the reported monitoring port (for example, on the laptop, `ssh -NT -o StrictHostKeyChecking=yes -o ExitOnForwardFailure=yes -o ForwardAgent=no -L 127.0.0.1:18766:127.0.0.1:18766 YOUR_SSH_TARGET`). Substitute the actual port and verified target; keep this SSH session open while viewing Grafana. Select the affected workspace, revision and time window. Verify **Check PolySia health** against the installed identity.
 
 | Question | Evidence and interpretation |
 | --- | --- |
