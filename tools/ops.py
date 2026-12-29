@@ -14,7 +14,7 @@ import subprocess
 import sys
 import textwrap
 import unicodedata
-from threading import Event, Thread
+from threading import Event, Lock, Thread
 from time import monotonic
 
 
@@ -81,20 +81,12 @@ def interactive():
             and all((s.encoding or "").lower().replace("-", "") == "utf8" for s in (sys.stdout, sys.stderr)))
 
 
-# Semantic roles use the terminal's own palette when its background is unknown.
-# Only use fixed RGB colors when both the background hint and truecolor are known.
-ROLE_COLORS = {
-    "info": (96, 36, "68cfff", "075d9b"),
-    "success": (92, 32, "46e18e", "067a36"),
-    "warning": (93, 33, "ffd166", "875900"),
-    "error": (91, 31, "ff777a", "b4232d"),
-}
-TONES = {
-    "Running": ("›", "info"), "Check": ("›", "info"),
-    "Done": ("✓", "success"), "OK": ("✓", "success"), "Ready": ("✓", "success"),
-    "Retry": ("!", "warning"),
-    "Incomplete": ("!", "warning"), "Partial": ("!", "warning"),
-    "Interrupted": ("!", "warning"), "Failed": ("×", "error"),
+# Keep meaning in the text. Only the marker uses the terminal's own palette.
+MARKERS = {
+    "Running": ("›", 36), "Check": ("›", 36),
+    "Done": ("✓", 32), "OK": ("✓", 32), "Ready": ("✓", 32),
+    "Retry": ("!", 33), "Incomplete": ("!", 33), "Partial": ("!", 33),
+    "Interrupted": ("!", 33), "Failed": ("×", 31),
 }
 
 
@@ -102,35 +94,8 @@ def styled(stream):
     return "NO_COLOR" not in os.environ and stream.isatty() and interactive()
 
 
-def light_background():
-    # COLORFGBG is a palette hint, not a query to or input from the terminal.
-    background = os.getenv("COLORFGBG", "").rsplit(";", 1)[-1]
-    if background == "15":
-        return True
-    if background == "0":
-        return False
-    return None
-
-
-def emphasis(stream, text, *, label=None):
-    if not styled(stream):
-        return text
-    tone = TONES.get(label)
-    code = "1"
-    if tone:
-        bright, normal, dark_rgb, light_rgb = ROLE_COLORS[tone[1]]
-        light = light_background()
-        if light is not None and os.getenv("COLORTERM", "").lower() in ("truecolor", "24bit"):
-            rgb = light_rgb if light else dark_rgb
-            code += ";38;2;" + ";".join(str(int(rgb[i:i+2], 16)) for i in (0, 2, 4))
-        else:
-            code += f";{normal if light else bright}"
-    return f"\033[{code}m{text}\033[0m"
-
-
 def columns():
-    # Leave room for the terminal cursor, rather than wrapping at its last cell.
-    return max(16, min(112, shutil.get_terminal_size().columns - 2))
+    return max(16, min(78, shutil.get_terminal_size().columns - 2))
 
 
 def present_text(stream, text):
@@ -138,57 +103,62 @@ def present_text(stream, text):
     print(text.encode(encoding, errors="backslashreplace").decode(encoding), file=stream, flush=True)
 
 
-def row_prefix(stream, label):
-    symbol = TONES[label][0] + " " if label in TONES and styled(stream) else ""
-    plain = symbol + label
-    return plain, emphasis(stream, plain, label=label) if label in TONES else plain
-
-
-def operator_rows(stream, text, *, label="", right="", strong=False, indent="", width=None):
-    """Lay out plain cells first; ANSI decoration must never change their widths."""
+def operator_rows(stream, text, *, label="", right="", strong=False, width=None):
+    """Wrap the plain text before adding styling. Never drop the final timing."""
     width = columns() if width is None else width
-    text = literal(text)
-    prefix, decoration = row_prefix(stream, label) if label else ("", "")
-    if prefix:
-        padding = " " * (max(13 - len(prefix), 0) + 2)
-        # Compact labels leave enough room for the subject at narrow widths.
-        if width < 58 and label in TONES:
-            padding = "  "
-        prefix += padding
-        decoration += padding
-    continuation = indent or (" " * len(prefix) if prefix and width >= 58 else "  " if prefix else "")
-    rows = textwrap.wrap(text, width, initial_indent=" " * len(prefix),
-                         subsequent_indent=continuation, break_on_hyphens=False) or [prefix]
-    for i, row in enumerate(rows):
-        leader = prefix if i == 0 else continuation
-        body = row[len(leader):]
-        rendered = (decoration if i == 0 else continuation) + (emphasis(stream, body) if strong else body)
-        if right and i == len(rows) - 1:
-            space = width - len(leader) - len(body) - len(right)
-            if space >= 2:
-                rendered += " " * space + right
-            else:
-                yield rendered
-                rendered = right.rjust(width)
-        yield rendered.rstrip()
+    color = styled(stream)
+    marker = MARKERS.get(label) if color else None
+    step = label in ("Done", "Running")
+    if marker:
+        symbol, code = marker
+        prefix = symbol + " " if step else f"{symbol} {label}  "
+    elif label in MARKERS:
+        prefix = (label + "  ").ljust(9 if step and width >= 58 else 0)
+    else:
+        prefix = label
+    indent = " " * len(prefix)
+    continuation = indent if width >= 58 else ("  " if prefix else "")
+    rows = textwrap.wrap(literal(text), width, initial_indent=indent,
+                         subsequent_indent=continuation, break_on_hyphens=False) or [indent]
+    if right:
+        if len(rows[-1]) + 1 + len(right) > width:
+            rows.append("")
+        rows[-1] = rows[-1].ljust(width - len(right)) + right
+    if marker:
+        prefix = f"\033[{code}m{symbol}\033[0m" + prefix[1:]
+        if label in ("Ready", "Partial", "Interrupted", "Failed"):
+            prefix = prefix.replace(label, f"\033[1m{label}\033[0m")
+    rows[0] = prefix + rows[0][len(indent):]
+    return [f"\033[1m{row}\033[0m" if strong and color else row.rstrip() for row in rows]
 
 
-def line(stream, text, indent="", *, label="", right="", strong=False):
-    for row in operator_rows(stream, text, label=label, right=right, strong=strong, indent=indent):
+def line(stream, text, *, label="", right="", strong=False):
+    for row in operator_rows(stream, text, label=label, right=right, strong=strong):
         present_text(stream, row)
 
 
 def fact(stream, label, value, *, exact=False):
+    width = columns()
+    prefix = (label + " ").ljust(11 if width < 41 else 14)
+    if not exact:
+        line(stream, value, label=prefix)
+        return
     value = literal(value)
-    prefix = f"{label:<13}  "
-    if exact and len(prefix) + len(value) > columns():
-        # Paths, hashes and copyable commands must remain intact in captured output.
-        line(stream, label)
-        present_text(stream, value)
-    elif exact:
-        present_text(stream, prefix + value)
+    if len(prefix) + len(value) > width:
+        present_text(stream, label)
+        prefix = ""
+    present_text(stream, prefix + value)
+
+
+def guidance(stream, message, *, label=""):
+    # Operators can copy a whole command even when the terminal soft-wraps it.
+    explanation, _, command = str(message).partition("\n")
+    if label and (label not in MARKERS or not styled(stream)):
+        present_text(stream, label + "  " + literal(explanation))
     else:
-        line(stream, value, " " * len(prefix), label=label)
+        line(stream, explanation, label=label)
+    if command:
+        present_text(stream, literal(command))
 
 
 class Terminal:
@@ -203,50 +173,59 @@ class Terminal:
     def meter(self):
         return f"{len(self.completed)}/5 verified"
 
-    def section(self, title):
-        print(file=sys.stderr, flush=True)
-        line(sys.stderr, title, strong=True)
-
     @contextmanager
-    def phase(self, title, *, announce=False, silent=False):
+    def phase(self, title):
         self.current = title
         started = monotonic()
         done = Event()
-        # Redraw only an explicitly silent, single-row phase. Other phases can
-        # emit diagnostics, so their progress must never erase terminal rows.
-        width = columns()
+        lock = Lock()
         meter = self.meter() if self.workspace else ""
-        right = f"{meter}  0s" if meter else "0s"
-        redraw = (self.install and silent and styled(sys.stderr)
-                  and len(list(operator_rows(sys.stderr, title, label="Running", right=right, width=width))) == 1)
-        active_row = False
+        live_width = None
 
-        def active():
-            nonlocal redraw, active_row
+        def update(*, begin=False):
+            nonlocal live_width
+            width = columns()
             elapsed = f"{monotonic()-started:.0f}s"
-            right = f"{meter}  {elapsed}" if meter else elapsed
-            rows = list(operator_rows(sys.stderr, title, label="Running", right=right))
-            if redraw and (columns() != width or len(rows) != 1):
-                # Resizing may reflow previous rows. Preserve the transcript.
-                if active_row:
-                    print(file=sys.stderr, flush=True)
-                active_row = redraw = False
-            if redraw:
-                print("\r\033[K" + rows[0], end="", file=sys.stderr, flush=True)
-                active_row = True
+            right = f"{meter} {elapsed}" if meter else elapsed
+            rows = operator_rows(sys.stderr, title, label="Running", width=width, right=right)
+            if (begin or live_width == width) and len(rows) == 1:
+                live_width = width
+                print(("" if begin else "\r\033[K") + rows[0], end="", file=sys.stderr, flush=True)
             else:
-                line(sys.stderr, title, label="Running", right=right)
+                if live_width is not None:
+                    print(file=sys.stderr, flush=True)
+                    live_width = None
+                for row in rows:
+                    present_text(sys.stderr, row)
+
+        @contextmanager
+        def quiet_output():
+            # Leave the terminal clear before a child can print diagnostics.
+            nonlocal live_width
+            if not self.install or not styled(sys.stderr):
+                yield
+                return
+            try:
+                with lock:
+                    update(begin=True)
+                yield
+            finally:
+                with lock:
+                    if live_width is not None:
+                        end = "\r\033[K" if columns() == live_width else "\n"
+                        print(end, end="", file=sys.stderr, flush=True)
+                        live_width = None
 
         def progress():
-            if not done.wait(5):
-                active()
-                while not done.wait(5 if redraw else 30):
-                    active()
+            next_log = started + 5
+            while not done.wait(1):
+                with lock:
+                    if live_width is not None or monotonic() >= next_log:
+                        update()
+                        next_log = monotonic() + 30
 
-        # Quiet interactive phases display one live row; fast phases that may
-        # emit diagnostics get a single result, and slow ones report progress.
-        if announce or silent or not styled(sys.stderr) or not self.install:
-            active()
+        if not self.install or not styled(sys.stderr):
+            update()
         timer = Thread(target=progress, daemon=True)
         try:
             timer.start()
@@ -254,17 +233,12 @@ class Terminal:
             timer = None
         finished = False
         try:
-            yield
+            yield quiet_output
             finished = True
         finally:
             done.set()
             if timer:
                 timer.join()
-            if active_row:
-                if columns() == width:
-                    print("\r\033[K", end="", file=sys.stderr, flush=True)
-                else:
-                    print(file=sys.stderr, flush=True)
             if not finished and self.install:
                 line(sys.stderr, title, label="Incomplete", right=f"{monotonic()-started:.1f}s")
         self.completed.append(title)
@@ -279,12 +253,8 @@ class Terminal:
         rows.append(("Elapsed", f"{monotonic()-self.start:.2f} s"))
         label = label or ("Failed" if failed else "OK")
         print(file=stream, flush=True)
-        line(stream, title, label=label, strong=True)
-        # A diagnostic command must remain one copyable line even on a narrow terminal.
-        explanation, _, command = action.partition("\n")
-        line(stream, explanation)
-        if command:
-            present_text(stream, literal(command))
+        line(stream, title, label=label)
+        guidance(stream, action)
         print(file=stream, flush=True)
         for label, value in rows:
             fact(stream, label, value, exact=label in ("Release", "Reference", "SHA-256", "Find event"))
@@ -297,26 +267,16 @@ def terminal(project, *, install=False):
     return None
 
 
-@contextmanager
-def phase(view, title, *, announce=False, silent=False):
+def phase(view, title):
     if view:
-        with view.phase(title, announce=announce, silent=silent):
-            yield
-    else:
-        progress(title + ".")
-        yield
+        return view.phase(title)
+    progress(title + ".")
+    return nullcontext(nullcontext)
 
 
 def present(label, message, *, stream=None):
     stream = sys.stdout if stream is None else stream
-    explanation, separator, command = str(message).partition("\n")
-    if styled(stream) and label in TONES:
-        line(stream, explanation, label=label, strong=label in ("Ready", "OK", "Failed", "Partial", "Interrupted"))
-    else:
-        present_text(stream, label + "  " + literal(explanation))
-    if separator:
-        present_text(stream, literal(command))
-
+    guidance(stream, message, label=label)
 
 
 def compose_args(project, directory, *overrides):
@@ -437,15 +397,16 @@ def setup(project, view=None, *, install=False, image_id=None):
             image = preflight(project, "setup")
             if not image:
                 raise InstallError("The build did not produce the expected image. Check Docker image status.")
-    with phase(view, "Workspace storage"):
+    with phase(view, "Workspace storage") as quiet_output:
         running = {name for name, info in services.items() if info["State"]["Running"]}
         if any(info["State"].get(key) for info in services.values()
                for key in ("Paused", "Restarting", "Dead")):
             raise InstallError("Inspect paused or unstable services before repeating setup.")
         db_ready = services.get("db", {}).get("State", {}).get("Health", {}).get("Status") == "healthy"
         if not install or "db" not in running or image_id is not None and not db_ready:
-            compose(project, "up", "-d", "--no-build", "--no-recreate", "--wait", "--wait-timeout", "90", "db",
-                    quiet=bool(view))
+            with quiet_output():
+                compose(project, "up", "-d", "--no-build", "--no-recreate", "--wait", "--wait-timeout", "90", "db",
+                        quiet=bool(view))
             image = preflight(project, "initialize", **({"observed": services} if image_id is not None else {}))
             if expected and image != expected:
                 raise InstallError("The selected application image changed. Inspect the installation before retrying.")
@@ -496,11 +457,11 @@ def setup(project, view=None, *, install=False, image_id=None):
             # and the immutable release were checked in this claim before trusting it.
             state = status(project, port)
             if not state.get("ready") or state.get("release", {}).get("source_revision") != revision:
-                raise InstallError("Check readiness with python3 tools/ops.py status before repeating install.")
+                raise InstallError("Check readiness before repeating install.\npython3 tools/ops.py status")
             return revision, image, "shadow-worker" in running
         if install or view:
             try:
-                with diagnostic_tail() as (stderr, tail):
+                with diagnostic_tail() as (stderr, tail), quiet_output():
                     application(project, image, quiet=True, stderr=stderr)
             except subprocess.CalledProcessError as exc:
                 raise InstallError(initializer_failure(project, tail)) from exc
@@ -571,15 +532,13 @@ def check_install(project, port):
 def install(project, port, view, *, image_id=None):
     if view:
         view.workspace = True
-        view.section("PolySia / Workspace")
-        fact(sys.stderr, "Project", project)
-        fact(sys.stderr, "Target mode", "Shadow")
+        line(sys.stderr, f"Workspace / {project} / Shadow", strong=True)
     revision, image, running = setup(project, view, install=True, image_id=image_id)
     from monitor import provision
     monitoring_failure = None
     try:
-        with phase(view, "Private monitoring", announce=True):
-            monitor_port, sign_in = provision(project, port, image, quiet=bool(view))
+        with phase(view, "Private monitoring") as quiet_output:
+            monitor_port, sign_in = provision(project, port, image, quiet=bool(view), quiet_output=quiet_output)
     except (OSError, ValueError, subprocess.SubprocessError, InstallError) as exc:
         monitoring_failure = str(exc) if isinstance(exc, InstallError) else (
             f"Monitoring setup failed ({type(exc).__name__}). Read its status.")
@@ -589,8 +548,7 @@ def install(project, port, view, *, image_id=None):
     with phase(view, "HTTP and images"):
         state = verify_install(project, port, revision, expected_image=image_id)
     if view:
-        print(file=sys.stderr, flush=True)
-        line(sys.stderr, f"Workspace checks  {view.meter()}", right=f"{monotonic()-view.start:.1f}s elapsed", strong=True)
+        line(sys.stderr, f"Workspace checks  {view.meter()}", right=f"{monotonic()-view.start:.1f}s elapsed")
     if monitoring_failure is not None:
         raise MonitoringError(monitoring_failure)
     for label, value in status_facts(state):
@@ -685,7 +643,7 @@ def verify_install(project, port, revision, state=None, *, expected_image=None):
     if state is None:
         state = status(project, port)
     if not state.get("ready") or state.get("release", {}).get("source_revision") != revision:
-        raise InstallError("Workspace readiness or release identity failed. Run python3 tools/ops.py status --json.")
+        raise InstallError("Workspace readiness or release identity failed.\npython3 tools/ops.py status --json")
     if preflight(project, "running", port) != expected_image and expected_image is not None:
         raise InstallError("The running image differs from the selected application image.")
     return state
@@ -710,7 +668,7 @@ def status_facts(state):
 
 
 def inspect_services(project):
-    return f"From this release directory run docker compose --project-name {project} ps --all."
+    return f"From this release directory, run:\ndocker compose --project-name {project} ps --all"
 
 
 @contextmanager
@@ -760,8 +718,8 @@ def review_stop(project, port, confirmation, view):
     target, token = review()
     if not confirmation:
         present("Review", f"{project} | installation {target} | Live halted. Stopping ends app, worker "
-                f"supervision and database access. Data stays here. To proceed run python3 tools/ops.py "
-                f"stop --confirm {token}. Leaving keeps services running and Live halted.")
+                "supervision and database access. Data stays here. Leaving keeps services running and Live halted. "
+                f"To proceed, run:\npython3 tools/ops.py stop --confirm {token}")
         return False
     require(confirmation == token, "Shutdown review changed. Review again. No stop requested.")
     with maintenance_window(services):
@@ -791,13 +749,13 @@ def returning_command(args, project, port):
         if args.action == "monitoring":
             from monitor import provision
             stopped = args.operation == "stop"
-            repair = f"Inspect docker ps -a --filter label=com.docker.compose.project={project}-monitor."
+            repair = f"Inspect the monitoring containers.\ndocker ps -a --filter label=com.docker.compose.project={project}-monitor"
             with phase(view, "Stop private monitoring" if stopped else "Start and verify private monitoring"):
                 from workspace import preflight
                 image = preflight(project, "monitoring", port)
                 result = provision(project, port, image, stop=stopped, quiet=bool(view))
             if stopped:
-                title, action = "Monitoring stopped", "Monitoring data is retained. Check /health or run python3 tools/ops.py status."
+                title, action = "Monitoring stopped", "Monitoring data is retained. Check /health or run:\npython3 tools/ops.py status"
             else:
                 monitor_port, _ = result
                 title = "Grafana reachable"
@@ -806,12 +764,12 @@ def returning_command(args, project, port):
                 facts.append(("Grafana", f"Loopback port {monitor_port}"))
         elif args.action == "setup":
             setup(project, view)
-            title, action = "Storage initialized", "Run python3 tools/ops.py start."
+            title, action = "Storage initialized", "Start the workspace.\npython3 tools/ops.py start"
         elif args.action == "stop":
             with phase(view, "Check shutdown and retained hold"):
                 if not review_stop(project, port, args.confirm, view):
                     return
-            title, action = "Workspace stopped", "Resume with python3 tools/ops.py start."
+            title, action = "Workspace stopped", "To resume, run:\npython3 tools/ops.py start"
             facts.append(("Storage", "Database volume retained"))
         else:
             with phase(view, "Start services and wait for readiness"):
@@ -851,7 +809,7 @@ def install_ready(project, port, *, directory=None, updater=False):
     from release_supply import LAUNCHER_PATH
 
     print(flush=True)
-    line(sys.stdout, f"{project} / Shadow server", label="Ready", strong=True)
+    line(sys.stdout, f"{project} / Shadow server", label="Ready")
     if updater:
         line(sys.stdout, "Updater enabled. Check feed status in Operations.")
     if (not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,40}", project) or not valid_port(port)
@@ -865,8 +823,7 @@ def install_ready(project, port, *, directory=None, updater=False):
         command += f" -Port {int(port)}"
     if directory is not None:
         command += f" -ReleaseDirectory {directory}"
-    line(sys.stdout, "Next: Laptop / PowerShell", strong=True)
-    line(sys.stdout, "In the matching checkout, enter your verified SSH alias when prompted.")
+    line(sys.stdout, "Laptop / PowerShell: use the matching checkout and your verified SSH alias.")
     print(command, flush=True)
     return 0
 
@@ -876,7 +833,7 @@ def install_entry(project, port, *, image_id=None, stable=False):
     try:
         install(project, port, view, image_id=image_id)
     except MonitoringError as error:
-        line(sys.stderr, "Workspace reachable. Monitoring incomplete.", label="Partial", strong=True)
+        line(sys.stderr, "Workspace reachable. Monitoring incomplete.", label="Partial")
         line(sys.stderr, f"{error} Collection is unverified.")
         if image_id is None and not stable:
             line(sys.stderr, "After repair, run from this checkout with the same project and ports.")
@@ -936,7 +893,7 @@ def finish_stable(project, port, release, *, record=None):
         present("Interrupted", f"Unfinished step / {operation}. Check host status.", stream=sys.stderr)
         return 130
     except (InstallError, OSError, ValueError, subprocess.SubprocessError) as error:
-        line(sys.stderr, f"Workspace checks passed. Could not {operation}.", label="Partial", strong=True)
+        line(sys.stderr, f"Workspace checks passed. Could not {operation}.", label="Partial")
         if isinstance(error, InstallError):
             line(sys.stderr, str(error))
         return 1
@@ -950,12 +907,12 @@ def enable_stable(project, port, release):
     agent = root / "maintenance" / "agent" / "release_update.py"
     options = ["--project", project, "--port", str(port)]
     view = terminal(None, install=True)
-    view.section("Host updater")
+    line(sys.stderr, "Host updater", strong=True)
     try:
         for title, script, action, timeout in (
                 ("Enable host updater", release / "tools/release_update.py", "enable", 180),
                 ("Request feed check", agent, "stable", 1200)):
-            with phase(view, title, silent=True):
+            with phase(view, title) as quiet_output, quiet_output():
                 subprocess.run([sys.executable, "-B", str(script), *options, action], check=True,
                                timeout=timeout, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError) as error:
@@ -1060,10 +1017,11 @@ def select_profile(project,port,arguments):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__,
-        **({"color": False} if sys.version_info >= (3, 14) else {}),
-        epilog="Examples: python3 tools/ops.py setup | python3 tools/ops.py status --json")
-    sub = parser.add_subparsers(dest="action", required=True)
+    parser = argparse.ArgumentParser(
+        description=textwrap.fill(__doc__, columns()), formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="Examples\npython3 tools/ops.py setup\npython3 tools/ops.py status --json",
+        **({"color": False} if sys.version_info >= (3, 14) else {}))
+    sub = parser.add_subparsers(dest="action", metavar="COMMAND", required=True)
     for name, summary in (
         ("install", "Install a trusted release and verify both services and the Shadow workspace."),
         ("setup", "Build the locked image, start PostgreSQL and initialize workspace storage."),
@@ -1169,9 +1127,10 @@ def dispatch(args, project, port):
                     view.report("Workspace unavailable", action, [
                         ("Observed", detail), ("Endpoint", f"Loopback port {port}"), *evidence], failed=True)
                 else:
-                    present("Failed", f"Readiness check: {detail}. {action}")
+                    stream = sys.stderr if interactive() else sys.stdout
+                    present("Failed", f"Readiness check: {detail}. {action}", stream=stream)
                     for label, value in evidence:
-                        print(f"{label}  {value}")
+                        fact(stream, label, value, exact=True)
             return int(not state["ready"])
         case "observe":
             host_sample(project, port, args.installation)

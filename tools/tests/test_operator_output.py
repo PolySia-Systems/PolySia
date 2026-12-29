@@ -192,7 +192,7 @@ class OperatorContract(unittest.TestCase):
             def monitoring(*args, **kwargs):
                 self.assertIn("2/5 verified", err.getvalue())
                 self.assertNotIn("3/5", err.getvalue())
-                return 9101, "fixture"
+                self.assertEqual((kwargs["stdout"], kwargs["stderr"]), (subprocess.DEVNULL, subprocess.DEVNULL))
 
             with (self.subTest(width=width), redirect_stdout(Console()) as out, redirect_stderr(Console()) as err,
                   patch.dict(os.environ, {"TERM": "xterm"}, clear=True),
@@ -200,13 +200,28 @@ class OperatorContract(unittest.TestCase):
                   patch("ops.check_install", return_value="a"*40),
                   patch("workspace.preflight", return_value="sha256:" + "b"*64),
                   patch("ops.compose", return_value="nobody"), patch("ops.application"),
-                  patch("monitor.provision", side_effect=monitoring), patch("ops.start"),
-                  patch("ops.verify_install", return_value=READY)):
+                  patch("monitor.running_companions", side_effect=lambda *_: print("Before", file=err)),
+                  patch("monitor.credential") as credential,
+                  patch("monitor.render_configuration", return_value=("dashboards", "alerting")),
+                  patch("monitor.reusable_grafana", return_value=True),
+                  patch("monitor.subprocess.run", side_effect=monitoring) as child,
+                  patch("monitor.HTTPConnection") as http,
+                  patch("monitor.set_marker", side_effect=lambda *_: print("After", file=err)),
+                  patch("ops.start"), patch("ops.verify_install", return_value=READY)):
+                credential.return_value.read_bytes.return_value = b"private"
+                response = http.return_value.getresponse.return_value
+                response.status = 200
+                response.read.return_value = b'{"status":"success","data":{"result":[{"value":[0,"1"]}]}}'
                 self.assertEqual(ops.install_entry("example", 9100, image_id="sha256:" + "b"*64), 0)
+                child.assert_called_once()
                 self.assertEqual(out.getvalue(), "")
                 self.assertNotIn("Ready", err.getvalue())
                 self.assertEqual(err.getvalue().count("5/5 verified"), 1)
-                self.assertNotIn("\x1b[K", err.getvalue())
+                before, during = err.getvalue().split("Before\n")
+                during, after = during.split("After\n")
+                self.assertIn("\r\x1b[K", during)
+                self.assertTrue(before.endswith("\n"))
+                self.assertNotIn("\x1b[K", after)
 
     def test_wallet_import_reconciles_identity_without_reposting(self):
         from http.client import RemoteDisconnected
@@ -337,7 +352,9 @@ class OperatorContract(unittest.TestCase):
                 patch("workspace.claim"), patch.object(ops, "setup") as operation, patch.object(sys, "argv", ["ops", "setup"]):
             self.assertEqual(ops.main(), 0)
             operation.assert_called_once_with("polysia-dev", None)
-            self.assertRegex(stream.getvalue().strip(), r"^OK\s+.*\bpython3 tools/ops\.py start\b")
+            self.assertTrue(stream.getvalue().startswith("OK "))
+            self.assertNotIn("\x1b", stream.getvalue())
+            self.assertEqual(stream.getvalue().splitlines()[-1], "python3 tools/ops.py start")
 
     def test_plain_terminal_is_literal_and_privileged_import_isolated(self):
         for setting in ({"TERM":"dumb"}, {"NO_COLOR":""}):
@@ -368,11 +385,11 @@ class OperatorContract(unittest.TestCase):
                 self.assertIn("Ready", out.getvalue())
                 self.assertEqual("\x1b[" in text, mode == "color")
                 self.assertTrue(compose.call_args_list[0].kwargs["quiet"])
-                self.assertNotIn("\x1b[K", text)
+                self.assertEqual("\x1b[K" in text, mode == "color")
                 if mode != "redirect":
                     init.assert_called_once_with("example", "image", quiet=True, stderr=ANY)
                     self.assertIn("elapsed", err.getvalue())
-                    self.assertIn("Done", err.getvalue())
+                    self.assertEqual(err.getvalue().count("✓" if mode == "color" else "Done"), 5)
                     self.assertNotIn("Running", out.getvalue())
 
     def test_root_install_interruption_does_not_report_completion_or_retry(self):
@@ -386,6 +403,7 @@ class OperatorContract(unittest.TestCase):
             self.assertEqual(out.getvalue(), "")
             self.assertIn("Unfinished", err.getvalue())
             self.assertNotIn("Done", err.getvalue())
+            self.assertNotIn("✓", err.getvalue())
 
     def test_interactive_install_shares_safe_initializer_diagnostics_across_roles(self):
         cases = (
@@ -461,7 +479,7 @@ class OperatorContract(unittest.TestCase):
             stream = Console()
             with (self.subTest(width=width), redirect_stdout(stream), redirect_stderr(stream),
                   patch.dict(os.environ, {"TERM": "xterm", "COLUMNS": str(width)}, clear=True)):
-                ops.line(stream, "Verify candidate archives and select release", label="Done", right="10.5s")
+                ops.line(stream, "Verify and select candidate", label="Done", right="10.5s")
                 ops.line(stream, "Workspace storage", label="Done", right="17.8s")
                 timing = re.sub(r"\x1b\[[0-9;]*m", "", stream.getvalue()).splitlines()
                 self.assertTrue(all(len(row) <= width for row in timing))
@@ -489,6 +507,7 @@ class OperatorContract(unittest.TestCase):
         self.assertEqual(view.completed, [])
         # Acquisition failures have no workspace meter yet, but still identify
         # which phase failed before the caller reports the overall error.
+        stream = Console()
         with redirect_stdout(stream), redirect_stderr(stream):
             view = ops.Terminal(None, install=True)
             with self.assertRaises(ops.InstallError), view.phase("Verify release"):
@@ -496,26 +515,53 @@ class OperatorContract(unittest.TestCase):
         self.assertIn("Incomplete", stream.getvalue())
         self.assertIn("Verify release", stream.getvalue())
 
-    def test_truecolor_roles_are_legible_on_reference_backgrounds(self):
-        def luminance(rgb):
-            parts = [int(rgb[i:i+2], 16) / 255 for i in (0, 2, 4)]
-            linear = [p / 12.92 if p <= .04045 else ((p + .055) / 1.055) ** 2.4 for p in parts]
-            return sum(c * w for c, w in zip(linear, (.2126, .7152, .0722)))
+    def test_help_keeps_independent_examples_on_separate_lines(self):
+        for width in (40, 80, 120):
+            with (self.subTest(width=width), redirect_stdout(StringIO()) as out,
+                  patch.dict(os.environ, {"COLUMNS": str(width)}, clear=True),
+                  patch.object(sys, "argv", ["ops", "--help"]), self.assertRaises(SystemExit) as result):
+                ops.main()
+            self.assertEqual(result.exception.code, 0)
+            for example in ("python3 tools/ops.py setup", "python3 tools/ops.py status --json"):
+                self.assertIn(example, out.getvalue().splitlines())
 
+    def test_status_recovery_command_is_one_literal_line_at_every_width(self):
+        command = "docker compose --project-name polysia-dev ps --all"
+        with (patch("ops.status", return_value={"ready": False, "error": "app_unavailable"}),
+              patch.object(sys, "argv", ["ops", "status"])):
+            for uid in (0, 1000):
+                for width in range(40, 121):
+                    with (self.subTest(uid=uid, width=width), redirect_stdout(Console()) as out,
+                          redirect_stderr(Console()) as err, patch.object(os, "geteuid", create=True, return_value=uid),
+                          patch.dict(os.environ, {"TERM": "xterm", "COLUMNS": str(width)}, clear=True)):
+                        self.assertEqual(ops.main(), 1)
+                        self.assertEqual(out.getvalue(), "")
+                        self.assertEqual(err.getvalue().splitlines().count(command), 1)
+
+    def test_only_status_markers_use_the_native_palette(self):
         stream = Console()
-        with redirect_stdout(stream), redirect_stderr(stream):
-            for hint, background in (("15;0", "101820"), ("0;15", "ffffff")):
-                with patch.dict(os.environ, {"TERM": "xterm", "COLORTERM": "truecolor", "COLORFGBG": hint}, clear=True):
-                    for label in ("Running", "Done", "Partial", "Failed"):
-                        rendered = ops.emphasis(stream, label, label=label)
-                        rgb = re.search(r"\x1b\[1;38;2;(\d+);(\d+);(\d+)m", rendered)
-                        self.assertIsNotNone(rgb)
-                        color = "".join(f"{int(value):02x}" for value in rgb.groups())
-                        a, b = sorted((luminance(color), luminance(background)))
-                        self.assertGreaterEqual((b + .05) / (a + .05), 4.5)
-            for hint in ("7;8", "0;7", ""):
-                with patch.dict(os.environ, {"TERM": "xterm", "COLORTERM": "truecolor", "COLORFGBG": hint}, clear=True):
-                    self.assertNotIn(";38;2;", ops.emphasis(stream, "Done", label="Done"))
+        for hint in ("15;0", "0;15", ""):
+            with (redirect_stdout(stream), redirect_stderr(stream),
+                  patch.dict(os.environ, {"TERM": "xterm", "COLORTERM": "truecolor", "COLORFGBG": hint}, clear=True)):
+                for label in ("Running", "Done", "Partial", "Failed"):
+                    row, = ops.operator_rows(stream, "Private monitoring", label=label)
+                    self.assertRegex(row, r"^\x1b\[3[1236]m.\x1b\[0m ")
+                    plain = re.sub(r"\x1b\[(0|1)m", "", row.split(" ", 1)[1])
+                    self.assertNotIn("\x1b", plain)
+                    self.assertIn("Private monitoring", plain)
+                    if label in ("Partial", "Failed"):
+                        self.assertIn(label, plain)
+
+    def test_resizing_a_live_phase_relinquishes_the_row(self):
+        stream = Console()
+        with (redirect_stdout(stream), redirect_stderr(stream),
+              patch.dict(os.environ, {"TERM": "xterm", "COLUMNS": "80"}, clear=True)):
+            with ops.Terminal("example", install=True).phase("Private monitoring") as quiet_output:
+                with quiet_output():
+                    os.environ["COLUMNS"] = "40"
+                    offset = stream.tell()
+                self.assertEqual(stream.getvalue()[offset:], "\n")
+        self.assertNotIn("\x1b[K", stream.getvalue()[offset:])
 
     def test_shutdown_review_keeps_its_own_line_on_a_shared_terminal(self):
         stream = Console()
