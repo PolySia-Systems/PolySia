@@ -288,7 +288,7 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   )
   const copied = deliver("copy", member)
   await page.getByRole("link", { name: "Accounts", exact: true }).click()
-  await button("Check account access").click()
+  await expect(button("Hide account details")).toHaveAttribute("aria-expanded", "true")
   await button("Harbor 1").click()
   const copy = desk.getByRole("article").filter({ hasText: copied.intent })
   await expect(copy).toContainText("Copy · Buy outcome 1 · Asset 8090")
