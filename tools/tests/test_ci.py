@@ -98,6 +98,30 @@ class Qualification(unittest.TestCase):
             (self.root / "database.id").write_text("b" * 64)
             evidence.record(self.root, lane, self.identity)
 
+    def test_recovery_requires_a_database_separate_from_backend(self):
+        self.record_all()
+        evidence.reconcile(self.root, self.identity)
+        records = self.root / "records"
+        backend = json.loads((records / "backend/receipt.json").read_bytes())
+        path = records / "recovery/recovery-receipt.txt"
+        recovery = json.loads(path.read_bytes())
+        recovery["database"] = backend["database"]
+        path.write_text(json.dumps(recovery))
+        with self.assertRaisesRegex(ValueError, "Shared recovery database"):
+            evidence.reconcile(self.root, self.identity)
+
+    def test_png_header_requires_an_intact_checksum(self):
+        path = self.root / "account-1440.png"
+        raw = bytearray(png())
+        path.write_bytes(raw)
+        digest = evidence.image_digest(path, 1440, 965, exact=True)
+        self.assertEqual(digest, sha256(raw).hexdigest())
+        crc = 16 + int.from_bytes(raw[8:12], "big")
+        raw[crc] ^= 1
+        path.write_bytes(raw)
+        with self.assertRaisesRegex(ValueError, "Invalid PNG chunk"):
+            evidence.image_digest(path, 1440, 965, exact=True)
+
     def test_only_approved_captures_survive_collection_and_transfer(self):
         expected = b"".join(f"{sha256(capture(v)).hexdigest()}  {v}.png\n".encode() for v in evidence.DISCOVERY)
         self.assertEqual(len(set(expected.splitlines())), 19)
