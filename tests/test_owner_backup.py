@@ -8,7 +8,7 @@ import asyncio
 import socket
 from time import monotonic, sleep
 
-from granian.server.embed import Server
+from granian.server.embed.asyncio import Server
 from granian.constants import Interfaces, HTTPModes
 from granian.http import HTTP1Settings
 import json
