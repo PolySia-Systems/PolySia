@@ -207,7 +207,7 @@ export function Overview({
   const obligation = pendingUnverified
     ? "Earlier order unresolved. Current status unknown."
     : item
-      ? `${item.reserve} pUSD reserved. ${
+      ? `${item.sale_shares ? item.sale_shares + " shares in sale" : item.reserve + " pUSD reserved"}. ${
           {
             reserved: "Awaiting dispatch.",
             uncertain: "May still fill.",

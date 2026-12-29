@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process"
 test("one reviewed revision survives a lost reply, pause, independent readback and partial fill", async ({
   page,
 }) => {
-  test.setTimeout(120000)
+  test.setTimeout(240000)
   const button = (name: string) => page.getByRole("button", { name, exact: true })
   const desk = page.getByRole("region", { name: "Account orders" })
   const requests: string[] = []
@@ -71,5 +71,164 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   await button("Stop account").click()
   await expect(desk).toContainText("Account stopped")
   await expect(desk.getByRole("article")).toHaveCount(1)
+  expect(requests).toHaveLength(1)
+
+  const fixture = process.env.POLYSIA_TEST_FIXTURE!
+  const project = process.env.POLYSIA_TEST_PROJECT!
+  const image = execFileSync("docker", ["inspect", "-f", "{{.Image}}", fixture], {
+    encoding: "utf8",
+  }).trim()
+  expect(image).toMatch(/^sha256:[0-9a-f]{64}$/)
+  const statement = page.getByRole("region", { name: "Account statement" })
+  const capture = process.env.POLYSIA_TEST_SCREENSHOTS === "1" && !process.env.GITHUB_ACTIONS
+  const mark = (name: string) => execFileSync("docker", ["exec", fixture, "touch", "/tmp/" + name])
+  for (const variant of ["S3", "S5"]) {
+    // Reuse only the installed image, read-only socket and fixtures. The
+    // process creating the synthetic signature has no network interface.
+    const receipt = execFileSync(
+      "docker",
+      [
+        "run",
+        "--rm",
+        "--pull",
+        "never",
+        "--network",
+        "none",
+        "--volumes-from",
+        fixture + ":ro",
+        "-e",
+        "PGHOST=/var/run/postgresql",
+        "-e",
+        "PGDATABASE=polysia",
+        "-e",
+        "PGUSER=nobody",
+        "-e",
+        "POLYSIA_ENVIRONMENT_NAME=" + project,
+        "-e",
+        "POLYSIA_TEST_PROJECT",
+        "-e",
+        "POLYSIA_TEST_REVISION",
+        "-e",
+        "POLYSIA_TEST_DATABASE=1",
+        "-e",
+        "POLYSIA_EXECUTION_MODE=shadow",
+        "-e",
+        "POLYSIA_LIVE_ENABLED=false",
+        image,
+        "python",
+        "-m",
+        "tests.installed_orders",
+        variant,
+      ],
+      { encoding: "utf8", timeout: 45000 }
+    )
+    const sale = JSON.parse(receipt)
+    expect(sale.posts).toBe(1)
+    execFileSync(
+      "docker",
+      [
+        "exec",
+        "-i",
+        fixture,
+        "python",
+        "-c",
+        'import sys; from pathlib import Path; p=Path("/tmp/"+sys.argv[1]); p.write_text(sys.stdin.read()); p.rename(p.with_suffix(".json"))',
+        variant,
+      ],
+      { input: receipt }
+    )
+    await expect(page.getByText("Choose an account to see its private readings.")).toBeVisible({
+      timeout: 15000,
+    })
+    await button("Harbor 1").click()
+    const article = desk.getByRole("article").filter({ hasText: sale.intent })
+    await expect(article).toContainText("Order status unknown")
+    await expect(article).toContainText(/Keep 10(?:\.0+)? shares set aside/)
+    await expect(article).toContainText("Estimated taker fee 0.084000 pUSD")
+    await expect(article).toContainText("0.020000 simulated USD")
+    await expect(article).not.toContainText("Reserved 0 pUSD")
+    await expect(page.getByText(/10(?:\.0+)? shares in sale/)).toBeVisible()
+    const check = article.getByRole("button", { name: "Check order status" })
+    if (variant === "S5") {
+      await button("Activity").click()
+      await expect(statement).toContainText("4 matching records")
+      await expect(statement).toContainText("Totals unavailable")
+      await button("Orders").click()
+      if (capture)
+        await article.screenshot({
+          path: test.info().outputPath("interrupted.png"),
+          mask: [article.locator("code")],
+          maskColor: "#d5dde5",
+        })
+    }
+    await check.focus()
+    await expect(check).toBeFocused()
+    await page.keyboard.press("Enter")
+    await expect(article).toContainText(
+      variant === "S5" ? "Net proceeds 3.124850" : "Net proceeds 3.930740"
+    )
+    await expect(article).not.toContainText("Do not resend")
+    await check.click()
+    await expect(article.getByText(/settled ·/)).toHaveCount(1)
+    if (variant === "S3") {
+      mark("correct-sale")
+      await check.click()
+      await expect(article).toContainText("Unresolved report", { timeout: 10000 })
+      await expect(article).toContainText("Net proceeds 3.930740")
+      await article
+        .getByRole("button", { name: "Recheck dispute and apply verified correction" })
+        .click()
+      await expect(article).toContainText("Net proceeds 3.930670")
+      await expect(article).not.toContainText("Unresolved report")
+      await check.click()
+      await expect(article.getByText(/settled ·/)).toHaveCount(1)
+      continue
+    }
+    await expect(article).toContainText(/Matched 8 of 10(?:\.0+)? shares · Cancelled 2 · Sold 8/)
+    await expect(article).toContainText("2 shares remained in inventory at closure.")
+    await expect(check).toBeEnabled()
+    if (capture)
+      await article.screenshot({
+        path: test.info().outputPath("recovered.png"),
+        mask: [article.locator("code")],
+        maskColor: "#d5dde5",
+      })
+    for (const width of [1024, 600, 320, 600, 1280]) {
+      await page.setViewportSize({ width, height: 720 })
+      await expect(article).toBeVisible()
+      expect(await article.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+    }
+    mark("complete-history")
+    await button("Activity").click()
+    await expect(statement).toContainText("Reached the end of the wallet feed.", {
+      timeout: 100000,
+    })
+    await expect(statement).toContainText("5 matching records")
+    await expect(statement).not.toContainText("Totals unavailable")
+    await page.getByRole("combobox", { name: "Statement section" }).click()
+    await page.getByRole("option", { name: "Signer trades" }).click()
+    await statement.getByText(/Manual · See receipt/).click()
+    await expect(statement).toContainText("Settled fee 0.13515 pUSD")
+    await expect(statement).toContainText(sale.intent)
+    await expect(statement.getByRole("listitem").filter({ hasText: "external" })).toContainText(
+      "Origin unknown"
+    )
+  }
+  const restored = execFileSync(
+    "docker",
+    [
+      "exec",
+      fixture,
+      "python",
+      "-c",
+      "from tests.installed_orders import verify_sales; verify_sales()",
+    ],
+    { encoding: "utf8", timeout: 30000 }
+  )
+  expect(restored).toContain("S3 one restored posting 10 .16933 3.930670")
+  expect(restored).toContain("S5 one restored posting 8 .13515 3.124850")
+  await expect(statement).toHaveCount(0, { timeout: 15000 })
+  await expect(desk).toHaveCount(0)
+  await expect(page.getByText(/Settled fee 0.13515/)).toHaveCount(0)
   expect(requests).toHaveLength(1)
 })

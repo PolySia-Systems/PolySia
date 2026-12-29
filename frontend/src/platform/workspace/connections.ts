@@ -221,6 +221,9 @@ export async function outstanding(signal: AbortSignal) {
   const { data } = await orderAttention(policy(signal))
   verifyInstallation(data.snapshot?.lifetime)
   verify(!data.snapshot || data.pending === !!data.snapshot.priority)
+  const sale = data.snapshot?.priority?.sale_shares
+  if (sale !== undefined)
+    verify(scaled(sale) > 0n && scaled(data.snapshot!.priority!.reserve) === 0n)
   const work = data.snapshot?.work ?? []
   verify(new Set(work.map((row) => row.wallet)).size === work.length)
   for (const row of work) {
@@ -317,6 +320,9 @@ export async function offers(signal: AbortSignal) {
     verify(data.mode === "provider" && data.outstanding && data.more_outstanding !== undefined)
     verify(new Set(data.outstanding.map((r) => r.intent)).size === data.outstanding.length)
     verify(!data.more_outstanding || data.outstanding.length === 64)
+    for (const order of data.outstanding)
+      if (order.sale_shares !== undefined)
+        verify(scaled(order.sale_shares) > 0n && scaled(order.reserve) === 0n)
   }
   const verified = instant(data.verified_at)
   verify(verified !== undefined)

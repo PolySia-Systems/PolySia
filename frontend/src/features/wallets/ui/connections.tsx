@@ -931,7 +931,10 @@ export function Connections({
                           : order.status}
                       </strong>
                       <div>
-                        Wallet <code>{order.wallet}</code> · {order.reserve} pUSD reserved
+                        Wallet <code>{order.wallet}</code> ·{" "}
+                        {order.sale_shares
+                          ? order.sale_shares + " shares in sale"
+                          : order.reserve + " pUSD reserved"}
                       </div>
                       <div>
                         Intent <code>{order.intent}</code>

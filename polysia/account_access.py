@@ -49,6 +49,7 @@ class Access(Identity):
 
 
 class Outstanding(Strict):
+    sale_shares: Money = Field(default=None, exclude_if=is_none)
     wallet: Address
     intent: Identifier
     status: Literal["reserved", "uncertain", "partial", "disputed", "settling"]
@@ -110,10 +111,17 @@ class OrderAttention(Strict):
     snapshot: AttentionSnapshot = None
 
 
-OUTSTANDING = """FROM execution_intents i JOIN execution_accounts a USING(wallet)
+OUTSTANDING = """SELECT i.wallet, i.id::text, i.status, i.reserve,
+    CASE WHEN i.approved#>>'{order,side}'='SELL' THEN i.approved#>>'{order,signed,amount}' END
+    FROM execution_intents i JOIN execution_accounts a USING(wallet)
     WHERE a.owner_ref=%s AND a.lifetime=%s AND i.approved->>'environment'='provider'
     AND i.status NOT IN ('closed', 'withheld')
     ORDER BY (i.status IN ('uncertain','disputed')) DESC,i.wallet,i.id"""
+
+
+def outstanding(wallet, intent, status, reserve, sale):
+    return Outstanding(wallet=wallet, intent=intent, status=status, reserve=exact(reserve),
+                       **({"sale_shares":sale} if sale is not None else {}))
 
 
 class Directory(Strict):
@@ -625,9 +633,9 @@ class Provider:
     def attention(self,db,host=None):
         db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         instance = database_instance(db)
-        claim = db.execute("""SELECT i.wallet, i.id::text, i.status, i.reserve """+OUTSTANDING+" LIMIT 1",
+        claim = db.execute(OUTSTANDING+" LIMIT 1",
             (self.actor,instance)).fetchone()
-        item = Outstanding(wallet=claim[0],intent=claim[1],status=claim[2],reserve=exact(claim[3])) if claim else None
+        item = outstanding(*claim) if claim else None
         state, running = db.execute("""SELECT send_state,
             (SELECT count(*) FROM shadow_runs WHERE state->>'supervised'='true')
             + (SELECT count(*) FROM shadow_shared_accounts
@@ -642,10 +650,9 @@ class Provider:
 
     def obligations(self, db, scope):
         # Execution records are independent of installed read connections and survive removal.
-        rows = db.execute("""SELECT i.wallet, i.id::text, i.status, i.reserve """+OUTSTANDING+" LIMIT 65",
+        rows = db.execute(OUTSTANDING+" LIMIT 65",
                 (self.actor, scope.lifetime)).fetchall()
-        scope.outstanding = [Outstanding(wallet=w, intent=i, status=s, reserve=exact(r))
-                             for w,i,s,r in rows[:64]]
+        scope.outstanding = [outstanding(*row) for row in rows[:64]]
         scope.more_outstanding = len(rows)>64
 
     def restrict(self, db, subject, action, active):

@@ -27,7 +27,7 @@ function Terms({ order }: { order: OrderTerms }) {
         {order.unit === "shares" ? (
           <>
             Signed sale {order.signed} shares · Fee up to {order.fee} pUSD · {order.exit_reason} ·
-            Opening {order.opening}
+            Opening <code>{order.opening}</code>
           </>
         ) : (
           <>
@@ -42,7 +42,7 @@ function Terms({ order }: { order: OrderTerms }) {
             Leader {order.leader} · {order.source_ms && time(order.source_ms)} ·{" "}
           </>
         )}
-        Action {order.action}
+        Action <code>{order.action}</code>
       </p>
       {order.quote_fees && (
         <p className="text-muted-foreground tabular-nums">
@@ -52,7 +52,7 @@ function Terms({ order }: { order: OrderTerms }) {
         </p>
       )}
       <p className="text-muted-foreground">
-        Market {order.condition} · Quote {time(order.quote_ms)}
+        Market <code>{order.condition}</code> · Quote {time(order.quote_ms)}
       </p>
     </div>
   )
@@ -76,6 +76,9 @@ function Progress({ order }: { order: Extract<OrderTerms, { status: string }> })
         <p>
           Matched {decimal(matched)} of {order.signed} shares · Cancelled{" "}
           {decimal(exact(order.signed) - matched)} · Sold {decimal(settled)}.
+          {order.status === "closed" && settled < exact(order.signed) && (
+            <> {decimal(exact(order.signed) - settled)} shares remained in inventory at closure.</>
+          )}
         </p>
       )}
       {sale && !terminal && order.status !== "withheld" && (
@@ -795,7 +798,7 @@ export function Orders({ subject }: { subject: Subject }) {
             <p key={f.trade}>
               {f.kind === "fill" ? "Pending settlement" : f.kind} · {f.quantity} shares at {f.price}{" "}
               pUSD · Fee {f.fee} pUSD · {f.side === "SELL" ? "Net proceeds" : "Cost"} {f.cost} pUSD
-              · Order {f.venue_order} · Trade {f.trade}
+              · Order <code>{f.venue_order}</code> · Trade <code>{f.trade}</code>
             </p>
           ))}
           {!["reserved", "withheld"].includes(r.status) && (

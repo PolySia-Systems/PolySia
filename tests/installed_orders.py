@@ -200,6 +200,50 @@ def present_sales(app):
         marker.with_suffix(".ready").touch()
 
 
+def restored_sale(peer, subject, key):
+    """Replay the stopped synthetic wallet under its original installation and permissions."""
+    from polysia import execution_recovery as recovery
+    with connect() as db:
+        row = access.selected(peer, db, subject)
+        execution.restrict_connection(db, peer, subject, "stop", lambda: True)
+    ended = access.decide(peer, access.Decision(**subject.model_dump(), action="revoke", operation=row.operation))
+    assert ended.status == "revoked"
+    with connect() as db:
+        wallet = subject.wallet
+        grants = {ended.operation:(peer.actor, ended.model_dump())}
+        final = {name:[r for r in rows if r["wallet"]==wallet] for name,rows in recovery.ledger(db).items()}
+        before = execution.postings(db, wallet)
+        for table in ("execution_accounts", "execution_intents", "execution_events"):
+            db.execute(f"CREATE TEMP TABLE {table} (LIKE public.{table} INCLUDING ALL) ON COMMIT DROP")
+        db.execute("INSERT INTO execution_accounts SELECT * FROM public.execution_accounts WHERE wallet=%s",(wallet,))
+        for _ in range(2):
+            recovery.restore(db, subject.lifetime, 0, grants, final)
+            assert execution.postings(db, wallet) == before and recovery.ledger(db)==final
+            assert db.execute("SELECT status,reserve FROM execution_intents WHERE id=%s",(key,)).fetchone()==("closed",D(0))
+        return list(before[key].values())
+
+
+def verify_sales():
+    """Seal the synthetic grants and compare restored receipts with the browser's own intents."""
+    target()
+    for case, expected in (("S3", ("10", ".16933", "3.930670")), ("S5", ("8", ".13515", "3.124850"))):
+        receipt = json.loads(Path("/tmp/"+case+".json").read_text())
+        provider = SaleReader(receipt)
+        try:
+            key = receipt["intent"]
+            with connect() as db:
+                grant = access.directory(provider, db).accounts[0]
+                origin, = db.execute("SELECT lifetime::text FROM execution_accounts WHERE wallet=%s",
+                                     (grant.wallet,)).fetchone()
+            subject = access.Subject(lifetime=origin, session=grant.session, wallet=grant.wallet, revision=grant.revision)
+            fill, = restored_sale(provider.peer, subject, key)
+            assert fill["trade"] == receipt["trade"] and fill["venue_order"] == receipt["venue"]
+            assert tuple(D(fill[k]) for k in ("quantity","fee","cost")) == tuple(map(D, expected))
+            print(case, "one restored posting", *expected, flush=True)
+        finally:
+            provider.close()
+
+
 def seed():
     isolated()
     with connect() as db:

@@ -9483,6 +9483,11 @@
             "title": "Reserve",
             "type": "string"
           },
+          "sale_shares": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Sale Shares",
+            "type": "string"
+          },
           "status": {
             "enum": [
               "reserved",

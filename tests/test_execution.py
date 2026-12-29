@@ -288,6 +288,13 @@ class SignedOrder(TestCase):
         def replace(obj, name, **options):
             return self.enterContext(patch.object(obj, name, **options))
         replace(public_sdk, "public_client", return_value=client)
+        observe = public_books.immediate_market
+        rates = []
+        async def record_terms(*args):
+            market = await observe(*args)
+            rates.append(market["fee_rate"])
+            return market
+        replace(public_books, "immediate_market", side_effect=record_terms)
         route = replace(public_http, "restriction", return_value={"blocked": False})
         replace(operator, "connect")
         replace(operator, "database_instance", return_value=target)
@@ -315,10 +322,13 @@ class SignedOrder(TestCase):
                     market.trading.fee_schedule.rebate_rate = rebate
                 prompt.reset_mock()
                 client.get_market.reset_mock()
+                rates.clear()
                 with self.assertRaises(EOFError):
                     run_path(guided)
                 prompt.assert_called_once()
                 self.assertEqual(client.get_market.await_count, 2)
+                self.assertEqual([run.recovered_fee(dict(fee_rate=r), D(5), D(".4")) for r in rates],
+                                 [D(".084000"), D(".084000")])
             prompt.reset_mock()
             sources["second"].trading.fee_schedule.rate = None
             with self.assertRaisesRegex(SystemExit, "second outcome 2.*Missing taker rate"):
@@ -329,6 +339,7 @@ class SignedOrder(TestCase):
             with self.assertRaises(EOFError):
                 run_path(guided)
             prompt.assert_called_once()
+        self.assertEqual(run.pricing.fill_totals([dict(size="5", price="0.40")])[2], D(".020000"))
         route.return_value = {"blocked": True}
         prompt.reset_mock()
         with self.assertRaisesRegex(SystemExit, "Restricted execution route"):
@@ -413,6 +424,15 @@ class SignedOrder(TestCase):
             cash_min="1"), max_fee="1", reserve="76.74", order=dict(size="75.82", side="BUY", limit="0.999",
             time_in_force="IOC", book=dict(tick="0.001"), signed=dict(unit="pUSD", amount="75.74")))
         self.assertEqual(desk.original_shares(approval), D("75.81581"))
+        # A better price buys more than either share figure without spending the ceiling.
+        fill = dict(trade_id=ref(), size="76", price="0.996", fee="0.02119")
+        receipt = dict(cancelled=False, result=dict(status="FILLED", fills=[fill],
+            events=["OrderSubmitted", "OrderAccepted", "OrderFilled"]))
+        trades = run.native_fills(approval, receipt)
+        self.assertEqual(run.remaining_signed(approval, trades), D(".044"))
+        fill["size"] = "76.05"
+        with self.assertRaisesRegex(run.Withheld, "signed amount"):
+            run.native_fills(approval, receipt)
 
     def test_interrupted_scan_boundary_uses_last_complete_cutoff(self):
         from types import SimpleNamespace
@@ -440,40 +460,6 @@ class SignedOrder(TestCase):
                 else:
                     self.assertEqual(runner.scan(grant, {}, [], set(), False), {})
                     self.assertEqual((runner.coverage.status, runner.cutoff), ("current", now))
-
-    def test_refresh_rotates_after_an_unavailable_item_and_respects_shared_fence(self):
-        from types import SimpleNamespace
-        from unittest.mock import Mock, patch
-        from polysia import execution_session as session
-
-        runner = session.Session.__new__(session.Session)
-        runner.check, runner.stop = Mock(), Mock()
-        runner.last_recheck, runner.owner, runner.subject = None, SimpleNamespace(wallet="fixture"), object()
-        pending, attempts, posted = {"a", "b"}, [], []
-        def reconcile(peer, key):
-            attempts.append(key)
-            if attempts == ["a"]:
-                raise TimeoutError
-            pending.remove(key)
-            posted.append(key)
-        runner.reconcile = reconcile
-        def usage(db, wallet):
-            return [(k, None, "uncertain", 1, {}) for k in pending], {}
-        with (patch.object(session, "connect") as db, patch.object(session.host, "Host"),
-              patch.object(session.execution, "usage", side_effect=usage),
-              patch.object(session.orders, "deliver", side_effect=AssertionError("No resend"))):
-            db.return_value.__enter__.return_value.execute.return_value.fetchone.return_value = (False, False)
-            with self.assertRaises(TimeoutError):
-                runner.refresh()
-            self.assertTrue(runner.refresh())
-            self.assertEqual((attempts, posted, pending), (["a", "b"], ["b"], {"a"}))
-            self.assertTrue(runner.refresh())
-            self.assertEqual((attempts, posted, pending), (["a", "b", "a"], ["b", "a"], set()))
-            pending.update(("a", "b"))
-            runner.check.side_effect = run.Withheld("Access revoked")
-            with self.assertRaises(run.Withheld):
-                runner.refresh()
-            self.assertEqual(attempts, ["a", "b", "a"])
 
     def test_leader_coverage_advances_without_orders_and_fences_a_gap(self):
         from types import SimpleNamespace
@@ -1522,6 +1508,104 @@ class Execution(TestCase):
             self.assertEqual(peer.admissions,[key] if racing and sent else [])
             self.assertNotIn(key,desk.pending())
 
+    def test_refresh_rotates_after_an_unavailable_item_and_respects_shared_fence(self):
+        from contextlib import ExitStack, nullcontext
+        from types import SimpleNamespace
+        from unittest.mock import Mock, patch
+        from polymarket.models.clob.account import ClobTrade, OpenOrder
+        from polysia import execution_orders as desk, execution_session as session, read_limits
+        from tests.native_receiver import trade_event, CONDITION
+
+        peer = SpendReceiver()
+        self.addCleanup(self.cleanup, peer)
+        subject = peer.offer([])
+        grant = SimpleNamespace(wallet=subject.wallet, credentials=SimpleNamespace(key="fixture"))
+        peer._grant = lambda row: grant
+        keys = sorted([ref(), ref()])
+        venues, attempts, sends = {}, [], []
+        when = (START+240000)//1000
+        def admit(order, gate):
+            key = order["id"]
+            venue = "0x"+str(keys.index(key)+2)*64
+            venues[venue] = key
+            gate.authorize(order, key, order["size"], order["limit"], native_client=True)
+            gate.handoff(lambda: sends.append(key))
+            gate.acknowledge(key, CONDITION+"-8090.POLYMARKET", venue)
+
+        def inspect(subject, revision, venue, active, **kwargs):
+            key = venues[venue]
+            if measuring:
+                token = ref()
+                self.assertEqual(read_limits.admit(token, "book", True), 0)
+                attempts.append(key)
+                read_limits.finish(token, 504 if len(attempts)==1 else 200)
+                if len(attempts)==1:
+                    raise TimeoutError
+            row = OpenOrder.model_validate(dict(id=venue, market=CONDITION, maker_address=subject.wallet,
+                owner="fixture", asset_id="8090", side="BUY", price="0.50", original_size="4",
+                size_matched="4", order_type="FAK", created_at=when, expiration="0", status="MATCHED",
+                outcome="Yes", associate_trades=[key]))
+            wire = trade_event("fixture", subject.wallet, "BUY", venue, key, "4", "0.5")
+            wire.update(match_time=str(when), last_update=str(when+1))
+            positions = [SimpleNamespace(condition=CONDITION, archived=False, shares="4" if key==keys[0] else "8")]
+            return row, list(access.ledger.legs(ClobTrade.model_validate(wire), grant)), D("9.99"), positions
+
+        measuring = False
+        peer.inspect_order = inspect
+        for key in keys:
+            buy = peer.manual("4")
+            _, proof = run.review_immediate(peer, subject, buy, key)
+            run.review_immediate(peer, subject, buy, key, review=proof)
+            desk.deliver(peer, key, admit)
+            if key == keys[0]:
+                desk.reconcile(peer, subject, peer.grant.reference, key, provider=peer, active=lambda: True)
+                peer.owned = "4"
+        # Admit the originals in sequence. Reconstruct the two outstanding
+        # acknowledgements in disposable tables without weakening dispatch.
+        with connect() as db, ExitStack() as stack:
+            db.execute("CREATE TEMP TABLE read_policy AS SELECT * FROM public.read_policy")
+            db.execute("UPDATE read_policy SET traffic='{}'")
+            db.execute("CREATE TEMP TABLE execution_intents AS SELECT * FROM public.execution_intents WHERE wallet=%s",
+                       (subject.wallet,))
+            db.execute("""UPDATE execution_intents SET status='uncertain', reserve=(approved->>'reserve')::numeric""")
+            db.execute("CREATE TEMP TABLE execution_events (LIKE public.execution_events INCLUDING ALL)")
+            db.execute("""INSERT INTO execution_events(wallet,intent,reference,booked_at,evidence)
+                SELECT wallet,intent,reference,booked_at,evidence FROM public.execution_events WHERE wallet=%s
+                AND evidence->>'kind' IN ('provision','approved','dispatch','acknowledged') ORDER BY seq""",
+                (subject.wallet,))
+            for module in (session, run, desk, read_limits):
+                stack.enter_context(patch.object(module, "connect", return_value=nullcontext(db)))
+            host = stack.enter_context(patch.object(session.host, "Host")).return_value
+            host.receiver.return_value = peer
+            writer = peer.grant.route
+            stack.enter_context(patch.object(session.host, "writer_session", return_value=writer))
+            owner = access.selected(peer, db, subject)
+            proof = SimpleNamespace(installation=subject.lifetime, operation=owner.operation,
+                limit=SimpleNamespace(expires_ms=session.now()+60000, writer=writer))
+            stopped = session.Session(None, owner, proof, peer)
+            stopped.stop.set()
+            measuring = True
+            with self.assertRaises(run.Withheld):
+                stopped.refresh()
+            self.assertEqual(attempts, [])
+            runner = session.Session(None, owner, proof, peer)
+            runner.stop.wait = Mock()
+            with self.assertRaises(TimeoutError):
+                runner.refresh()
+            self.assertTrue(runner.refresh())
+            self.assertEqual([run.original(db, subject, k)[0] for k in keys], ["uncertain","closed"])
+            self.assertEqual(attempts, keys)
+            self.assertTrue(runner.refresh())
+            self.assertEqual([run.original(db, subject, k)[0] for k in keys], ["closed","closed"])
+            self.assertEqual(db.execute("""SELECT count(DISTINCT intent), count(*) FROM execution_events
+                WHERE evidence->>'kind'='settled'""").fetchone(), (2,2))
+            runner.stop.set()
+            with self.assertRaises(run.Withheld):
+                runner.refresh()
+            self.assertEqual(attempts, [*keys, keys[0]])
+            self.assertEqual(sends, keys)
+            self.assertEqual(db.execute("""SELECT traffic#>>'{routes,book,total_starts}' FROM read_policy""").fetchone(), ("3",))
+
     def test_native_scope_and_final_recheck(self):
         import json
         from pathlib import Path
@@ -1597,8 +1681,9 @@ class Execution(TestCase):
             reload()
         with connect() as db:
             self.assertEqual(run.original(db, subject, key)[0], "uncertain")
-        with self.assertRaises(run.Withheld):
-            run.review_immediate(peer, subject, sell, ref())
+        next_sale = run.manual_terms(approved).model_copy(update={"id": ref()})
+        with self.assertRaisesRegex(run.Withheld, "Unresolved wallet order"):
+            run.review_immediate(peer, subject, next_sale, ref())
         legs.extend(access.ledger.legs(ClobTrade.model_validate(wire), grant))
         reload()
         reload()
@@ -1620,6 +1705,13 @@ class Execution(TestCase):
         self.assertEqual(D(approved["order"]["signed"]["amount"])-D(fill["quantity"]), 2 if case=="S5" else 0)
         self.assertNotIn(key, desk.pending())
         if case == "S3" and lost:
+            from copy import deepcopy
+            altered = deepcopy(events)
+            for event in altered:
+                if event["kind"] in ("fill", "settled"):
+                    event["components"][0]["order"] = "0x" + "e"*64
+            with self.assertRaisesRegex(ValueError, "Incomplete recovered execution"):
+                recovery.commitment(item, altered, {})
             # A temporary loss of the breakdown cannot erase prior evidence.
             original = legs[0]
             legs[0] = original.model_copy()

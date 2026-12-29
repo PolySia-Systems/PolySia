@@ -147,7 +147,9 @@ def commitment(row, events, venues):
     require(native is not None and (latest or not fills), "Missing native or order receipt.")
     terminal = latest and latest["terminal"]
     if binding and binding.result.recovered:
-        require(terminal and set(transactions)==set(native) and all(f["kind"]=="settled" for f in fills.values()),
+        require(terminal and set(transactions)==set(native) and all(f["kind"]=="settled" for f in fills.values())
+                and all(not f.components or orders.access.ledger.compatible_components(
+                        fills[f.trade_id], order["asset"], f.components) for f in binding.result.fills),
                 "Incomplete recovered execution")
     require(not latest or (all(f["venue_order"] == latest["venue_order"] for f in fills.values())
             and D(latest["cumulative"]) == sum(D(f["quantity"]) for f in fills.values())),
