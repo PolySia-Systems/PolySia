@@ -107,8 +107,9 @@ def present_text(stream, text):
 
 
 class Terminal:
-    def __init__(self, project):
+    def __init__(self, project, *, install=False):
         self.project = project
+        self.install = install
         self.completed = []
         self.current = None
         self.start = monotonic()
@@ -123,7 +124,8 @@ class Terminal:
         self.current = title
         started = monotonic()
         done = Event()
-        redraw = interactive() and "NO_COLOR" not in os.environ
+        # Other operations can print a review or a confirmation during a phase.
+        redraw = self.install and interactive() and "NO_COLOR" not in os.environ
         width = shutil.get_terminal_size().columns
         compact = self.workspace and width < 78
         if compact:
@@ -190,7 +192,7 @@ class Terminal:
 def terminal(project, *, install=False):
     # The privileged bootstrap and updater carry ops.py without optional UI modules.
     if install or (interactive() and getattr(os, "geteuid", lambda: 0)() != 0):
-        return Terminal(project)
+        return Terminal(project, install=install)
     return None
 
 
@@ -263,6 +265,7 @@ def initializer_failure(project, tail):
     # Only the initializer's finite messages can reach the terminal. Compose may
     # include provider text, paths or arbitrary container output on the same stream.
     lines = bytes(tail).splitlines()
+    logs = f"docker compose --project-name {project} logs --tail 60 db"
     for line in reversed(lines):
         match = re.fullmatch(rb"Database operation failed \(([0-9A-Z]{5}|connection)\)\. Check service status and retry\.", line)
         if match:
@@ -274,15 +277,15 @@ def initializer_failure(project, tail):
                         "-c \"SELECT pid, mode FROM pg_locks WHERE relation = 'public.schema_metadata'::regclass "
                         "AND granted AND mode = 'AccessExclusiveLock'\"")
             cause = "Database connection failed" if state == "connection" else f"Database initialization failed (SQLSTATE {state})"
-            return f"{cause}. Inspect the database with docker compose --project-name {project} logs --tail 60 db."
+            return f"{cause}. Inspect the database logs.\n{logs}"
         if line == b"Unsupported or incomplete workspace. Check the matching release and recovery tools.":
             return ("The installed storage schema is incompatible with this release. Preserve the existing "
                     "workspace and use its matching release or a verified backup and the recovery guide.")
         if line in (b"Workspace update in progress. Retry after Operations verifies the release.",
                     b"Workspace update recovery in progress. Check Operations."):
             return "A release update holds the workspace. Check Software update in Operations before retrying."
-    return (f"The storage initializer exited without a recognized diagnostic. Inspect the database with "
-            f"docker compose --project-name {project} logs --tail 60 db and verify the installed schema.")
+    return ("The storage initializer exited without a recognized diagnostic. "
+            f"Inspect the database logs and verify the installed schema.\n{logs}")
 
 
 def application(project, image, *, quiet=False, stderr=None):

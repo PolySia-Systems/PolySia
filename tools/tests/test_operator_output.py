@@ -347,6 +347,7 @@ class OperatorContract(unittest.TestCase):
     def test_interactive_install_shares_safe_initializer_diagnostics_across_roles(self):
         cases = (
             ("Database operation failed (57014). Check service status and retry.", "SQLSTATE 57014"),
+            ("Database operation failed (connection). Check service status and retry.", "Database connection failed"),
             ("Unsupported or incomplete workspace. Check the matching release and recovery tools.",
              "Preserve the existing workspace"),
             ("Workspace update in progress. Retry after Operations verifies the release.",
@@ -362,7 +363,7 @@ class OperatorContract(unittest.TestCase):
                 command = [sys.executable, "-c", child, diagnostic, str(code)]
                 with (self.subTest(uid=uid, diagnostic=diagnostic, stream=stream),
                       redirect_stdout(stream()) as out, redirect_stderr(stream()) as err, child_output() as raw,
-                      patch.dict(os.environ, {"TERM": "xterm", "NO_COLOR": "1"}, clear=True),
+                      patch.dict(os.environ, {"TERM": "xterm", "NO_COLOR": "1", "COLUMNS": "40"}, clear=True),
                       patch.object(os, "geteuid", create=True, return_value=uid),
                       patch("ops.check_install", return_value="a"*40), patch("workspace.preflight", return_value="image"),
                       patch("ops.compose", return_value="nobody"), patch("workspace.one_off", return_value=nullcontext(command)) as init,
@@ -378,6 +379,8 @@ class OperatorContract(unittest.TestCase):
                         if "57014" in guidance:
                             command = ops.initializer_failure("example", diagnostic.encode()).splitlines()[1]
                             self.assertIn(command, err.getvalue().splitlines())
+                        elif diagnostic.startswith(("Database", "Unknown")):
+                            self.assertIn("docker compose --project-name example logs --tail 60 db", err.getvalue().splitlines())
                         self.assertEqual(out.getvalue(), "")
                         provision.assert_not_called()
                         start.assert_not_called()
@@ -407,6 +410,15 @@ class OperatorContract(unittest.TestCase):
             self.assertIn("a" * 40, "".join(text.split()))
             self.assertNotIn("\x1b", text)
             self.assertNotIn("\u202e", text)
+
+    def test_shutdown_review_keeps_its_own_line_on_a_shared_terminal(self):
+        stream = Console()
+        with (redirect_stdout(stream), redirect_stderr(stream), patch.dict(os.environ, {"TERM": "xterm"}, clear=True),
+              patch.object(os, "geteuid", create=True, return_value=1000)):
+            with ops.phase(ops.terminal("example"), "Check shutdown and retained hold"):
+                ops.present("Review", "Target example")
+        self.assertIn("Review  Target example", stream.getvalue().splitlines())
+        self.assertNotIn("\r", stream.getvalue())
 
     def test_returning_start_reports_observed_identity_and_failure_without_retry(self):
         ready = dict(READY, release={"source_revision": "a" * 40})

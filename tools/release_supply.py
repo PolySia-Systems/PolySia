@@ -261,13 +261,22 @@ def select_source(source, target, *, operator=False):
 
 def install_selected(directory, env, image):
     """Leave the workspace result to the child and route-specific recovery to its caller."""
+    from ops import present
     command = [sys.executable, "-B", str(directory/"tools/ops.py"), "install", "--image-id", image]
-    try:
-        result = subprocess.run(command, cwd=directory, env=env).returncode
-    except KeyboardInterrupt:
-        # A foreground Ctrl+C also reaches the parent waiting for ops.py.
-        return 130
-    return 130 if result == -signal.SIGINT else result
+    with subprocess.Popen(command, cwd=directory, env=env) as child:
+        try:
+            result = child.wait()
+            if result != -signal.SIGINT:
+                return result
+        except KeyboardInterrupt:
+            # Ctrl+C reaches both processes. Give ops.py time to clean up and report.
+            try:
+                if child.wait(timeout=5) == 130:
+                    return 130
+            except (subprocess.TimeoutExpired, KeyboardInterrupt):
+                child.kill()
+    present("Interrupted", "Workspace setup was interrupted. Completion is unconfirmed.", stream=sys.stderr)
+    return 130
 
 
 def install_candidate(bundle, evidence, evidence_digest, destination, project, port):
@@ -411,7 +420,7 @@ def install_published(tag, bootstrap, project, port, *, run=command):
     """Acquire an immutable official release, then delegate to its normal stable install."""
     import workspace
     from ops import InstallError, check_host, finish_stable, phase, present, stable_host, terminal
-    from release_update import write_json
+    from release_update import sync_directory, write_json
 
     check_host()
     stable_host(project)
@@ -422,6 +431,8 @@ def install_published(tag, bootstrap, project, port, *, run=command):
         operator_parent(workspace.INSTALLATIONS)
         with phase(view, "Verify immutable release metadata"):
             head = latest(run, tag)
+        retry = (f"Inspect status first. After repair, export POLYSIA_RELEASE_TAG={tag} "
+                 "and repeat the original install with the same project and ports.")
         with workspace.claim("published-" + project):
             with tempfile.TemporaryDirectory(dir=workspace.INSTALLATIONS) as scratch:
                 temp = Path(scratch)
@@ -438,6 +449,13 @@ def install_published(tag, bootstrap, project, port, *, run=command):
                         select_source(source, target, operator=True)
                     env = dict(os.environ, POLYSIA_PROJECT=project, POLYSIA_PORT=str(port))
                     if record and record["complete"]:
+                        # A previous write may have renamed the marker but failed its directory sync.
+                        try:
+                            sync_directory(root)
+                        except OSError:
+                            present("Partial", "Could not confirm the completion record. Check host storage.", stream=sys.stderr)
+                            present("Retry", retry, stream=sys.stderr)
+                            return 1
                         present("Check", "Already installed. Reading status only. No services restarted.", stream=sys.stderr)
                         return subprocess.run([sys.executable, "-B", str(target/"tools/ops.py"), "status"],
                                               cwd=target, env=env).returncode
@@ -470,8 +488,7 @@ def install_published(tag, bootstrap, project, port, *, run=command):
             if not result:
                 result = finish_stable(project, port, target, record=complete)
             if result:
-                present("Retry", f"Inspect status first. After repair, export POLYSIA_RELEASE_TAG={tag} "
-                        "and repeat the original install with the same project and ports.", stream=sys.stderr)
+                present("Retry", retry, stream=sys.stderr)
             return result
     except (OSError, KeyError, TypeError, ValueError, tarfile.TarError, subprocess.SubprocessError) as exc:
         raise InstallError("Official release installation could not be verified. Check the release, host and selected workspace; retry the same tag. Do not remove existing storage.") from exc

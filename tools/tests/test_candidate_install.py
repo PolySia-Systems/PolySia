@@ -11,7 +11,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
-from unittest.mock import ANY, patch
+from unittest.mock import ANY, MagicMock, patch
 from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -61,6 +61,12 @@ class CandidateHandoff(unittest.TestCase):
         for target in ("ops.check_host", "workspace.local_docker", "workspace.claim"):
             mocked(target)
         self.load = mocked("subprocess.run", return_value=subprocess.CompletedProcess([], 0))
+        def selected(*args, **kwargs):
+            # Record image load, child launches and status in one ordered command history.
+            process = MagicMock()
+            process.__enter__.return_value.wait.return_value = self.load(*args, **kwargs).returncode
+            return process
+        mocked("subprocess.Popen", side_effect=selected)
         self.inspect = mocked("workspace.inspect", return_value={"Id":IMAGE})
         self.verify = mocked("workspace.verify_image")
 
@@ -103,12 +109,15 @@ class CandidateHandoff(unittest.TestCase):
     def test_foreground_interrupt_preserves_each_route_without_completing_setup(self):
         self.published_fixture()
         for install, repair in ((self.install, "approved archives"), (self.published_install, "POLYSIA_RELEASE_TAG=v0.2.19")):
-            for interruption in (KeyboardInterrupt, subprocess.CompletedProcess([], -2)):
-                self.load.side_effect = [interruption]
-                with redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err:
+            for replies in ([-2], [KeyboardInterrupt, 130], [KeyboardInterrupt, subprocess.TimeoutExpired([], 5)]):
+                with patch("subprocess.Popen") as launch, redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err:
+                    child = launch.return_value.__enter__.return_value
+                    child.wait.side_effect = replies
                     self.assertEqual(install(), 130)
                     self.assertIn(repair, err.getvalue())
                     self.assertEqual(out.getvalue(), "")
+                    self.assertEqual(err.getvalue().count("Interrupted"), 0 if replies[-1] == 130 else 1)
+                    self.assertEqual(child.kill.called, isinstance(replies[-1], subprocess.TimeoutExpired))
         self.enable.assert_not_called()
         self.assertFalse(json.loads((self.host/PROJECT/"published-install.json").read_bytes())["complete"])
 
@@ -325,6 +334,33 @@ class CandidateHandoff(unittest.TestCase):
             self.assertNotIn("Ready", out.getvalue())
             self.assertNotIn("/5", err.getvalue())
         self.assertEqual(self.enable.call_count, 3)
+
+    def test_visible_completion_after_failed_sync_needs_durable_confirmation_without_restart(self):
+        import release_update
+        target = self.published_fixture()
+        marker = self.host/PROJECT/"published-install.json"
+        sync = release_update.sync_directory
+
+        def fail_after_rename(directory):
+            if json.loads(marker.read_bytes())["complete"]:
+                raise OSError("private storage detail")
+            sync(directory)
+
+        with (patch.object(release_update, "sync_directory", side_effect=fail_after_rename),
+              redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err):
+            self.assertEqual(self.published_install(), 1)
+            self.assertTrue(json.loads(marker.read_bytes())["complete"])
+            self.assertEqual(self.published_install(), 1)
+            self.assertEqual(err.getvalue().count("Partial"), 2)
+            self.assertNotIn("Already installed", err.getvalue())
+            self.assertNotIn("private storage detail", err.getvalue())
+            self.assertEqual(out.getvalue(), "")
+            self.assertEqual(self.load.call_count, 1)
+        with patch.object(release_update, "sync_directory", wraps=sync) as confirmed:
+            self.assertEqual(self.published_install(), 0)
+            confirmed.assert_called_once_with(marker.parent)
+        self.check_child(target, "status")
+        self.enable.assert_called_once_with(PROJECT, "18765", target)
 
     def test_published_rejects_untrusted_bootstrap_before_installation(self):
         target = self.published_fixture()
