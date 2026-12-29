@@ -68,6 +68,7 @@ class CoverageChanges(unittest.TestCase):
             helper.unlink()
             self.assertEqual({key[0] for key, *_ in changes(baseline, inventory(root))},
                              {"tests/host/verify-target.js", "tests/host/verify-target.test.js"})
+            self.assertIn(("tests/host/verify-target.js", "validate"), baseline)
             current.write_text(source)
             before = host_cases(root)
             kept = ("tests/host/verify-target.test.js", "kept")

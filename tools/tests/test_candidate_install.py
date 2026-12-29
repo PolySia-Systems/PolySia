@@ -239,7 +239,7 @@ class CandidateHandoff(unittest.TestCase):
 
     def test_published_interrupted_install_does_not_enable_agent_and_can_retry(self):
         target = self.published_fixture()
-        self.load.side_effect = [subprocess.CompletedProcess([], code) for code in (130, 0, 0, 0)]
+        self.load.side_effect = [subprocess.CompletedProcess([], code) for code in (130, 0)]
         self.enable.side_effect = [1, 0]
         marker = self.host/PROJECT/"published-install.json"
         self.assertEqual(self.published_install(), 130)
@@ -250,8 +250,27 @@ class CandidateHandoff(unittest.TestCase):
         self.check_child(target, "install", "--image-id", IMAGE)
         self.enable.assert_called_once_with(PROJECT, "18765", target)
         self.assertIs(json.loads(marker.read_bytes())["complete"], False)
+
+        def selected(project, action, port, *, observed, candidate_image):
+            self.assertEqual((project, action, port, candidate_image), (PROJECT, "setup", "18765", IMAGE))
+            observed.update({name: {"State": {"Running": True, "Health": {"Status": "healthy"}}}
+                             for name in ("db", "app", "shadow-worker")})
+            return IMAGE
+
+        def retry(args, *, cwd, env):
+            with patch.dict(os.environ, env, clear=True), patch("ops.check_install", return_value=REVISION), \
+                    patch("workspace.preflight", side_effect=selected), patch("ops.compose", return_value="nobody"), \
+                    patch("ops.status", return_value=dict(ready=True, release={"source_revision": REVISION})), \
+                    patch("ops.application") as initialize:
+                state = ops.setup(env["POLYSIA_PROJECT"], install=True, image_id=args[-1])
+                self.assertEqual(state, (REVISION, IMAGE, True))
+                initialize.assert_not_called()
+            return subprocess.CompletedProcess(args, 0)
+
+        self.load.side_effect = retry
         self.assertEqual(self.published_install(), 0)
         self.check_child(target, "install", "--image-id", IMAGE)
+        self.load.side_effect = self.enable.side_effect = None
         self.assertEqual(self.enable.call_count, 2)
         self.enable.assert_called_with(PROJECT, "18765", target)
         self.assertIs(json.loads(marker.read_bytes())["complete"], True)
