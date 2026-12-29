@@ -135,7 +135,9 @@ Checksum failure: retrieve verified copy. Rejected import rolls back and removes
 
 ## Install the stable channel
 
-Use an independently trusted, root-controlled systemd host with GitHub CLI supporting `gh release verify` and `gh release verify-asset`. For the first private installation, verify the revision, image digest, storage generation and source from the maintainer's protected receipt. Place the matching archive in `/opt/<project>/releases/<revision>` and select that directory with the root-owned `/opt/<project>/current` symlink. Start in the selected directory with the chosen project and loopback port. The operator must trust these initial tools before running privileged commands.
+For a fresh workspace from an approved published release, use [Install an official release](../README.md#install-an-official-release). This selects the authenticated source and image under the protected `/opt/<project>/current` layout and enables the existing agent. It refuses to replace a different selected release. Do not use it to update existing installations.
+
+For a private engineering installation without a published release, use an independently trusted, root-controlled systemd host with GitHub CLI supporting `gh release verify` and `gh release verify-asset`. Verify the revision, image digest, storage generation and source from the maintainer's protected receipt. Place the matching archive in `/opt/<project>/releases/<revision>` and select that directory with the root-owned `/opt/<project>/current` symlink. Start in the selected directory with the chosen project and loopback port. This manual engineering path can build the application; the operator must trust the initial tools before running privileged commands.
 
 ```sh
 export POLYSIA_PROJECT=polysia-dev POLYSIA_PORT=18765
@@ -149,11 +151,19 @@ Save edits and verify obligations first. Confirm the named version once. Closing
 
 For private rehearsal or subsequent approved promotion, preserve the original candidate and release-receipt ZIP files before CI expiry. Verify their identity using the trusted workflow run, tree, required checks and artifact digests. From the trusted source, prepare local files with the following command.
 
+For the first official release (no earlier compatible release), prepare the same four assets without inventing an update predecessor:
+
+```sh
+python3 tools/release_supply.py "$BUNDLE" "$RECEIPT" "$RECEIPT_SHA256" --initial "$NEW_DIRECTORY"
+```
+
+For a compatible application-only update:
+
 ```sh
 python3 tools/release_supply.py "$BUNDLE" "$RECEIPT" "$RECEIPT_SHA256" "$PREVIOUS_RELEASE" "$NEW_DIRECTORY"
 ```
 
-Use a `sha256:` prefix on the receipt ZIP digest and a prior release directory named by its full revision. The four outputs are the manifest, original source tar, compressed image and CI receipt. The host checks the repository, immutable tag, asset attestations, version, source, image, inputs and compatibility before offering a switch. Preparation grants no publication or rollback authority. A controlled origin cannot qualify actual GitHub attestations.
+Use a `sha256:` prefix on the receipt ZIP digest and, for an update, a prior release directory named by its full revision. The four outputs are the manifest, original source tar, compressed image and CI receipt. An initial-install manifest has no predecessor and cannot authorize an application-only update. When separately authorized to publish, target the exact 40-character commit SHA from the qualified source, not a branch name; the immutable release must identify that SHA and version. The host checks the repository, immutable tag, asset attestations, version, source, image, inputs and compatibility before offering a switch. Preparation grants no publication or rollback authority. A controlled origin cannot qualify actual GitHub attestations.
 
 ## Apply an operator-staged application update
 

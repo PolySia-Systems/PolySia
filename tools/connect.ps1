@@ -10,6 +10,10 @@ param(
     [int] $Port = 18765,
     [ValidatePattern('^[0-9a-f]{32}$')]
     [string] $Installation,
+    # Shell-safe, absolute Linux path as used by the verified host installation.
+    # Omit for the existing protected current-release selection.
+    [ValidatePattern('\A/(?:[A-Za-z0-9_-][A-Za-z0-9._-]*/)*[A-Za-z0-9_-][A-Za-z0-9._-]*\z')]
+    [string] $ReleaseDirectory,
     [switch] $CreateShortcut,
     [switch] $Monitoring,
     [switch] $VerifyOnly
@@ -21,6 +25,8 @@ $ssh = (Get-Command ssh.exe -CommandType Application -ErrorAction Stop).Source
 $common = @('-o','StrictHostKeyChecking=yes','-o','ForwardAgent=no','-o','BatchMode=yes',
     '-o','ConnectTimeout=10','-o','ServerAliveInterval=20','-o','ServerAliveCountMax=3')
 $origin = "http://127.0.0.1:$Port"
+$release = if ($ReleaseDirectory) { $ReleaseDirectory } else { "/opt/$Project/current" }
+$operator = "$release/tools/ops.py"
 $script:Revision = $script:ProfileName = $null
 
 function Get-WorkspaceIdentity {
@@ -89,7 +95,7 @@ try {
             "This can resume supervised simulations. Live stays disabled. Choose No to leave services unchanged.",
             'Recover private access', 'YesNo', 'Warning', 'Button2')
         if ($choice -ne 'Yes') { return }
-        $command = "cd /opt/$Project/current && POLYSIA_PROJECT=$Project POLYSIA_PORT=$Port python3 tools/ops.py start --installation $Installation"
+        $command = "POLYSIA_PROJECT=$Project POLYSIA_PORT=$Port python3 -B $operator start --installation $Installation"
         & $ssh @common -o ClearAllForwardings=yes $Server $command
         if ($LASTEXITCODE -ne 0 -or $tunnel.HasExited) {
             throw 'Start unconfirmed. Check Operations or the protected host status before retrying.'
@@ -101,7 +107,7 @@ try {
     }
     if ($VerifyOnly) {
         if ($Project -cmatch '\A[a-z0-9][a-z0-9_-]{0,40}\z') {
-            & $ssh @common -o ClearAllForwardings=yes $Server env "POLYSIA_PROJECT=$Project" "POLYSIA_PORT=$Port" python3 "/opt/$Project/current/tools/ops.py" observe $target *> $null
+            & $ssh @common -o ClearAllForwardings=yes $Server env "POLYSIA_PROJECT=$Project" "POLYSIA_PORT=$Port" python3 -B $operator observe $target *> $null
             if ($LASTEXITCODE -ne 0) { throw 'Private host observation failed.' }
         }
         Write-Output "Verified private workspace $($target.Substring(24)). No owner code issued."
@@ -115,6 +121,7 @@ try {
             $shortcut.TargetPath = (Get-Process -Id $PID).Path
             $shortcut.Arguments = '-NoProfile -WindowStyle Hidden -File "' + $PSCommandPath +
                 '" -Server ' + $Server + ' -Project ' + $Project + ' -Port ' + $Port + ' -Installation ' + $target
+            if ($ReleaseDirectory) { $shortcut.Arguments += ' -ReleaseDirectory ' + $ReleaseDirectory }
             if ($Monitoring) { $shortcut.Arguments += ' -Monitoring' }
             $shortcut.Save()
         }
@@ -125,7 +132,7 @@ try {
         }
         if ($Project -cmatch '\A[a-z0-9][a-z0-9_-]{0,40}\z') {
             # Host facts are optional and cannot prevent sign-in.
-            & $ssh @common -o ClearAllForwardings=yes $Server env "POLYSIA_PROJECT=$Project" "POLYSIA_PORT=$Port" python3 "/opt/$Project/current/tools/ops.py" observe $target *> $null
+            & $ssh @common -o ClearAllForwardings=yes $Server env "POLYSIA_PROJECT=$Project" "POLYSIA_PORT=$Port" python3 -B $operator observe $target *> $null
         }
         $issued = & $ssh @common -o ClearAllForwardings=yes $Server docker exec "$Project-app-1" python -m polysia.api.owner issue
         if ($LASTEXITCODE -ne 0 -or $issued -isnot [string] -or $issued -cnotmatch "^$target ([0-9a-f]{16})$") {
@@ -160,7 +167,7 @@ try {
                     continue
                 }
                 $guide = $common + @('-tt','-o','ClearAllForwardings=yes',$Server,'env',
-                    "POLYSIA_PROJECT=$Project","POLYSIA_PORT=$Port",'python3',"/opt/$Project/current/tools/ops.py",
+                    "POLYSIA_PROJECT=$Project","POLYSIA_PORT=$Port",'python3','-B',$operator,
                     'execution','guide',$target,$script:Revision,$script:ProfileName)
                 $result = Start-Process -FilePath $ssh -ArgumentList $guide -WindowStyle Normal -PassThru -Wait
                 $message = if ($result.ExitCode -eq 0) {

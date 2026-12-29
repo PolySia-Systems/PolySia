@@ -35,7 +35,55 @@ For an isolated component check: `npm --prefix frontend run required -- selected
 
 ## Quick Install
 
-Use a trusted Git archive of a qualified revision on Linux x86_64, host Python 3.10+, Docker Engine with Compose and operator access. Choose an unused project, volumes and loopback ports. A populated workspace requires its [matching release and recovery tools](docs/recovery.md#match-the-release-before-recovery).
+Use Linux x86_64, host Python 3.10+, Docker Engine with Compose and operator access. Choose an unused project, volumes and loopback ports. A populated workspace requires its [matching release and recovery tools](docs/recovery.md#match-the-release-before-recovery).
+
+### Install an official release
+
+This route becomes available after an approved immutable stable release is published. On the supported server use a root shell, systemd and an authenticated GitHub CLI with `gh release verify` and `gh release verify-asset` available to the root account and installed agent. Paste this single command. It authenticates the selected stable release before executing any project code; it does not run code directly from a mutable branch.
+
+```sh
+(
+  set -eu
+  umask 077
+  repo=github.com/PolySia-Systems/PolySia
+  tag=${POLYSIA_RELEASE_TAG:-$(gh release view --repo "$repo" --json tagName --jq .tagName)}
+  test "$(printf '%s\n' "$tag" | wc -l)" -eq 1
+  printf '%s\n' "$tag" | grep -Ex 'v(0|[1-9][0-9]{0,5})(\.(0|[1-9][0-9]{0,5})){2}'
+  asset=$(gh api --hostname github.com "repos/PolySia-Systems/PolySia/releases/tags/$tag" --jq '
+    select(.immutable == true and .draft == false and .prerelease == false and (.target_commitish | test("^[0-9a-f]{40}$")))
+    | . as $release
+    | [.assets[] | select(.name == "source.tar" and .state == "uploaded" and .size > 0 and .size <= 134217728 and (.digest | test("^sha256:[0-9a-f]{64}$")))]
+    | select(length == 1) | [$release.tag_name, .[0].size, .[0].digest] | @tsv')
+  set -f; set -- $asset; set +f
+  test "$#" -eq 3 && test "$1" = "$tag" || { echo 'No eligible immutable stable release.' >&2; exit 1; }
+  gh release verify "$tag" --repo "$repo"
+  work=$(mktemp -d)
+  trap 'rm -rf -- "$work"' EXIT
+  gh release download "$tag" --repo "$repo" --pattern source.tar --dir "$work"
+  gh release verify-asset "$tag" "$work/source.tar" --repo "$repo"
+  test "$(wc -c < "$work/source.tar")" -eq "$2"
+  test "sha256:$(sha256sum "$work/source.tar" | cut -d ' ' -f1)" = "$3"
+  tar --no-same-owner --no-same-permissions -xf "$work/source.tar" -C "$work" tools/ops.py tools/workspace.py tools/release_supply.py tools/release_update.py
+  umask 022
+  python3 -B "$work/tools/ops.py" install --published "$tag" "$work/source.tar"
+)
+```
+
+It verifies the release evidence and exact application image, starts the private Shadow workspace at `/opt/polysia-dev/current`, and enables the existing stable discovery agent. It never builds the application or adopts a previously selected private installation. Set `POLYSIA_PROJECT` and `POLYSIA_PORT` before running if the defaults are already in use; for an interrupted install (including a monitoring repair), set `POLYSIA_RELEASE_TAG` to the same printed tag and repeat. Once completed, repeating the command only reads status, never restarts intentionally stopped services or replaces the selected release. The authenticated source archive is reused, and an already verified local image is not downloaded again. PostgreSQL and monitoring still use their pinned dependencies. Continue with [Connect and verify](#connect-and-verify). No installation authorizes funded use.
+
+### Install a qualified candidate
+
+For private qualification, use the trusted operator tools and the **original candidate and release-receipt ZIP files from the same successful CI run**. Obtain the receipt ZIP's SHA-256 independently from that run's artifact metadata, not from an unverified download. Select a candidate containing this install path. Choose a new release directory under an existing, operator-owned path that other users cannot modify. Use the shell-safe absolute path described under [Connect and verify](#connect-and-verify) so the private shortcut can use the same release.
+
+```sh
+python3 tools/ops.py install --candidate candidate.zip release-receipt.zip sha256:RECEIPT_SHA256 "$HOME/polysia-release"
+```
+
+The command verifies the archives, selects the exact source and imports the tested application image before using the normal installation workflow. It never falls back to building the application. PostgreSQL and the private monitoring companion still use their pinned dependencies (the companion may assemble its own Grafana image). Repeat the same command with the same project, ports, archives and directory after an interruption. Verified partial setup resumes without removing product containers or data; an unverified or nonempty orphaned product volume, incomplete PostgreSQL data directory, different source or image is refused. Inspect a held installation rather than deleting its storage.
+
+Enter the selected release directory for subsequent operator commands; continue with [Connect and verify](#connect-and-verify). This path does not publish a release or enable stable-channel updates or Live.
+
+### Build a development release
 
 ```sh
 python3 tools/ops.py install
@@ -53,9 +101,11 @@ In the authorized laptop PowerShell checkout:
 .\tools\connect.ps1 -Server YOUR_SSH_ALIAS -CreateShortcut
 ```
 
+For a private candidate outside the protected `/opt/PROJECT/current` selection, include `-ReleaseDirectory /home/OPERATOR/polysia-release` using the exact absolute Linux release directory (letters, digits, dot, underscore and hyphen in path segments, starting with a letter, digit, underscore or hyphen). Use the installation's project and port if nondefault. The shortcut remembers this path for stopped-workspace recovery and host operations; omit it for the protected current-release selection. Remove an incorrect desktop shortcut and use `-CreateShortcut` to recreate it.
+
 Use an SSH host you have independently verified. Match the workspace suffix in the private window before entering the two-minute owner code. The desktop shortcut remembers the installation and opens a new connection without storing credentials. Keep the connection window open. Choose **No** for another sign-in or sign out in the browser and choose **Cancel** to disconnect. Use `-Monitoring` to also forward the next port for private monitoring. A busy port or changed installation requires verification before you continue.
 
-On a separately approved installation with the selected release at `/opt/PROJECT/current`, **Yes** prepares a signing offer. Use the private prompt to enter the connected wallet, actions, market slug, outcome number, shared limits and duration. Compare the workspace, owner, wallet, instruments and ceilings. Enter the signing key only at the hidden prompt after confirming the wallet suffix. Check the offer and exact expiry in Builder and approve separately. If unavailable, check for an existing offer before asking the operator to verify the release and worker. Preparing an offer cannot place an order. Shadow remains the default.
+On a separately approved installation using its verified selected release, **Yes** prepares a signing offer. Use the private prompt to enter the connected wallet, actions, market slug, outcome number, shared limits and duration. Compare the workspace, owner, wallet, instruments and ceilings. Enter the signing key only at the hidden prompt after confirming the wallet suffix. Check the offer and exact expiry in Builder and approve separately. If unavailable, check for an existing offer before asking the operator to verify the release and worker. Preparing an offer cannot place an order. Shadow remains the default.
 
 On the protected installation console, `python3 tools/ops.py owner issue` gives one sign-in code. Use `python3 tools/ops.py owner revoke` to invalidate outstanding codes and workspace sessions. These commands do not change provider permissions or stop background work. Browser access ends on reload or after an hour. Use a fresh code before connecting an account.
 

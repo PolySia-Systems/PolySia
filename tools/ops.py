@@ -1,4 +1,4 @@
-"""Operate the loopback PolySia development stack with Docker Compose."""
+"""Install and operate the loopback PolySia workspace with Docker Compose."""
 
 import argparse
 from contextlib import contextmanager, nullcontext
@@ -110,9 +110,9 @@ def compose_args(project, directory, *overrides):
     return [*args, "--project-name", project]
 
 
-def compose(project, *args, capture=False, timeout=180, quiet=False, stderr=None):
+def compose(project, *args, capture=False, timeout=180, quiet=False, stderr=None, overrides=()):
     result = subprocess.run(
-        [*compose_args(project, ROOT), *args],
+        [*compose_args(project, ROOT, *overrides), *args],
         cwd=ROOT, timeout=timeout, check=True, stdout=subprocess.PIPE if capture else (subprocess.DEVNULL if quiet else sys.stderr),
         stderr=stderr if stderr is not None else (subprocess.DEVNULL if quiet else None),
         text=True,
@@ -127,14 +127,28 @@ def application(project, image, *, quiet=False, stderr=None):
                        stdout=subprocess.DEVNULL if quiet else sys.stderr, stderr=stderr)
 
 
-def setup(project, view=None, *, install=False):
-    from workspace import preflight
+def setup(project, view=None, *, install=False, image_id=None):
+    from workspace import IMAGE, docker, preflight, verify_image
     port = os.getenv("POLYSIA_PORT", "18765")
     services = {}
     with phase(view, "Check host and release ownership"):
         revision = check_install(project, port)
-        image = preflight(project, "setup", port, observed=services)
+        candidate = {"candidate_image": image_id} if image_id is not None else {}
+        image = preflight(project, "setup", port, observed=services, **candidate)
     expected = os.getenv("POLYSIA_TEST_PRELOADED_IMAGE")
+    if image_id is not None:
+        if (not re.fullmatch(IMAGE, image_id) or expected and expected != image_id
+                or image and image != image_id):
+            raise InstallError("The selected application image differs. Inspect the matching installation; do not replace it.")
+        if not image:
+            with phase(view, "Select the verified application image"):
+                try:
+                    verify_image(image_id, revision)
+                    docker("image", "tag", image_id, project + "-app:latest")
+                except subprocess.SubprocessError as exc:
+                    raise InstallError("The verified application image is unavailable. Repeat the candidate install; no build was started.") from exc
+                image = preflight(project, "setup", port, **candidate)
+        expected = image_id
     if expected and image != expected:
         raise InstallError("The preloaded qualification image is missing or changed.")
     if not image:
@@ -147,19 +161,55 @@ def setup(project, view=None, *, install=False):
         if any(info["State"].get(key) for info in services.values()
                for key in ("Paused", "Restarting", "Dead")):
             raise InstallError("Inspect paused or unstable services before repeating setup.")
-        if not install or "db" not in running:
-            compose(project, "up", "-d", "--no-recreate", "--wait", "--wait-timeout", "90", "db",
+        db_ready = services.get("db", {}).get("State", {}).get("Health", {}).get("Status") == "healthy"
+        if not install or "db" not in running or image_id is not None and not db_ready:
+            compose(project, "up", "-d", "--no-build", "--no-recreate", "--wait", "--wait-timeout", "90", "db",
                     quiet=bool(view))
-            image = preflight(project, "initialize")
+            image = preflight(project, "initialize", **({"observed": services} if image_id is not None else {}))
+            if expected and image != expected:
+                raise InstallError("The selected application image changed. Inspect the installation before retrying.")
+            if image_id is not None:
+                running = {name for name, info in services.items() if info["State"]["Running"]}
         psql = ("exec", "-T", "--user", "postgres", "db", "psql", "-X", "-v", "ON_ERROR_STOP=1",
                 "-d", "polysia")
         owner = compose(project, *psql, "-Atc",
                         "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname=current_database()",
                         capture=True).strip()
         if owner != "nobody":
-            if services or owner != "postgres":
+            # The official image can be interrupted after initdb but before
+            # its owner script. Reapply that script only to a proven empty DB
+            # with no application/worker container and the expected owner.
+            if owner != "postgres" or (services and (image_id is None or services.keys() - {"db"})):
                 raise InstallError("Unexpected database owner. Inspect the matching installation before retrying.")
+            if image_id is not None:
+                empty = compose(project, *psql, "-Atc", """
+                    SELECT NOT EXISTS (SELECT FROM pg_namespace
+                        WHERE nspname NOT IN ('pg_catalog','information_schema','pg_toast','public'))
+                       AND NOT EXISTS (SELECT FROM pg_depend
+                        WHERE refclassid='pg_namespace'::regclass AND refobjid='public'::regnamespace)
+                       AND NOT EXISTS (SELECT FROM pg_extension WHERE extname <> 'plpgsql')
+                       AND NOT EXISTS (SELECT FROM pg_largeobject_metadata)
+                       AND NOT EXISTS (SELECT FROM pg_authid
+                        WHERE (left(rolname,3)<>'pg_' AND rolname NOT IN ('postgres','nobody'))
+                           OR (rolname='nobody' AND (rolsuper OR rolcreaterole OR rolcreatedb OR rolreplication
+                               OR rolbypassrls OR NOT rolcanlogin OR NOT rolinherit OR rolconnlimit<>-1
+                               OR rolpassword IS NOT NULL OR rolvaliduntil IS NOT NULL)))
+                       AND NOT EXISTS (SELECT FROM pg_auth_members m JOIN pg_roles r
+                        ON r.oid IN (m.roleid,m.member) WHERE r.rolname='nobody')
+                       AND NOT EXISTS (SELECT FROM pg_database
+                        WHERE datname NOT IN ('template0','template1','postgres','polysia'))""",
+                    capture=True).strip()
+                if empty != "t":
+                    raise InstallError("Unexpected database owner or existing database objects. Keep storage intact.")
             compose(project, *psql, "-f", "/docker-entrypoint-initdb.d/001-owner.sql", quiet=bool(view))
+        if install and image_id is not None and services.keys() & {"app", "shadow-worker"}:
+            # Creation of the first runtime container follows initialization.
+            # Never rerun it to repair an interrupted runtime startup. The
+            # normal pinned, no-recreate start waits for both services.
+            state = status(project, port) if {"db", "app"} <= running else {}
+            if state.get("ready") and state.get("release", {}).get("source_revision") != revision:
+                raise InstallError("The running release differs. Inspect the matching installation.")
+            return revision, image, bool(state.get("ready") and "shadow-worker" in running)
         if install and {"db", "app"} <= running:
             # /health reads the catalog in a fresh read-only transaction. Both containers
             # and the immutable release were checked in this claim before trusting it.
@@ -187,7 +237,7 @@ class MonitoringError(InstallError):
     """The workspace passed its HTTP check but monitoring still needs repair."""
 
 
-def check_install(project, port):
+def check_host():
     if not sys.platform.startswith("linux") or platform.machine() not in ("x86_64", "amd64"):
         raise InstallError("Open the trusted release on the supported Linux x86_64 host.")
     if not shutil.which("docker"):
@@ -200,6 +250,8 @@ def check_install(project, port):
         except (OSError, subprocess.SubprocessError) as exc:
             raise InstallError(repair + " Repeat Quick Install when it is available.") from exc
 
+def check_install(project, port):
+    check_host()
     revision = (ROOT / "polysia/release.txt").read_text(encoding="ascii").strip()
     if not re.fullmatch(r"[a-f0-9]{40}", revision):
         raise InstallError("Use the trusted git archive of the qualified commit for Quick Install.")
@@ -212,9 +264,9 @@ def check_install(project, port):
     return revision
 
 
-def install(project, port, view):
+def install(project, port, view, *, image_id=None):
     started = monotonic()
-    revision, image, running = setup(project, view, install=True)
+    revision, image, running = setup(project, view, install=True, image_id=image_id)
     from monitor import provision
     monitoring_failure = None
     try:
@@ -225,9 +277,9 @@ def install(project, port, view):
             f"Monitoring setup failed ({type(exc).__name__}). Read its status.")
     if not running:
         with phase(view, "Start workspace and Shadow worker"):
-            start(project, port, view)
+            start(project, port, view, expected_image=image_id)
     with phase(view, "Verify both images and workspace readiness"):
-        state = verify_install(project, port, revision)
+        state = verify_install(project, port, revision, expected_image=image_id)
     if view:
         facts = status_facts(state)
         if not monitoring_failure:
@@ -243,11 +295,14 @@ def install(project, port, view):
                               "Verify fresh app and worker heartbeats. Collection is unverified.")
 
 
-def start(project, port, view):
-    from workspace import preflight
-    preflight(project, "start", port)
-    compose(project, "up", "-d", "--no-build", "--pull", "never", "--no-recreate",
-            "--wait", "--wait-timeout", "90", quiet=bool(view))
+def start(project, port, view, *, expected_image=None):
+    from workspace import application_image, preflight
+    image = preflight(project, "start", port)
+    if expected_image is not None and image != expected_image:
+        raise InstallError("The selected application image changed. Inspect the installation before restarting it.")
+    with application_image(image) as override:
+        compose(project, "up", "-d", "--no-build", "--pull", "never", "--no-recreate",
+                "--wait", "--wait-timeout", "90", quiet=bool(view), overrides=(override,))
 
 
 def host_sample(project, port, target):
@@ -321,13 +376,14 @@ def return_to_installation(project, port, target):
     verify_database()
 
 
-def verify_install(project, port, revision, state=None):
+def verify_install(project, port, revision, state=None, *, expected_image=None):
     from workspace import preflight
     if state is None:
         state = status(project, port)
     if not state.get("ready") or state.get("release", {}).get("source_revision") != revision:
         raise InstallError("Workspace readiness or release identity failed. Run python3 tools/ops.py status --json.")
-    preflight(project, "running", port)
+    if preflight(project, "running", port) != expected_image and expected_image is not None:
+        raise InstallError("The running image differs from the selected application image.")
     return state
 
 
@@ -486,10 +542,10 @@ def returning_command(args, project, port):
     return 0
 
 
-def install_entry(project, port):
+def install_entry(project, port, *, image_id=None):
     view = terminal(project)
     try:
-        install(project, port, view)
+        install(project, port, view, image_id=image_id)
     except (KeyboardInterrupt, InstallError, OSError, subprocess.SubprocessError, ValueError) as error:
         if not view:
             raise
@@ -501,33 +557,45 @@ def install_entry(project, port):
         if view.current:
             facts.append(("Unfinished", view.current))
         if not isinstance(error, MonitoringError):
-            facts.append(("Retry", "Repeat Quick Install from this release after checking its state."))
+            facts.append(("Retry", "Repeat the original install command after checking its state."))
         view.report("Install interrupted" if interrupted else "Install incomplete", action, facts, failed=True)
         return 130 if interrupted else 1
     return 0
 
 
-def install_stable(project, port):
-    """Keep the privileged agent outside the app and use its own installation lock."""
-    from workspace import INSTALLATIONS, claim
-    root = INSTALLATIONS / project
-    agent = root / "maintenance" / "agent" / "release_update.py"
+def stable_host(project):
     if (getattr(os, "geteuid", lambda: -1)() != 0
-            or not re.fullmatch(r"polysia-[a-z0-9-]{1,30}", project)
-            or ROOT.parent != root / "releases" or (root / "current").resolve() != ROOT
+            or not re.fullmatch(r"polysia-[a-z0-9-]{1,30}", project)):
+        raise InstallError("Use a root-controlled host and a polysia- prefixed installation name for the stable channel.")
+    if not shutil.which("gh") or not Path("/run/systemd/system").is_dir():
+        raise InstallError("Stable installations need systemd and GitHub CLI with immutable release verification.")
+
+
+def install_stable(project, port):
+    """Private engineering setup on the selected installation."""
+    from workspace import INSTALLATIONS, claim
+    stable_host(project)
+    root = INSTALLATIONS / project
+    if (ROOT.parent != root / "releases" or (root / "current").resolve() != ROOT
             or ROOT.name != (ROOT / "polysia/release.txt").read_text().strip()):
         raise InstallError("Use the selected root-owned /opt installation and its matching revision for stable updates.")
-    if not shutil.which("gh") or not Path("/run/systemd/system").is_dir():
-        raise InstallError("Stable updates need systemd and GitHub CLI with immutable release verification.")
     with claim(project):
         result = install_entry(project, port)
     if result:
         return result
+    return enable_stable(project, port, ROOT)
+
+
+def enable_stable(project, port, release):
+    """Enable only the selected release's existing, separately privileged agent."""
+    from workspace import INSTALLATIONS
+    root = INSTALLATIONS / project
+    agent = root / "maintenance" / "agent" / "release_update.py"
     options = ["--project", project, "--port", str(port)]
     present("Check", "Enable the host updater and verify the stable feed. No update is authorized.")
     try:
-        subprocess.run([sys.executable, str(ROOT / "tools/release_update.py"), *options, "enable"], check=True, timeout=180)
-        subprocess.run([sys.executable, str(agent), *options, "stable"], check=True, timeout=1200)
+        subprocess.run([sys.executable, "-B", str(release / "tools/release_update.py"), *options, "enable"], check=True, timeout=180)
+        subprocess.run([sys.executable, "-B", str(agent), *options, "stable"], check=True, timeout=1200)
     except (OSError, subprocess.SubprocessError) as error:
         raise InstallError("The workspace started. Check the installed update service before repeating installation.") from error
     present("OK", "Host updater enabled. Check Operations → Updates for the last result.")
@@ -644,6 +712,14 @@ def main():
         if name == "install":
             command.add_argument("--stable", action="store_true",
                 help="Enable host-managed stable discovery on the selected root-controlled systemd installation.")
+            image = command.add_mutually_exclusive_group()
+            image.add_argument("--candidate", nargs=4,
+                metavar=("BUNDLE", "RECEIPT", "SHA256", "DIRECTORY"),
+                help="Install an approved CI candidate into a new or identical release directory; never build the app.")
+            image.add_argument("--published", nargs=2, metavar=("TAG", "SOURCE"),
+                help="Install an immutable official release using its previously verified bootstrap source; never build the app.")
+            image.add_argument("--image-id", metavar="SHA256",
+                help=argparse.SUPPRESS)
         if name == "stop":
             command.add_argument("--confirm", help="Confirm the installation and hold from this stop review.")
         if name == "start":
@@ -683,8 +759,19 @@ def main():
         return notifications.run(project, port, args)
     if args.action == "status":
         return dispatch(args, project, port)
-    if args.action == "install" and args.stable:
-        return install_stable(project, port)
+    if args.action == "install":
+        if args.stable and (args.candidate or args.published or args.image_id is not None):
+            parser.error("Select one installation route. Only the selected published release enables its stable agent.")
+        if args.candidate:
+            from release_supply import install_candidate
+            bundle, receipt, digest, directory = args.candidate
+            return install_candidate(Path(bundle), Path(receipt), digest, Path(directory))
+        if args.published:
+            from release_supply import install_published
+            tag, source = args.published
+            return install_published(tag, Path(source), project, port)
+        if args.stable:
+            return install_stable(project, port)
     from workspace import claim
     with claim(project):
         return dispatch(args, project, port)
@@ -695,7 +782,7 @@ def dispatch(args, project, port):
         case "setup" | "start" | "stop" | "monitoring":
             return returning_command(args, project, port)
         case "install":
-            return install_entry(project, port)
+            return install_entry(project, port, image_id=args.image_id)
         case "status":
             view = None if args.json else terminal(project)
             with view.phase("Read workspace health") if view else nullcontext():
@@ -774,6 +861,8 @@ def dispatch(args, project, port):
 
 
 if __name__ == "__main__":
+    # Release directories contain verified source bytes, not generated host caches.
+    sys.dont_write_bytecode = True
     sys.modules.setdefault("ops", sys.modules[__name__])
     try:
         sys.exit(main())

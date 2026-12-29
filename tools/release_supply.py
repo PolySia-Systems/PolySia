@@ -1,12 +1,16 @@
-"""Host-only stable channel. Incoming source is data, never privileged updater code."""
+"""Verified CI candidates and stable-channel assets, shared by host operations."""
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import re
 import shutil
+import stat
+import subprocess
+import sys
 import tarfile
 import tempfile
-from zipfile import ZipFile
+from zipfile import BadZipFile, ZipFile
 
 REPOSITORY = "PolySia-Systems/PolySia"
 ORIGIN = "github.com/" + REPOSITORY
@@ -25,7 +29,7 @@ class Incompatible(ValueError):
 
 def require(condition):
     if not condition:
-        raise Incompatible("The stable release is incompatible or its evidence does not match.")
+        raise Incompatible("The release is incompatible or its evidence does not match.")
 
 
 def version(value):
@@ -46,11 +50,15 @@ def fields(pairs):
     return dict(pairs)
 
 
-def latest(run):
-    raw = run("gh", "api", "--hostname", "github.com", "repos/" + REPOSITORY + "/releases/latest",
+def latest(run, tag=None):
+    if tag is not None:
+        require(isinstance(tag, str) and tag.startswith("v") and version(tag[1:]))
+    endpoint = "latest" if tag is None else "tags/" + tag
+    raw = run("gh", "api", "--hostname", "github.com", "repos/" + REPOSITORY + "/releases/" + endpoint,
               timeout=20)
     release = json.loads(raw, object_pairs_hook=fields)
     require(release["immutable"] is True and release["draft"] is False and release["prerelease"] is False)
+    require(tag is None or release["tag_name"] == tag)
     tag = release["tag_name"]
     require(tag.startswith("v") and version(tag[1:]) and re.fullmatch("[0-9a-f]{40}", release["target_commitish"]))
     assets = fields([(a["name"], a) for a in release["assets"] if a["name"] in LIMIT])
@@ -63,12 +71,27 @@ def latest(run):
                 release=release["id"], digests={key: a["digest"] for key,a in assets.items()})
 
 
-def fetch(run, head, directory, name):
+def fetch(run, head, directory, name, *, original=None):
     require(name in LIMIT)
     tag = "v" + head["version"]
     path = directory / name
-    run("gh", "release", "download", tag, "--repo", ORIGIN, "--pattern", name, "--dir", str(directory),
-        timeout=200)
+    if original is None:
+        run("gh", "release", "download", tag, "--repo", ORIGIN, "--pattern", name, "--dir", str(directory),
+            timeout=200)
+    else:
+        # The bootstrap already fetched source.tar. Verify a bounded private copy
+        # with the same checks as a network download, not the caller's mutable file.
+        require(name == "source.tar")
+        with os.fdopen(os.open(original, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+            require(stat.S_ISREG(os.fstat(stream.fileno()).st_mode))
+            remaining = head["sizes"][name]
+            with path.open("xb") as output:
+                while remaining:
+                    block = stream.read(min(remaining, 1024 * 1024))
+                    require(block)
+                    output.write(block)
+                    remaining -= len(block)
+                require(not stream.read(1))
     require(not path.is_symlink() and path.is_file() and path.stat().st_size == head["sizes"][name])
     run("gh", "release", "verify-asset", tag, str(path), "--repo", ORIGIN, timeout=60)
     require("sha256:" + digest(path)["sha256"] == head["digests"][name])
@@ -95,18 +118,50 @@ def unpack(archive, target):
                 destination.chmod(0o755 if item.mode & 0o111 else 0o644)
 
 
-def validate(metadata, head, old):
+def validate_package(metadata, head):
     require(set(metadata) == {"repository", "version", "revision", "image", "from", "protocol",
                               "schema", "impact", "files"} and metadata["repository"] == REPOSITORY
             and metadata["version"] == head["version"] and metadata["revision"] == head["revision"]
             and metadata["protocol"] == 2 and metadata["schema"] == 16
-            and metadata["impact"] == "application-only" and re.fullmatch(r"sha256:[0-9a-f]{64}", metadata["image"])
-            and isinstance(metadata["from"], list) and old.name in metadata["from"]
+            and re.fullmatch("[0-9a-f]{40}", metadata["revision"])
+            and version(metadata["version"]) and re.fullmatch(r"sha256:[0-9a-f]{64}", metadata["image"])
+            and isinstance(metadata["from"], list)
             and all(re.fullmatch("[0-9a-f]{40}", item) for item in metadata["from"])
-            and version(head["version"]) > version((old/"polysia/version.txt").read_text().strip()))
+            and (metadata["impact"] == "initial-install" and not metadata["from"]
+                 or metadata["impact"] == "application-only" and metadata["from"]))
     require(set(metadata["files"]) == LIMIT.keys() - {"polysia.json"})
     for name, info in metadata["files"].items():
         require(info["bytes"] == head["sizes"][name] and re.fullmatch("[0-9a-f]{64}", info["sha256"]))
+
+
+def validate(metadata, head, old):
+    validate_package(metadata, head)
+    require(metadata["impact"] == "application-only" and old.name in metadata["from"]
+            and version(head["version"]) > version((old/"polysia/version.txt").read_text().strip()))
+
+
+def stable_source(run, head, temp, *, old=None, bootstrap=None):
+    """Authenticate the same package and receipt for first install and update."""
+    run("gh", "release", "verify", "v" + head["version"], "--repo", ORIGIN, timeout=60)
+    data = json.loads(fetch(run, head, temp, "polysia.json").read_bytes(), object_pairs_hook=fields)
+    if old is None:
+        validate_package(data, head)
+    else:
+        validate(data, head, old)
+    for name, info in data["files"].items():
+        require("sha256:" + info["sha256"] == head["digests"][name])
+    require(shutil.disk_usage(temp).free > sum(head["sizes"].values()) * 4 + (256 << 20))
+    for name in ("source.tar", "release-receipt.json"):
+        path = fetch(run, head, temp, name, original=bootstrap if name == "source.tar" else None)
+        require(digest(path) == data["files"][name])
+    source = temp/"revision"
+    source.mkdir(mode=0o755)
+    unpack(temp/"source.tar", source)
+    require((source/"polysia/release.txt").read_text().strip() == head["revision"]
+            and (source/"polysia/version.txt").read_text().strip() == head["version"])
+    receipt = json.loads((temp/"release-receipt.json").read_bytes(), object_pairs_hook=fields)
+    check_receipt(receipt, data, source)
+    return data, source
 
 
 def check_receipt(receipt, files, source):
@@ -126,39 +181,149 @@ def check_receipt(receipt, files, source):
         require(digest(source/path)["sha256"] == receipt["inputs"][path])
 
 
+def verified_zip(path, expected, snapshot, limit, names, assets):
+    """Hash a bounded private snapshot, then extract those exact verified bytes."""
+    require(isinstance(expected, str) and re.fullmatch(r"sha256:[0-9a-f]{64}", expected))
+    result, size = sha256(), 0
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+        require(stat.S_ISREG(os.fstat(stream.fileno()).st_mode))
+        with snapshot.open("xb") as out:
+            while block := stream.read(1024 * 1024):
+                size += len(block)
+                require(size <= limit)
+                result.update(block)
+                out.write(block)
+    require(size and "sha256:" + result.hexdigest() == expected)
+    with ZipFile(snapshot) as source:
+        for name in names:
+            entries = [item for item in source.infolist() if item.filename == name]
+            require(len(entries) == 1 and 0 < entries[0].file_size <= LIMIT[name])
+            with source.open(entries[0]) as stream, (assets/name).open("xb") as out:
+                shutil.copyfileobj(stream, out)
+    snapshot.unlink()
+
+
+def candidate_files(bundle, evidence, evidence_digest, temp):
+    """Verify the original receipt and candidate archives before selecting any source."""
+    assets = temp / "assets"
+    assets.mkdir()
+    verified_zip(evidence, evidence_digest, temp/"receipt.zip", 128 << 20,
+                 ("release-receipt.json",), assets)
+    receipt = json.loads((assets/"release-receipt.json").read_bytes(), object_pairs_hook=fields)
+    verified_zip(bundle, receipt["candidate"]["digest"], temp/"candidate.zip",
+                 LIMIT["source.tar"] + LIMIT["app.tar.zst"] + (1 << 20),
+                 ("source.tar", "app.tar.zst"), assets)
+    source = temp / "source"
+    source.mkdir(mode=0o755)
+    unpack(assets/"source.tar", source)
+    revision = (source/"polysia/release.txt").read_text().strip()
+    require(re.fullmatch(r"[0-9a-f]{40}", revision)
+            and re.fullmatch(r"sha256:[0-9a-f]{64}", receipt["image"]))
+    check_receipt(receipt, dict(revision=revision, image=receipt["image"]), source)
+    return assets, source, receipt
+
+
+def operator_owned(path):
+    info = path.lstat()
+    require(info.st_uid == os.geteuid() and not info.st_mode & 0o022
+            and (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode) and info.st_nlink == 1))
+
+
+def operator_parent(parent):
+    operator_owned(parent)
+    for path in parent.parents:
+        info = path.lstat()
+        require(stat.S_ISDIR(info.st_mode) and info.st_uid in (0, os.geteuid())
+                and (not info.st_mode & 0o022 or info.st_uid == 0 and info.st_mode & stat.S_ISVTX))
+
+
+def select_source(source, target, *, operator=False):
+    """Reuse only an identical release directory; never replace existing files."""
+    if target.exists() or target.is_symlink():
+        require(not target.is_symlink() and target.is_dir())
+        if operator:
+            operator_owned(target)
+        for path in source.rglob("*"):
+            prior = target/path.relative_to(source)
+            require(not prior.is_symlink() and (prior.is_dir() if path.is_dir() else
+                    prior.is_file() and digest(prior) == digest(path)))
+            if operator:
+                operator_owned(prior)
+                if path.is_file():
+                    require(prior.stat().st_mode & 0o111 == path.stat().st_mode & 0o111)
+        require({p.relative_to(source) for p in source.rglob("*")} ==
+                {p.relative_to(target) for p in target.rglob("*")})
+    else:
+        source.rename(target)
+
+
+def install_candidate(bundle, evidence, evidence_digest, destination):
+    """Select an owner-approved qualified candidate, then run its normal install."""
+    import workspace
+    from ops import InstallError, check_host, present
+
+    check_host()
+    workspace.local_docker()
+    destination = Path(os.path.abspath(destination))
+    # Keep the selected path directly usable by the private SSH launcher,
+    # without evaluating user-provided shell syntax or inventing a registry.
+    if not re.fullmatch(r"/(?:[A-Za-z0-9_-][A-Za-z0-9._-]*/)*[A-Za-z0-9_-][A-Za-z0-9._-]*",
+                        str(destination)):
+        raise InstallError("Choose a release directory with shell-safe absolute path segments (letters, digits, dot, underscore or hyphen).")
+    if not destination.parent.is_dir() or destination.parent.resolve() != destination.parent:
+        raise InstallError("Choose a release directory in an existing operator-owned directory.")
+    try:
+        operator_parent(destination.parent)
+    except (ValueError, OSError) as exc:
+        raise InstallError("Choose a protected operator-owned directory for the release.") from exc
+    present("Check", "Verify the original CI candidate and receipt before installing.", stream=sys.stderr)
+    # Serialize selection of this release path; the child owns the separate project lock.
+    with workspace.claim("candidate-" + sha256(os.fsencode(destination)).hexdigest()[:32]):
+        with tempfile.TemporaryDirectory(dir=destination.parent) as scratch:
+            try:
+                assets, source, receipt = candidate_files(bundle, evidence, evidence_digest, Path(scratch))
+                select_source(source, destination, operator=True)
+            except (BadZipFile, tarfile.TarError, KeyError, TypeError, ValueError, OSError) as exc:
+                raise InstallError("Candidate verification failed. Check the original CI archives, receipt digest and release directory.") from exc
+            image, revision = receipt["image"], receipt["revision"]
+            present("Check", "Load only the qualified application image; no source build.", stream=sys.stderr)
+            try:
+                workspace.inspect("image", image)
+            except subprocess.CalledProcessError:
+                # The original CI archive contains the image ID, not an installed project tag.
+                subprocess.run(["docker", "image", "load", "--input", str(assets/"app.tar.zst")],
+                               check=True, timeout=600)
+            workspace.verify_image(image, revision)
+        present("Release", str(destination))
+        # The selected release owns the normal project lock, ownership checks and install.
+        # Do not publish or retag anything in the acquisition path.
+        return subprocess.run([sys.executable, "-B", str(destination/"tools/ops.py"),
+                               "install", "--image-id", image], cwd=destination).returncode
+
+
 def prepare(bundle, evidence, evidence_digest, old, destination):
     """Prepare four offline assets from the original CI downloads. No upload or claim of trust."""
     import workspace
 
     require(not destination.exists() and not destination.is_symlink())
-    require("sha256:" + digest(evidence)["sha256"] == evidence_digest)
     with tempfile.TemporaryDirectory(dir=destination.parent) as scratch:
-        temp = Path(scratch)
-        assets = temp / "assets"
-        assets.mkdir()
-        for archive, names in ((evidence, ("release-receipt.json",)), (bundle, ("source.tar", "app.tar.zst"))):
-            with ZipFile(archive) as source:
-                for name in names:
-                    entries = [item for item in source.infolist() if item.filename == name]
-                    require(len(entries) == 1 and 0 < entries[0].file_size <= LIMIT[name])
-                    with source.open(entries[0]) as stream, (assets/name).open("xb") as out:
-                        shutil.copyfileobj(stream, out)
-            if archive == evidence:
-                receipt = json.loads((assets/"release-receipt.json").read_bytes(), object_pairs_hook=fields)
-                require("sha256:" + digest(bundle)["sha256"] == receipt["candidate"]["digest"])
-        revision = temp / "source"
-        revision.mkdir()
-        unpack(assets/"source.tar", revision)
-        require(workspace.same_storage(old, revision)
-                and (old/"polysia/release.txt").read_text().strip() == old.name)
+        assets, revision, receipt = candidate_files(bundle, evidence, evidence_digest, Path(scratch))
+        require(workspace.generation(revision))
+        if old is not None:
+            require(workspace.same_storage(old, revision)
+                    and (old/"polysia/release.txt").read_text().strip() == old.name)
         files = {path.name: digest(path) for path in assets.iterdir()}
         meta = dict(repository=REPOSITORY, version=(revision/"polysia/version.txt").read_text().strip(),
                     revision=(revision/"polysia/release.txt").read_text().strip(), image=receipt["image"],
-                    protocol=2, schema=16, impact="application-only", files=files)
-        meta["from"] = [old.name]
-        require(re.fullmatch("[0-9a-f]{40}", meta["revision"]) and meta["revision"] != old.name)
-        validate(meta, dict(meta, sizes={k: v["bytes"] for k, v in files.items()}), old)
-        check_receipt(receipt, meta, revision)
+                    protocol=2, schema=16, impact="initial-install" if old is None else "application-only",
+                    files=files)
+        meta["from"] = [] if old is None else [old.name]
+        head = dict(meta, sizes={k: v["bytes"] for k, v in files.items()})
+        if old is None:
+            validate_package(meta, head)
+        else:
+            require(meta["revision"] != old.name)
+            validate(meta, head, old)
         (assets/"polysia.json").write_text(json.dumps(meta, sort_keys=True, indent=2) + "\n")
         assets.rename(destination)
         return meta
@@ -169,38 +334,126 @@ def acquire(install, run, head):
     require(old == install.release(old.name))
     revision = head["revision"]
     target = install.root/"releases"/revision
-    run("gh", "release", "verify", "v" + head["version"], "--repo", ORIGIN, timeout=60)
     with tempfile.TemporaryDirectory(dir=install.control) as scratch:
         temp = Path(scratch)
-        data = json.loads(fetch(run, head, temp, "polysia.json").read_bytes(), object_pairs_hook=fields)
-        validate(data, head, old)
-        require(shutil.disk_usage(temp).free > sum(head["sizes"].values()) * 4 + (256 << 20))
-        for name in ("source.tar", "release-receipt.json"):
-            require(digest(fetch(run, head, temp, name)) == data["files"][name])
-        source = temp/"revision"
-        source.mkdir()
-        unpack(temp/"source.tar", source)
-        require((source/"polysia/release.txt").read_text().strip() == revision
-                and (source/"polysia/version.txt").read_text().strip() == head["version"])
-        receipt = json.loads((temp/"release-receipt.json").read_bytes(), object_pairs_hook=fields)
-        check_receipt(receipt, data, source)
+        data, source = stable_source(run, head, temp, old=old)
         install.compatible(old, source)
         image = fetch(run, head, temp, "app.tar.zst")
         require(digest(image) == data["files"][image.name] and latest(run) == head)
-        if target.exists() or target.is_symlink():
-            require(not target.is_symlink() and target.is_dir())
-            for path in source.rglob("*"):
-                prior = target/path.relative_to(source)
-                require(not prior.is_symlink() and (prior.is_dir() if path.is_dir() else
-                        prior.is_file() and digest(prior) == digest(path)))
-            require({p.relative_to(source) for p in source.rglob("*")} ==
-                    {p.relative_to(target) for p in target.rglob("*")})
-        else:
-            source.rename(target)
+        select_source(source, target)
         # Production packaging saves the untagged image ID. Never retag an active installation here.
         run("docker", "image", "load", "--input", str(image), timeout=200)
         require(install.image_revision(data["image"]) == revision)
         install.stage(revision, data["image"], stable=head)
+
+
+def command(*args, timeout):
+    result = subprocess.run(args, text=True, capture_output=True, check=True, timeout=timeout)
+    return result.stdout.strip()
+
+
+def install_record(path, binding):
+    if not (path.exists() or path.is_symlink()):
+        return None
+    operator_owned(path)
+    info = path.lstat()
+    require(stat.S_ISREG(info.st_mode) and not info.st_mode & 0o077 and 0 < info.st_size <= 4096)
+    record = json.loads(path.read_bytes(), object_pairs_hook=fields)
+    require(set(record) == set(binding) | {"complete"} and type(record["complete"]) is bool
+            and all(record[key] == value for key, value in binding.items()))
+    return record
+
+
+def initial_target(root, binding):
+    """Never turn the fresh-install path into an update or adopt unrelated state."""
+    import workspace
+
+    target, current = root/"releases"/binding["revision"], root/"current"
+    if root.exists() or root.is_symlink():
+        operator_parent(root)
+    if target.parent.exists() or target.parent.is_symlink():
+        operator_parent(target.parent)
+    marker = root/"published-install.json"
+    record = install_record(marker, binding)
+    if current.exists() or current.is_symlink():
+        require(record is not None and current.is_symlink() and current.lstat().st_uid == os.geteuid()
+                and current.resolve(strict=True) == target and target.is_dir())
+    else:
+        # A retry before selection may leave only the exact immutable release.
+        require(record is None or not record["complete"])
+        require(not root.exists() or set(root.iterdir()) <= {target.parent, marker})
+        require(not target.parent.exists() or set(target.parent.iterdir()) <= {target})
+        require(not any(workspace.inventory(binding["project"]))
+                and not workspace.docker("image", "ls", "--no-trunc", "-q", binding["project"]+"-app:latest"))
+    return target, record
+
+
+def install_published(tag, bootstrap, project, port, *, run=command):
+    """Acquire an immutable official release, then delegate to its normal stable install."""
+    import workspace
+    from ops import InstallError, check_host, enable_stable, stable_host, present
+    from release_update import write_json
+
+    check_host()
+    stable_host(project)
+    workspace.local_docker()
+    root = workspace.INSTALLATIONS/project
+    try:
+        operator_parent(workspace.INSTALLATIONS)
+        present("Check", "Verify the selected immutable release: " + tag, stream=sys.stderr)
+        head = latest(run, tag)
+        with workspace.claim("published-" + project):
+            with tempfile.TemporaryDirectory(dir=workspace.INSTALLATIONS) as scratch:
+                temp = Path(scratch)
+                data, source = stable_source(run, head, temp, bootstrap=bootstrap)
+                require(workspace.generation(source))
+                image, revision = data["image"], head["revision"]
+                binding = dict(project=project, port=str(port), revision=revision, image=image,
+                               tag=tag, release=head["release"])
+                with workspace.claim(project):
+                    target, record = initial_target(root, binding)
+                    # Check an interrupted selection before any image import.
+                    if target.exists() or target.is_symlink():
+                        select_source(source, target, operator=True)
+                    env = dict(os.environ, POLYSIA_PROJECT=project, POLYSIA_PORT=str(port))
+                    entry = [sys.executable, "-B", str(target/"tools/ops.py")]
+                    if record and record["complete"]:
+                        present("Check", "This installation already completed. Read status; no services will be restarted.")
+                        return subprocess.run([*entry, "status"], cwd=target, env=env).returncode
+                    try:
+                        workspace.inspect("image", image)
+                    except subprocess.CalledProcessError:
+                        present("Check", "Download the qualified application image; no source build.", stream=sys.stderr)
+                        path = fetch(run, head, temp, "app.tar.zst")
+                        require(digest(path) == data["files"][path.name])
+                        run("docker", "image", "load", "--input", str(path), timeout=600)
+                    workspace.verify_image(image, revision)
+                    root.mkdir(mode=0o755, exist_ok=True)
+                    target.parent.mkdir(mode=0o755, exist_ok=True)
+                    select_source(source, target, operator=True)
+                    marker = root/"published-install.json"
+                    if record is None:
+                        write_json(marker, dict(binding, complete=False), 0o600)
+                    current = root/"current"
+                    if not current.is_symlink():
+                        current.symlink_to(target, target_is_directory=True)
+            present("Release", str(target))
+            # The selected release owns the project lock and readiness. Only the
+            # authenticated published path subsequently enables its stable agent.
+            result = subprocess.run([*entry, "install", "--image-id", image], cwd=target, env=env).returncode
+            if result:
+                present("Retry", "After checking and repairing the reported issue, repeat this same published tag to complete setup.",
+                        stream=sys.stderr)
+                return result
+            result = enable_stable(project, port, target)
+            if result:
+                return result
+            with workspace.claim(project):
+                initial_target(root, binding)
+                write_json(marker, dict(binding, complete=True), 0o600)
+            return 0
+    except (OSError, KeyError, TypeError, ValueError, tarfile.TarError, subprocess.SubprocessError) as exc:
+        raise InstallError("Official release installation could not be verified. Check the release, host and selected workspace; retry the same tag. Do not remove existing storage.") from exc
 
 
 if __name__ == "__main__":
@@ -209,7 +462,10 @@ if __name__ == "__main__":
     parser.add_argument("bundle", type=Path, help="Original candidate ZIP")
     parser.add_argument("receipt", type=Path, help="Original release receipt ZIP")
     parser.add_argument("digest", help="Receipt artifact sha256 digest from the trusted workflow")
-    parser.add_argument("previous", type=Path, help="Supported release directory named by revision")
+    parser.add_argument("--initial", action="store_true", help="Prepare the first release, with no update predecessor.")
+    parser.add_argument("previous", type=Path, nargs="?", help="Supported release directory named by revision")
     parser.add_argument("output", type=Path, help="New directory for the four assets")
     args = parser.parse_args()
+    if args.initial == (args.previous is not None):
+        parser.error("Choose --initial or the matching previous release, not both.")
     print(json.dumps(prepare(args.bundle, args.receipt, args.digest, args.previous, args.output), sort_keys=True))
