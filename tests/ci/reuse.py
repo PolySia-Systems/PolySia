@@ -77,6 +77,7 @@ def integration(repo, pr, tree, get, download):
     require({"Quick Install and early checks", "Full qualification", "Repository check",
              "Qualify backend", "Qualify browser", "Qualify decisions", "Qualify recovery"} <= passed,
             "missing full qualification")
+    require("Qualify execution" not in passed, "Pilot results never authorize reuse")
     items = get(f"{root}/artifacts")["artifacts"]
     evidence = artifact(items, f"release-receipt-{key}")
     receipt = read_receipt(evidence, download)
@@ -85,6 +86,8 @@ def integration(repo, pr, tree, get, download):
             and re.fullmatch("sha256:[0-9a-f]{64}", receipt["image"])
             and re.fullmatch("sha256:[0-9a-f]{64}", receipt["tests"])
             and re.fullmatch("[0-9a-f]{64}", receipt["assets"]), "invalid build identity")
+    require(all(re.fullmatch("[0-9a-f]{64}", receipt.get(key, ""))
+                for key in ("account", "discovery", "recovery")), "missing verified evidence")
     bundle = artifact(items, f"candidate-{key}-{receipt['image'][7:]}")
     require(receipt["candidate"] == dict(pr=pr["number"], head=head, base=base, tree=tree,
                                         id=bundle["id"], digest=bundle["digest"]), "candidate mismatch")
@@ -120,6 +123,7 @@ def choose(event, env, root):
             "base changed")
     kind = scope(base, sha)
     if kind == "full":
+        print("Full qualification required for changes outside the reusable scope.")
         return "full"
     if push:
         require(event["ref"] == "refs/heads/main" and env["GITHUB_REF_PROTECTED"] == "true"

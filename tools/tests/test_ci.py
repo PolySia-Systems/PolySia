@@ -4,12 +4,28 @@ from contextlib import contextmanager
 from hashlib import sha256
 import json
 import os
+import struct
+import zlib
+from functools import lru_cache
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
 from tests.ci import evidence
+
+
+@lru_cache
+def png(width=1440, height=965, pixel=0):
+    def chunk(name, body):
+        return struct.pack(">I", len(body)) + name + body + struct.pack(">I", zlib.crc32(name + body))
+    header = struct.pack(">IIBBBBB", width or 300, height, 8, 2, 0, 0, 0)
+    pixels = b"\0" + bytes([pixel]) + bytes(((width or 300) * 3 + 1) * height - 2)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(pixels, 1)) + chunk(b"IEND", b"")
+
+
+def capture(view):
+    return png(*evidence.VIEWS.get(view, (1440, 980)))
 
 
 @contextmanager
@@ -38,18 +54,28 @@ class Qualification(unittest.TestCase):
                              tests="sha256:" + "2" * 64, inputs={"uv.lock": "3" * 64})
         for check in ("lint", "architecture", "python-architecture"):
             (self.root / (check + ".ok")).touch()
-        for suite in ("host", "backend", "detached"):
-            (self.root / (suite + ".log")).write_text("verified 1 " + "f" * 64)
+        core = ["test_owner_backup.Archive.test_headless_health_and_retired_routes",
+                "test_research_decisions.ResearchDecisions.test_budget"]
+        self.plan = dict(host=["test_host.H.test_x"], backend=["test_execution.E.test_send", *core])
+        for name, ids in self.plan.items():
+            (self.root / (name + ".json")).write_text(json.dumps(ids))
+        self.passed = dict(self.plan, detached=["tests." + i for i in core])
+        if evidence.SPLIT:
+            self.passed.update(backend=core, execution=self.plan["backend"][:1])
+        for suite, ids in self.passed.items():
+            (self.root / (suite + ".log")).write_text("passed " + json.dumps(dict(run=self.identity["run"], ids=ids)) + "\n" + evidence.summary(ids))
         for lane in evidence.LANES:
             for name in evidence.files(lane, self.identity):
                 if name != "discovery.txt":
                     (self.root / name).write_bytes(b"a" * 64 if name.startswith("browser-") else b"fixture")
 
+        (self.root / "account-1440.png").write_bytes(png())
+        (self.root / "account.sha256").write_text(sha256(png()).hexdigest())
         self.results = self.root / "test-results"
         self.captures = self.results / "discovery-fixture"
         self.captures.mkdir(parents=True)
         for view in reversed(evidence.DISCOVERY):
-            (self.captures / (view + ".png")).write_bytes(view.encode())
+            (self.captures / (view + ".png")).write_bytes(capture(view))
         (self.captures / "private-note.png").write_bytes(b"PRIVATE-TEST-MARKER")
         self.manifest = self.root / "discovery.txt"
         self.manifest.write_bytes(b"stale")
@@ -57,14 +83,24 @@ class Qualification(unittest.TestCase):
         self.browser = self.root / "records/browser"
 
         self.recovery = {key: self.identity[key] for key in ("image", "revision")}
+        self.recovery.update(
+            project="polysia-recovery-qa-" + "a"*12, clone="polysia-r-" + "1"*30, successor="polysia-r-" + "2"*30,
+            database="3"*64, removed="4"*64, successor_removed="5"*64, backup_sha256="6"*64, successor_sha256="7"*64,
+            bytes=12345, export_seconds=2.3, restore_seconds=1.5, independent_restores=2, chained_restores=2,
+            web_refused=True, verified_partial_and_terminal=True, pending_survived_restart=True, history_preserved=True,
+            restored_interlock=True, recovered_equals_source=True, cleanup_repeated=True, cross_restore_controls_rejected=True,
+            reused_draft_revision_rejected=True, restored_restrictions=True, private_held=True,
+            spendable="1.515000", spent_fees="0.025000", repeated_history=dict(runs=850, observations=408000, checksum="8"*64),
+            recovery_io=dict(unchanged=1000, queries=4, writes=0, elapsed_seconds=1.2, python_peak_bytes=1234))
         (self.root / "recovery-receipt.txt").write_text(json.dumps(self.recovery))
 
     def record_all(self):
         for lane in evidence.LANES:
+            (self.root / "database.id").write_text(("a" if lane == "execution" else "b") * 64)
             evidence.record(self.root, lane, self.identity)
 
     def test_only_approved_captures_survive_collection_and_transfer(self):
-        expected = b"".join(f"{sha256(v.encode()).hexdigest()}  {v}.png\n".encode() for v in evidence.DISCOVERY)
+        expected = b"".join(f"{sha256(capture(v)).hexdigest()}  {v}.png\n".encode() for v in evidence.DISCOVERY)
         self.assertEqual(len(set(expected.splitlines())), 19)
         self.assertEqual(self.manifest.read_bytes(), expected)
         self.results.rename(self.root / "replaced")
@@ -82,6 +118,10 @@ class Qualification(unittest.TestCase):
 
     def test_capture_must_be_unique_nonempty_regular_and_in_place(self):
         capture = self.captures / "desktop-light.png"
+        for invalid in (png()[:22], png(1440, 100), png(320, 980)):
+            capture.write_bytes(invalid)
+            with self.assertRaisesRegex(ValueError, "PNG"):
+                evidence.collect_discovery(self.results, self.root)
         other = self.results / "discovery-other"
         other.mkdir()
         (other / capture.name).write_bytes(b"duplicate")
@@ -150,6 +190,12 @@ class Qualification(unittest.TestCase):
         self.record_all()
         path = self.browser / "discovery.txt"
         content = path.read_bytes()
+        account = self.browser / "account-1440.png"
+        for invalid in (png()[:22], png(1439), png(pixel=1)):
+            account.write_bytes(invalid)
+            with self.assertRaisesRegex(ValueError, "PNG|account"):
+                evidence.reconcile(self.root, self.identity)
+        account.write_bytes(png())
         private = self.browser / "private-note.png"
         private.write_bytes(b"PRIVATE-TEST-MARKER")
         with self.assertRaisesRegex(ValueError, "Unexpected evidence"):
@@ -174,6 +220,19 @@ class Qualification(unittest.TestCase):
             with self.subTest(key=key), self.assertRaisesRegex(ValueError, "identity"):
                 evidence.reconcile(self.root, {**self.identity, key: "changed"})
         recovery = self.root / "records/recovery/recovery-receipt.txt"
+        for field in self.recovery:
+            changed = self.recovery.copy()
+            del changed[field]
+            with self.subTest(missing=field), self.assertRaisesRegex(ValueError, "Recovery"):
+                evidence.recovery_result(changed, self.identity)
+        for change in (dict(history_preserved=False), dict(restored_restrictions=False), dict(private_held=1),
+                       dict(bytes=True), dict(bytes=0), dict(chained_restores=2.0), dict(independent_restores=0),
+                       dict(successor=self.recovery["clone"]), dict(removed=self.recovery["database"]),
+                       dict(repeated_history=None), dict(backup_sha256="g"*64), dict(spent_fees="0"),
+                       dict(recovery_io=dict(self.recovery["recovery_io"], writes=False))):
+            recovery.write_text(json.dumps({**self.recovery, **change}))
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "Recovery"):
+                evidence.reconcile(self.root, self.identity)
         for key in ("revision", "image"):
             recovery.write_text(json.dumps({**self.recovery, key: "changed"}))
             with self.subTest(key=key), self.assertRaisesRegex(ValueError, "Recovery"):
@@ -189,6 +248,19 @@ class Qualification(unittest.TestCase):
             evidence.reconcile(self.root, self.identity)
 
     def test_omitted_prerequisite_and_unfinished_native_run(self):
+        ids = self.plan["backend"]
+        good = dict(self.passed, backend=ids[1:], execution=ids[:1])
+        self.assertEqual(evidence.native_results(self.plan, good, True)["backend"], evidence.summary(ids))
+        for bad in (dict(good, execution=[]), dict(good, execution=ids[1:2]), dict(good, backend=ids),
+                    dict(good, execution=ids[:1]*2), dict(good, backend=ids[:1], execution=ids[1:]),
+                    dict(good, execution=["test_execution.E.test_other"]), dict(good, backend=ids[2:])):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                evidence.native_results(self.plan, bad, True)
+        host = self.root / "host.log"
+        host.write_text(host.read_text().replace("11-1", "11-2"))
+        with self.assertRaisesRegex(ValueError, "Stale"):
+            evidence.record(self.root, "prepare", self.identity)
+        (self.root / "records/prepare").rmdir()
         (self.root / "lint.ok").unlink()
         with self.assertRaisesRegex(ValueError, "lint"):
             evidence.record(self.root, "prepare", self.identity)

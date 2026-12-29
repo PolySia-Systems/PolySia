@@ -139,6 +139,20 @@ class RequiredUnittest(unittest.TestCase):
             self.run_directory(directory, 1, "Unknown", "test_ok.py", "test_lost.py")
             other.write_text(good, encoding="utf-8")
             self.run_directory(directory, 0, "Ran 2 tests", "test_ok.py", "test_guard.py")
+            target = Path(directory, "tests")
+            target.mkdir()
+            (target / "test_api.py").write_text(good)
+            (target / "test_execution.py").write_text(good.replace("pass", "self.fail('execution failure')"))
+            entry = Path("tests/required_unittest.py").resolve()
+            for owner, code, message in (("backend", 0, "Ran 1 test"), ("execution", 1, "execution failure"),
+                                         ("typo", 1, "Invalid qualification owner")):
+                result = subprocess.run([sys.executable, "-B", str(entry), "tests"], cwd=directory,
+                                        env=dict(os.environ, POLYSIA_PYTHON_OWNER=owner, GITHUB_ACTIONS="true"),
+                                        capture_output=True, text=True, timeout=15)
+                self.assertEqual(result.returncode, code, result.stderr)
+                self.assertIn(message, result.stderr)
+                if code:
+                    self.assertNotIn("verified ", result.stdout)
 
     def test_loaded_diagnostics_drain_on_exit_without_hiding_failure(self):
         for body, expected in (("pass", 0), ("self.fail()", 1)):

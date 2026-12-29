@@ -2,6 +2,7 @@
 
 import ast
 from hashlib import sha256
+import json
 import os
 from pathlib import Path
 import sys
@@ -137,7 +138,7 @@ def discovered(suite):
             yield type(case), case._testMethodName
 
 
-def check(directory, selected=()):
+def check(directory, selected=(), *, plan=False, owner=None):
     directory = directory.resolve()
     paths = list(sources(directory))
     loader = RequiredLoader()
@@ -159,6 +160,17 @@ def check(directory, selected=()):
             print(f"Required module missing from discovery: {module}", file=sys.stderr)
             return False
     required, missing_classes = source_requirements(loader, inventory)
+    if plan or owner:
+        cases = list(discovered(suite))
+        if not required or missing_classes or set(cases) != required or len(cases) != len(required):
+            raise ValueError("Incomplete native discovery")
+        if plan:
+            return sorted(f"{cls.__module__}.{cls.__qualname__}.{name}" for cls, name in required)
+        if owner not in ("execution", "backend") or selected or directory != Path("tests").resolve():
+            raise ValueError("Invalid qualification owner")
+        required = {(cls, name) for cls, name in required
+                    if (cls.__module__ == "test_execution") == (owner == "execution")}
+        suite = unittest.TestSuite(cls(name) for cls, name in cases if (cls, name) in required)
     return verify(suite, required, missing_classes)
 
 
@@ -190,6 +202,8 @@ def verify(suite, required, missing_classes=()):
                 and not result.expectedFailures
                 and len(cases) == result.testsRun == len(result.identities) == len(required))
     if passed and os.getenv("POLYSIA_CASE_RECEIPT") == "1":
+        print("passed " + json.dumps(dict(run=os.environ.get("POLYSIA_TEST_RUN"),
+                                          ids=sorted(result.identities))), flush=True)
         digest = sha256("\n".join(sorted(result.identities)).encode()).hexdigest()
         print(f"verified {len(required)} {digest}", flush=True)
     return passed
@@ -197,7 +211,7 @@ def verify(suite, required, missing_classes=()):
 
 if __name__ == "__main__":
     try:
-        sys.exit(0 if check(Path(sys.argv[1]), sys.argv[2:]) else 1)
+        sys.exit(0 if check(Path(sys.argv[1]), sys.argv[2:], owner=os.getenv("POLYSIA_PYTHON_OWNER")) else 1)
     finally:
         # Drain the asynchronous stderr writer like the service, without importing
         # product dependencies in host-only or detached discovery.

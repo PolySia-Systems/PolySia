@@ -35,9 +35,10 @@ case "$lane" in
     bash tests/ci/appearance.sh
     bash tests/ci/shutdown.sh monitored
     ;;
-  backend)
+  backend|execution)
+    docker inspect -f '{{.Id}}' "$(docker compose ps -q db)" > "$RUNNER_TEMP/database.id"
     bash tests/ci/shutdown.sh worker
-    bash tests/ci/backend.sh
+    bash tests/ci/backend.sh "$lane"
     bash tests/ci/shutdown.sh plain
     ;;
   decisions)

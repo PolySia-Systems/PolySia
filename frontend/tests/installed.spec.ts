@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto"
+import { writeFileSync } from "node:fs"
 import { execFileSync } from "node:child_process"
 import { AxeBuilder } from "@axe-core/playwright"
 import { runs } from "../src/generated/api/sdk.gen.ts"
@@ -1174,11 +1176,12 @@ test("scoped account sections reject swapped balances and recover without a new 
   await expect(cash).toHaveText("4.60 pUSD")
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1440)
   if (process.env.GITHUB_ACTIONS) {
-    await page.screenshot({
+    const capture = await page.screenshot({
       path: process.env.RUNNER_TEMP + "/account-1440.png",
       animations: "disabled",
       mask: [page.locator("code"), page.locator("bdi").filter({ hasText: /^0x/ })],
     })
+    writeFileSync(process.env.RUNNER_TEMP + "/account.sha256", createHash("sha256").update(capture).digest("hex"))
   }
   // The account summary stacks below its two-column fit. Keep the decision together.
   await page.setViewportSize({ width: 620, height: 844 })

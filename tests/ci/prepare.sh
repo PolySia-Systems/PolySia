@@ -6,6 +6,7 @@ release="$RUNNER_TEMP/polysia-release"
 (
   trap 'echo "::error::host failed at $SECONDS s"' ERR
   node tests/host/required-host.js
+  python3 -c 'from tests.required_unittest import check, Path, json; print(json.dumps(check(Path("tools/tests"), plan=True)))' > "$RUNNER_TEMP/host.json"
   POLYSIA_CASE_RECEIPT=1 python3 -m tests.required_unittest tools/tests | tee "$RUNNER_TEMP/host.log"
   python3 -m tests.coverage_changes "$POLYSIA_BASE_SHA" HEAD
   echo "Host checks complete at $SECONDS s"
@@ -49,6 +50,8 @@ frontend=$!
   test "$(docker compose exec -T app python -c "$native")" = "$(docker run --rm --network none "$POLYSIA_TEST_IMAGE" python -c "$native")"
   docker run --rm --network none -v "$PWD/tests:/app/tests:ro" "$POLYSIA_TEST_IMAGE" \
     python -m unittest -f tests.test_architecture
+  docker run --rm --network none -v "$PWD/tests:/app/tests:ro" "$POLYSIA_TEST_IMAGE" \
+    python -c 'from tests.required_unittest import check, Path, json; print(json.dumps(check(Path("tests"), plan=True)))' > "$RUNNER_TEMP/backend.json"
   echo "Architecture verified at $SECONDS s"
   touch "$RUNNER_TEMP/python-architecture.ok"
 ) &
