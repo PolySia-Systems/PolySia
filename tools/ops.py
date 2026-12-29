@@ -128,13 +128,16 @@ def application(project, image, *, quiet=False, stderr=None):
 
 
 def setup(project, view=None, *, install=False, image_id=None):
-    from workspace import IMAGE, docker, preflight, verify_image
+    from workspace import IMAGE, docker, ownership_operation, preflight, verify_image
     port = os.getenv("POLYSIA_PORT", "18765")
     services = {}
     with phase(view, "Check host and release ownership"):
         revision = check_install(project, port)
         candidate = {"candidate_image": image_id} if image_id is not None else {}
-        image = preflight(project, "setup", port, observed=services, **candidate)
+        try:
+            image = preflight(project, "setup", port, observed=services, **candidate)
+        except subprocess.TimeoutExpired as exc:
+            raise ownership_timeout(ownership_operation(exc.cmd), exc) from exc
     expected = os.getenv("POLYSIA_TEST_PRELOADED_IMAGE")
     if image_id is not None:
         if (not re.fullmatch(IMAGE, image_id) or expected and expected != image_id
@@ -237,18 +240,29 @@ class MonitoringError(InstallError):
     """The workspace passed its HTTP check but monitoring still needs repair."""
 
 
+def ownership_timeout(operation, error):
+    # Command arguments and captured output may contain private installation data.
+    limit = f" after {error.timeout:g} s" if type(error.timeout) in (int, float) else ""
+    return InstallError(f"Host and release ownership check timed out{limit} during {operation}. "
+                        "Check local Docker daemon status and access before retrying setup.")
+
+
 def check_host():
     if not sys.platform.startswith("linux") or platform.machine() not in ("x86_64", "amd64"):
         raise InstallError("Open the trusted release on the supported Linux x86_64 host.")
     if not shutil.which("docker"):
         raise InstallError("Install Docker Engine and its Compose plugin, then repeat Quick Install.")
-    for args, repair in (
-            (["docker", "compose", "version"], "Install the Docker Compose plugin."),
-            (["docker", "info", "--format", "{{.OSType}}"], "Check Docker daemon status and your access to it.")):
+    for operation, args, repair in (
+            ("Compose version check", ["docker", "compose", "version"], "Install the Docker Compose plugin."),
+            ("Docker daemon check", ["docker", "info", "--format", "{{.OSType}}"],
+             "Check Docker daemon status and your access to it.")):
         try:
             subprocess.run(args, check=True, capture_output=True, timeout=15)
+        except subprocess.TimeoutExpired as exc:
+            raise ownership_timeout(operation, exc) from exc
         except (OSError, subprocess.SubprocessError) as exc:
             raise InstallError(repair + " Repeat Quick Install when it is available.") from exc
+
 
 def check_install(project, port):
     check_host()

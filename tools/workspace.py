@@ -67,6 +67,30 @@ def claim(project):
         yield
 
 
+def ownership_operation(command):
+    """Report only fixed labels for local preflight operations."""
+    match command:
+        case ["docker", "compose", *_]:
+            return "Compose configuration"
+        case ["docker", "context", "inspect", *_]:
+            return "Docker context inspection"
+        case ["docker", kind, verb, *_] if (
+                kind in ("container", "network", "volume", "image") and verb in ("ls", "inspect")):
+            return f"{kind} inventory" if verb == "ls" else f"{kind} inspection"
+        case ["docker", "cp", *_]:
+            return "installation marker read"
+        case ["docker", "create", *_]:
+            return "temporary container creation"
+        case ["docker", "rm", *_]:
+            return "temporary container cleanup"
+        case ["docker", "exec", *_]:
+            return "running container check"
+        case ["docker", "run", *_]:
+            return "isolated volume check"
+        case _:
+            return "workspace preflight"
+
+
 def docker(*args):
     return subprocess.check_output(["docker", *args], text=True, timeout=15,
                                    stderr=subprocess.DEVNULL).strip()
@@ -110,11 +134,19 @@ def verify_image(image, revision):
     # A database-only installation has no app container to inspect. Read the
     # embedded revision from a stopped, unmounted image without running its code.
     container = docker("create", "--network", "none", "--read-only", "--pull", "never", image)
+    verified = False
     try:
         require(small_file(container, "/app/polysia/release.txt") == revision,
                 "The local application image belongs to a different release.")
+        verified = True
     finally:
-        docker("rm", "--volumes", container)
+        try:
+            docker("rm", "--volumes", container)
+        except (OSError, subprocess.SubprocessError):
+            if verified:
+                raise
+            # Keep the original ownership failure and report the second failure separately.
+            print("Cleanup failed  Inspect the temporary verification container in Docker.", file=sys.stderr)
 
 
 def postgres_major(release):
@@ -399,7 +431,7 @@ def preflight(project, action, port=None, *, observed=None, candidate_image=None
     if ROOT.parent == base / "releases" and (base / "current").is_symlink():
         require((base / "current").resolve() == ROOT, "Use the currently selected release.")
     port = port or os.getenv("POLYSIA_PORT", "18765")
-    config = json.loads(compose(project, "config", "--format", "json", capture=True))
+    config = json.loads(compose(project, "config", "--format", "json", capture=True, quiet=True))
     image, volumes, network, services = resources(project, action, port, ROOT, {ROOT}, config,
                                                   candidate_image=candidate_image)
     if action == "new-clone":
