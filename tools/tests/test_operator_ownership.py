@@ -333,7 +333,7 @@ class OperatorOwnership(unittest.TestCase):
             self.launch.assert_not_called()
             install.return_value = 0
             self.assertEqual(ops.install_stable(PROJECT, "18765"), 0)
-            self.assertEqual([(Path(call.args[0][1]),call.args[0][-1]) for call in self.launch.call_args_list], [
+            self.assertEqual([(Path(call.args[0][2]),call.args[0][-1]) for call in self.launch.call_args_list], [
                 (release / "tools/release_update.py","enable"),
                 (root / "maintenance/agent/release_update.py","stable")])
             with self.assertRaises(ops.InstallError):

@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -29,10 +30,12 @@ class CandidateHandoff(unittest.TestCase):
         self.addCleanup(root.cleanup)
         self.root = Path(root.name)
         source = self.root / "source"
-        for name in {*supply.INPUTS, "tools/ops.py"}:
+        additions = {"polysia/version.txt": "0.2.19\n", "polysia/update-contract.txt": "2\n"}
+        for name in {*supply.INPUTS, "tools/ops.py", "tools/workspace.py", "tools/release_supply.py",
+                     "tools/release_update.py", *additions}:
             path = source/name
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(REVISION if name == "polysia/release.txt" else name)
+            path.write_text(REVISION if name == "polysia/release.txt" else additions.get(name, name))
         archive = self.root/"source.tar"
         with tarfile.open(archive, "w") as stream:
             for path in source.iterdir():
@@ -157,6 +160,195 @@ class CandidateHandoff(unittest.TestCase):
             self.install()
         self.assertFalse(self.destination.exists())
         self.load.assert_not_called()
+
+    def published_fixture(self):
+        """Use actual prepared assets with a controlled, fixed GitHub origin."""
+        self.published = self.root/"published"
+        self.manifest = supply.prepare(self.bundle, self.proof, self.proof_digest, None, self.published)
+        self.info = dict(id=19, immutable=True, draft=False, prerelease=False, tag_name="v0.2.19",
+                         target_commitish=REVISION, assets=[dict(name=p.name, state="uploaded",
+                         size=p.stat().st_size, digest="sha256:"+supply.digest(p)["sha256"])
+                         for p in self.published.iterdir()])
+        self.host = self.root/"host"
+        self.host.mkdir()
+        self.calls = []
+        self.verified = set()
+        for target, kwargs in (("workspace.INSTALLATIONS", {"new": self.host}), ("ops.stable_host", {}),
+                               ("workspace.inventory", {"return_value": ({}, set(), None)}),
+                               ("workspace.docker", {"return_value": ""}), ("ops.enable_stable", {"return_value": 0})):
+            manager = patch(target, **kwargs)
+            value = manager.start()
+            if target == "ops.enable_stable":
+                self.enable = value
+            self.addCleanup(manager.stop)
+        return self.host/PROJECT/"releases"/REVISION
+
+    def origin(self, *args, **kwargs):
+        self.calls.append(args)
+        if args[:2] == ("gh", "api"):
+            self.assertIn("repos/PolySia-Systems/PolySia/releases/tags/v0.2.19", args)
+            return json.dumps(self.info)
+        if args[:3] == ("docker", "image", "load"):
+            self.assertEqual(self.verified, set(supply.LIMIT))
+            self.assertEqual(Path(args[-1]).read_bytes(), b"fixture application")
+            return
+        self.assertIn(supply.ORIGIN, args)
+        if args[2] == "download":
+            shutil.copyfile(self.published/args[-3], Path(args[-1])/args[-3])
+        elif args[2] == "verify-asset":
+            path = Path(args[4])
+            self.assertEqual(supply.digest(path), supply.digest(self.published/path.name))
+            self.verified.add(path.name)
+        else:
+            self.assertEqual(args[2], "verify")
+
+    def published_install(self):
+        return supply.install_published("v0.2.19", self.root/"source.tar", PROJECT, "18765", run=self.origin)
+
+    def test_initial_release_and_repeat_use_exact_image_and_existing_stable_entry(self):
+        target = self.published_fixture()
+        self.assertEqual(self.manifest["impact"], "initial-install")
+        self.assertEqual(self.manifest["from"], [])
+        head = supply.latest(self.origin, "v0.2.19")
+        supply.validate_package(self.manifest, head)
+        with self.assertRaises(supply.Incompatible):
+            supply.validate(self.manifest, head, self.root/OTHER)
+        self.inspect.side_effect = [subprocess.CalledProcessError(1, ["docker"]), {"Id":IMAGE}]
+        self.assertEqual(self.published_install(), 0)
+        self.assertEqual((self.host/PROJECT/"current").resolve(), target)
+        self.assertEqual(target.joinpath("polysia/release.txt").read_text(), REVISION)
+        expected = [sys.executable, "-B", str(target/"tools/ops.py"), "install", "--image-id", IMAGE]
+        self.assertEqual(self.load.call_args.args[0], expected)
+        self.assertEqual(self.load.call_args.kwargs["env"]["POLYSIA_PROJECT"], PROJECT)
+        self.enable.assert_called_once_with(PROJECT, "18765", target)
+        self.calls.clear()
+        self.verified.clear()
+        self.assertEqual(self.published_install(), 0)
+        self.assertEqual(self.load.call_args.args[0], [*expected[:-3], "status"])
+        self.enable.assert_called_once_with(PROJECT, "18765", target)
+        self.assertTrue(json.loads((self.host/PROJECT/"published-install.json").read_text())["complete"])
+        self.assertEqual(self.inspect.call_count, 1)
+        self.assertNotIn("app.tar.zst", self.verified)
+        self.assertFalse(any(c[:3] == ("docker", "image", "load") for c in self.calls))
+        self.assertFalse(any(c[:3] == ("gh", "release", "download") and "source.tar" in c for c in self.calls))
+
+    def test_published_interrupted_install_does_not_enable_agent_and_can_retry(self):
+        target = self.published_fixture()
+        self.load.side_effect = [subprocess.CompletedProcess([], 130), subprocess.CompletedProcess([], 0)]
+        self.assertEqual(self.published_install(), 130)
+        self.enable.assert_not_called()
+        self.assertEqual((self.host/PROJECT/"current").resolve(), target)
+        self.assertEqual(self.published_install(), 0)
+        self.enable.assert_called_once_with(PROJECT, "18765", target)
+
+    def test_published_rejects_untrusted_bootstrap_before_installation(self):
+        target = self.published_fixture()
+        with (self.root/"source.tar").open("ab") as archive:
+            archive.write(b"tamper")
+        with self.assertRaises(ops.InstallError):
+            self.published_install()
+        self.assertFalse(target.exists())
+        self.inspect.assert_not_called()
+        self.load.assert_not_called()
+
+    def test_published_never_replaces_selected_release_or_adopts_unselected_state(self):
+        target = self.published_fixture()
+        with patch("workspace.inventory", return_value=({"foreign": {}}, set(), None)):
+            with self.assertRaises(ops.InstallError):
+                self.published_install()
+        self.assertFalse(target.exists())
+        different = target.parent/("f"*40)
+        different.mkdir(parents=True)
+        current = self.host/PROJECT/"current"
+        current.symlink_to(different)
+        with self.assertRaises(ops.InstallError):
+            self.published_install()
+        self.assertEqual(current.resolve(), different)
+        self.inspect.assert_not_called()
+        self.load.assert_not_called()
+
+    def test_published_refuses_matching_private_selection_without_receipt(self):
+        target = self.published_fixture()
+        target.mkdir(parents=True)
+        supply.unpack(self.root/"source.tar", target)
+        current = self.host/PROJECT/"current"
+        current.symlink_to(target)
+        with self.assertRaises(ops.InstallError):
+            self.published_install()
+        self.assertEqual(current.resolve(), target)
+        self.inspect.assert_not_called()
+        self.load.assert_not_called()
+        self.enable.assert_not_called()
+
+    def test_published_refuses_unverified_tag_and_asset(self):
+        target = self.published_fixture()
+        for change in (dict(immutable=False), dict(prerelease=True), dict(tag_name="v0.2.18")):
+            previous = self.info
+            self.info = dict(previous, **change)
+            with self.assertRaises(ops.InstallError):
+                self.published_install()
+            self.info = previous
+        def refuse(*args, **kwargs):
+            if args[:3] == ("gh", "release", "verify-asset"):
+                raise subprocess.CalledProcessError(1, args)
+            return self.origin(*args, **kwargs)
+        with self.assertRaises(ops.InstallError):
+            supply.install_published("v0.2.19", self.root/"source.tar", PROJECT, "18765", run=refuse)
+        self.assertFalse(target.exists())
+        self.inspect.assert_not_called()
+        self.load.assert_not_called()
+
+
+class BootstrapContract(unittest.TestCase):
+    def test_documented_bootstrap_authenticates_the_fixed_asset_before_python(self):
+        # Exercise the actual copy-paste command, not a second installer. The
+        # GitHub responses are controlled; this does not prove a real attestation.
+        readme = (ops.ROOT/"README.md").read_text().split("### Install an official release", 1)[1]
+        shell = readme.split("```sh\n", 1)[1].split("```", 1)[0]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            tools = root/"tools"
+            tools.mkdir()
+            for name in ("ops.py", "workspace.py", "release_supply.py", "release_update.py"):
+                (tools/name).write_text("# fixture\n")
+            archive = root/"source.tar"
+            with tarfile.open(archive, "w") as stream:
+                stream.add(tools, arcname="tools")
+            trace = root/"trace"
+            gh = root/"gh"
+            gh.write_text(f"#!{sys.executable}\n" + '''import os, shutil, sys
+from pathlib import Path
+args = sys.argv[1:]
+with open(os.environ["TRACE"], "a") as out:
+    out.write(" ".join(args[:2]) + "\\n")
+if args[0] == "api":
+    print(os.environ["ASSET"])
+elif args[:2] == ["release", "download"]:
+    shutil.copyfile(os.environ["ARCHIVE"], Path(args[args.index("--dir")+1])/"source.tar")
+elif args[:2] == ["release", "verify-asset"] and os.getenv("DENY"):
+    sys.exit(1)
+''')
+            python = root/"python3"
+            python.write_text('#!/bin/sh\nprintf "python\\n" >> "$TRACE"\n')
+            for program in (gh, python):
+                program.chmod(0o700)
+            valid = "v0.2.19\t" + str(archive.stat().st_size) + "\tsha256:" + supply.digest(archive)["sha256"]
+            env = dict(os.environ, PATH=str(root)+os.pathsep+os.environ["PATH"], TRACE=str(trace),
+                       ARCHIVE=str(archive), ASSET=valid, POLYSIA_RELEASE_TAG="v0.2.19")
+            for overrides in ({}, {"ASSET": ""}, {"POLYSIA_RELEASE_TAG": "v0.2.19\nother"},
+                              {"ASSET": valid[:-64]+"a"*64}, {"DENY": "1"}):
+                with self.subTest(overrides=overrides):
+                    trace.write_text("")
+                    result = subprocess.run(["sh", "-c", shell], env=dict(env, **overrides),
+                                            capture_output=True, text=True, timeout=15)
+                    calls = trace.read_text().splitlines()
+                    if not overrides:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertEqual(calls, ["api --hostname", "release verify", "release download",
+                                                 "release verify-asset", "python"])
+                    else:
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertNotIn("python", calls)
 
 
 class ExactInstallImage(unittest.TestCase):

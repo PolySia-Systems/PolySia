@@ -1,4 +1,4 @@
-"""Operate the loopback PolySia development stack with Docker Compose."""
+"""Install and operate the loopback PolySia workspace with Docker Compose."""
 
 import argparse
 from contextlib import contextmanager, nullcontext
@@ -563,27 +563,39 @@ def install_entry(project, port, *, image_id=None):
     return 0
 
 
-def install_stable(project, port):
-    """Keep the privileged agent outside the app and use its own installation lock."""
-    from workspace import INSTALLATIONS, claim
-    root = INSTALLATIONS / project
-    agent = root / "maintenance" / "agent" / "release_update.py"
+def stable_host(project):
     if (getattr(os, "geteuid", lambda: -1)() != 0
-            or not re.fullmatch(r"polysia-[a-z0-9-]{1,30}", project)
-            or ROOT.parent != root / "releases" or (root / "current").resolve() != ROOT
+            or not re.fullmatch(r"polysia-[a-z0-9-]{1,30}", project)):
+        raise InstallError("Use a root-controlled host and a polysia- prefixed installation name for the stable channel.")
+    if not shutil.which("gh") or not Path("/run/systemd/system").is_dir():
+        raise InstallError("Stable installations need systemd and GitHub CLI with immutable release verification.")
+
+
+def install_stable(project, port):
+    """Private engineering setup on the selected installation."""
+    from workspace import INSTALLATIONS, claim
+    stable_host(project)
+    root = INSTALLATIONS / project
+    if (ROOT.parent != root / "releases" or (root / "current").resolve() != ROOT
             or ROOT.name != (ROOT / "polysia/release.txt").read_text().strip()):
         raise InstallError("Use the selected root-owned /opt installation and its matching revision for stable updates.")
-    if not shutil.which("gh") or not Path("/run/systemd/system").is_dir():
-        raise InstallError("Stable updates need systemd and GitHub CLI with immutable release verification.")
     with claim(project):
         result = install_entry(project, port)
     if result:
         return result
+    return enable_stable(project, port, ROOT)
+
+
+def enable_stable(project, port, release):
+    """Enable only the selected release's existing, separately privileged agent."""
+    from workspace import INSTALLATIONS
+    root = INSTALLATIONS / project
+    agent = root / "maintenance" / "agent" / "release_update.py"
     options = ["--project", project, "--port", str(port)]
     present("Check", "Enable the host updater and verify the stable feed. No update is authorized.")
     try:
-        subprocess.run([sys.executable, str(ROOT / "tools/release_update.py"), *options, "enable"], check=True, timeout=180)
-        subprocess.run([sys.executable, str(agent), *options, "stable"], check=True, timeout=1200)
+        subprocess.run([sys.executable, "-B", str(release / "tools/release_update.py"), *options, "enable"], check=True, timeout=180)
+        subprocess.run([sys.executable, "-B", str(agent), *options, "stable"], check=True, timeout=1200)
     except (OSError, subprocess.SubprocessError) as error:
         raise InstallError("The workspace started. Check the installed update service before repeating installation.") from error
     present("OK", "Host updater enabled. Check Operations → Updates for the last result.")
@@ -704,6 +716,8 @@ def main():
             image.add_argument("--candidate", nargs=4,
                 metavar=("BUNDLE", "RECEIPT", "SHA256", "DIRECTORY"),
                 help="Install an approved CI candidate into a new or identical release directory; never build the app.")
+            image.add_argument("--published", nargs=2, metavar=("TAG", "SOURCE"),
+                help="Install an immutable official release using its previously verified bootstrap source; never build the app.")
             image.add_argument("--image-id", metavar="SHA256",
                 help=argparse.SUPPRESS)
         if name == "stop":
@@ -746,12 +760,16 @@ def main():
     if args.action == "status":
         return dispatch(args, project, port)
     if args.action == "install":
-        if args.stable and (args.candidate or args.image_id is not None):
-            parser.error("A private candidate cannot enable the stable release channel.")
+        if args.stable and (args.candidate or args.published or args.image_id is not None):
+            parser.error("Select one installation route. Only the selected published release enables its stable agent.")
         if args.candidate:
             from release_supply import install_candidate
             bundle, receipt, digest, directory = args.candidate
             return install_candidate(Path(bundle), Path(receipt), digest, Path(directory))
+        if args.published:
+            from release_supply import install_published
+            tag, source = args.published
+            return install_published(tag, Path(source), project, port)
         if args.stable:
             return install_stable(project, port)
     from workspace import claim
