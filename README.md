@@ -39,34 +39,12 @@ Use Linux x86_64, host Python 3.10+, Docker Engine with Compose and operator acc
 
 ### Install an official release
 
-This route becomes available after an approved immutable stable release is published. On the supported server use a root shell, systemd and an authenticated GitHub CLI with `gh release verify` and `gh release verify-asset` available to the root account and installed agent. Paste this single command. It authenticates the selected stable release before executing any project code; it does not run code directly from a mutable branch.
+An approved immutable release must be published first. Use a root shell on a systemd server with curl and an authenticated GitHub CLI. Both the root account and the update service need access to `gh release verify` and `gh release verify-asset`. The installer checks the tools before downloading the release and never prompts for a token.
+
+Copy the whole line from a trusted copy of this guide. It checks the [installer](tools/install.sh) against the pinned SHA-256 before running it. If that check fails, stop and check the current guide.
 
 ```sh
-(
-  set -eu
-  umask 077
-  repo=github.com/PolySia-Systems/PolySia
-  tag=${POLYSIA_RELEASE_TAG:-$(gh release view --repo "$repo" --json tagName --jq .tagName)}
-  test "$(printf '%s\n' "$tag" | wc -l)" -eq 1
-  printf '%s\n' "$tag" | grep -Ex 'v(0|[1-9][0-9]{0,5})(\.(0|[1-9][0-9]{0,5})){2}'
-  asset=$(gh api --hostname github.com "repos/PolySia-Systems/PolySia/releases/tags/$tag" --jq '
-    select(.immutable == true and .draft == false and .prerelease == false and (.target_commitish | test("^[0-9a-f]{40}$")))
-    | . as $release
-    | [.assets[] | select(.name == "source.tar" and .state == "uploaded" and .size > 0 and .size <= 134217728 and (.digest | test("^sha256:[0-9a-f]{64}$")))]
-    | select(length == 1) | [$release.tag_name, .[0].size, .[0].digest] | @tsv')
-  set -f; set -- $asset; set +f
-  test "$#" -eq 3 && test "$1" = "$tag" || { echo 'No eligible immutable stable release.' >&2; exit 1; }
-  gh release verify "$tag" --repo "$repo"
-  work=$(mktemp -d)
-  trap 'rm -rf -- "$work"' EXIT
-  gh release download "$tag" --repo "$repo" --pattern source.tar --dir "$work"
-  gh release verify-asset "$tag" "$work/source.tar" --repo "$repo"
-  test "$(wc -c < "$work/source.tar")" -eq "$2"
-  test "sha256:$(sha256sum "$work/source.tar" | cut -d ' ' -f1)" = "$3"
-  tar --no-same-owner --no-same-permissions -xf "$work/source.tar" -C "$work" tools/ops.py tools/workspace.py tools/release_supply.py tools/release_update.py
-  umask 022
-  python3 -B "$work/tools/ops.py" install --published "$tag" "$work/source.tar"
-)
+(f=$(mktemp) || exit 1; trap 'rm -f -- "$f"' EXIT; curl -qfsS --max-time 30 --max-filesize 32768 https://raw.githubusercontent.com/PolySia-Systems/PolySia/main/tools/install.sh -o "$f" && printf '%s  %s\n' 6594ee9378bfda4122bf1a1e047b5a1a0d7c04d9e292e3eff62620577a397205 "$f" | sha256sum --quiet -c - && sh "$f")
 ```
 
 It verifies the release evidence and exact application image, starts the private Shadow workspace at `/opt/polysia-dev/current`, and enables the existing stable discovery agent. It never builds the application or adopts a previously selected private installation. Set `POLYSIA_PROJECT` and `POLYSIA_PORT` before running if the defaults are already in use; for an interrupted install (including a monitoring repair), set `POLYSIA_RELEASE_TAG` to the same printed tag and repeat. Once completed, repeating the command only reads status, never restarts intentionally stopped services or replaces the selected release. The authenticated source archive is reused, and an already verified local image is not downloaded again. PostgreSQL and monitoring still use their pinned dependencies. Continue with [Connect and verify](#connect-and-verify). No installation authorizes funded use.

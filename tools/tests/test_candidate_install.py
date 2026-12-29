@@ -343,6 +343,7 @@ class BootstrapContract(unittest.TestCase):
         # GitHub responses are controlled; this does not prove a real attestation.
         readme = (ops.ROOT/"README.md").read_text().split("### Install an official release", 1)[1]
         shell = readme.split("```sh\n", 1)[1].split("```", 1)[0]
+        self.assertEqual(len(shell.strip().splitlines()), 1)
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             tools = root/"tools"
@@ -353,10 +354,30 @@ class BootstrapContract(unittest.TestCase):
             with tarfile.open(archive, "w") as stream:
                 stream.add(tools, arcname="tools")
             trace = root/"trace"
+            # Exercise the documented integrity pin and the real preflight offline.
+            for name, body in {
+                "curl": """[ "$5" = 32768 ] || exit 1
+[ "$6" = https://raw.githubusercontent.com/PolySia-Systems/PolySia/main/tools/install.sh ] || exit 1
+cp "$INSTALLER" "$8"
+if [ -n "$CORRUPT" ]; then echo 'exit 0' >> "$8"; fi""",
+                "id": 'echo "${UID_FIXTURE:-0}"',
+                "uname": 'if [ "$1" = -m ]; then echo x86_64; else echo Linux; fi',
+                "systemctl": 'exit 0',
+                "docker": 'test "$*" = "compose version" && test -z "$NO_COMPOSE"',
+            }.items():
+                command = root/name
+                command.write_text("#!/bin/sh\n" + body + "\n")
+                command.chmod(0o700)
             gh = root/"gh"
             gh.write_text(f"#!{sys.executable}\n" + '''import os, shutil, sys
 from pathlib import Path
 args = sys.argv[1:]
+if args[-1] == "--help":
+    # gh 2.46 returns zero and prints the parent's usage for unknown subcommands.
+    print("gh release", "<command>" if os.getenv("OLD_GH") else args[1], "[flags]")
+    sys.exit(0)
+if args[:2] == ["auth", "status"]:
+    sys.exit(int(bool(os.getenv("NO_AUTH"))))
 with open(os.environ["TRACE"], "a") as out:
     out.write(" ".join(args[:2]) + "\\n")
 if args[:2] == ["release", "view"]:
@@ -364,6 +385,9 @@ if args[:2] == ["release", "view"]:
 elif args[0] == "api":
     print(os.environ["ASSET"])
 elif args[:2] == ["release", "download"]:
+    if os.getenv("TIMEOUT"):
+        print("PRIVATE-GITHUB-MARKER", file=sys.stderr)
+        sys.exit(124)
     work = Path(args[args.index("--dir")+1])
     shutil.copyfile(os.environ["ARCHIVE"], work/"source.tar")
     Path(os.environ["WORK"]).write_text(str(work))
@@ -372,6 +396,8 @@ elif args[:2] == ["release", "verify-asset"] and os.getenv("DENY"):
 ''')
             python = root/"python3"
             python.write_text(f"#!{sys.executable}\n" + """import json, os, sys
+if sys.argv[1:4] == ["-I", "-S", "-c"]:
+    sys.exit(int(bool(os.getenv("OLD_PYTHON"))))
 with open(os.environ["TRACE"], "a") as out:
     print("python " + json.dumps(sys.argv[1:]), file=out)
 """)
@@ -380,14 +406,24 @@ with open(os.environ["TRACE"], "a") as out:
                 program.chmod(0o700)
             valid = "v0.2.19\t" + str(archive.stat().st_size) + "\tsha256:" + supply.digest(archive)["sha256"]
             env = dict(os.environ, PATH=str(root)+os.pathsep+os.environ["PATH"], TRACE=str(trace),
+                       INSTALLER=str(ops.ROOT/"tools/install.sh"), TMPDIR=str(root),
                        WORK=str(work), ARCHIVE=str(archive), ASSET=valid, POLYSIA_RELEASE_TAG="v0.2.19")
             for overrides in ({}, {"POLYSIA_RELEASE_TAG": ""}, {"ASSET": ""}, {"POLYSIA_RELEASE_TAG": "v0.2.19\nother"},
-                              {"ASSET": valid[:-64]+"a"*64}, {"DENY": "1"}):
+                              {"ASSET": valid[:-64]+"a"*64}, {"DENY": "1"}, {"CORRUPT": "1"},
+                              {"UID_FIXTURE": "1000"}, {"NO_COMPOSE": "1"}, {"OLD_GH": "1"},
+                              {"OLD_PYTHON": "1"}, {"NO_AUTH": "1"}, {"TIMEOUT": "1"}):
                 with self.subTest(overrides=overrides):
                     trace.write_text("")
                     result = subprocess.run(["sh", "-c", shell], env=dict(env, **overrides),
                                             capture_output=True, text=True, timeout=15)
                     calls = trace.read_text().splitlines()
+                    self.assertFalse(list(root.glob("tmp.*")))
+                    if "TIMEOUT" in overrides:
+                        self.assertIn("Source download timed out", result.stderr)
+                        self.assertNotIn("PRIVATE-GITHUB-MARKER", result.stdout + result.stderr)
+                        self.assertEqual(calls[-1], "release download")
+                    if overrides.keys() & {"CORRUPT", "UID_FIXTURE", "NO_COMPOSE", "OLD_GH", "OLD_PYTHON", "NO_AUTH"}:
+                        self.assertEqual(calls, [])
                     if not overrides or overrides == {"POLYSIA_RELEASE_TAG": ""}:
                         self.assertEqual(result.returncode, 0, result.stderr)
                         directory = Path(work.read_text())
