@@ -2,7 +2,10 @@
 from datetime import UTC, datetime, timedelta
 from time import sleep
 from types import SimpleNamespace
+from unittest.mock import patch
 from uuid import UUID
+
+import httpx
 
 from polymarket import SecureClient
 
@@ -10,6 +13,12 @@ from polysia.account_access import Identity
 
 
 A, B, C, D = ["0x" + d * 40 for d in "1234"]
+
+
+def sdk_wire(handler):
+    """Replace only the physical send. Exercise real request hooks and client ownership."""
+    transport = httpx.MockTransport(handler)
+    return patch.object(httpx.AsyncHTTPTransport, "handle_async_request", transport.handle_async_request)
 
 
 class Peer:

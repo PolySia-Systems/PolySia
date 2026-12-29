@@ -86,6 +86,16 @@ def isolated():
 
 
 class Venue(BaseHTTPRequestHandler):
+    def parse_request(self):
+        if not super().parse_request():
+            return False
+        path = self.path.partition("?")[0]
+        if path.startswith("/data/order/"):
+            path = "/data/order/{id}"
+        upgrade = self.headers.get("Upgrade", "").lower() == "websocket"
+        self.server.requests.append(["WS" if upgrade and self.command == "GET" else self.command, path])
+        return True
+
     def log_message(self, *args):
         pass
 
@@ -196,7 +206,7 @@ class Venue(BaseHTTPRequestHandler):
                 self.wfile.write(encoded)
                 return
         if server.response in ("stream","recovered"):
-            server.owner,server.wallet,server.trade = body["owner"],order["maker"].lower(),str(uuid4())
+            server.owner,server.wallet,server.trade = body["owner"],order["maker"].lower(),server.trade_id
             server.accepted = exchange_id(order)
         if server.response == "stream":
             if server.sale:
@@ -234,7 +244,9 @@ def run(identity, response, path):
     with ThreadingHTTPServer(("127.0.0.1",0), Venue) as peer:
         peer.sale = response.split("-")[0] if response.startswith("S") else None
         interrupted = response == "interrupted" or response.endswith("-lost")
-        peer.identity, peer.response = identity, "stream" if interrupted or peer.sale or response=="eight" else response
+        peer.requests = []
+        peer.trade_id = "0x" + "9"*64 if response == "long" else str(uuid4())
+        peer.identity, peer.response = identity, "stream" if interrupted or peer.sale or response in ("eight","long") else response
         peer.published = Event()
         peer.attempts, peer.closed, peer.readbacks = [], Event(), 0
         peer.order_responses, peer.fee_rates = [], set()
@@ -341,7 +353,7 @@ def run(identity, response, path):
         # Publish one complete receipt to readers polling the isolated venue.
         completed = Path(path)
         pending = completed.with_suffix(".writing")
-        pending.write_text(json.dumps(dict(attempts=peer.attempts,readbacks=peer.readbacks,
+        pending.write_text(json.dumps(dict(attempts=peer.attempts,readbacks=peer.readbacks,requests=peer.requests,
                                           venue=getattr(peer,"accepted",None),trade=getattr(peer,"trade",None),
                                           unresolved=unresolved, refusal=peer.refusal,
                                           intent=peer.identity, order_responses=peer.order_responses,

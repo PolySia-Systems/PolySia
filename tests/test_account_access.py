@@ -12,7 +12,7 @@ from polysia import account_access, web
 from polysia.api.boundary import Problem
 from polysia.foundation import connect
 from polysia.errors import WorkspaceError
-from tests.account_peer import A, C, Peer
+from tests.account_peer import A, C, Peer, sdk_wire
 from tests.qa_database import database_enabled
 
 
@@ -1126,7 +1126,6 @@ class InstalledOwner(TestCase):
         from polysia import public_sdk as sdk, execution_statement as ledger
 
         clock = 1797206500
-        factory = httpx.AsyncClient
         calls = []
 
         def movement(index, timestamp):
@@ -1150,9 +1149,6 @@ class InstalledOwner(TestCase):
             async with sdk.public_client() as client:
                 return await ledger.catch_up(client,wallet,prior,observed,lambda:None,row["operation"])
 
-        def fake(**opts):
-            return factory(**opts,transport=httpx.MockTransport(read),trust_env=False)
-
         for initial, corrections in ((799,0),(800,0),(801,0),(48,32),(48,33),(150,115)):
             with self.subTest(initial=initial, corrections=corrections):
                 wallet = "0xaa111111"+uuid4().hex
@@ -1160,8 +1156,8 @@ class InstalledOwner(TestCase):
                 data = [movement(i+1,clock-10-i) for i in range(initial)]
                 new = movement(initial+2,clock+11)
                 prior = None
-                with patch.object(httpx,"AsyncClient",side_effect=fake), \
-                        patch.object(sdk,"Metered",side_effect=lambda transport,*_:transport):
+                with sdk_wire(read), \
+                        patch.object(sdk,"Metered",side_effect=lambda transport,*_, **kwargs:transport):
                     for step in range(6):
                         if step==2:
                             for item in data[:corrections]:
@@ -1195,8 +1191,8 @@ class InstalledOwner(TestCase):
                                                 (row["operation"],)).fetchone())
 
         for burst,steps,expected in ((100,(1,),13),(101,(1,),18),(101,(1,3,5),25)):
-            with self.subTest(burst=burst,steps=steps), patch.object(httpx,"AsyncClient",side_effect=fake), \
-                    patch.object(sdk,"Metered",side_effect=lambda transport,*_:transport):
+            with self.subTest(burst=burst,steps=steps), sdk_wire(read), \
+                    patch.object(sdk,"Metered",side_effect=lambda transport,*_, **kwargs:transport):
                 wallet = "0xaa111111"+uuid4().hex
                 row = self.add(wallet)
                 data = [movement(i+1,clock-10-i) for i in range(450)]
@@ -1230,8 +1226,8 @@ class InstalledOwner(TestCase):
                 self.assertEqual(self.change(row,"remove").status_code,200)
 
         for scenario in ("missing","shift","corrected"):
-            with self.subTest(scenario=scenario), patch.object(httpx,"AsyncClient",side_effect=fake), \
-                    patch.object(sdk,"Metered",side_effect=lambda transport,*_:transport):
+            with self.subTest(scenario=scenario), sdk_wire(read), \
+                    patch.object(sdk,"Metered",side_effect=lambda transport,*_, **kwargs:transport):
                 wallet = "0xaa111111"+uuid4().hex
                 row = self.add(wallet)
                 data = [movement(i+1,clock-10-i) for i in range(801)]
@@ -1780,7 +1776,7 @@ class InstalledOwner(TestCase):
 
         # Count physical SDK requests without waiting on the shared transport's
         # production cooldown during the 137-page synthetic feed.
-        self.enterContext(patch.object(public_sdk,"Metered",side_effect=lambda http,*_:http))
+        self.enterContext(patch.object(public_sdk,"Metered",side_effect=lambda http,*_, **kwargs:http))
         signer = Account.create()
         config = public_sdk.PRODUCTION_CONFIG
         wallet = derive_beacon_deposit_wallet_address(signer.address,config.wallet_derivation).lower()
@@ -1913,10 +1909,8 @@ class InstalledOwner(TestCase):
                 "/data/trades":dict(data=[trade],next_cursor="LTE=",limit=100,count=1),
                 "/auth/ban-status/closed-only":dict(closed_only=mode=="closed"),
             }[path])
-        factory = httpx.AsyncClient
         mode = "new"
-        with patch.object(httpx,"AsyncClient",side_effect=lambda **opts:
-                          factory(**opts,transport=httpx.MockTransport(wire),trust_env=False)):
+        with sdk_wire(wire):
             result = self.client.post("/api/connect-account",json=dict(lifetime=self.lifetime,
                 operation=str(uuid4()),key=signer.key.hex()))
             self.assertEqual(result.status_code,200)
@@ -2090,9 +2084,7 @@ class InstalledOwner(TestCase):
                 "/balance-allowance":dict(balance="10210000",allowances={}),
                 orders:dict(data=[],next_cursor=""), restrictions:dict(closed_only=False),
             }[path])
-        factory = httpx.AsyncClient
-        with patch.object(httpx,"AsyncClient",side_effect=lambda **opts:
-                          factory(**opts,transport=httpx.MockTransport(wire),trust_env=False)):
+        with sdk_wire(wire):
             result = self.client.post("/api/connect-account",json=dict(lifetime=self.lifetime,
                 operation=str(uuid4()),key=signer.key.hex()))
             self.assertEqual(result.status_code,200)
@@ -2170,9 +2162,7 @@ class InstalledOwner(TestCase):
             items = {"OPEN":[position("OPEN", "17"), due, *small], "REDEEMABLE":[due], "CLOSED":[]}
             return httpx.Response(200, json=dict(data=items[feed], pagination=dict(has_more=False, next_cursor=None)))
 
-        factory = httpx.AsyncClient
-        with patch.object(httpx, "AsyncClient", side_effect=lambda **opts:
-                          factory(**opts, transport=httpx.MockTransport(wire), trust_env=False)), \
+        with sdk_wire(wire), \
                 patch.object(public_sdk, "account_reader", service), \
                 patch.object(public_sdk.auth, "fetch_api_keys", permission):
             for failed, status, revoke_during_read in (
@@ -2245,11 +2235,9 @@ class InstalledOwner(TestCase):
                 "/auth/ban-status/closed-only": dict(closed_only=False),
             }[request.url.path])
 
-        factory = httpx.AsyncClient
         active_keys = ["fixture"]
         body = dict(lifetime=self.lifetime, operation=str(uuid4()), key=key)
-        with patch.object(httpx, "AsyncClient", side_effect=lambda **options:
-                          factory(**options, transport=httpx.MockTransport(read), trust_env=False)):
+        with sdk_wire(read):
             response = self.client.post("/api/connect-account", json=body)
         self.assertEqual(calls, [("GET", path) for path in (
             "/public-profile", "/auth/derive-api-key", "/auth/api-keys", "/balance-allowance")])
@@ -2258,8 +2246,7 @@ class InstalledOwner(TestCase):
         self.assertEqual(response.json()["cash"], "1.234567")
         account = response.json()["account"]
         self.assertEqual(account["wallet"], wallet.lower())
-        with patch.object(httpx, "AsyncClient", side_effect=lambda **options:
-                          factory(**options, transport=httpx.MockTransport(read), trust_env=False)):
+        with sdk_wire(read):
             funds = self.client.post("/api/account-section", json=dict(self.subject(account), section="funds"))
         self.assertEqual(funds.status_code, 200)
         self.assertEqual(calls[4:], [("GET", path) for path in (
@@ -2268,8 +2255,7 @@ class InstalledOwner(TestCase):
         self.assertFalse(funds.json()["closed_only"])
         self.assertEqual(funds.json()["source"]["cash"], "1.234567")
         self.assertIsNone(funds.json()["available"])
-        with patch.object(httpx, "AsyncClient", side_effect=lambda **options:
-                          factory(**options, transport=httpx.MockTransport(read), trust_env=False)):
+        with sdk_wire(read):
             positions = self.client.post("/api/account-section", json=dict(self.subject(account), section="positions"))
         self.assertEqual(positions.status_code, 200)
         self.assertEqual(calls[7:], [("GET","/v2/positions")]*3 + [("GET","/v2/value"),("GET","/auth/api-keys")])
@@ -2281,8 +2267,7 @@ class InstalledOwner(TestCase):
         self.assertEqual([(p["state"],p["asset"]) for p in report["positions"]],
                          [("OPEN","17"),("REDEEMABLE","19")])
         active_keys.clear()
-        with patch.object(httpx, "AsyncClient", side_effect=lambda **options:
-                          factory(**options, transport=httpx.MockTransport(read), trust_env=False)):
+        with sdk_wire(read):
             revoked = self.client.post("/api/account-section", json=dict(self.subject(account), section="positions"))
         self.assertEqual(revoked.status_code, 409)
         self.assertNotIn("positions",revoked.json())

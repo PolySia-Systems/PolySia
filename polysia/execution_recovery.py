@@ -121,7 +121,8 @@ def commitment(row, events, venues):
                         or entry["terminal"] and (corrected_native or D(latest["cumulative"]) == D(entry["cumulative"]))))
                     and D(entry["cumulative"]) == sum(D(f["quantity"]) for f in fills.values()),
                     "Inconsistent absolute order coverage.")
-            orders.verify_coverage(native, posted, entry["terminal"])
+            orders.verify_coverage(native, posted, entry["terminal"],
+                                   venue=venue if binding and not binding.result.recovered else None)
             orders.remaining_signed(approval, posted)
             latest = entry
         elif kind == "conflict":
@@ -155,7 +156,8 @@ def commitment(row, events, venues):
                                                                       reply.components.get(f.trade)))
                         or (f.state=="failed" and fills[f.trade]["kind"]=="void") for f in reply.fills),
                         "Correction missing settlement evidence")
-                orders.verify_coverage(native, posted, reply.terminal)
+                orders.verify_coverage(native, posted, reply.terminal,
+                                       venue=binding.venue_order if not binding.result.recovered else None)
             conflict = None
             correcting = corrected_native = False
         else:

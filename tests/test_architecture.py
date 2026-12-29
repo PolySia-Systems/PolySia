@@ -44,6 +44,27 @@ PROVIDER_CALLS = {"list_wallet_open_orders", "get_market", "get_order_book", "li
                   "get_trader_leaderboard_standing", "get_public_profile", "AsyncPublicClient",
                   "get_portfolio_value", "get_resolutions", "get_user_stats", "get_user_pnl",
                   "list_combo_activity", "list_combo_positions", "list_trades"}
+SCOPED_READS = {"get_order_books", "get_price", "get_prices", "list_account_trades"}
+SDK_WRITES = {"cancel_order", "cancel_orders", "cancel_all_orders", "cancel_all_wallet_orders",
+              "cancel_market_orders", "post_heartbeat"}
+
+
+def provider_member(node):
+    """Include bound methods and literal getattr without treating local models as clients."""
+    if isinstance(node, ast.Attribute):
+        return node.value, node.attr
+    if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "getattr"
+            and len(node.args) >= 2 and isinstance(node.args[1], ast.Constant)
+            and isinstance(node.args[1].value, str)):
+        return node.args[0], node.args[1].value
+    return None, None
+
+
+def provider_receiver(node):
+    if isinstance(node, ast.Call):
+        node = node.func
+    name = node.id if isinstance(node, ast.Name) else getattr(node, "attr", "")
+    return name.lower().endswith(("client", "sdk", "provider", "clob", "transport", "service"))
 
 
 def violations(package):
@@ -101,12 +122,14 @@ def violations(package):
             if (role not in ADAPTERS and isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
                     and node.func.attr == "search" and any(k.arg == "search_profiles" for k in node.keywords)):
                 issues.append(f"{name}:{node.lineno} searches a provider outside its adapter")
-            if isinstance(node, ast.Attribute):
-                native = node.attr in {"submit_order", "submit_order_list"}
-                sdk = node.attr in {"place_limit_order", "place_market_order", "place_order", "post_order", "post_orders"}
-                if sdk or (native and name != "shadow_match"):
+            receiver, member = provider_member(node)
+            if member:
+                native = member in {"submit_order", "submit_order_list"}
+                sdk = member in {"place_limit_order", "place_market_order", "place_order", "post_order", "post_orders"}
+                if sdk or (native and name != "shadow_match") or (member in SDK_WRITES and provider_receiver(receiver)):
                     issues.append(f"{name}:{node.lineno} introduces a second submission path")
-                if node.attr in PROVIDER_CALLS and role not in ADAPTERS:
+                if role not in ADAPTERS and (member in PROVIDER_CALLS or
+                                             member in SCOPED_READS and provider_receiver(receiver)):
                     issues.append(f"{name}:{node.lineno} calls a provider outside its adapter")
     if not roots:
         raise AssertionError("No financial modules were checked")
@@ -192,6 +215,17 @@ assert not any(m.startswith(("polysia.api.models", "polysia.api.runs", "fastapi"
                 source = f"def send(client, order): client.{attribute}(order)"
                 self.assertEqual(check_fixture(shadow_worker="", **{module:source}),
                                  [f"{module}:1 introduces a second submission path"])
+
+    def test_scoped_provider_methods_and_local_neighbors(self):
+        for method in ("get_order_books", "get_price", "list_account_trades", "cancel_order", "cancel_all_wallet_orders"):
+            with self.subTest(method=method):
+                read = method in SCOPED_READS
+                direct = f"invoke = client.{method}"
+                indirect = f"getattr(session.client, '{method}')()"
+                for source in (direct, indirect):
+                    self.assertTrue(check_fixture(shadow_worker=source))
+                    self.assertEqual(bool(check_fixture(shadow_worker="", public_sdk=source)), not read)
+                self.assertEqual(check_fixture(shadow_worker=f"record.{method}()"), [])
 
     def test_nested_import_and_reexport_report_the_full_chain(self):
         sources = {"shadow_worker": "def later(): from .shadow_helpers import acquire",

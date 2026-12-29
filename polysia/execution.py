@@ -23,7 +23,7 @@ from polysia.foundation import connect, database_instance, installed_release, or
 from polysia.lifetime import instance_stamp
 from polysia.execution_evidence import (
     RouteCheck, dispatch_deadline, valid_dispatch, Withheld, require, canonical_id,
-    TradeId, VenueHash, posting_reference, postings,
+    TradeId, VenueHash, posting_reference, postings, venue_fills,
 )
 from polysia.execution_report import (
     DecisionTrace, ExecutionProgress, PriceBasis, ShadowReference, price_basis, progress, traces,
@@ -1795,7 +1795,7 @@ def recovered_fee(order, size, price, components):
         return charge.quantize(D("0.00001"), rounding="ROUND_DOWN")
 
 
-def verify_coverage(native, posted, terminal):
+def verify_coverage(native, posted, terminal, *, venue=None):
     """An observed trade must cover a whole native fill, possibly in exact parts.
 
     A split retains its original ID on one part. Additional keys must have one
@@ -1803,6 +1803,8 @@ def verify_coverage(native, posted, terminal):
     observation may omit whole fills. Settlement state is checked separately.
     """
     reason = "Posted trades differ from native evidence"
+    if venue and native:
+        native = venue_fills(native, venue, posted)
     require(native is not None and (not terminal or native.keys() <= posted.keys()), reason)
     remaining = {}
     for key in native.keys() & posted.keys():
@@ -1852,7 +1854,7 @@ def apply_readback(db,subject,identity,approved,reply,*,resolving=False,correcte
     require(previous.keys() <= {f.trade for f in reply.fills}, "Missing previously matched trade")
     # A repeated observation can name an already resolved dispute on this intent.
     prior_resolution = "resolved:"+reply.resolves if reply.resolves and not resolving else None
-    known = native = None
+    known = native = venue = None
     for reference, event in db.execute("""
             SELECT reference,evidence FROM execution_events
             WHERE wallet=%s AND intent=%s AND (evidence->>'kind' IN ('native','native_correction','order')
@@ -1862,11 +1864,14 @@ def apply_readback(db,subject,identity,approved,reply,*,resolving=False,correcte
             if provider:
                 require(event.get("venue_order")==reply.venue_order, "Different physical order")
             native = native_fills(approved, event)
+            if provider and not event["result"].get("recovered"):
+                venue = reply.venue_order
         elif event["kind"] == "native_correction":
             require(provider and native is not None and reference=="native-correction:"+event["conflict"],
                     "Unverified correction")
             check_native_link(event,approved,reply.venue_order)
             native = native_fills(approved, event)
+            venue = None
         elif event["kind"] == "order":
             known = event
         elif event["kind"] == "resolution" and event["conflict"] == reply.resolves:
@@ -1881,7 +1886,7 @@ def apply_readback(db,subject,identity,approved,reply,*,resolving=False,correcte
     components = reply.components if provider else {}
     require(components.keys() <= posted.keys(), "Unlinked maker evidence")
     costs = {key: trade_cost(order, *values, components=components.get(key)) for key, values in posted.items()}
-    verify_coverage(native, posted, reply.terminal)
+    verify_coverage(native, posted, reply.terminal, venue=venue)
     cost = sum(costs.values(), D(0))
     require(order["side"] == "SELL" or cost <= D(approved["reserve"]), "Excess charge requires review")
     awaiting = False

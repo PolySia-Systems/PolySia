@@ -13,13 +13,14 @@ from polysia.public_http import retry_delay
 from polysia.public_transport import Metered, urgent
 from functools import partial
 
+import httpx
 from polymarket import AsyncPublicClient
 from polymarket.errors import PolymarketError, RequestRejectedError, UnexpectedResponseError
 from polymarket._internal.environment import PRODUCTION_CONFIG
 from polymarket._internal.wallet import try_classify_wallet_type
 from polymarket._internal.actions import auth, account, session_keys
 from polymarket._internal.l1_auth import sign_api_key_auth
-from polymarket.clients._transport import AsyncTransport
+from polymarket.clients._transport import AsyncTransport, TransportOptions
 from polymarket.clients.async_secure import _make_l2_header_resolver
 from eth_account import Account
 from dataclasses import dataclass, field
@@ -50,13 +51,20 @@ async def exact_numbers(response):
 
 
 def public_client():
+    # AsyncPublicClient has no transport factory. Keep the only HTTPX pool
+    # adaptation here, before the client escapes, and reject alternate routes.
     client = AsyncPublicClient()
+    async def unsupported(request):
+        raise UnexpectedResponseError("Unsupported SDK service")
+
+    for service in (client._ctx.rfq, client._ctx.perps):
+        service._client.event_hooks["request"].append(unsupported)
     for service, group in ((client._ctx.data, "data"), (client._ctx.gamma, "gamma"), (client._ctx.clob, "book")):
         http = service._client
-        if http._mounts:
-            raise RuntimeError("Unmetered SDK transport mounts")
+        if http._mounts or http.follow_redirects:
+            raise RuntimeError("Unmetered SDK transport route")
         http._transport = Metered(http._transport, group, retry_delay)
-        service._client.event_hooks["response"].append(exact_numbers)
+        http.event_hooks["response"].append(exact_numbers)
     return client
 
 
@@ -202,17 +210,14 @@ async def account_reader(check, grant=None, *, registry=False, venue_order=None)
     # The locked L2 resolver requires only the public address and existing credentials.
     # The private signing key is never part of a connected account.
     resolver = _make_l2_header_resolver(grant, grant.credentials) if grant else None
-    service = AsyncTransport(base_url=origin, header_resolver=resolver)
-    try:
-        http = service._client
-        if http._mounts or http.follow_redirects:
-            raise AccountRefused("Check the private connection settings.")
-        http.event_hooks["request"].append(verify)
-        http.event_hooks["response"].append(exact_numbers)
-        http._transport = Metered(http._transport, "book", retry_delay)
-        yield service
-    finally:
-        await service.close()
+    options = TransportOptions()
+    pool = httpx.AsyncHTTPTransport(http2=options.http2, limits=options.limits, trust_env=False)
+    async with httpx.AsyncClient(
+        base_url=origin, timeout=options.timeout, follow_redirects=False, trust_env=False,
+        transport=Metered(pool, "book", retry_delay, check=check),
+        event_hooks={"request": [verify], "response": [exact_numbers]},
+    ) as http:
+        yield AsyncTransport(base_url=origin, header_resolver=resolver, client=http)
 
 
 async def order_receipt(service, venue_order):

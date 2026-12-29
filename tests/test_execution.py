@@ -8,7 +8,7 @@ from threading import Barrier, Event
 from tests import historical_orders as historical
 from polysia import account_access as access, execution as run
 from polysia.foundation import connect, database_instance
-from tests.account_peer import Peer
+from tests.account_peer import Peer, sdk_wire
 from tests.qa_database import database_enabled
 from tests.research_fixture import save_draft, save_selection
 from tests.test_strategy_policy import RULE, START, action, window
@@ -390,6 +390,22 @@ class SignedOrder(TestCase):
                 trade["maker_orders"].pop()
                 with self.assertRaisesRegex(run.Withheld, "Incomplete maker coverage"):
                     project()
+
+    def test_native_trade_identity_is_scoped_and_unambiguous(self):
+        trade = "0x" + "9"*64
+        other = trade[:-1] + "a"
+        values = (D(10), D(".5"), D(".025"))
+        for suffix in ("12345678", "87654321"):
+            venue = "0x" + "a"*56 + suffix
+            alias = trade[:27] + "-" + suffix
+            native = {alias: values}
+            self.assertEqual(run.venue_fills(native, venue, {trade}), {trade: values})
+            run.verify_coverage(native, {trade: values}, True, venue=venue)
+            for keys in (set(), {alias}, {alias, trade}, {trade, other}):
+                with self.assertRaises(run.Withheld):
+                    run.venue_fills(native, venue, keys)
+            with self.assertRaises(run.Withheld):
+                run.verify_coverage(native, {trade: values}, True, venue="0x"+"0"*64)
 
     def test_incomplete_breakdown_keeps_other_statement_rows_and_original_terms(self):
         import asyncio
@@ -1638,6 +1654,7 @@ class Execution(TestCase):
                     self.assertFalse(any("0x"+c*64 in url for url in observed["lookups"] for c in "ab"))
                 self.assertEqual(observed["refusal"], refusal)
                 self.assertEqual(len(observed["attempts"]), int(refusal is None))
+                self.assert_native_requests(observed)
                 funds = access.read(peer, subject, "funds")
                 self.assertEqual((funds.coverage, D(funds.source.reserved)), ("complete", D(3)))
 
@@ -1892,6 +1909,25 @@ class Execution(TestCase):
     def test_native_stream_repeats_a_trade_without_double_posting(self):
         self.native_settlement("stream")
 
+    def test_native_long_trade_survives_duplicate_delivery(self):
+        self.native_settlement("long")
+
+    def assert_native_requests(self, data):
+        # The native account reporter refreshes its own exchange cache after fills.
+        # This GET is never available to the independent account reader.
+        reads = {"/markets/keyset", "/version", "/v2/positions", "/balance-allowance", "/balance-allowance/update",
+                 "/data/trades", "/data/orders", "/data/order/{id}"}
+        writes = []
+        for method, path in data["requests"]:
+            if method == "WS":
+                self.assertEqual(path, "/")
+            elif method == "GET":
+                self.assertIn(path, reads)
+            else:
+                writes.append((method, path))
+        self.assertEqual(writes, [("POST", "/order")] * len(data["attempts"]))
+        self.assertEqual(data["requests"].count(["GET", "/data/order/{id}"]), data["readbacks"])
+
     def test_native_copy_timing_tracks_the_settled_receipt(self):
         self.native_settlement("stream", copy=True)
 
@@ -2013,7 +2049,9 @@ class Execution(TestCase):
                     self.assertIsNone(desk.copy_sample(samples,peer.grant.model_copy(update={"revision":"0"*40}),
                                                        approved["grant_revision"]))
             if not interrupted:
-                self.assertEqual(run.native_fills(approved,native),{data["trade"]:(D(10),D(".50"),D(".025"))})
+                self.assert_native_requests(data)
+                expected_id = data["trade"][:27]+"-"+data["venue"][-8:] if response=="long" else data["trade"]
+                self.assertEqual(run.native_fills(approved,native),{expected_id:(D(10),D(".50"),D(".025"))})
             self.assertEqual(run.original(db,subject,intent)[0],"uncertain")
         # A native fee and fill are not proof of settlement. No second send on restart.
         with self.assertRaisesRegex(run.Withheld,"Unresolved"):
@@ -2029,6 +2067,8 @@ class Execution(TestCase):
         order = dict(id=venue,market=approved["condition"],maker_address=wallet,owner="fixture",
             asset_id="8090",side="BUY",price="0.50",original_size="10",size_matched="10",
             order_type="FAK",created_at=moment,expiration="0",status="MATCHED",outcome="Yes")
+        if response == "long":
+            order["associate_trades"] = [data["trade"]]
         position = dict(proxy_wallet=wallet,token_id="8090",condition_id=approved["condition"],
             title="Synthetic",outcome="Yes",current_size="10",avg_price="0.5",
             entry_cost_usdc="5",entry_fees_usdc="0.025",total_cost_usdc="5.025",current_price="0.5",
@@ -2094,10 +2134,8 @@ class Execution(TestCase):
                 "/v2/positions":dict(data=[] if empty or mode=="late" else [position],
                                     pagination=dict(has_more=False,next_cursor=None)),
             }[path])
-        factory = httpx.AsyncClient
-        self.enterContext(patch.object(httpx,"AsyncClient",side_effect=lambda **opts:
-                          factory(**opts,transport=httpx.MockTransport(wire),trust_env=False)))
-        self.enterContext(patch.object(sdk,"Metered",side_effect=lambda http,*_:http))
+        self.enterContext(sdk_wire(wire))
+        self.enterContext(patch.object(sdk,"Metered",side_effect=lambda http,*_, **kwargs:http))
         mode = "new"
         grant,_ = sdk.protected_read(sdk.existing_owner(signer.key.hex(),lambda:None))
         provider.remember(subject.session,datetime.fromisoformat(peer.accounts[0].expires),grant)
@@ -2204,6 +2242,14 @@ class Execution(TestCase):
                 self.assertEqual((result["events"],result["recovered"]),([],"authenticated_fak"))
                 self.assertEqual(D(result["fills"][0]["fee"]),D("0.025"))
             self.assertEqual(run.postings(db,subject.wallet)[intent][data["trade"]]["kind"],"settled")
+            if response == "long":
+                from polysia import execution_recovery
+                item, = [v for v in execution_recovery.ledger(db)["intents"] if v["id"]==intent]
+                events = [v for v, in db.execute("""SELECT evidence FROM execution_events
+                    WHERE intent=%s AND evidence->>'kind'<>'approved' ORDER BY seq""",(intent,))]
+                for _ in range(2):
+                    status, _, fills = execution_recovery.commitment(item, events, {})
+                    self.assertEqual((status, list(fills)), ("closed", [data["trade"]]))
             self.assertEqual(db.execute("""SELECT evidence->>'kind',count(*) FROM execution_events
                 WHERE intent=%s AND evidence->>'kind' IN ('acknowledged','native','fill','settled')
                 GROUP BY 1 ORDER BY 1""",(intent,)).fetchall(),
@@ -2307,6 +2353,7 @@ class Execution(TestCase):
                                stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=22,check=True)
                 data = json.loads(output.read_text())
                 self.assertEqual(data["intent"], intent)
+                self.assert_native_requests(data)
                 if reply == "fee":
                     self.assertEqual(data["order_responses"], [])
                     self.assertEqual(data["fee_rates"], [0.02])
