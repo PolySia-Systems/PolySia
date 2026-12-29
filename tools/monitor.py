@@ -85,7 +85,7 @@ def set_marker(project, image, port):
     if (info["Driver"] != "local" or info.get("Options") or info["Labels"].get("com.docker.compose.project") != project
             or info["Labels"].get("com.docker.compose.volume") != "update-state"):
         raise InstallError("The update-state volume does not belong to this workspace.")
-    subprocess.run(["docker", "run", "--rm", "--network", "none", "--read-only", "--cap-drop", "ALL",
+    subprocess.run(["docker", "run", "--rm", "--pull", "never", "--network", "none", "--read-only", "--cap-drop", "ALL",
                     "--security-opt", "no-new-privileges", "--user", "0:0", "--mount",
                     f"type=volume,source={state},target=/state", "--entrypoint", "python",
                     image, "-B", "-c", MARKER_WRITER, project, str(port)],

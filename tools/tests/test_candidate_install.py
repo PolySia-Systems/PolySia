@@ -151,6 +151,13 @@ class CandidateHandoff(unittest.TestCase):
         self.assertFalse(self.destination.exists())
         self.load.assert_not_called()
 
+    def test_release_path_must_be_usable_by_private_launcher(self):
+        self.destination = self.root / "not a shell-safe path"
+        with self.assertRaisesRegex(ops.InstallError, "shell-safe"):
+            self.install()
+        self.assertFalse(self.destination.exists())
+        self.load.assert_not_called()
+
 
 class ExactInstallImage(unittest.TestCase):
     def test_verified_local_image_is_claimed_before_initialization_without_build(self):
@@ -184,6 +191,82 @@ class ExactInstallImage(unittest.TestCase):
             with self.assertRaises(ops.InstallError):
                 ops.verify_install(PROJECT, "18765", REVISION, state, expected_image=IMAGE)
 
+    def test_start_passes_both_immutable_images_to_compose(self):
+        def launch(project, *args, overrides, **kwargs):
+            self.assertEqual(project, PROJECT)
+            self.assertEqual(len(overrides), 1)
+            self.assertEqual(overrides[0].read_text(), f"services:\n  app:\n    image: {IMAGE}\n"
+                             f"    build: !reset null\n  shadow-worker:\n    image: {IMAGE}\n")
+            self.assertIn("--no-build", args)
+            self.assertIn("--no-recreate", args)
+            self.assertEqual(args[args.index("--pull") + 1], "never")
+        for expected in (None, IMAGE):
+            with self.subTest(expected=expected), patch("workspace.preflight", return_value=IMAGE), \
+                    patch("ops.compose", side_effect=launch) as compose:
+                ops.start(PROJECT, "18765", None, expected_image=expected)
+                compose.assert_called_once()
+
+    def test_candidate_waits_for_created_db_before_owner_repair(self):
+        before = {"db": {"State": {"Running": False, "Status": "created"}}}
+        after = {"db": {"State": {"Running": True, "Health": {"Status": "healthy"}}}}
+        def preflight(project, action, *args, observed=None, **kwargs):
+            if observed is not None:
+                observed.update(before if action == "setup" else after)
+            return IMAGE
+        for empty in ("t", "f"):
+            with self.subTest(empty=empty), patch.dict(os.environ, {}, clear=True), \
+                    patch("ops.check_install", return_value=REVISION), \
+                    patch("workspace.preflight", side_effect=preflight), \
+                    patch("ops.compose", side_effect=["", "postgres", empty, ""]) as compose, \
+                    patch("ops.application") as application:
+                if empty == "t":
+                    self.assertEqual(ops.setup(PROJECT, install=True, image_id=IMAGE), (REVISION, IMAGE, False))
+                    application.assert_called_once_with(PROJECT, IMAGE)
+                    self.assertEqual(compose.call_args.args[-2:], ("-f", "/docker-entrypoint-initdb.d/001-owner.sql"))
+                else:
+                    with self.assertRaisesRegex(ops.InstallError, "existing database objects"):
+                        ops.setup(PROJECT, install=True, image_id=IMAGE)
+                    application.assert_not_called()
+                    self.assertEqual(compose.call_count, 3)
+                self.assertEqual(compose.call_args_list[0].args[1], "up")
+                self.assertIn("--no-recreate", compose.call_args_list[0].args)
+                self.assertIn("--wait", compose.call_args_list[0].args)
+
+    def test_interrupted_runtime_start_does_not_initialize_existing_store(self):
+        services = {"db": {"State": {"Running": True, "Health": {"Status": "healthy"}}},
+                    "app": {"State": {"Running": True}}}
+        def preflight(project, action, *args, observed=None, **kwargs):
+            if observed is not None:
+                observed.update(services)
+            return IMAGE
+        with patch.dict(os.environ, {}, clear=True), patch("ops.check_install", return_value=REVISION), \
+                patch("workspace.preflight", side_effect=preflight), patch("ops.compose", return_value="nobody") as compose, \
+                patch("ops.status", return_value={"ready": False}), patch("ops.application") as application, \
+                patch("monitor.provision", return_value=(18766, "fixture")), patch("ops.start") as start, \
+                patch("ops.verify_install", return_value={"schema": 16}) as verify:
+            ops.install(PROJECT, "18765", None, image_id=IMAGE)
+            compose.assert_called_once()
+            application.assert_not_called()
+            start.assert_called_once_with(PROJECT, "18765", None, expected_image=IMAGE)
+            verify.assert_called_once_with(PROJECT, "18765", REVISION, expected_image=IMAGE)
+
+    def test_orphan_volume_probe_is_read_only_and_refuses_nonempty_storage(self):
+        volumes = {PROJECT + "_database": ("created", "path"), PROJECT + "_socket": ("created", "path")}
+        for response in ("empty", "nonempty"):
+            with self.subTest(response=response), patch("workspace.docker", return_value=response) as docker:
+                self.assertEqual(workspace.empty_install_volumes(IMAGE, volumes), response == "empty")
+                command = docker.call_args.args
+                self.assertIn("--read-only", command)
+                self.assertIn(IMAGE, command)
+                self.assertEqual(command[command.index("--network") + 1], "none")
+                self.assertEqual(command[command.index("--pull") + 1], "never")
+                mounts = [command[index + 1] for index, value in enumerate(command) if value == "--mount"]
+                self.assertEqual(len(mounts), len(volumes))
+                self.assertTrue(all(mount.endswith(",readonly,volume-nocopy") for mount in mounts))
+        with patch("workspace.docker") as docker:
+            self.assertTrue(workspace.empty_install_volumes(IMAGE, {}))
+            docker.assert_not_called()
+
     def test_private_candidate_does_not_enable_stable_channel(self):
         for arguments in (["--candidate", "bundle", "receipt", OTHER, "selected"], ["--image-id", IMAGE]):
             with self.subTest(arguments=arguments), patch.dict(os.environ, {}, clear=True), patch.object(sys, "argv",
@@ -194,3 +277,22 @@ class ExactInstallImage(unittest.TestCase):
                 self.assertEqual(exit.exception.code, 2)
                 install.assert_not_called()
                 stable.assert_not_called()
+
+
+class PrivateLauncherContract(unittest.TestCase):
+    def test_explicit_release_path_is_used_by_every_remote_host_operation(self):
+        import re
+        script = (ops.ROOT / "tools/connect.ps1").read_text(encoding="utf-8")
+        self.assertIn('$operator = "$release/tools/ops.py"', script)
+        self.assertEqual(script.count("/opt/$Project/current"), 1)
+        self.assertIn("python3 -B $operator start --installation $Installation", script)
+        self.assertEqual(script.count("python3 -B $operator observe $target"), 2)
+        self.assertIn("'python3','-B',$operator", script)
+        self.assertIn("' -ReleaseDirectory ' + $ReleaseDirectory", script)
+        pattern = re.search(r"\[ValidatePattern\('([^']+)'\)\]\s*\[string\] \$ReleaseDirectory", script)[1]
+        pattern = pattern.replace(r"\z", r"\Z")
+        for path in ("/home/operator/polysia-release", "/opt/polysia-prod/releases/012abc"):
+            self.assertIsNotNone(re.fullmatch(pattern, path))
+        for path in ("/", "relative/path", "/tmp/../other", "/tmp//other", "/tmp/space name",
+                     "/tmp/$(id)", "/tmp/other;id", "/tmp/'other'", "/tmp/other\n", "/tmp/other/"):
+            self.assertIsNone(re.fullmatch(pattern, path), path)

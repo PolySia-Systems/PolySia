@@ -110,9 +110,9 @@ def compose_args(project, directory, *overrides):
     return [*args, "--project-name", project]
 
 
-def compose(project, *args, capture=False, timeout=180, quiet=False, stderr=None):
+def compose(project, *args, capture=False, timeout=180, quiet=False, stderr=None, overrides=()):
     result = subprocess.run(
-        [*compose_args(project, ROOT), *args],
+        [*compose_args(project, ROOT, *overrides), *args],
         cwd=ROOT, timeout=timeout, check=True, stdout=subprocess.PIPE if capture else (subprocess.DEVNULL if quiet else sys.stderr),
         stderr=stderr if stderr is not None else (subprocess.DEVNULL if quiet else None),
         text=True,
@@ -133,7 +133,8 @@ def setup(project, view=None, *, install=False, image_id=None):
     services = {}
     with phase(view, "Check host and release ownership"):
         revision = check_install(project, port)
-        image = preflight(project, "setup", port, observed=services)
+        candidate = {"candidate_image": image_id} if image_id is not None else {}
+        image = preflight(project, "setup", port, observed=services, **candidate)
     expected = os.getenv("POLYSIA_TEST_PRELOADED_IMAGE")
     if image_id is not None:
         if (not re.fullmatch(IMAGE, image_id) or expected and expected != image_id
@@ -146,7 +147,7 @@ def setup(project, view=None, *, install=False, image_id=None):
                     docker("image", "tag", image_id, project + "-app:latest")
                 except subprocess.SubprocessError as exc:
                     raise InstallError("The verified application image is unavailable. Repeat the candidate install; no build was started.") from exc
-                image = preflight(project, "setup", port)
+                image = preflight(project, "setup", port, **candidate)
         expected = image_id
     if expected and image != expected:
         raise InstallError("The preloaded qualification image is missing or changed.")
@@ -160,21 +161,55 @@ def setup(project, view=None, *, install=False, image_id=None):
         if any(info["State"].get(key) for info in services.values()
                for key in ("Paused", "Restarting", "Dead")):
             raise InstallError("Inspect paused or unstable services before repeating setup.")
-        if not install or "db" not in running:
-            compose(project, "up", "-d", "--no-recreate", "--wait", "--wait-timeout", "90", "db",
+        db_ready = services.get("db", {}).get("State", {}).get("Health", {}).get("Status") == "healthy"
+        if not install or "db" not in running or image_id is not None and not db_ready:
+            compose(project, "up", "-d", "--no-build", "--no-recreate", "--wait", "--wait-timeout", "90", "db",
                     quiet=bool(view))
-            image = preflight(project, "initialize")
+            image = preflight(project, "initialize", **({"observed": services} if image_id is not None else {}))
             if expected and image != expected:
                 raise InstallError("The selected application image changed. Inspect the installation before retrying.")
+            if image_id is not None:
+                running = {name for name, info in services.items() if info["State"]["Running"]}
         psql = ("exec", "-T", "--user", "postgres", "db", "psql", "-X", "-v", "ON_ERROR_STOP=1",
                 "-d", "polysia")
         owner = compose(project, *psql, "-Atc",
                         "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname=current_database()",
                         capture=True).strip()
         if owner != "nobody":
-            if services or owner != "postgres":
+            # The official image can be interrupted after initdb but before
+            # its owner script. Reapply that script only to a proven empty DB
+            # with no application/worker container and the expected owner.
+            if owner != "postgres" or (services and (image_id is None or services.keys() - {"db"})):
                 raise InstallError("Unexpected database owner. Inspect the matching installation before retrying.")
+            if image_id is not None:
+                empty = compose(project, *psql, "-Atc", """
+                    SELECT NOT EXISTS (SELECT FROM pg_namespace
+                        WHERE nspname NOT IN ('pg_catalog','information_schema','pg_toast','public'))
+                       AND NOT EXISTS (SELECT FROM pg_depend
+                        WHERE refclassid='pg_namespace'::regclass AND refobjid='public'::regnamespace)
+                       AND NOT EXISTS (SELECT FROM pg_extension WHERE extname <> 'plpgsql')
+                       AND NOT EXISTS (SELECT FROM pg_largeobject_metadata)
+                       AND NOT EXISTS (SELECT FROM pg_authid
+                        WHERE (left(rolname,3)<>'pg_' AND rolname NOT IN ('postgres','nobody'))
+                           OR (rolname='nobody' AND (rolsuper OR rolcreaterole OR rolcreatedb OR rolreplication
+                               OR rolbypassrls OR NOT rolcanlogin OR NOT rolinherit OR rolconnlimit<>-1
+                               OR rolpassword IS NOT NULL OR rolvaliduntil IS NOT NULL)))
+                       AND NOT EXISTS (SELECT FROM pg_auth_members m JOIN pg_roles r
+                        ON r.oid IN (m.roleid,m.member) WHERE r.rolname='nobody')
+                       AND NOT EXISTS (SELECT FROM pg_database
+                        WHERE datname NOT IN ('template0','template1','postgres','polysia'))""",
+                    capture=True).strip()
+                if empty != "t":
+                    raise InstallError("Unexpected database owner or existing database objects. Keep storage intact.")
             compose(project, *psql, "-f", "/docker-entrypoint-initdb.d/001-owner.sql", quiet=bool(view))
+        if install and image_id is not None and services.keys() & {"app", "shadow-worker"}:
+            # Creation of the first runtime container follows initialization.
+            # Never rerun it to repair an interrupted runtime startup. The
+            # normal pinned, no-recreate start waits for both services.
+            state = status(project, port) if {"db", "app"} <= running else {}
+            if state.get("ready") and state.get("release", {}).get("source_revision") != revision:
+                raise InstallError("The running release differs. Inspect the matching installation.")
+            return revision, image, bool(state.get("ready") and "shadow-worker" in running)
         if install and {"db", "app"} <= running:
             # /health reads the catalog in a fresh read-only transaction. Both containers
             # and the immutable release were checked in this claim before trusting it.
@@ -261,11 +296,13 @@ def install(project, port, view, *, image_id=None):
 
 
 def start(project, port, view, *, expected_image=None):
-    from workspace import preflight
-    if preflight(project, "start", port) != expected_image and expected_image is not None:
+    from workspace import application_image, preflight
+    image = preflight(project, "start", port)
+    if expected_image is not None and image != expected_image:
         raise InstallError("The selected application image changed. Inspect the installation before restarting it.")
-    compose(project, "up", "-d", "--no-build", "--pull", "never", "--no-recreate",
-            "--wait", "--wait-timeout", "90", quiet=bool(view))
+    with application_image(image) as override:
+        compose(project, "up", "-d", "--no-build", "--pull", "never", "--no-recreate",
+                "--wait", "--wait-timeout", "90", quiet=bool(view), overrides=(override,))
 
 
 def host_sample(project, port, target):

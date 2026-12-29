@@ -163,20 +163,41 @@ def compatible_checkout(project, directory, release):
             "The service belongs to another installation.")
 
 
-def check_database(info, reference, major, *, initialized):
+def check_database(info, reference, major, *, initialized, resume_image=None, expected=None):
     config = info["Config"]
     directory = f"/var/lib/postgresql/{major}/docker"
+    pinned = inspect("image", reference)
     require(config["Image"] == reference
-            and info["Image"] == inspect("image", reference)["Id"]
+            and info["Image"] == pinned["Id"]
             and config["Cmd"] == ["postgres", "-c", "listen_addresses="]
             and info["HostConfig"]["NetworkMode"] == "none"
             and not any(value.startswith(("PGHOST", "PGSERVICE", "PGUSER=")) for value in config["Env"])
             and f"PGDATA={directory}" in config["Env"], "Unexpected PostgreSQL image or configuration.")
     if not initialized:
         return
-    require(small_file(info["Id"], directory + "/PG_VERSION") == str(major),
-            "Unexpected PostgreSQL data directory or major.")
-    if info["State"]["Running"]:
+    if expected is not None:
+        # A stopped/created DB must execute the pinned image's actual entrypoint
+        # and expected bootstrap variables, not a lookalike container.
+        image_config = pinned["Config"]
+        env = dict(item.split("=", 1) for item in image_config["Env"])
+        env.update(expected["environment"])
+        require(config.get("Entrypoint") == image_config["Entrypoint"]
+                and len(config["Env"]) == len(env)
+                and dict(item.split("=", 1) for item in config["Env"]) == env
+                and config.get("Healthcheck", {}).get("Test") == expected["healthcheck"]["test"],
+                "Unexpected PostgreSQL bootstrap configuration.")
+    try:
+        version = small_file(info["Id"], directory + "/PG_VERSION")
+    except subprocess.CalledProcessError:
+        # Before initdb writes PG_VERSION a freshly created DB can have empty
+        # directories copied by Docker. Nonempty data without a marker is not
+        # a proven installation and must not be booted or altered.
+        require(resume_image and empty_install_volumes(resume_image,
+                {next(m["Name"] for m in info["Mounts"] if m["Destination"] == "/var/lib/postgresql")},
+                directories=True), "Unverified or incomplete PostgreSQL data directory.")
+    else:
+        require(version == str(major), "Unexpected PostgreSQL data directory or major.")
+    if info["State"]["Running"] and not resume_image:
         actual = docker("exec", "--user", "postgres", info["Id"], "psql", "-XqAt",
                         "-v", "ON_ERROR_STOP=1", "-d", "polysia", "-c",
                         "SELECT current_setting('server_version_num')::integer / 10000, "
@@ -269,7 +290,7 @@ def local_docker():
             "Use the local Docker daemon.")
 
 
-def resources(project, action, port, release, applications, config):
+def resources(project, action, port, release, applications, config, *, candidate_image=None):
     """Check local resources for an operator command or the installed updater."""
     major = postgres_major(release)
     reference = config["services"]["db"]["image"]
@@ -280,6 +301,10 @@ def resources(project, action, port, release, applications, config):
     volumes, ids, network = inventory(project)
     image = docker("image", "ls", "--no-trunc", "-q", project + "-app:latest")
     require(not image or re.fullmatch(IMAGE, image), "The application image is ambiguous.")
+    if candidate_image is not None:
+        require(action == "setup" and re.fullmatch(IMAGE, candidate_image)
+                and (not image or image == candidate_image),
+                "The selected application image differs.")
     if action == "new-clone":
         require(not (volumes or ids or network or image), "The generated restore project is in use.")
         return image, volumes, network, {}
@@ -296,13 +321,51 @@ def resources(project, action, port, release, applications, config):
     require(network or not (services.keys() - {"db"}), "Missing workspace network.")
     db = services.get("db")
     if not db:
-        require(action == "setup" and not (volumes or ids or network),
-                "Missing database or unverifiable remaining resources.")
+        if volumes or ids or network:
+            # Only a qualified candidate may resume an interrupted Compose
+            # creation before a database container records the release path.
+            # Never adopt a nonempty volume or an occupied network.
+            require(action == "setup" and candidate_image and image == candidate_image
+                    and not ids and not (network and network.get("Containers")),
+                    "Missing database or unverifiable remaining resources.")
+            verify_image(image, (release / "polysia/release.txt").read_text(encoding="ascii").strip())
+            require(empty_install_volumes(image, volumes),
+                    "Remaining storage is not empty. Use the original installation or recovery.")
+        else:
+            require(action == "setup", "Missing database.")
     else:
-        check_database(db, reference, major, initialized=action not in ("acquired", "stop"))
+        # A created DB or its temporary initialization server is not ready yet.
+        # Inspect its exact Compose ownership/config now; verify PG_VERSION and
+        # the running server after the normal no-recreate health wait.
+        initializing = candidate_image and (not db["State"]["Running"]
+                                             or db["State"].get("Health", {}).get("Status") != "healthy")
+        if initializing:
+            require(image == candidate_image, "The original candidate image is unavailable for retry.")
+            verify_image(image, (release / "polysia/release.txt").read_text(encoding="ascii").strip())
+        check_database(db, reference, major, initialized=action not in ("acquired", "stop"),
+                       resume_image=image if initializing else None,
+                       expected=config["services"]["db"] if candidate_image else None)
         if action in ("clone", "backup", "shadow", "initialize", "running", "update","prepare","profile"):
             require(db["State"]["Running"], "Start the matching database first.")
     return image, volumes, network, services
+
+
+def empty_install_volumes(image, volumes, *, directories=False):
+    if not volumes:
+        return True
+    mounts, paths = [], []
+    for index, name in enumerate(sorted(volumes)):
+        target = f"/check/{index}"
+        mounts.extend(("--mount", f"type=volume,source={name},target={target},readonly,volume-nocopy"))
+        paths.append(target)
+    # No initialization or writes: an existing nonempty database or control
+    # volume without its owning DB container must stay untouched.
+    listing = 'find "$path" -mindepth 1 ! -type d -print -quit' if directories else 'ls -A "$path"'
+    return docker("run", "--rm", "--pull", "never", "--network", "none", "--read-only",
+                  "--cap-drop", "ALL", "--cap-add", "DAC_OVERRIDE", "--security-opt", "no-new-privileges",
+                  "--user", "0:0", *mounts, "--entrypoint", "sh", image, "-ec",
+                  f'for path do entries=$({listing}); if [ -n "$entries" ]; then echo nonempty; exit; fi; done; echo empty',
+                  "check-empty", *paths) == "empty"
 
 
 def check_update_hold(project, image, services, volumes):
@@ -327,7 +390,7 @@ def check_update_hold(project, image, services, volumes):
     require(result == "clear", "Check the update hold with the installed release agent's status command.")
 
 
-def preflight(project, action, port=None, *, observed=None):
+def preflight(project, action, port=None, *, observed=None, candidate_image=None):
     """Return the immutable application image and a fingerprint for restore cleanup."""
     local_docker()
     revision = (ROOT / "polysia/release.txt").read_text(encoding="ascii").strip()
@@ -337,7 +400,8 @@ def preflight(project, action, port=None, *, observed=None):
         require((base / "current").resolve() == ROOT, "Use the currently selected release.")
     port = port or os.getenv("POLYSIA_PORT", "18765")
     config = json.loads(compose(project, "config", "--format", "json", capture=True))
-    image, volumes, network, services = resources(project, action, port, ROOT, {ROOT}, config)
+    image, volumes, network, services = resources(project, action, port, ROOT, {ROOT}, config,
+                                                  candidate_image=candidate_image)
     if action == "new-clone":
         return
     if action in ("clone", "acquired"):
@@ -361,17 +425,26 @@ def preflight(project, action, port=None, *, observed=None):
         require(image, "The application image is unavailable. Use setup from the matching release.")
     if action in ("setup", "start","prepare","profile","reset"):
         check_update_hold(project, image, services, volumes)
-    if action in ("setup", "start", "running","prepare","profile","reset") and observed is not None:
+    if action in ("setup", "initialize", "start", "running","prepare","profile","reset") and observed is not None:
         observed.update(services)
     return image
+
+
+@contextmanager
+def application_image(image):
+    """Pin Compose invocations to the inspected local image, not its mutable tag."""
+    require(re.fullmatch(IMAGE, image or ""), "Expected an exact local application image.")
+    with tempfile.TemporaryDirectory() as directory:
+        override = Path(directory) / "image.yaml"
+        override.write_text(f"services:\n  app:\n    image: {image}\n    build: !reset null\n"
+                            f"  shadow-worker:\n    image: {image}\n")
+        yield override
 
 
 @contextmanager
 def one_off(project, image, module, *args):
     # Preserve the release's mounts, environment and stdin. A retag after
     # preflight cannot change which image the temporary container executes.
-    with tempfile.TemporaryDirectory() as directory:
-        override = Path(directory) / "image.yaml"
-        override.write_text(f"services:\n  app:\n    image: {image}\n    build: !reset null\n")
+    with application_image(image) as override:
         yield [*compose_args(project, ROOT, override), "run", "--rm", "--no-deps", "--pull", "never",
                "-T", "app", "python", "-m", "polysia." + module, *args]

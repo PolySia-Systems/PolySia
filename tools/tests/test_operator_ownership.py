@@ -272,6 +272,54 @@ class OperatorOwnership(unittest.TestCase):
         self.volumes.clear()
         self.assertEqual(workspace.preflight(PROJECT, "setup"), "")
 
+    def test_candidate_only_adopts_empty_unattached_product_volumes(self):
+        self.services.clear()
+        self.volumes = {PROJECT + "_database": ("created", "path")}
+        with patch("workspace.verify_image"), patch("workspace.empty_install_volumes", return_value=True) as empty:
+            self.assertEqual(workspace.preflight(PROJECT, "setup", candidate_image=IMAGE), IMAGE)
+            empty.assert_called_once_with(IMAGE, self.volumes)
+            empty.return_value = False
+            with self.assertRaisesRegex(ops.InstallError, "Remaining storage is not empty"):
+                workspace.preflight(PROJECT, "setup", candidate_image=IMAGE)
+            empty.reset_mock()
+            with self.assertRaisesRegex(ops.InstallError, "selected application image differs"):
+                workspace.preflight(PROJECT, "setup", candidate_image="sha256:" + "d"*64)
+            empty.assert_not_called()
+        self.effects.assert_not_called()
+
+    def test_candidate_created_database_checks_bootstrap_and_version_before_start(self):
+        db = self.services["db"]
+        db["State"] = {"Running": False, "Status": "created"}
+        self.services = {"db": db}
+        entrypoint = ["docker-entrypoint.sh"]
+        test = ["CMD-SHELL", "fixture"]
+        bootstrap = {"POSTGRES_DB":"polysia", "POSTGRES_PASSWORD_FILE":"/proc/sys/kernel/random/uuid",
+                     "POSTGRES_INITDB_ARGS":"--auth-local=peer --auth-host=reject"}
+        db["Config"].update(Entrypoint=entrypoint, Healthcheck={"Test":test},
+                            Env=[f"PGDATA={PGDATA}", *(f"{name}={value}" for name,value in bootstrap.items())])
+        pinned = {"Id": DB_IMAGE, "Config":{"Entrypoint":entrypoint,"Env":[f"PGDATA={PGDATA}"]}}
+        config = {"services": {name:{"image": DB_REF if name=="db" else PROJECT+"-app"}
+                                for name in ("db","app","shadow-worker")}}
+        config["services"]["db"].update(environment=bootstrap,healthcheck={"test":test})
+        with patch("workspace.compose", return_value=json.dumps(config)), \
+                patch("workspace.inspect", return_value=pinned), patch("workspace.verify_image"), \
+                patch("workspace.small_file", side_effect=subprocess.CalledProcessError(1, ["docker","cp"])) as marker, \
+                patch("workspace.empty_install_volumes", return_value=True) as empty:
+            self.assertEqual(workspace.preflight(PROJECT, "setup", candidate_image=IMAGE), IMAGE)
+            empty.assert_called_once_with(IMAGE, {PROJECT+"_database"}, directories=True)
+            empty.return_value = False
+            with self.assertRaisesRegex(ops.InstallError, "Unverified or incomplete PostgreSQL"):
+                workspace.preflight(PROJECT, "setup", candidate_image=IMAGE)
+            marker.side_effect = None
+            marker.return_value = INCOMPATIBLE_MAJOR
+            with self.assertRaisesRegex(ops.InstallError, "PostgreSQL data directory or major"):
+                workspace.preflight(PROJECT, "setup", candidate_image=IMAGE)
+            marker.return_value = str(MAJOR)
+            db["Config"]["Entrypoint"] = ["unexpected"]
+            with self.assertRaisesRegex(ops.InstallError, "bootstrap configuration"):
+                workspace.preflight(PROJECT, "setup", candidate_image=IMAGE)
+        self.effects.assert_not_called()
+
     @patch.dict(os.environ, {"POLYSIA_PORT": "18765"})
     def test_stable_install_enables_from_selected_tools_then_checks_only_the_host_agent(self):
         root = workspace.INSTALLATIONS / PROJECT

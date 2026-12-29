@@ -214,6 +214,11 @@ def install_candidate(bundle, evidence, evidence_digest, destination):
     check_host()
     workspace.local_docker()
     destination = Path(os.path.abspath(destination))
+    # Keep the selected path directly usable by the private SSH launcher,
+    # without evaluating user-provided shell syntax or inventing a registry.
+    if not re.fullmatch(r"/(?:[A-Za-z0-9_-][A-Za-z0-9._-]*/)*[A-Za-z0-9_-][A-Za-z0-9._-]*",
+                        str(destination)):
+        raise InstallError("Choose a release directory with shell-safe absolute path segments (letters, digits, dot, underscore or hyphen).")
     if not destination.parent.is_dir() or destination.parent.resolve() != destination.parent:
         raise InstallError("Choose a release directory in an existing operator-owned directory.")
     try:

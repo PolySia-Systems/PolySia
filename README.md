@@ -39,13 +39,13 @@ Use Linux x86_64, host Python 3.10+, Docker Engine with Compose and operator acc
 
 ### Install a qualified candidate
 
-For private qualification, use the trusted operator tools and the **original candidate and release-receipt ZIP files from the same successful CI run**. Obtain the receipt ZIP's SHA-256 independently from that run's artifact metadata, not from an unverified download. Select a candidate containing this install path. Choose a new release directory under an existing, operator-owned path that other users cannot modify.
+For private qualification, use the trusted operator tools and the **original candidate and release-receipt ZIP files from the same successful CI run**. Obtain the receipt ZIP's SHA-256 independently from that run's artifact metadata, not from an unverified download. Select a candidate containing this install path. Choose a new release directory under an existing, operator-owned path that other users cannot modify. Use the shell-safe absolute path described under [Connect and verify](#connect-and-verify) so the private shortcut can use the same release.
 
 ```sh
 python3 tools/ops.py install --candidate candidate.zip release-receipt.zip sha256:RECEIPT_SHA256 "$HOME/polysia-release"
 ```
 
-The command verifies the archives, selects the exact source and imports the tested application image before using the normal installation workflow. It never falls back to building the application. PostgreSQL and the private monitoring companion still use their pinned dependencies (the companion may assemble its own Grafana image). Repeat the same command with the same project, ports, archives and directory after checking an interruption. A different or modified target is refused, not overwritten.
+The command verifies the archives, selects the exact source and imports the tested application image before using the normal installation workflow. It never falls back to building the application. PostgreSQL and the private monitoring companion still use their pinned dependencies (the companion may assemble its own Grafana image). Repeat the same command with the same project, ports, archives and directory after an interruption. Verified partial setup resumes without removing product containers or data; an unverified or nonempty orphaned product volume, incomplete PostgreSQL data directory, different source or image is refused. Inspect a held installation rather than deleting its storage.
 
 Enter the selected release directory for subsequent operator commands; continue with [Connect and verify](#connect-and-verify). This path does not publish a release or enable stable-channel updates or Live.
 
@@ -67,9 +67,11 @@ In the authorized laptop PowerShell checkout:
 .\tools\connect.ps1 -Server YOUR_SSH_ALIAS -CreateShortcut
 ```
 
+For a private candidate outside the protected `/opt/PROJECT/current` selection, include `-ReleaseDirectory /home/OPERATOR/polysia-release` using the exact absolute Linux release directory (letters, digits, dot, underscore and hyphen in path segments, starting with a letter, digit, underscore or hyphen). Use the installation's project and port if nondefault. The shortcut remembers this path for stopped-workspace recovery and host operations; omit it for the protected current-release selection. Remove an incorrect desktop shortcut and use `-CreateShortcut` to recreate it.
+
 Use an SSH host you have independently verified. Match the workspace suffix in the private window before entering the two-minute owner code. The desktop shortcut remembers the installation and opens a new connection without storing credentials. Keep the connection window open. Choose **No** for another sign-in or sign out in the browser and choose **Cancel** to disconnect. Use `-Monitoring` to also forward the next port for private monitoring. A busy port or changed installation requires verification before you continue.
 
-On a separately approved installation with the selected release at `/opt/PROJECT/current`, **Yes** prepares a signing offer. Use the private prompt to enter the connected wallet, actions, market slug, outcome number, shared limits and duration. Compare the workspace, owner, wallet, instruments and ceilings. Enter the signing key only at the hidden prompt after confirming the wallet suffix. Check the offer and exact expiry in Builder and approve separately. If unavailable, check for an existing offer before asking the operator to verify the release and worker. Preparing an offer cannot place an order. Shadow remains the default.
+On a separately approved installation using its verified selected release, **Yes** prepares a signing offer. Use the private prompt to enter the connected wallet, actions, market slug, outcome number, shared limits and duration. Compare the workspace, owner, wallet, instruments and ceilings. Enter the signing key only at the hidden prompt after confirming the wallet suffix. Check the offer and exact expiry in Builder and approve separately. If unavailable, check for an existing offer before asking the operator to verify the release and worker. Preparing an offer cannot place an order. Shadow remains the default.
 
 On the protected installation console, `python3 tools/ops.py owner issue` gives one sign-in code. Use `python3 tools/ops.py owner revoke` to invalidate outstanding codes and workspace sessions. These commands do not change provider permissions or stop background work. Browser access ends on reload or after an hour. Use a fresh code before connecting an account.
 

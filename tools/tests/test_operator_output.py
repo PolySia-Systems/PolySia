@@ -209,7 +209,8 @@ class OperatorContract(unittest.TestCase):
         refused = dict(ready=False, error="unexpected_service")
         for state, expected in ((ready, 0), (refused, 1)):
             with self.subTest(state=state), patch.dict(os.environ, {"POLYSIA_PROJECT": "polysia-operator-qa"}), \
-                    patch("workspace.claim"), patch("workspace.preflight"), patch("ops.check_install", return_value="a" * 40), \
+                    patch("workspace.claim"), patch("workspace.preflight", return_value="sha256:" + "b" * 64), \
+                    patch("ops.check_install", return_value="a" * 40), \
                     patch.object(ops, "interactive", return_value=True), patch.object(ops, "compose") as command, \
                     patch.object(ops, "status", return_value=state) as read, patch.object(sys, "argv", ["ops", "start"]), \
                     redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err:
