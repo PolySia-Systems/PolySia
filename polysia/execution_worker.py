@@ -65,19 +65,19 @@ def supervise(root, stopping):
                           "Native writer unavailable")
         with (root/"heartbeat").open("w") as clock:
             fcntl.flock(clock,fcntl.LOCK_EX | fcntl.LOCK_NB)
-            writer = str(uuid4())
-            clock.write(writer+"\n"+release["source_revision"])
-            clock.flush()
-            sessions(clock,writer,stopping)
+            sessions(clock, str(uuid4()), release["source_revision"], stopping)
 
 
-def sessions(clock,writer,stopping):
+def sessions(clock, writer, revision, stopping):
     """Only a host operator inside the worker can initiate an ephemeral signing scope."""
     children = set()
     with socket.socket(socket.AF_UNIX) as server:
         server.bind(host.control_address(writer))
         server.listen(4)
         server.settimeout(.1)
+        # A visible heartbeat promises that a console can already connect.
+        clock.write(writer+"\n"+revision)
+        clock.flush()
         try:
             while not stopping.is_set():
                 os.utime(clock.fileno())

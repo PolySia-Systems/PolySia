@@ -347,6 +347,33 @@ class SignedOrder(TestCase):
                 with self.assertRaisesRegex(run.Withheld, "Incomplete maker coverage"):
                     project()
 
+    def test_incomplete_breakdown_keeps_other_statement_rows_and_original_terms(self):
+        import asyncio
+        from types import SimpleNamespace
+        from polymarket.models.clob.account import ClobTrade
+        from tests.native_receiver import component_trade
+
+        grant = SimpleNamespace(wallet="0x"+"1"*40, credentials=SimpleNamespace(key="fixture"))
+        def trade(case):
+            return component_trade(case, grant.wallet, "0x"+"8"*64, ref())
+        original, missing, rounded = trade("S1"), trade("S3"), trade("S3")
+        missing["maker_orders"].pop()
+        rounded["maker_orders"][0]["price"] = "0.4000000000000000000000000000000001"
+        async def pages(second):
+            yield SimpleNamespace(limit_reached=False, has_more=False, next_cursor=None,
+                items=[ClobTrade.model_validate(row) for row in (original, second)])
+        for second in (missing, rounded, trade("S6"), trade("S3")):
+            rows, complete, more = asyncio.run(access.ledger.collect(pages(second), lambda: None,
+                lambda item: access.ledger.statement_legs(item, grant), lambda leg:(leg.trade,leg.order), 512))
+            self.assertEqual(rows[0].trade, original["id"])
+            self.assertIsNone(more)
+            self.assertTrue(access.ledger.compatible_components({"price":"0.40"}, "8090", rows[0]._components))
+            if second in (missing, rounded) or second["size"]=="15":
+                self.assertEqual((len(rows),complete), (1,False))
+            else:
+                self.assertEqual((len(rows),complete), (2,True))
+                self.assertFalse(access.ledger.compatible_components({"price":"0.41"}, "8090", rows[1]._components))
+
     def test_immediate_buy_reports_signed_base_after_truncation(self):
         from polysia import execution_orders as desk
         approval = dict(environment="provider", venue=dict(environment="provider", quantity_bound=False,
@@ -1807,6 +1834,7 @@ class Execution(TestCase):
                 "/balance-allowance":dict(balance=balance,allowances={}),
                 "/data/order/"+venue:receipt|dict(id="0x"+"7"*64 if mode=="wrong" else venue),
                 "/data/trades":dict(data=[] if empty else [trade|dict(match_time=str(moment-9) if mode=="old" else str(moment),
+                                                        outcome="No" if mode=="outcome" else "Yes",
                                                         price="0.49" if mode=="corrected" else "0.50")],
                                     next_cursor="LTE=",limit=100,count=0 if empty else 1),
                 "/v2/positions":dict(data=[] if empty or mode=="late" else [position],
@@ -1859,7 +1887,7 @@ class Execution(TestCase):
             # Cash moving independently of an unchanged receipt is not a new order result.
             mode = "later-"+initial
             reload()
-            for mode in ("wrong","old"):
+            for mode in ("wrong","old","outcome"):
                 with self.assertRaises((run.Withheld,run.WorkspaceError)):
                     reload()
                 with connect() as db:

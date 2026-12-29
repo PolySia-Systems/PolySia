@@ -385,25 +385,21 @@ class Session:
         if state.signals and grant.monitor:
             decide(peer,state,paused)
 
-    def watch(self,handle):
-        try:
-            while self.alive():
-                try:
-                    if not self.refresh() and (not self.snapshot or
-                            now()-int(datetime.fromisoformat(self.snapshot.observed).timestamp()*1000)>10_000):
-                        self.snapshot = sdk.protected_read(self.sample())
-                except (sdk.AccountRefused,sdk.RequestRejectedError) as error:
-                    self.snapshot = None
-                    if isinstance(error,sdk.AccountRefused) or error.status in (401,403):
-                        break
-                    self.stop.wait(2)
-                except (ValueError,WorkspaceError,psycopg.Error,sdk.PolymarketError,TimeoutError,ConnectionError):
-                    self.snapshot = None
-                    self.stop.wait(2)
-                self.stop.wait(.5)
-        finally:
-            self.stop.set()
-            handle.stop()
+    def watch(self):
+        while self.alive():
+            try:
+                if not self.refresh() and (not self.snapshot or
+                        now()-int(datetime.fromisoformat(self.snapshot.observed).timestamp()*1000)>10_000):
+                    self.snapshot = sdk.protected_read(self.sample())
+            except (sdk.AccountRefused,sdk.RequestRejectedError) as error:
+                self.snapshot = None
+                if isinstance(error,sdk.AccountRefused) or error.status in (401,403):
+                    break
+                self.stop.wait(2)
+            except (ValueError,WorkspaceError,psycopg.Error,sdk.PolymarketError,TimeoutError,ConnectionError):
+                self.snapshot = None
+                self.stop.wait(2)
+            self.stop.wait(.5)
 
     def run(self,server,console,node,instruments):
         from polysia.shadow_match import SessionOrders
@@ -422,10 +418,9 @@ class Session:
                 Thread(target=self.serve,args=(server,),daemon=True).start()
                 console.sendall(b"prepared")
                 console.close()
-                self.watch(handle)
+                self.watch()
             finally:
                 self.stop.set()
-                handle.stop()
         Thread(target=fence,daemon=True).start()
         Thread(target=initialize,daemon=True).start()
         try:

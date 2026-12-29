@@ -1107,7 +1107,8 @@ async def order_evidence(grant, venue_order, check, interval, *, row=None, movem
         def matched(item):
             for leg in ledger.legs(item,grant):
                 if leg.order==venue_order:
-                    if str(item.condition_id).lower()!=str(order.condition_id).lower():
+                    if (str(item.condition_id).lower()!=str(order.condition_id).lower()
+                            or item.outcome != order.outcome):
                         conflict()
                     yield leg
                 elif movements is not None and leg.asset==asset:
@@ -1269,10 +1270,11 @@ async def local_confirmations(grant,service,check,legs,progress):
     verified = dict.fromkeys(key for key in progress.attested if key in expected)
     known = {(leg.trade,leg.order):leg for leg in legs}
     def matches(leg,digest):
+        posting = required[expected[digest]][1]
         return (leg.state=="CONFIRMED" and leg.transaction and leg.role=="TAKER"
+                and ledger.compatible_components(posting, leg.asset, leg._components)
                 and ledger.settlement_key(grant.wallet,leg.trade,leg.order,leg.asset,leg.transaction,
-                                          leg.side,leg.shares,leg.price,
-                                          [p.model_dump() for p in leg._components] if leg._components else None)==digest)
+                                          leg.side,leg.shares,leg.price,posting.get("components"))==digest)
     for pair,leg in known.items():
         if pair in required:
             digest = required[pair][0]
@@ -1528,7 +1530,7 @@ async def position_window(client,wallet,state,check,result,prior=None,*,inventor
 async def signer_window(grant,check,result,prior=None):
     async with public_sdk.account_reader(check,grant) as service:
         pages = public_sdk.trade_pages(service,prior.cursor) if prior and prior.cursor else public_sdk.trade_pages(service)
-        rows,complete,follow = await ledger.collect(pages,check,lambda item:ledger.legs(item,grant),
+        rows,complete,follow = await ledger.collect(pages,check,lambda item:ledger.statement_legs(item,grant),
                                                   lambda leg:(leg.trade,leg.order),512,prior)
     if follow:
         result.setdefault("_windows",{})["trades"] = follow

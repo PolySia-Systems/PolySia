@@ -1878,7 +1878,8 @@ def apply_readback(db,subject,identity,approved,reply,*,resolving=False,correcte
             row["components"] = [part.model_dump() for part in components[fill.trade]]
         prior = previous.get(fill.trade)
         if prior:
-            require(prior.get("components") == row.get("components"), "Conflicting maker executions")
+            require(access.ledger.compatible_components(prior, order["asset"], components.get(fill.trade)),
+                    "Conflicting maker executions")
             require(prior["venue_order"]==reply.venue_order and
                     all(D(prior[k])==D(row[k]) for k in ("cost","quantity","price","fee")),
                     "Conflicting fill attribution")

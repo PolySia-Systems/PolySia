@@ -1218,6 +1218,10 @@ def reconcile(peer, subject, mandate, identity, *, operation=None, evidence=None
         # A local edit advances the read revision. Post against the immutable approval
         # only after validating the current grant again under the wallet lock.
         recorded = Subject.model_validate(approved["subject"])
+        if provider is not None:
+            prior = orders.postings(db, subject.wallet, identity).get(identity, {})
+            require(all(not prior.get(f.trade, {}).get("components") or f.trade in reply.components
+                        for f in reply.fills), "Await the complete maker breakdown")
         if native.result.recovered:
             require(provider is not None and record[1].get("native_client") is True
                     and orders.acknowledgment(db,recorded,identity)==native.model_dump(exclude={"result","cancelled"}),

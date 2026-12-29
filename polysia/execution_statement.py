@@ -12,7 +12,7 @@ from psycopg.types.json import Jsonb
 from pydantic import Field, PrivateAttr, ValidationError
 
 from polysia.errors import Failure, WorkspaceError
-from polysia.execution_evidence import VenueHash, RouteCheck, valid_dispatch, postings, require
+from polysia.execution_evidence import VenueHash, Withheld, RouteCheck, valid_dispatch, postings, require
 from polysia.foundation import connect
 from polysia.public_sdk import PolymarketError, RequestRejectedError, activity_pages
 from polysia.lifetime import instance_stamp
@@ -676,6 +676,13 @@ def resting_maker(leg, order, grant):
             and order.created_at<=datetime.fromisoformat(leg.matched)<=datetime.fromisoformat(leg.updated))
 
 
+def compatible_components(posting, asset, parts):
+    """Old single-price postings can be corroborated without rewriting history."""
+    if "components" in posting:
+        return bool(parts) and posting["components"] == [p.model_dump() for p in parts]
+    return not parts or all(p.asset == asset and p.effective(asset) == Decimal(posting["price"]) for p in parts)
+
+
 def settlement_key(wallet, trade, order, asset, transaction, side, quantity, price, components=None):
     """Compare exact provider evidence to the current posting without caching another ledger."""
     if not transaction:
@@ -756,8 +763,7 @@ def receipt_for(leg, wallet, lifetime, evidence):
                 or settlement["kind"] != "settled" or settlement["side"] != leg.side
                 or settlement["venue_order"] != leg.order or settlement["trade"] != leg.trade
                 or settlement["transaction"] != leg.transaction
-                or settlement.get("components") != ([p.model_dump() for p in leg._components]
-                                                     if leg._components else None)
+                or not compatible_components(settlement, leg.asset, leg._components)
                 or Decimal(settlement["quantity"]) != Decimal(leg.shares)
                 or Decimal(settlement["price"]) != Decimal(leg.price)):
             return None
@@ -893,6 +899,14 @@ def movement(item):
                     shares=amount("shares"), price=amount("price"))
 
 
+def component_value(value):
+    # Decimal.normalize() applies the ambient precision before stripping zeros.
+    require(value.is_finite() and value.as_tuple().exponent >= -18 and value < 10**20,
+            "Unsupported maker precision")
+    text = exact(value)
+    return text.rstrip("0").rstrip(".") if "." in text else text
+
+
 def taker_components(item, grant):
     """Project one authenticated binary trade before discarding counterparty details."""
     makers = getattr(item, "maker_orders", ())
@@ -914,7 +928,7 @@ def taker_components(item, grant):
             require(complement is None or complement == pair, "Conflicting binary outcomes")
             complement = pair
         parts[maker.order_id] = MakerExecution(order=maker.order_id, asset=str(maker.asset_id),
-            side=maker.side, quantity=exact(maker.matched_amount.normalize()), price=exact(maker.price.normalize()))
+            side=maker.side, quantity=component_value(maker.matched_amount), price=component_value(maker.price))
     components = [parts[key] for key in sorted(parts)]
     with localcontext() as context:
         context.prec = 84
@@ -950,6 +964,14 @@ def legs(item, grant):
                        fee_rate_bps=exact(rate) if rate is not None else None)
         result._components = components
         yield result
+
+
+def statement_legs(item, grant):
+    """A missing breakdown affects this trade and coverage, not adjacent rows."""
+    try:
+        yield from legs(item, grant)
+    except Withheld:
+        yield None
 
 
 Feed = Literal["OPEN","REDEEMABLE","CLOSED","trades"]
