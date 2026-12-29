@@ -3,10 +3,10 @@ name = "polysia"
 version = "0.1.0"
 requires-python = "==3.15.3"
 dependencies = [
-    "nautilus-trader==2.0.0rc11",
-    "polymarket-client==0.24.0",
-    "fastapi==0.168.4",
-    "granian==2.8.10",
+    "nautilus-trader==2.0.0rc12",
+    "polymarket-client==0.25.0.dev2",
+    "fastapi==0.170.3",
+    "granian==3.0.0",
     "httpx==0.29.0",
     "pydantic==2.14.4",
     "opentelemetry-api==1.46.2",
@@ -17,7 +17,7 @@ dependencies = [
 ]
 
 [dependency-groups]
-test = ["grimp==3.21", "httpx2==2.18.2", "hypothesis==6.177.3"]
+test = ["grimp==3.21", "httpx2==2.18.4", "hypothesis==6.179.0"]
 
 [tool.uv]
 build-constraint-dependencies = ["setuptools==84.2.1"]

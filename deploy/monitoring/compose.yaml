@@ -32,7 +32,7 @@ services:
     networks: [signals]
   logs:
     <<: *bounded
-    image: victoriametrics/victoria-logs:v1.56.0@sha256:66f069eca6c23ac2480e4344df62e70875834d90659d54897ab8ab46380ab673
+    image: victoriametrics/victoria-logs:v1.57.0@sha256:371f181146fcf9c3797f9f0a5dbbde2acf202def80529c455b8e889875ab6e3a
     mem_limit: 144m
     read_only: true
     command: [-storageDataPath=/storage, -retentionPeriod=2d, -retention.maxDiskSpaceUsageBytes=192MiB, -storage.minFreeDiskSpaceBytes=2GiB, -search.maxConcurrentRequests=2, -search.maxQueryDuration=5s, -memory.allowedBytes=64MiB]
@@ -48,7 +48,7 @@ services:
     networks: [signals]
   query:
     <<: *bounded
-    image: nginx:stable-alpine-slim@sha256:2192246648c6f5e77d39051cc572201eca0eb006a4bad0347eeab4768415b682
+    image: nginx:1.31.11-alpine-slim@sha256:16e1ee2677b0d3bd86f318c5d92e53e77fd84ee60a51313f712b805367059865
     user: "65534:65534"
     entrypoint: [nginx, -g, "daemon off;", -c, /etc/polysia-query.conf]
     mem_limit: 32m
