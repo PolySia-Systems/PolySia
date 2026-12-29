@@ -840,6 +840,7 @@ function scp.exe {
                             .replace("function Show-ConnectionDialog {", "function Unused-NativeDialog {")
                             .replace("[Windows.Forms.MessageBox]", "[Prompt]")
                             .replace("[Environment]::GetFolderPath", "[Desktop]::GetFolderPath"), encoding="utf-8")
+            pinned_name = "connect-" + supply.digest(copy)["sha256"] + ".ps1"
             receiver = Path(__file__).with_name("launcher.ps1")
             result = subprocess.run([shutil.which("pwsh"), "-NoProfile", "-NonInteractive", "-File", str(receiver), str(copy)],
                                     env=dict(os.environ, PATH=directory), cwd=directory, text=True,
@@ -852,7 +853,7 @@ function scp.exe {
                               [(d, m) for d in ("", "/home/operator/" + "long-release-" * 8 + "Release")
                                for m in ("verify", "open", "saved", "repeat", "case", "truncated", *conflicts, "recover", "wrong", "busy", "decline",
                                          "retry", "changed", "limited", "cancel", "close")]
-                              + [("", m) for m in ports] + [("/tmp/../other", "invalid")])
+                              + [("", m) for m in ports] + [("/tmp/../other", "invalid"), ("", "edited")])
         target = "a"*32
         project = "polysia-launcher-qa"
         for record in records:
@@ -875,6 +876,10 @@ function scp.exe {
                 alias = "other" if mode == "alias" else "fixture"
                 self.assertTrue(events[0].endswith(forward + " " + alias))
                 self.assertEqual(events[-1], "closed")
+                if mode == "edited":
+                    self.assertEqual(len(events), 3)
+                    self.assertIn("launcher changed", events[1])
+                    continue
                 if mode == "truncated":
                     self.assertEqual(len(events), 5)
                     self.assertTrue(events[1].startswith("shortcut "))
@@ -895,7 +900,8 @@ function scp.exe {
                     if directory:
                         suffix += " -ReleaseDirectory " + directory
                     self.assertTrue(events[1].startswith('shortcut -NoProfile -WindowStyle Hidden -Command "& {'))
-                    escaped = re.sub(r"['\u2018\u2019\u201a\u201b]", lambda match: match[0] * 2, copy.name)
+                    name = copy.name if directory else pinned_name
+                    escaped = re.sub(r"['\u2018\u2019\u201a\u201b]", lambda match: match[0] * 2, name)
                     self.assertIn(f"$p=Join-Path $PWD '{escaped}'", events[1])
                     self.assertNotIn(str(copy.parent), events[1])
                     self.assertLessEqual(len(events[1].removeprefix("shortcut ")), 1023)

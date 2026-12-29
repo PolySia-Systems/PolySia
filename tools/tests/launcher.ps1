@@ -37,6 +37,10 @@ class Health {
     [object] GetResponse() { return (Read-Health) }
 }
 function Read-Health {
+    if ($global:editLauncher) {
+        [IO.File]::AppendAllText($global:editLauncher, "`n# changed during connection")
+        $global:editLauncher = $null
+    }
     if ($global:recover) { $global:recover = $false; throw 'Stopped' }
     $status = if ($global:limited) { 503 } else { 200 }
     $response = [pscustomobject]@{StatusCode=$status; Headers=@{'X-PolySia-Installation'=$installationId}}
@@ -126,6 +130,10 @@ function Check-Launch {
     $params = @{Server='fixture'; Project=$projectName; Port=19821; Installation=$installationId}
     if ($Directory) { $params.ReleaseDirectory = $Directory }
     if ($Mode -in 'verify','busy') { $params.VerifyOnly = $true }
+    if ($Mode -eq 'edited') {
+        $params.CreateShortcut = $true
+        $global:editLauncher = $Launcher
+    }
     if ($Mode -in 'open','repeat','case','alias','unrelated','unreadable','other-directory','arguments-case','truncated') {
         $params.Remove('Installation')
         $params.CreateShortcut = $true
@@ -160,10 +168,21 @@ function Check-Launch {
     if ($global:answers.Count) { throw "Unused choices for $Mode" }
     [pscustomobject]@{directory=$Directory; mode=$Mode; events=$global:launchEvents}
 }
+$standalone = $Launcher
 $results = foreach ($directory in '', ('/home/operator/' + ('long-release-' * 8) + 'Release')) {
+    $Launcher = $standalone
     $global:fixtureDesktop = Join-Path (Split-Path -Parent $Launcher) ([guid]::NewGuid().ToString())
     [void][IO.Directory]::CreateDirectory($global:fixtureDesktop)
     $path = Join-Path $global:fixtureDesktop "PolySia $projectName aaaaaaaa.lnk"
+    if (!$directory) {
+        # Exercise the server-pinned cache as well as a standalone launcher.
+        $pin = (Get-FileHash -LiteralPath $standalone -Algorithm SHA256).Hash.ToLowerInvariant()
+        $Launcher = Join-Path (Split-Path -Parent $standalone) "connect-$pin.ps1"
+        [IO.File]::Copy($standalone, $Launcher)
+        Check-Launch $directory 'edited'
+        if ([IO.File]::Exists($path)) { throw 'Trusted an edited launcher' }
+        [IO.File]::Copy($standalone, $Launcher, $true)
+    }
     Check-Launch $directory 'truncated'
     if ([IO.Directory]::GetFiles($global:fixtureDesktop).Length) { throw 'Published an incomplete shortcut' }
     Check-Launch $directory 'open'

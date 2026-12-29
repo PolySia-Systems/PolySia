@@ -117,12 +117,16 @@ function Assert-PrivateConnection {
 
 function Save-WorkspaceShortcut {
     $name = "PolySia $Project $($target.Substring(24)).lnk"
-    # Recheck the cached bytes before returning. Only the disposable connection
-    # process may allow the local script on an unconfigured Windows default.
+    # The server pins the cached launcher in its filename before SSH starts.
+    $fileName = [IO.Path]::GetFileName($PSCommandPath)
+    $digest = (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash
+    if ($fileName -match '\Aconnect-([a-f0-9]{64})\.ps1\z' -and $digest -ine $Matches[1]) {
+        $script:Remedy = "The saved launcher changed. Move $PSCommandPath aside and rerun the verified connection command."
+        throw $script:Remedy
+    }
     # Keep the directory out of the command line; Windows stores it separately.
     $directory = [IO.Path]::GetDirectoryName($PSCommandPath)
-    $local = [System.Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent([IO.Path]::GetFileName($PSCommandPath))
-    $digest = (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash
+    $local = [System.Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($fileName)
     $invocation = '& $p -Server ' + $Server + ' -Project ' + $Project + ' -Port ' + $Port + ' -Installation ' + $target
     if ($ReleaseDirectory) { $invocation += ' -ReleaseDirectory ' + $ReleaseDirectory }
     if ($Monitoring) { $invocation += ' -Monitoring' }
