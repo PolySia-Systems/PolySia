@@ -198,10 +198,20 @@ jobs:
           echo "Split=$POLYSIA_SPLIT"
           du -b "$RUNNER_TEMP/transfer/"*.zst
           head -1 /proc/stat
-          cat /sys/fs/cgroup/memory.peak || true
+          (
+            while true; do
+              awk '/^MemTotal:/ {total=$2} /^MemAvailable:/ {print total-$2}' /proc/meminfo
+              sleep 1
+            done
+          ) > "$RUNNER_TEMP/used-kib" &
+          sampler=$!
+          finish_metrics() {
+            kill "$sampler"
+            head -1 /proc/stat
+            awk '$1>m {m=$1} END {print "Peak KiB", m}' "$RUNNER_TEMP/used-kib"
+          }
+          trap finish_metrics EXIT
           bash tests/ci/lane.sh "${{ matrix.lane }}"
-          head -1 /proc/stat
-          cat /sys/fs/cgroup/memory.peak || true
       - *cleanup
       - name: Retain verified outcomes
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -279,7 +289,9 @@ jobs:
 
   second:
     needs: [prepare, full]
-    if: github.event_name == 'workflow_dispatch' && needs.full.result == 'success'
+    if: >-
+      !cancelled() && github.event_name == 'workflow_dispatch' &&
+      needs.prepare.result == 'success' && needs.full.result == 'success'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -310,10 +322,20 @@ jobs:
           echo "Split=$POLYSIA_SPLIT"
           du -b "$RUNNER_TEMP/transfer/"*.zst
           head -1 /proc/stat
-          cat /sys/fs/cgroup/memory.peak || true
+          (
+            while true; do
+              awk '/^MemTotal:/ {total=$2} /^MemAvailable:/ {print total-$2}' /proc/meminfo
+              sleep 1
+            done
+          ) > "$RUNNER_TEMP/used-kib" &
+          sampler=$!
+          finish_metrics() {
+            kill "$sampler"
+            head -1 /proc/stat
+            awk '$1>m {m=$1} END {print "Peak KiB", m}' "$RUNNER_TEMP/used-kib"
+          }
+          trap finish_metrics EXIT
           bash tests/ci/lane.sh "${{ matrix.lane }}"
-          head -1 /proc/stat
-          cat /sys/fs/cgroup/memory.peak || true
       - *cleanup
       - name: Retain verified outcomes
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
