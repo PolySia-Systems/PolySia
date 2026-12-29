@@ -1576,6 +1576,47 @@ class InstalledOwner(TestCase):
             self.assertEqual(calls,[])
             self.assertEqual(result()["valuation"],valuation)
 
+    def test_repeated_fifth_cursor_preserves_four_rows_then_completes_once(self):
+        from contextlib import asynccontextmanager
+        from types import SimpleNamespace
+        from polysia import public_sdk, execution_statement as ledger
+
+        wallet = "0xaa111111"+uuid4().hex
+        row = self.add(wallet)
+        observed = datetime.now(UTC) - timedelta(minutes=2)
+        def page(items, cursor=None):
+            return SimpleNamespace(items=items, limit_reached=False, has_more=cursor is not None, next_cursor=cursor)
+
+        @asynccontextmanager
+        async def service(*args):
+            yield SimpleNamespace()
+
+        async def trades(_):
+            yield page([])
+
+        from tests.installed_orders import wallet_pages
+        pages = wallet_pages(wallet, observed, lambda: fault)
+
+        def visit():
+            reply = self.client.post("/api/account-section", json=dict(self.subject(row), section="history"))
+            self.assertEqual(reply.status_code, 200)
+            result = reply.json()
+            self.assertTrue(result["signer_covered"])
+            rows = result["movements"]
+            self.assertEqual(len({r["reference"] for r in rows}), len(rows))
+            return result["coverage"], result["history_count"], len(rows), result["activity_window"]["reason"]
+
+        with (patch.object(public_sdk, "public_client", service), patch.object(public_sdk, "account_reader", service),
+              patch.object(public_sdk, "trade_pages", trades), patch.object(ledger, "activity_pages", pages)):
+            fault = True
+            self.assertEqual(visit(), ("partial", None, 4, "continuing"))
+            self.assertEqual(visit(), ("partial", None, 4, "ambiguous"))
+            fault = False
+            for _ in range(2):
+                readings = [visit() for _ in range(4)]
+                self.assertEqual(readings[-1], ("complete", 5, 5, "terminal"))
+                self.assertTrue(all(count is None and 4 <= rows <= 5 for _, count, rows, _ in readings[:-1]))
+
     def test_wallet_checkpoint_survives_reentry_but_never_removal(self):
         from contextlib import asynccontextmanager
         from decimal import Decimal
@@ -1786,6 +1827,17 @@ class InstalledOwner(TestCase):
                 taker_order_id="other",side="BUY",trader_side="TAKER",price="0.5",size="1",outcome="Yes",
                 status="MATCHED" if mode=="pending" else "CONFIRMED",fee_rate_bps="100",bucket_index=0,
                 transaction_hash="0x"+"2"*64,maker_orders=[],match_time="1780000000",last_update="1780000001")
+            if path=="/data/trades" and mode in ("failed-other", "failed-target", "wrong-wallet"):
+                from tests.native_receiver import component_trade
+                outside = component_trade("S6", wallet, venue if mode=="failed-target" else "0x"+"8"*64, "failed")
+                outside.update(status="FAILED", market=market, asset_id="12",
+                               match_time="1780000000", last_update="1780000001")
+                if mode=="wrong-wallet":
+                    outside["owner"] = "foreign"
+                for maker in outside["maker_orders"]:
+                    maker["asset_id"] = "12"
+                return httpx.Response(200,json=dict(data=[trade|dict(id="late",taker_order_id=venue),outside],
+                    next_cursor="LTE=",limit=100,count=2))
             if path=="/data/trades" and mode in ("page8","page9","early","broken","expired-cursor","lag","replaced"):
                 query = request.url.params
                 offset = int(query.get("next_cursor",0))
@@ -1984,6 +2036,18 @@ class InstalledOwner(TestCase):
                 grant,venue,lambda:None,(1780000000000,1780000001000)))
             self.assertEqual((order_row.id,legs[0].trade,inventory[0].asset),(venue,"late","12"))
             self.assertEqual(offsets,list(range(0,801,100)))
+            mode = "failed-other"
+            def adjacent():
+                return public_sdk.protected_read(account_access.order_evidence(grant, venue, lambda:None,
+                    (1780000000000,1780000001000), movements=[]))
+            self.assertEqual([leg.trade for leg in adjacent()[1]], ["late"])
+            self.assertEqual(self.client.post("/api/account-section",json=body).json()["available"], "9.000000")
+            mode = "wrong-wallet"
+            with self.assertRaises(WorkspaceError):
+                adjacent()
+            mode = "failed-target"
+            with self.assertRaisesRegex(account_access.ledger.Withheld, "Unrepresentable"):
+                adjacent()
             for mode in ("full","session","foreign","pending","gap","changed","outage","closed","restored","revoked"):
                 with self.subTest(mode=mode):
                     calls.clear()

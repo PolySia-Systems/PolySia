@@ -468,6 +468,7 @@ class RestrictOrders(Strict):
 
 class ReconcileOrder(orders.Recheck):
     mandate: Identifier
+    resolves: Identifier | None = None
 
 
 class CancelOrder(orders.Cancel):
@@ -494,7 +495,15 @@ class Allocation(Strict):
     held: bool
 
 
+class QuoteFees(Strict):
+    shares: Money
+    price: Money
+    simulated: Money
+    estimated: Money
+
+
 class OrderTerms(Strict):
+    quote_fees: QuoteFees = Field(default=None, exclude_if=is_none)
     intent: Identifier
     origin: Literal["manual","copy"]
     action: str
@@ -533,6 +542,11 @@ class ExecutionLeg(Strict):
     cost: Money
     kind: Literal["fill","settled","void"]
     side: Literal["BUY","SELL"]
+
+
+class StoredExecution(ExecutionLeg):
+    correction: Identifier = Field(default=None, exclude_if=is_none)
+    components: access.ledger.Components = Field(default=None, exclude_if=is_none)
 
 
 class DisputedReport(Strict):
@@ -679,7 +693,13 @@ def describe(approved):
     order = approved["order"]
     signal = approved["venue"].get("signal")
     unit, bound = orders.signed_quantity(approved)
-    return dict(intent=order["id"], origin=approved["origin"], action=approved["source_action"],
+    side = "bid" if unit == "shares" else "ask"
+    price = D(order["book"][side])
+    size = min(D(order["size"]), D(order["book"][side + "_size"]))
+    quote_fees = QuoteFees(shares=stamp(size.normalize()), price=stamp(price.normalize()),
+        simulated=stamp(orders.pricing.fee(size * price)),
+        estimated=format(orders.taker_quote_fee(D(order["fee_rate"]), size, price), ".6f"))
+    return dict(quote_fees=quote_fees, intent=order["id"], origin=approved["origin"], action=approved["source_action"],
                 opening=orders.sale_opening(approved),exit_reason=approved.get("exit_reason"),
                 member=approved.get("draft"), leader=signal["leader"] if signal else None,
                 source_ms=signal["source_ms"] if signal else None, asset=order["asset"],
@@ -878,7 +898,8 @@ def report(peer, subject):
                                        timing=receipt_timing(approved,timings[key]),
                                        run=original.run,mandate=original.reference,per_order=original.per_order,
                                        strategy_run=approved.get("strategy_run"),
-                                       fills=list(fills.get(key,{}).values()),
+                                       fills=[StoredExecution.model_validate(row).model_dump(exclude={"components","correction"})
+                                              for row in fills.get(key,{}).values()],
                                        **(disputed_report(db,key,approved) if status=="disputed" else {})))
             used += orders.commitment(key,reserve,fills)
         return OrderBook(subject=subject,mandate=grant.reference,run=grant.run,revision=revision,
@@ -1024,6 +1045,16 @@ class NativeAdmission(orders.ImmediateAdmission):
                     require(previous==link,"Native terminal receipt changed")
 
 
+def original_shares(approved):
+    """The venue reports signed shares, even when the reviewed ceiling is pUSD."""
+    unit, amount = orders.signed_quantity(approved)
+    if unit == "shares":
+        return amount
+    order = approved["order"]
+    precision = D(order["book"]["tick"]).normalize().as_tuple().exponent - 2
+    return (amount / D(order["limit"])).quantize(D(1).scaleb(precision), rounding="ROUND_DOWN")
+
+
 def acknowledged_result(approved, dispatch, ack, report, legs):
     """Reconcile a durable adapter acceptance, never infer a send from a wallet movement."""
     order = approved["order"]
@@ -1036,20 +1067,26 @@ def acknowledged_result(approved, dispatch, ack, report, legs):
                     and leg.order==report.id and leg.asset==order["asset"] and leg.side==order["side"]
                     and access.ledger.within_dispatch(leg,approved,dispatch) for leg in legs),
             "Incomplete authenticated IOC execution")
-    trades = {leg.trade:(D(leg.shares),D(leg.price),orders.recovered_fee(order,D(leg.shares),D(leg.price)))
+    trades = {leg.trade: (D(leg.shares), D(leg.price),
+                         orders.recovered_fee(order, D(leg.shares), D(leg.price), leg._components))
               for leg in legs}
-    cancelled = orders.remaining_signed(approved,trades)>0
-    require((cancelled and report.status in ("CANCELED","CANCELLED")
-             or not cancelled and report.status=="MATCHED")
+    orders.remaining_signed(approved, trades)
+    # Authenticated REST FAK underfill kills the remaining shares. A trade
+    # notification or an unmatched status alone cannot establish finality.
+    cancelled = report.size_matched < report.original_size
+    require(report.order_type == "FAK" and report.original_size == original_shares(approved)
+            and (report.status == "MATCHED" and report.size_matched > 0
+                 or cancelled and report.status in ("CANCELED", "CANCELLED"))
             and report.size_matched==sum((size for size,_,_ in trades.values()),D(0)),
             "No conclusive terminal report for the native order")
     result = NativeResult(status="CANCELED" if cancelled else "FILLED",events=[],recovered="authenticated_fak",
-        fills=[orders.NativeFill(trade_id=key,size=stamp(q),price=stamp(p),fee=stamp(f))
-               for key,(q,p,f) in sorted(trades.items())])
+        fills=[orders.NativeFill(trade_id=leg.trade, size=leg.shares, price=leg.price,
+                  fee=stamp(trades[leg.trade][2]), components=leg._components)
+               for leg in sorted(legs, key=lambda leg: leg.trade)])
     return NativeLink(**ack.model_dump(),cancelled=cancelled,result=result)
 
 
-def provider_result(provider, subject, approved, dispatch, native, active):
+def provider_result(provider, subject, approved, dispatch, native, active, prior):
     """Reconcile the admitted IOC by venue ID. A change in wallet totals alone proves no fill."""
     order = approved["order"]
     key = native.venue_order
@@ -1060,19 +1097,39 @@ def provider_result(provider, subject, approved, dispatch, native, active):
                                                           interval=interval,movements=movements)
     require(report.id==key and report.order_type=="FAK" and report.side==order["side"]
             and str(report.asset_id)==order["asset"] and orders.same_condition(str(report.condition_id),order["condition"])
-            and report.price==D(order["limit"]) and report.original_size==D(order["size"])
-            and report.status in ("MATCHED","CANCELED","CANCELLED"),
+            and report.price==D(order["limit"]) and report.original_size==original_shares(approved)
+            and (report.status == "MATCHED" and report.size_matched > 0
+                 or report.status in ("CANCELED","CANCELLED") and report.size_matched < report.original_size),
             "Different or incomplete immediate order")
-    require(not report.associate_trades or set(report.associate_trades)=={l.trade for l in legs},
+    require(not report.associate_trades or (len(report.associate_trades) == len(legs)
+            and set(report.associate_trades)=={l.trade for l in legs}),
             "Unconfirmed order trades")
+    require(all(leg._components or leg.state == "FAILED" for leg in legs),
+            "Await the complete maker breakdown")
     custody = (cash is not None and positions is not None and len(positions)<=1
                and all(orders.same_condition(p.condition,order["condition"]) and not p.archived for p in positions))
     # A complete correction can add, replace or remove every previously known fill.
     # Authenticate that alternative independently, then compare under the wallet lock.
     expected = orders.native_fills(approved,native.model_dump()) if isinstance(native,NativeLink) else None
     pending = expected is None
-    recovering = pending or expected.keys()!={leg.trade for leg in legs}
-    if recovering:
+    changed = False
+    if not pending and expected.keys() == {leg.trade for leg in legs}:
+        for leg in legs:
+            if leg.state != "CONFIRMED":
+                continue
+            try:
+                fee = orders.recovered_fee(order, D(leg.shares), D(leg.price), leg._components)
+            except orders.Withheld:
+                if leg.trade not in prior:
+                    raise
+                # Keep the original receipt. Carry the contradictory components
+                # to the locked posting check without certifying a new charge.
+                custody = changed = False
+                break
+            changed |= (expected[leg.trade] != (D(leg.shares), D(leg.price), fee)
+                        or leg.trade in prior and not access.ledger.compatible_components(
+                            prior[leg.trade], leg.asset, leg._components))
+    if pending or changed or expected.keys()!={leg.trade for leg in legs}:
         ack = NativeAcknowledgment.model_validate(native.model_dump(exclude={"result","cancelled"}))
         native = acknowledged_result(approved,dispatch,ack,report,legs)
         expected = orders.native_fills(approved,native.model_dump())
@@ -1080,6 +1137,7 @@ def provider_result(provider, subject, approved, dispatch, native, active):
     change = quantity = D(0)
     for leg in legs:
         require(leg.order==key and leg.trade in expected and leg.asset==order["asset"] and leg.side==report.side
+                and leg.role=="TAKER" and orders.same_condition(leg.condition, order["condition"])
                 and access.ledger.within_dispatch(leg,approved,dispatch),
                 "Unlinked trade or invalid execution time")
         size, price, fee = expected[leg.trade]
@@ -1088,7 +1146,7 @@ def provider_result(provider, subject, approved, dispatch, native, active):
         # a dispute, including when a previously settled trade changes.
         if leg.state=="CONFIRMED":
             require(leg.transaction,"No settlement transaction")
-            change += orders.trade_cost(order,size,price,fee)
+            change += orders.trade_cost(order,size,price,fee,provisional=True)
             quantity += size
         matches.append(orders.Fill(trade=leg.trade,size=leg.shares,price=leg.price,fee=stamp(fee),
                                    state=leg.state.lower(),balance_verified=False))
@@ -1106,9 +1164,10 @@ def provider_result(provider, subject, approved, dispatch, native, active):
         require(paid==paid.quantize(D("0.000001")),"Inexact independent settlement")
         expected_cash -= paid
         expected_shares += amount
-    if (custody and all(f.state in ("confirmed","failed") and (D(f.size),D(f.price))==expected[f.trade][:2]
-            for f in matches)
-            and cash==expected_cash and shares==expected_shares):
+    verified = (custody and cash==expected_cash and shares==expected_shares
+                and all(f.state in ("confirmed","failed") and (D(f.size),D(f.price))==expected[f.trade][:2]
+                        for f in matches))
+    if verified:
         for fill in matches:
             fill.balance_verified = fill.state=="confirmed"
     elif pending:
@@ -1117,16 +1176,18 @@ def provider_result(provider, subject, approved, dispatch, native, active):
         raise orders.Withheld("Await matching custody and cash for the acknowledged order")
     reply = orders.ProviderReadback(wallet=subject.wallet,session=subject.session,identity=order["id"],
         venue_order=key,asset=order["asset"],condition=order["condition"],currency="pUSD",
-        terminal=True,complete=True,authoritative=True,cumulative=stamp(report.size_matched),fills=matches)
-    return native,reply,{leg.trade:leg.transaction for leg in legs if leg.state=="CONFIRMED"}
+        terminal=True,complete=True,authoritative=True,cumulative=stamp(report.size_matched),fills=matches,
+        components={leg.trade: leg._components for leg in legs if leg._components})
+    return native,reply,verified,{leg.trade:leg.transaction for leg in legs if leg.state=="CONFIRMED"}
 
 
 def recover(peer, body, *, evidence=None, provider=None, active=None):
     return reconcile(peer,body.subject,body.mandate,body.intent,operation=body.operation,
-                     evidence=evidence,provider=provider,active=active)
+                     evidence=evidence,provider=provider,active=active,resolves=body.resolves)
 
 
-def reconcile(peer, subject, mandate, identity, *, operation=None, evidence=None, provider=None, active=None):
+def reconcile(peer, subject, mandate, identity, *, operation=None, evidence=None, provider=None, active=None,
+              resolves=None):
     """Resolve both worker and owner reads against the original authorized instruction."""
     transactions = None
 
@@ -1151,16 +1212,19 @@ def reconcile(peer, subject, mandate, identity, *, operation=None, evidence=None
         captured = orders.captured_link(db,subject,identity,read_pending=provider is not None and evidence is None)
         if operation is None:
             require(captured and provider is not None and active and active(),"Native receipt unavailable")
-        if captured and provider is not None:
+        if provider is not None:
+            require(captured, "Native identity not established")
             dispatch, = db.execute("""SELECT evidence FROM execution_events WHERE wallet=%s AND intent=%s
                 AND reference=%s""",(subject.wallet,identity,"dispatch:"+identity)).fetchone()
+            observed = orders.postings(db, subject.wallet, identity).get(identity, {})
     if evidence is None:
         require(captured or hasattr(peer,"native_receipt"),"Native identity not established")
         pending = captured and "result" not in captured
         native = (NativeAcknowledgment if pending else NativeLink).model_validate(
             captured or peer.native_receipt(subject,identity))
-        if captured and provider is not None:
-            native,reply,transactions = provider_result(provider,subject,approved,dispatch,native,active)
+        if provider is not None:
+            native,reply,verified,transactions = provider_result(
+                provider,subject,approved,dispatch,native,active,observed)
         else:
             require(hasattr(peer,"readback"),"Authenticated settlement evidence required")
             reply = orders.ProviderReadback.model_validate(peer.readback(subject,identity))
@@ -1193,6 +1257,21 @@ def reconcile(peer, subject, mandate, identity, *, operation=None, evidence=None
         # A local edit advances the read revision. Post against the immutable approval
         # only after validating the current grant again under the wallet lock.
         recorded = Subject.model_validate(approved["subject"])
+        if provider is not None:
+            prior = orders.postings(db, subject.wallet, identity).get(identity, {})
+            # An empty set cannot prove custody through per-fill checks. A later
+            # incomplete observation may neither release a hold nor undo a closure.
+            if not reply.fills and not verified:
+                require(not resolves and (prior or orders.original(db, subject, identity)[0] == "closed"),
+                        "Await matching custody and cash for cancellation")
+        if resolves:
+            require(operation and captured and provider is not None and active and active()
+                    and orders.original(db, subject, identity)[0] == "disputed"
+                    and orders.conflict(db, identity)["reference"] == resolves
+                    and reply.terminal and reply.conclusive
+                    and all(f.state == "confirmed" and f.balance_verified for f in reply.fills),
+                    "Recheck the original dispute against verified settlement")
+            reply.resolves = resolves
         if native.result.recovered:
             require(provider is not None and record[1].get("native_client") is True
                     and orders.acknowledgment(db,recorded,identity)==native.model_dump(exclude={"result","cancelled"}),
@@ -1203,7 +1282,9 @@ def reconcile(peer, subject, mandate, identity, *, operation=None, evidence=None
                         "A new receipt requires verified custody")
                 # Locked and atomic with independently checked posting. A late capture wins if already present.
                 orders.record(db,recorded.wallet,"native:"+identity,dict(kind="native",**native.model_dump()),identity)
-            elif orders.native_fills(approved,previous)==orders.native_fills(approved,native.model_dump()):
+            elif (orders.native_fills(approved,previous)==orders.native_fills(approved,native.model_dump())
+                  and all(k not in prior or access.ledger.compatible_components(prior[k], reply.asset, parts)
+                          for k, parts in reply.components.items())):
                 native = NativeLink.model_validate(previous)
             # A different authenticated terminal set must reach post_readback. Its
             # savepoint preserves the original and commits a hard dispute on conflict.

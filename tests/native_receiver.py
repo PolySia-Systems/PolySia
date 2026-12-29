@@ -50,6 +50,27 @@ def trade_event(owner, wallet, side, order, trade, size, price):
                 maker_orders=[],trader_side="TAKER")
 
 
+def component_trade(case, wallet, order, trade, owner="fixture"):
+    # Fixed independent venue observations. The top-level price is deliberately
+    # not a substitute for the weighted executions.
+    left, first, right, second = {
+        "S1": ("5", "0.40", "5", "0.40"), "S2": ("5", "0.40", "5", "0.41"),
+        "S3": ("5", "0.40", "5", "0.42"), "S4": ("5", "0.41", "5", "0.41"),
+        "S5": ("5", "0.40", "3", "0.42"), "S6": ("5", "0.40", "10", "0.41"),
+        "B1": ("35", "0.008", "5", "0.006"), "N1": ("5", "0.39", "5", "0.43"),
+        "N2": ("5", "0.401", "5", "0.419")
+    }[case]
+    buy = case == "B1"
+    result = trade_event(owner, wallet, "BUY" if buy else "SELL", order, trade,
+                         str(int(left)+int(right)), "0.994" if buy else "0.41")
+    result["fee_rate_bps"] = "700"
+    for index, (quantity, price) in enumerate(((left, first), (right, second)), 2):
+        result["maker_orders"].append(dict(order_id="0x"+str(index)*64, maker_address="0x"+str(index)*40,
+            owner=str(uuid4()), asset_id="8091" if buy else "8090", outcome="No" if buy else "Yes",
+            side="BUY", price=price, matched_amount=quantity, fee_rate_bps="0"))
+    return result
+
+
 def market_updates(stream, trade):
     """Deliver the same taker fill at match, settlement and duplicate delivery."""
     for state in ("MATCHED","CONFIRMED","CONFIRMED"):
@@ -92,10 +113,17 @@ class Venue(BaseHTTPRequestHandler):
                           positionIds=["8090","8091"],outcomes='["Yes","No"]',active=True,closed=False,
                           acceptingOrders=True,question="Synthetic?",startDate="2026-01-01T00:00:00Z",
                           endDate="2035-01-01T00:00:00Z",orderPriceMinTickSize=0.01,orderMinSize=1,
-                          feesEnabled=True,feeSchedule=dict(exponent=1,rate=0.02 if self.server.response=="fee" else 0.01,
-                                                            takerOnly=True,rebateRate=0),
+                          feesEnabled=True,feeSchedule=dict(exponent=1,
+                              rate=0.07 if getattr(self.server, "sale", None) else
+                              0.02 if self.server.response=="fee" else 0.01, takerOnly=True, rebateRate=0.15),
                           negRisk=False,enableOrderBook=True)
-            data = dict(markets=[market],next_cursor=None)
+            from urllib.parse import unquote
+            self.server.lookups.append(unquote(self.path))
+            markets = [market]
+            for i, quote in enumerate(self.server.additional, 1):
+                markets.append(dict(market, id=str(510+i), conditionId=quote.condition,
+                                    positionIds=[quote.asset, str(int(quote.asset)+1)]))
+            data = dict(markets=markets,next_cursor=None)
         elif path == "/version":
             data = {"version":2}
         elif path == "/v2/positions":
@@ -106,6 +134,14 @@ class Venue(BaseHTTPRequestHandler):
             s = self.server
             fill = trade_event(s.owner,s.wallet,"BUY",s.accepted,s.trade,"10.00","0.50")
             data = dict(data=[fill],count=1,limit=100,next_cursor="LTE=")
+        elif path == "/data/orders" and self.server.additional:
+            orders = [dict(id="0x"+digit*64, status="LIVE", market="0x"+digit*64, side="BUY",
+                           asset_id=asset, original_size="4", size_matched="1", price="0.5",
+                           order_type="GTC", maker_address=self.server.wallet, outcome="Yes",
+                           owner=str(uuid4()), associate_trades=[], expiration=None, created_at=int(time.time()))
+                      for digit, asset in (("a", "777"), ("b", "888"))]
+            self.server.outside_reads += 1
+            data = dict(data=orders, count=2, limit=100, next_cursor="LTE=")
         elif path in ("/data/orders","/data/trades"):
             data = dict(data=[],count=0,limit=100,next_cursor="LTE=")
         elif path.startswith("/data/order/"):
@@ -163,9 +199,15 @@ class Venue(BaseHTTPRequestHandler):
             server.owner,server.wallet,server.trade = body["owner"],order["maker"].lower(),str(uuid4())
             server.accepted = exchange_id(order)
         if server.response == "stream":
-            server.fill = trade_event(server.owner,server.wallet,"BUY",server.accepted,server.trade,"10.00","0.50")
+            if server.sale:
+                server.fill = component_trade(server.sale, server.wallet, server.accepted, server.trade, server.owner)
+                making = server.fill["size"]
+                taking = {"S2": "4.05", "S3": "4.10", "S4": "4.10", "S5": "3.26"}[server.sale]
+            else:
+                server.fill = trade_event(server.owner,server.wallet,"BUY",server.accepted,server.trade,"10.00","0.50")
+                making, taking = "5", "10"
             encoded = json.dumps(dict(orderID=server.accepted,status="matched",success=True,errorMsg="",
-                makingAmount="5",takingAmount="10",transactionsHashes=[],tradeIDs=[server.trade])).encode()
+                makingAmount=making,takingAmount=taking,transactionsHashes=[],tradeIDs=[server.trade])).encode()
             self.send_response(200)
             self.send_header("Content-Type","application/json")
             self.send_header("Content-Length",str(len(encoded)))
@@ -183,19 +225,22 @@ class Venue(BaseHTTPRequestHandler):
 def run(identity, response, path):
     isolated()
     from polysia import execution
-    from tests import order_fixture as execution_worker
+    from tests import order_fixture
     from polysia.foundation import connect
     from polysia.shadow_match import ImmediateOrders
 
     with connect() as db:
         approval, = db.execute("SELECT approved FROM execution_intents WHERE id=%s", (identity,)).fetchone()
     with ThreadingHTTPServer(("127.0.0.1",0), Venue) as peer:
-        peer.identity, peer.response = identity, "stream" if response=="interrupted" else response
+        peer.sale = response.split("-")[0] if response.startswith("S") else None
+        interrupted = response == "interrupted" or response.endswith("-lost")
+        peer.identity, peer.response = identity, "stream" if interrupted or peer.sale or response=="eight" else response
         peer.published = Event()
         peer.attempts, peer.closed, peer.readbacks = [], Event(), 0
         peer.order_responses, peer.fee_rates = [], set()
         Thread(target=peer.serve_forever,daemon=True).start()
-        node,instrument = execution_worker.local_node(approval,peer.server_port)
+        peer.lookups, peer.loaded, peer.outside_reads = [], [], 0
+        peer.wallet = approval["wallet"]
 
         # Reopen the same synthetic account, grant and peer snapshot in a fresh process.
         from tests.test_execution import SpendReceiver
@@ -214,12 +259,19 @@ def run(identity, response, path):
             {k:v for k,v in approval["venue"].items() if k != "signal"})
         account.cash, account.held = "12.00", "3.00"
         account.open_buy = dict(original_size="8",size_matched="2",price="0.50")
+        if peer.sale:
+            account.owned = "10"
         if response in ("accept","cut"):
             from tests.installed_orders import Connected, Controlled
             venue = Connected() if actor==Connected.actor else Controlled()
             account = venue.receiver(subject)
 
+        from types import SimpleNamespace
+        from nautilus_trader.model import InstrumentId
         from polysia.errors import MatchConflict
+        peer.additional = [SimpleNamespace(asset=a, condition="0x"+str(i)*64, protocol="v2")
+                           for i, a in enumerate(account.grant.assets[1:], 2)]
+        node,instrument = order_fixture.local_node(approval,peer.server_port,additional=peer.additional)
         peer.refused = False
         class OneInstruction(ImmediateOrders):
             def handoff(self,order):
@@ -227,6 +279,16 @@ def run(identity, response, path):
                     import os
                     Path(path).write_text(json.dumps(dict(attempts=peer.attempts)))
                     os._exit(79)
+                if response in ("revoked", "changed"):
+                    if response == "revoked":
+                        account.owns = lambda grant: False  # Read access remains valid.
+                    else:
+                        account.venue.book.ask = "0.51"
+                    try:
+                        super().handoff(order)
+                    except execution.Withheld:
+                        peer.refused = True
+                    return
                 if response!="halt":
                     return super().handoff(order)
                 # Isolate the installation control while retaining the committed
@@ -249,13 +311,18 @@ def run(identity, response, path):
 
             def on_order_accepted(self,event):
                 super().on_order_accepted(event)
-                if response=="interrupted":
+                if interrupted:
                     import os
                     Path(path).write_text(json.dumps(dict(attempts=peer.attempts,readbacks=peer.readbacks,
                         venue=peer.accepted,trade=peer.trade,unresolved=True)))
                     os._exit(79)
 
             def on_start(self):
+                for i, asset in enumerate(account.grant.assets, 1):
+                    expected = "0x"+str(i)*64+"-"+asset+".POLYMARKET"
+                    loaded = self.cache.instrument(InstrumentId.from_str(expected))
+                    if loaded and str(loaded.id) == expected and loaded.info["market_version"] == "v2":
+                        peer.loaded.append(asset)
                 try:
                     super().on_start()
                 except MatchConflict as error:
@@ -266,7 +333,7 @@ def run(identity, response, path):
         from polysia.execution_orders import deliver
         def send(order, gate):
             try:
-                return execution_worker.invoke(node,instrument,order,gate,strategy=OneInstruction)
+                return order_fixture.invoke(node,instrument,order,gate,strategy=OneInstruction)
             finally:
                 peer.closed.set()
                 peer.shutdown()
@@ -278,6 +345,7 @@ def run(identity, response, path):
                                           venue=getattr(peer,"accepted",None),trade=getattr(peer,"trade",None),
                                           unresolved=unresolved, refused=peer.refused,
                                           intent=peer.identity, order_responses=peer.order_responses,
+                                          loaded=peer.loaded, lookups=peer.lookups, outside_reads=peer.outside_reads,
                                           fee_rates=sorted(peer.fee_rates))))
         pending.replace(completed)
 

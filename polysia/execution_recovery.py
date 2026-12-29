@@ -31,8 +31,16 @@ def commitment(row, events, venues):
     dispatched = native = latest = conflict = None
     correcting = corrected_native = False
     fills, posted, transactions = {}, {}, {}
+    first_transactions = {}
+    resolution_operation = None
     for entry in events:
         kind = entry["kind"]
+        if resolution_operation:
+            require(kind == "reconcile" and entry["operation"] == resolution_operation
+                    and all(entry.get("transactions", {}).get(k) == tx for k, tx in first_transactions.items()),
+                    "Missing correction transaction")
+            first_transactions.clear()
+            resolution_operation = None
         if kind == "dispatch":
             route = entry["route_check"]
             require(not dispatched and entry["generation"] == approval["generation"]
@@ -67,16 +75,33 @@ def commitment(row, events, venues):
                 require(not dispatched.get("native_client") or ack and ack.venue_order==binding.venue_order,
                         "Native order identity missing or changed")
                 if binding.result.recovered:
-                    require(ack and dispatched.get("native_client") and kind=="native",
+                    require(ack and dispatched.get("native_client") and (kind=="native" or
+                            corrected_native and conflict["native"]==binding.model_dump()),
                             "Missing original adapter acceptance")
             native = orders.native_fills(approval, entry)
         elif kind in ("fill", "settled", "void"):
             trade = entry["trade"]
-            if kind == "fill":
-                fill = (desk.ExecutionLeg if provider else orders.MatchedTrade).model_validate(entry)
+            if "correction" in entry:
+                prior = fills.get(trade)
+                require(provider and kind == "settled" and corrected_native and binding.result.recovered
+                        and conflict["reference"] == entry["correction"] and prior
+                        and prior["kind"] in ("fill", "settled")
+                        and entry["venue_order"] == prior["venue_order"] == binding.venue_order
+                        and D(entry["quantity"]) == D(prior["quantity"]) and entry.get("components")
+                        and prior.get("correction") != entry["correction"]
+                        and (trade in transactions) == (prior["kind"] == "settled"),
+                        "Unverified settlement correction")
+                if prior["kind"] == "fill":
+                    tx = conflict.get("reported_transactions", {}).get(trade)
+                    require(tx and trade not in first_transactions, "Missing first settlement transaction")
+                    first_transactions[trade] = tx
+            if kind == "fill" or "correction" in entry:
+                fill = (desk.StoredExecution if provider else orders.MatchedTrade).model_validate(entry)
                 values = D(fill.quantity), D(fill.price), D(fill.fee)
-                require(native is not None and trade not in fills and fill.side == order["side"]
-                        and orders.trade_cost(order, *values) == D(fill.cost), "Invalid posting.")
+                require(native is not None and ("correction" in entry or trade not in fills)
+                        and fill.side == order["side"]
+                        and orders.trade_cost(order, *values, components=fill.components if provider else None)
+                        == D(fill.cost), "Invalid posting.")
                 posted[trade] = values
             else:
                 require(fills.get(trade) == dict(entry, kind="fill"), "Missing or repeated trade.")
@@ -120,9 +145,14 @@ def commitment(row, events, venues):
                         and len(reply.fills)==len(posted)
                         and {f.trade:(D(f.size),D(f.price),D(f.fee)) for f in reply.fills}==posted,
                         "Resolution differs from the original order")
+                if first_transactions:
+                    resolution_operation = entry.get("operation")
+                    require(resolution_operation, "Missing settlement operation")
                 if corrected_native:
                     require(reply.terminal and reply.resolves==entry["conflict"] and all(
-                        (f.state=="confirmed" and f.balance_verified and fills[f.trade]["kind"]=="settled")
+                        (f.state=="confirmed" and f.balance_verified and fills[f.trade]["kind"]=="settled"
+                         and orders.access.ledger.compatible_components(fills[f.trade], order["asset"],
+                                                                      reply.components.get(f.trade)))
                         or (f.state=="failed" and fills[f.trade]["kind"]=="void") for f in reply.fills),
                         "Correction missing settlement evidence")
                 orders.verify_coverage(native, posted, reply.terminal)
@@ -130,11 +160,13 @@ def commitment(row, events, venues):
             correcting = corrected_native = False
         else:
             require(kind in ("leader_sale", "reconcile"), "Unexpected execution evidence.")
-    require(not correcting, "Missing dispute resolution.")
+    require(not correcting and not first_transactions, "Missing dispute resolution.")
     require(native is not None and (latest or not fills), "Missing native or order receipt.")
     terminal = latest and latest["terminal"]
     if binding and binding.result.recovered:
-        require(terminal and set(transactions)==set(native) and all(f["kind"]=="settled" for f in fills.values()),
+        require(terminal and set(transactions)==set(native) and all(f["kind"]=="settled" for f in fills.values())
+                and all(not f.components or orders.access.ledger.compatible_components(
+                        fills[f.trade_id], order["asset"], f.components) for f in binding.result.fills),
                 "Incomplete recovered execution")
     require(not latest or (all(f["venue_order"] == latest["venue_order"] for f in fills.values())
             and D(latest["cumulative"]) == sum(D(f["quantity"]) for f in fills.values())),
@@ -293,6 +325,10 @@ def provider_claim(a, intent, key, grant, subject, owner, receipts, control, gen
             and quote.asset==order["asset"] and quote.asset in grant.assets
             and orders.condition_key(quote.condition)==order["condition"]==a["condition"]
             and order["protocol"]==quote.protocol and order["neg_risk"] is quote.neg_risk
+            and order.get("opposite_asset")==quote.opposite_asset
+            and (quote.opposite_asset is None or (orders.token_id(quote.opposite_asset)
+                 and quote.opposite_asset!=quote.asset and quote.maker_rebate is not None
+                 and 0<=D(quote.maker_rebate)<=1))
             and order["fee_rate"]==quote.fee_rate and order["tick"]==order["book"]["tick"]
             and order["minimum"]==order["book"]["minimum"],"Invalid provider market")
     size,limit = D(order["size"]),D(order["limit"])

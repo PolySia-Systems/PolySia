@@ -49,6 +49,7 @@ class Access(Identity):
 
 
 class Outstanding(Strict):
+    sale_shares: Money = Field(default=None, exclude_if=is_none)
     wallet: Address
     intent: Identifier
     status: Literal["reserved", "uncertain", "partial", "disputed", "settling"]
@@ -110,10 +111,17 @@ class OrderAttention(Strict):
     snapshot: AttentionSnapshot = None
 
 
-OUTSTANDING = """FROM execution_intents i JOIN execution_accounts a USING(wallet)
+OUTSTANDING = """SELECT i.wallet, i.id::text, i.status, i.reserve,
+    CASE WHEN i.approved#>>'{order,side}'='SELL' THEN i.approved#>>'{order,signed,amount}' END
+    FROM execution_intents i JOIN execution_accounts a USING(wallet)
     WHERE a.owner_ref=%s AND a.lifetime=%s AND i.approved->>'environment'='provider'
     AND i.status NOT IN ('closed', 'withheld')
     ORDER BY (i.status IN ('uncertain','disputed')) DESC,i.wallet,i.id"""
+
+
+def outstanding(wallet, intent, status, reserve, sale):
+    return Outstanding(wallet=wallet, intent=intent, status=status, reserve=exact(reserve),
+                       **({"sale_shares":sale} if sale is not None else {}))
 
 
 class Directory(Strict):
@@ -625,9 +633,9 @@ class Provider:
     def attention(self,db,host=None):
         db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         instance = database_instance(db)
-        claim = db.execute("""SELECT i.wallet, i.id::text, i.status, i.reserve """+OUTSTANDING+" LIMIT 1",
+        claim = db.execute(OUTSTANDING+" LIMIT 1",
             (self.actor,instance)).fetchone()
-        item = Outstanding(wallet=claim[0],intent=claim[1],status=claim[2],reserve=exact(claim[3])) if claim else None
+        item = outstanding(*claim) if claim else None
         state, running = db.execute("""SELECT send_state,
             (SELECT count(*) FROM shadow_runs WHERE state->>'supervised'='true')
             + (SELECT count(*) FROM shadow_shared_accounts
@@ -642,10 +650,9 @@ class Provider:
 
     def obligations(self, db, scope):
         # Execution records are independent of installed read connections and survive removal.
-        rows = db.execute("""SELECT i.wallet, i.id::text, i.status, i.reserve """+OUTSTANDING+" LIMIT 65",
+        rows = db.execute(OUTSTANDING+" LIMIT 65",
                 (self.actor, scope.lifetime)).fetchall()
-        scope.outstanding = [Outstanding(wallet=w, intent=i, status=s, reserve=exact(r))
-                             for w,i,s,r in rows[:64]]
+        scope.outstanding = [outstanding(*row) for row in rows[:64]]
         scope.more_outstanding = len(rows)>64
 
     def restrict(self, db, subject, action, active):
@@ -1105,9 +1112,10 @@ async def order_evidence(grant, venue_order, check, interval, *, row=None, movem
         asset = str(order.asset_id)
         others = []
         def matched(item):
-            for leg in ledger.legs(item,grant):
+            for leg in ledger.legs(item, grant, venue_order=venue_order):
                 if leg.order==venue_order:
-                    if str(item.condition_id).lower()!=str(order.condition_id).lower():
+                    if (str(item.condition_id).lower()!=str(order.condition_id).lower()
+                            or item.outcome != order.outcome):
                         conflict()
                     yield leg
                 elif movements is not None and leg.asset==asset:
@@ -1240,7 +1248,7 @@ async def terminal_window(grant, service, check, row):
     before = prior.before if cursor else now+1
     window = ledger.Window(cursor,frozenset(prior.visited),frozenset(prior.seen)) if cursor else None
     pages = public_sdk.trade_pages(service,cursor,after=str(after) if after else None,before=str(before))
-    legs,complete,more = await ledger.collect(pages,check,lambda item:ledger.legs(item,grant),
+    legs,complete,more = await ledger.collect(pages,check,lambda item:ledger.legs(item,grant,terminal_scan=True),
         lambda leg:ledger.instance_stamp(row.operation,"signer-leg",leg.trade,leg.order),
         None,window,fingerprint=True)
     if any(leg.state not in ("CONFIRMED","FAILED") or leg.state=="CONFIRMED" and not leg.transaction
@@ -1269,9 +1277,11 @@ async def local_confirmations(grant,service,check,legs,progress):
     verified = dict.fromkeys(key for key in progress.attested if key in expected)
     known = {(leg.trade,leg.order):leg for leg in legs}
     def matches(leg,digest):
+        posting = required[expected[digest]][1]
         return (leg.state=="CONFIRMED" and leg.transaction and leg.role=="TAKER"
+                and ledger.compatible_components(posting, leg.asset, leg._components)
                 and ledger.settlement_key(grant.wallet,leg.trade,leg.order,leg.asset,leg.transaction,
-                                          leg.side,leg.shares,leg.price)==digest)
+                                          leg.side,leg.shares,leg.price,posting.get("components"))==digest)
     for pair,leg in known.items():
         if pair in required:
             digest = required[pair][0]
@@ -1527,7 +1537,7 @@ async def position_window(client,wallet,state,check,result,prior=None,*,inventor
 async def signer_window(grant,check,result,prior=None):
     async with public_sdk.account_reader(check,grant) as service:
         pages = public_sdk.trade_pages(service,prior.cursor) if prior and prior.cursor else public_sdk.trade_pages(service)
-        rows,complete,follow = await ledger.collect(pages,check,lambda item:ledger.legs(item,grant),
+        rows,complete,follow = await ledger.collect(pages,check,lambda item:ledger.statement_legs(item,grant),
                                                   lambda leg:(leg.trade,leg.order),512,prior)
     if follow:
         result.setdefault("_windows",{})["trades"] = follow

@@ -775,7 +775,7 @@ export function Statement({
                       ? view === "activity" && pageIndex + 1 < total
                         ? "More pages available"
                         : "End of this feed"
-                      : "Partial coverage. Additional or ambiguous events may be missing.")}
+                      : "Partial coverage. Totals unavailable. Refresh history to check for missing records.")}
           </p>
           {section && results && !walking && (
             <div className="flex items-center flex-wrap gap-2">

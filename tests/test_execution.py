@@ -140,7 +140,7 @@ class SpendReceiver(Receiver):
         return (self.qualified and self.controls(subject) and self.owns(grant)
                 and release["source_revision"] == grant.revision)
 
-    def offer(self, drafts, *, maximum="12.00", weights=None, asset="8090", host=False):
+    def offer(self, drafts, *, maximum="12.00", weights=None, asset="8090", host=False, sales=False, additional=()):
         with connect() as db:
             lifetime = database_instance(db)
         row = self.accounts[0]
@@ -162,8 +162,45 @@ class SpendReceiver(Receiver):
                       source_ms=now+20,received_ms=now+30))
         self.cash, self.held = "12.00", "3.00"
         self.open_buy = dict(original_size="8",size_matched="2",price="0.50")
+        self.grant.assets.extend(additional)
+        if sales:
+            self.grant.actions.append("reduce")
+            self.grant.per_order = "10.00"
         run.provision(self,subject)
         return subject
+
+    def dispatched_buy(self, *, sales=False, foreign_wallet=None):
+        from polysia import execution_orders as desk
+        peer = self
+        subject = peer.offer([], sales=sales, maximum="20.00" if sales else "12.00")
+        instruction, key, trade = peer.manual("8" if sales else "4"), ref(), ref()
+        venue = "0x"+uuid4().hex+uuid4().hex
+        approved, proof = run.review_immediate(peer,subject,instruction,key)
+        run.review_immediate(peer,subject,instruction,key,review=proof)
+        desk.deliver(peer,key,lambda o,g:g.authorize(o,o["id"],o["size"],o["limit"]))
+
+        def reconcile(size="5", *, fee="0.01", state="confirmed", resolves=None, foreign=False, terminal=True):
+            empty = size=="0"
+            cancelled = D(size)*D("0.4") < D(approved["order"]["signed"]["amount"])
+            events = ["OrderSubmitted","OrderAccepted"]
+            if not empty:
+                events.append("OrderFilled")
+            if cancelled:
+                events.append("OrderCanceled")
+            facts = dict(size=size,price="0.4",fee=fee)
+            peer.native_receipt = lambda *_: dict(intent=key,review=proof,wallet=subject.wallet,
+                grant_revision=approved["grant_revision"],venue_order=venue,cancelled=cancelled,
+                result=dict(status="CANCELED" if cancelled else "FILLED",events=events,
+                    fills=[] if empty else [dict(trade_id=trade,**facts)]))
+            peer.readback = lambda *_: dict(wallet=foreign_wallet if foreign else subject.wallet,
+                session=subject.session,identity=key,venue_order=venue,asset="8090",
+                condition=approved["condition"],currency="pUSD",terminal=terminal,complete=True,
+                authoritative=True,cumulative=size,resolves=resolves,fills=[] if empty else [
+                    dict(trade=trade,state=state,balance_verified=state=="confirmed",**facts)])
+            desk.recover(peer,desk.ReconcileOrder(subject=subject,intent=key,operation=ref(),
+                action="reconcile",mandate=peer.grant.reference))
+
+        return peer,subject,key,reconcile
 
     def manual(self, nominal="10.00"):
         return run.ManualBuy(id=ref(),wallet=self.grant.wallet,asset=self.grant.assets[0],
@@ -218,6 +255,212 @@ def stopped_provider(mixed, settled=False, inspect_receipt=None):
 
 
 class SignedOrder(TestCase):
+    def test_both_operator_paths_require_complete_scope_before_key(self):
+        from datetime import UTC, datetime
+        from types import SimpleNamespace as Record
+        from unittest.mock import AsyncMock, MagicMock, patch
+        from polysia import execution_host as host, execution_operator as operator, execution_session as session
+        from polysia import public_http, public_sdk, public_books, foundation
+
+        wallet, target, writer, revision = "0x"+"1"*40, ref(), ref(), "a"*40
+        settings = dict(wallet=wallet, slug="first", asset="8090", outcome=0, maximum="10", per_order="5",
+                        fees="1", entries=2, minutes=5, manual=True, automatic=False, reductions=False,
+                        additional=[dict(slug="second", outcome=1, asset="8093")])
+        sources = {}
+        books = {}
+        for index, slug in enumerate(("first", "second")):
+            asset = str(8090+2*index)
+            condition = "0x"+str(index+1)*64
+            sources[slug] = Record(version="v2", slug=slug, condition_id=condition,
+                outcomes=Record(yes=Record(position_id=asset), no=Record(position_id=str(int(asset)+1))),
+                state=Record(active=True, closed=False, archived=False, neg_risk=False,
+                             accepting_orders=True, enable_order_book=True),
+                trading=Record(fees_enabled=True, taker_delay_ms=0, minimum_order_size=D(1),
+                    minimum_tick_size=D(".01"), fee_schedule=Record(taker_only=True, rate=D(".07"),
+                                                                  rebate_rate=0, exponent=1)))
+            books[str(int(asset)+index)] = Record(asset_id=str(int(asset)+index), condition_id=condition,
+                neg_risk=False, min_order_size=D(1), tick_size=D(".01"), timestamp=datetime.now(UTC),
+                asks=[Record(price=D(".41"), size=D(10))], bids=[Record(price=D(".40"), size=D(10))], hash="book")
+        client = MagicMock()
+        client.__aenter__.return_value = client
+        client.get_market = AsyncMock(side_effect=lambda slug: sources[slug])
+        client.get_order_book = AsyncMock(side_effect=lambda asset_id: books[asset_id])
+        def replace(obj, name, **options):
+            return self.enterContext(patch.object(obj, name, **options))
+        replace(public_sdk, "public_client", return_value=client)
+        observe = public_books.immediate_market
+        rates = []
+        async def record_terms(*args):
+            market = await observe(*args)
+            rates.append(market["fee_rate"])
+            return market
+        replace(public_books, "immediate_market", side_effect=record_terms)
+        route = replace(public_http, "restriction", return_value={"blocked": False})
+        replace(operator, "connect")
+        replace(operator, "database_instance", return_value=target)
+        replace(operator, "live_profile", return_value=False)
+        replace(operator, "order_capability", return_value=False)
+        replace(operator, "socket")
+        replace(operator.sys.stdin, "isatty", return_value=True)
+        replace(foundation, "installed_release", return_value=dict(source_revision=revision))
+        replace(host, "writer_session", return_value=writer)
+        replace(session, "prepared", return_value=(Record(signer="owner", expires="soon"),
+                                                   Record(limit=Record(writer=writer))))
+        prompt = self.enterContext(patch("getpass.getpass", side_effect=EOFError))
+        self.enterContext(patch("builtins.print"))
+        def run_path(guided):
+            answers = [wallet, "yes", "no", "no", "first", "1", "yes", "second", "2", "no",
+                       "10", "5", "1", "2", "5"] if guided else []
+            with patch("builtins.input", side_effect=[*answers, wallet[-8:]]):
+                if guided:
+                    operator.guided(target.replace("-", ""), revision, "shadow")
+                else:
+                    operator.prepare(settings)
+        for guided in (True, False):
+            for rebate in (0, "0.15", D(".20")):
+                for market in sources.values():
+                    market.trading.fee_schedule.rebate_rate = rebate
+                prompt.reset_mock()
+                client.get_market.reset_mock()
+                rates.clear()
+                with self.assertRaises(EOFError):
+                    run_path(guided)
+                prompt.assert_called_once()
+                self.assertEqual(client.get_market.await_count, 2)
+                self.assertEqual([run.taker_quote_fee(D(r), D(5), D(".4")) for r in rates],
+                                 [D(".084000"), D(".084000")])
+            prompt.reset_mock()
+            sources["second"].trading.fee_schedule.rate = None
+            with self.assertRaisesRegex(SystemExit, "second outcome 2.*Missing taker rate"):
+                run_path(guided)
+            prompt.assert_not_called()
+            self.assertEqual(sources["first"].trading.fee_schedule.rate, D(".07"))
+            sources["second"].trading.fee_schedule.rate = D(".07")
+            with self.assertRaises(EOFError):
+                run_path(guided)
+            prompt.assert_called_once()
+        self.assertEqual(run.pricing.fill_totals([dict(size="5", price="0.40")])[2], D(".020000"))
+        route.return_value = {"blocked": True}
+        prompt.reset_mock()
+        with self.assertRaisesRegex(SystemExit, "Restricted execution route"):
+            run_path(False)
+        prompt.assert_not_called()
+        market, book = sources["first"], books["8090"]
+        for owner, field, invalid in ((market, "version", "v1"), (market.state, "closed", True),
+                (market.state, "neg_risk", True), (market.trading, "taker_delay_ms", 50),
+                (market.trading, "fees_enabled", False), (market.trading, "fee_schedule", None),
+                (market.trading.fee_schedule, "exponent", 2), (market.trading.fee_schedule, "taker_only", False),
+                (book, "tick_size", D(".1")), (book, "min_order_size", D(5)), (book, "bids", []),
+                (book, "timestamp", datetime.fromtimestamp(1, UTC)), (book, "asset_id", "8091"),
+                (book, "condition_id", "0x"+"3"*64)):
+            with self.subTest(field=field), patch.object(owner, field, invalid), self.assertRaises(ValueError):
+                public_sdk.protected_read(public_books.immediate_market(client, "first", 0, "8090"))
+
+    def test_taker_component_controls(self):
+        from types import SimpleNamespace
+        from polymarket.models.clob.account import ClobTrade
+        from tests.native_receiver import component_trade
+
+        grant = SimpleNamespace(wallet="0x"+"1"*40, credentials=SimpleNamespace(key="fixture"))
+        for case, gross, fee in (
+                ("S1", "4", ".16800"), ("S2", "4.05", ".16866"), ("S3", "4.10", ".16926"),
+                ("S4", "4.10", ".16933"), ("B1", "39.69", ".02153"), ("S5", "3.26", ".13515"),
+                ("S6", "6.10", None), ("N1", None, None), ("N2", None, None)):
+            with self.subTest(case=case):
+                trade = component_trade(case, grant.wallet, "0x"+"8"*64, ref())
+                order = dict(asset="8090", opposite_asset="8091", side=trade["side"], fee_rate="0.07",
+                             limit="0.994" if case == "B1" else "0.40",
+                             book={"tick": "0.001" if case == "B1" else "0.01"})
+                def project():
+                    leg, = access.ledger.legs(ClobTrade.model_validate(trade), grant)
+                    size, price = D(leg.shares), D(leg.price)
+                    charge = run.recovered_fee(order, size, price, leg._components)
+                    return leg, size*price, charge, run.trade_cost(order, size, price, charge,
+                                                                  components=leg._components)
+                if fee is None:
+                    with self.assertRaisesRegex(run.Withheld, "Unrepresentable" if case == "S6" else "component"):
+                        project()
+                    continue
+                leg, principal, charge, cost = project()
+                self.assertEqual((principal, charge), (D(gross), D(fee)))
+                self.assertEqual(cost, principal + charge if case == "B1" else principal - charge)
+                self.assertNotIn("components", leg.model_dump())
+                trade["maker_orders"].reverse()
+                self.assertEqual(project()[1:], (principal, charge, cost))
+                trade["maker_orders"].pop()
+                with self.assertRaisesRegex(run.Withheld, "Incomplete maker coverage"):
+                    project()
+
+    def test_incomplete_breakdown_keeps_other_statement_rows_and_original_terms(self):
+        import asyncio
+        from types import SimpleNamespace
+        from polymarket.models.clob.account import ClobTrade
+        from tests.native_receiver import component_trade
+
+        grant = SimpleNamespace(wallet="0x"+"1"*40, credentials=SimpleNamespace(key="fixture"))
+        def trade(case):
+            return component_trade(case, grant.wallet, "0x"+"8"*64, ref())
+        original, missing, rounded = trade("S1"), trade("S3"), trade("S3")
+        missing["maker_orders"].pop()
+        rounded["maker_orders"][0]["price"] = "0.4000000000000000000000000000000001"
+        async def pages(second):
+            yield SimpleNamespace(limit_reached=False, has_more=False, next_cursor=None,
+                items=[ClobTrade.model_validate(row) for row in (original, second)])
+        for second in (missing, rounded, trade("S6"), trade("S3")):
+            rows, complete, more = asyncio.run(access.ledger.collect(pages(second), lambda: None,
+                lambda item: access.ledger.statement_legs(item, grant), lambda leg:(leg.trade,leg.order), 512))
+            self.assertEqual(rows[0].trade, original["id"])
+            self.assertIsNone(more)
+            self.assertTrue(access.ledger.compatible_components({"price":"0.40"}, "8090", rows[0]._components))
+            if second in (missing, rounded) or second["size"]=="15":
+                self.assertEqual((len(rows),complete), (1,False))
+            else:
+                self.assertEqual((len(rows),complete), (2,True))
+                self.assertFalse(access.ledger.compatible_components({"price":"0.41"}, "8090", rows[1]._components))
+
+    def test_immediate_buy_reports_signed_base_after_truncation(self):
+        from polysia import execution_orders as desk
+        approval = dict(environment="provider", venue=dict(environment="provider", quantity_bound=False,
+            cash_min="1"), max_fee="1", reserve="76.74", order=dict(size="75.82", side="BUY", limit="0.999",
+            time_in_force="IOC", book=dict(tick="0.001"), signed=dict(unit="pUSD", amount="75.74")))
+        self.assertEqual(desk.original_shares(approval), D("75.81581"))
+        # A better price buys more than either share figure without spending the ceiling.
+        fill = dict(trade_id=ref(), size="76", price="0.996", fee="0.02119")
+        receipt = dict(cancelled=False, result=dict(status="FILLED", fills=[fill],
+            events=["OrderSubmitted", "OrderAccepted", "OrderFilled"]))
+        trades = run.native_fills(approval, receipt)
+        self.assertEqual(run.remaining_signed(approval, trades), D(".044"))
+        fill["size"] = "76.05"
+        with self.assertRaisesRegex(run.Withheld, "signed amount"):
+            run.native_fills(approval, receipt)
+
+    def test_interrupted_scan_boundary_uses_last_complete_cutoff(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from polysia import execution_session as session
+        grant = SimpleNamespace(activation_ms=START)
+        for extra in (0, 1):
+            runner = session.Session.__new__(session.Session)
+            runner.continuity, runner.coverage = {}, None
+            now = START+5000
+            with (patch.object(session, "now", side_effect=lambda: now),
+                  patch.object(session, "signals", side_effect=[{}, TimeoutError(), {}]) as feed,
+                  patch.object(session.orders, "follow", side_effect=AssertionError("No send"))):
+                runner.scan(grant, {}, [], set(), False)
+                cutoff = runner.cutoff
+                now += 5000
+                with self.assertRaises(TimeoutError):
+                    runner.scan(grant, {}, [], set(), False)
+                self.assertEqual((runner.cutoff, runner.coverage.through_ms), (cutoff, cutoff))
+                now = cutoff+run.pricing.MAX_DELAY_MS+extra
+                if extra:
+                    with self.assertRaises(run.Withheld):
+                        runner.scan(grant, {}, [], set(), False)
+                    self.assertEqual((runner.coverage.status, runner.cutoff, feed.await_count), ("gap", cutoff, 2))
+                else:
+                    self.assertEqual(runner.scan(grant, {}, [], set(), False), {})
+                    self.assertEqual((runner.coverage.status, runner.cutoff), ("current", now))
+
     def test_leader_coverage_advances_without_orders_and_fences_a_gap(self):
         from types import SimpleNamespace
         from unittest.mock import patch
@@ -359,6 +602,51 @@ class SignedOrder(TestCase):
 
 @skipUnless(database_enabled("POLYSIA_TEST_DATABASE"),"isolated account and order records")
 class InstalledWriter(TestCase):
+    def test_supervisor_revokes_before_one_shared_shutdown_deadline(self):
+        from contextlib import ExitStack
+        from pathlib import Path
+        import socket
+        import subprocess
+        from tempfile import TemporaryDirectory
+        import time
+        from unittest.mock import patch
+        from polysia import execution_host as host, execution_worker as worker
+
+        real_child = subprocess.Popen
+        for count in (1, 3):
+            children = []
+            def launch(*args, **kwargs):
+                child = real_child(*args, **kwargs)
+                children.append(child)
+                return child
+            with (self.subTest(count=count), TemporaryDirectory() as folder, ExitStack() as stack,
+                  patch.object(host, "WRITER", Path(folder)), patch.object(subprocess, "Popen", launch)):
+                stopping = Event()
+                with worker.supervision(stopping):
+                    deadline = time.monotonic()+8
+                    while not (writer := host.writer_session(host.WRITER)):
+                        self.assertLess(time.monotonic(), deadline)
+                        time.sleep(.02)
+                    # Hold the signing console open without ever supplying a key.
+                    for _ in range(count):
+                        channel = stack.enter_context(socket.socket(socket.AF_UNIX))
+                        channel.connect(host.control_address(writer))
+                    while len(children) != count:
+                        self.assertLess(time.monotonic(), deadline)
+                        time.sleep(.02)
+                    start = time.monotonic()
+                    stopping.set()
+                    while host.writer_session(host.WRITER):
+                        self.assertLess(time.monotonic()-start, 1)
+                        time.sleep(.02)
+                    self.assertTrue(all(child.poll() is None for child in children))
+                    if count == 1:
+                        channel.shutdown(socket.SHUT_WR)
+                self.assertLess(time.monotonic()-start, 8)
+                self.assertTrue(all(child.poll() is not None for child in children))
+                if count > 1:
+                    self.assertEqual([child.returncode for child in children], [-9]*count)
+
     def test_slow_native_call_leaves_one_sender_and_continues_observations(self):
         from threading import Event
         from tempfile import TemporaryFile
@@ -599,39 +887,10 @@ class Execution(TestCase):
                 self.assertEqual(db.execute("SELECT status,reserve>0 FROM execution_intents WHERE id=%s",
                                             (key,)).fetchone(),("uncertain",True))
 
-    def dispatched_buy(self):
-        from polysia import execution_orders as desk
+    def dispatched_buy(self, *, sales=False):
         peer = SpendReceiver()
         self.addCleanup(self.cleanup,peer)
-        subject = peer.offer([])
-        instruction, key, trade = peer.manual("4"), ref(), ref()
-        venue = "0x"+uuid4().hex+uuid4().hex
-        approved, proof = run.review_immediate(peer,subject,instruction,key)
-        run.review_immediate(peer,subject,instruction,key,review=proof)
-        desk.deliver(peer,key,lambda o,g:g.authorize(o,o["id"],o["size"],o["limit"]))
-
-        def reconcile(size="5", *, fee="0.01", state="confirmed", resolves=None, foreign=False, terminal=True):
-            empty = size=="0"
-            cancelled = D(size)*D("0.4") < D(approved["order"]["signed"]["amount"])
-            events = ["OrderSubmitted","OrderAccepted"]
-            if not empty:
-                events.append("OrderFilled")
-            if cancelled:
-                events.append("OrderCanceled")
-            facts = dict(size=size,price="0.4",fee=fee)
-            peer.native_receipt = lambda *_: dict(intent=key,review=proof,wallet=subject.wallet,
-                grant_revision=approved["grant_revision"],venue_order=venue,cancelled=cancelled,
-                result=dict(status="CANCELED" if cancelled else "FILLED",events=events,
-                    fills=[] if empty else [dict(trade_id=trade,**facts)]))
-            peer.readback = lambda *_: dict(wallet=self.subject.wallet if foreign else subject.wallet,
-                session=subject.session,identity=key,venue_order=venue,asset="8090",
-                condition=approved["condition"],currency="pUSD",terminal=terminal,complete=True,
-                authoritative=True,cumulative=size,resolves=resolves,fills=[] if empty else [
-                    dict(trade=trade,state=state,balance_verified=state=="confirmed",**facts)])
-            desk.recover(peer,desk.ReconcileOrder(subject=subject,intent=key,operation=ref(),
-                action="reconcile",mandate=peer.grant.reference))
-
-        return peer,subject,key,reconcile
+        return peer.dispatched_buy(sales=sales, foreign_wallet=self.subject.wallet)
 
     def test_partial_provider_receipt_after_rename_stays_with_original_grant(self):
         import json
@@ -1249,6 +1508,380 @@ class Execution(TestCase):
             self.assertEqual(peer.admissions,[key] if racing and sent else [])
             self.assertNotIn(key,desk.pending())
 
+    def test_refresh_rotates_after_an_unavailable_item_and_respects_shared_fence(self):
+        from contextlib import ExitStack, nullcontext
+        from types import SimpleNamespace
+        from unittest.mock import Mock, patch
+        from polymarket.models.clob.account import ClobTrade, OpenOrder
+        from polysia import execution_orders as desk, execution_session as session, read_limits
+        from tests.native_receiver import CONDITION
+        from tests.installed_orders import matched_buy
+
+        peer = SpendReceiver()
+        self.addCleanup(self.cleanup, peer)
+        subject = peer.offer([])
+        grant = SimpleNamespace(wallet=subject.wallet, credentials=SimpleNamespace(key="fixture"))
+        peer._grant = lambda row: grant
+        keys = sorted([ref(), ref()])
+        venues, attempts, sends = {}, [], []
+        when = (START+240000)//1000
+        def admit(order, gate):
+            key = order["id"]
+            venue = "0x"+str(keys.index(key)+2)*64
+            venues[venue] = key
+            gate.authorize(order, key, order["size"], order["limit"], native_client=True)
+            gate.handoff(lambda: sends.append(key))
+            gate.acknowledge(key, CONDITION+"-8090.POLYMARKET", venue)
+
+        def inspect(subject, revision, venue, active, **kwargs):
+            key = venues[venue]
+            if measuring:
+                token = ref()
+                self.assertEqual(read_limits.admit(token, "book", True), 0)
+                attempts.append(key)
+                read_limits.finish(token, 504 if len(attempts)==1 else 200)
+                if len(attempts)==1:
+                    raise TimeoutError
+            row = OpenOrder.model_validate(dict(id=venue, market=CONDITION, maker_address=subject.wallet,
+                owner="fixture", asset_id="8090", side="BUY", price="0.50", original_size="4",
+                size_matched="4", order_type="FAK", created_at=when, expiration="0", status="MATCHED",
+                outcome="Yes", associate_trades=[key]))
+            wire = matched_buy(subject.wallet, venue, key, "4", "0.5")
+            wire.update(match_time=str(when), last_update=str(when+1))
+            positions = [SimpleNamespace(condition=CONDITION, archived=False, shares="4" if key==keys[0] else "8")]
+            return row, list(access.ledger.legs(ClobTrade.model_validate(wire), grant)), D("9.99"), positions
+
+        measuring = False
+        peer.inspect_order = inspect
+        for key in keys:
+            buy = peer.manual("4")
+            _, proof = run.review_immediate(peer, subject, buy, key)
+            run.review_immediate(peer, subject, buy, key, review=proof)
+            desk.deliver(peer, key, admit)
+            if key == keys[0]:
+                desk.reconcile(peer, subject, peer.grant.reference, key, provider=peer, active=lambda: True)
+                peer.owned = "4"
+        # Admit the originals in sequence. Reconstruct the two outstanding
+        # acknowledgements in disposable tables without weakening dispatch.
+        with connect() as db, ExitStack() as stack:
+            db.execute("CREATE TEMP TABLE read_policy AS SELECT * FROM public.read_policy")
+            db.execute("UPDATE read_policy SET traffic='{}'")
+            db.execute("CREATE TEMP TABLE execution_intents AS SELECT * FROM public.execution_intents WHERE wallet=%s",
+                       (subject.wallet,))
+            db.execute("""UPDATE execution_intents SET status='uncertain', reserve=(approved->>'reserve')::numeric""")
+            db.execute("CREATE TEMP TABLE execution_events (LIKE public.execution_events INCLUDING ALL)")
+            db.execute("""INSERT INTO execution_events(wallet,intent,reference,booked_at,evidence)
+                SELECT wallet,intent,reference,booked_at,evidence FROM public.execution_events WHERE wallet=%s
+                AND evidence->>'kind' IN ('provision','approved','dispatch','acknowledged') ORDER BY seq""",
+                (subject.wallet,))
+            for module in (session, run, desk, read_limits):
+                stack.enter_context(patch.object(module, "connect", return_value=nullcontext(db)))
+            host = stack.enter_context(patch.object(session.host, "Host")).return_value
+            host.receiver.return_value = peer
+            writer = peer.grant.route
+            stack.enter_context(patch.object(session.host, "writer_session", return_value=writer))
+            owner = access.selected(peer, db, subject)
+            proof = SimpleNamespace(installation=subject.lifetime, operation=owner.operation,
+                limit=SimpleNamespace(expires_ms=session.now()+60000, writer=writer))
+            stopped = session.Session(None, owner, proof, peer)
+            stopped.stop.set()
+            measuring = True
+            with self.assertRaises(run.Withheld):
+                stopped.refresh()
+            self.assertEqual(attempts, [])
+            runner = session.Session(None, owner, proof, peer)
+            runner.stop.wait = Mock()
+            with self.assertRaises(TimeoutError):
+                runner.refresh()
+            self.assertTrue(runner.refresh())
+            self.assertEqual([run.original(db, subject, k)[0] for k in keys], ["uncertain","closed"])
+            self.assertEqual(attempts, keys)
+            self.assertTrue(runner.refresh())
+            self.assertEqual([run.original(db, subject, k)[0] for k in keys], ["closed","closed"])
+            self.assertEqual(db.execute("""SELECT count(DISTINCT intent), count(*) FROM execution_events
+                WHERE evidence->>'kind'='settled'""").fetchone(), (2,2))
+            runner.stop.set()
+            with self.assertRaises(run.Withheld):
+                runner.refresh()
+            self.assertEqual(attempts, [*keys, keys[0]])
+            self.assertEqual(sends, keys)
+            self.assertEqual(db.execute("""SELECT traffic#>>'{routes,book,total_starts}' FROM read_policy""").fetchone(), ("3",))
+
+    def test_native_scope_and_final_recheck(self):
+        import json
+        from pathlib import Path
+        import subprocess
+        import sys
+        from tempfile import TemporaryDirectory
+        for variant in ("eight", "stream", "revoked", "changed"):
+            with self.subTest(variant=variant), TemporaryDirectory() as folder:
+                peer = SpendReceiver()
+                self.addCleanup(self.cleanup, peer)
+                assets = [str(8090+2*i) for i in range(8 if variant == "eight" else 1)]
+                subject = peer.offer([], additional=assets[1:])
+                order, key = peer.manual(), ref()
+                _, review = run.review_immediate(peer, subject, order, key)
+                run.review_immediate(peer, subject, order, key, review=review)
+                path = Path(folder)/"receipt"
+                subprocess.run([sys.executable, "-m", "tests.native_receiver", key, variant, str(path)],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=25, check=True)
+                observed = json.loads(path.read_text())
+                self.assertEqual(observed["loaded"], assets)
+                self.assertTrue(observed["lookups"])
+                if variant == "eight":
+                    self.assertGreater(observed["outside_reads"], 0)
+                    self.assertFalse(any("0x"+c*64 in url for url in observed["lookups"] for c in "ab"))
+                refused = variant in ("revoked", "changed")
+                self.assertEqual(observed["refused"], refused)
+                self.assertEqual(len(observed["attempts"]), int(not refused))
+                funds = access.read(peer, subject, "funds")
+                self.assertEqual((funds.coverage, D(funds.source.reserved)), ("complete", D(3)))
+
+    def test_native_component_sales_survive_interruption_and_replay(self):
+        for case, quantity, price, fee, proceeds in (
+                ("S2", "10", ".405", ".16866", "3.881340"),
+                ("S3", "10", ".41", ".16926", "3.930740"),
+                ("S4", "10", ".41", ".16933", "3.930670"),
+                ("S5", "8", ".4075", ".13515", "3.124850")):
+            for lost in (True, False):
+                with self.subTest(case=case, lost=lost):
+                    self.component_sale(case, lost, quantity, price, fee, proceeds)
+
+    def test_cancellation_requires_custody_before_first_release(self):
+        from types import SimpleNamespace
+        from polymarket.models.clob.account import OpenOrder
+        from polysia import execution_orders as desk
+        for captured in (True, False):
+            with self.subTest(captured=captured):
+                peer = SpendReceiver()
+                self.addCleanup(self.cleanup, peer)
+                subject = peer.offer([])
+                peer.venue.opposite_asset, peer.venue.maker_rebate = "8091", "0.15"
+                key, buy, venue = ref(), peer.manual(), "0x"+ref().replace("-", "")*2
+                approved, proof = run.review_immediate(peer, subject, buy, key)
+                run.review_immediate(peer, subject, buy, key, review=proof)
+                sends = []
+                def submit(order, gate):
+                    gate.authorize(order, key, order["size"], order["limit"], native_client=True)
+                    gate.handoff(lambda: sends.append(key))
+                    instrument = order["condition"]+"-"+order["asset"]+".POLYMARKET"
+                    gate.acknowledge(key, instrument, venue)
+                    if captured:
+                        gate.capture(key, instrument, venue, dict(status="CANCELED", fills=[],
+                            events=["OrderSubmitted", "OrderAccepted", "OrderCanceled"]))
+                desk.deliver(peer, key, submit)
+                report = OpenOrder.model_validate(dict(id=venue, market=approved["condition"],
+                    maker_address=subject.wallet, owner="fixture", asset_id="8090", side="BUY", price="0.50",
+                    original_size=str(desk.original_shares(approved)), size_matched="0", order_type="FAK",
+                    created_at=(START+240000)//1000, expiration="0", status="CANCELED", outcome="Yes",
+                    associate_trades=[]))
+                peer._grant = lambda row: SimpleNamespace(wallet=subject.wallet, credentials=SimpleNamespace(key="fixture"))
+                def reload():
+                    desk.reconcile(peer, subject, peer.grant.reference, key, provider=peer, active=lambda: True)
+                def state():
+                    with connect() as db:
+                        self.assertFalse(run.postings(db, subject.wallet, key))
+                        return db.execute("SELECT status,reserve FROM execution_intents WHERE id=%s", (key,)).fetchone()
+                peer.inspect_order = lambda *a, **k: (report, [], cash, positions)
+                for cash, positions in ((None, None), (D(11), [])):
+                    with self.assertRaises(run.Withheld):
+                        reload()
+                    self.assertEqual(state(), ("uncertain", D("5.05")))
+                for cash, positions in ((D(12), []), (D(12), []), (None, None)):
+                    reload()
+                    self.assertEqual(state(), ("closed", D(0)))
+                self.assertEqual(sends, [key])
+                self.assertNotIn(key, desk.pending())
+
+    def test_first_settlement_under_correction(self):
+        self.component_sale("S3", False, "10", ".41", ".16933", "3.930670", delayed=True)
+
+    def component_sale(self, case, lost, quantity, price, fee, proceeds, *, delayed=False):
+        from tests.installed_orders import native_sale
+        from types import SimpleNamespace
+        from polymarket.models.clob.account import ClobTrade, OpenOrder
+        from polysia import execution_orders as desk, execution_recovery as recovery
+        from tests.native_receiver import component_trade
+
+        peer = SpendReceiver()
+        self.addCleanup(self.cleanup, peer)
+        subject, key, approved, data = native_sale(peer, case, lost)
+        self.assertEqual([(a["side"], a["maker"], a["taker"]) for a in data["attempts"]],
+                         [("SELL", "10000000", "4000000")])
+        self.assertNotIn(key, desk.pending())
+        venue, trade = data["venue"], data["trade"]
+        when = (START+240000)//1000
+        grant = SimpleNamespace(wallet=subject.wallet, credentials=SimpleNamespace(key="fixture"))
+        wire = component_trade(case, subject.wallet, venue, trade)
+        wire.update(match_time=str(when), last_update=str(when+1))
+        report = OpenOrder.model_validate(dict(id=venue, market=approved["condition"], maker_address=subject.wallet,
+            owner="fixture", asset_id="8090", side="SELL", price="0.40", original_size="10", size_matched=quantity,
+            order_type="FAK", created_at=when, expiration="0", status="MATCHED", outcome="Yes",
+            associate_trades=[trade]))
+        with connect() as db:
+            self.assertEqual(run.latest_link(db, subject, key) is None, lost)
+            self.assertEqual(run.acknowledgment(db, subject, key)["venue_order"], venue)
+        legs = []
+        positions = [SimpleNamespace(condition=approved["condition"], archived=False, shares=str(10-int(quantity)))]
+        peer._grant = lambda row: grant
+        peer.inspect_order = lambda *a, **k: (report, legs, D(12)+D(proceeds), positions)
+        def reload():
+            desk.reconcile(peer, subject, peer.grant.reference, key, provider=peer, active=lambda: True)
+        with self.assertRaises(run.Withheld):
+            reload()
+        with connect() as db:
+            self.assertEqual(run.original(db, subject, key)[0], "uncertain")
+        next_sale = run.manual_terms(approved).model_copy(update={"id": ref()})
+        with self.assertRaisesRegex(run.Withheld, "Unresolved wallet order"):
+            run.review_immediate(peer, subject, next_sale, ref())
+        if case == "S5":
+            invalid = [dict(part, matched_amount="4", price=p)
+                       for part, p in zip(wire["maker_orders"], (".409", ".411"))]
+            for parts in (invalid, []):
+                legs[:] = access.ledger.legs(ClobTrade.model_validate(dict(wire, maker_orders=parts)), grant)
+                peer.inspect_order = lambda *a, **k: (report, legs, D("15.14454"), positions)
+                with self.assertRaises(run.Withheld):
+                    reload()
+                with connect() as db:
+                    self.assertEqual(run.original(db, subject, key)[0], "uncertain")
+                    self.assertFalse(run.postings(db, subject.wallet, key))
+                self.assertNotIn(key, desk.pending())
+        legs[:] = access.ledger.legs(ClobTrade.model_validate(wire), grant)
+        peer.inspect_order = lambda *a, **k: (report, legs, D(12)+D(proceeds), positions)
+        if delayed:
+            corroborated = peer.inspect_order
+            peer.inspect_order = lambda *a, **k: (report, legs, None, None)
+            reload()
+            with connect() as db:
+                self.assertEqual(run.original(db, subject, key)[0], "settling")
+            corrected = component_trade("S4", subject.wallet, venue, trade)
+            corrected.update(match_time=str(when), last_update=str(when+2))
+            legs[:] = access.ledger.legs(ClobTrade.model_validate(corrected), grant)
+            peer.inspect_order = corroborated
+            with self.assertRaises(run.Withheld):
+                reload()
+            row = next(r for r in desk.report(peer, subject).records if r.intent == key)
+            self.assertEqual(row.status, "disputed")
+            self.assertTrue(row.disputed_report.fills[0].balance_verified)
+            command = desk.ReconcileOrder(subject=subject, intent=key, action="reconcile",
+                operation=ref(), mandate=peer.grant.reference, resolves=row.disputed_report.reference)
+            valid = legs[0]
+            legs[0] = valid.model_copy(update={"transaction":"0x"+"8"*64})
+            with self.assertRaises(run.Withheld):
+                desk.recover(peer, command, provider=peer, active=lambda: True)
+            legs[0] = valid
+            for _ in range(2):
+                desk.recover(peer, command, provider=peer, active=lambda: True)
+        reload()
+        reload()
+        with connect() as db:
+            item, = [i for i in recovery.ledger(db)["intents"] if i["id"]==key]
+            events = [e for e, in db.execute("""SELECT evidence FROM execution_events
+                WHERE intent=%s AND evidence->>'kind'<>'approved' ORDER BY seq""", (key,))]
+            self.assertEqual(run.original(db, subject, key)[0], "closed")
+        result = recovery.commitment(item, events, {})
+        self.assertEqual(result[:2], ("closed", D(0)))
+        self.assertEqual([e["kind"] for e in events].count("settled"), 1)
+        self.assertEqual([e["kind"] for e in events].count("order"), 1)
+        native, = [e for e in events if e["kind"] == "native"]
+        self.assertEqual(native["cancelled"], case == "S5")
+        fill, = result[2].values()
+        self.assertEqual(len(fill["components"]), 2)
+        self.assertEqual(tuple(D(fill[k]) for k in ("quantity", "price", "fee", "cost")),
+                         tuple(map(D, (quantity, price, fee, proceeds))))
+        self.assertEqual(D(approved["order"]["signed"]["amount"])-D(fill["quantity"]), 2 if case=="S5" else 0)
+        self.assertNotIn(key, desk.pending())
+        self.assertEqual(len(data["attempts"]), 1)
+        if delayed:
+            from copy import deepcopy
+            from tests.installed_orders import restored_sale
+            altered = deepcopy(events)
+            transaction = next(e for e in altered if e.get("transactions"))
+            transaction["transactions"][trade] = "0x"+"8"*64
+            with self.assertRaisesRegex(ValueError, "Missing correction transaction"):
+                recovery.commitment(item, altered, {})
+            with connect() as db:
+                self.assertEqual(run.original(db, subject, key)[0], "closed")
+            self.assertEqual(restored_sale(peer, subject, key), [fill])
+            return
+        if case == "S3":
+            # A complete contradiction must reach the locked dispute path even
+            # when the mean is plausible. Missing evidence alone is not a dispute.
+            original = legs[0]
+            for variant in ("N1", "N2", "different-maker"):
+                amended = component_trade("S3" if variant=="different-maker" else variant,subject.wallet,venue,trade)
+                amended.update(match_time=str(when), last_update=str(when+1))
+                if variant == "different-maker":
+                    amended["maker_orders"][1]["order_id"] = "0x"+"9"*64
+                legs[:] = access.ledger.legs(ClobTrade.model_validate(amended), grant)
+                with self.assertRaises(run.Withheld):
+                    reload()
+                reported = next(r for r in desk.report(peer, subject).records if r.intent == key)
+                self.assertEqual((reported.status, D(reported.fills[0].cost)), ("disputed", D(proceeds)))
+                command = desk.ReconcileOrder(subject=subject, intent=key, action="reconcile",
+                    operation=ref(), mandate=peer.grant.reference, resolves=reported.disputed_report.reference)
+                if variant != "different-maker":
+                    self.assertFalse(reported.disputed_report.fills[0].balance_verified)
+                    with self.assertRaises(run.Withheld):
+                        desk.recover(peer, command, provider=peer, active=lambda: True)
+                    legs[:] = [original]
+                desk.recover(peer, command, provider=peer, active=lambda: True)
+                desk.recover(peer, command, provider=peer, active=lambda: True)
+                reload()
+                with connect() as db:
+                    self.assertEqual(run.original(db, subject, key)[0], "closed")
+                    posting, = run.postings(db, subject.wallet, key)[key].values()
+                    self.assertEqual(D(posting["cost"]), D(proceeds))
+                    self.assertEqual(posting["components"], [p.model_dump() for p in legs[0]._components])
+        if case == "S3" and lost:
+            from copy import deepcopy
+            altered = deepcopy(events)
+            for event in altered:
+                if event["kind"] in ("fill", "settled"):
+                    event["components"][0]["order"] = "0x" + "e"*64
+            with self.assertRaisesRegex(ValueError, "Incomplete recovered execution"):
+                recovery.commitment(item, altered, {})
+            # A temporary loss of the breakdown cannot erase prior evidence.
+            original = legs[0]
+            legs[0] = original.model_copy()
+            legs[0]._components = None
+            with self.assertRaises(run.Withheld):
+                reload()
+            self.assertEqual(next(r for r in desk.report(peer, subject).records if r.intent == key).status, "closed")
+            corrected = component_trade("S4", subject.wallet, venue, trade)
+            corrected.update(match_time=str(when), last_update=str(when+1))
+            legs[:] = access.ledger.legs(ClobTrade.model_validate(corrected), grant)
+            with self.assertRaises(run.Withheld):
+                reload()
+            reported = next(r for r in desk.report(peer, subject).records if r.intent == key)
+            self.assertEqual((reported.status, D(reported.fills[0].cost)), ("disputed", D(proceeds)))
+            self.assertEqual(D(reported.disputed_report.fills[0].fee), D(".16933"))
+            command = desk.ReconcileOrder(subject=subject, intent=key, action="reconcile",
+                operation=ref(), mandate=peer.grant.reference, resolves=reported.disputed_report.reference)
+            def resolve(body):
+                desk.recover(peer, body, provider=peer, active=lambda: True)
+            with self.assertRaises(run.Withheld):
+                resolve(command)
+            peer.inspect_order = lambda *a, **k: (report, legs, D("15.930670"), positions)
+            with self.assertRaises(run.Withheld):
+                resolve(command.model_copy(update={"resolves":ref()}))
+            resolve(command)
+            resolve(command)
+            reload()
+            with connect() as db:
+                updated = run.postings(db, subject.wallet, key)[key]
+                self.assertEqual(list(updated), [trade])
+                self.assertEqual(D(updated[trade]["cost"])-D(fill["cost"]), D("-0.000070"))
+                item, = [i for i in recovery.ledger(db)["intents"] if i["id"] == key]
+                journal = [v for v, in db.execute("""SELECT evidence FROM execution_events
+                    WHERE intent=%s AND evidence->>'kind'<>'approved' ORDER BY seq""", (key,))]
+            self.assertEqual(journal[:len(events)], events)
+            self.assertEqual([D(event["cost"]) for event in journal if "correction" in event],
+                             [D("3.930740"), D("3.930670")])
+            self.assertEqual(recovery.commitment(item, journal, {}), ("closed", D(0), updated))
+            with self.assertRaises(ValueError):
+                recovery.commitment(item, [e for e in journal if e["kind"] != "resolution"], {})
+
     def test_native_recovered_after_lost_reply_keeps_original_binding_across_restart(self):
         self.native_settlement("recovered")
 
@@ -1294,7 +1927,7 @@ class Execution(TestCase):
         from eth_account import Account
         from polymarket._internal.wallet import derive_beacon_deposit_wallet_address
         from polysia import execution_orders as desk, public_sdk as sdk
-        from tests.native_receiver import trade_event
+        from tests.installed_orders import matched_buy
         peer = SpendReceiver()
         self.addCleanup(self.cleanup, peer)
         signer = Account.create()
@@ -1387,7 +2020,7 @@ class Execution(TestCase):
         self.addCleanup(provider.close)
         venue = data["venue"]
         moment = (START+240000)//1000
-        trade = trade_event("fixture",wallet,"BUY",venue,data["trade"],"10","0.50")
+        trade = matched_buy(wallet, venue, data["trade"], "10", "0.50")
         trade.update(match_time=str(moment),last_update=str(moment+1))
         order = dict(id=venue,market=approved["condition"],maker_address=wallet,owner="fixture",
             asset_id="8090",side="BUY",price="0.50",original_size="10",size_matched="10",
@@ -1449,7 +2082,10 @@ class Execution(TestCase):
                 "/balance-allowance":dict(balance=balance,allowances={}),
                 "/data/order/"+venue:receipt|dict(id="0x"+"7"*64 if mode=="wrong" else venue),
                 "/data/trades":dict(data=[] if empty else [trade|dict(match_time=str(moment-9) if mode=="old" else str(moment),
-                                                        price="0.49" if mode=="corrected" else "0.50")],
+                                                        outcome="No" if mode=="outcome" else "Yes",
+                                                        price="0.49" if mode=="corrected" else "0.50",
+                                                        maker_orders=[dict(trade["maker_orders"][0], price="0.49")]
+                                                        if mode=="corrected" else trade["maker_orders"])],
                                     next_cursor="LTE=",limit=100,count=0 if empty else 1),
                 "/v2/positions":dict(data=[] if empty or mode=="late" else [position],
                                     pagination=dict(has_more=False,next_cursor=None)),
@@ -1484,6 +2120,11 @@ class Execution(TestCase):
         if initially_empty is not None:
             from polysia import execution_recovery
             initial = "empty" if initially_empty else "complete"
+            with connect() as db:
+                self.assertEqual(db.execute("SELECT status,reserve FROM execution_intents WHERE id=%s",
+                    (intent,)).fetchone(), ("uncertain", D(approved["reserve"])))
+                self.assertFalse(run.postings(db,subject.wallet,intent))
+                self.assertIsNotNone(run.acknowledgment(db,subject,intent))
             if unavailable and unavailable!="transaction":
                 mode = "later-"+("complete" if initially_empty else "empty")
                 with self.assertRaises((run.Withheld,run.WorkspaceError)):
@@ -1498,10 +2139,15 @@ class Execution(TestCase):
                 original = run.latest_link(db,subject,intent)
                 self.assertEqual(run.original(db,recorded,intent)[0],"closed")
                 self.assertEqual(len(original["result"]["fills"]),int(not initially_empty))
+                self.assertEqual(db.execute("SELECT reserve FROM execution_intents WHERE id=%s",
+                    (intent,)).fetchone(), (D(0),))
+                if initially_empty:
+                    self.assertTrue(original["cancelled"])
+                    self.assertFalse(run.postings(db,subject.wallet,intent))
             # Cash moving independently of an unchanged receipt is not a new order result.
             mode = "later-"+initial
             reload()
-            for mode in ("wrong","old"):
+            for mode in ("wrong","old","outcome"):
                 with self.assertRaises((run.Withheld,run.WorkspaceError)):
                     reload()
                 with connect() as db:
@@ -1559,7 +2205,7 @@ class Execution(TestCase):
                 GROUP BY 1 ORDER BY 1""",(intent,)).fetchall(),
                 [("acknowledged",1),("fill",1),("native",1),("settled",1)])
         if copy:
-            from datetime import UTC
+            from polymarket.models.clob.account import ClobTrade
             from polysia import execution_statement as ledger, execution_host
             host = execution_host.Host()
             host.actor = peer.actor
@@ -1568,11 +2214,7 @@ class Execution(TestCase):
                 self.assertFalse(summary.pending)
                 activity, = summary.snapshot.work
                 self.assertEqual(activity.recent,measured)
-            stamp = datetime.fromtimestamp(moment,UTC).isoformat()
-            leg = ledger.TradeLeg(trade=trade["id"],order=venue,transaction=trade["transaction_hash"],
-                role="TAKER",state="CONFIRMED",asset=trade["asset_id"],side=trade["side"],price=trade["price"],
-                shares=trade["size"],matched=stamp,updated=stamp,fee_rate_bps=trade["fee_rate_bps"],
-                condition=trade["market"])
+            leg, = ledger.legs(ClobTrade.model_validate(trade), grant)
             with connect() as db:
                 ledger.trace(db,wallet,subject.lifetime,[leg])
             self.assertEqual((leg.receipt.intent,leg.receipt.draft,leg.receipt.leader),

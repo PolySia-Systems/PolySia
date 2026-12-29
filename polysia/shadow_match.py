@@ -3,7 +3,7 @@
 from decimal import Decimal
 
 from polysia.errors import EngineUnavailable, MatchConflict
-from polysia.pricing import BOOK_PLACES, CENT, SIZE_PLACES
+from polysia.pricing import BOOK_PLACES, CENT, SIZE_PLACES, taker_terms
 
 from nautilus_trader.adapters.polymarket import PolymarketFeeModel
 from nautilus_trader.backtest import BacktestEngine, BacktestEngineConfig
@@ -132,16 +132,19 @@ class ImmediateOrders(QuoteOrders):
         verified = self.cache.instrument(self.instrument.id)
         info = (verified.info or {}) if verified else {}
         fees = info.get("fee_schedule") or {}
-        if (info.get("closed") is not False or fees.get("takerOnly") is not True
-                or fees.get("exponent") != "1" or fees.get("rebateRate") != "0"
-                or Decimal(str(fees.get("rate", "-1"))) != Decimal(intent["fee_rate"])):
+        try:
+            rate, _ = taker_terms(fees.get("rate"), fees.get("exponent"),
+                                  fees.get("takerOnly"), fees.get("rebateRate"))
+        except ValueError as error:
+            raise MatchConflict(str(error)) from error
+        if info.get("closed") is not False or rate != Decimal(intent["fee_rate"]):
             raise MatchConflict("Market closed or fee schedule changed")
         minimum = Decimal(str(info.get("min_order_size", "0")))
         if (not verified or str(verified.id) != expected or str(verified.currency) != "pUSD"
                 or info.get("condition_id") != intent["condition"]
                 or info.get("market_version") != intent["protocol"]
                 or str(info.get("token_id")) != intent["asset"]
-                or intent["protocol"] not in ("v1", "v2")
+                or intent["protocol"] != "v2"
                 or Decimal(str(verified.price_increment)) != Decimal(intent["tick"])
                 or Decimal(intent["limit"]) % Decimal(intent["tick"])
                 or not minimum.is_finite() or not 0 < minimum <= Decimal(intent["size"])
@@ -180,6 +183,13 @@ class SessionOrders(ImmediateOrders):
         finally:
             if not gate.accepted:
                 self.pending.pop(identity,None)
+
+    def handoff(self, order):
+        def enqueue():
+            if not self.session.alive():
+                raise MatchConflict("Writer stopped before native handoff")
+            self.submit_order(order)
+        self.final.handoff(enqueue)
 
     def on_order_accepted(self,event):
         pending = self.pending.get(str(event.client_order_id))

@@ -2484,6 +2484,9 @@ test("local removal preserves the original unresolved order while a second walle
   await expect(page.getByText("Harbor", { exact: true })).toHaveCount(0)
   await page.getByText("Bay", { exact: true }).click()
   await expect(page.getByRole("heading", { name: "Bay", exact: true })).toBeVisible()
+  // Finish the second wallet's independent reads before removing its grant.
+  await expect(page.getByRole("group", { name: "Available cash in pUSD" })).toHaveText("150.00 pUSD")
+  await expect(page.getByText("12 history records")).toBeVisible()
   await expect(warning).toBeVisible()
   const risk = page.getByRole("listitem").filter({ hasText: intent })
   await expect(risk).toContainText(account.wallet)

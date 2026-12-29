@@ -4,7 +4,8 @@ import os
 import socket
 import subprocess
 import sys
-from threading import Event, Thread
+from time import monotonic
+from threading import Thread
 from uuid import uuid4
 
 from polysia import execution, execution_host as host
@@ -28,20 +29,25 @@ def native_node(grant,secret,quotes):
     from nautilus_trader.common import Environment
     from nautilus_trader.model import InstrumentId, TraderId
 
+    instruments = {q.asset: InstrumentId.from_str(q.condition+"-"+q.asset+".POLYMARKET") for q in quotes}
+    execution.require(0 < len(instruments) == len(quotes) <= execution.access.SCOPE_LIMIT
+                      and all(q.protocol == "v2" and execution.condition_key(q.condition)
+                              and execution.token_id(q.asset) for q in quotes), "Check authorized outcomes")
+    scope = p.PolymarketInstrumentProviderConfig(load_ids=list(instruments.values()))
     keys = grant.credentials
     cfg = p.PolymarketExecutionClientConfig(
-        private_key=secret,api_key=keys.key,api_secret=keys.secret,passphrase=keys.passphrase,
+        instrument_config=scope, private_key=secret,api_key=keys.key,api_secret=keys.secret,passphrase=keys.passphrase,
         funder=grant.wallet,signature_type=p.PolymarketSignatureType.Poly1271,
         signer_type=p.PolymarketSignerType.Owner,max_retries=0,heartbeat_enabled=False,http_timeout_secs=3)
-    instruments = {q.asset:InstrumentId.from_str(q.condition+"-"+q.asset+".POLYMARKET") for q in quotes}
-    execution.require(instruments and len(instruments)==len(quotes),"Check authorized outcomes")
     data = p.PolymarketDataClientConfig(
-        instrument_config=p.PolymarketInstrumentProviderConfig(load_ids=list(instruments.values())),
+        instrument_config=scope, auto_load_missing_instruments=False,
         resolve_poll_enabled=False, subscribe_new_markets=False, update_instruments_interval_mins=None, http_timeout_secs=3)
     builder = LiveNode.builder("PolySia",TraderId("POLYSIA-001"),Environment.LIVE)
     builder = builder.add_data_client("POLYMARKET",p.PolymarketDataClientFactory(),data)
-    builder = builder.with_delay_post_stop_secs(0).with_timeout_connection_secs(4)
-    builder = builder.with_timeout_disconnection_secs(1).with_reconciliation(False)
+    # The host allows ten seconds for the whole worker. Bound the native drain
+    # and disconnect inside one shared child deadline, then recover durable acks.
+    builder = builder.with_delay_post_stop_secs(2).with_timeout_connection_secs(4)
+    builder = builder.with_timeout_disconnection_secs(2).with_reconciliation(False)
     node = builder.add_exec_client("POLYMARKET",p.PolymarketExecutionClientFactory(),cfg).build()
     return node, instruments
 
@@ -59,19 +65,19 @@ def supervise(root, stopping):
                           "Native writer unavailable")
         with (root/"heartbeat").open("w") as clock:
             fcntl.flock(clock,fcntl.LOCK_EX | fcntl.LOCK_NB)
-            writer = str(uuid4())
-            clock.write(writer+"\n"+release["source_revision"])
-            clock.flush()
-            sessions(clock,writer,stopping)
+            sessions(clock, str(uuid4()), release["source_revision"], stopping)
 
 
-def sessions(clock,writer,stopping):
+def sessions(clock, writer, revision, stopping):
     """Only a host operator inside the worker can initiate an ephemeral signing scope."""
     children = set()
     with socket.socket(socket.AF_UNIX) as server:
         server.bind(host.control_address(writer))
         server.listen(4)
-        server.settimeout(.5)
+        server.settimeout(.1)
+        # A visible heartbeat promises that a console can already connect.
+        clock.write(writer+"\n"+revision)
+        clock.flush()
         try:
             while not stopping.is_set():
                 os.utime(clock.fileno())
@@ -81,27 +87,33 @@ def sessions(clock,writer,stopping):
                 except TimeoutError:
                     continue
                 with channel:
-                    if len(children)>=8:
+                    if stopping.is_set() or len(children)>=8:
                         continue
                     fd = channel.fileno()
                     children.add(subprocess.Popen(
                         [sys.executable,"-m","polysia.execution_worker",writer,str(fd)],pass_fds=(fd,),
                         stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL))
         finally:
-            for proc in children:
-                proc.terminate()
-            for proc in children:
-                try:
-                    proc.wait(2)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    proc.wait()
+            # Revoke the writer before waiting for any receipt. The supervisor
+            # lock remains held until every child has exited.
+            clock.close()
+            drain(children)
+
+
+def drain(children):
+    deadline = monotonic() + 6
+    for proc in children:
+        try:
+            proc.wait(max(0, deadline - monotonic()))
+        except subprocess.TimeoutExpired:
+            proc.kill()
+    for proc in children:
+        proc.wait()
 
 
 @contextmanager
-def supervision():
+def supervision(stopping):
     """A missing or ineligible order worker must not block read-only use or Shadow."""
-    stopping = Event()
     def supervise_orders():
         try:
             supervise(host.WRITER,stopping)
@@ -116,7 +128,7 @@ def supervision():
     finally:
         stopping.set()
         if worker.is_alive():
-            worker.join(timeout=3)
+            worker.join(timeout=7)
 
 
 if __name__=="__main__":

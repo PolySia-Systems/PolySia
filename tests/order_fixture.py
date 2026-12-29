@@ -194,34 +194,42 @@ def monitor(after=""):
     return targets[-1][0] if len(targets)==16 else ""
 
 
-def local_node(approval, port):
-    """Build the same native session for each instruction. Never load a provider credential."""
-    isolated()
+def local_node(approval, port, *, additional=()):
+    """Use production node decisions. Only the test can replace transport constructors."""
+    from unittest.mock import patch
     from nautilus_trader.adapters import polymarket as p
-    from nautilus_trader.live import LiveNode
-    from nautilus_trader.common import Environment
-    from nautilus_trader.model import InstrumentId, TraderId
+    from polysia import execution_worker
 
-    execution.require(type(port) is int and 1024<=port<=65535, "Invalid local receiver")
-    url = "http://127.0.0.1:"+str(port)
-    intent = approval["order"]
+    isolated()
+    execution.require(type(port) is int and 1024 <= port <= 65535, "Invalid local receiver")
+    url = "http://127.0.0.1:" + str(port)
     routes = dict(base_url_http=url, base_url_data_api=url, base_url_gamma=url,
-                  base_url_ws=url.replace("http","ws"), http_timeout_secs=1)
-    cfg = p.PolymarketExecutionClientConfig(
-        private_key=secrets.token_hex(32), api_key=str(uuid4()),
-        api_secret=base64.urlsafe_b64encode(secrets.token_bytes(32)).decode(), passphrase=secrets.token_hex(12),
-        funder=approval["wallet"], signature_type=p.PolymarketSignatureType.Poly1271,
-        signer_type=p.PolymarketSignerType.Owner, max_retries=0, heartbeat_enabled=False, **routes)
-    instrument = InstrumentId.from_str(intent["condition"]+"-"+intent["asset"]+".POLYMARKET")
-    data = p.PolymarketDataClientConfig(
-        instrument_config=p.PolymarketInstrumentProviderConfig(load_ids=[instrument]),
-        resolve_poll_enabled=False, subscribe_new_markets=False, update_instruments_interval_mins=None, **routes)
-    builder = LiveNode.builder("PolySia",TraderId("POLYSIA-001"),Environment.LIVE)
-    builder = builder.add_data_client("POLYMARKET",p.PolymarketDataClientFactory(),data)
-    builder = builder.with_delay_post_stop_secs(0).with_timeout_connection_secs(4)
-    builder = builder.with_timeout_disconnection_secs(1).with_reconciliation(False)
-    node = builder.add_exec_client("POLYMARKET",p.PolymarketExecutionClientFactory(),cfg).build()
-    return node, instrument
+                  base_url_ws=url.replace("http", "ws"))
+    keys = SimpleNamespace(key=str(uuid4()), secret=base64.urlsafe_b64encode(secrets.token_bytes(32)).decode(),
+                           passphrase=secrets.token_hex(12))
+    grant = SimpleNamespace(wallet=approval["wallet"], credentials=keys)
+    quotes = [SimpleNamespace(**approval["order"]), *additional]
+    expected = [f"{q.condition}-{q.asset}.POLYMARKET" for q in quotes]
+    observed = []
+    provider = p.PolymarketInstrumentProviderConfig
+    def scope(*, load_ids):
+        assert [str(i) for i in load_ids] == expected
+        return provider(load_ids=load_ids)
+
+    def routed(constructor):
+        def local(**options):
+            config = constructor(**options, **routes)
+            observed.append(options["instrument_config"])
+            return config
+        return local
+
+    with (patch.object(p, "PolymarketInstrumentProviderConfig", scope),
+          patch.object(p, "PolymarketDataClientConfig", routed(p.PolymarketDataClientConfig)),
+          patch.object(p, "PolymarketExecutionClientConfig", routed(p.PolymarketExecutionClientConfig))):
+        node, instruments = execution_worker.native_node(grant, secrets.token_hex(32), quotes)
+    assert len(observed) == 2 and observed[0] is observed[1] and observed[0] is not None
+    assert [str(i) for i in instruments.values()] == expected
+    return node, instruments[quotes[0].asset]
 
 
 def invoke(node, instrument, order, gate, *, strategy=None):

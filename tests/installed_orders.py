@@ -27,6 +27,232 @@ def target():
         raise RuntimeError("Only a dedicated QA database can host the controlled venue.")
 
 
+def matched_buy(wallet, venue, trade, size, price):
+    """Authenticated REST projection of one complete same-asset execution."""
+    from tests.native_receiver import trade_event
+    wire = trade_event("fixture", wallet, "BUY", venue, trade, size, price)
+    wire["maker_orders"] = [dict(order_id="0x"+"9"*64, maker_address="0x"+"9"*40, owner=ref(),
+        asset_id="8090", outcome="Yes", side="SELL", price=price, matched_amount=size, fee_rate_bps="0")]
+    return wire
+
+
+def native_sale(peer, case, lost):
+    """Use the same owned lot and physical receiver for browser and journal checks."""
+    import subprocess
+    from tempfile import TemporaryDirectory
+    isolated()
+    _, subject, opening, reconcile = peer.dispatched_buy(sales=True)
+    reconcile("10")
+    peer.owned = "10"
+    peer.venue.book.bid, peer.venue.book.bid_size = "0.40", "5"
+    peer.venue.fee_rate = "0.07"
+    peer.venue.maker_rebate, peer.venue.opposite_asset = "0.15", "8091"
+    key = ref()
+    sell = execution.ManualSell(id=ref(), wallet=subject.wallet, asset="8090", opening=opening,
+                          limit="0.40", nominal="10", maximum_fee="0.18")
+    approved, proof = execution.review_immediate(peer, subject, sell, key)
+    execution.review_immediate(peer, subject, sell, key, review=proof)
+    with TemporaryDirectory() as folder:
+        output = Path(folder)/"receipt"
+        child = subprocess.run([sys.executable, "-m", "tests.native_receiver", key,
+            case + ("-lost" if lost else ""), str(output)], timeout=25, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL)
+        assert child.returncode == (79 if lost else 0)
+        data = json.loads(output.read_text())
+    return subject, key, approved, data
+
+
+def interrupted_sale(case):
+    peer = SpendReceiver()
+    subject, key, approved, data = native_sale(peer, case, True)
+    attempt, = data["attempts"]
+    assert (attempt["side"], attempt["maker"], attempt["taker"]) == ("SELL", "10000000", "4000000")
+    assert key not in orders.pending() and data["unresolved"]
+    fees = orders.describe(approved)["quote_fees"]
+    assert (fees.simulated, fees.estimated) == ("0.020000", "0.084000")
+    with connect() as db:
+        assert execution.acknowledgment(db, subject, key)["venue_order"] == data["venue"]
+        assert execution.latest_link(db, subject, key) is None
+    print(json.dumps(dict(intent=key, case=case, trade=data["trade"], venue=data["venue"], posts=1)))
+
+
+def wallet_pages(wallet, observed, interrupted):
+    from datetime import timedelta
+    from types import SimpleNamespace
+    def page(items, cursor=None):
+        return SimpleNamespace(items=items, limit_reached=False, has_more=cursor is not None, next_cursor=cursor)
+
+    async def pages(client, address, start, end, cursor):
+        assert address == wallet
+        if start > int(observed.timestamp()):
+            yield page([])
+            return
+        for i in range(int(cursor or 0), 5):
+            event = SimpleNamespace(wallet=wallet, type="DEPOSIT", timestamp=observed-timedelta(seconds=i),
+                                    transaction_hash="0x"+str(i+1)*64, amount=D("2.50"))
+            yield page([event], str(i+1) if i < 4 else "4" if interrupted() else None)
+    return pages
+
+
+class SaleReader(access.Provider):
+    """Serve frozen SDK payloads to the installed reader. No signing material or transport."""
+    def __init__(self, receipt):
+        from datetime import timedelta
+        from types import SimpleNamespace
+        from polysia import public_sdk
+        from threading import Lock
+        super().__init__()
+        self.receipt = receipt
+        self.read_lock = Lock()
+        self.observed = datetime.now(UTC)-timedelta(minutes=2)
+        with connect() as db:
+            actor, policy, account, approved = db.execute("""SELECT a.owner_ref, a.policy, g.evidence, i.approved
+                FROM execution_intents i JOIN execution_accounts a USING(wallet)
+                JOIN account_access g ON g.actor=a.owner_ref AND g.wallet=a.wallet
+                WHERE i.id=%s AND g.operation::text=i.approved->>'grant_revision'""",(receipt["intent"],)).fetchone()
+        self.actor = actor
+        self.peer = SpendReceiver()
+        self.peer.actor = actor
+        self.peer.accounts = [access.Identity(**{k:account[k] for k in access.Identity.model_fields})]
+        self.peer.results = {account["operation"]:account}
+        self.peer.grant = execution.ImmediateMandate.model_validate(policy)
+        self.peer.venue = execution.ImmediateQuote.model_validate(approved["venue"])
+        self.peer.held, self.peer.open_buy = "3.00", dict(original_size="8",size_matched="2",price="0.50")
+        self.wallet = account["wallet"]
+        self.peer.bound = lambda db,row: row.wallet == self.wallet
+        self.peer.receiver = lambda subject: self.peer
+        grant = public_sdk.ReadGrant(account["signer"], self.wallet, SimpleNamespace(key="fixture"))
+        self.remember(account["session"], datetime.fromisoformat(account["expires"]), grant)
+
+    def case(self):
+        return "S4" if self.receipt["case"] == "S3" and Path("/tmp/correct-sale").exists() else self.receipt["case"]
+
+    def custody(self):
+        return {"S3":("15.930740","0"), "S4":("15.930670","0"), "S5":("15.124850","2")}[self.case()]
+
+    async def get_json(self, path, *, params=None):
+        from tests.native_receiver import component_trade, trade_event, CONDITION
+        order, trade = self.receipt["venue"], self.receipt["trade"]
+        when = (START+240000)//1000
+        if path == "/auth/api-keys":
+            return dict(apiKeys=["fixture"])
+        if path == "/balance-allowance":
+            return dict(balance=str(int(D(self.custody()[0])*10**6)), allowances={})
+        if path == "/data/order/"+order:
+            return dict(id=order,market=CONDITION,maker_address=self.wallet,owner="fixture",asset_id="8090",
+                side="SELL",price="0.40",original_size="10",size_matched="8" if self.case()=="S5" else "10",
+                order_type="FAK",created_at=when,expiration="0",status="MATCHED",outcome="Yes",associate_trades=[trade])
+        assert path == "/data/trades", path
+        wire = component_trade(self.case(), self.wallet, order, trade)
+        wire.update(match_time=str(when), last_update=str(when+1))
+        rows = [wire]
+        if not params.get("asset_id"):
+            outside = trade_event("fixture", self.wallet, "BUY", "0x"+"f"*64, "external", "1", "0.30")
+            rows.append(dict(outside, asset_id="8091", outcome="No", transaction_hash="0x"+"e"*64))
+        return dict(data=rows, next_cursor="LTE=", limit=100, count=len(rows))
+
+    def market(self):
+        from contextlib import ExitStack, asynccontextmanager
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from polysia import public_sdk
+        from tests.native_receiver import CONDITION
+
+        @asynccontextmanager
+        async def service(*args, **kwargs):
+            yield self
+
+        async def inventory(client, wallet, check, assets):
+            check()
+            assert wallet == self.wallet and assets == {"8090":CONDITION}
+            return [SimpleNamespace(asset="8090", condition=CONDITION, shares=self.custody()[1], archived=False)]
+
+        pages = wallet_pages(self.wallet, self.observed, lambda: not Path("/tmp/complete-history").exists())
+        stack = ExitStack()
+        stack.enter_context(self.read_lock)
+        stack.enter_context(patch.object(public_sdk, "public_client", service))
+        stack.enter_context(patch.object(public_sdk, "account_reader", service))
+        stack.enter_context(patch.object(access.ledger, "activity_pages", pages))
+        stack.enter_context(patch.object(access, "inventory", inventory))
+        return stack
+
+    def inspect_order(self, *args, **kwargs):
+        with self.market():
+            return super().inspect_order(*args, **kwargs)
+
+    def read(self, subject, section, active, **options):
+        if section == "history":
+            with self.market():
+                return super().read(subject, section, active, **options)
+        self._current(subject, active)
+        self.peer.cash, self.peer.owned = self.custody()
+        result = access.read(self.peer, subject, section, active=active)
+        self._current(subject, active)
+        return result
+
+
+def present_sales(app):
+    """Only a host-supplied receipt from the isolated worker can select the next fixture."""
+    target()
+    for case in ("S3", "S5"):
+        marker = Path("/tmp/"+case+".json")
+        while not marker.is_file():
+            time.sleep(.1)
+        receipt = json.loads(marker.read_text())
+        assert receipt["case"] == case and receipt["posts"] == 1
+        reader = SaleReader(receipt)
+        previous = app.state.account_peer
+        app.state.order_host = reader.peer
+        app.state.account_peer = reader
+        if isinstance(previous, SaleReader):
+            previous.close()
+        marker.with_suffix(".ready").touch()
+
+
+def restored_sale(peer, subject, key):
+    """Replay the stopped synthetic wallet under its original installation and permissions."""
+    from polysia import execution_recovery as recovery
+    with connect() as db:
+        row = access.selected(peer, db, subject)
+        execution.restrict_connection(db, peer, subject, "stop", lambda: True)
+    ended = access.decide(peer, access.Decision(**subject.model_dump(), action="revoke", operation=row.operation))
+    assert ended.status == "revoked"
+    with connect() as db:
+        wallet = subject.wallet
+        grants = {ended.operation:(peer.actor, ended.model_dump())}
+        final = {name:[r for r in rows if r["wallet"]==wallet] for name,rows in recovery.ledger(db).items()}
+        before = execution.postings(db, wallet)
+        for table in ("execution_accounts", "execution_intents", "execution_events"):
+            db.execute(f"CREATE TEMP TABLE {table} (LIKE public.{table} INCLUDING ALL) ON COMMIT DROP")
+        db.execute("INSERT INTO execution_accounts SELECT * FROM public.execution_accounts WHERE wallet=%s",(wallet,))
+        for _ in range(2):
+            recovery.restore(db, subject.lifetime, 0, grants, final)
+            assert execution.postings(db, wallet) == before and recovery.ledger(db)==final
+            assert db.execute("SELECT status,reserve FROM execution_intents WHERE id=%s",(key,)).fetchone()==("closed",D(0))
+        return list(before[key].values())
+
+
+def verify_sales():
+    """Seal the synthetic grants and compare restored receipts with the browser's own intents."""
+    target()
+    for case, expected in (("S3", ("10", ".16933", "3.930670")), ("S5", ("8", ".13515", "3.124850"))):
+        receipt = json.loads(Path("/tmp/"+case+".json").read_text())
+        provider = SaleReader(receipt)
+        try:
+            key = receipt["intent"]
+            with connect() as db:
+                grant = access.directory(provider, db).accounts[0]
+                origin, = db.execute("SELECT lifetime::text FROM execution_accounts WHERE wallet=%s",
+                                     (grant.wallet,)).fetchone()
+            subject = access.Subject(lifetime=origin, session=grant.session, wallet=grant.wallet, revision=grant.revision)
+            fill, = restored_sale(provider.peer, subject, key)
+            assert fill["trade"] == receipt["trade"] and fill["venue_order"] == receipt["venue"]
+            assert tuple(D(fill[k]) for k in ("quantity","fee","cost")) == tuple(map(D, expected))
+            print(case, "one restored posting", *expected, flush=True)
+        finally:
+            provider.close()
+
+
 def seed():
     isolated()
     with connect() as db:
@@ -255,7 +481,9 @@ def supervise():
 
 
 if __name__=="__main__":
-    if sys.argv[1:] == ["seed"]:
+    if sys.argv[1:] in (["S3"], ["S5"]):
+        interrupted_sale(sys.argv[1])
+    elif sys.argv[1:] == ["seed"]:
         seed()
     elif sys.argv[1:] == ["worker"]:
         supervise()

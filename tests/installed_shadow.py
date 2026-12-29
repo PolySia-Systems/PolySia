@@ -382,6 +382,8 @@ def execution_session():
                 fills=[dict(trade=trade,size="2",price="0.50",fee="0.005",
                             state="confirmed",balance_verified=True)])
         peer.readback = readback
+        from tests.installed_orders import present_sales
+        present_sales(app)
     Thread(target=execute,daemon=True).start()
     return app
 

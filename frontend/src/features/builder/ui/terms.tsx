@@ -100,8 +100,8 @@ export function Terms({
         {formatDecimal(draft.budget_usd)} simulated USD including costs. The full stake is at risk.
       </p>
       <p>
-        Fee {Number(rule.fee_rate) * 100}% of gross value rounded up to{" "}
-        {formatDecimal(rule.fee_increment)} USD.{" "}
+        Shadow uses the observed top of book. Fee {Number(rule.fee_rate) * 100}% of gross value
+        rounded up to {formatDecimal(rule.fee_increment)} simulated USD.{" "}
         {draft.rules?.adverse_cents
           ? "Adverse movement capped separately."
           : "No worse price than the trader."}{" "}
