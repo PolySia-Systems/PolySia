@@ -1,6 +1,6 @@
 """Verify the candidate handoff and bound image without using a real workspace."""
 
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import nullcontext, redirect_stderr, redirect_stdout
 from io import StringIO
 import json
 import os
@@ -686,7 +686,7 @@ class ExactInstallImage(unittest.TestCase):
             ops.install(PROJECT, "18765", None, image_id=IMAGE)
             compose.assert_called_once()
             application.assert_not_called()
-            start.assert_called_once_with(PROJECT, "18765", None, expected_image=IMAGE)
+            start.assert_called_once_with(PROJECT, "18765", None, expected_image=IMAGE, quiet_output=nullcontext)
             verify.assert_called_once_with(PROJECT, "18765", REVISION, expected_image=IMAGE)
 
     def test_orphan_volume_probe_is_read_only_and_refuses_nonempty_storage(self):

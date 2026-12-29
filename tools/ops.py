@@ -19,6 +19,7 @@ from time import monotonic
 
 
 ROOT = Path(__file__).resolve().parents[1]
+PROJECT_NAME = r"[a-z0-9][a-z0-9_-]{0,40}"
 
 
 def nontrading_environment(environment):
@@ -122,7 +123,9 @@ def operator_rows(stream, text, *, label="", right="", strong=False, width=None)
     step = label in ("Done", "Running")
     if marker:
         symbol, code = marker
-        prefix = symbol + " " if step else f"{symbol} {label}  "
+        prefix = f"{symbol} {label}  "
+        if step and len(prefix) + len(text) + len(right) + 1 > width:
+            prefix = symbol + " "
     elif label in MARKERS:
         prefix = (label + "  ").ljust(9 if step and width >= 58 else 0)
     else:
@@ -181,24 +184,28 @@ class Terminal:
         self.start = monotonic()
         self.workspace = False
 
-    def meter(self):
-        return f"{len(self.completed)}/5 verified"
+    def meter(self, width=None):
+        width = columns() if width is None else width
+        count = len(self.completed)
+        cells = f"[{'#'*count}{'-'*(5-count)}] " if width >= 60 else ""
+        return f"{cells}{count}/5 verified"
 
     @contextmanager
-    def phase(self, title):
+    def phase(self, title, *, quiet=False):
+        """Only redraw an entirely quiet step or a guarded span inside a noisy step."""
         self.current = title
         started = monotonic()
         done = Event()
         lock = Lock()
-        meter = self.meter() if self.workspace else ""
         live_size = None
 
         def update(*, begin=False):
             nonlocal live_size
             size = terminal_size()
+            width = columns(size)
             elapsed = f"{monotonic()-started:.0f}s"
-            right = f"{meter} {elapsed}" if meter else elapsed
-            rows = operator_rows(sys.stderr, title, label="Running", width=columns(size), right=right)
+            right = f"{self.meter(width)} {elapsed}" if self.workspace else elapsed
+            rows = operator_rows(sys.stderr, title, label="Running", width=width, right=right)
             if live_size is not None and (size != live_size or len(rows) != 1):
                 # After reflow, show a fresh reading without clearing the old row.
                 print(file=sys.stderr, flush=True)
@@ -232,14 +239,15 @@ class Terminal:
                         live_size = None
 
         def progress():
+            interval = 5 if interactive() else 30
             next_log = started + 5
             while not done.wait(1):
                 with lock:
                     if live_size is not None or monotonic() >= next_log:
                         update()
-                        next_log = monotonic() + 30
+                        next_log = monotonic() + interval
 
-        if not self.install or not styled(sys.stderr):
+        if not quiet or not self.install or not styled(sys.stderr):
             update()
         timer = Thread(target=progress, daemon=True)
         try:
@@ -248,7 +256,8 @@ class Terminal:
             timer = None
         finished = False
         try:
-            yield quiet_output
+            with quiet_output() if quiet else nullcontext():
+                yield quiet_output
             finished = True
         finally:
             done.set()
@@ -282,9 +291,9 @@ def terminal(project, *, install=False):
     return None
 
 
-def phase(view, title):
+def phase(view, title, *, quiet=False):
     if view:
-        return view.phase(title)
+        return view.phase(title, quiet=quiet)
     progress(title + ".")
     return nullcontext(nullcontext)
 
@@ -381,7 +390,7 @@ def setup(project, view=None, *, install=False, image_id=None):
     from workspace import IMAGE, docker, ownership_operation, preflight, verify_image
     port = os.getenv("POLYSIA_PORT", "18765")
     services = {}
-    with phase(view, "Host and image"):
+    with phase(view, "Host and image") as quiet_output:
         revision = check_install(project, port)
         candidate = {"candidate_image": image_id} if image_id is not None else {}
         try:
@@ -405,7 +414,8 @@ def setup(project, view=None, *, install=False, image_id=None):
             raise InstallError("The preloaded qualification image is missing or changed.")
         if not image:
             try:
-                compose(project, "build", "app", timeout=900, quiet=bool(view))
+                with quiet_output():
+                    compose(project, "build", "app", timeout=900, quiet=bool(view))
             except subprocess.SubprocessError as exc:
                 raise InstallError("Application build failed. Inspect the build from this checkout.\n"
                                    f"docker compose --project-name {project} build app") from exc
@@ -472,7 +482,7 @@ def setup(project, view=None, *, install=False, image_id=None):
             # and the immutable release were checked in this claim before trusting it.
             state = status(project, port)
             if not state.get("ready") or state.get("release", {}).get("source_revision") != revision:
-                raise InstallError("Check readiness before repeating install.\npython3 tools/ops.py status")
+                raise InstallError("Check readiness before repeating install.\n" + status_command(project, port))
             return revision, image, "shadow-worker" in running
         if install or view:
             try:
@@ -557,13 +567,13 @@ def install(project, port, view, *, image_id=None):
     except (OSError, ValueError, subprocess.SubprocessError, InstallError) as exc:
         monitoring_failure = str(exc) if isinstance(exc, InstallError) else (
             f"Monitoring setup failed ({type(exc).__name__}). Read its status.")
-    with phase(view, "App and Shadow worker" if not running else "App and worker running"):
+    with phase(view, "App + Shadow worker" if not running else "App + worker running") as quiet_output:
         if not running:
-            start(project, port, view, expected_image=image_id)
+            start(project, port, view, expected_image=image_id, quiet_output=quiet_output)
     with phase(view, "HTTP and images"):
         state = verify_install(project, port, revision, expected_image=image_id)
     if view:
-        line(sys.stderr, f"Workspace checks  {view.meter()}", right=f"{monotonic()-view.start:.1f}s elapsed")
+        line(sys.stderr, f"Checks  {view.meter()}", right=f"{monotonic()-view.start:.1f}s elapsed")
     if monitoring_failure is not None:
         raise MonitoringError(monitoring_failure)
     for label, value in status_facts(state):
@@ -572,12 +582,12 @@ def install(project, port, view, *, image_id=None):
     fact(sys.stderr, "Sign-in file", sign_in, exact=True)
 
 
-def start(project, port, view, *, expected_image=None):
+def start(project, port, view, *, expected_image=None, quiet_output=nullcontext):
     from workspace import application_image, preflight
     image = preflight(project, "start", port)
     if expected_image is not None and image != expected_image:
         raise InstallError("The selected application image changed. Inspect the installation before restarting it.")
-    with application_image(image) as override:
+    with application_image(image) as override, quiet_output():
         compose(project, "up", "-d", "--no-build", "--pull", "never", "--no-recreate",
                 "--wait", "--wait-timeout", "90", quiet=bool(view), overrides=(override,))
 
@@ -658,7 +668,7 @@ def verify_install(project, port, revision, state=None, *, expected_image=None):
     if state is None:
         state = status(project, port)
     if not state.get("ready") or state.get("release", {}).get("source_revision") != revision:
-        raise InstallError("Workspace readiness or release identity failed.\npython3 tools/ops.py status --json")
+        raise InstallError("Workspace readiness or release identity failed.\n" + status_command(project, port, as_json=True))
     if preflight(project, "running", port) != expected_image and expected_image is not None:
         raise InstallError("The running image differs from the selected application image.")
     return state
@@ -770,7 +780,7 @@ def returning_command(args, project, port):
                 image = preflight(project, "monitoring", port)
                 result = provision(project, port, image, stop=stopped, quiet=bool(view))
             if stopped:
-                title, action = "Monitoring stopped", "Monitoring data is retained. Check /health or run:\npython3 tools/ops.py status"
+                title, action = "Monitoring stopped", "Monitoring data is retained. Check /health or run:\n" + status_command(project, port)
             else:
                 monitor_port, _ = result
                 title = "Grafana reachable"
@@ -819,16 +829,28 @@ def returning_command(args, project, port):
     return 0
 
 
-def install_ready(project, port, *, directory=None, updater=False):
-    """Only the outer route can confirm all of its installation work."""
+def valid_target(project, port, directory):
     from release_supply import LAUNCHER_PATH
 
+    return (re.fullmatch(PROJECT_NAME, project) is not None and valid_port(port)
+            and (directory is None or re.fullmatch(LAUNCHER_PATH, str(directory)) is not None))
+
+
+def status_command(project, port, *, as_json=False):
+    # Quick Install changes the child's working directory, never the caller's shell.
+    if not valid_target(project, port, ROOT):
+        return "Check status from the verified release directory with the original project and port."
+    return (f"POLYSIA_PROJECT={project} POLYSIA_PORT={int(port)} python3 -B {ROOT}/tools/ops.py status"
+            + (" --json" if as_json else ""))
+
+
+def install_ready(project, port, *, directory=None, updater=False):
+    """Only the outer route can confirm all of its installation work."""
     print(flush=True)
     line(sys.stdout, f"{project} / Shadow server", label="Ready")
     if updater:
         line(sys.stdout, "Updater enabled. Check feed status in Operations.")
-    if (not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,40}", project) or not valid_port(port)
-            or directory is not None and not re.fullmatch(LAUNCHER_PATH, str(directory))):
+    if not valid_target(project, port, directory):
         line(sys.stdout, "Follow Connect and verify in the matching README for this workspace.")
         return 0
     command = r".\tools\connect.ps1 -CreateShortcut"
@@ -927,7 +949,7 @@ def enable_stable(project, port, release):
         for title, script, action, timeout in (
                 ("Enable host updater", release / "tools/release_update.py", "enable", 180),
                 ("Request feed check", agent, "stable", 1200)):
-            with phase(view, title) as quiet_output, quiet_output():
+            with phase(view, title, quiet=True):
                 subprocess.run([sys.executable, "-B", str(script), *options, action], check=True,
                                timeout=timeout, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError) as error:
@@ -1082,7 +1104,7 @@ def main():
         args.arguments = sys.argv[2:] or ["--help"]
     project = os.getenv("POLYSIA_PROJECT", "polysia-dev")
     port = os.getenv("POLYSIA_PORT", "18765")
-    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,40}", project):
+    if not re.fullmatch(PROJECT_NAME, project):
         parser.error("Use a lowercase Compose project name of up to 41 characters.")
     if not valid_port(port):
         parser.error("Set POLYSIA_PORT to a TCP port between 1 and 65535.")

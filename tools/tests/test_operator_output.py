@@ -6,7 +6,7 @@ from io import StringIO
 import json
 import os
 import re
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import subprocess
 import sys
 from tempfile import TemporaryFile
@@ -109,7 +109,7 @@ class OperatorContract(unittest.TestCase):
                   patch("monitor.render_configuration", return_value=("dashboards", "alerting")),
                   patch("monitor.reusable_grafana", return_value=True), patch("monitor.subprocess.run") as up,
                   patch("monitor.HTTPConnection") as http, patch("monitor.set_marker"),
-                  patch("ops.ROOT", Path("/opt/release")), redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err):
+                  patch("ops.ROOT", PurePosixPath("/opt/release")), redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err):
                 credential.return_value.read_bytes.return_value = b"private"
                 response = http.return_value.getresponse.return_value
                 response.status = 200
@@ -526,6 +526,29 @@ class OperatorContract(unittest.TestCase):
             for example in ("python3 tools/ops.py setup", "python3 tools/ops.py status --json"):
                 self.assertIn(example, out.getvalue().splitlines())
 
+    def test_install_status_command_targets_the_selected_release_from_any_directory(self):
+        project, port = "polysia-demo", "19400"
+        for root in ("/opt/polysia-demo/releases/" + "a"*40, "/srv/qa/selected", "/tmp/bad;path"):
+            with (self.subTest(root=root), patch("ops.ROOT", PurePosixPath(root)),
+                  patch.dict(os.environ, {"TERM": "xterm", "COLUMNS": "40"}, clear=True),
+                  redirect_stdout(Console()) as out, redirect_stderr(Console()) as err,
+                  patch("ops.check_install", return_value="a"*40),
+                  patch("workspace.preflight", return_value="sha256:" + "b"*64),
+                  patch("ops.compose", return_value="nobody"), patch("ops.application"),
+                  patch("monitor.provision", return_value=(19401, "fixture")),
+                  patch("ops.start"), patch("ops.status", return_value={"ready": False})):
+                self.assertEqual(ops.install_entry(project, port, image_id="sha256:" + "b"*64), 1)
+                self.assertEqual(out.getvalue(), "")
+                text = err.getvalue()
+                self.assertIn("4/5 verified", text)
+                if ";" in root:
+                    self.assertNotIn(root, text)
+                    self.assertNotIn("python3", text)
+                    self.assertIn("release directory", " ".join(text.split()))
+                else:
+                    command = f"POLYSIA_PROJECT={project} POLYSIA_PORT={port} python3 -B {root}/tools/ops.py status --json"
+                    self.assertEqual(text.splitlines().count(command), 1)
+
     def test_status_recovery_command_is_one_literal_line_at_every_width(self):
         command = "docker compose --project-name polysia-dev ps --all"
         with (patch("ops.status", return_value={"ready": False, "error": "app_unavailable"}),
@@ -550,8 +573,32 @@ class OperatorContract(unittest.TestCase):
                     plain = re.sub(r"\x1b\[(0|1)m", "", row.split(" ", 1)[1])
                     self.assertNotIn("\x1b", plain)
                     self.assertIn("Private monitoring", plain)
-                    if label in ("Partial", "Failed"):
-                        self.assertIn(label, plain)
+                    self.assertIn(label, plain)
+
+    def test_slow_steps_report_immediately_and_keep_a_five_second_heartbeat(self):
+        for title in ("Download and load app image", "App + Shadow worker"):
+            stream = Console()
+            with (self.subTest(title=title), redirect_stdout(stream), redirect_stderr(stream),
+                  patch.dict(os.environ, {"TERM": "xterm", "COLUMNS": "80"}, clear=True),
+                  patch("ops.monotonic", return_value=0) as clock,
+                  patch("ops.Thread") as timer, patch("ops.Event") as stop):
+                view = ops.Terminal("example", install=True)
+                view.workspace = title.startswith("App")
+                if view.workspace:
+                    view.completed = ["Host and image", "Workspace storage", "Private monitoring"]
+
+                def tick(seconds):
+                    clock.return_value += seconds
+                    return clock.return_value > 10
+
+                stop.return_value.wait.side_effect = tick
+                with view.phase(title):
+                    self.assertIn(title, stream.getvalue())
+                    timer.call_args.kwargs["target"]()
+                    active = stream.getvalue()
+                    self.assertEqual(re.findall(r" (\d+)s$", active, re.MULTILINE), ["0", "5", "10"])
+                    self.assertEqual(active.count("[###--] 3/5 verified"), 3 if view.workspace else 0)
+                self.assertEqual(stream.getvalue().count("Done"), 1)
 
     def test_live_progress_reserves_space_once_and_repaints_without_clearing(self):
         stream = Console()
@@ -560,17 +607,16 @@ class OperatorContract(unittest.TestCase):
               patch("ops.Thread") as timer, patch("ops.Event") as stop):
             view = ops.Terminal("example", install=True)
             view.workspace = True
-            with self.assertRaises(KeyboardInterrupt), view.phase("Private monitoring") as quiet_output:
-                with quiet_output():
-                    # Exercise two timer ticks without sleeping or depending on scheduling.
-                    stop.return_value.wait.side_effect = [False, False, True]
-                    timer.call_args.kwargs["target"]()
-                    active = stream.getvalue()
-                    self.assertTrue(active.startswith("\n\x1b[A"))
-                    self.assertEqual(active.count("\n"), 1)
-                    self.assertEqual(active.count("0/5 verified"), 3)
-                    self.assertNotIn("\x1b[K", active)
-                    raise KeyboardInterrupt
+            with self.assertRaises(KeyboardInterrupt), view.phase("Private monitoring", quiet=True):
+                # Exercise two timer ticks without sleeping or depending on scheduling.
+                stop.return_value.wait.side_effect = [False, False, True]
+                timer.call_args.kwargs["target"]()
+                active = stream.getvalue()
+                self.assertTrue(active.startswith("\n\x1b[A"))
+                self.assertEqual(active.count("\n"), 1)
+                self.assertEqual(active.count("0/5 verified"), 3)
+                self.assertNotIn("\x1b[K", active)
+                raise KeyboardInterrupt
         self.assertEqual(stream.getvalue().count("\x1b[K"), 1)
         self.assertIn("Incomplete", stream.getvalue())
         self.assertEqual(view.completed, [])

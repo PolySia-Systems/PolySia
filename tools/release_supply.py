@@ -303,7 +303,7 @@ def install_candidate(bundle, evidence, evidence_digest, destination, project, p
     with workspace.claim("candidate-" + sha256(os.fsencode(destination)).hexdigest()[:32]):
         with tempfile.TemporaryDirectory(dir=destination.parent) as scratch:
             try:
-                with phase(view, "Verify and select candidate"):
+                with phase(view, "Verify and select candidate", quiet=True):
                     assets, source, receipt = candidate_files(bundle, evidence, evidence_digest, Path(scratch))
                     select_source(source, destination, operator=True)
             except (BadZipFile, tarfile.TarError, KeyError, TypeError, ValueError, OSError) as exc:
@@ -433,14 +433,14 @@ def install_published(tag, bootstrap, project, port, *, run=command):
     line(sys.stderr, "PolySia / Release", strong=True)
     try:
         operator_parent(workspace.INSTALLATIONS)
-        with phase(view, "Verify immutable release metadata"):
+        with phase(view, "Verify immutable release", quiet=True):
             head = latest(run, tag)
         retry = ("Inspect status first. After repair, set the tag below and repeat the original install with the same project and ports.\n"
                  f"export POLYSIA_RELEASE_TAG={tag}")
         with workspace.claim("published-" + project):
             with tempfile.TemporaryDirectory(dir=workspace.INSTALLATIONS) as scratch:
                 temp = Path(scratch)
-                with phase(view, "Verify selected release and source"):
+                with phase(view, "Verify release and source", quiet=True):
                     data, source = stable_source(run, head, temp, bootstrap=bootstrap)
                     require(workspace.generation(source))
                 image, revision = data["image"], head["revision"]
@@ -466,7 +466,7 @@ def install_published(tag, bootstrap, project, port, *, run=command):
                     try:
                         workspace.inspect("image", image)
                     except subprocess.CalledProcessError:
-                        with phase(view, "Download and load application image"):
+                        with phase(view, "Download and load app image", quiet=True):
                             path = fetch(run, head, temp, "app.tar.zst")
                             require(digest(path) == data["files"][path.name])
                             run("docker", "image", "load", "--input", str(path), timeout=600)
