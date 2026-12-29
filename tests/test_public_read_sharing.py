@@ -92,6 +92,29 @@ class WorkerConnections(unittest.TestCase):
                 self.assertIsNot(new,client)
             new.close.assert_awaited_once()
 
+    def test_partial_shadow_read_retains_resolution_and_replaces_only_failed_transport(self):
+        facts = {"holding": {"status": "unavailable"}}
+        failures = public_sdk.TransportError("lost"), ValueError("invalid")
+        activity = AsyncMock(side_effect=[*failures, ([], False)])
+        settlement = AsyncMock(return_value=([], facts))
+        first, second = (MagicMock(close=AsyncMock()) for _ in range(2))
+        with (patch.object(public_sdk, "public_client", side_effect=[first, second]) as create,
+              patch.object(shadow_public, "public_client", create),
+              patch.object(shadow_public, "activity_rows", activity),
+              patch.object(shadow_public, "resolved_holdings", settlement)):
+            with public_sdk.worker_connections():
+                for cause in failures:
+                    with self.assertRaises(shadow_public.ActivityUnavailable) as raised:
+                        public_sdk.protected_read(shadow_public.fetch({}, 0, {}))
+                    self.assertIs(raised.exception.resolutions, facts)
+                    self.assertIs(raised.exception.__cause__, cause)
+                    first.close.assert_awaited_once()
+                self.assertEqual(public_sdk.protected_read(shadow_public.fetch({}, 0, {}))[3], facts)
+                self.assertEqual([call.args[0] for call in activity.await_args_list], [first, second, second])
+                self.assertEqual((settlement.await_count, create.call_count), (3, 2))
+                second.close.assert_not_awaited()
+            second.close.assert_awaited_once()
+
     def test_parallel_workers_keep_separate_loop_and_client(self):
         gate = Barrier(2,timeout=5)
         def read(_):

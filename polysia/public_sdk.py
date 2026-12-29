@@ -128,6 +128,18 @@ def worker_connections():
             pool.discard()
 
 
+def connection_failed(error):
+    # A partial acquisition can carry useful results and chain the underlying
+    # transport failure. Preserve that exception, including the independent facts.
+    seen = set()
+    while error is not None and id(error) not in seen:
+        if isinstance(error, (TransportError, httpx.TransportError, ConnectionError, TimeoutError, asyncio.CancelledError)):
+            return True
+        seen.add(id(error))
+        error = error.__cause__
+    return False
+
+
 def protected_read(coro):
     token = urgent.set(True)
     try:
@@ -136,9 +148,10 @@ def protected_read(coro):
             return asyncio.run(coro)
         try:
             return pool.loop.run_until_complete(coro)
-        except (TransportError, httpx.TransportError, ConnectionError, TimeoutError, asyncio.CancelledError):
+        except (Exception, asyncio.CancelledError) as error:
             # Retire a failed pool once. Only a new, independently admitted read may replace it.
-            pool.discard()
+            if connection_failed(error):
+                pool.discard()
             raise
     finally:
         urgent.reset(token)
