@@ -51,7 +51,8 @@ tag=${POLYSIA_RELEASE_TAG:-$(github 20 'Stable release lookup' release view --re
 case "$tag" in *[!0-9.v]*) fail 'Expected a stable tag such as v1.2.3.' ;; esac
 printf '%s\n' "$tag" | grep -Eq '^v(0|[1-9][0-9]{0,5})(\.(0|[1-9][0-9]{0,5})){2}$' ||
   fail 'Expected a stable tag such as v1.2.3.'
-report Check "Verifying $tag. To retry, export POLYSIA_RELEASE_TAG=$tag and repeat."
+report Check "Verifying $tag. For a retry, set this version first."
+printf 'export POLYSIA_RELEASE_TAG=%s\n' "$tag" >&2
 asset=$(github 20 'Release metadata lookup' api --hostname github.com "repos/PolySia-Systems/PolySia/releases/tags/$tag" --jq '
   select(.immutable == true and .draft == false and .prerelease == false and (.target_commitish | test("^[0-9a-f]{40}$")))
   | . as $release

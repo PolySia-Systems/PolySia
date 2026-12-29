@@ -536,6 +536,10 @@ interrupt("install")
                     calls = trace.read_text().splitlines()
                     self.assertFalse(list(root.glob("tmp.*")))
                     self.assertIn("Downloading the PolySia installer", result.stderr)
+                    if "api --hostname" in calls:
+                        self.assertEqual(result.stderr.splitlines().count("export POLYSIA_RELEASE_TAG=v0.2.19"), 1)
+                    else:
+                        self.assertNotIn("export POLYSIA_RELEASE_TAG=", result.stderr)
                     if overrides.keys() & {"CORRUPT", "TRANSFER_ERROR"}:
                         self.assertEqual(calls, [])
                         self.assertNotIn("Checking server requirements", result.stderr)

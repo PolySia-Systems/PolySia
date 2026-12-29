@@ -402,7 +402,7 @@ class OperatorContract(unittest.TestCase):
             compose.assert_not_called()
             self.assertEqual(out.getvalue(), "")
             self.assertIn("Unfinished", err.getvalue())
-            self.assertNotIn("Done", err.getvalue())
+            self.assertIn("Interrupted", err.getvalue())
             self.assertNotIn("✓", err.getvalue())
 
     def test_interactive_install_shares_safe_initializer_diagnostics_across_roles(self):
@@ -503,7 +503,8 @@ class OperatorContract(unittest.TestCase):
                 raise ops.InstallError("Verification failed.")
         self.assertIn(warning, stream.getvalue().splitlines())
         self.assertNotIn("\x1b[K", stream.getvalue())
-        self.assertNotIn("Done", stream.getvalue())
+        self.assertIn("Incomplete", stream.getvalue())
+        self.assertNotIn("✓", stream.getvalue())
         self.assertEqual(view.completed, [])
         # Acquisition failures have no workspace meter yet, but still identify
         # which phase failed before the caller reports the overall error.
@@ -552,16 +553,56 @@ class OperatorContract(unittest.TestCase):
                     if label in ("Partial", "Failed"):
                         self.assertIn(label, plain)
 
-    def test_resizing_a_live_phase_relinquishes_the_row(self):
+    def test_live_progress_reserves_space_once_and_repaints_without_clearing(self):
         stream = Console()
         with (redirect_stdout(stream), redirect_stderr(stream),
-              patch.dict(os.environ, {"TERM": "xterm", "COLUMNS": "80"}, clear=True)):
-            with ops.Terminal("example", install=True).phase("Private monitoring") as quiet_output:
+              patch.dict(os.environ, {"TERM": "xterm", "COLUMNS": "40", "LINES": "3"}, clear=True),
+              patch("ops.Thread") as timer, patch("ops.Event") as stop):
+            view = ops.Terminal("example", install=True)
+            view.workspace = True
+            with self.assertRaises(KeyboardInterrupt), view.phase("Private monitoring") as quiet_output:
                 with quiet_output():
-                    os.environ["COLUMNS"] = "40"
-                    offset = stream.tell()
-                self.assertEqual(stream.getvalue()[offset:], "\n")
-        self.assertNotIn("\x1b[K", stream.getvalue()[offset:])
+                    # Exercise two timer ticks without sleeping or depending on scheduling.
+                    stop.return_value.wait.side_effect = [False, False, True]
+                    timer.call_args.kwargs["target"]()
+                    active = stream.getvalue()
+                    self.assertTrue(active.startswith("\n\x1b[A"))
+                    self.assertEqual(active.count("\n"), 1)
+                    self.assertEqual(active.count("0/5 verified"), 3)
+                    self.assertNotIn("\x1b[K", active)
+                    raise KeyboardInterrupt
+        self.assertEqual(stream.getvalue().count("\x1b[K"), 1)
+        self.assertIn("Incomplete", stream.getvalue())
+        self.assertEqual(view.completed, [])
+
+    def test_live_progress_uses_actual_window_and_requires_room_below(self):
+        for width, height in ((40, 3), (40, 1), (26, 3), (0, 0)):
+            stream = Console()
+            with (self.subTest(width=width, height=height), redirect_stdout(stream), redirect_stderr(stream),
+                  patch.dict(os.environ, {"TERM": "xterm", "COLUMNS": "120", "LINES": "24"}, clear=True),
+                  patch.object(stream, "fileno", return_value=2),
+                  patch("ops.os.get_terminal_size", return_value=os.terminal_size((width, height)))):
+                view = ops.Terminal("example", install=True)
+                view.workspace = True
+                with view.phase("Private monitoring") as quiet_output, quiet_output():
+                    active = stream.getvalue()
+                    self.assertIn("0/5 verified", active)
+                    self.assertEqual("\x1b[A" in active, (width, height) == (40, 3))
+                    if width:
+                        plain = re.sub(r"\x1b\[[0-9;]*[mA]", "", active)
+                        self.assertTrue(all(len(row) < width for row in plain.splitlines()))
+
+    def test_resizing_a_live_phase_relinquishes_the_row(self):
+        for width, height in ((40, 24), (120, 24), (80, 8), (80, 1)):
+            stream = Console()
+            with (self.subTest(width=width, height=height), redirect_stdout(stream), redirect_stderr(stream),
+                  patch.dict(os.environ, {"TERM": "xterm", "COLUMNS": "80", "LINES": "24"}, clear=True)):
+                with ops.Terminal("example", install=True).phase("Private monitoring") as quiet_output:
+                    with quiet_output():
+                        os.environ.update(COLUMNS=str(width), LINES=str(height))
+                        offset = stream.tell()
+                    self.assertEqual(stream.getvalue()[offset:], "\n")
+                self.assertNotIn("\x1b[K", stream.getvalue()[offset:])
 
     def test_shutdown_review_keeps_its_own_line_on_a_shared_terminal(self):
         stream = Console()

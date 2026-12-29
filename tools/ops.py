@@ -94,8 +94,19 @@ def styled(stream):
     return "NO_COLOR" not in os.environ and stream.isatty() and interactive()
 
 
-def columns():
-    return max(16, min(78, shutil.get_terminal_size().columns - 2))
+def terminal_size():
+    # COLUMNS and LINES can outlive a resize. Progress owns only the stderr TTY.
+    if sys.stderr.isatty():
+        try:
+            return os.get_terminal_size(sys.stderr.fileno())
+        except (AttributeError, OSError):
+            pass
+    return shutil.get_terminal_size()
+
+
+def columns(size=None):
+    width = (size or terminal_size()).columns or 80
+    return max(16, min(78, width - 2))
 
 
 def present_text(stream, text):
@@ -180,28 +191,32 @@ class Terminal:
         done = Event()
         lock = Lock()
         meter = self.meter() if self.workspace else ""
-        live_width = None
+        live_size = None
 
         def update(*, begin=False):
-            nonlocal live_width
-            width = columns()
+            nonlocal live_size
+            size = terminal_size()
             elapsed = f"{monotonic()-started:.0f}s"
             right = f"{meter} {elapsed}" if meter else elapsed
-            rows = operator_rows(sys.stderr, title, label="Running", width=width, right=right)
-            if (begin or live_width == width) and len(rows) == 1:
-                live_width = width
-                print(("" if begin else "\r\033[K") + rows[0], end="", file=sys.stderr, flush=True)
-            else:
-                if live_width is not None:
-                    print(file=sys.stderr, flush=True)
-                    live_width = None
-                for row in rows:
-                    present_text(sys.stderr, row)
+            rows = operator_rows(sys.stderr, title, label="Running", width=columns(size), right=right)
+            if live_size is not None and (size != live_size or len(rows) != 1):
+                # After reflow, show a fresh reading without clearing the old row.
+                print(file=sys.stderr, flush=True)
+                live_size = None
+            if begin and size.columns and size.lines > 1 and len(rows) == 1:
+                live_size = size
+            if live_size is not None:
+                # Reserve the row below once. Overwrite the fixed-width line without flashing it blank.
+                prefix = "\n\033[A\r" if begin else "\r"
+                print(prefix + rows[0], end="", file=sys.stderr, flush=True)
+                return
+            for row in rows:
+                present_text(sys.stderr, row)
 
         @contextmanager
         def quiet_output():
             # Leave the terminal clear before a child can print diagnostics.
-            nonlocal live_width
+            nonlocal live_size
             if not self.install or not styled(sys.stderr):
                 yield
                 return
@@ -211,16 +226,16 @@ class Terminal:
                 yield
             finally:
                 with lock:
-                    if live_width is not None:
-                        end = "\r\033[K" if columns() == live_width else "\n"
+                    if live_size is not None:
+                        end = "\r\033[K" if terminal_size() == live_size else "\n"
                         print(end, end="", file=sys.stderr, flush=True)
-                        live_width = None
+                        live_size = None
 
         def progress():
             next_log = started + 5
             while not done.wait(1):
                 with lock:
-                    if live_width is not None or monotonic() >= next_log:
+                    if live_size is not None or monotonic() >= next_log:
                         update()
                         next_log = monotonic() + 30
 
