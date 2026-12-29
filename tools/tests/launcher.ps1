@@ -4,30 +4,49 @@ $ErrorActionPreference = 'Stop'
 $installationId = 'a' * 32
 $projectName = 'polysia-launcher-qa'
 function Read-Choice { return $global:answers.Dequeue() }
+function Show-ConnectionDialog {
+    param([string] $Message, $Actions)
+    $choice = Read-Choice
+    if (!$Actions.Contains($choice)) { throw 'Unexpected action' }
+    if ($Actions.Contains('OK') -and $Actions.Contains('Yes')) { throw 'Signing during sign-in' }
+    if ($Actions.Contains('Yes') -and $Actions.Keys[0] -eq 'Yes') { throw 'Default signing action' }
+    return $choice
+}
 class Desktop {
-    static [string] GetFolderPath([string] $name) { return [IO.Path]::GetTempPath() }
+    static [string] GetFolderPath([string] $name) { return $global:fixtureDesktop }
 }
 class Prompt {
     static [string] Show([string] $a, [string] $b, [string] $c, [string] $d, [string] $e) { return (Read-Choice) }
     static [string] Show([string] $a, [string] $b, [string] $c) { return (Read-Choice) }
-    static [string] Show([string] $a, [string] $b) { return (Read-Choice) }
+    static [string] Show([string] $a, [string] $b) {
+        if ($b -eq 'PolySia connection unavailable') {
+            $global:launchEvents.Add($a)
+            return 'OK'
+        }
+        return (Read-Choice)
+    }
 }
 class Health {
     [bool] $AllowAutoRedirect
     [object] $Proxy
     [int] $Timeout
     static [Health] Create([string] $url) {
-        if ($url -ne 'http://127.0.0.1:19821/health') { throw 'Wrong origin' }
+        if ($url -ne "http://127.0.0.1:$global:fixturePort/health") { throw 'Wrong origin' }
         return [Health]::new()
     }
     [object] GetResponse() { return (Read-Health) }
 }
 function Read-Health {
     if ($global:recover) { $global:recover = $false; throw 'Stopped' }
-    $response = [pscustomobject]@{StatusCode=200; Headers=@{'X-PolySia-Installation'=$installationId}}
+    $status = if ($global:limited) { 503 } else { 200 }
+    $response = [pscustomobject]@{StatusCode=$status; Headers=@{'X-PolySia-Installation'=$installationId}}
+    if ($global:changed -and $global:launchEvents.Contains('open http://127.0.0.1:19821/')) {
+        $response.Headers['X-PolySia-Installation'] = 'c' * 32
+    }
     $response | Add-Member ScriptMethod Dispose {}
     $response | Add-Member ScriptMethod GetResponseStream {
-        $json = @{application='polysia'; environment=$projectName; ready=$true; core_ready=$true
+        $json = @{application='polysia'; environment=$projectName; ready=(!$global:limited); core_ready=$true
+            error="matching_unavailable"; matching="unavailable"
             live_enabled=$false; mode='shadow'; release=@{source_revision='b' * 40}} | ConvertTo-Json
         return [IO.MemoryStream]::new([Text.Encoding]::UTF8.GetBytes($json))
     }
@@ -37,6 +56,7 @@ function Add-Type {}
 function Get-Command { return @{Source='Receive-Remote'} }
 function Get-NetTCPConnection {
     param($State, $LocalAddress, $LocalPort, $ErrorAction)
+    if ($global:busy) { return @{OwningProcess=111} }
     if ($LocalAddress) { return @{OwningProcess=731} }
 }
 function Start-Process {
@@ -61,8 +81,16 @@ function Receive-Remote {
 function New-Object {
     $shell = [pscustomobject]@{}
     $shell | Add-Member ScriptMethod CreateShortcut {
-        $link = [pscustomobject]@{TargetPath=''; Arguments=''}
-        $link | Add-Member ScriptMethod Save { $global:launchEvents.Add("shortcut " + $this.Arguments) }
+        param($Path)
+        if ([IO.File]::Exists($Path)) {
+            $global:launchEvents.Add('inspect')
+            return (ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($Path)))
+        }
+        $link = [pscustomobject]@{Path=$Path; TargetPath=''; Arguments=''}
+        $link | Add-Member ScriptMethod Save {
+            $global:launchEvents.Add("shortcut " + $this.Arguments)
+            [IO.File]::WriteAllText($this.Path, (ConvertTo-Json -InputObject $this))
+        }
         return $link
     }
     return $shell
@@ -70,25 +98,69 @@ function New-Object {
 function Check-Launch {
     param([string] $Directory, [string] $Mode)
     $global:launchEvents = [Collections.Generic.List[string]]::new()
-    $global:recover = $Mode -eq 'recover'
+    $global:recover = $Mode -in 'recover','decline'
+    $global:busy = $Mode -eq 'busy'
+    $global:limited = $Mode -eq 'limited'
+    $global:changed = $Mode -eq 'changed'
     $global:answers = [Collections.Queue]::new()
-    if ($global:recover) { $global:answers.Enqueue('Yes') }
-    foreach ($answer in 'OK','Yes','OK','Cancel') { $global:answers.Enqueue($answer) }
+    $choices = switch ($Mode) {
+        'recover' { 'Yes','OK','Yes','Yes','OK','Cancel' }
+        'decline' { 'No' }
+        'open'    { 'OK','Yes','Yes','OK','Cancel' }
+        'repeat'  { 'Cancel' }
+        'retry'   { 'Retry','OK','Retry','Cancel' }
+        'changed' { 'Retry' }
+        'limited' { 'OK','Yes','Yes','OK','Cancel' }
+        'cancel'  { 'OK','Yes','No','Cancel' }
+        'close'   { 'Cancel' }
+    }
+    foreach ($answer in $choices) { $global:answers.Enqueue($answer) }
     $params = @{Server='fixture'; Project=$projectName; Port=19821; Installation=$installationId}
     if ($Directory) { $params.ReleaseDirectory = $Directory }
-    if ($Mode -eq 'verify') { $params.VerifyOnly = $true }
-    if ($Mode -eq 'open') { $params.CreateShortcut = $true }
+    if ($Mode -in 'verify','busy') { $params.VerifyOnly = $true }
+    if ($Mode -in 'open','repeat','alias','unrelated','unreadable') {
+        $params.Remove('Installation')
+        $params.CreateShortcut = $true
+        if ($Mode -eq 'alias') { $params.Server = 'other' }
+    }
+    if ($Mode -in 'default','last-pair','last','overflow') {
+        if ($Mode -eq 'default') { $params.Remove('Port') }
+        elseif ($Mode -eq 'last-pair') { $params.Port = 65534 }
+        else { $params.Port = 65535 }
+        $params.Monitoring = $Mode -ne 'last'
+        $params.VerifyOnly = $Mode -ne 'overflow'
+    }
+    $global:fixturePort = if ($params.Port) { $params.Port } else { 18765 }
     if ($Mode -eq 'wrong') { $params.Installation = 'c' * 32; $params.VerifyOnly = $true }
     try {
         & $Launcher @params | Out-Null
-        if ($Mode -in 'invalid','wrong') { throw 'Accepted rejected input' }
+        if ($Mode -in 'invalid','wrong','busy') { throw 'Accepted rejected input' }
     } catch {
-        if ($Mode -notin 'invalid','wrong' -or $_.Exception.Message -eq 'Accepted rejected input') { throw }
+        if ($Mode -notin 'invalid','wrong','busy' -or $_.Exception.Message -eq 'Accepted rejected input') { throw }
     }
+    if ($global:answers.Count) { throw "Unused choices for $Mode" }
     [pscustomobject]@{directory=$Directory; mode=$Mode; events=$global:launchEvents}
 }
 $results = foreach ($directory in '', '/home/operator/release') {
-    foreach ($mode in 'verify','open','recover','wrong') { Check-Launch $directory $mode }
+    $global:fixtureDesktop = Join-Path (Split-Path -Parent $Launcher) ([guid]::NewGuid().ToString())
+    [void][IO.Directory]::CreateDirectory($global:fixtureDesktop)
+    $path = Join-Path $global:fixtureDesktop "PolySia $projectName aaaaaaaa.lnk"
+    Check-Launch $directory 'open'
+    $saved = [IO.File]::ReadAllText($path)
+    foreach ($mode in 'repeat','alias','unrelated','unreadable') {
+        if ($mode -eq 'unrelated') {
+            $other = ConvertFrom-Json -InputObject $saved
+            $other.TargetPath = 'unrelated.exe'
+            [IO.File]::WriteAllText($path, (ConvertTo-Json -InputObject $other))
+        }
+        if ($mode -eq 'unreadable') { [IO.File]::WriteAllText($path, 'unreadable') }
+        $before = [IO.File]::ReadAllText($path)
+        Check-Launch $directory $mode
+        if ([IO.File]::ReadAllText($path) -cne $before) { throw 'Replaced existing shortcut' }
+    }
+    if ([IO.Directory]::GetFiles($global:fixtureDesktop).Length -ne 1) { throw 'Unexpected desktop file' }
+    foreach ($mode in 'verify','recover','wrong','busy','decline','retry','changed','limited','cancel','close') { Check-Launch $directory $mode }
 }
+foreach ($mode in 'default','last-pair','last','overflow') { $results += Check-Launch '' $mode }
 $results += Check-Launch '/tmp/../other' 'invalid'
 ConvertTo-Json -InputObject $results -Depth 4 -Compress

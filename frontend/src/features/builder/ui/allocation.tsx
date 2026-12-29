@@ -110,9 +110,9 @@ function Plan({ saved, drafts, reviewAccount }: Props) {
           </p>
           {s.live && (
             <p>
-              In the PolySia private connection window choose Yes to prepare a signing offer. Match
-              the workspace, wallet, market and limits. Use the hidden prompt there for the signing
-              key. Return here to review the offer before confirming.
+              In the private window, choose Advanced: Prepare signing offer and confirm only with
+              separate approval. Match the workspace, wallet, market and limits. Use the hidden
+              prompt there for the signing key. Return here to review the offer before confirming.
             </p>
           )}
         </div>

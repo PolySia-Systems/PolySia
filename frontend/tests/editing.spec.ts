@@ -2334,7 +2334,18 @@ test("the signed-in overview keeps only the selected grant when an older positio
   await page.setViewportSize({ width: 640, height: 360 })
   await page.goto("/")
   await page.addStyleTag({ content: "html { font-size: 200% !important }" })
-  await page.getByLabel("One-time owner code").fill("a".repeat(16))
+  await page.route(
+    "**/api/sign-in",
+    (r) => r.fulfill({ status: 403, headers: { "X-PolySia-Installation": installation } }),
+    { times: 1 }
+  )
+  const code = page.getByLabel("One-time owner code")
+  await expect(page.getByText(installation.slice(-8), { exact: true })).toBeVisible()
+  await code.fill("c".repeat(16))
+  await button(page, "Sign in").press("Enter")
+  await expect(page.getByRole("alert")).toContainText("New sign-in")
+  await expect(code).toHaveValue("")
+  await code.fill("a".repeat(16))
   await button(page, "Sign in").press("Enter")
   const overview = page.getByRole("region", { name: "Owner overview" })
   const warning = overview.getByRole("region", { name: "Order requiring attention" })

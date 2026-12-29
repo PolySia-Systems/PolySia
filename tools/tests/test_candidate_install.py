@@ -1,15 +1,18 @@
 """Verify the candidate handoff and bound image without using a real workspace."""
 
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
 import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import ANY, MagicMock, patch
 from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -59,6 +62,12 @@ class CandidateHandoff(unittest.TestCase):
         for target in ("ops.check_host", "workspace.local_docker", "workspace.claim"):
             mocked(target)
         self.load = mocked("subprocess.run", return_value=subprocess.CompletedProcess([], 0))
+        def selected(*args, **kwargs):
+            # Record image load, child launches and status in one ordered command history.
+            process = MagicMock()
+            process.__enter__.return_value.wait.return_value = self.load(*args, **kwargs).returncode
+            return process
+        mocked("subprocess.Popen", side_effect=selected)
         self.inspect = mocked("workspace.inspect", return_value={"Id":IMAGE})
         self.verify = mocked("workspace.verify_image")
 
@@ -68,11 +77,15 @@ class CandidateHandoff(unittest.TestCase):
         return "sha256:" + supply.digest(self.proof)["sha256"]
 
     def install(self):
-        return supply.install_candidate(self.bundle, self.proof, self.proof_digest, self.destination)
+        return supply.install_candidate(self.bundle, self.proof, self.proof_digest, self.destination, PROJECT, "19200")
 
     def test_select_and_repeat_the_exact_candidate_without_loading_twice(self):
         self.inspect.side_effect = [subprocess.CalledProcessError(1, ["docker"]), {"Id":IMAGE}]
-        self.assertEqual(self.install(), 0)
+        with redirect_stdout(StringIO()) as out:
+            self.assertEqual(self.install(), 0)
+        self.assertIn(f".\\tools\\connect.ps1 -CreateShortcut -Project {PROJECT} -Port 19200 "
+                      f"-ReleaseDirectory {self.destination}", out.getvalue().splitlines())
+        self.assertNotIn("Updater", out.getvalue())
         self.assertEqual(self.destination.joinpath("polysia/release.txt").read_text(), REVISION)
         self.assertEqual(self.load.call_args_list[0].args[0][:3], ["docker","image","load"])
         command = [sys.executable, "-B", str(self.destination/"tools/ops.py"), "install", "--image-id", IMAGE]
@@ -93,6 +106,21 @@ class CandidateHandoff(unittest.TestCase):
         self.assertEqual(self.install(), 0)
         self.assertEqual(self.load.call_count, 3)
         self.assertEqual(self.load.call_args_list[1].args[0], self.load.call_args_list[2].args[0])
+
+    def test_foreground_interrupt_preserves_each_route_without_completing_setup(self):
+        self.published_fixture()
+        for install, repair in ((self.install, "approved archives"), (self.published_install, "POLYSIA_RELEASE_TAG=v0.2.19")):
+            for replies in ([-2], [KeyboardInterrupt, 130], [KeyboardInterrupt, subprocess.TimeoutExpired([], 5)]):
+                with patch("subprocess.Popen") as launch, redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err:
+                    child = launch.return_value.__enter__.return_value
+                    child.wait.side_effect = replies
+                    self.assertEqual(install(), 130)
+                    self.assertIn(repair, err.getvalue())
+                    self.assertEqual(out.getvalue(), "")
+                    self.assertEqual(err.getvalue().count("Interrupted"), 0 if replies[-1] == 130 else 1)
+                    self.assertEqual(child.kill.called, isinstance(replies[-1], subprocess.TimeoutExpired))
+        self.enable.assert_not_called()
+        self.assertFalse(json.loads((self.host/PROJECT/"published-install.json").read_bytes())["complete"])
 
     def test_wrong_receipt_or_archive_fails_before_docker_or_source_selection(self):
         correct = self.proof_digest
@@ -279,6 +307,62 @@ class CandidateHandoff(unittest.TestCase):
         self.check_child(target, "status")
         self.assertEqual((self.load.call_count, self.enable.call_count), (4, 2))
 
+    def test_published_ready_requires_updater_and_completion_record(self):
+        import release_update
+        target = self.published_fixture()
+        marker = self.host/PROJECT/"published-install.json"
+        self.enable.side_effect = [ops.InstallError("Update service unavailable."), 0, 0]
+        with redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err:
+            self.assertEqual(self.published_install(), 1)
+            self.assertFalse(json.loads(marker.read_bytes())["complete"])
+            with patch.object(release_update, "write_json", side_effect=OSError("private marker detail")):
+                self.assertEqual(self.published_install(), 1)
+            self.assertFalse(json.loads(marker.read_bytes())["complete"])
+            combined = out.getvalue() + err.getvalue()
+            self.assertEqual(combined.count("Partial"), 2)
+            self.assertIn("POLYSIA_RELEASE_TAG=v0.2.19", combined)
+            for value in ("Ready", "connect.ps1", "private marker detail"):
+                self.assertNotIn(value, combined)
+            self.assertEqual(self.published_install(), 0)
+            self.assertTrue(json.loads(marker.read_bytes())["complete"])
+            self.assertEqual(out.getvalue().count("Ready"), 1)
+            self.assertIn(f".\\tools\\connect.ps1 -CreateShortcut -Project {PROJECT}", out.getvalue().splitlines())
+        self.load.return_value = subprocess.CompletedProcess([], 1)
+        with redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err:
+            self.assertEqual(self.published_install(), 1)
+            self.check_child(target, "status")
+            self.assertIn("Already installed", err.getvalue())
+            self.assertNotIn("Ready", out.getvalue())
+            self.assertNotIn("/5", err.getvalue())
+        self.assertEqual(self.enable.call_count, 3)
+
+    def test_visible_completion_after_failed_sync_needs_durable_confirmation_without_restart(self):
+        import release_update
+        target = self.published_fixture()
+        marker = self.host/PROJECT/"published-install.json"
+        sync = release_update.sync_directory
+
+        def fail_after_rename(directory):
+            if json.loads(marker.read_bytes())["complete"]:
+                raise OSError("private storage detail")
+            sync(directory)
+
+        with (patch.object(release_update, "sync_directory", side_effect=fail_after_rename),
+              redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err):
+            self.assertEqual(self.published_install(), 1)
+            self.assertTrue(json.loads(marker.read_bytes())["complete"])
+            self.assertEqual(self.published_install(), 1)
+            self.assertEqual(err.getvalue().count("Partial"), 2)
+            self.assertNotIn("Already installed", err.getvalue())
+            self.assertNotIn("private storage detail", err.getvalue())
+            self.assertEqual(out.getvalue(), "")
+            self.assertEqual(self.load.call_count, 1)
+        with patch.object(release_update, "sync_directory", wraps=sync) as confirmed:
+            self.assertEqual(self.published_install(), 0)
+            confirmed.assert_called_once_with(marker.parent)
+        self.check_child(target, "status")
+        self.enable.assert_called_once_with(PROJECT, "18765", target)
+
     def test_published_rejects_untrusted_bootstrap_before_installation(self):
         target = self.published_fixture()
         with (self.root/"source.tar").open("ab") as archive:
@@ -343,6 +427,7 @@ class BootstrapContract(unittest.TestCase):
         # GitHub responses are controlled; this does not prove a real attestation.
         readme = (ops.ROOT/"README.md").read_text().split("### Install an official release", 1)[1]
         shell = readme.split("```sh\n", 1)[1].split("```", 1)[0]
+        self.assertEqual(len(shell.strip().splitlines()), 1)
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             tools = root/"tools"
@@ -353,10 +438,60 @@ class BootstrapContract(unittest.TestCase):
             with tarfile.open(archive, "w") as stream:
                 stream.add(tools, arcname="tools")
             trace = root/"trace"
+            # Exercise the documented integrity pin and the real preflight offline.
+            for name, body in {
+                "id": 'echo "${UID_FIXTURE:-0}"',
+                "uname": 'if [ "$1" = -m ]; then echo x86_64; else echo Linux; fi',
+                "systemctl": 'exit 0',
+                "docker": 'test "$*" = "compose version" && test -z "$NO_COMPOSE"',
+            }.items():
+                command = root/name
+                command.write_text("#!/bin/sh\n" + body + "\n")
+                command.chmod(0o700)
+            fixture = f"#!{sys.executable}\n" + '''import os, signal, sys
+
+def interrupt(stage):
+    if os.getenv("INTERRUPT_STAGE") != stage:
+        return
+    # Only signal the isolated foreground group created by this test.
+    group = int(os.environ["FIXTURE_GROUP"])
+    if group != os.getsid(0) or group != os.getpgrp():
+        sys.exit("Command left the foreground process group")
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+    os.killpg(group, signal.SIGINT)
+'''
+            curl = root/"curl"
+            curl.write_text(fixture + '''from pathlib import Path
+if sys.argv[1:8] != ["-qfs", "--max-time", "30", "--max-filesize", "32768",
+                     "https://raw.githubusercontent.com/PolySia-Systems/PolySia/main/tools/install.sh", "-o"]:
+    sys.exit(1)
+path = Path(sys.argv[8])
+path.write_bytes(Path(os.environ["INSTALLER"]).read_bytes())
+interrupt("installer")
+if os.getenv("TRANSFER_ERROR"):
+    sys.exit(28)
+if os.getenv("CORRUPT"):
+    path.write_text('echo executed >> "$TRACE"; exit 0')
+''')
             gh = root/"gh"
-            gh.write_text(f"#!{sys.executable}\n" + '''import os, shutil, sys
+            gh.write_text(fixture + '''import shutil
 from pathlib import Path
 args = sys.argv[1:]
+if args[:2] == ["auth", "status"]:
+    if "--help" in args:
+        for flag in ("--active", "--no-refresh"):
+            if os.getenv("MISSING_FLAG") != flag:
+                print(flag)
+        sys.exit(0)
+    if "--no-refresh" not in args or os.getenv("GH_PROMPT_DISABLED") != "1":
+        sys.exit(2)
+    if "--hostname" not in args or args[args.index("--hostname")+1] != "github.com" or os.getenv("NO_AUTH"):
+        sys.exit(1)
+    sys.exit(int(bool(os.getenv("STALE_SECONDARY")) and "--active" not in args))
+if args[-1] == "--help":
+    # gh 2.46 returns zero and prints the parent's usage for unknown subcommands.
+    print("gh release", "<command>" if os.getenv("OLD_GH") else args[1], "[flags]")
+    sys.exit(0)
 with open(os.environ["TRACE"], "a") as out:
     out.write(" ".join(args[:2]) + "\\n")
 if args[:2] == ["release", "view"]:
@@ -364,41 +499,99 @@ if args[:2] == ["release", "view"]:
 elif args[0] == "api":
     print(os.environ["ASSET"])
 elif args[:2] == ["release", "download"]:
+    if os.getenv("TIMEOUT"):
+        print("PRIVATE-GITHUB-MARKER", file=sys.stderr)
+        sys.exit(124)
     work = Path(args[args.index("--dir")+1])
     shutil.copyfile(os.environ["ARCHIVE"], work/"source.tar")
     Path(os.environ["WORK"]).write_text(str(work))
+    interrupt("download")
 elif args[:2] == ["release", "verify-asset"] and os.getenv("DENY"):
     sys.exit(1)
 ''')
             python = root/"python3"
-            python.write_text(f"#!{sys.executable}\n" + """import json, os, sys
+            python.write_text(fixture + """import json
+if sys.argv[1:4] == ["-I", "-S", "-c"]:
+    sys.exit(int(bool(os.getenv("OLD_PYTHON"))))
 with open(os.environ["TRACE"], "a") as out:
     print("python " + json.dumps(sys.argv[1:]), file=out)
+interrupt("install")
 """)
             work = root / "work"
-            for program in (gh, python):
+            for program in (curl, gh, python):
                 program.chmod(0o700)
             valid = "v0.2.19\t" + str(archive.stat().st_size) + "\tsha256:" + supply.digest(archive)["sha256"]
-            env = dict(os.environ, PATH=str(root)+os.pathsep+os.environ["PATH"], TRACE=str(trace),
+            env = dict(os.environ, PATH=str(root)+os.pathsep+os.environ["PATH"], TRACE=str(trace), INTERRUPT_STAGE="",
+                       INSTALLER=str(ops.ROOT/"tools/install.sh"), TMPDIR=str(root),
                        WORK=str(work), ARCHIVE=str(archive), ASSET=valid, POLYSIA_RELEASE_TAG="v0.2.19")
             for overrides in ({}, {"POLYSIA_RELEASE_TAG": ""}, {"ASSET": ""}, {"POLYSIA_RELEASE_TAG": "v0.2.19\nother"},
-                              {"ASSET": valid[:-64]+"a"*64}, {"DENY": "1"}):
+                              {"ASSET": valid[:-64]+"a"*64}, {"DENY": "1"}, {"CORRUPT": "1"}, {"TRANSFER_ERROR": "1"},
+                              {"UID_FIXTURE": "1000"}, {"NO_COMPOSE": "1"}, {"OLD_GH": "1"},
+                              {"OLD_PYTHON": "1"}, {"NO_AUTH": "1"}, {"TIMEOUT": "1"},
+                              {"STALE_SECONDARY": "1"}, {"MISSING_FLAG": "--active"}, {"MISSING_FLAG": "--no-refresh"}):
                 with self.subTest(overrides=overrides):
                     trace.write_text("")
                     result = subprocess.run(["sh", "-c", shell], env=dict(env, **overrides),
                                             capture_output=True, text=True, timeout=15)
                     calls = trace.read_text().splitlines()
-                    if not overrides or overrides == {"POLYSIA_RELEASE_TAG": ""}:
+                    self.assertFalse(list(root.glob("tmp.*")))
+                    self.assertIn("Downloading the PolySia installer", result.stderr)
+                    if overrides.keys() & {"CORRUPT", "TRANSFER_ERROR"}:
+                        self.assertEqual(calls, [])
+                        self.assertNotIn("Checking server requirements", result.stderr)
+                        self.assertEqual(result.stderr.count("Failed"), 1)
+                        self.assertIn("checksum" if "CORRUPT" in overrides else "GitHub access", result.stderr)
+                    if "TIMEOUT" in overrides:
+                        self.assertIn("Source download timed out", result.stderr)
+                        self.assertNotIn("PRIVATE-GITHUB-MARKER", result.stdout + result.stderr)
+                        self.assertEqual(calls[-1], "release download")
+                    if "MISSING_FLAG" in overrides:
+                        self.assertIn("Upgrade GitHub CLI", result.stderr)
+                        self.assertIn(overrides["MISSING_FLAG"], result.stderr)
+                    if overrides.keys() & {"UID_FIXTURE", "NO_COMPOSE", "OLD_GH", "OLD_PYTHON", "NO_AUTH", "MISSING_FLAG"}:
+                        self.assertEqual(calls, [])
+                    if not overrides or overrides == {"POLYSIA_RELEASE_TAG": ""} or "STALE_SECONDARY" in overrides:
                         self.assertEqual(result.returncode, 0, result.stderr)
                         directory = Path(work.read_text())
                         expected = ["-B", str(directory/"tools/ops.py"), "install", "--published",
                                     "v0.2.19", str(directory/"source.tar")]
-                        self.assertEqual(calls, (["release view"] if overrides else []) +
+                        self.assertEqual(calls, (["release view"] if "POLYSIA_RELEASE_TAG" in overrides else []) +
                                          ["api --hostname", "release verify", "release download",
                                           "release verify-asset", "python " + json.dumps(expected)])
                     else:
                         self.assertNotEqual(result.returncode, 0)
                         self.assertFalse(any(c.startswith("python ") for c in calls))
+
+            # A background runner can ignore SIGINT. A new session isolates the
+            # group but only the child should restore terminal signal handling.
+            foreground = """import os, signal, sys
+signal.signal(signal.SIGINT, signal.SIG_DFL)
+signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGINT})
+os.environ["FIXTURE_GROUP"] = str(os.getpid())
+os.execvp(sys.argv[1], sys.argv[1:])
+"""
+            for interpreter, stage in (("sh", "installer"), ("bash", "installer"), ("sh", "download"), ("sh", "install")):
+                with self.subTest(shell=interpreter, interrupt=stage):
+                    trace.write_text("")
+                    result = subprocess.run([sys.executable, "-c", foreground, interpreter, "-c", shell],
+                                            env=dict(env, INTERRUPT_STAGE=stage), start_new_session=True,
+                                            capture_output=True, text=True, timeout=15)
+                    self.assertIn(result.returncode, (130, -signal.SIGINT), result.stderr)
+                    self.assertFalse(list(root.glob("tmp.*")))
+                    self.assertNotIn("Failed", result.stderr)
+                    calls = trace.read_text().splitlines()
+                    if stage == "installer":
+                        self.assertEqual(calls, [])
+                        self.assertNotIn("Checking server requirements", result.stderr)
+                        self.assertEqual(result.stderr.count("Interrupted"), 1)
+                        self.assertIn("Repeat Quick Install", result.stderr)
+                    elif stage == "download":
+                        self.assertEqual(calls[-1], "release download")
+                        self.assertEqual(result.stderr.count("Interrupted"), 1)
+                    else:
+                        self.assertTrue(calls[-1].startswith("python "))
+                        # The silent Python stand-in owns the result after handoff.
+                        self.assertNotIn("Interrupted", result.stderr)
 
 
 class ExactInstallImage(unittest.TestCase):
@@ -410,7 +603,7 @@ class ExactInstallImage(unittest.TestCase):
             self.assertEqual(ops.setup(PROJECT, install=True, image_id=IMAGE), (REVISION, IMAGE, False))
             verify.assert_called_once_with(IMAGE, REVISION)
             docker.assert_called_once_with("image", "tag", IMAGE, PROJECT + "-app:latest")
-            application.assert_called_once_with(PROJECT, IMAGE)
+            application.assert_called_once_with(PROJECT, IMAGE, quiet=True, stderr=ANY)
             self.assertNotIn("build", [call.args[1] for call in compose.call_args_list])
 
     def test_foreign_tag_or_missing_verified_image_never_builds(self):
@@ -463,7 +656,7 @@ class ExactInstallImage(unittest.TestCase):
                     patch("ops.application") as application:
                 if empty == "t":
                     self.assertEqual(ops.setup(PROJECT, install=True, image_id=IMAGE), (REVISION, IMAGE, False))
-                    application.assert_called_once_with(PROJECT, IMAGE)
+                    application.assert_called_once_with(PROJECT, IMAGE, quiet=True, stderr=ANY)
                     self.assertEqual(compose.call_args.args[-2:], ("-f", "/docker-entrypoint-initdb.d/001-owner.sql"))
                 else:
                     with self.assertRaisesRegex(ops.InstallError, "existing database objects"):
@@ -525,11 +718,12 @@ class PrivateLauncherContract(unittest.TestCase):
     def test_explicit_release_path_is_used_by_every_remote_host_operation(self):
         import re
         script = (ops.ROOT / "tools/connect.ps1").read_text(encoding="utf-8")
-        # Replace only the three static Windows/HTTP APIs. The receiver shadows process
-        # and SSH commands in a fresh PowerShell process with no external executables.
+        # The receiver supplies the native dialog and Windows/HTTP APIs, and shadows
+        # process and SSH commands in a fresh shell with no external executables.
         with tempfile.TemporaryDirectory() as directory:
             copy = Path(directory) / "connect.ps1"
             copy.write_text(script.replace("[Net.HttpWebRequest]", "[Health]")
+                            .replace("function Show-ConnectionDialog {", "function Unused-NativeDialog {")
                             .replace("[Windows.Forms.MessageBox]", "[Prompt]")
                             .replace("[Environment]::GetFolderPath", "[Desktop]::GetFolderPath"), encoding="utf-8")
             receiver = Path(__file__).with_name("launcher.ps1")
@@ -538,36 +732,65 @@ class PrivateLauncherContract(unittest.TestCase):
                                     capture_output=True, timeout=30)
             self.assertEqual(result.returncode, 0, result.stderr)
             records = json.loads(result.stdout)
+        ports = {"default": 18765, "last-pair": 65534, "last": 65535, "overflow": 65535}
+        conflicts = ("alias", "unrelated", "unreadable")
         self.assertCountEqual([(r["directory"], r["mode"]) for r in records],
                               [(d, m) for d in ("", "/home/operator/release")
-                               for m in ("verify", "open", "recover", "wrong")] + [("/tmp/../other", "invalid")])
+                               for m in ("verify", "open", "repeat", *conflicts, "recover", "wrong", "busy", "decline",
+                                         "retry", "changed", "limited", "cancel", "close")]
+                              + [("", m) for m in ports] + [("/tmp/../other", "invalid")])
         target = "a"*32
         project = "polysia-launcher-qa"
-        env = f"POLYSIA_PROJECT={project} POLYSIA_PORT=19821"
         for record in records:
             directory, mode, events = record["directory"], record["mode"], record["events"]
             with self.subTest(directory=directory, mode=mode):
-                if mode == "invalid":
+                self.assertNotIn("0123456789abcdef", str(events))
+                self.assertNotIn(":65536", str(events))
+                if mode in ("invalid", "busy"):
                     self.assertEqual(events, [])
                     continue
-                self.assertTrue(events[0].endswith(" -L 127.0.0.1:19821:127.0.0.1:19821 fixture"))
+                if mode == "overflow":
+                    self.assertEqual(len(events), 1)
+                    self.assertIn("Omit -Monitoring", events[0])
+                    continue
+                port = ports.get(mode, 19821)
+                env = f"POLYSIA_PROJECT={project} POLYSIA_PORT={port}"
+                forward = f" -L 127.0.0.1:{port}:127.0.0.1:{port}"
+                if mode in ("default", "last-pair"):
+                    forward += f" -L 127.0.0.1:{port+1}:127.0.0.1:{port+1}"
+                alias = "other" if mode == "alias" else "fixture"
+                self.assertTrue(events[0].endswith(forward + " " + alias))
                 self.assertEqual(events[-1], "closed")
+                if mode in conflicts:
+                    self.assertEqual(len(events), 4)
+                    self.assertEqual(events[1], "inspect")
+                    self.assertIn(f"PolySia {project} aaaaaaaa.lnk", events[-2])
+                    self.assertIn("off the desktop", events[-2])
+                    self.assertIn("-CreateShortcut", events[-2])
+                    continue
                 operator = (directory or f"/opt/{project}/current") + "/tools/ops.py"
                 expected = []
                 if mode == "open":
                     suffix = f" -Server fixture -Project {project} -Port 19821 -Installation {target}"
                     if directory:
                         suffix += " -ReleaseDirectory " + directory
-                    self.assertTrue(events[1].startswith("shortcut ") and events[1].endswith(suffix))
+                    self.assertEqual(events[1], f'shortcut -NoProfile -WindowStyle Hidden -File "{copy}"' + suffix)
                     expected.append(events[1])
+                if mode == "repeat":
+                    expected.append("inspect")
                 if mode == "recover":
                     expected.append(f"{env} python3 -B {operator} start --installation {target}")
-                if mode != "wrong":
-                    expected.append(f"env {env} python3 -B {operator} observe {target}")
+                observe = f"env {env} python3 -B {operator} observe {target}"
+                if mode == "verify" or mode in ports:
+                    expected.append(observe)
+                elif mode not in ("wrong", "decline"):
+                    expected.extend([observe, f"docker exec {project}-app-1 python -m polysia.api.owner issue",
+                                     "open http://127.0.0.1:19821/"] * (3 if mode == "retry" else 1))
                 if mode in ("open", "recover"):
-                    expected.extend([f"docker exec {project}-app-1 python -m polysia.api.owner issue",
-                                     "open http://127.0.0.1:19821/",
-                                     f"env {env} python3 -B {operator} execution guide {target} {'b'*40} shadow"])
+                    expected.append(f"env {env} python3 -B {operator} execution guide {target} {'b'*40} shadow")
+                if mode == "changed":
+                    self.assertIn("Stop and verify", events[-2])
+                    expected.append(events[-2])
                 self.assertEqual([e.split(" fixture ", 1)[1] if e.startswith("Receive-Remote ") else e
                                   for e in events[1:-1]], expected)
         pattern = re.search(r"\[ValidatePattern\('([^']+)'\)\]\s*\[string\] \$ReleaseDirectory", script)[1]

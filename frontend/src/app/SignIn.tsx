@@ -48,8 +48,8 @@ export function SignIn({ target }: { target: string }) {
           }}
         >
           <p>
-            Match the workspace number in your private connection window. The owner code expires in
-            two minutes.
+            Compare the last eight characters with your private connection window. Stop if they
+            differ. The owner code expires in two minutes.
           </p>
           <InputField
             label="One-time owner code"
@@ -62,7 +62,8 @@ export function SignIn({ target }: { target: string }) {
           />
           {failed && (
             <p role="alert" className="text-warning">
-              Sign-in failed. Reopen the private connection for a new code and check the number.
+              Sign-in failed. Choose New sign-in in the private window for a fresh code. Check the
+              workspace again before retrying.
             </p>
           )}
           <Button type="submit" disabled={pending}>

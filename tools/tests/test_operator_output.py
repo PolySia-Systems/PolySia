@@ -1,6 +1,6 @@
 """Exercise the host entry point separately from the locked application interpreter."""
 
-from contextlib import redirect_stdout, redirect_stderr
+from contextlib import contextmanager, nullcontext, redirect_stdout, redirect_stderr
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from io import StringIO
 import json
@@ -8,9 +8,10 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+from tempfile import TemporaryFile
 from threading import Thread
 import unittest
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import ops
@@ -25,6 +26,25 @@ class Terminal(StringIO):
 
     def isatty(self):
         return True
+
+
+class Console(Terminal):
+    encoding = "utf-8"
+
+
+@contextmanager
+def child_output():
+    # redirect_stderr alone misses file descriptors inherited by a subprocess.
+    with TemporaryFile() as output:
+        saved = [os.dup(fd) for fd in (1, 2)]
+        try:
+            for fd in (1, 2):
+                os.dup2(output.fileno(), fd)
+            yield output
+        finally:
+            for fd, original in enumerate(saved, 1):
+                os.dup2(original, fd)
+                os.close(original)
 
 
 class OperatorContract(unittest.TestCase):
@@ -78,17 +98,114 @@ class OperatorContract(unittest.TestCase):
             docker.assert_called_with(["docker", "rm", "--volumes", "probe"], text=True,
                                       timeout=15, stderr=subprocess.DEVNULL)
 
+    def test_ready_command_uses_the_workspace_port_independently_of_monitoring(self):
+        for port, override, expected in (("18765", "", 18766), ("65534", "", 65535), ("65535", "18800", 18800)):
+            with (self.subTest(port=port), patch.object(sys, "argv", ["ops", "install"]),
+                  patch.dict(os.environ, {"POLYSIA_PORT": port, "POLYSIA_MONITOR_PORT": override}, clear=True),
+                  patch("workspace.claim"), patch("ops.setup", return_value=("a"*40, "image", True)),
+                  patch("ops.verify_install", return_value=READY),
+                  patch("monitor.running_companions"), patch("monitor.credential") as credential,
+                  patch("monitor.render_configuration", return_value=("dashboards", "alerting")),
+                  patch("monitor.reusable_grafana", return_value=True), patch("monitor.subprocess.run") as up,
+                  patch("monitor.HTTPConnection") as http, patch("monitor.set_marker"),
+                  patch("ops.ROOT", Path("/opt/release")), redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err):
+                credential.return_value.read_bytes.return_value = b"private"
+                response = http.return_value.getresponse.return_value
+                response.status = 200
+                response.read.return_value = b'{"status":"success","data":{"result":[{"value":[0,"1"]}]}}'
+                self.assertEqual(ops.main(), 0, err.getvalue())
+                self.assertEqual(up.call_args.kwargs["env"]["POLYSIA_MONITOR_PORT"], str(expected))
+                http.assert_called_once_with("127.0.0.1", expected, timeout=6)
+                self.assertIn("Ready", out.getvalue())
+                command = r".\tools\connect.ps1 -CreateShortcut"
+                if port != "18765":
+                    command += f" -Port {port}"
+                self.assertIn(command + " -ReleaseDirectory /opt/release", out.getvalue().splitlines())
+
+    def test_missing_or_invalid_monitor_port_blocks_install_only_before_any_selection(self):
+        with (patch.dict(os.environ, {"POLYSIA_PORT": "65535"}, clear=True), patch("workspace.claim") as claim,
+              patch("release_supply.install_published") as published, patch("ops.dispatch") as dispatch):
+            for override in ("", "65535", "65536", "0", "invalid"):
+                with (self.subTest(override=override), patch.dict(os.environ, POLYSIA_MONITOR_PORT=override),
+                      patch.object(sys, "argv", ["ops", "install", "--published", "v1.0.0", "source.tar"]),
+                      self.assertRaisesRegex(ops.InstallError, "POLYSIA_MONITOR_PORT")):
+                    ops.main()
+            with patch.object(sys, "argv", ["ops", "install"]), self.assertRaisesRegex(ops.InstallError, "POLYSIA_MONITOR_PORT"):
+                ops.main()
+            published.assert_not_called()
+            claim.assert_not_called()
+            dispatch.assert_not_called()
+            for command in (["status", "--json"], ["start"], ["monitoring", "stop"]):
+                with patch.object(sys, "argv", ["ops", *command]):
+                    ops.main()
+                    self.assertEqual(dispatch.call_args.args[0].action, command[0])
+
     def test_failed_companion_has_a_separate_repair_after_http_readiness(self):
-        with (patch("ops.terminal") as terminal, patch("ops.setup", return_value=("a"*40, "image", False)),
-              patch("monitor.provision", side_effect=ops.InstallError("Check monitoring logs.")),
-              patch("ops.start") as start, patch("ops.verify_install", return_value=READY)):
-            self.assertEqual(ops.install_entry("example", 9100), 1)
-            start.assert_called_once()
-            output = str(terminal.return_value.report.call_args_list)
-            self.assertIn("Workspace HTTP ready", output)
-            self.assertIn("monitoring start", output)
-            self.assertIn("Collection is unverified", output)
-            self.assertNotIn("Quick Install", output)
+        for stream in (StringIO, Console):
+            with (self.subTest(stream=stream), redirect_stdout(stream()) as out, redirect_stderr(stream()) as err,
+                  patch.dict(os.environ, {"TERM": "xterm"}, clear=True),
+                  patch("ops.check_install", return_value="a"*40), patch("workspace.preflight", return_value="image"),
+                  patch("ops.compose", return_value="nobody"), patch("ops.application"),
+                  patch("monitor.provision", side_effect=ops.InstallError("Check monitoring logs.")),
+                  patch("ops.start") as start, patch("ops.verify_install", return_value=READY)):
+                self.assertEqual(ops.install_entry("example", 9100), 1)
+                start.assert_called_once()
+                output = out.getvalue() + err.getvalue()
+                self.assertEqual(output.count("Partial"), 1)
+                self.assertIn("Workspace reachable", output)
+                self.assertIn("4/5 verified", output)
+                self.assertIn("monitoring start", output)
+                self.assertIn("Collection is unverified", output)
+                for text in ("Quick Install", "HTTP ready", "Ready", "Failed  Install", "connect.ps1", "5/5"):
+                    self.assertNotIn(text, output)
+                self.assertEqual(out.getvalue(), "")
+
+    def test_invalid_grafana_replies_leave_reachable_workspace_partial(self):
+        from http.client import BadStatusLine
+
+        with (patch.dict(os.environ, {}, clear=True), patch("ops.check_install", return_value="a"*40),
+              patch("workspace.preflight", return_value="image"), patch("ops.compose", return_value="nobody"),
+              patch("ops.application"), patch("ops.start") as start, patch("ops.verify_install", return_value=READY) as verify,
+              patch("monitor.running_companions"), patch("monitor.credential") as credential,
+              patch("monitor.render_configuration", return_value=("dashboards", "alerting")),
+              patch("monitor.reusable_grafana", return_value=True), patch("monitor.subprocess.run"),
+              patch("monitor.HTTPConnection") as http, patch("monitor.set_marker") as marker):
+            credential.return_value.read_bytes.return_value = b"private"
+            response = http.return_value.getresponse.return_value
+            response.status = 200
+            for attempt, reply in enumerate((b'{"status":"success","data":{"result":[]}}',
+                                              b'{"status":"success","data":null}', BadStatusLine("private")), 1):
+                http.return_value.getresponse.side_effect = [reply if isinstance(reply, Exception) else response]
+                response.read.return_value = reply
+                with redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err:
+                    self.assertEqual(ops.install_entry("example", 9100), 1)
+                    self.assertEqual(out.getvalue(), "")
+                    self.assertEqual(err.getvalue().count("Partial"), 1)
+                    self.assertIn("4/5 verified", err.getvalue())
+                    self.assertNotIn("private", err.getvalue())
+                    self.assertEqual((start.call_count, verify.call_count), (attempt, attempt))
+            marker.assert_not_called()
+
+    def test_workspace_progress_counts_checks_and_leaves_final_action_to_caller(self):
+        for width in (40, 80, 120):
+            def monitoring(*args, **kwargs):
+                self.assertIn("[##---] 2/5 verified", err.getvalue())
+                self.assertNotIn("3/5", err.getvalue())
+                return 9101, "fixture"
+
+            with (self.subTest(width=width), redirect_stdout(Console()) as out, redirect_stderr(Console()) as err,
+                  patch.dict(os.environ, {"TERM": "xterm"}, clear=True),
+                  patch("ops.shutil.get_terminal_size", return_value=os.terminal_size((width, 25))),
+                  patch("ops.check_install", return_value="a"*40),
+                  patch("workspace.preflight", return_value="sha256:" + "b"*64),
+                  patch("ops.compose", return_value="nobody"), patch("ops.application"),
+                  patch("monitor.provision", side_effect=monitoring), patch("ops.start"),
+                  patch("ops.verify_install", return_value=READY)):
+                self.assertEqual(ops.install_entry("example", 9100, image_id="sha256:" + "b"*64), 0)
+                self.assertEqual(out.getvalue(), "")
+                self.assertNotIn("Ready", err.getvalue())
+                self.assertEqual(err.getvalue().count("5/5 verified"), 1)
+                self.assertIn("\r", err.getvalue())
 
     def test_wallet_import_reconciles_identity_without_reposting(self):
         from http.client import RemoteDisconnected
@@ -232,13 +349,95 @@ class OperatorContract(unittest.TestCase):
                 patch("builtins.__import__", side_effect=AssertionError("privileged optional import")):
             ops.present("OK", "Readback", stream=Terminal())
 
+    def test_root_install_shows_checked_phases_and_preserves_plain_output(self):
+        for mode, settings in (("color", {}), ("plain", {"NO_COLOR": ""}), ("redirect", {}),
+                               ("dumb", {"TERM": "dumb"}), ("CI", {"CI": "1"}), ("ascii", {})):
+            out = StringIO() if mode == "redirect" else Terminal() if mode == "ascii" else Console()
+            with (self.subTest(mode=mode), redirect_stdout(out), redirect_stderr(Console()) as err,
+                  patch.dict(os.environ, dict({"TERM": "xterm"}, **settings), clear=True),
+                  patch.object(os, "geteuid", create=True, return_value=0),
+                  patch("ops.check_install", return_value="a"*40), patch("workspace.preflight", return_value="image"),
+                  patch("ops.compose", return_value="nobody") as compose, patch("ops.application") as init,
+                  patch("monitor.provision", return_value=(9101, "private\x1b[2J\u202e")),
+                  patch("ops.start"), patch("ops.verify_install", return_value=READY)):
+                self.assertEqual(ops.install_entry("example", 9100), 0)
+                text = out.getvalue() + err.getvalue()
+                self.assertNotIn("\x1b[2J", text)
+                self.assertNotIn("\u202e", text)
+                self.assertIn("Ready", out.getvalue())
+                self.assertEqual("\x1b[" in text, mode == "color")
+                self.assertTrue(compose.call_args_list[0].kwargs["quiet"])
+                self.assertEqual("\r" in text, mode == "color")
+                if mode != "redirect":
+                    init.assert_called_once_with("example", "image", quiet=True, stderr=ANY)
+                    self.assertIn("elapsed", err.getvalue())
+                    self.assertIn("Done", err.getvalue())
+                    self.assertNotIn("Running", out.getvalue())
+
+    def test_root_install_interruption_does_not_report_completion_or_retry(self):
+        with (redirect_stdout(Console()) as out, redirect_stderr(Console()) as err,
+              patch.dict(os.environ, {"TERM": "xterm"}, clear=True),
+              patch.object(os, "geteuid", create=True, return_value=0),
+              patch("ops.check_install", side_effect=KeyboardInterrupt) as check, patch("ops.compose") as compose):
+            self.assertEqual(ops.install_entry("example", 9100), 130)
+            check.assert_called_once()
+            compose.assert_not_called()
+            self.assertEqual(out.getvalue(), "")
+            self.assertIn("Unfinished", err.getvalue())
+            self.assertNotIn("Done", err.getvalue())
+
+    def test_interactive_install_shares_safe_initializer_diagnostics_across_roles(self):
+        cases = (
+            ("Database operation failed (57014). Check service status and retry.", "SQLSTATE 57014"),
+            ("Database operation failed (connection). Check service status and retry.", "Database connection failed"),
+            ("Unsupported or incomplete workspace. Check the matching release and recovery tools.",
+             "Preserve the existing workspace"),
+            ("Workspace update in progress. Retry after Operations verifies the release.",
+             "Check Software update in Operations"),
+            ("Unknown provider error", "without a recognized diagnostic"),
+            ("Initialized", None),
+        )
+        child = ("import sys; print('PRIVATE-MARKER'); print(sys.argv[1], file=sys.stderr); "
+                 "print('PRIVATE-MARKER', file=sys.stderr); sys.exit(int(sys.argv[2]))")
+        for uid, stream in ((0, Console), (1000, Console), (0, StringIO), (1000, StringIO)):
+            for diagnostic, guidance in cases:
+                code = 1 if guidance else 0
+                command = [sys.executable, "-c", child, diagnostic, str(code)]
+                with (self.subTest(uid=uid, diagnostic=diagnostic, stream=stream),
+                      redirect_stdout(stream()) as out, redirect_stderr(stream()) as err, child_output() as raw,
+                      patch.dict(os.environ, {"TERM": "xterm", "NO_COLOR": "1", "COLUMNS": "40"}, clear=True),
+                      patch.object(os, "geteuid", create=True, return_value=uid),
+                      patch("ops.check_install", return_value="a"*40), patch("workspace.preflight", return_value="image"),
+                      patch("ops.compose", return_value="nobody"), patch("workspace.one_off", return_value=nullcontext(command)) as init,
+                      patch("monitor.provision", return_value=(9101, "fixture")) as provision,
+                      patch("ops.start") as start, patch("ops.verify_install", return_value=READY) as verify):
+                    self.assertEqual(ops.install_entry("example", 9100), code)
+                    raw.seek(0)
+                    self.assertEqual(raw.read(), b"")
+                    init.assert_called_once_with("example", "image", "initialize")
+                    self.assertNotIn("PRIVATE-MARKER", out.getvalue() + err.getvalue())
+                    if guidance:
+                        self.assertIn(guidance, " ".join(err.getvalue().split()))
+                        if "57014" in guidance:
+                            command = ops.initializer_failure("example", diagnostic.encode()).splitlines()[1]
+                            self.assertIn(command, err.getvalue().splitlines())
+                        elif diagnostic.startswith(("Database", "Unknown")):
+                            self.assertIn("docker compose --project-name example logs --tail 60 db", err.getvalue().splitlines())
+                        self.assertEqual(out.getvalue(), "")
+                        provision.assert_not_called()
+                        start.assert_not_called()
+                        verify.assert_not_called()
+                    else:
+                        self.assertIn("Ready", out.getvalue())
+                        start.assert_called_once()
+                        verify.assert_called_once()
+
     def test_interactive_view_wraps_literal_output_and_keeps_interrupted_phase(self):
-        import operator_view
         for width in (38, 96):
             stream = StringIO()
-            with patch("operator_view.shutil.get_terminal_size", return_value=os.terminal_size((width, 25))), \
+            with patch("ops.shutil.get_terminal_size", return_value=os.terminal_size((width, 25))), \
                     redirect_stderr(stream):
-                view = operator_view.Terminal("polysia-qa")
+                view = ops.Terminal("polysia-qa")
                 with view.phase("Verify images"):
                     pass
                 with self.assertRaises(KeyboardInterrupt), view.phase("Wait for readiness"):
@@ -254,11 +453,21 @@ class OperatorContract(unittest.TestCase):
             self.assertNotIn("\x1b", text)
             self.assertNotIn("\u202e", text)
 
+    def test_shutdown_review_keeps_its_own_line_on_a_shared_terminal(self):
+        stream = Console()
+        with (redirect_stdout(stream), redirect_stderr(stream), patch.dict(os.environ, {"TERM": "xterm"}, clear=True),
+              patch.object(os, "geteuid", create=True, return_value=1000)):
+            with ops.phase(ops.terminal("example"), "Check shutdown and retained hold"):
+                ops.present("Review", "Target example")
+        self.assertIn("Review  Target example", stream.getvalue().splitlines())
+        self.assertNotIn("\r", stream.getvalue())
+
     def test_returning_start_reports_observed_identity_and_failure_without_retry(self):
         ready = dict(READY, release={"source_revision": "a" * 40})
         refused = dict(ready=False, error="unexpected_service")
         for state, expected in ((ready, 0), (refused, 1)):
             with self.subTest(state=state), patch.dict(os.environ, {"POLYSIA_PROJECT": "polysia-operator-qa"}), \
+                    patch.object(os, "geteuid", create=True, return_value=1000), \
                     patch("workspace.claim"), patch("workspace.preflight", return_value="sha256:" + "b" * 64), \
                     patch("ops.check_install", return_value="a" * 40), \
                     patch.object(ops, "interactive", return_value=True), patch.object(ops, "compose") as command, \
@@ -286,19 +495,36 @@ class OperatorContract(unittest.TestCase):
                        dict(next_action="Display private provider reply")):
             self.assertIsNone(ops.incident(dict(state, diagnostic=dict(diagnostic, **defect)), "polysia-qa"))
 
+    def test_diagnostic_reader_stops_on_timeout_or_interrupt_with_an_inherited_writer(self):
+        # Keep a duplicate open until after cleanup. Isolate a possible hang from the suite.
+        subprocess.run([sys.executable, "-B", "-c", """
+import os, ops, subprocess
+for error in (subprocess.TimeoutExpired("initialize", 1), KeyboardInterrupt()):
+    try:
+        with ops.diagnostic_tail() as (writer, tail):
+            inherited = os.dup(writer.fileno())
+            writer.write(b"last diagnostic")
+            raise error
+    except type(error) as caught:
+        assert caught is error and tail == b"last diagnostic"
+    else:
+        raise AssertionError("lost initializer failure")
+    finally:
+        os.close(inherited)
+"""], cwd=ops.ROOT/"tools", timeout=5, check=True)
+
     def test_one_off_diagnostic_is_bounded_and_excludes_arbitrary_output(self):
-        from operator_diagnostics import diagnostic_tail, initializer_failure
-        with diagnostic_tail() as (stderr, tail):
+        with ops.diagnostic_tail() as (stderr, tail):
             child = subprocess.run([sys.executable, "-c",
                 "import sys; sys.stderr.write('X'*50000+'\\nDatabase operation failed (57014). "
                 "Check service status and retry.\\nprivate-provider-detail\\n'); sys.exit(1)"], stderr=stderr)
         self.assertEqual(child.returncode, 1)
         self.assertLessEqual(len(tail), 8192)
-        message = initializer_failure("polysia-qa", tail)
+        message = ops.initializer_failure("polysia-qa", tail)
         self.assertIn("SQLSTATE 57014", message)
         self.assertIn("--project-name polysia-qa", message)
         self.assertNotIn("private-provider-detail", message)
-        self.assertNotIn("private-provider-detail", initializer_failure("polysia-qa", b"private-provider-detail"))
+        self.assertNotIn("private-provider-detail", ops.initializer_failure("polysia-qa", b"private-provider-detail"))
 
     def test_invalid_configuration_precedes_side_effects(self):
         with patch.dict(os.environ, {"POLYSIA_LIVE_ENABLED":"true"}), redirect_stderr(StringIO()), \

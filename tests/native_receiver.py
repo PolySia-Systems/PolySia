@@ -1,7 +1,7 @@
 """Run one native exchange attempt in a child with no external interfaces.
 
-The HTTP and WebSocket peers are local, synthetic and unrecorded. Only order dimensions,
-request counts and the prior committed dispatch state are returned to the parent.
+The HTTP and WebSocket peers are local and synthetic. Receipts contain order dimensions,
+request counts, committed dispatch state and observed response and fee evidence.
 """
 import base64
 import hashlib
@@ -68,6 +68,11 @@ class Venue(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+    def send_error(self, code, message=None, explain=None):
+        super().send_error(code, message, explain)
+        if self.command == "POST" and self.path == "/order":
+            self.server.order_responses.append(str(code))
+
     def do_GET(self):
         path = self.path.partition("?")[0]
         if self.headers.get("Upgrade","").lower() == "websocket":
@@ -124,6 +129,8 @@ class Venue(BaseHTTPRequestHandler):
         self.send_header("Content-Length",str(len(encoded)))
         self.end_headers()
         self.wfile.write(encoded)
+        if path == "/markets/keyset":
+            self.server.fee_rates.add(data["markets"][0]["feeSchedule"]["rate"])
 
     def do_POST(self):
         from polysia.foundation import connect
@@ -168,6 +175,7 @@ class Venue(BaseHTTPRequestHandler):
             return
         if server.response in ("lost","cut","recovered"):
             self.connection.shutdown(socket.SHUT_RDWR)
+            server.order_responses.append("lost")
         else:
             self.send_error(int(server.response))
 
@@ -185,6 +193,7 @@ def run(identity, response, path):
         peer.identity, peer.response = identity, "stream" if response=="interrupted" else response
         peer.published = Event()
         peer.attempts, peer.closed, peer.readbacks = [], Event(), 0
+        peer.order_responses, peer.fee_rates = [], set()
         Thread(target=peer.serve_forever,daemon=True).start()
         node,instrument = execution_worker.local_node(approval,peer.server_port)
 
@@ -267,7 +276,9 @@ def run(identity, response, path):
         pending = completed.with_suffix(".writing")
         pending.write_text(json.dumps(dict(attempts=peer.attempts,readbacks=peer.readbacks,
                                           venue=getattr(peer,"accepted",None),trade=getattr(peer,"trade",None),
-                                          unresolved=unresolved, refused=peer.refused)))
+                                          unresolved=unresolved, refused=peer.refused,
+                                          intent=peer.identity, order_responses=peer.order_responses,
+                                          fee_rates=sorted(peer.fee_rates))))
         pending.replace(completed)
 
 

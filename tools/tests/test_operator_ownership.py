@@ -119,9 +119,14 @@ class OperatorOwnership(unittest.TestCase):
     def rejected(self, *actions):
         for action in actions:
             with self.subTest(action=action), patch.dict(os.environ, {"POLYSIA_PROJECT": PROJECT}, clear=True), \
-                    patch.object(sys, "argv", ["ops", action]), redirect_stderr(StringIO()), \
-                    self.assertRaises(ops.InstallError):
-                ops.main()
+                    patch.object(sys, "argv", ["ops", action]), redirect_stderr(StringIO()) as err:
+                if action == "install":
+                    self.assertEqual(ops.main(), 1)
+                    self.assertIn("Failed", err.getvalue())
+                    self.assertNotIn("Ready", err.getvalue())
+                else:
+                    with self.assertRaises(ops.InstallError):
+                        ops.main()
             self.effects.assert_not_called()
             self.launch.assert_not_called()
             self.monitor.assert_not_called()
@@ -342,6 +347,7 @@ class OperatorOwnership(unittest.TestCase):
             parser.add_argument("action")
             commands = []
             for call in self.launch.call_args_list:
+                self.assertEqual((call.kwargs["stdout"], call.kwargs["stderr"]), (subprocess.DEVNULL, subprocess.DEVNULL))
                 python, *args = call.args[0]
                 self.assertEqual(python, sys.executable)
                 while args and args[0] in ("-B", "-I", "-u"):
@@ -355,12 +361,24 @@ class OperatorOwnership(unittest.TestCase):
                 ops.install_stable("polysia-different", "18765")
             self.assertEqual(self.launch.call_count,2)
 
+            for error, code in ((subprocess.CalledProcessError(-2, []), 130), (subprocess.TimeoutExpired([], 1200), 1)):
+                self.launch.side_effect = [None, error]
+                with redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err:
+                    self.assertEqual(ops.install_stable(PROJECT, "18765"), code)
+                    self.assertIn("Request feed check", err.getvalue())
+                    self.assertIn("Interrupted" if code == 130 else "Partial", err.getvalue())
+                    self.assertNotIn("/5", err.getvalue())
+                    self.assertEqual(out.getvalue(), "")
+
     def test_repeat_install_rechecks_readiness_but_does_not_initialize_or_restart(self):
         state = dict(ready=True, release={"source_revision": REVISION}, schema=SCHEMA_VERSION)
         with patch("ops.status", return_value=state) as status, patch("ops.application") as initialize, \
                 patch("ops.start") as start, patch("ops.present"):
             self.effects.return_value = "nobody"
-            ops.install(PROJECT, "18765", None)
+            with redirect_stderr(StringIO()) as log, redirect_stdout(StringIO()) as out:
+                self.assertEqual(ops.install_entry(PROJECT, "18765"), 0)
+            self.assertIn("5/5 verified", log.getvalue())
+            self.assertIn("Ready", out.getvalue())
             self.monitor.assert_called_once()
             self.assertEqual(status.call_count, 2)
             initialize.assert_not_called()
@@ -384,6 +402,14 @@ class OperatorOwnership(unittest.TestCase):
                         operation(PROJECT, "18765", None)
                 with self.assertRaisesRegex(ops.InstallError, "hold"):
                     ops.setup(PROJECT)
+                for uid in (0, 1000):
+                    with (self.subTest(uid=uid), patch.object(os, "geteuid", create=True, return_value=uid),
+                          patch("ops.interactive", return_value=True), patch("ops.application") as initialize,
+                          redirect_stderr(StringIO()) as err, redirect_stdout(StringIO()) as out):
+                        self.assertEqual(ops.install_entry(PROJECT, "18765"), 1)
+                        self.assertIn("Check the update hold", " ".join(err.getvalue().split()))
+                        self.assertEqual(out.getvalue(), "")
+                        initialize.assert_not_called()
                 self.effects.assert_not_called()
                 self.monitor.assert_not_called()
         self.image = ""
@@ -514,6 +540,80 @@ class MonitoringOwnership(unittest.TestCase):
                 self.assertFalse(matches())
         with patch.dict(labels, {workspace.PREFIX + "project": "other"}), self.assertRaises(ops.InstallError):
             matches()
+
+    def test_monitoring_prepares_images_together_before_start_and_skips_warm_work(self):
+        import monitor
+
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        password = folder / "password"
+        password.write_bytes(b"fixture")
+        # Each real child waits for the other. A sequential implementation cannot pass.
+        command = [sys.executable, "-c", """
+from pathlib import Path
+import sys, time
+root, task, *args = sys.argv[1:]
+root = Path(root)
+if task == "up":
+    assert (root / "pull.done").exists() and (root / "build.done").exists()
+    (root / "started").touch()
+else:
+    if task == "pull":
+        assert "--ignore-buildable" in args and args[args.index("--policy")+1] == "missing"
+        other = "build"
+    else:
+        assert task == "build" and args == ["grafana"]
+        other = "pull"
+    (root / task).touch(exist_ok=False)
+    deadline = time.monotonic() + 5
+    while not (root / other).exists():
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+    (root / (task + ".done")).touch()
+""", str(folder)]
+        with (patch("monitor.compose_args", return_value=command), patch("monitor.running_companions"),
+              patch("monitor.credential", return_value=password), patch("monitor.set_marker") as marker,
+              patch("monitor.render_configuration", return_value=(folder, folder)),
+              patch("monitor.reusable_grafana", side_effect=[False, True, True, True]),
+              patch("monitor.HTTPConnection") as http, patch.dict(os.environ, {"POLYSIA_MONITOR_PORT":"18766"})):
+            response = http.return_value.getresponse.return_value
+            response.status = 200
+            response.read.return_value = b'{"status":"success","data":{"result":[{"value":[0,"1"]}]}}'
+            for attempt in (1, 2):
+                self.assertEqual(monitor.provision(PROJECT, "18765", IMAGE, quiet=True), (18766, password))
+                self.assertEqual(marker.call_count, attempt)
+                (folder / "started").unlink()
+
+    def test_monitoring_never_starts_on_image_failure_timeout_or_interrupt(self):
+        import monitor
+        from unittest.mock import MagicMock
+
+        for failure in ("pull", "build", "timeout", "interrupt"):
+            jobs = [MagicMock(pid=i, args=[name, "PRIVATE-MARKER"]) for i, name in enumerate(("pull", "build"))]
+            for job in jobs:
+                job.__enter__.return_value = job
+                job.returncode = 1 if job.args[0] == failure else None
+                job.poll.return_value = job.returncode
+            with (self.subTest(failure=failure), patch("monitor.running_companions"),
+                  patch("monitor.credential", return_value=Path("fixture")),
+                  patch("monitor.render_configuration", return_value=("dashboards", "alerts")),
+                  patch("monitor.reusable_grafana", return_value=False), patch("monitor.set_marker") as marker,
+                  patch("monitor.subprocess.Popen", side_effect=jobs), patch("monitor.subprocess.run") as up,
+                  patch("monitor.monotonic", side_effect=[0, 601 if failure == "timeout" else 1]),
+                  patch("monitor.signal.SIGKILL", 9, create=True),
+                  patch("monitor.sleep", side_effect=KeyboardInterrupt), patch("monitor.os.killpg", create=True) as kill):
+                with self.assertRaises(KeyboardInterrupt if failure == "interrupt" else ops.InstallError) as error:
+                    monitor.provision(PROJECT, "18765", IMAGE, quiet=True)
+                if failure != "interrupt":
+                    message = str(error.exception)
+                    self.assertIn("timed out" if failure == "timeout" else failure, message)
+                    self.assertIn("registry access", message)
+                    self.assertNotIn("PRIVATE-MARKER", message)
+                up.assert_not_called()
+                marker.assert_not_called()
+                self.assertEqual([call.args[0] for call in kill.call_args_list],
+                                 [job.pid for job in jobs if job.returncode is None])
+                for job in jobs:
+                    job.__exit__.assert_called_once()
 
     def test_stop_with_missing_credentials_checks_every_owner_before_effect(self):
         import monitor

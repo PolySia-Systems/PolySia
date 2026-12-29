@@ -1645,6 +1645,7 @@ class Execution(TestCase):
         import subprocess
         import sys
         from tempfile import TemporaryDirectory
+        observed = []
         for reply in ("425", "429", "503", "lost", "fee"):
             with self.subTest(reply=reply), TemporaryDirectory() as folder:
                 # The unresolved wallet stays blocked. Each fault therefore needs its own permission.
@@ -1659,12 +1660,17 @@ class Execution(TestCase):
                 subprocess.run([sys.executable,"-m","tests.native_receiver",intent,reply,str(output)],
                                stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=22,check=True)
                 data = json.loads(output.read_text())
+                self.assertEqual(data["intent"], intent)
                 if reply == "fee":
+                    self.assertEqual(data["order_responses"], [])
+                    self.assertEqual(data["fee_rates"], [0.02])
                     self.assertTrue(data["refused"])
                     self.assertEqual(data["attempts"], [])
                     with connect() as db:
                         self.assertEqual(run.original(db, subject, intent)[0], "reserved")
+                    observed.append("fee")
                     continue
+                self.assertEqual(data["order_responses"], [reply])
                 self.assertEqual(data["attempts"], [dict(status="uncertain",reserve="5.050000",tif="FAK",
                     maker="5000000",taker="10000000",token="8090",side="BUY",wallet=wallet,signature=3)])
                 self.assertGreater(data["readbacks"], 0)
@@ -1680,6 +1686,8 @@ class Execution(TestCase):
                         run.captured_link(db,subject,intent)
                 with self.assertRaisesRegex(run.Withheld, "Unresolved"):
                     run.review_immediate(peer,subject,peer.manual(),ref())
+                observed.extend(data["order_responses"])
+        self.assertCountEqual(observed, ("425", "429", "503", "lost", "fee"))
 
     def test_statement_joins_only_the_exact_confirmed_leg_and_original_installation(self):
         from psycopg.types.json import Jsonb

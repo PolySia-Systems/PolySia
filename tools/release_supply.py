@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -14,6 +15,7 @@ from zipfile import BadZipFile, ZipFile
 
 REPOSITORY = "PolySia-Systems/PolySia"
 ORIGIN = "github.com/" + REPOSITORY
+LAUNCHER_PATH = r"/(?:[A-Za-z0-9_-][A-Za-z0-9._-]*/)*[A-Za-z0-9_-][A-Za-z0-9._-]*"
 VERSION = r"(?:0|[1-9][0-9]{0,5})(?:\.(?:0|[1-9][0-9]{0,5})){2}"
 LIMIT = {"polysia.json": 16384, "source.tar": 128 << 20,
          "app.tar.zst": 2 << 30, "release-receipt.json": 2 << 20}
@@ -257,18 +259,37 @@ def select_source(source, target, *, operator=False):
         source.rename(target)
 
 
-def install_candidate(bundle, evidence, evidence_digest, destination):
+def install_selected(directory, env, image):
+    """Leave the workspace result to the child and route-specific recovery to its caller."""
+    from ops import present
+    command = [sys.executable, "-B", str(directory/"tools/ops.py"), "install", "--image-id", image]
+    with subprocess.Popen(command, cwd=directory, env=env) as child:
+        try:
+            result = child.wait()
+            if result != -signal.SIGINT:
+                return result
+        except KeyboardInterrupt:
+            # Ctrl+C reaches both processes. Give ops.py time to clean up and report.
+            try:
+                if child.wait(timeout=5) == 130:
+                    return 130
+            except (subprocess.TimeoutExpired, KeyboardInterrupt):
+                child.kill()
+    present("Interrupted", "Workspace setup was interrupted. Completion is unconfirmed.", stream=sys.stderr)
+    return 130
+
+
+def install_candidate(bundle, evidence, evidence_digest, destination, project, port):
     """Select an owner-approved qualified candidate, then run its normal install."""
     import workspace
-    from ops import InstallError, check_host, present
+    from ops import InstallError, check_host, install_ready, phase, present, terminal
 
     check_host()
     workspace.local_docker()
     destination = Path(os.path.abspath(destination))
     # Keep the selected path directly usable by the private SSH launcher,
     # without evaluating user-provided shell syntax or inventing a registry.
-    if not re.fullmatch(r"/(?:[A-Za-z0-9_-][A-Za-z0-9._-]*/)*[A-Za-z0-9_-][A-Za-z0-9._-]*",
-                        str(destination)):
+    if not re.fullmatch(LAUNCHER_PATH, str(destination)):
         raise InstallError("Choose a release directory with shell-safe absolute path segments (letters, digits, dot, underscore or hyphen).")
     if not destination.parent.is_dir() or destination.parent.resolve() != destination.parent:
         raise InstallError("Choose a release directory in an existing operator-owned directory.")
@@ -276,29 +297,36 @@ def install_candidate(bundle, evidence, evidence_digest, destination):
         operator_parent(destination.parent)
     except (ValueError, OSError) as exc:
         raise InstallError("Choose a protected operator-owned directory for the release.") from exc
-    present("Check", "Verify the original CI candidate and receipt before installing.", stream=sys.stderr)
+    view = terminal(None, install=True)
     # Serialize selection of this release path; the child owns the separate project lock.
     with workspace.claim("candidate-" + sha256(os.fsencode(destination)).hexdigest()[:32]):
         with tempfile.TemporaryDirectory(dir=destination.parent) as scratch:
             try:
-                assets, source, receipt = candidate_files(bundle, evidence, evidence_digest, Path(scratch))
-                select_source(source, destination, operator=True)
+                with phase(view, "Verify candidate archives and select release"):
+                    assets, source, receipt = candidate_files(bundle, evidence, evidence_digest, Path(scratch))
+                    select_source(source, destination, operator=True)
             except (BadZipFile, tarfile.TarError, KeyError, TypeError, ValueError, OSError) as exc:
                 raise InstallError("Candidate verification failed. Check the original CI archives, receipt digest and release directory.") from exc
             image, revision = receipt["image"], receipt["revision"]
-            present("Check", "Load only the qualified application image; no source build.", stream=sys.stderr)
-            try:
-                workspace.inspect("image", image)
-            except subprocess.CalledProcessError:
-                # The original CI archive contains the image ID, not an installed project tag.
-                subprocess.run(["docker", "image", "load", "--input", str(assets/"app.tar.zst")],
-                               check=True, timeout=600)
-            workspace.verify_image(image, revision)
-        present("Release", str(destination))
+            with phase(view, "Load or reuse the verified application image"):
+                try:
+                    workspace.inspect("image", image)
+                except subprocess.CalledProcessError:
+                    # The original CI archive contains the image ID, not an installed project tag.
+                    output = subprocess.DEVNULL if view else None
+                    subprocess.run(["docker", "image", "load", "--input", str(assets/"app.tar.zst")],
+                                   check=True, timeout=600, stdout=output, stderr=output)
+                workspace.verify_image(image, revision)
+        present("Release", str(destination), stream=sys.stderr)
         # The selected release owns the normal project lock, ownership checks and install.
         # Do not publish or retag anything in the acquisition path.
-        return subprocess.run([sys.executable, "-B", str(destination/"tools/ops.py"),
-                               "install", "--image-id", image], cwd=destination).returncode
+        env = dict(os.environ, POLYSIA_PROJECT=project, POLYSIA_PORT=str(port))
+        result = install_selected(destination, env, image)
+        if result:
+            present("Retry", "Inspect status in the selected directory. After repair, repeat with the same "
+                    "approved archives, digest, directory, project and ports.", stream=sys.stderr)
+            return result
+        return install_ready(project, port, directory=destination)
 
 
 def prepare(bundle, evidence, evidence_digest, old, destination):
@@ -391,22 +419,26 @@ def initial_target(root, binding):
 def install_published(tag, bootstrap, project, port, *, run=command):
     """Acquire an immutable official release, then delegate to its normal stable install."""
     import workspace
-    from ops import InstallError, check_host, enable_stable, stable_host, present
-    from release_update import write_json
+    from ops import InstallError, check_host, finish_stable, phase, present, stable_host, terminal
+    from release_update import sync_directory, write_json
 
     check_host()
     stable_host(project)
     workspace.local_docker()
     root = workspace.INSTALLATIONS/project
+    view = terminal(project, install=True)
     try:
         operator_parent(workspace.INSTALLATIONS)
-        present("Check", "Verify the selected immutable release: " + tag, stream=sys.stderr)
-        head = latest(run, tag)
+        with phase(view, "Verify immutable release metadata"):
+            head = latest(run, tag)
+        retry = (f"Inspect status first. After repair, export POLYSIA_RELEASE_TAG={tag} "
+                 "and repeat the original install with the same project and ports.")
         with workspace.claim("published-" + project):
             with tempfile.TemporaryDirectory(dir=workspace.INSTALLATIONS) as scratch:
                 temp = Path(scratch)
-                data, source = stable_source(run, head, temp, bootstrap=bootstrap)
-                require(workspace.generation(source))
+                with phase(view, "Verify selected release and source"):
+                    data, source = stable_source(run, head, temp, bootstrap=bootstrap)
+                    require(workspace.generation(source))
                 image, revision = data["image"], head["revision"]
                 binding = dict(project=project, port=str(port), revision=revision, image=image,
                                tag=tag, release=head["release"])
@@ -416,17 +448,24 @@ def install_published(tag, bootstrap, project, port, *, run=command):
                     if target.exists() or target.is_symlink():
                         select_source(source, target, operator=True)
                     env = dict(os.environ, POLYSIA_PROJECT=project, POLYSIA_PORT=str(port))
-                    entry = [sys.executable, "-B", str(target/"tools/ops.py")]
                     if record and record["complete"]:
-                        present("Check", "This installation already completed. Read status; no services will be restarted.")
-                        return subprocess.run([*entry, "status"], cwd=target, env=env).returncode
+                        # A previous write may have renamed the marker but failed its directory sync.
+                        try:
+                            sync_directory(root)
+                        except OSError:
+                            present("Partial", "Could not confirm the completion record. Check host storage.", stream=sys.stderr)
+                            present("Retry", retry, stream=sys.stderr)
+                            return 1
+                        present("Check", "Already installed. Reading status only. No services restarted.", stream=sys.stderr)
+                        return subprocess.run([sys.executable, "-B", str(target/"tools/ops.py"), "status"],
+                                              cwd=target, env=env).returncode
                     try:
                         workspace.inspect("image", image)
                     except subprocess.CalledProcessError:
-                        present("Check", "Download the qualified application image; no source build.", stream=sys.stderr)
-                        path = fetch(run, head, temp, "app.tar.zst")
-                        require(digest(path) == data["files"][path.name])
-                        run("docker", "image", "load", "--input", str(path), timeout=600)
+                        with phase(view, "Download and load the verified application image"):
+                            path = fetch(run, head, temp, "app.tar.zst")
+                            require(digest(path) == data["files"][path.name])
+                            run("docker", "image", "load", "--input", str(path), timeout=600)
                     workspace.verify_image(image, revision)
                     root.mkdir(mode=0o755, exist_ok=True)
                     target.parent.mkdir(mode=0o755, exist_ok=True)
@@ -437,21 +476,20 @@ def install_published(tag, bootstrap, project, port, *, run=command):
                     current = root/"current"
                     if not current.is_symlink():
                         current.symlink_to(target, target_is_directory=True)
-            present("Release", str(target))
+            present("Release", str(target), stream=sys.stderr)
             # The selected release owns the project lock and readiness. Only the
             # authenticated published path subsequently enables its stable agent.
-            result = subprocess.run([*entry, "install", "--image-id", image], cwd=target, env=env).returncode
+            def complete():
+                with workspace.claim(project):
+                    initial_target(root, binding)
+                    write_json(marker, dict(binding, complete=True), 0o600)
+
+            result = install_selected(target, env, image)
+            if not result:
+                result = finish_stable(project, port, target, record=complete)
             if result:
-                present("Retry", "After checking and repairing the reported issue, repeat this same published tag to complete setup.",
-                        stream=sys.stderr)
-                return result
-            result = enable_stable(project, port, target)
-            if result:
-                return result
-            with workspace.claim(project):
-                initial_target(root, binding)
-                write_json(marker, dict(binding, complete=True), 0o600)
-            return 0
+                present("Retry", retry, stream=sys.stderr)
+            return result
     except (OSError, KeyError, TypeError, ValueError, tarfile.TarError, subprocess.SubprocessError) as exc:
         raise InstallError("Official release installation could not be verified. Check the release, host and selected workspace; retry the same tag. Do not remove existing storage.") from exc
 
