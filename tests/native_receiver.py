@@ -142,7 +142,7 @@ class Venue(BaseHTTPRequestHandler):
             data = {"balance":"12000000","allowances":{}}
         elif path == "/data/trades" and getattr(self.server, "accepted", None):
             s = self.server
-            fill = trade_event(s.owner,s.wallet,"BUY",s.accepted,s.trade,"10.00","0.50")
+            fill = s.fill if s.response=="stream" else trade_event(s.owner,s.wallet,"BUY",s.accepted,s.trade,"10.00","0.50")
             data = dict(data=[fill],count=1,limit=100,next_cursor="LTE=")
         elif path == "/data/orders" and self.server.additional:
             orders = [dict(id="0x"+digit*64, status="LIVE", market="0x"+digit*64, side="BUY",
@@ -214,8 +214,8 @@ class Venue(BaseHTTPRequestHandler):
                 making = server.fill["size"]
                 taking = {"S2": "4.05", "S3": "4.10", "S4": "4.10", "S5": "3.26"}[server.sale]
             else:
-                server.fill = trade_event(server.owner,server.wallet,"BUY",server.accepted,server.trade,"10.00","0.50")
-                making, taking = "5", "10"
+                making, taking = ("1", "2") if server.partial else ("5", "10")
+                server.fill = trade_event(server.owner,server.wallet,"BUY",server.accepted,server.trade,taking+".00","0.50")
             encoded = json.dumps(dict(orderID=server.accepted,status="matched",success=True,errorMsg="",
                 makingAmount=making,takingAmount=taking,transactionsHashes=[],tradeIDs=[server.trade])).encode()
             self.send_response(200)
@@ -243,6 +243,7 @@ def run(identity, response, path):
         approval, = db.execute("SELECT approved FROM execution_intents WHERE id=%s", (identity,)).fetchone()
     with ThreadingHTTPServer(("127.0.0.1",0), Venue) as peer:
         peer.sale = response.split("-")[0] if response.startswith("S") else None
+        peer.partial = response == "partial-lost"
         interrupted = response == "interrupted" or response.endswith("-lost")
         peer.requests = []
         peer.trade_id = "0x" + "9"*64 if response == "long" else str(uuid4())

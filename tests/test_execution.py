@@ -1789,8 +1789,13 @@ class Execution(TestCase):
     def test_first_settlement_under_correction(self):
         self.component_sale("S3", False, "10", ".41", ".16933", "3.930670", delayed=True)
 
-    def component_sale(self, case, lost, quantity, price, fee, proceeds, *, delayed=False):
-        from tests.installed_orders import native_sale
+    def test_previously_settled_sale_requires_authorized_correction(self):
+        for lost in (True, False):
+            with self.subTest(lost=lost):
+                self.component_sale("S3", lost, "10", ".41", ".16926", "3.930740", challenge=True)
+
+    def component_sale(self, case, lost, quantity, price, fee, proceeds, *, delayed=False, challenge=False):
+        from tests.installed_orders import native_sale, restored_order
         from types import SimpleNamespace
         from polymarket.models.clob.account import ClobTrade, OpenOrder
         from polysia import execution_orders as desk, execution_recovery as recovery
@@ -1887,7 +1892,6 @@ class Execution(TestCase):
         self.assertEqual(len(data["attempts"]), 1)
         if delayed:
             from copy import deepcopy
-            from tests.installed_orders import restored_order
             altered = deepcopy(events)
             transaction = next(e for e in altered if e.get("transactions"))
             transaction["transactions"][trade] = "0x"+"8"*64
@@ -1895,6 +1899,7 @@ class Execution(TestCase):
                 recovery.commitment(item, altered, {})
             with connect() as db:
                 self.assertEqual(run.original(db, subject, key)[0], "closed")
+        if not challenge:
             self.assertEqual(restored_order(peer, subject, key), [fill])
             return
         if case == "S3":
@@ -1926,6 +1931,8 @@ class Execution(TestCase):
                     posting, = run.postings(db, subject.wallet, key)[key].values()
                     self.assertEqual(D(posting["cost"]), D(proceeds))
                     self.assertEqual(posting["components"], [p.model_dump() for p in legs[0]._components])
+            if not lost:
+                self.assertEqual(restored_order(peer, subject, key), [posting])
         if case == "S3" and lost:
             from copy import deepcopy
             altered = deepcopy(events)
@@ -1974,6 +1981,7 @@ class Execution(TestCase):
             self.assertEqual(recovery.commitment(item, journal, {}), ("closed", D(0), updated))
             with self.assertRaises(ValueError):
                 recovery.commitment(item, [e for e in journal if e["kind"] != "resolution"], {})
+            self.assertEqual(restored_order(peer, subject, key), [updated[trade]])
 
     def test_native_recovered_after_lost_reply_keeps_original_binding_across_restart(self):
         self.native_settlement("recovered")

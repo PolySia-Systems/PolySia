@@ -845,6 +845,28 @@ def member_holds(db,wallet,grant):
         (wallet,grant.reference)).fetchall()
 
 
+def _receipt_records(db, subject, owner, grant):
+    """Project historical receipts only. Access to the current account stays in report."""
+    fills = orders.postings(db,subject.wallet)
+    grants = orders.journal_grants(db,subject,owner,grant)
+    timings = receipt_times(db,subject.wallet)
+    records, used = [], D(0)
+    for key,status,reserve,approved in db.execute("""SELECT id::text,status,reserve,approved
+            FROM execution_intents WHERE wallet=%s ORDER BY id""",(subject.wallet,)):
+        require(approved["mandate"] in grants, "Account history requires separate recovery")
+        earlier,original = grants[approved["mandate"]]
+        orders.verify_ownership(approved,key,orders.receipt_subject(subject,earlier),earlier,original)
+        records.append(OrderRecord(**describe(approved), status=status,reserve=stamp(reserve),
+                                   timing=receipt_timing(approved,timings[key]),
+                                   run=original.run,mandate=original.reference,per_order=original.per_order,
+                                   strategy_run=approved.get("strategy_run"),
+                                   fills=[StoredExecution.model_validate(row).model_dump(exclude={"components","correction"})
+                                          for row in fills.get(key,{}).values()],
+                                   **(disputed_report(db,key,approved) if status=="disputed" else {})))
+        used += orders.commitment(key,reserve,fills)
+    return records, used
+
+
 def report(peer, subject):
     with connect() as db:
         state, owner, grant = orders.immediate_state(db,peer,subject)
@@ -885,23 +907,7 @@ def report(peer, subject):
                     held=key not in active_members))
             if terms:
                 residue = stamp(D(grant.maximum)-sum(budgets.values()))
-        fills = orders.postings(db,subject.wallet)
-        grants = orders.journal_grants(db,subject,owner,grant)
-        timings = receipt_times(db,subject.wallet)
-        records, used = [], D(0)
-        for key,status,reserve,approved in db.execute("""SELECT id::text,status,reserve,approved
-                FROM execution_intents WHERE wallet=%s ORDER BY id""",(subject.wallet,)):
-            require(approved["mandate"] in grants, "Account history requires separate recovery")
-            earlier,original = grants[approved["mandate"]]
-            orders.verify_ownership(approved,key,orders.receipt_subject(subject,earlier),earlier,original)
-            records.append(OrderRecord(**describe(approved), status=status,reserve=stamp(reserve),
-                                       timing=receipt_timing(approved,timings[key]),
-                                       run=original.run,mandate=original.reference,per_order=original.per_order,
-                                       strategy_run=approved.get("strategy_run"),
-                                       fills=[StoredExecution.model_validate(row).model_dump(exclude={"components","correction"})
-                                              for row in fills.get(key,{}).values()],
-                                       **(disputed_report(db,key,approved) if status=="disputed" else {})))
-            used += orders.commitment(key,reserve,fills)
+        records, used = _receipt_records(db, subject, owner, grant)
         return OrderBook(subject=subject,mandate=grant.reference,run=grant.run,revision=revision,
             observed=observed,skipped=skipped,monitoring=monitoring,
             **({"automatic":True} if grant.monitor else {}),

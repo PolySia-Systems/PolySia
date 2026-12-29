@@ -90,6 +90,16 @@ def native_receipt(key, response, lost):
         return json.loads(output.read_text())
 
 
+def partial_buy(key):
+    """Deliver precisely the browser-approved spend and lose the partial callback."""
+    data = native_receipt(key, "partial-lost", True)
+    attempt, = data["attempts"]
+    assert (attempt["side"], attempt["maker"], attempt["taker"]) == ("BUY", "2000000", "4000000")
+    assert data["unresolved"] and key not in orders.pending()
+    print(json.dumps(dict(intent=key, case="manual", wallet=attempt["wallet"],
+                          trade=data["trade"], venue=data["venue"], posts=1)))
+
+
 def native_sale(peer, case, lost):
     """Use the same owned lot and physical receiver for browser and journal checks."""
     isolated()
@@ -227,7 +237,8 @@ class ReceiptReader(access.Provider):
         return "S4" if self.receipt["case"] == "S3" and Path("/tmp/correct-sale").exists() else self.receipt["case"]
 
     def custody(self):
-        return {"copy":("6.975000","10"), "S3":("15.930740","0"), "S4":("15.930670","0"), "S5":("15.124850","2")}[self.case()]
+        return {"copy":("6.975000","10"), "manual":("10.995000","2"), "S3":("15.930740","0"),
+                "S4":("15.930670","0"), "S5":("15.124850","2")}[self.case()]
 
     async def get_json(self, path, *, params=None):
         from tests.native_receiver import component_trade, trade_event, CONDITION
@@ -237,14 +248,15 @@ class ReceiptReader(access.Provider):
             return dict(apiKeys=["fixture"])
         if path == "/balance-allowance":
             return dict(balance=str(int(D(self.custody()[0])*10**6)), allowances={})
-        copied = self.case()=="copy"
+        buy = self.case() in ("manual", "copy")
+        matched = {"manual":"2", "S5":"8"}.get(self.case(), "10")
         if path == "/data/order/"+order:
             return dict(id=order,market=CONDITION,maker_address=self.wallet,owner="fixture",asset_id="8090",
-                side="BUY" if copied else "SELL",price="0.50" if copied else "0.40",
-                original_size="10",size_matched="8" if self.case()=="S5" else "10",
+                side="BUY" if buy else "SELL",price="0.50" if buy else "0.40",
+                original_size="4" if self.case()=="manual" else "10",size_matched=matched,
                 order_type="FAK",created_at=when,expiration="0",status="MATCHED",outcome="Yes",associate_trades=[trade])
         assert path == "/data/trades", path
-        wire = (matched_buy(self.wallet,order,trade,"10","0.50") if copied
+        wire = (matched_buy(self.wallet,order,trade,matched,"0.50") if buy
                 else component_trade(self.case(), self.wallet, order, trade))
         wire.update(match_time=str(when), last_update=str(when+1))
         rows = [wire]
@@ -296,7 +308,7 @@ class ReceiptReader(access.Provider):
 def present_receipts(app,offer):
     """Only a host-supplied receipt from the isolated worker can select the next fixture."""
     target()
-    for case in ("S3", "S5", "copy"):
+    for case in ("manual", "S3", "S5", "copy"):
         if case=="copy":
             while not Path("/tmp/offer-copy").is_file():
                 time.sleep(.1)
@@ -320,6 +332,9 @@ def present_receipts(app,offer):
 def restored_order(peer, subject, key):
     """Replay the stopped synthetic wallet under its original installation and permissions."""
     from polysia import execution_recovery as recovery
+    report = orders.report(peer, subject)
+    record, = [r for r in report.records if r.intent == key]
+    assert record.status == "closed" and D(record.reserve) == 0 and len(record.fills) == 1
     with connect() as db:
         row = access.selected(peer, db, subject)
         execution.restrict_connection(db, peer, subject, "stop", lambda: True)
@@ -336,14 +351,16 @@ def restored_order(peer, subject, key):
         for _ in range(2):
             recovery.restore(db, subject.lifetime, 0, grants, final)
             assert execution.postings(db, wallet) == before and recovery.ledger(db)==final
-            assert db.execute("SELECT status,reserve FROM execution_intents WHERE id=%s",(key,)).fetchone()==("closed",D(0))
+            records, used = orders._receipt_records(db, subject, ended, peer.grant)
+            assert records == report.records and used == D(report.committed)
         return list(before[key].values())
 
 
 def verify_receipts():
     """Seal the synthetic grants and compare restored receipts with the browser's own intents."""
     target()
-    for case, expected in (("S3", ("10", ".16933", "3.930670")), ("S5", ("8", ".13515", "3.124850")),
+    for case, expected in (("manual", ("2", ".005", "1.005000")),
+                           ("S3", ("10", ".16933", "3.930670")), ("S5", ("8", ".13515", "3.124850")),
                            ("copy", ("10", ".025", "5.025000"))):
         receipt = json.loads(Path("/tmp/"+case+".json").read_text())
         provider = ReceiptReader(receipt)
@@ -357,7 +374,7 @@ def verify_receipts():
             fill, = restored_order(provider.peer, subject, key)
             assert fill["trade"] == receipt["trade"] and fill["venue_order"] == receipt["venue"]
             assert tuple(D(fill[k]) for k in ("quantity","fee","cost")) == tuple(map(D, expected))
-            print(case, "one restored posting", *expected, flush=True)
+            print(case, "one restored posting", *expected, key, flush=True)
         finally:
             provider.close()
 
@@ -598,6 +615,8 @@ def supervise():
 if __name__=="__main__":
     if sys.argv[1:] in (["S3"], ["S5"]):
         interrupted_sale(sys.argv[1])
+    elif len(sys.argv)==3 and sys.argv[1]=="manual":
+        partial_buy(sys.argv[2])
     elif len(sys.argv)==3 and sys.argv[1]=="copy":
         automatic_copy(sys.argv[2])
     elif sys.argv[1:] == ["seed"]:

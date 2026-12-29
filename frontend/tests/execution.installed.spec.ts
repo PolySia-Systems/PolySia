@@ -32,53 +32,6 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
     if (!first) await button("Harbor 1").click()
     await expect(desk).toBeVisible()
   }
-  await enter(true)
-  await expect(desk.getByRole("article")).toHaveCount(0)
-  const approve = button("Approve order")
-  const review = button("Review manual buy")
-  await page.getByLabel("Nominal shares").fill("4")
-  await page.getByLabel("Limit per share").fill("0.50")
-  const cap = page.getByLabel("Maximum debit in pUSD", { exact: true })
-  await cap.fill("2.02")
-  await review.click()
-  await expect(approve).toBeEnabled()
-  await cap.fill("2.00")
-  await expect(approve).toHaveCount(0)
-  await review.click()
-  await expect(page.getByText(/Review refused/)).toBeVisible()
-  await cap.fill("2.02")
-  await review.click()
-  await expect(desk).toContainText("Signed spend 2.")
-  const lost = Promise.withResolvers<void>()
-  await page.route("**/api/order-approve", async (route) => {
-    const intent = route.request().postDataJSON().intent
-    requests.push(intent)
-    const result = await route.fetch({ maxRetries: 0 })
-    expect(result.status()).toBe(200)
-    expect((await result.json()).records[0].intent).toBe(intent)
-    await route.abort("connectionreset")
-    lost.resolve()
-  })
-  await approve.click()
-  await lost.promise
-  await expect(desk.getByRole("article")).toContainText(requests[0], { timeout: 15000 })
-  await expect(desk).toContainText("Order status unknown", { timeout: 15000 })
-  await button("Pause account increases").click()
-  await expect(desk).toContainText("Account increases paused")
-  await button("Check order status").click()
-  await expect(desk).toContainText("settled · 2 shares")
-  await expect(desk).toContainText("Cost 1.005")
-  await expect(desk).toContainText(/closed · Reserved 0/)
-  await desk.getByText("Decision timing and price", { exact: true }).click()
-  await expect(desk).toContainText("The exact outbound time is unknown")
-  await expect(desk).toContainText(/Posted 2(?:\.0+)? shares · Weighted price 0\.5/)
-  await expect(desk).toContainText(/Fees 0\.005/)
-  await expect(review).toBeDisabled()
-  await button("Stop account").click()
-  await expect(desk).toContainText("Account stopped")
-  await expect(desk.getByRole("article")).toHaveCount(1)
-  expect(requests).toHaveLength(1)
-
   const fixture = process.env.POLYSIA_TEST_FIXTURE!
   const project = process.env.POLYSIA_TEST_PROJECT!
   const image = execFileSync("docker", ["inspect", "-f", "{{.Image}}", fixture], {
@@ -88,7 +41,7 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   const statement = page.getByRole("region", { name: "Account statement" })
   const capture = process.env.POLYSIA_TEST_SCREENSHOTS === "1" && !process.env.GITHUB_ACTIONS
   const mark = (name: string) => execFileSync("docker", ["exec", fixture, "touch", "/tmp/" + name])
-  function deliver(variant: string, member?: string) {
+  function deliver(variant: string, identity?: string) {
     // Reuse only the installed image, read-only socket and fixtures. The
     // process creating the synthetic signature has no network interface.
     const receipt = execFileSync(
@@ -125,7 +78,7 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
         "-m",
         "tests.installed_orders",
         variant,
-        ...(member ? [member] : []),
+        ...(identity ? [identity] : []),
       ],
       { encoding: "utf8", timeout: 45000 }
     )
@@ -146,10 +99,80 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
     )
     return result as { intent: string; wallet: string }
   }
-  let manual = ""
+  await enter(true)
+  await expect(desk.getByRole("article")).toHaveCount(0)
+  const approve = button("Approve order")
+  const review = button("Review manual buy")
+  await page.getByLabel("Nominal shares").fill("4")
+  await page.getByLabel("Limit per share").fill("0.50")
+  const cap = page.getByLabel("Maximum debit in pUSD", { exact: true })
+  await cap.fill("2.02")
+  await review.click()
+  await expect(approve).toBeEnabled()
+  await cap.fill("2.00")
+  await expect(approve).toHaveCount(0)
+  await review.click()
+  await expect(page.getByText(/Review refused/)).toBeVisible()
+  await cap.fill("2.02")
+  await review.click()
+  await expect(desk).toContainText("Signed spend 2.")
+  const lost = Promise.withResolvers<void>()
+  await page.route("**/api/order-approve", async (route) => {
+    const intent = route.request().postDataJSON().intent
+    requests.push(intent)
+    const result = await route.fetch({ maxRetries: 0 })
+    expect(result.status()).toBe(200)
+    expect((await result.json()).records[0].intent).toBe(intent)
+    await route.abort("connectionreset")
+    lost.resolve()
+  })
+  await approve.click()
+  await lost.promise
+  const bought = deliver("manual", requests[0])
+  expect(bought.intent).toBe(requests[0])
+  await expect(desk.getByRole("article")).toContainText(requests[0], { timeout: 15000 })
+  await expect(desk).toContainText("Order status unknown", { timeout: 15000 })
+  await expect(desk.getByRole("article")).toContainText(bought.wallet)
+  await expect(desk).toContainText(/Reserved 2\.020* pUSD/)
+  await button("Pause account increases").click()
+  await expect(desk).toContainText("Account increases paused")
+  await button("Check order status").click()
+  await expect(desk).toContainText("settled · 2 shares")
+  await expect(desk).toContainText("Cost 1.005000 pUSD")
+  await expect(desk).not.toContainText("Do not resend")
+  if (capture) {
+    const article = desk.getByRole("article")
+    await article.screenshot({
+      path: test.info().outputPath("manual.png"),
+      mask: [article.locator("code"), article.locator("p").filter({ hasText: /Wallet 0x/ })],
+      maskColor: "#d5dde5",
+    })
+  }
+  await expect(desk).toContainText(/closed · Reserved 0/)
+  await desk.getByText("Decision timing and price", { exact: true }).click()
+  await expect(desk).toContainText("The exact outbound time is unknown")
+  await expect(desk).toContainText(/Posted 2(?:\.0+)? shares · Weighted price 0\.5/)
+  await expect(desk).toContainText(/Fees 0\.005/)
+  await expect(review).toBeDisabled()
+  await button("Stop account").click()
+  await expect(desk).toContainText("Account stopped")
+  await expect(desk.getByRole("article")).toHaveCount(1)
+  expect(requests).toHaveLength(1)
+
+  await button("Activity").click()
+  await page.getByRole("combobox", { name: "Statement section" }).click()
+  await page.getByRole("option", { name: "Signer trades" }).click()
+  await statement.getByText(/Manual · See receipt/).click()
+  await expect(statement).toContainText("Settled fee 0.00500 pUSD")
+  await expect(statement).toContainText(bought.intent)
+  await expect(statement.getByRole("listitem").filter({ hasText: "external" })).toContainText(
+    "Origin unknown"
+  )
+
+  let partialSale = ""
   for (const variant of ["S3", "S5"]) {
     const sale = deliver(variant)
-    if (variant === "S5") manual = sale.intent
+    if (variant === "S5") partialSale = sale.intent
     await expect(page.getByText("Choose an account to see its private readings.")).toBeVisible({
       timeout: 15000,
     })
@@ -330,7 +353,8 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   )
   for (const [variant, intent, posted] of [
     ["copy", copied.intent, "Cost 5.025000 pUSD"],
-    ["S5", manual, "Net proceeds 3.124850"],
+    ["manual", bought.intent, "Cost 1.005000 pUSD"],
+    ["S5", partialSale, "Net proceeds 3.124850"],
   ]) {
     execFileSync("docker", [
       "exec",
@@ -367,9 +391,10 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
     ],
     { encoding: "utf8", timeout: 30000 }
   )
+  expect(restored).toContain("manual one restored posting 2 .005 1.005000 " + bought.intent)
   expect(restored).toContain("S3 one restored posting 10 .16933 3.930670")
-  expect(restored).toContain("S5 one restored posting 8 .13515 3.124850")
-  expect(restored).toContain("copy one restored posting 10 .025 5.025000")
+  expect(restored).toContain("S5 one restored posting 8 .13515 3.124850 " + partialSale)
+  expect(restored).toContain("copy one restored posting 10 .025 5.025000 " + copied.intent)
   await expect(statement).toHaveCount(0, { timeout: 15000 })
   await expect(desk).toHaveCount(0)
   await expect(page.getByText(/Settled fee 0.13515/)).toHaveCount(0)
