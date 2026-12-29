@@ -941,12 +941,19 @@ def taker_components(item, grant):
     return price.normalize(), components
 
 
-def legs(item, grant):
+def legs(item, grant, *, venue_order=None, terminal_scan=False):
     components = None
     if item.trader_side == "TAKER":
         if item.owner != grant.credentials.key or item.maker_address.lower() != grant.wallet:
             reject()
-        price, components = taker_components(item, grant)
+        # Identify the wallet first. An unrelated taker's price is neither
+        # evidence for this order nor an independently verifiable maker offset.
+        if venue_order is not None and item.taker_order_id != venue_order:
+            return
+        # A failed trade has no debit. Keep its identity and terminal state
+        # for duplicate and local confirmation checks without valuing it.
+        if not (terminal_scan and item.status == "FAILED"):
+            price, components = taker_components(item, grant)
         rows = [(item.taker_order_id, item, item.size)]
     else:
         rows = [(leg.order_id, leg, leg.matched_amount) for leg in item.maker_orders

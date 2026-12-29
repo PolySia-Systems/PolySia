@@ -1704,6 +1704,35 @@ class Execution(TestCase):
                          tuple(map(D, (quantity, price, fee, proceeds))))
         self.assertEqual(D(approved["order"]["signed"]["amount"])-D(fill["quantity"]), 2 if case=="S5" else 0)
         self.assertNotIn(key, desk.pending())
+        if case == "S3":
+            # A complete contradiction must reach the locked dispute path even
+            # when the mean is plausible. Missing evidence alone is not a dispute.
+            original = legs[0]
+            for variant in ("N1", "N2", "different-maker"):
+                amended = component_trade("S3" if variant=="different-maker" else variant,subject.wallet,venue,trade)
+                amended.update(match_time=str(when), last_update=str(when+1))
+                if variant == "different-maker":
+                    amended["maker_orders"][1]["order_id"] = "0x"+"9"*64
+                legs[:] = access.ledger.legs(ClobTrade.model_validate(amended), grant)
+                with self.assertRaises(run.Withheld):
+                    reload()
+                reported = next(r for r in desk.report(peer, subject).records if r.intent == key)
+                self.assertEqual((reported.status, D(reported.fills[0].cost)), ("disputed", D(proceeds)))
+                command = desk.ReconcileOrder(subject=subject, intent=key, action="reconcile",
+                    operation=ref(), mandate=peer.grant.reference, resolves=reported.disputed_report.reference)
+                if variant != "different-maker":
+                    self.assertFalse(reported.disputed_report.fills[0].balance_verified)
+                    with self.assertRaises(run.Withheld):
+                        desk.recover(peer, command, provider=peer, active=lambda: True)
+                    legs[:] = [original]
+                desk.recover(peer, command, provider=peer, active=lambda: True)
+                desk.recover(peer, command, provider=peer, active=lambda: True)
+                reload()
+                with connect() as db:
+                    self.assertEqual(run.original(db, subject, key)[0], "closed")
+                    posting, = run.postings(db, subject.wallet, key)[key].values()
+                    self.assertEqual(D(posting["cost"]), D(proceeds))
+                    self.assertEqual(posting["components"], [p.model_dump() for p in legs[0]._components])
         if case == "S3" and lost:
             from copy import deepcopy
             altered = deepcopy(events)
@@ -1747,7 +1776,8 @@ class Execution(TestCase):
                 journal = [v for v, in db.execute("""SELECT evidence FROM execution_events
                     WHERE intent=%s AND evidence->>'kind'<>'approved' ORDER BY seq""", (key,))]
             self.assertEqual(journal[:len(events)], events)
-            self.assertEqual(sum("correction" in event for event in journal), 1)
+            self.assertEqual([D(event["cost"]) for event in journal if "correction" in event],
+                             [D("3.930740"), D("3.930670")])
             self.assertEqual(recovery.commitment(item, journal, {}), ("closed", D(0), updated))
             with self.assertRaises(ValueError):
                 recovery.commitment(item, [e for e in journal if e["kind"] != "resolution"], {})

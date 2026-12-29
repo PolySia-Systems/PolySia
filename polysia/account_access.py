@@ -1112,7 +1112,7 @@ async def order_evidence(grant, venue_order, check, interval, *, row=None, movem
         asset = str(order.asset_id)
         others = []
         def matched(item):
-            for leg in ledger.legs(item,grant):
+            for leg in ledger.legs(item, grant, venue_order=venue_order):
                 if leg.order==venue_order:
                     if (str(item.condition_id).lower()!=str(order.condition_id).lower()
                             or item.outcome != order.outcome):
@@ -1248,7 +1248,7 @@ async def terminal_window(grant, service, check, row):
     before = prior.before if cursor else now+1
     window = ledger.Window(cursor,frozenset(prior.visited),frozenset(prior.seen)) if cursor else None
     pages = public_sdk.trade_pages(service,cursor,after=str(after) if after else None,before=str(before))
-    legs,complete,more = await ledger.collect(pages,check,lambda item:ledger.legs(item,grant),
+    legs,complete,more = await ledger.collect(pages,check,lambda item:ledger.legs(item,grant,terminal_scan=True),
         lambda leg:ledger.instance_stamp(row.operation,"signer-leg",leg.trade,leg.order),
         None,window,fingerprint=True)
     if any(leg.state not in ("CONFIRMED","FAILED") or leg.state=="CONFIRMED" and not leg.transaction

@@ -783,7 +783,8 @@ export function Orders({ subject }: { subject: Subject }) {
                   </p>
                   {r.disputed_report.fills.map((fill, i) => (
                     <p key={i}>
-                      Reported {fill.size} shares at {fill.price} pUSD · Fee {fill.fee} pUSD · Trade{" "}
+                      Reported {fill.size} shares at {fill.price} pUSD ·{" "}
+                      {fill.balance_verified ? `Fee ${fill.fee} pUSD` : "Fee unverified"} · Trade{" "}
                       {fill.trade} · {fill.state}
                     </p>
                   ))}

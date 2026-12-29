@@ -1086,7 +1086,7 @@ def acknowledged_result(approved, dispatch, ack, report, legs):
     return NativeLink(**ack.model_dump(),cancelled=cancelled,result=result)
 
 
-def provider_result(provider, subject, approved, dispatch, native, active):
+def provider_result(provider, subject, approved, dispatch, native, active, prior):
     """Reconcile the admitted IOC by venue ID. A change in wallet totals alone proves no fill."""
     order = approved["order"]
     key = native.venue_order
@@ -1110,9 +1110,21 @@ def provider_result(provider, subject, approved, dispatch, native, active):
     # Authenticate that alternative independently, then compare under the wallet lock.
     expected = orders.native_fills(approved,native.model_dump()) if isinstance(native,NativeLink) else None
     pending = expected is None
-    changed = not pending and any(leg._components and leg.state == "CONFIRMED" and
-        expected.get(leg.trade) != (D(leg.shares), D(leg.price),
-            orders.recovered_fee(order, D(leg.shares), D(leg.price), leg._components)) for leg in legs)
+    changed = False
+    if not pending and expected.keys() == {leg.trade for leg in legs}:
+        for leg in legs:
+            if not leg._components or leg.state != "CONFIRMED":
+                continue
+            try:
+                fee = orders.recovered_fee(order, D(leg.shares), D(leg.price), leg._components)
+            except orders.Withheld:
+                # Keep the original receipt. Carry the contradictory components
+                # to the locked posting check without certifying a new charge.
+                custody = changed = False
+                break
+            changed |= (expected[leg.trade] != (D(leg.shares), D(leg.price), fee)
+                        or leg.trade in prior and not access.ledger.compatible_components(
+                            prior[leg.trade], leg.asset, leg._components))
     if pending or changed or expected.keys()!={leg.trade for leg in legs}:
         ack = NativeAcknowledgment.model_validate(native.model_dump(exclude={"result","cancelled"}))
         native = acknowledged_result(approved,dispatch,ack,report,legs)
@@ -1198,13 +1210,14 @@ def reconcile(peer, subject, mandate, identity, *, operation=None, evidence=None
         if captured and provider is not None:
             dispatch, = db.execute("""SELECT evidence FROM execution_events WHERE wallet=%s AND intent=%s
                 AND reference=%s""",(subject.wallet,identity,"dispatch:"+identity)).fetchone()
+            observed = orders.postings(db, subject.wallet, identity).get(identity, {})
     if evidence is None:
         require(captured or hasattr(peer,"native_receipt"),"Native identity not established")
         pending = captured and "result" not in captured
         native = (NativeAcknowledgment if pending else NativeLink).model_validate(
             captured or peer.native_receipt(subject,identity))
         if captured and provider is not None:
-            native,reply,transactions = provider_result(provider,subject,approved,dispatch,native,active)
+            native,reply,transactions = provider_result(provider,subject,approved,dispatch,native,active,observed)
         else:
             require(hasattr(peer,"readback"),"Authenticated settlement evidence required")
             reply = orders.ProviderReadback.model_validate(peer.readback(subject,identity))
@@ -1259,7 +1272,9 @@ def reconcile(peer, subject, mandate, identity, *, operation=None, evidence=None
                         "A new receipt requires verified custody")
                 # Locked and atomic with independently checked posting. A late capture wins if already present.
                 orders.record(db,recorded.wallet,"native:"+identity,dict(kind="native",**native.model_dump()),identity)
-            elif orders.native_fills(approved,previous)==orders.native_fills(approved,native.model_dump()):
+            elif (orders.native_fills(approved,previous)==orders.native_fills(approved,native.model_dump())
+                  and all(k not in prior or access.ledger.compatible_components(prior[k], reply.asset, parts)
+                          for k, parts in reply.components.items())):
                 native = NativeLink.model_validate(previous)
             # A different authenticated terminal set must reach post_readback. Its
             # savepoint preserves the original and commits a hard dispute on conflict.

@@ -1827,6 +1827,17 @@ class InstalledOwner(TestCase):
                 taker_order_id="other",side="BUY",trader_side="TAKER",price="0.5",size="1",outcome="Yes",
                 status="MATCHED" if mode=="pending" else "CONFIRMED",fee_rate_bps="100",bucket_index=0,
                 transaction_hash="0x"+"2"*64,maker_orders=[],match_time="1780000000",last_update="1780000001")
+            if path=="/data/trades" and mode in ("failed-other", "failed-target", "wrong-wallet"):
+                from tests.native_receiver import component_trade
+                outside = component_trade("S6", wallet, venue if mode=="failed-target" else "0x"+"8"*64, "failed")
+                outside.update(status="FAILED", market=market, asset_id="12",
+                               match_time="1780000000", last_update="1780000001")
+                if mode=="wrong-wallet":
+                    outside["owner"] = "foreign"
+                for maker in outside["maker_orders"]:
+                    maker["asset_id"] = "12"
+                return httpx.Response(200,json=dict(data=[trade|dict(id="late",taker_order_id=venue),outside],
+                    next_cursor="LTE=",limit=100,count=2))
             if path=="/data/trades" and mode in ("page8","page9","early","broken","expired-cursor","lag","replaced"):
                 query = request.url.params
                 offset = int(query.get("next_cursor",0))
@@ -2025,6 +2036,18 @@ class InstalledOwner(TestCase):
                 grant,venue,lambda:None,(1780000000000,1780000001000)))
             self.assertEqual((order_row.id,legs[0].trade,inventory[0].asset),(venue,"late","12"))
             self.assertEqual(offsets,list(range(0,801,100)))
+            mode = "failed-other"
+            def adjacent():
+                return public_sdk.protected_read(account_access.order_evidence(grant, venue, lambda:None,
+                    (1780000000000,1780000001000), movements=[]))
+            self.assertEqual([leg.trade for leg in adjacent()[1]], ["late"])
+            self.assertEqual(self.client.post("/api/account-section",json=body).json()["available"], "9.000000")
+            mode = "wrong-wallet"
+            with self.assertRaises(WorkspaceError):
+                adjacent()
+            mode = "failed-target"
+            with self.assertRaisesRegex(account_access.ledger.Withheld, "Unrepresentable"):
+                adjacent()
             for mode in ("full","session","foreign","pending","gap","changed","outage","closed","restored","revoked"):
                 with self.subTest(mode=mode):
                     calls.clear()
