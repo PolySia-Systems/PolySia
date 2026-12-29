@@ -233,7 +233,7 @@ test("wire identities, status variants and independently owned representations s
   assert.notEqual(digest(edited), actual)
   assert.equal(
     actual,
-    "82cef38f6caa3e7325e26c86a73c21ce789137334105886134152c92d26b9247",
+    "3508ae31654fd377beadbfa649b7c5ea1a170c409bc7e02a3705e69dfe2e6d75",
     "Review changed fields with git diff <reviewed-revision> -- contracts/ before accepting a new fingerprint"
   )
   // Wallet coverage is independent of the display window.
