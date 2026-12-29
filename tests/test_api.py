@@ -104,7 +104,12 @@ class Api(unittest.TestCase):
 
         state = dict(application="polysia", environment="polysia-qa", mode="shadow", live_enabled=False,
                      ready=True, core_ready=True, release=foundation.installed_release(), database="19",
-                     schema=14, python="3")
+                     schema=foundation.SCHEMA_VERSION, python="3")
+        with patch.object(foundation, "status", return_value=state), patch.dict("os.environ", POLYSIA_MATCHING_DISABLED="0"):
+            healthy = self.client.get("/health")
+            self.assertEqual(healthy.status_code, 200)
+            self.assertTrue(healthy.json()["ready"])
+            self.assertEqual(healthy.json()["schema"], foundation.SCHEMA_VERSION)
         with patch.object(foundation, "status", return_value=state), patch.dict("os.environ", POLYSIA_MATCHING_DISABLED="1"):
             reply = self.client.get("/health")
             self.assertEqual(reply.status_code, 503)

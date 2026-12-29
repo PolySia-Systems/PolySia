@@ -14,9 +14,10 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import ops
+from polysia.storage_schema import SCHEMA_VERSION
 
 
-READY = dict(ready=True, database="19.0", schema=14)
+READY = dict(ready=True, database="19.0", schema=SCHEMA_VERSION)
 
 
 class Terminal(StringIO):
@@ -133,12 +134,16 @@ class OperatorContract(unittest.TestCase):
                                   capture_output=True, text=True, timeout=5)
         human = run("status")
         self.assertEqual(human.returncode, 0)
-        self.assertEqual(" ".join(human.stdout.split()), "OK HTTP ready | Shadow | PostgreSQL 19.0 | schema 14")
+        self.assertEqual(" ".join(human.stdout.split()), f"OK HTTP ready | Shadow | PostgreSQL 19.0 | schema {SCHEMA_VERSION}")
+        state.update(schema=14)  # Deliberately render a different server generation.
+        alternate = run("status")
+        self.assertEqual(alternate.returncode, 0)
+        self.assertIn("schema 14", " ".join(alternate.stdout.split()))
         state.update(ready=False, schema=999, error="schema_mismatch")
         mismatch = run("status", "--json")
         self.assertEqual(mismatch.returncode, 1)
         self.assertEqual(json.loads(mismatch.stdout), state)
-        state.update(schema=14)
+        state.update(schema=SCHEMA_VERSION)
         state.update(ready=False, error="database_unavailable", components=["private-fixture"])
         machine = run("status", "--json")
         self.assertEqual(machine.returncode, 1)
@@ -150,7 +155,7 @@ class OperatorContract(unittest.TestCase):
         self.assertNotIn("\x1b", failed.stdout + machine.stdout)
         state.update(live_enabled=True)
         self.assertEqual(json.loads(run("status", "--json").stdout)["error"], "unexpected_service")
-        self.assertEqual(requests, ["/health"] * 5)
+        self.assertEqual(requests, ["/health"] * 6)
 
     def test_missing_or_different_preloaded_image_cannot_trigger_a_build(self):
         for image in (None, "sha256:" + "b" * 64):

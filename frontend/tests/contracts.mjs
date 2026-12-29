@@ -581,9 +581,12 @@ test("command errors and incomplete settings", () => {
 })
 
 test("verified cutoffs, paired ordering and elapsed display bounds keep independent facts", async () => {
+  const completed = []
+  let phase = "contract stages"
   async function check(stage, verify) {
     try {
       await verify()
+      completed.push(stage)
     } catch (cause) {
       throw new Error(stage, { cause })
     }
@@ -1142,6 +1145,18 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
       )
       assert.equal(visible(preset("all")).length, 17)
     })
+    assert.deepEqual(completed, [
+      "account evidence must belong to the signed-in installation",
+      "readback covers only the acknowledged selection",
+      "grant limits, optional fields and prerequisites",
+      "exact units, entry-window presence and saved draft identity",
+      "prefixes, stable ties, missing values and exact fractions",
+      "completed UTC days",
+      "dated report reconciliation",
+      "paired sorting with missing results",
+      "missing copy explanations use only current, applicable evidence",
+    ])
+    phase = "capture freshness and precision"
     const captured = (change = {}, key = "realized", panels) =>
       observed(
         {
@@ -1253,6 +1268,7 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
       start_ms: replay.through_ms - 15 * day,
       daily: Array(14).fill("250000"),
     }
+    phase = "window boundaries"
     const showWindows = (patch = {}, duration = false) => {
       const copies = [
         closed,
@@ -1287,6 +1303,7 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
       { start_ms: closed.start_ms + 1 },
     ])
       assert.equal(showWindows(patch), undefined)
+    phase = "priority panels"
     const first = { event: "1", wallet: bob, control: "3" }
     const second = { event: "2", wallet: controlWallet, control: "4" }
     const priority = {
@@ -1433,6 +1450,7 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
         "100.00"
       )
     }
+    phase = "replay comparisons"
     const fromReplay = (change = {}, key = "profit_gap") =>
       captured({ copy_status: "recorded_replay", copy_result: { ...replay, ...change } }, key)
     assert.equal(fromReplay().value, "10.00")
@@ -1592,6 +1610,7 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
       assert.equal(measure("priority").value, undefined)
       assert.equal(measure("turnover_return").value, undefined)
     }
+    phase = "display deadlines"
     const base = 1_800_000_000_000_000_000n,
       end = base + 60_000_000_000n
     assert.equal(displayDeadline(100, base, end, base - 29_999_000_000n), 101)
@@ -1599,6 +1618,7 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
     assert.equal(displayDeadline(100, base, end, base + 1n), 100)
     assert.equal(displayDeadline(100, base, base + 999_999n, base), 100)
     assert.equal(displayDeadline(100, base, end), 60100)
+    phase = "member and run status"
     const run = {
       state: { paused: false },
       entry_capacity: { remaining_approvals: 1 },
@@ -1619,6 +1639,8 @@ test("verified cutoffs, paired ordering and elapsed display bounds keep independ
         "Entries held"
       )
     assert.equal(independentStatus({ ...run, resume_blocker: "Capacity" }), "Entries held")
+  } catch (cause) {
+    throw new Error(phase + ": " + cause.message, { cause })
   } finally {
     await server.close()
   }

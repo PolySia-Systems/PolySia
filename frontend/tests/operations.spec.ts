@@ -30,7 +30,7 @@ const health = {
     release: revision,
   },
 }
-const readyHealth = { ...health, ready: true, database: "19", schema: 14 }
+const readyHealth = { ...health, ready: true, database: "19", schema: 16 }
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true })
 async function signals(page: Page) {
   await page.route("**/health", (route) => route.fulfill({ json: readyHealth, headers: header }))

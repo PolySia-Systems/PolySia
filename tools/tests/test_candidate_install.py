@@ -205,6 +205,13 @@ class CandidateHandoff(unittest.TestCase):
     def published_install(self):
         return supply.install_published("v0.2.19", self.root/"source.tar", PROJECT, "18765", run=self.origin)
 
+    def check_child(self, target, *arguments):
+        child = self.load.call_args
+        self.assertEqual(child.args[0], [sys.executable, "-B", str(target/"tools/ops.py"), *arguments])
+        env = child.kwargs["env"]
+        self.assertEqual((child.kwargs["cwd"], env["POLYSIA_PROJECT"], env["POLYSIA_PORT"]),
+                         (target, PROJECT, "18765"))
+
     def test_initial_release_and_repeat_use_exact_image_and_existing_stable_entry(self):
         target = self.published_fixture()
         self.assertEqual(self.manifest["impact"], "initial-install")
@@ -217,14 +224,12 @@ class CandidateHandoff(unittest.TestCase):
         self.assertEqual(self.published_install(), 0)
         self.assertEqual((self.host/PROJECT/"current").resolve(), target)
         self.assertEqual(target.joinpath("polysia/release.txt").read_text(), REVISION)
-        expected = [sys.executable, "-B", str(target/"tools/ops.py"), "install", "--image-id", IMAGE]
-        self.assertEqual(self.load.call_args.args[0], expected)
-        self.assertEqual(self.load.call_args.kwargs["env"]["POLYSIA_PROJECT"], PROJECT)
+        self.check_child(target, "install", "--image-id", IMAGE)
         self.enable.assert_called_once_with(PROJECT, "18765", target)
         self.calls.clear()
         self.verified.clear()
         self.assertEqual(self.published_install(), 0)
-        self.assertEqual(self.load.call_args.args[0], [*expected[:-3], "status"])
+        self.check_child(target, "status")
         self.enable.assert_called_once_with(PROJECT, "18765", target)
         self.assertTrue(json.loads((self.host/PROJECT/"published-install.json").read_text())["complete"])
         self.assertEqual(self.inspect.call_count, 1)
@@ -234,12 +239,26 @@ class CandidateHandoff(unittest.TestCase):
 
     def test_published_interrupted_install_does_not_enable_agent_and_can_retry(self):
         target = self.published_fixture()
-        self.load.side_effect = [subprocess.CompletedProcess([], 130), subprocess.CompletedProcess([], 0)]
+        self.load.side_effect = [subprocess.CompletedProcess([], code) for code in (130, 0, 0, 0)]
+        self.enable.side_effect = [1, 0]
+        marker = self.host/PROJECT/"published-install.json"
         self.assertEqual(self.published_install(), 130)
+        self.assertIs(json.loads(marker.read_bytes())["complete"], False)
         self.enable.assert_not_called()
         self.assertEqual((self.host/PROJECT/"current").resolve(), target)
-        self.assertEqual(self.published_install(), 0)
+        self.assertEqual(self.published_install(), 1)
+        self.check_child(target, "install", "--image-id", IMAGE)
         self.enable.assert_called_once_with(PROJECT, "18765", target)
+        self.assertIs(json.loads(marker.read_bytes())["complete"], False)
+        self.assertEqual(self.published_install(), 0)
+        self.check_child(target, "install", "--image-id", IMAGE)
+        self.assertEqual(self.enable.call_count, 2)
+        self.enable.assert_called_with(PROJECT, "18765", target)
+        self.assertIs(json.loads(marker.read_bytes())["complete"], True)
+        self.assertEqual((self.host/PROJECT/"current").resolve(), target)
+        self.assertEqual(self.published_install(), 0)
+        self.check_child(target, "status")
+        self.assertEqual((self.load.call_count, self.enable.call_count), (4, 2))
 
     def test_published_rejects_untrusted_bootstrap_before_installation(self):
         target = self.published_fixture()
@@ -321,34 +340,46 @@ from pathlib import Path
 args = sys.argv[1:]
 with open(os.environ["TRACE"], "a") as out:
     out.write(" ".join(args[:2]) + "\\n")
-if args[0] == "api":
+if args[:2] == ["release", "view"]:
+    print("v0.2.19")
+elif args[0] == "api":
     print(os.environ["ASSET"])
 elif args[:2] == ["release", "download"]:
-    shutil.copyfile(os.environ["ARCHIVE"], Path(args[args.index("--dir")+1])/"source.tar")
+    work = Path(args[args.index("--dir")+1])
+    shutil.copyfile(os.environ["ARCHIVE"], work/"source.tar")
+    Path(os.environ["WORK"]).write_text(str(work))
 elif args[:2] == ["release", "verify-asset"] and os.getenv("DENY"):
     sys.exit(1)
 ''')
             python = root/"python3"
-            python.write_text('#!/bin/sh\nprintf "python\\n" >> "$TRACE"\n')
+            python.write_text(f"#!{sys.executable}\n" + """import json, os, sys
+with open(os.environ["TRACE"], "a") as out:
+    print("python " + json.dumps(sys.argv[1:]), file=out)
+""")
+            work = root / "work"
             for program in (gh, python):
                 program.chmod(0o700)
             valid = "v0.2.19\t" + str(archive.stat().st_size) + "\tsha256:" + supply.digest(archive)["sha256"]
             env = dict(os.environ, PATH=str(root)+os.pathsep+os.environ["PATH"], TRACE=str(trace),
-                       ARCHIVE=str(archive), ASSET=valid, POLYSIA_RELEASE_TAG="v0.2.19")
-            for overrides in ({}, {"ASSET": ""}, {"POLYSIA_RELEASE_TAG": "v0.2.19\nother"},
+                       WORK=str(work), ARCHIVE=str(archive), ASSET=valid, POLYSIA_RELEASE_TAG="v0.2.19")
+            for overrides in ({}, {"POLYSIA_RELEASE_TAG": ""}, {"ASSET": ""}, {"POLYSIA_RELEASE_TAG": "v0.2.19\nother"},
                               {"ASSET": valid[:-64]+"a"*64}, {"DENY": "1"}):
                 with self.subTest(overrides=overrides):
                     trace.write_text("")
                     result = subprocess.run(["sh", "-c", shell], env=dict(env, **overrides),
                                             capture_output=True, text=True, timeout=15)
                     calls = trace.read_text().splitlines()
-                    if not overrides:
+                    if not overrides or overrides == {"POLYSIA_RELEASE_TAG": ""}:
                         self.assertEqual(result.returncode, 0, result.stderr)
-                        self.assertEqual(calls, ["api --hostname", "release verify", "release download",
-                                                 "release verify-asset", "python"])
+                        directory = Path(work.read_text())
+                        expected = ["-B", str(directory/"tools/ops.py"), "install", "--published",
+                                    "v0.2.19", str(directory/"source.tar")]
+                        self.assertEqual(calls, (["release view"] if overrides else []) +
+                                         ["api --hostname", "release verify", "release download",
+                                          "release verify-asset", "python " + json.dumps(expected)])
                     else:
                         self.assertNotEqual(result.returncode, 0)
-                        self.assertNotIn("python", calls)
+                        self.assertFalse(any(c.startswith("python ") for c in calls))
 
 
 class ExactInstallImage(unittest.TestCase):
@@ -475,12 +506,51 @@ class PrivateLauncherContract(unittest.TestCase):
     def test_explicit_release_path_is_used_by_every_remote_host_operation(self):
         import re
         script = (ops.ROOT / "tools/connect.ps1").read_text(encoding="utf-8")
-        self.assertIn('$operator = "$release/tools/ops.py"', script)
-        self.assertEqual(script.count("/opt/$Project/current"), 1)
-        self.assertIn("python3 -B $operator start --installation $Installation", script)
-        self.assertEqual(script.count("python3 -B $operator observe $target"), 2)
-        self.assertIn("'python3','-B',$operator", script)
-        self.assertIn("' -ReleaseDirectory ' + $ReleaseDirectory", script)
+        # Replace only the three static Windows/HTTP APIs. The receiver shadows process
+        # and SSH commands in a fresh PowerShell process with no external executables.
+        with tempfile.TemporaryDirectory() as directory:
+            copy = Path(directory) / "connect.ps1"
+            copy.write_text(script.replace("[Net.HttpWebRequest]", "[Health]")
+                            .replace("[Windows.Forms.MessageBox]", "[Prompt]")
+                            .replace("[Environment]::GetFolderPath", "[Desktop]::GetFolderPath"), encoding="utf-8")
+            receiver = Path(__file__).with_name("launcher.ps1")
+            result = subprocess.run([shutil.which("pwsh"), "-NoProfile", "-NonInteractive", "-File", str(receiver), str(copy)],
+                                    env=dict(os.environ, PATH=directory), cwd=directory, text=True,
+                                    capture_output=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            records = json.loads(result.stdout)
+        self.assertCountEqual([(r["directory"], r["mode"]) for r in records],
+                              [(d, m) for d in ("", "/home/operator/release")
+                               for m in ("verify", "open", "recover", "wrong")] + [("/tmp/../other", "invalid")])
+        target = "a"*32
+        project = "polysia-launcher-qa"
+        env = f"POLYSIA_PROJECT={project} POLYSIA_PORT=19821"
+        for record in records:
+            directory, mode, events = record["directory"], record["mode"], record["events"]
+            with self.subTest(directory=directory, mode=mode):
+                if mode == "invalid":
+                    self.assertEqual(events, [])
+                    continue
+                self.assertTrue(events[0].endswith(" -L 127.0.0.1:19821:127.0.0.1:19821 fixture"))
+                self.assertEqual(events[-1], "closed")
+                operator = (directory or f"/opt/{project}/current") + "/tools/ops.py"
+                expected = []
+                if mode == "open":
+                    suffix = f" -Server fixture -Project {project} -Port 19821 -Installation {target}"
+                    if directory:
+                        suffix += " -ReleaseDirectory " + directory
+                    self.assertTrue(events[1].startswith("shortcut ") and events[1].endswith(suffix))
+                    expected.append(events[1])
+                if mode == "recover":
+                    expected.append(f"{env} python3 -B {operator} start --installation {target}")
+                if mode != "wrong":
+                    expected.append(f"env {env} python3 -B {operator} observe {target}")
+                if mode in ("open", "recover"):
+                    expected.extend([f"docker exec {project}-app-1 python -m polysia.api.owner issue",
+                                     "open http://127.0.0.1:19821/",
+                                     f"env {env} python3 -B {operator} execution guide {target} {'b'*40} shadow"])
+                self.assertEqual([e.split(" fixture ", 1)[1] if e.startswith("Receive-Remote ") else e
+                                  for e in events[1:-1]], expected)
         pattern = re.search(r"\[ValidatePattern\('([^']+)'\)\]\s*\[string\] \$ReleaseDirectory", script)[1]
         pattern = pattern.replace(r"\z", r"\Z")
         for path in ("/home/operator/polysia-release", "/opt/polysia-prod/releases/012abc"):
