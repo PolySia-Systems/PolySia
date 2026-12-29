@@ -410,6 +410,19 @@ class MonitoringError(InstallError):
     """The workspace passed its HTTP check but monitoring still needs repair."""
 
 
+def valid_port(value):
+    text = str(value)
+    return text.isascii() and text.isdecimal() and 1 <= int(text) <= 65535
+
+
+def monitoring_port(port):
+    value = os.getenv("POLYSIA_MONITOR_PORT") or str(int(port) + 1)
+    if not valid_port(value) or int(value) == int(port):
+        raise InstallError("Set POLYSIA_MONITOR_PORT to an available loopback port between 1 and 65535 "
+                           "different from POLYSIA_PORT.")
+    return value
+
+
 def ownership_timeout(operation, error):
     # Command arguments and captured output may contain private installation data.
     limit = f" after {error.timeout:g} s" if type(error.timeout) in (int, float) else ""
@@ -733,7 +746,7 @@ def install_ready(project, port, *, directory=None, updater=False):
     line(sys.stdout, f"{project} / Shadow server", label="Ready")
     if updater:
         line(sys.stdout, "Updater enabled. Check feed status in Operations.")
-    if (not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,40}", project) or not 1 <= int(port) <= 65534
+    if (not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,40}", project) or not valid_port(port)
             or directory is not None and not re.fullmatch(LAUNCHER_PATH, str(directory))):
         line(sys.stdout, "Follow Connect and verify in the matching README for this workspace.")
         return 0
@@ -988,7 +1001,7 @@ def main():
     port = os.getenv("POLYSIA_PORT", "18765")
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,40}", project):
         parser.error("Use a lowercase Compose project name of up to 41 characters.")
-    if not port.isascii() or not port.isdecimal() or not 1 <= int(port) <= 65535:
+    if not valid_port(port):
         parser.error("Set POLYSIA_PORT to a TCP port between 1 and 65535.")
     if args.action != "stop" and not nontrading_environment(os.environ):
         parser.error("Remove execution mode overrides and keep POLYSIA_LIVE_ENABLED=false.")
@@ -1002,6 +1015,7 @@ def main():
     if args.action == "install":
         if args.stable and (args.candidate or args.published or args.image_id is not None):
             parser.error("Select one installation route. Only the selected published release enables its stable agent.")
+        monitoring_port(port)
         if args.candidate:
             from release_supply import install_candidate
             bundle, receipt, digest, directory = args.candidate

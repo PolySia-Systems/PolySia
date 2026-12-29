@@ -440,10 +440,6 @@ class BootstrapContract(unittest.TestCase):
             trace = root/"trace"
             # Exercise the documented integrity pin and the real preflight offline.
             for name, body in {
-                "curl": """[ "$5" = 32768 ] || exit 1
-[ "$6" = https://raw.githubusercontent.com/PolySia-Systems/PolySia/main/tools/install.sh ] || exit 1
-cp "$INSTALLER" "$8"
-if [ -n "$CORRUPT" ]; then echo 'echo executed >> "$TRACE"; exit 0' > "$8"; fi""",
                 "id": 'echo "${UID_FIXTURE:-0}"',
                 "uname": 'if [ "$1" = -m ]; then echo x86_64; else echo Linux; fi',
                 "systemctl": 'exit 0',
@@ -464,6 +460,19 @@ def interrupt(stage):
     signal.signal(signal.SIGINT, signal.SIG_DFL)
     os.killpg(group, signal.SIGINT)
 '''
+            curl = root/"curl"
+            curl.write_text(fixture + '''from pathlib import Path
+if sys.argv[1:8] != ["-qfs", "--max-time", "30", "--max-filesize", "32768",
+                     "https://raw.githubusercontent.com/PolySia-Systems/PolySia/main/tools/install.sh", "-o"]:
+    sys.exit(1)
+path = Path(sys.argv[8])
+path.write_bytes(Path(os.environ["INSTALLER"]).read_bytes())
+interrupt("installer")
+if os.getenv("TRANSFER_ERROR"):
+    sys.exit(28)
+if os.getenv("CORRUPT"):
+    path.write_text('echo executed >> "$TRACE"; exit 0')
+''')
             gh = root/"gh"
             gh.write_text(fixture + '''import shutil
 from pathlib import Path
@@ -509,14 +518,14 @@ with open(os.environ["TRACE"], "a") as out:
 interrupt("install")
 """)
             work = root / "work"
-            for program in (gh, python):
+            for program in (curl, gh, python):
                 program.chmod(0o700)
             valid = "v0.2.19\t" + str(archive.stat().st_size) + "\tsha256:" + supply.digest(archive)["sha256"]
             env = dict(os.environ, PATH=str(root)+os.pathsep+os.environ["PATH"], TRACE=str(trace), INTERRUPT_STAGE="",
                        INSTALLER=str(ops.ROOT/"tools/install.sh"), TMPDIR=str(root),
                        WORK=str(work), ARCHIVE=str(archive), ASSET=valid, POLYSIA_RELEASE_TAG="v0.2.19")
             for overrides in ({}, {"POLYSIA_RELEASE_TAG": ""}, {"ASSET": ""}, {"POLYSIA_RELEASE_TAG": "v0.2.19\nother"},
-                              {"ASSET": valid[:-64]+"a"*64}, {"DENY": "1"}, {"CORRUPT": "1"},
+                              {"ASSET": valid[:-64]+"a"*64}, {"DENY": "1"}, {"CORRUPT": "1"}, {"TRANSFER_ERROR": "1"},
                               {"UID_FIXTURE": "1000"}, {"NO_COMPOSE": "1"}, {"OLD_GH": "1"},
                               {"OLD_PYTHON": "1"}, {"NO_AUTH": "1"}, {"TIMEOUT": "1"},
                               {"STALE_SECONDARY": "1"}, {"MISSING_FLAG": "--active"}, {"MISSING_FLAG": "--no-refresh"}):
@@ -526,6 +535,12 @@ interrupt("install")
                                             capture_output=True, text=True, timeout=15)
                     calls = trace.read_text().splitlines()
                     self.assertFalse(list(root.glob("tmp.*")))
+                    self.assertIn("Downloading the PolySia installer", result.stderr)
+                    if overrides.keys() & {"CORRUPT", "TRANSFER_ERROR"}:
+                        self.assertEqual(calls, [])
+                        self.assertNotIn("Checking server requirements", result.stderr)
+                        self.assertEqual(result.stderr.count("Failed"), 1)
+                        self.assertIn("checksum" if "CORRUPT" in overrides else "GitHub access", result.stderr)
                     if "TIMEOUT" in overrides:
                         self.assertIn("Source download timed out", result.stderr)
                         self.assertNotIn("PRIVATE-GITHUB-MARKER", result.stdout + result.stderr)
@@ -533,7 +548,7 @@ interrupt("install")
                     if "MISSING_FLAG" in overrides:
                         self.assertIn("Upgrade GitHub CLI", result.stderr)
                         self.assertIn(overrides["MISSING_FLAG"], result.stderr)
-                    if overrides.keys() & {"CORRUPT", "UID_FIXTURE", "NO_COMPOSE", "OLD_GH", "OLD_PYTHON", "NO_AUTH", "MISSING_FLAG"}:
+                    if overrides.keys() & {"UID_FIXTURE", "NO_COMPOSE", "OLD_GH", "OLD_PYTHON", "NO_AUTH", "MISSING_FLAG"}:
                         self.assertEqual(calls, [])
                     if not overrides or overrides == {"POLYSIA_RELEASE_TAG": ""} or "STALE_SECONDARY" in overrides:
                         self.assertEqual(result.returncode, 0, result.stderr)
@@ -547,17 +562,22 @@ interrupt("install")
                         self.assertNotEqual(result.returncode, 0)
                         self.assertFalse(any(c.startswith("python ") for c in calls))
 
-            for stage in ("download", "install"):
-                with self.subTest(interrupt=stage):
+            for interpreter, stage in (("sh", "installer"), ("bash", "installer"), ("sh", "download"), ("sh", "install")):
+                with self.subTest(shell=interpreter, interrupt=stage):
                     trace.write_text("")
-                    result = subprocess.run(["sh", "-c", 'export FIXTURE_GROUP=$$; ' + shell],
+                    result = subprocess.run([interpreter, "-c", 'export FIXTURE_GROUP=$$; ' + shell],
                                             env=dict(env, INTERRUPT_STAGE=stage), start_new_session=True,
                                             capture_output=True, text=True, timeout=15)
                     self.assertIn(result.returncode, (130, -signal.SIGINT))
                     self.assertFalse(list(root.glob("tmp.*")))
                     self.assertNotIn("Failed", result.stderr)
                     calls = trace.read_text().splitlines()
-                    if stage == "download":
+                    if stage == "installer":
+                        self.assertEqual(calls, [])
+                        self.assertNotIn("Checking server requirements", result.stderr)
+                        self.assertEqual(result.stderr.count("Interrupted"), 1)
+                        self.assertIn("Repeat Quick Install", result.stderr)
+                    elif stage == "download":
                         self.assertEqual(calls[-1], "release download")
                         self.assertEqual(result.stderr.count("Interrupted"), 1)
                     else:
@@ -704,33 +724,56 @@ class PrivateLauncherContract(unittest.TestCase):
                                     capture_output=True, timeout=30)
             self.assertEqual(result.returncode, 0, result.stderr)
             records = json.loads(result.stdout)
+        ports = {"default": 18765, "last-pair": 65534, "last": 65535, "overflow": 65535}
+        conflicts = ("alias", "unrelated", "unreadable")
         self.assertCountEqual([(r["directory"], r["mode"]) for r in records],
                               [(d, m) for d in ("", "/home/operator/release")
-                               for m in ("verify", "open", "recover", "wrong", "busy", "decline",
-                                         "retry", "changed", "limited", "cancel", "close")] + [("/tmp/../other", "invalid")])
+                               for m in ("verify", "open", "repeat", *conflicts, "recover", "wrong", "busy", "decline",
+                                         "retry", "changed", "limited", "cancel", "close")]
+                              + [("", m) for m in ports] + [("/tmp/../other", "invalid")])
         target = "a"*32
         project = "polysia-launcher-qa"
-        env = f"POLYSIA_PROJECT={project} POLYSIA_PORT=19821"
         for record in records:
             directory, mode, events = record["directory"], record["mode"], record["events"]
             with self.subTest(directory=directory, mode=mode):
+                self.assertNotIn("0123456789abcdef", str(events))
+                self.assertNotIn(":65536", str(events))
                 if mode in ("invalid", "busy"):
                     self.assertEqual(events, [])
                     continue
-                self.assertTrue(events[0].endswith(" -L 127.0.0.1:19821:127.0.0.1:19821 fixture"))
+                if mode == "overflow":
+                    self.assertEqual(len(events), 1)
+                    self.assertIn("Omit -Monitoring", events[0])
+                    continue
+                port = ports.get(mode, 19821)
+                env = f"POLYSIA_PROJECT={project} POLYSIA_PORT={port}"
+                forward = f" -L 127.0.0.1:{port}:127.0.0.1:{port}"
+                if mode in ("default", "last-pair"):
+                    forward += f" -L 127.0.0.1:{port+1}:127.0.0.1:{port+1}"
+                alias = "other" if mode == "alias" else "fixture"
+                self.assertTrue(events[0].endswith(forward + " " + alias))
                 self.assertEqual(events[-1], "closed")
+                if mode in conflicts:
+                    self.assertEqual(len(events), 4)
+                    self.assertEqual(events[1], "inspect")
+                    self.assertIn(f"PolySia {project} aaaaaaaa.lnk", events[-2])
+                    self.assertIn("off the desktop", events[-2])
+                    self.assertIn("-CreateShortcut", events[-2])
+                    continue
                 operator = (directory or f"/opt/{project}/current") + "/tools/ops.py"
                 expected = []
                 if mode == "open":
                     suffix = f" -Server fixture -Project {project} -Port 19821 -Installation {target}"
                     if directory:
                         suffix += " -ReleaseDirectory " + directory
-                    self.assertTrue(events[1].startswith("shortcut ") and events[1].endswith(suffix))
+                    self.assertEqual(events[1], f'shortcut -NoProfile -WindowStyle Hidden -File "{copy}"' + suffix)
                     expected.append(events[1])
+                if mode == "repeat":
+                    expected.append("inspect")
                 if mode == "recover":
                     expected.append(f"{env} python3 -B {operator} start --installation {target}")
                 observe = f"env {env} python3 -B {operator} observe {target}"
-                if mode == "verify":
+                if mode == "verify" or mode in ports:
                     expected.append(observe)
                 elif mode not in ("wrong", "decline"):
                     expected.extend([observe, f"docker exec {project}-app-1 python -m polysia.api.owner issue",
@@ -740,7 +783,6 @@ class PrivateLauncherContract(unittest.TestCase):
                 if mode == "changed":
                     self.assertIn("Stop and verify", events[-2])
                     expected.append(events[-2])
-                self.assertNotIn("0123456789abcdef", str(events))
                 self.assertEqual([e.split(" fixture ", 1)[1] if e.startswith("Receive-Remote ") else e
                                   for e in events[1:-1]], expected)
         pattern = re.search(r"\[ValidatePattern\('([^']+)'\)\]\s*\[string\] \$ReleaseDirectory", script)[1]

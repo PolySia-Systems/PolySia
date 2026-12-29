@@ -6,7 +6,7 @@ param(
     [string] $Server,
     [ValidatePattern('^[a-z0-9][a-z0-9_-]{0,40}$')]
     [string] $Project = 'polysia-dev',
-    [ValidateRange(1,65534)]
+    [ValidateRange(1,65535)]
     [int] $Port = 18765,
     [ValidatePattern('^[0-9a-f]{32}$')]
     [string] $Installation,
@@ -115,8 +115,46 @@ function Assert-PrivateConnection {
     if ((Get-WorkspaceIdentity) -cne $target) { Stop-WorkspaceMismatch }
 }
 
+function Save-WorkspaceShortcut {
+    $name = "PolySia $Project $($target.Substring(24)).lnk"
+    $arguments = '-NoProfile -WindowStyle Hidden -File "' + $PSCommandPath +
+        '" -Server ' + $Server + ' -Project ' + $Project + ' -Port ' + $Port + ' -Installation ' + $target
+    if ($ReleaseDirectory) { $arguments += ' -ReleaseDirectory ' + $ReleaseDirectory }
+    if ($Monitoring) { $arguments += ' -Monitoring' }
+
+    try {
+        $desktop = [Environment]::GetFolderPath('DesktopDirectory')
+        $path = Join-Path $desktop $name
+        $executable = (Get-Process -Id $PID).Path
+        $shell = New-Object -ComObject WScript.Shell
+        if (Test-Path -LiteralPath $path) {
+            $link = $shell.CreateShortcut($path)
+            if ([string]::Equals($link.TargetPath, $executable, [StringComparison]::Ordinal) -and
+                [string]::Equals($link.Arguments, $arguments, [StringComparison]::Ordinal)) { return }
+            throw 'Shortcut differs.'
+        }
+        # Move without replacement, even if another file appears during Save.
+        $temporary = Join-Path $desktop "$([guid]::NewGuid()).lnk"
+        try {
+            $link = $shell.CreateShortcut($temporary)
+            $link.TargetPath = $executable
+            $link.Arguments = $arguments
+            $link.Save()
+            [IO.File]::Move($temporary, $path)
+        } finally { [IO.File]::Delete($temporary) }
+    } catch {
+        $script:Remedy = "Could not verify or create '$name'. Do not open it. Move any existing file with " +
+            'that name off the desktop, then rerun the verified -CreateShortcut command.'
+        throw
+    }
+}
+
 $tunnel = $null
 try {
+    if ($Monitoring -and $Port -eq 65535) {
+        $script:Remedy = 'Port 65535 has no next port. Omit -Monitoring and forward the monitor port separately.'
+        throw $script:Remedy
+    }
     # Never trust a service already listening on a local port, including a same-version clone.
     $occupied = Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue
     if ($occupied) {
@@ -169,19 +207,7 @@ try {
         Write-Output "Verified private workspace $($target.Substring(24)). No owner code issued."
         return
     }
-    if ($CreateShortcut) {
-        $desktop = [Environment]::GetFolderPath('DesktopDirectory')
-        $path = Join-Path $desktop "PolySia $Project $($target.Substring(24)).lnk"
-        if (!(Test-Path -LiteralPath $path)) {
-            $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($path)
-            $shortcut.TargetPath = (Get-Process -Id $PID).Path
-            $shortcut.Arguments = '-NoProfile -WindowStyle Hidden -File "' + $PSCommandPath +
-                '" -Server ' + $Server + ' -Project ' + $Project + ' -Port ' + $Port + ' -Installation ' + $target
-            if ($ReleaseDirectory) { $shortcut.Arguments += ' -ReleaseDirectory ' + $ReleaseDirectory }
-            if ($Monitoring) { $shortcut.Arguments += ' -Monitoring' }
-            $shortcut.Save()
-        }
-    }
+    if ($CreateShortcut) { Save-WorkspaceShortcut }
     do {
         Assert-PrivateConnection
         if ($Project -cmatch '\A[a-z0-9][a-z0-9_-]{0,40}\z') {

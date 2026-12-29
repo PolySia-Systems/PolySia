@@ -16,7 +16,7 @@ import sys
 import tempfile
 from time import monotonic, sleep
 
-from ops import ROOT, InstallError, compose_args, present
+from ops import ROOT, InstallError, compose_args, monitoring_port, present
 
 
 DIRECTORY = ROOT / "deploy" / "monitoring"
@@ -242,9 +242,7 @@ def prepare_images(command, env, output):
 def provision(project, port, image, *, stop=False, quiet=False):
     if stop:
         return stop_companion(project, image)
-    monitor_port = os.getenv("POLYSIA_MONITOR_PORT") or str(int(port) + 1)
-    if not monitor_port.isascii() or not monitor_port.isdecimal() or not 1 <= int(monitor_port) <= 65535 or int(monitor_port) == int(port):
-        raise InstallError("Choose a distinct available loopback POLYSIA_MONITOR_PORT between 1 and 65535.")
+    monitor_port = monitoring_port(port)
     running_companions(project)
     password = credential(project)
     dashboards, alerting = render_configuration(password.parent, project, port)

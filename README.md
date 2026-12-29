@@ -17,10 +17,10 @@ The matching [installer](tools/install.sh) must be on `main` and an approved imm
 
 Both root and the update service need a [GitHub CLI](https://cli.github.com/) that supports `gh release verify`, `gh release verify-asset` and `gh auth status --active --no-refresh`. If a command or flag is missing, upgrade the CLI before retrying. The installer checks the active github.com account without prompting for a token.
 
-On the **server**, copy this whole line from a trusted copy of this guide. It checks the installer against a pinned SHA-256. If the check fails, stop and check the current guide. For a different project or port, export `POLYSIA_PROJECT` and `POLYSIA_PORT` first.
+On the **server**, copy this whole line from a trusted copy of this guide. It checks the installer against a pinned SHA-256. If the check fails, stop and check the current guide. For a different project or port, export `POLYSIA_PROJECT` and `POLYSIA_PORT` first. For workspace port 65535, also export a different `POLYSIA_MONITOR_PORT` such as 18800.
 
 ```sh
-(f=$(mktemp) || exit 1; trap 'rm -f -- "$f"' EXIT; trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM; curl -qfsS --max-time 30 --max-filesize 32768 https://raw.githubusercontent.com/PolySia-Systems/PolySia/main/tools/install.sh -o "$f" && printf '%s  %s\n' b602b40d99032ad5be5d50d684cbe02b724a55f49b3b24ec7e022edc5dee3d7d "$f" | sha256sum --quiet -c - && sh "$f")
+(f=$(mktemp) || exit 1; trap 'rm -f -- "$f"' EXIT; trap 'exit 129' HUP; trap 'echo "Interrupted  Repeat Quick Install when ready." >&2; exit 130' INT; trap 'exit 143' TERM; echo 'Running  Downloading the PolySia installer...' >&2; curl -qfs --max-time 30 --max-filesize 32768 https://raw.githubusercontent.com/PolySia-Systems/PolySia/main/tools/install.sh -o "$f" || { echo 'Failed  Check GitHub access and repeat Quick Install.' >&2; exit 1; }; printf '%s  %s\n' b602b40d99032ad5be5d50d684cbe02b724a55f49b3b24ec7e022edc5dee3d7d "$f" | sha256sum --status -c - || { echo 'Failed  Installer checksum mismatch. Check the trusted guide.' >&2; exit 1; }; trap 'exit 130' INT; sh "$f")
 ```
 
 The installer verifies the release and exact prebuilt image, starts Shadow under `/opt/polysia-dev/current` by default and enables update discovery. Only the owner can approve a release switch. Installation cannot authorize funded use or adopt a private installation.
@@ -43,7 +43,7 @@ The installer verifies the release and exact prebuilt image, starts Shadow under
 3. Compare the last eight workspace characters in the private window and browser. **Stop if they differ.** If they match, enter the two-minute owner code in the browser. If it expires, choose **New sign-in** without closing the tunnel. Never share the code.
 4. In the owner overview, check that **Installation** shows the same eight characters. Select **Hide code** and keep the private window open. When finished, sign out in the browser, then choose **Disconnect**. Disconnect closes the tunnel. Server work may continue. Next time, open the saved PolySia shortcut.
 
-For a custom installation keep the printed `-Project` and `-Port`. For a private candidate outside `/opt/PROJECT/current`, include `-ReleaseDirectory /home/OPERATOR/polysia-release` with the exact absolute Linux path. Each segment starts with a letter, digit, underscore or hyphen and may also contain dots. The shortcut saves the path and installation identity without credentials. If incorrect, verify the destination before replacing the shortcut. Use `-Monitoring` to forward the next port as well.
+For a custom installation keep the printed `-Project` and `-Port`. For a private candidate outside `/opt/PROJECT/current`, include `-ReleaseDirectory /home/OPERATOR/polysia-release` with the exact absolute Linux path. Each segment starts with a letter, digit, underscore or hyphen and may also contain dots. The shortcut saves the path and installation identity without credentials. If the launcher cannot verify an existing shortcut, leave it closed. Move it off the desktop and repeat step 2. Use `-Monitoring` only when monitoring uses the next port. Forward any other monitoring port separately.
 
 ### Operator access
 

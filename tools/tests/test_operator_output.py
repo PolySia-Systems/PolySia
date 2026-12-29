@@ -98,6 +98,48 @@ class OperatorContract(unittest.TestCase):
             docker.assert_called_with(["docker", "rm", "--volumes", "probe"], text=True,
                                       timeout=15, stderr=subprocess.DEVNULL)
 
+    def test_ready_command_uses_the_workspace_port_independently_of_monitoring(self):
+        for port, override, expected in (("18765", "", 18766), ("65534", "", 65535), ("65535", "18800", 18800)):
+            with (self.subTest(port=port), patch.object(sys, "argv", ["ops", "install"]),
+                  patch.dict(os.environ, {"POLYSIA_PORT": port, "POLYSIA_MONITOR_PORT": override}, clear=True),
+                  patch("workspace.claim"), patch("ops.setup", return_value=("a"*40, "image", True)),
+                  patch("ops.verify_install", return_value=READY),
+                  patch("monitor.running_companions"), patch("monitor.credential") as credential,
+                  patch("monitor.render_configuration", return_value=("dashboards", "alerting")),
+                  patch("monitor.reusable_grafana", return_value=True), patch("monitor.subprocess.run") as up,
+                  patch("monitor.HTTPConnection") as http, patch("monitor.set_marker"),
+                  patch("ops.ROOT", Path("/opt/release")), redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err):
+                credential.return_value.read_bytes.return_value = b"private"
+                response = http.return_value.getresponse.return_value
+                response.status = 200
+                response.read.return_value = b'{"status":"success","data":{"result":[{"value":[0,"1"]}]}}'
+                self.assertEqual(ops.main(), 0, err.getvalue())
+                self.assertEqual(up.call_args.kwargs["env"]["POLYSIA_MONITOR_PORT"], str(expected))
+                http.assert_called_once_with("127.0.0.1", expected, timeout=6)
+                self.assertIn("Ready", out.getvalue())
+                command = r".\tools\connect.ps1 -CreateShortcut"
+                if port != "18765":
+                    command += f" -Port {port}"
+                self.assertIn(command + " -ReleaseDirectory /opt/release", out.getvalue().splitlines())
+
+    def test_missing_or_invalid_monitor_port_blocks_install_only_before_any_selection(self):
+        with (patch.dict(os.environ, {"POLYSIA_PORT": "65535"}, clear=True), patch("workspace.claim") as claim,
+              patch("release_supply.install_published") as published, patch("ops.dispatch") as dispatch):
+            for override in ("", "65535", "65536", "0", "invalid"):
+                with (self.subTest(override=override), patch.dict(os.environ, POLYSIA_MONITOR_PORT=override),
+                      patch.object(sys, "argv", ["ops", "install", "--published", "v1.0.0", "source.tar"]),
+                      self.assertRaisesRegex(ops.InstallError, "POLYSIA_MONITOR_PORT")):
+                    ops.main()
+            with patch.object(sys, "argv", ["ops", "install"]), self.assertRaisesRegex(ops.InstallError, "POLYSIA_MONITOR_PORT"):
+                ops.main()
+            published.assert_not_called()
+            claim.assert_not_called()
+            dispatch.assert_not_called()
+            for command in (["status", "--json"], ["start"], ["monitoring", "stop"]):
+                with patch.object(sys, "argv", ["ops", *command]):
+                    ops.main()
+                    self.assertEqual(dispatch.call_args.args[0].action, command[0])
+
     def test_failed_companion_has_a_separate_repair_after_http_readiness(self):
         for stream in (StringIO, Console):
             with (self.subTest(stream=stream), redirect_stdout(stream()) as out, redirect_stderr(stream()) as err,
