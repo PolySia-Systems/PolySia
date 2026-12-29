@@ -1887,7 +1887,7 @@ class Execution(TestCase):
         self.assertEqual(len(data["attempts"]), 1)
         if delayed:
             from copy import deepcopy
-            from tests.installed_orders import restored_sale
+            from tests.installed_orders import restored_order
             altered = deepcopy(events)
             transaction = next(e for e in altered if e.get("transactions"))
             transaction["transactions"][trade] = "0x"+"8"*64
@@ -1895,7 +1895,7 @@ class Execution(TestCase):
                 recovery.commitment(item, altered, {})
             with connect() as db:
                 self.assertEqual(run.original(db, subject, key)[0], "closed")
-            self.assertEqual(restored_sale(peer, subject, key), [fill])
+            self.assertEqual(restored_order(peer, subject, key), [fill])
             return
         if case == "S3":
             # A complete contradiction must reach the locked dispute path even

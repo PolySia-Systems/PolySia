@@ -255,22 +255,19 @@ def run(identity, response, path):
         peer.wallet = approval["wallet"]
 
         # Reopen the same synthetic account, grant and peer snapshot in a fresh process.
-        from tests.test_execution import SpendReceiver
+        from tests.installed_orders import wallet_peer
         from polysia import account_access as access
         subject = access.Subject.model_validate(approval["subject"])
-        account = SpendReceiver()
         with connect() as db:
             actor, mandate, proof = db.execute("""SELECT a.owner_ref, a.policy, g.evidence
                 FROM execution_accounts a JOIN account_access g ON g.wallet=a.wallet AND g.actor=a.owner_ref
                 WHERE a.wallet=%s AND g.operation=%s""", (subject.wallet,approval["grant_revision"])).fetchone()
-        account.actor = actor
-        account.accounts[0] = access.Identity(**{k:proof[k] for k in access.Identity.model_fields})
-        account.results[proof["operation"]] = proof
-        account.grant = execution.ImmediateMandate.model_validate(mandate)
+        account = wallet_peer(actor,proof,mandate)
         account.venue = execution.ImmediateQuote.model_validate(
             {k:v for k,v in approval["venue"].items() if k != "signal"})
-        account.cash, account.held = "12.00", "3.00"
-        account.open_buy = dict(original_size="8",size_matched="2",price="0.50")
+        if account.grant.monitor:
+            signal = execution.SourceTrade.model_validate(approval["venue"]["signal"])
+            account.opportunity = lambda owner, draft: signal if (owner,draft)==(subject,approval["draft"]) else None
         if peer.sale:
             account.owned = "10"
         if response in ("accept","cut"):

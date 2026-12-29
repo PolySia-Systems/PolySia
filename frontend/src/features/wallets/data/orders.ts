@@ -249,6 +249,12 @@ export async function prepare(book: OrderBook, body: OrderRequest) {
   return { body, result }
 }
 
+export function postingsChanged(before: OrderBook | undefined, after: OrderBook, intent: string) {
+  const prior = before?.records.find((r) => r.intent === intent)
+  const current = after.records.find((r) => r.intent === intent)
+  return !!current && !identical(prior?.fills ?? [], current.fills)
+}
+
 export async function commit(input: Awaited<ReturnType<typeof prepare>> | Control) {
   const { data } =
     "result" in input

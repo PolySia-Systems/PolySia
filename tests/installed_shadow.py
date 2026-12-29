@@ -341,14 +341,25 @@ def execution_session():
         draft,receipt = execution.draft_terms(db,key)
     assert draft["revision"]==1 and signal["market"]["revision"]=="7810021"
     # Replay is immutable research evidence, never authority or a wallet balance.
+    app = web.application(installed=True,provider=PublicObservations)
+    reopen = Path("/tmp/reopen")
+    if reopen.exists():
+        import json
+        from tests.installed_orders import ReceiptReader
+        case = reopen.read_text()
+        assert case in ("S5","copy")
+        reader = ReceiptReader(json.loads(Path("/tmp/"+case+".json").read_text()))
+        app.state.order_host, app.state.account_peer = reader.peer, reader
+        return app
     peer = SpendReceiver()
     subject = peer.offer([],host=True)
     peer.bound = lambda db,row: row.wallet==subject.wallet
     peer.receiver = lambda _: peer
     marker = Path("/tmp/approved-wallet")
     marker.write_text(subject.wallet)
-    app = web.application(installed=True,provider=PublicObservations)
     app.state.order_host = app.state.account_peer = peer
+    from tests.installed_orders import CopyOffer, present_receipts
+    offer = CopyOffer()
 
     def execute():
         deadline = time.monotonic()+120
@@ -382,8 +393,7 @@ def execution_session():
                 fills=[dict(trade=trade,size="2",price="0.50",fee="0.005",
                             state="confirmed",balance_verified=True)])
         peer.readback = readback
-        from tests.installed_orders import present_sales
-        present_sales(app)
+        present_receipts(app,offer)
     Thread(target=execute,daemon=True).start()
     return app
 

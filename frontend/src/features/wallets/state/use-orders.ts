@@ -99,6 +99,15 @@ export function useOrders(subject: api.Subject) {
       throw new Error("Cannot preserve approval reference. Nothing sent.")
     try {
       const result = await api.commit(command)
+      // New or corrected postings can change attribution for an already visible trade.
+      if (
+        "action" in command &&
+        command.action === "reconcile" &&
+        api.postingsChanged(book, result, command.intent)
+      )
+        await client.resetQueries({
+          queryKey: ["account-section", { ...subject, section: "history" }],
+        })
       if (
         key &&
         "action" in command &&
