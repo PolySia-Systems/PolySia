@@ -281,7 +281,7 @@ def run(identity, response, path):
                     os._exit(79)
                 if response in ("revoked", "changed"):
                     if response == "revoked":
-                        account.allowed = False
+                        account.owns = lambda grant: False  # Read access remains valid.
                     else:
                         account.venue.book.ask = "0.51"
                     try:

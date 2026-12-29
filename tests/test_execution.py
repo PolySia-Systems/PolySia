@@ -556,6 +556,51 @@ class SignedOrder(TestCase):
 
 @skipUnless(database_enabled("POLYSIA_TEST_DATABASE"),"isolated account and order records")
 class InstalledWriter(TestCase):
+    def test_supervisor_revokes_before_one_shared_shutdown_deadline(self):
+        from contextlib import ExitStack
+        from pathlib import Path
+        import socket
+        import subprocess
+        from tempfile import TemporaryDirectory
+        import time
+        from unittest.mock import patch
+        from polysia import execution_host as host, execution_worker as worker
+
+        real_child = subprocess.Popen
+        for count in (1, 3):
+            children = []
+            def launch(*args, **kwargs):
+                child = real_child(*args, **kwargs)
+                children.append(child)
+                return child
+            with (self.subTest(count=count), TemporaryDirectory() as folder, ExitStack() as stack,
+                  patch.object(host, "WRITER", Path(folder)), patch.object(subprocess, "Popen", launch)):
+                stopping = Event()
+                with worker.supervision(stopping):
+                    deadline = time.monotonic()+8
+                    while not (writer := host.writer_session(host.WRITER)):
+                        self.assertLess(time.monotonic(), deadline)
+                        time.sleep(.02)
+                    # Hold the signing console open without ever supplying a key.
+                    for _ in range(count):
+                        channel = stack.enter_context(socket.socket(socket.AF_UNIX))
+                        channel.connect(host.control_address(writer))
+                    while len(children) != count:
+                        self.assertLess(time.monotonic(), deadline)
+                        time.sleep(.02)
+                    start = time.monotonic()
+                    stopping.set()
+                    while host.writer_session(host.WRITER):
+                        self.assertLess(time.monotonic()-start, 1)
+                        time.sleep(.02)
+                    self.assertTrue(all(child.poll() is None for child in children))
+                    if count == 1:
+                        channel.shutdown(socket.SHUT_WR)
+                self.assertLess(time.monotonic()-start, 8)
+                self.assertTrue(all(child.poll() is not None for child in children))
+                if count > 1:
+                    self.assertEqual([child.returncode for child in children], [-9]*count)
+
     def test_slow_native_call_leaves_one_sender_and_continues_observations(self):
         from threading import Event
         from tempfile import TemporaryFile
