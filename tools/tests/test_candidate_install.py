@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
@@ -451,8 +452,20 @@ if [ -n "$CORRUPT" ]; then echo 'echo executed >> "$TRACE"; exit 0' > "$8"; fi""
                 command = root/name
                 command.write_text("#!/bin/sh\n" + body + "\n")
                 command.chmod(0o700)
+            fixture = f"#!{sys.executable}\n" + '''import os, signal, sys
+
+def interrupt(stage):
+    if os.getenv("INTERRUPT_STAGE") != stage:
+        return
+    # Only signal the isolated foreground group created by this test.
+    group = int(os.environ["FIXTURE_GROUP"])
+    if group != os.getsid(0) or group != os.getpgrp():
+        sys.exit("Command left the foreground process group")
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+    os.killpg(group, signal.SIGINT)
+'''
             gh = root/"gh"
-            gh.write_text(f"#!{sys.executable}\n" + '''import os, shutil, sys
+            gh.write_text(fixture + '''import shutil
 from pathlib import Path
 args = sys.argv[1:]
 if args[:2] == ["auth", "status"]:
@@ -483,21 +496,23 @@ elif args[:2] == ["release", "download"]:
     work = Path(args[args.index("--dir")+1])
     shutil.copyfile(os.environ["ARCHIVE"], work/"source.tar")
     Path(os.environ["WORK"]).write_text(str(work))
+    interrupt("download")
 elif args[:2] == ["release", "verify-asset"] and os.getenv("DENY"):
     sys.exit(1)
 ''')
             python = root/"python3"
-            python.write_text(f"#!{sys.executable}\n" + """import json, os, sys
+            python.write_text(fixture + """import json
 if sys.argv[1:4] == ["-I", "-S", "-c"]:
     sys.exit(int(bool(os.getenv("OLD_PYTHON"))))
 with open(os.environ["TRACE"], "a") as out:
     print("python " + json.dumps(sys.argv[1:]), file=out)
+interrupt("install")
 """)
             work = root / "work"
             for program in (gh, python):
                 program.chmod(0o700)
             valid = "v0.2.19\t" + str(archive.stat().st_size) + "\tsha256:" + supply.digest(archive)["sha256"]
-            env = dict(os.environ, PATH=str(root)+os.pathsep+os.environ["PATH"], TRACE=str(trace),
+            env = dict(os.environ, PATH=str(root)+os.pathsep+os.environ["PATH"], TRACE=str(trace), INTERRUPT_STAGE="",
                        INSTALLER=str(ops.ROOT/"tools/install.sh"), TMPDIR=str(root),
                        WORK=str(work), ARCHIVE=str(archive), ASSET=valid, POLYSIA_RELEASE_TAG="v0.2.19")
             for overrides in ({}, {"POLYSIA_RELEASE_TAG": ""}, {"ASSET": ""}, {"POLYSIA_RELEASE_TAG": "v0.2.19\nother"},
@@ -531,6 +546,24 @@ with open(os.environ["TRACE"], "a") as out:
                     else:
                         self.assertNotEqual(result.returncode, 0)
                         self.assertFalse(any(c.startswith("python ") for c in calls))
+
+            for stage in ("download", "install"):
+                with self.subTest(interrupt=stage):
+                    trace.write_text("")
+                    result = subprocess.run(["sh", "-c", 'export FIXTURE_GROUP=$$; ' + shell],
+                                            env=dict(env, INTERRUPT_STAGE=stage), start_new_session=True,
+                                            capture_output=True, text=True, timeout=15)
+                    self.assertIn(result.returncode, (130, -signal.SIGINT))
+                    self.assertFalse(list(root.glob("tmp.*")))
+                    self.assertNotIn("Failed", result.stderr)
+                    calls = trace.read_text().splitlines()
+                    if stage == "download":
+                        self.assertEqual(calls[-1], "release download")
+                        self.assertEqual(result.stderr.count("Interrupted"), 1)
+                    else:
+                        self.assertTrue(calls[-1].startswith("python "))
+                        # The silent Python stand-in owns the result after handoff.
+                        self.assertNotIn("Interrupted", result.stderr)
 
 
 class ExactInstallImage(unittest.TestCase):

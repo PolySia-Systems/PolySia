@@ -13,12 +13,14 @@ Start here for a new private workspace. **Ready** means the server is ready for 
 
 ### Install an official release
 
-The matching [installer](tools/install.sh) must be on `main` and an approved immutable [release](https://github.com/PolySia-Systems/PolySia/releases) must exist. If either is missing, stop here. Both root and the update service need GitHub CLI with `gh release verify` and `gh release verify-asset`. The installer checks the active github.com account with `gh auth status --active --no-refresh`. It never prompts for a token.
+The matching [installer](tools/install.sh) must be on `main` and an approved immutable [release](https://github.com/PolySia-Systems/PolySia/releases) must exist. If either is missing, stop here.
+
+Both root and the update service need a [GitHub CLI](https://cli.github.com/) that supports `gh release verify`, `gh release verify-asset` and `gh auth status --active --no-refresh`. If a command or flag is missing, upgrade the CLI before retrying. The installer checks the active github.com account without prompting for a token.
 
 On the **server**, copy this whole line from a trusted copy of this guide. It checks the installer against a pinned SHA-256. If the check fails, stop and check the current guide. For a different project or port, export `POLYSIA_PROJECT` and `POLYSIA_PORT` first.
 
 ```sh
-(f=$(mktemp) || exit 1; trap 'rm -f -- "$f"' EXIT; curl -qfsS --max-time 30 --max-filesize 32768 https://raw.githubusercontent.com/PolySia-Systems/PolySia/main/tools/install.sh -o "$f" && printf '%s  %s\n' 22b402518dce7c51f7416f1a9921ef80fc7c680093ab36e2938c6ae79f913ff2 "$f" | sha256sum --quiet -c - && sh "$f")
+(f=$(mktemp) || exit 1; trap 'rm -f -- "$f"' EXIT; trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM; curl -qfsS --max-time 30 --max-filesize 32768 https://raw.githubusercontent.com/PolySia-Systems/PolySia/main/tools/install.sh -o "$f" && printf '%s  %s\n' b602b40d99032ad5be5d50d684cbe02b724a55f49b3b24ec7e022edc5dee3d7d "$f" | sha256sum --quiet -c - && sh "$f")
 ```
 
 The installer verifies the release and exact prebuilt image, starts Shadow under `/opt/polysia-dev/current` by default and enables update discovery. Only the owner can approve a release switch. Installation cannot authorize funded use or adopt a private installation.

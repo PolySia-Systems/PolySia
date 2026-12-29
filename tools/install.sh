@@ -4,11 +4,18 @@ set -eu
 umask 077
 fail() { printf 'Failed  %s\n' "$1" >&2; exit 1; }
 
+# Keep the command in the terminal's foreground group so Ctrl+C reaches it.
+bounded() { timeout --foreground -k 5 "$@" 2>/dev/null; }
+trap 'exit 129' HUP
+trap 'printf "Interrupted  Setup stopped before installation. Repeat Quick Install when ready.\n" >&2; exit 130' INT
+trap 'exit 143' TERM
+
 github() {
   limit=$1 stage=$2
   shift 2
-  GH_PROMPT_DISABLED=1 timeout -k 5 "$limit" gh "$@" 2>/dev/null || {
+  GH_PROMPT_DISABLED=1 bounded "$limit" gh "$@" || {
     case $? in
+      130) exit 130 ;;
       124|137) fail "$stage timed out after ${limit}s. Check connectivity and retry." ;;
       *) fail "$stage failed. Check GitHub access and the published release." ;;
     esac
@@ -19,22 +26,22 @@ printf 'PolySia  Checking server requirements...\n' >&2
 [ "$(id -u)" = 0 ] || fail 'Use a root shell on the installation host.'
 [ "$(uname -s)/$(uname -m)" = Linux/x86_64 ] || fail 'Use a Linux x86_64 server.'
 command -v timeout >/dev/null || fail 'Install GNU coreutils.'
-timeout -k 5 15 systemctl show --property=Version --value >/dev/null 2>&1 || fail 'Use a server running systemd.'
+bounded 15 systemctl show --property=Version --value >/dev/null || fail 'Use a server running systemd.'
 python3 -I -S -c 'import sys; sys.exit(sys.version_info < (3, 10))' 2>/dev/null ||
   fail 'Install Python 3.10 or later.'
-timeout -k 5 15 docker compose version >/dev/null 2>&1 || fail 'Install Docker Engine with the Compose plugin.'
+bounded 15 docker compose version >/dev/null || fail 'Install Docker Engine with the Compose plugin.'
 for action in verify verify-asset; do
   # Older gh versions may print parent help and return success for unknown commands.
-  timeout -k 5 15 gh release "$action" --help 2>/dev/null | grep -q "gh release $action " ||
+  bounded 15 gh release "$action" --help | grep -q "gh release $action " ||
     fail "Install a GitHub CLI version that supports gh release $action."
 done
 # Never interrupt a credential refresh or inspect unrelated accounts.
-auth_help=$(timeout -k 5 15 gh auth status --help 2>/dev/null) ||
+auth_help=$(bounded 15 gh auth status --help) ||
   fail 'Cannot check GitHub CLI authentication options.'
 for flag in --active --no-refresh; do
   case "$auth_help" in *"$flag"*) ;; *) fail "Upgrade GitHub CLI to support gh auth status $flag." ;; esac
 done
-GH_PROMPT_DISABLED=1 timeout -k 5 20 gh auth status --hostname github.com --active --no-refresh >/dev/null 2>&1 ||
+GH_PROMPT_DISABLED=1 bounded 20 gh auth status --hostname github.com --active --no-refresh >/dev/null ||
   fail 'Check the active github.com account and configure access for the host and its update service.'
 
 repo=github.com/PolySia-Systems/PolySia
@@ -63,4 +70,6 @@ github 60 'Source verification' release verify-asset "$tag" "$work/source.tar" -
 tar --no-same-owner --no-same-permissions -xf "$work/source.tar" -C "$work" \
   tools/ops.py tools/workspace.py tools/release_supply.py tools/release_update.py
 umask 022
+# The operator now owns the interruption message. Exit normally through cleanup.
+trap 'exit 130' INT
 python3 -B "$work/tools/ops.py" install --published "$tag" "$work/source.tar"
