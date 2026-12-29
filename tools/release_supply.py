@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -258,6 +259,17 @@ def select_source(source, target, *, operator=False):
         source.rename(target)
 
 
+def install_selected(directory, env, image):
+    """Leave the workspace result to the child and route-specific recovery to its caller."""
+    command = [sys.executable, "-B", str(directory/"tools/ops.py"), "install", "--image-id", image]
+    try:
+        result = subprocess.run(command, cwd=directory, env=env).returncode
+    except KeyboardInterrupt:
+        # A foreground Ctrl+C also reaches the parent waiting for ops.py.
+        return 130
+    return 130 if result == -signal.SIGINT else result
+
+
 def install_candidate(bundle, evidence, evidence_digest, destination, project, port):
     """Select an owner-approved qualified candidate, then run its normal install."""
     import workspace
@@ -299,9 +311,8 @@ def install_candidate(bundle, evidence, evidence_digest, destination, project, p
         present("Release", str(destination), stream=sys.stderr)
         # The selected release owns the normal project lock, ownership checks and install.
         # Do not publish or retag anything in the acquisition path.
-        command = [sys.executable, "-B", str(destination/"tools/ops.py"), "install", "--image-id", image]
-        result = subprocess.run(command, cwd=destination,
-                                env=dict(os.environ, POLYSIA_PROJECT=project, POLYSIA_PORT=str(port))).returncode
+        env = dict(os.environ, POLYSIA_PROJECT=project, POLYSIA_PORT=str(port))
+        result = install_selected(destination, env, image)
         if result:
             present("Retry", "Inspect status in the selected directory. After repair, repeat with the same "
                     "approved archives, digest, directory, project and ports.", stream=sys.stderr)
@@ -426,10 +437,10 @@ def install_published(tag, bootstrap, project, port, *, run=command):
                     if target.exists() or target.is_symlink():
                         select_source(source, target, operator=True)
                     env = dict(os.environ, POLYSIA_PROJECT=project, POLYSIA_PORT=str(port))
-                    entry = [sys.executable, "-B", str(target/"tools/ops.py")]
                     if record and record["complete"]:
                         present("Check", "Already installed. Reading status only. No services restarted.", stream=sys.stderr)
-                        return subprocess.run([*entry, "status"], cwd=target, env=env).returncode
+                        return subprocess.run([sys.executable, "-B", str(target/"tools/ops.py"), "status"],
+                                              cwd=target, env=env).returncode
                     try:
                         workspace.inspect("image", image)
                     except subprocess.CalledProcessError:
@@ -455,7 +466,7 @@ def install_published(tag, bootstrap, project, port, *, run=command):
                     initial_target(root, binding)
                     write_json(marker, dict(binding, complete=True), 0o600)
 
-            result = subprocess.run([*entry, "install", "--image-id", image], cwd=target, env=env).returncode
+            result = install_selected(target, env, image)
             if not result:
                 result = finish_stable(project, port, target, record=complete)
             if result:

@@ -118,6 +118,32 @@ class OperatorContract(unittest.TestCase):
                     self.assertNotIn(text, output)
                 self.assertEqual(out.getvalue(), "")
 
+    def test_invalid_grafana_replies_leave_reachable_workspace_partial(self):
+        from http.client import BadStatusLine
+
+        with (patch.dict(os.environ, {}, clear=True), patch("ops.check_install", return_value="a"*40),
+              patch("workspace.preflight", return_value="image"), patch("ops.compose", return_value="nobody"),
+              patch("ops.application"), patch("ops.start") as start, patch("ops.verify_install", return_value=READY) as verify,
+              patch("monitor.running_companions"), patch("monitor.credential") as credential,
+              patch("monitor.render_configuration", return_value=("dashboards", "alerting")),
+              patch("monitor.reusable_grafana", return_value=True), patch("monitor.subprocess.run"),
+              patch("monitor.HTTPConnection") as http, patch("monitor.set_marker") as marker):
+            credential.return_value.read_bytes.return_value = b"private"
+            response = http.return_value.getresponse.return_value
+            response.status = 200
+            for attempt, reply in enumerate((b'{"status":"success","data":{"result":[]}}',
+                                              b'{"status":"success","data":null}', BadStatusLine("private")), 1):
+                http.return_value.getresponse.side_effect = [reply if isinstance(reply, Exception) else response]
+                response.read.return_value = reply
+                with redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err:
+                    self.assertEqual(ops.install_entry("example", 9100), 1)
+                    self.assertEqual(out.getvalue(), "")
+                    self.assertEqual(err.getvalue().count("Partial"), 1)
+                    self.assertIn("4/5 verified", err.getvalue())
+                    self.assertNotIn("private", err.getvalue())
+                    self.assertEqual((start.call_count, verify.call_count), (attempt, attempt))
+            marker.assert_not_called()
+
     def test_workspace_progress_counts_checks_and_leaves_final_action_to_caller(self):
         for width in (40, 80, 120):
             def monitoring(*args, **kwargs):

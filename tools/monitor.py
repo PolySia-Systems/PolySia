@@ -1,7 +1,7 @@
 """Install the private Grafana companion for one verified local product project."""
 
 from contextlib import ExitStack, suppress
-from http.client import HTTPConnection
+from http.client import HTTPConnection, HTTPException
 import base64
 import hashlib
 import json
@@ -275,10 +275,13 @@ def provision(project, port, image, *, stop=False, quiet=False):
         connection.request("GET", "/api/datasources/proxy/uid/local-metrics/api/v1/query?query=vector%281%29",
                            headers=headers)
         response = connection.getresponse()
-        data = json.loads(response.read(4096))
-        if (response.status != 200 or data.get("status") != "success"
-                or data.get("data", {}).get("result", [{}])[0].get("value", [None, None])[1] != "1"):
-            raise InstallError("Grafana could not read its provisioned data source. Inspect the monitoring services.")
+        match response.status, json.loads(response.read(4096)):
+            case 200, {"status": "success", "data": {"result": [{"value": [_, "1"]}]}}:
+                pass
+            case _:
+                raise InstallError("Grafana could not read its provisioned data source. Inspect the monitoring services.")
+    except (HTTPException, ValueError, RecursionError) as exc:
+        raise InstallError("Unexpected Grafana response. Inspect the monitoring services.") from exc
     finally:
         connection.close()
     set_marker(project, image, monitor_port)

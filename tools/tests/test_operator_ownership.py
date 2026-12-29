@@ -347,6 +347,7 @@ class OperatorOwnership(unittest.TestCase):
             parser.add_argument("action")
             commands = []
             for call in self.launch.call_args_list:
+                self.assertEqual((call.kwargs["stdout"], call.kwargs["stderr"]), (subprocess.DEVNULL, subprocess.DEVNULL))
                 python, *args = call.args[0]
                 self.assertEqual(python, sys.executable)
                 while args and args[0] in ("-B", "-I", "-u"):
@@ -359,6 +360,15 @@ class OperatorOwnership(unittest.TestCase):
             with self.assertRaises(ops.InstallError):
                 ops.install_stable("polysia-different", "18765")
             self.assertEqual(self.launch.call_count,2)
+
+            for error, code in ((subprocess.CalledProcessError(-2, []), 130), (subprocess.TimeoutExpired([], 1200), 1)):
+                self.launch.side_effect = [None, error]
+                with redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err:
+                    self.assertEqual(ops.install_stable(PROJECT, "18765"), code)
+                    self.assertIn("Request feed check", err.getvalue())
+                    self.assertIn("Interrupted" if code == 130 else "Partial", err.getvalue())
+                    self.assertNotIn("/5", err.getvalue())
+                    self.assertEqual(out.getvalue(), "")
 
     def test_repeat_install_rechecks_readiness_but_does_not_initialize_or_restart(self):
         state = dict(ready=True, release={"source_revision": REVISION}, schema=SCHEMA_VERSION)

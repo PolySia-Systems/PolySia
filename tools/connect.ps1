@@ -68,6 +68,11 @@ function Show-ConnectionDialog {
     } finally { $form.Dispose() }
 }
 
+function Stop-WorkspaceMismatch {
+    $script:Remedy = 'Workspace identity differs. Stop and verify the host and saved installation.'
+    throw $script:Remedy
+}
+
 function Get-WorkspaceIdentity {
     $request = [Net.HttpWebRequest]::Create("$origin/health")
     $request.AllowAutoRedirect = $false
@@ -92,7 +97,7 @@ function Get-WorkspaceIdentity {
                 ($state.mode -ceq 'live' -and $state.live_enabled)) -and
             $state.release.source_revision -cmatch '^[a-f0-9]{40}$') {
             if ($script:Revision -and ($script:Revision -cne $state.release.source_revision -or
-                $script:ProfileName -cne $state.mode)) { throw 'Reopen after a release or profile change.' }
+                $script:ProfileName -cne $state.mode)) { Stop-WorkspaceMismatch }
             $script:Revision = $state.release.source_revision
             $script:ProfileName = $state.mode
             $script:CanPrepare = $ready
@@ -100,6 +105,14 @@ function Get-WorkspaceIdentity {
         }
         throw 'Check the installation and its core services.'
     } finally { $response.Dispose() }
+}
+
+function Assert-PrivateConnection {
+    if ($tunnel.HasExited) {
+        $script:Remedy = 'The verified tunnel ended. Reopen the original private connection.'
+        throw $script:Remedy
+    }
+    if ((Get-WorkspaceIdentity) -cne $target) { Stop-WorkspaceMismatch }
 }
 
 $tunnel = $null
@@ -146,8 +159,7 @@ try {
         $target = Get-WorkspaceIdentity
     }
     if ($target -cnotmatch '^[a-f0-9]{32}$' -or ($Installation -and $target -cne $Installation)) {
-        $script:Remedy = 'Workspace identity differs. Stop and verify the host and saved installation.'
-        throw $script:Remedy
+        Stop-WorkspaceMismatch
     }
     if ($VerifyOnly) {
         if ($Project -cmatch '\A[a-z0-9][a-z0-9_-]{0,40}\z') {
@@ -171,9 +183,7 @@ try {
         }
     }
     do {
-        if ($tunnel.HasExited -or (Get-WorkspaceIdentity) -cne $target) {
-            throw 'The verified tunnel ended. Reopen the original private connection.'
-        }
+        Assert-PrivateConnection
         if ($Project -cmatch '\A[a-z0-9][a-z0-9_-]{0,40}\z') {
             # Host facts are optional and cannot prevent sign-in.
             & $ssh @common -o ClearAllForwardings=yes $Server env "POLYSIA_PROJECT=$Project" "POLYSIA_PORT=$Port" python3 -B $operator observe $target *> $null
@@ -205,8 +215,8 @@ try {
                     'Open the private signing guide for this workspace? Only continue with separate approval.',
                     'Prepare signing offer', 'YesNo', 'Question', 'Button2')
                 if ($consent -ne 'Yes') { continue }
-                if ($tunnel.HasExited -or (Get-WorkspaceIdentity) -cne $target -or
-                    $Project -cnotmatch '\A[a-z0-9][a-z0-9_-]{0,40}\z' -or
+                Assert-PrivateConnection
+                if ($Project -cnotmatch '\A[a-z0-9][a-z0-9_-]{0,40}\z' -or
                     $script:Revision -cnotmatch '\A[a-f0-9]{40}\z' -or $target -cnotmatch '\A[a-f0-9]{32}\z') {
                     throw 'Verify the installation again.'
                 }

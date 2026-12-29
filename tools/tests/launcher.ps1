@@ -18,7 +18,13 @@ class Desktop {
 class Prompt {
     static [string] Show([string] $a, [string] $b, [string] $c, [string] $d, [string] $e) { return (Read-Choice) }
     static [string] Show([string] $a, [string] $b, [string] $c) { return (Read-Choice) }
-    static [string] Show([string] $a, [string] $b) { return (Read-Choice) }
+    static [string] Show([string] $a, [string] $b) {
+        if ($b -eq 'PolySia connection unavailable') {
+            $global:launchEvents.Add($a)
+            return 'OK'
+        }
+        return (Read-Choice)
+    }
 }
 class Health {
     [bool] $AllowAutoRedirect
@@ -34,6 +40,9 @@ function Read-Health {
     if ($global:recover) { $global:recover = $false; throw 'Stopped' }
     $status = if ($global:limited) { 503 } else { 200 }
     $response = [pscustomobject]@{StatusCode=$status; Headers=@{'X-PolySia-Installation'=$installationId}}
+    if ($global:changed -and $global:launchEvents.Contains('open http://127.0.0.1:19821/')) {
+        $response.Headers['X-PolySia-Installation'] = 'c' * 32
+    }
     $response | Add-Member ScriptMethod Dispose {}
     $response | Add-Member ScriptMethod GetResponseStream {
         $json = @{application='polysia'; environment=$projectName; ready=(!$global:limited); core_ready=$true
@@ -84,12 +93,14 @@ function Check-Launch {
     $global:recover = $Mode -in 'recover','decline'
     $global:busy = $Mode -eq 'busy'
     $global:limited = $Mode -eq 'limited'
+    $global:changed = $Mode -eq 'changed'
     $global:answers = [Collections.Queue]::new()
     $choices = switch ($Mode) {
         'recover' { 'Yes','OK','Yes','Yes','OK','Cancel' }
         'decline' { 'No' }
         'open'    { 'OK','Yes','Yes','OK','Cancel' }
         'retry'   { 'Retry','OK','Retry','Cancel' }
+        'changed' { 'Retry' }
         'limited' { 'OK','Yes','Yes','OK','Cancel' }
         'cancel'  { 'OK','Yes','No','Cancel' }
         'close'   { 'Cancel' }
@@ -110,7 +121,7 @@ function Check-Launch {
     [pscustomobject]@{directory=$Directory; mode=$Mode; events=$global:launchEvents}
 }
 $results = foreach ($directory in '', '/home/operator/release') {
-    foreach ($mode in 'verify','open','recover','wrong','busy','decline','retry','limited','cancel','close') { Check-Launch $directory $mode }
+    foreach ($mode in 'verify','open','recover','wrong','busy','decline','retry','changed','limited','cancel','close') { Check-Launch $directory $mode }
 }
 $results += Check-Launch '/tmp/../other' 'invalid'
 ConvertTo-Json -InputObject $results -Depth 4 -Compress

@@ -100,6 +100,18 @@ class CandidateHandoff(unittest.TestCase):
         self.assertEqual(self.load.call_count, 3)
         self.assertEqual(self.load.call_args_list[1].args[0], self.load.call_args_list[2].args[0])
 
+    def test_foreground_interrupt_preserves_each_route_without_completing_setup(self):
+        self.published_fixture()
+        for install, repair in ((self.install, "approved archives"), (self.published_install, "POLYSIA_RELEASE_TAG=v0.2.19")):
+            for interruption in (KeyboardInterrupt, subprocess.CompletedProcess([], -2)):
+                self.load.side_effect = [interruption]
+                with redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err:
+                    self.assertEqual(install(), 130)
+                    self.assertIn(repair, err.getvalue())
+                    self.assertEqual(out.getvalue(), "")
+        self.enable.assert_not_called()
+        self.assertFalse(json.loads((self.host/PROJECT/"published-install.json").read_bytes())["complete"])
+
     def test_wrong_receipt_or_archive_fails_before_docker_or_source_selection(self):
         correct = self.proof_digest
         self.proof_digest = OTHER
@@ -626,7 +638,7 @@ class PrivateLauncherContract(unittest.TestCase):
         self.assertCountEqual([(r["directory"], r["mode"]) for r in records],
                               [(d, m) for d in ("", "/home/operator/release")
                                for m in ("verify", "open", "recover", "wrong", "busy", "decline",
-                                         "retry", "limited", "cancel", "close")] + [("/tmp/../other", "invalid")])
+                                         "retry", "changed", "limited", "cancel", "close")] + [("/tmp/../other", "invalid")])
         target = "a"*32
         project = "polysia-launcher-qa"
         env = f"POLYSIA_PROJECT={project} POLYSIA_PORT=19821"
@@ -656,6 +668,9 @@ class PrivateLauncherContract(unittest.TestCase):
                                      "open http://127.0.0.1:19821/"] * (3 if mode == "retry" else 1))
                 if mode in ("open", "recover"):
                     expected.append(f"env {env} python3 -B {operator} execution guide {target} {'b'*40} shadow")
+                if mode == "changed":
+                    self.assertIn("Stop and verify", events[-2])
+                    expected.append(events[-2])
                 self.assertNotIn("0123456789abcdef", str(events))
                 self.assertEqual([e.split(" fixture ", 1)[1] if e.startswith("Receive-Remote ") else e
                                   for e in events[1:-1]], expected)

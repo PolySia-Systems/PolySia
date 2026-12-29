@@ -9,6 +9,7 @@ from pathlib import Path
 import platform
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import textwrap
@@ -127,11 +128,14 @@ class Terminal:
         compact = self.workspace and width < 78
         if compact:
             line(sys.stderr, self.meter())
+        message = f"{self.meter()}  " if self.workspace and not compact else ""
+        message += title + "  "
+        if redraw and len(message) + 16 >= width:
+            line(sys.stderr, title)
+            message = ""
 
         def active():
             elapsed = f"{monotonic()-started:.0f}s"
-            message = f"{self.meter()}  " if self.workspace and not compact else ""
-            message += title + "  "
             text = f"Running  {message}{elapsed}"
             if redraw and len(text) + 2 < width:
                 print("\r\033[K" + highlight(text, "Running", sys.stderr), end="", file=sys.stderr, flush=True)
@@ -795,7 +799,7 @@ def install_stable(project, port):
 
 
 def finish_stable(project, port, release, *, record=None):
-    operation = "enable the host updater"
+    operation = "finish updater setup"
     try:
         result = enable_stable(project, port, release)
         if result:
@@ -820,12 +824,18 @@ def enable_stable(project, port, release):
     root = INSTALLATIONS / project
     agent = root / "maintenance" / "agent" / "release_update.py"
     options = ["--project", project, "--port", str(port)]
-    present("Running", "Enable the host updater and request a feed check.", stream=sys.stderr)
+    view = terminal(None, install=True)
     try:
-        subprocess.run([sys.executable, "-B", str(release / "tools/release_update.py"), *options, "enable"], check=True, timeout=180)
-        subprocess.run([sys.executable, "-B", str(agent), *options, "stable"], check=True, timeout=1200)
+        for title, script, action, timeout in (
+                ("Enable host updater", release / "tools/release_update.py", "enable", 180),
+                ("Request feed check", agent, "stable", 1200)):
+            with phase(view, title):
+                subprocess.run([sys.executable, "-B", str(script), *options, action], check=True,
+                               timeout=timeout, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError) as error:
-        raise InstallError("The workspace started. Check the installed update service before repeating installation.") from error
+        if isinstance(error, subprocess.CalledProcessError) and error.returncode in (-signal.SIGINT, 130):
+            raise KeyboardInterrupt from error
+        raise InstallError(f"{title} did not finish. Check the installed update service.") from error
     return 0
 
 
