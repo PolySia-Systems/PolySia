@@ -340,6 +340,16 @@ class SignedOrder(TestCase):
                 run_path(guided)
             prompt.assert_called_once()
         self.assertEqual(run.pricing.fill_totals([dict(size="5", price="0.40")])[2], D(".020000"))
+        # Opposite outcomes share terms only inside one selection. Each leg
+        # needs its own book and each subsequent sample must re-read the terms.
+        books["8091"] = Record(**dict(vars(books["8090"]),asset_id="8091"))
+        pair = [Record(slug="first",outcome=i,asset=str(8090+i)) for i in range(2)]
+        client.get_market.reset_mock()
+        client.get_order_book.reset_mock()
+        operator.preflight(pair)
+        sampled = public_sdk.protected_read(public_books.immediate_scope(client,pair))
+        self.assertEqual([m["asset"] for m in sampled],["8090","8091"])
+        self.assertEqual((client.get_market.await_count,client.get_order_book.await_count),(2,4))
         route.return_value = {"blocked": True}
         prompt.reset_mock()
         with self.assertRaisesRegex(SystemExit, "Restricted execution route"):

@@ -15,7 +15,7 @@ from functools import partial
 
 import httpx
 from polymarket import AsyncPublicClient
-from polymarket.errors import PolymarketError, RequestRejectedError, UnexpectedResponseError
+from polymarket.errors import PolymarketError, RequestRejectedError, TransportError, UnexpectedResponseError
 from polymarket._internal.environment import PRODUCTION_CONFIG
 from polymarket._internal.wallet import try_classify_wallet_type
 from polymarket._internal.actions import auth, account, session_keys
@@ -76,8 +76,14 @@ _worker = local()
 
 @asynccontextmanager
 async def borrowed(factory):
+    loop = asyncio.get_running_loop()
+    worker = getattr(_worker, "pool", None)
     connection = current.get()
-    if connection:
+    if worker and worker.loop is loop and factory is public_client:
+        if worker.client is None:
+            worker.client = factory()
+        yield worker.client
+    elif connection and connection[0] is loop:
         yield connection[1]
     else:
         async with factory() as client:
@@ -95,37 +101,45 @@ def run_read(coro):
         future.cancel()
 
 
+@dataclass
+class _WorkerPool:
+    loop: asyncio.AbstractEventLoop
+    client: AsyncPublicClient | None = None
+
+    def discard(self):
+        client, self.client = self.client, None
+        if client is not None:
+            self.loop.run_until_complete(client.close())
+
+
 @contextmanager
 def worker_connections():
-    clients = []
-    _worker.clients = clients
-    try:
+    if getattr(_worker, "pool", None):
         yield
-    finally:
-        # Worker threads have terminated before the supervisor closes their loops.
-        for loop, client in clients:
-            try:
-                loop.run_until_complete(client.close())
-                loop.run_until_complete(loop.shutdown_default_executor())
-            finally:
-                loop.close()
+        return
+    with asyncio.Runner(loop_factory=asyncio.new_event_loop) as runner:
+        pool = _worker.pool = _WorkerPool(runner.get_loop())
+        try:
+            yield
+        finally:
+            # Shadow's supervisor exits this context after its worker thread terminates.
+            if getattr(_worker, "pool", None) is pool:
+                del _worker.pool
+            pool.discard()
 
 
 def protected_read(coro):
     token = urgent.set(True)
     try:
-        clients = getattr(_worker, "clients", None)
-        if clients is None:
+        pool = getattr(_worker, "pool", None)
+        if pool is None:
             return asyncio.run(coro)
-        pair = getattr(_worker, "pair", None)
-        if not pair or pair[0].is_closed():
-            pair = _worker.pair = (asyncio.new_event_loop(), public_client())
-            clients.append(pair)
-        selected = current.set(pair)
         try:
-            return pair[0].run_until_complete(coro)
-        finally:
-            current.reset(selected)
+            return pool.loop.run_until_complete(coro)
+        except (TransportError, httpx.TransportError, ConnectionError, TimeoutError, asyncio.CancelledError):
+            # Retire a failed pool once. Only a new, independently admitted read may replace it.
+            pool.discard()
+            raise
     finally:
         urgent.reset(token)
 

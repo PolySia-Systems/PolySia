@@ -220,8 +220,7 @@ class Session:
         self.check()
         limit = self.limit
         async with sdk.borrowed(sdk.public_client) as client:
-            markets = [await public_books.immediate_market(client,item.slug,item.outcome,item.asset)
-                       for item in (self.scope,*self.scope.additional)]
+            markets = await public_books.immediate_scope(client,(self.scope,*self.scope.additional))
         require([m["asset"] for m in markets]==limit.assets(),"Instrument scope changed")
         data,positions,trades = await access.execution_balance(self.grant,self.owner,self.check,markets)
         start = now()
@@ -388,6 +387,7 @@ class Session:
         if state.signals and grant.monitor:
             decide(peer,state,paused)
 
+    @sdk.worker_connections()
     def watch(self):
         while self.alive():
             try:
