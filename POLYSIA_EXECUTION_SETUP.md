@@ -87,9 +87,9 @@ Check current state, acceptance rows, active task, Git state/revision, running e
 
 Product Python needs release interpreter and locked Grimp; frontend graph needs pinned Node and `npm run contracts`. Local diagnostics cannot replace Repository check. Use `git -c core.autocrlf=false archive` to preserve committed bytes.
 
-Quick Install, host and frontend checks start together; derivative image runs offline architecture checks. Four [independent jobs](tests/ci/lane.sh) qualify the same build against [acceptance](docs/acceptance.md#ci-qualification); backend runs complete suite. Run manually for full selected revision; rerun all jobs together (no cross-attempt evidence).
+Quick Install, host and frontend checks start together. Discover host identities on the runner and backend identities in the offline test image. Keep the early architecture check. Four [independent jobs](tests/ci/lane.sh) qualify the same build against [acceptance](docs/acceptance.md#ci-qualification). Backend runs the complete backend inventory. Rerun all jobs together when a new attempt is required.
 
-Within seven-day retention retrieve `release-receipt-<run>-<attempt>`; verify exact revision, image, locked source hashes, all four browser digests, provenance, required conclusions, inventories and teardown.
+Within seven-day retention retrieve `release-receipt-<run>-<attempt>`. Verify exact revision, images, locked inputs, all four browser digests, provenance, required conclusions, aggregate inventories and teardown. Check the account, Discovery and recovery files against their receipt digests.
 
 ### After a merge
 
