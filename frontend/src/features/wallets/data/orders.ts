@@ -9,7 +9,8 @@ import type {
 } from "@/generated/api/types.gen"
 import { policy, ReadError } from "@/platform/transport/client"
 import { identical } from "@/platform/transport/values"
-import { exact, unit } from "@/domain/amounts"
+import { validFillClock } from "@/domain/instant"
+import { exact, scaled, unit } from "@/domain/amounts"
 
 export type { OrderBook, OrderReview, OrderRequest, Subject }
 export type OrderTerms = OrderReview | OrderRecord
@@ -122,6 +123,48 @@ export function checkedOrders(subject: Subject, data: OrderBook) {
             r.mandate === order.mandate
         )
       )
+    if (order.timing) {
+      const t = order.timing
+      if (t.native) {
+        const { checks_us, accepted_us, terminal_us } = t.native
+        verify(
+          t.admitted_to_ms !== null &&
+            !!t.acknowledged_at &&
+            validFillClock(t.native) &&
+            Number.isSafeInteger(checks_us) &&
+            checks_us >= 0 &&
+            (accepted_us === null ||
+              (Number.isSafeInteger(accepted_us) && accepted_us >= 0 && accepted_us <= terminal_us))
+        )
+      }
+      verify(
+        Number.isSafeInteger(t.reviewed_from_ms) &&
+          Number.isSafeInteger(t.reviewed_to_ms) &&
+          t.reviewed_from_ms <= t.reviewed_to_ms &&
+          t.reviewed_to_ms < order.expires_ms &&
+          ((t.admitted_from_ms === null && t.admitted_to_ms === null) ||
+            (t.admitted_from_ms !== null &&
+              t.admitted_to_ms !== null &&
+              t.admitted_from_ms >= t.reviewed_from_ms &&
+              t.admitted_to_ms >= t.admitted_from_ms &&
+              t.admitted_to_ms < order.expires_ms)) &&
+          exact(t.bid_or_ask) > 0n &&
+          (order.origin === "copy"
+            ? !!t.basis &&
+              t.basis.reference === t.bid_or_ask &&
+              t.basis.book_ms === order.quote_ms &&
+              (t.basis.source_kind === "TICK" ||
+                (scaled(t.basis.source_shares!) > 0n && scaled(t.basis.source_gross!) > 0n))
+            : !t.basis) &&
+          [
+            t.reserved_at,
+            t.acknowledged_at,
+            t.first_fill_recorded_at,
+            t.last_fill_recorded_at,
+            t.last_settlement_recorded_at,
+          ].every((value) => value === null || Number.isFinite(Date.parse(value)))
+      )
+    }
     if (order.disputed_report) verify(order.status === "disputed")
     let principal = 0n,
       fees = 0n

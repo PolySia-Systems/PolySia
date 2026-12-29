@@ -1,5 +1,5 @@
 import { createClient } from "@/generated/api/client"
-import { authorize, lock, sessionSignal } from "./session"
+import { authorize, lock, sessionSignal, snapshot } from "./session"
 import tape from "@/generated/tape.json"
 import errorMaps from "@/generated/errors.json"
 import operations from "@/generated/operations.json"
@@ -194,6 +194,9 @@ export function policy(cancel?: AbortSignal, deadline = 18000) {
       if (operation === "health" && response.status === 503) {
         const body = error as import("@/generated/api/types.gen").Unready
         if (
+          (snapshot().active &&
+            (snapshot().target !== response.headers.get("X-PolySia-Installation") ||
+              snapshot().version !== body.release.version)) ||
           body.diagnostic.reference !== response.headers.get("X-PolySia-Reference") ||
           body.diagnostic.scope !== "health" ||
           body.diagnostic.reason !== body.error

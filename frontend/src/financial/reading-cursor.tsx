@@ -19,6 +19,15 @@ function point(series: NonNullable<Reading["series"]>, i: number, daily: boolean
   return daily ? (i + 0.5) / series.length : trendPosition(series, i)
 }
 
+// The stretched row button covers the reading itself. Never select through
+// the first cell, because a pinned identity may cover another column.
+export function readingAt(host: HTMLElement, x: number, y: number) {
+  for (const el of document.elementsFromPoint(x, y)) {
+    if (el instanceof HTMLTableCellElement) break
+    if (el instanceof HTMLElement && el.hasAttribute("data-reading") && host.contains(el)) return el
+  }
+}
+
 // A read-only cursor sits outside the table. The row still owns activation
 // and verifies the snapshot captured at pointer-down.
 export function ReadingCursor<T extends Subject>({
@@ -121,13 +130,8 @@ export function ReadingCursor<T extends Subject>({
     }
     function move(event: PointerEvent) {
       if (event.pointerType !== "mouse" || event.buttons) return
-      // Look through the row's stretched inspection button, but stop at the
-      // first cell. A pinned cell can cover another measure after scrolling.
-      for (const el of document.elementsFromPoint(event.clientX, event.clientY)) {
-        if (el instanceof HTMLTableCellElement) break
-        if (el instanceof HTMLElement && el.hasAttribute("data-reading") && table.contains(el))
-          return inspect(el, event.clientX)
-      }
+      const cell = readingAt(table, event.clientX, event.clientY)
+      if (cell) return inspect(cell, event.clientX)
       clear()
     }
     function key(event: KeyboardEvent) {

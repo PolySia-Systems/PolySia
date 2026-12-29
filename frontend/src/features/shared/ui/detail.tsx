@@ -126,12 +126,19 @@ export function Detail({
   const lastMatch = state.journal.findLast((row) => row.financial_effect === "match")
   const selected = review?.member ? config.members[review.member] : undefined
   return (
-    <div className="grid gap-5 text-sm wrap-anywhere">
+    <div className="grid gap-4 text-sm wrap-anywhere">
       <div className="grid gap-1">
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <div>
-            <p className="text-primary mb-1">Shadow · One shared pool</p>
-            <h1 id={"shared-" + id} ref={focusHeading} tabIndex={-1}>
+            <p className="text-primary mb-1">
+              Shadow · One shared pool ·{" "}
+              {forward
+                ? "Public trades"
+                : "recorded" in run.request
+                  ? "Independent recording"
+                  : "Supplied trades"}
+            </p>
+            <h1 className="text-page-heading" id={"shared-" + id} ref={focusHeading} tabIndex={-1}>
               {forward ? "Shared Forward" : "Recorded Replay"}{" "}
               <span className="block text-base font-medium tracking-normal">
                 {pairName(config.members)}
@@ -142,21 +149,32 @@ export function Detail({
             Refresh
           </Button>
         </div>
-        <p className="text-caption text-muted-foreground">Account {id}</p>
+        <p className="text-caption text-muted-foreground">
+          Account <bdi className="select-all font-mono">{id}</bdi>
+        </p>
       </div>
-      <Card as="section" className="p-5 @max-[24rem]:p-3 flex-row flex-wrap gap-6 justify-between">
+      <Card
+        as="section"
+        className="grid border-x-0 rounded-none shadow-none @min-[49rem]:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)] @min-[49rem]:divide-x @max-[49rem]:divide-y [&>div]:p-4 @max-[36rem]:[&>div]:p-3 [&>div]:content-center"
+      >
         <div>
-          <p>{blocked ? "Last verified available cash" : "Available"} · simulated USD</p>
-          <p className="text-4xl @max-[24rem]:text-xl font-semibold tracking-tight tabular-nums">
+          <p
+            className="text-sm font-medium text-muted-foreground"
+            tabIndex={-1}
+            id="shared-balance"
+          >
+            {blocked ? "Last verified available cash" : "Available"} · simulated USD
+          </p>
+          <p className="text-3xl mt-1 @max-[24rem]:text-xl font-semibold tracking-tight tabular-nums">
             <MetricValue kind="amount" value={run.shared_spendable_usd} />
           </p>
-          <p>
+          <p className="text-caption text-muted-foreground mt-1">
             {formatDecimal(run.reserved_usd)} reserved ·{" "}
             <MetricValue kind="amount" value={state.fees_usd} /> fees
           </p>
         </div>
-        <div>
-          <h2>
+        <div className="grid gap-1 bg-surface">
+          <h2 className="text-base">
             {paused
               ? "Restore hold"
               : forward
@@ -193,21 +211,43 @@ export function Detail({
           {"asset_cap_usd" in run.request && (
             <p>Per outcome · {formatDecimal(run.request.asset_cap_usd)} simulated USD</p>
           )}
+          {forward && (
+            <div className="mt-1">
+              <Button
+                variant="outline"
+                disabled={disabled || paused}
+                onClick={(e) =>
+                  focus.review(e.currentTarget, state.supervised ? "unsupervise" : "supervise")
+                }
+              >
+                {descriptions[state.supervised ? "unsupervise" : "supervise"][0]}
+              </Button>
+            </div>
+          )}
         </div>
-        {forward && (
-          <div className="self-center">
-            <Button
-              variant="outline"
-              disabled={disabled || paused}
-              onClick={(e) =>
-                focus.review(e.currentTarget, state.supervised ? "unsupervise" : "supervise")
-              }
-            >
-              {descriptions[state.supervised ? "unsupervise" : "supervise"][0]}
-            </Button>
-          </div>
-        )}
       </Card>
+      <div className="flex items-center flex-wrap gap-2 border-b pb-2">
+        <h2 className="text-sm me-auto">Inspect a strategy</h2>
+        {Object.keys(config.members).map((key) => (
+          <Button
+            key={key}
+            variant="outline"
+            onClick={() => document.getElementById("shared-member-" + key)?.focus()}
+          >
+            <span className="sr-only">Inspect</span>
+            {config.members[key].name} · {label(key)}
+          </Button>
+        ))}
+        {!forward && (
+          <Button
+            variant="ghost"
+            className={controls.pending ? "text-warning" : "text-primary"}
+            onClick={() => document.getElementById("replay-progress")?.focus()}
+          >
+            {controls.pending ? "Review interrupted step" : "Replay progress"}
+          </Button>
+        )}
+      </div>
       {lastMatch?.financial_effect === "match" && (
         <section className="border-s-2 border-primary ps-4 grid gap-1">
           <p>
@@ -285,6 +325,9 @@ export function Detail({
         </div>
       ) : (
         <div className="grid gap-2">
+          <h2 id="replay-progress" tabIndex={-1} className="text-base">
+            Replay progress
+          </h2>
           <p>
             {run.finished
               ? "No further observations to process."
@@ -351,12 +394,16 @@ export function Detail({
       {(controls.commit.error || controls.step.error) && (
         <Alert>{(controls.commit.error ?? controls.step.error)?.message}</Alert>
       )}
-      <div className="grid grid-cols-2 gap-4 @max-[42rem]:grid-cols-1">
+      <div className="grid grid-cols-2 gap-x-6 @max-[42rem]:grid-cols-1">
         {Object.entries(config.members).map(([key, m]) => {
           const member = state.members[key]
           return (
-            <Card as="section" className="p-5 grid gap-2 min-w-0 content-start" key={key}>
-              <h2>
+            <Card
+              as="section"
+              className="py-4 border-x-0 rounded-none shadow-none grid gap-2 min-w-0 content-start"
+              key={key}
+            >
+              <h2 id={"shared-member-" + key} tabIndex={-1}>
                 {m.name} · <span className="text-primary">{label(key)}</span>
               </h2>
               <p>
@@ -417,6 +464,13 @@ export function Detail({
                 }
               >
                 {member.paused ? "Resume member" : "Pause member"}
+              </Button>
+              <Button
+                variant="ghost"
+                className="text-primary"
+                onClick={() => document.getElementById("shared-balance")?.focus()}
+              >
+                Back to shared balance
               </Button>
             </Card>
           )

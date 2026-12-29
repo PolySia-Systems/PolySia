@@ -1,5 +1,5 @@
 import * as React from "react"
-import { PanelLeftClose, PanelLeftOpen, Menu } from "lucide-react"
+import { PanelLeft, Menu } from "lucide-react"
 import { cn } from "cn"
 import { Button, buttonVariants } from "./button"
 import {
@@ -59,6 +59,8 @@ function SidebarProvider({ children }: { children: React.ReactNode }) {
   React.useLayoutEffect(() => {
     const root = ref.current!
     const content = root.querySelector<HTMLElement>("#workspace")!
+    const isPageControl = (element: Element) =>
+      element !== content && (content.contains(element) || !!element.closest("[data-page-tools]"))
     let previous: Mode = "bar"
     let contentWidth: number | undefined
     // ResizeObserver runs before the new intersections are delivered. Restore
@@ -74,10 +76,10 @@ function SidebarProvider({ children }: { children: React.ReactNode }) {
       visibility.disconnect()
       offscreen = null
       const active = document.activeElement
-      if (active && active !== content && content.contains(active)) visibility.observe(active)
+      if (active && isPageControl(active)) visibility.observe(active)
     }
-    content.addEventListener("focusin", trackFocus)
-    content.addEventListener("focusout", trackFocus)
+    root.addEventListener("focusin", trackFocus)
+    root.addEventListener("focusout", trackFocus)
     trackFocus()
     function update() {
       const width = root.clientWidth / unit.current!.getBoundingClientRect().width
@@ -102,7 +104,7 @@ function SidebarProvider({ children }: { children: React.ReactNode }) {
         !(active instanceof HTMLElement) ||
         active === content ||
         active === offscreen ||
-        !content.contains(active) ||
+        !isPageControl(active) ||
         !active.getClientRects().length
       )
         return
@@ -122,8 +124,8 @@ function SidebarProvider({ children }: { children: React.ReactNode }) {
     return () => {
       observer.disconnect()
       visibility.disconnect()
-      content.removeEventListener("focusin", trackFocus)
-      content.removeEventListener("focusout", trackFocus)
+      root.removeEventListener("focusin", trackFocus)
+      root.removeEventListener("focusout", trackFocus)
     }
   }, [])
   React.useLayoutEffect(() => {
@@ -161,7 +163,7 @@ function SidebarProvider({ children }: { children: React.ReactNode }) {
           data-slot="sidebar-wrapper"
           data-navigation={mode}
           data-table-focus={value.focused || undefined}
-          className="group/workspace flex min-h-svh w-full flex-wrap content-start items-start"
+          className="group/workspace relative grid min-h-svh w-full grid-cols-[auto_minmax(0,1fr)] grid-rows-[auto_1fr] items-start"
         >
           <span ref={unit} aria-hidden className="absolute w-[1rem] h-0 pointer-events-none" />
           {children}
@@ -186,30 +188,30 @@ function Sidebar({
   const overlay = mode !== "wide"
   return (
     <Sheet open={overlay && open} onOpenChange={setOpen}>
-      <div
+      {header}
+      {/* The trigger belongs to Workspace navigation and aligns with the brand.
+          Keep the rail sticky without covering a scrolled table or its headings. */}
+      <nav
+        aria-label="Workspace"
         data-slot="sidebar"
         data-state={collapsed ? "collapsed" : "expanded"}
         className={cn(
-          "group/sidebar bg-sidebar motion-safe:transition-colors border-e shrink-0 sticky top-0 h-svh overflow-y-auto flex flex-col gap-3 p-3",
+          "group/sidebar z-10 col-start-1 row-start-1",
           bar
-            ? "border-e-0 border-b w-full h-auto p-0 relative"
-            : mode === "rail" || collapsed
-              ? "w-[4.625rem] px-3"
-              : "w-[13.25rem]"
+            ? "absolute start-0 top-0"
+            : "pointer-events-none sticky top-0 row-span-2 flex h-svh flex-col",
+          !bar && (mode === "rail" || collapsed ? "w-rail" : "w-sidebar")
         )}
       >
-        {header}
-        <nav
-          aria-label="Workspace"
-          className={cn(
-            "flex flex-col gap-5",
-            bar ? "absolute start-1 top-0.5" : collapsed && "items-center"
-          )}
-        >
+        <div className="pointer-events-auto flex h-masthead w-[calc(var(--rail)-1rem)] shrink-0 items-center justify-start ps-1 border-b bg-sidebar">
           <SidebarTrigger location={location} />
-          {!bar && !open && children}
-        </nav>
-      </div>
+        </div>
+        {!bar && !open && (
+          <div className="pointer-events-auto flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain border-e bg-sidebar px-2.5 py-3.5 [scrollbar-width:thin] motion-safe:transition-colors">
+            {children}
+          </div>
+        )}
+      </nav>
       {overlay && (
         <SheetContent data-workspace-menu side="left" className="w-72 max-w-full">
           <SheetHeader>
@@ -231,13 +233,14 @@ function SidebarTrigger({ location }: { location: string }) {
         render={
           <Button
             data-navigation-trigger
+            className="text-foreground aria-expanded:bg-transparent aria-expanded:hover:bg-control [&_svg]:size-[1.1875rem]"
             variant="ghost"
             size="icon"
             aria-label={"Workspace menu · " + location}
           />
         }
       >
-        {mode === "bar" ? <Menu aria-hidden /> : <PanelLeftOpen aria-hidden />}
+        {mode === "bar" ? <Menu aria-hidden /> : <PanelLeft aria-hidden />}
       </SheetTrigger>
     )
   return (
@@ -246,21 +249,24 @@ function SidebarTrigger({ location }: { location: string }) {
       size="icon"
       data-navigation-trigger
       title={collapsed ? "Expand navigation" : "Collapse navigation"}
-      className={cn("text-muted-foreground", collapsed ? "self-center" : "absolute top-3 end-3")}
+      className="text-foreground aria-expanded:bg-transparent aria-expanded:hover:bg-control [&_svg]:size-[1.1875rem]"
       aria-expanded={!collapsed}
       aria-label={collapsed ? "Expand navigation" : "Collapse navigation"}
       onClick={toggleSidebar}
     >
-      {collapsed ? <PanelLeftOpen /> : <PanelLeftClose />}
+      <PanelLeft aria-hidden />
     </Button>
   )
 }
-function SidebarHeader({ className, ...props }: React.ComponentProps<"div">) {
+function SidebarHeader({ className, ...props }: React.ComponentProps<"header">) {
   return (
-    <div
+    <header
       data-slot="sidebar-header"
       data-sidebar="header"
-      className={cn("flex items-center justify-between gap-1 flex-wrap", className)}
+      className={cn(
+        "col-span-full row-start-1 flex min-h-masthead min-w-0 flex-wrap items-center gap-1 border-b bg-sidebar",
+        className
+      )}
       {...props}
     />
   )
@@ -271,7 +277,7 @@ function SidebarContent({ className, ...props }: React.ComponentProps<"div">) {
     <div
       data-slot="sidebar-content"
       data-sidebar="content"
-      className={cn("flex flex-col gap-6", className)}
+      className={cn("flex flex-1 flex-col gap-4 [@media(max-height:47rem)]:gap-2.5", className)}
       {...props}
     />
   )
@@ -324,8 +330,10 @@ function SidebarMenuLink({
       aria-current={isActive ? "page" : undefined}
       className={cn(
         buttonVariants({ variant: "ghost", size: collapsed ? "icon" : "default" }),
-        "w-full gap-3 [&_svg:not([class*='size-'])]:size-5 text-foreground data-[active=true]:font-semibold data-[active=true]:text-nav-current data-[active=true]:bg-sidebar-active data-[active=true]:shadow-current",
-        !collapsed && "justify-start px-2 text-start"
+        "gap-2.5 rounded-panel [&_svg:not([class*='size-'])]:size-[1.1875rem] text-muted-foreground data-[active=true]:font-semibold data-[active=true]:text-nav-current data-[active=true]:bg-sidebar-active forced-colors:data-[active=true]:outline-2",
+        collapsed
+          ? "mx-auto flex w-full"
+          : "w-full justify-start px-2.5 text-start @max-[12rem]:px-1 @max-[12rem]:[&_svg]:hidden"
       )}
       {...props}
     >

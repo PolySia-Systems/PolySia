@@ -94,6 +94,7 @@ class OperatorOwnership(unittest.TestCase):
         replace("workspace.compose", return_value=json.dumps({"services": {
             name: {"image": DB_REF if name == "db" else PROJECT + "-app"} for name in self.services}}))
         replace("workspace.claim")
+        replace("ops.maintenance_window")
         replace("pathlib.Path.read_text", return_value=REVISION)
         replace("ops.check_install", return_value=REVISION)
         self.effects = replace("ops.compose")
@@ -129,6 +130,9 @@ class OperatorOwnership(unittest.TestCase):
                 patch.object(sys.stdin,"isatty",return_value=True), patch.object(ops,"status",return_value=shadow):
             with self.assertRaisesRegex(ops.InstallError,"unavailable"):
                 ops.select_profile(PROJECT,"18765",["live"])
+            self.effects.assert_not_called()
+            self.launch.assert_not_called()
+            self.assertEqual(0,ops.select_profile(PROJECT,"18765",["shadow"]))
             self.effects.assert_not_called()
             self.launch.assert_not_called()
             for entry in self.services.values():
@@ -169,6 +173,94 @@ class OperatorOwnership(unittest.TestCase):
             with self.assertRaises(ops.InstallError):
                 ops.main()
             self.launch.assert_called_once()
+
+    def test_a_restarted_worker_cannot_resolve_without_recent_progress(self):
+        import alerts
+        worker = dict(Id="worker")
+        with patch("time.monotonic",return_value=200),patch("workspace.docker",
+                side_effect=["", "0", "110","201",subprocess.TimeoutExpired("cat",5),"199"]):
+            self.assertEqual([alerts.progressing(worker) for _ in range(6)],[False]*5+[True])
+
+    def test_process_loss_cannot_substitute_a_durable_grant_for_memory(self):
+        import alerts
+        app = dict(Id="app",State={"Running":True})
+        with patch("workspace.docker", side_effect=["a"*64, "b"*64, subprocess.TimeoutExpired("cat",5)]) as read:
+            self.assertFalse(alerts.missing_access(app,""))
+            self.assertFalse(alerts.missing_access(app,"a"*64))
+            self.assertTrue(alerts.missing_access(app,"a"*64))
+            self.assertTrue(alerts.missing_access(app,"a"*64))
+            self.assertEqual(read.call_count,3)
+
+    def test_notification_restarts_do_not_duplicate_an_uncertain_attempt(self):
+        import alerts
+        state = dict(destination={"chat":"12345"},observed=0,incidents={})
+        commits = []
+        def persist():
+            commits.append(json.dumps(state))
+        with patch("alerts.deliver",side_effect=["unknown","accepted"]) as send:
+            alerts.advance(state, {"worker":True}, 1, persist)
+            self.assertFalse(send.called)
+            alerts.advance(state, {"worker":True}, 61, persist)
+            state = json.loads(commits[-1])
+            alerts.advance(state, {"worker":True}, 200, persist)
+            alerts.advance(state, {}, 230, persist)
+            self.assertEqual(send.call_count,1)
+            alerts.advance(state, {"worker":False}, 260, persist)
+            self.assertEqual(send.call_count,2)
+            onset,resolved = send.call_args_list
+            self.assertEqual(onset.args[3], resolved.args[3])
+            self.assertEqual((onset.args[2],resolved.args[2]), ("alert","resolved"))
+            self.assertNotIn("12345",json.dumps(alerts.summary(state)))
+
+    def test_notification_retry_is_bounded_and_access_does_not_depend_on_telemetry(self):
+        import alerts
+        state = dict(destination={},observed=0,incidents={})
+        with patch("alerts.deliver",return_value="failed") as send:
+            for t in (0,1,599,1200,2400):
+                alerts.advance(state, {"orders":True}, t, lambda:None)
+            self.assertEqual(send.call_count,3)
+            self.assertEqual(state["incidents"]["orders"]["result"],"failed")
+
+    def test_private_return_checks_stopped_marker_and_database_before_start(self):
+        target = "a" * 32
+        self.services["app"]["State"]["Running"] = False
+        self.services["shadow-worker"]["State"]["Running"] = False
+        with patch("workspace.small_file", side_effect=lambda cid, path:
+                   target if path.endswith("installation") else self.version if cid == "db" else REVISION), \
+                patch("ops.start") as start:
+            with self.assertRaisesRegex(ops.InstallError, "saved installation"):
+                ops.return_to_installation(PROJECT, "18765", "b" * 32)
+            with self.assertRaisesRegex(ops.InstallError, "Database identity"):
+                ops.return_to_installation(PROJECT, "18765", target)
+            start.assert_not_called()
+            self.effects.assert_not_called()
+            self.read.side_effect = lambda *args: target if "instance_id" in args[-1] else self.docker(*args)
+            ops.return_to_installation(PROJECT, "18765", target)
+            start.assert_called_once_with(PROJECT, "18765", None)
+
+    def test_stop_checks_the_hold_and_the_review_before_any_effect(self):
+        target = "a"*32
+        row = target+"|3|9|22"
+        with patch("ops.status", return_value={"mode":"shadow","live_enabled":False}), \
+                patch("workspace.preflight", side_effect=lambda *a,observed: observed.update(self.services)), \
+                patch("workspace.docker", side_effect=["",row,row,row.replace("|3|","|4|"),row,row,row.replace("|9|","|10|"),target,"",row,row,row,
+                                                        "exited","exited","exited"]), \
+                patch("ops.present") as message:
+            with self.assertRaisesRegex(ops.InstallError, "Halt Live"):
+                ops.review_stop(PROJECT, "18765", None, None)
+            self.assertFalse(ops.review_stop(PROJECT, "18765", None, None))
+            token = message.call_args.args[1].split("--confirm ")[1].split(".")[0]
+            with self.assertRaisesRegex(ops.InstallError, "review changed"):
+                ops.review_stop(PROJECT, "18765", "unknown", None)
+            with self.assertRaisesRegex(ops.InstallError, "review changed"):
+                ops.review_stop(PROJECT, "18765", token, None)
+            self.effects.assert_not_called()
+            with self.assertRaisesRegex(ops.InstallError,"Original services restarted"):
+                ops.review_stop(PROJECT,"18765",token,None)
+            self.effects.assert_called_once_with(PROJECT,"stop","app","shadow-worker",quiet=False)
+            self.effects.reset_mock()
+            self.assertTrue(ops.review_stop(PROJECT, "18765", token, None))
+            self.assertEqual(self.effects.call_count, 2)
 
     def test_partial_or_unowned_storage_precedes_build_and_start(self):
         self.services.clear()
@@ -594,6 +686,64 @@ class UpdaterOwnership(unittest.TestCase):
         self.chown = self.enterContext(patch.object(os, "chown", create=True))
         self.enterContext(patch.object(os, "chmod"))
         self.compose = self.enterContext(patch.object(install, "compose", side_effect=self.run_compose))
+        self.readiness = self.enterContext(patch.object(install, "recovery_ready"))
+
+    def test_an_explicit_stable_check_respects_restarts_and_failure_backoff(self):
+        site = self.install
+        (self.old/"polysia/version.txt").write_text("0.2.19")
+        cache = site.control/"stable.json"
+        cache.write_text(json.dumps(dict(next=30000, checked=1000, failures=0)))
+        self.hold.side_effect=lambda path, value, mode:path.write_text(json.dumps(value))
+        marker=site.inbox/"check-stable"
+        with patch.object(self.agent.time,"time",return_value=1200) as now, patch.object(
+                self.agent.supply,"latest",side_effect=[OSError(),dict(revision=REVISION,version="0.2.19")]) as latest:
+            site.refresh()
+            latest.assert_not_called()
+            for at in (1200,1201,1319,1320):
+                now.return_value=at
+                marker.mkdir()
+                site.refresh()
+                self.assertFalse(marker.exists())
+                self.assertEqual(latest.call_count,1 if at<1320 else 2)
+            self.assertEqual(json.loads(cache.read_bytes())["status"],"current")
+            self.publish.assert_not_called()
+
+    def test_missing_recovery_and_wrong_private_target_precede_applying(self):
+        job = self.stage()
+        for message in ("independent SSH return","protected operator archive"):
+            self.readiness.side_effect = self.agent.UpdateError(message)
+            with self.assertRaisesRegex(self.agent.UpdateError,message):
+                self.install.replace_services(job)
+            self.assertFalse(any(c.args[1] in ("stop","up") for c in self.compose.call_args_list))
+            self.hold.assert_not_called()
+        ready = self.agent.Installation.recovery_ready
+        with self.assertRaisesRegex(self.agent.UpdateError,"independent SSH return"):
+            ready(self.install,job,self.old)
+        if sys.platform=="linux":
+            import time
+            now = int(time.time())
+            archive = self.install.control/"point"
+            archive.write_bytes(b"synthetic recovery point")
+            binding = dict(installation="c"*32, revision=job["base"])
+            (self.install.control/"return.json").write_text(json.dumps(dict(binding,checked=now)))
+            receipt = dict(binding,backup=str(archive),bytes=archive.stat().st_size,source=PROJECT,
+                           cutoff=now,sha256=hashlib.sha256(archive.read_bytes()).hexdigest())
+            (self.install.control/"recovery.json").write_text(json.dumps(receipt))
+            self.compose.side_effect = None
+            self.compose.return_value = binding["installation"]
+            def private(info):
+                return Mock(st_uid=0,st_mode=info.st_mode & ~0o077,st_nlink=info.st_nlink,
+                            st_size=info.st_size,st_mtime_ns=info.st_mtime_ns)
+            lstat,fstat = Path.lstat,os.fstat
+            with patch.object(Path,"lstat",lambda p:private(lstat(p))),patch.object(os,"fstat",lambda fd:private(fstat(fd))):
+                ready(self.install,job,self.old)
+                self.compose.return_value = "b"*32
+                with self.assertRaisesRegex(self.agent.UpdateError,"independent SSH return"):
+                    ready(self.install,job,self.old)
+                self.compose.return_value = binding["installation"]
+                archive.write_bytes(b"changed")
+                with self.assertRaisesRegex(self.agent.UpdateError,"operator archive"):
+                    ready(self.install,job,self.old)
 
     def run_compose(self, directory, action, *args):
         if action == "config":
@@ -627,7 +777,7 @@ class UpdaterOwnership(unittest.TestCase):
         self.assertEqual(set(workspace.COMPATIBLE), {
             "compose.yaml", "deploy/001-owner.sql", "deploy/monitoring/compose.yaml",
             ".dockerignore", "Dockerfile", "pyproject.toml", "uv.lock", "tools/sync.py",
-            "tools/ops.py", "tools/maintenance.py", "tools/monitor.py", "tools/release_update.py", "tools/workspace.py",
+            "tools/ops.py", "tools/maintenance.py", "tools/monitor.py", "tools/alerts.py", "tools/release_update.py", "tools/workspace.py",
             "tools/release_supply.py",
             *("polysia/" + name + ".py" for name in (
                 "__init__", "initialize", "foundation", "storage_schema", "projections", "errors",
@@ -694,7 +844,7 @@ class UpdaterOwnership(unittest.TestCase):
         (self.old/"polysia/version.txt").write_text("0.1.0")
         files = {key:dict(bytes=1,sha256="0"*64) for key in supply.LIMIT if key!="polysia.json"}
         package = dict(repository=supply.REPOSITORY,version="0.2.0",revision=self.target,
-                       image=self.candidate,protocol=2,schema=15,impact="application-only",files=files)
+                       image=self.candidate,protocol=2,schema=16,impact="application-only",files=files)
         package["from"] = [REVISION]
         supply.validate(package,head,self.old)
         for invalid in (dict(repository="someone/PolySia"), {"from":[self.target]},dict(protocol=1),

@@ -1,10 +1,20 @@
+import { PageHeading } from "@/workspace/page-tools"
+import { TraderTiming } from "@/workspace/copy-progress"
 import { DraftReference } from "./ui/terms"
 import { ItemGroup, Item, ItemContent, ItemActions } from "@/components/ui/item"
 import { RuleSummary } from "./ui/rules"
 import { formatDecimal } from "@/financial/decimal"
 import { utc } from "@/platform/format/time"
 import { useLayoutEffect, useRef, useState } from "react"
-import { ArrowLeft, Plus, FlaskConical, LockKeyhole, FilePenLine } from "lucide-react"
+import {
+  ArrowLeft,
+  Plus,
+  FlaskConical,
+  LockKeyhole,
+  FilePenLine,
+  Files,
+  Wallet,
+} from "lucide-react"
 import type { Target } from "@/domain/target"
 import { Alert } from "@/components/ui/alert"
 import { focusHeading, useReviewFocus } from "@/components/controls"
@@ -40,7 +50,7 @@ export default function Builder({
   returnLabel: string
   onReturn: () => void
   discover: (wallet?: string) => void
-  reviewAccount: (wallet: string) => void
+  reviewAccount: (wallet: string, anchor: string) => void
   openRun: (id: string) => void
 }) {
   const action = useActivation()
@@ -112,19 +122,62 @@ export default function Builder({
       </>
     )
   }
+  const invalidAmount = state.amounts.budget ? "budget" : state.amounts.entry ? "entry" : undefined
+  const draft = state.input
+  const comparing = state.request && !state.single && !state.exampleVisible && state.fixed
+  const checkPreview = !!(state.proposal || state.previewError || state.previewing)
+  const destination =
+    state.different || state.readError
+      ? "saved-drafts"
+      : (invalidAmount ?? (checkPreview ? "preview-answer" : "draft-name"))
   return (
     <>
-      <div className="flex items-center flex-wrap justify-between gap-2 mb-4">
+      <div className="flex items-center flex-wrap justify-between gap-2 mb-3 wrap-anywhere">
         <div>
-          <h1 ref={title} tabIndex={-1}>
-            Strategy Builder
-          </h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Predictions · Simulated USD · Inactive drafts
-          </p>
+          <PageHeading headingRef={title} title="Strategy Builder" />
+          {comparing ? (
+            <p className="mt-1 text-caption text-muted-foreground">
+              {state.addresses.length} {state.addresses.length === 1 ? "wallet" : "wallets"} ·
+              Simulated USD · Inactive drafts
+            </p>
+          ) : (
+            <div className="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-1 text-caption">
+              <strong>
+                <bdi>{draft.name.trim() || "Untitled draft"}</bdi>
+                {draft.revision ? " · r" + draft.revision : ""}
+              </strong>
+              <span className="text-muted-foreground">Inactive · Simulated USD</span>
+              {state.readError || state.different ? (
+                <strong className="text-warning">Saved version unverified</strong>
+              ) : (
+                state.dirty && <span className="text-warning">Unsaved edits</span>
+              )}
+            </div>
+          )}
         </div>
-        <div className="flex items-center flex-wrap gap-2 @max-[36rem]:w-full @max-[36rem]:justify-between">
-          <Button variant="ghost" onClick={() => document.getElementById("saved-drafts")?.focus()}>
+        <div className="flex items-center flex-wrap gap-2 @max-[36rem]:w-full @max-[36rem]:[&>button]:flex-[1_1_6.5rem] @max-[36rem]:[&>button]:gap-1 @max-[36rem]:[&>button]:px-1">
+          {!comparing && (
+            <Button
+              variant="outline"
+              onClick={() => document.getElementById(destination)?.focus()}
+              disabled={state.locked && !checkPreview}
+            >
+              <FilePenLine aria-hidden />
+              {state.different || state.readError
+                ? "Check saved version"
+                : invalidAmount
+                  ? "Fix budget"
+                  : checkPreview
+                    ? "Review preview"
+                    : "Draft terms"}
+            </Button>
+          )}
+          <Button
+            variant="ghost"
+            className="text-primary tabular-nums"
+            onClick={() => document.getElementById("saved-drafts")?.focus()}
+          >
+            <Files aria-hidden />
             Saved drafts ({state.drafts.length})
           </Button>
           <Button variant="outline" onClick={onReturn}>
@@ -138,7 +191,18 @@ export default function Builder({
           wallet.
         </Alert>
       )}
-      <Workbench state={state}>
+      <Workbench
+        state={state}
+        timing={
+          active &&
+          state.input.address && (
+            <TraderTiming
+              leader={state.input.address}
+              draft={state.validRules ? state.input : null}
+            />
+          )
+        }
+      >
         {state.readError && (
           <Alert>
             Workspace refresh failed. Showing the last verified records. Current drafts and links
@@ -161,7 +225,7 @@ export default function Builder({
           id="activation-answer"
           ref={review}
           tabIndex={-1}
-          className="empty:hidden"
+          className="empty:hidden col-span-full"
           onFocusCapture={() => {
             inReview.current = true
           }}
@@ -181,20 +245,28 @@ export default function Builder({
           as="section"
           id="saved-drafts"
           tabIndex={-1}
-          className="@container min-w-0 text-sm wrap-anywhere"
+          className="@container min-w-0 text-sm wrap-anywhere border-x-0 rounded-none shadow-none"
         >
-          <div className="px-4 pt-3 pb-4">
+          <div className="pt-2 pb-3">
             <div className="flex flex-wrap items-center gap-2 justify-between">
-              <h2>Saved drafts · {state.drafts.length}</h2>
+              <h2 className="flex items-center gap-2 text-base tabular-nums">
+                <Files className="size-4 text-primary" aria-hidden />
+                Saved drafts · {state.drafts.length}
+              </h2>
               <Button variant="ghost" disabled={state.busy} onClick={() => state.open()}>
                 <Plus data-icon="inline-start" /> New draft
               </Button>
             </div>
             <p className="text-caption text-muted-foreground">
-              Drafts stay inactive. Edits stay in this tab.
+              Choose a revision to edit or review. Shadow and Live require separate decisions.
             </p>
             <FundingReview drafts={[]} reviewAccount={reviewAccount} />
           </div>
+          {!state.readError && !state.drafts.length && (
+            <p className="border-t p-4 text-muted-foreground">
+              Preview a draft and save it here to review Shadow or Live separately.
+            </p>
+          )}
           <ItemGroup role="group" aria-label="Saved strategies" className="gap-0">
             {state.drafts.map((d) => (
               <Item
@@ -207,7 +279,7 @@ export default function Builder({
                   d.address,
                   d.id,
                 ].join(" · ")}
-                className="grid border-t px-4 pt-4 pb-2"
+                className="grid border-t px-3 pt-4 pb-2 hover:bg-surface focus-within:bg-surface"
               >
                 <ItemContent className="gap-2">
                   <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2 @max-[19rem]:grid-cols-1">
@@ -316,10 +388,20 @@ export default function Builder({
             ))}
           </ItemGroup>
         </Card>
-        <section className="min-w-0 text-sm">
-          <h2 className="mb-3" id="saved-wallets" tabIndex={-1}>
-            Saved Predictions wallets
-          </h2>
+        <Card as="section" className="min-w-0 text-sm border-x-0 rounded-none shadow-none">
+          <div className="pt-2 pb-3">
+            <h2
+              className="text-base flex items-center gap-2 min-h-target"
+              id="saved-wallets"
+              tabIndex={-1}
+            >
+              <Wallet className="size-4 text-primary shrink-0" aria-hidden /> Saved Predictions
+              wallets
+            </h2>
+            <p className="text-caption text-muted-foreground">
+              Select one wallet as the source for this draft.
+            </p>
+          </div>
           {state.wallets
             .filter((w) => w.visible)
             .map((w) => (
@@ -327,7 +409,7 @@ export default function Builder({
                 key={w.address}
                 role="group"
                 aria-label={"Saved wallet · " + state.identities.name(w)}
-                className="flex flex-wrap gap-2 items-center justify-between py-2 border-t"
+                className="flex flex-wrap gap-2 items-center justify-between px-4 py-2 border-t hover:bg-surface focus-within:bg-surface"
               >
                 <Identity compact row={w} wallets={state.identities} />
                 <Button
@@ -344,9 +426,11 @@ export default function Builder({
               </div>
             ))}
           {!state.wallets.some((w) => w.visible) && (
-            <p className="text-muted-foreground">Save a wallet’s ranking in Discovery.</p>
+            <p className="border-t p-4 text-muted-foreground">
+              Save a wallet’s ranking in Discovery.
+            </p>
           )}
-        </section>
+        </Card>
       </Workbench>
     </>
   )

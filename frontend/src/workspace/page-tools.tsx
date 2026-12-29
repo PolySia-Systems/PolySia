@@ -9,14 +9,13 @@ import {
   type ReactNode,
   type Ref,
 } from "react"
-import { flushSync } from "react-dom"
+import { createPortal, flushSync } from "react-dom"
 import { Moon, Search, Sun, X } from "lucide-react"
 import { useTabMarks } from "@/platform/preferences/tab-marks"
 import { isWalletAddress } from "@/domain/wallet"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
 import type { useTabAppearance } from "@/platform/preferences/settings"
-import { useSidebar } from "@/components/ui/sidebar"
 
 export function useStarredTraders() {
   return useTabMarks("polysia.discovery.stars", isWalletAddress)
@@ -60,16 +59,12 @@ export function ThemeSwitch() {
   )
 }
 
-// The workspace owns appearance even if the current feature fails to load.
-export function PageAppearance() {
-  const { focused } = useSidebar()
-  return focused ? null : (
-    <div className="float-end ms-1 flex items-center mt-1 @max-[14rem]:float-none @max-[14rem]:w-fit @max-[14rem]:ms-auto">
-      <span aria-hidden className="mx-1 h-5 border-s" />
-      <ThemeSwitch />
-    </div>
-  )
-}
+// Keep a single field mounted as the header reflows. Its query and keyboard
+// handling still belong to the visible list, never to the navigation shell.
+export const PageToolsSlot = createContext<{
+  toolbar: HTMLDivElement | null
+  setToolbar?: (node: HTMLDivElement | null) => void
+}>({ toolbar: null })
 
 // Filtering never issues a lookup. Keep the query together with the list it describes.
 export function matchesList(query: string, ...parts: (string | null | undefined)[]) {
@@ -78,6 +73,7 @@ export function matchesList(query: string, ...parts: (string | null | undefined)
 }
 
 export function PageTools({
+  text,
   heading,
   focusSearch,
   label,
@@ -87,9 +83,18 @@ export function PageTools({
   matches,
   source,
   actions,
+  end,
 }: {
   focusSearch?: Ref<() => void>
   heading: ReactNode
+  text: {
+    warning: string
+    clear: () => void
+    field: (update: (value: string) => void) => {
+      onPaste: React.ClipboardEventHandler<HTMLInputElement>
+      onChange: React.ChangeEventHandler<HTMLInputElement>
+    }
+  }
   label: string
   placeholder: string
   query: string
@@ -97,7 +102,9 @@ export function PageTools({
   matches: number
   source?: (showLabels: boolean) => ReactNode
   actions?: ReactNode
+  end?: ReactNode
 }) {
+  const { toolbar } = useContext(PageToolsSlot)
   const [expanded, setExpanded] = useState(false)
   const input = useRef<HTMLInputElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
@@ -117,7 +124,11 @@ export function PageTools({
       const active = document.activeElement
       const controls = sourceControls.current
       const popup = controls?.querySelector('[aria-expanded="true"]')?.getAttribute("aria-controls")
-      if (previous.search !== next.search && active === trigger.current) transfer.current = "search"
+      if (
+        previous.search !== next.search &&
+        (active === trigger.current || active === input.current)
+      )
+        transfer.current = "search"
       else if (
         previous.source !== next.source &&
         (controls?.contains(active) || (popup && document.getElementById(popup)?.contains(active)))
@@ -136,10 +147,19 @@ export function PageTools({
     transfer.current = null
     if (!group) return
     const frame = requestAnimationFrame(() => {
-      if (document.activeElement !== document.body) return
+      // Browsers can defer blur until a frame after the focused field is hidden.
+      // A hidden search control is not an unrelated focus target.
+      const active = document.activeElement
+      if (
+        active !== document.body &&
+        !(group === "search" && active === input.current && !input.current?.getClientRects().length)
+      )
+        return
       const target =
         group === "search"
-          ? input.current
+          ? input.current?.getClientRects().length
+            ? input.current
+            : trigger.current
           : sourceControls.current?.querySelector<HTMLElement>(
               '[aria-pressed="true"], [role=combobox]'
             )
@@ -157,6 +177,7 @@ export function PageTools({
     // Resolve the visible target now. A later frame can steal the user's next keystroke.
     flushSync(() => {
       change("")
+      text.clear()
       setExpanded(false)
     })
     const field = input.current
@@ -174,6 +195,7 @@ export function PageTools({
         event.metaKey ||
         event.shiftKey ||
         !bar.current?.getClientRects().length ||
+        !(input.current || trigger.current) ||
         (event.target instanceof HTMLElement &&
           (event.target.isContentEditable ||
             event.target.closest("input,textarea,select,[role=textbox]"))) ||
@@ -194,12 +216,7 @@ export function PageTools({
   return (
     <div
       ref={bar}
-      className={
-        "flex flex-wrap items-center border-b gap-1 py-1 mb-1 @min-[64rem]:mb-2 @max-[53rem]:gap-x-0 @max-[53rem]:py-0 " +
-        (!heading
-          ? "[@media(max-height:47rem)]:@min-[57rem]:mb-0! [@media(max-height:47rem)]:@min-[57rem]:py-0.5"
-          : "")
-      }
+      className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 py-2 @min-[59rem]:py-4 [@media(max-height:47rem)]:py-2"
     >
       {/* The existing container queries publish their fit before focus moves. */}
       <span
@@ -210,9 +227,7 @@ export function PageTools({
       {heading && (
         <div
           className={
-            source
-              ? "flex items-center me-3 pe-5 border-e @max-[53rem]:me-1 @max-[53rem]:pe-2 @max-[32rem]:me-auto @max-[32rem]:border-e-0 @max-[32rem]:pe-0"
-              : "me-auto"
+            source ? "flex items-center me-2 @max-[53rem]:me-1 @max-[32rem]:me-auto" : "me-auto"
           }
         >
           {heading}
@@ -223,75 +238,89 @@ export function PageTools({
           {source(fit.source)}
         </div>
       )}
-      <div
-        hidden={collapsed}
-        className={
-          "relative min-w-[min(100%,10rem)] flex-1 @max-[53rem]:max-w-none @max-[53rem]:order-last @max-[53rem]:w-full @max-[53rem]:basis-full " +
-          (heading ? "max-w-[19rem] ms-auto" : "max-w-[21rem] me-auto")
-        }
-      >
-        <Search
-          aria-hidden
-          className="size-4 absolute top-1/2 -translate-y-1/2 start-3 text-muted-foreground pointer-events-none"
-        />
-        <Input
-          ref={input}
-          type="text"
-          inputMode="search"
-          autoComplete="off"
-          spellCheck={false}
-          name="list-filter"
-          value={query}
-          onFocus={() => setExpanded(true)}
-          onChange={(e) => change(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Escape" && !e.nativeEvent.isComposing) {
-              e.preventDefault()
-              close()
-            }
-          }}
-          aria-label={label}
-          aria-keyshortcuts="/"
-          placeholder={placeholder}
-          className="w-full ps-9 pe-11 md:text-compact bg-surface border-border shadow-none hover:border-input focus-visible:bg-background"
-        />
-        {show ? (
-          <Button
-            type="button"
-            aria-label="Clear search"
-            variant="ghost"
-            size="icon"
-            onClick={close}
-            className="absolute end-0 inset-y-0 my-auto"
-          >
-            <X aria-hidden />
-          </Button>
-        ) : (
-          <kbd
-            aria-hidden
-            className="absolute end-3 top-1/2 -translate-y-1/2 min-w-5 rounded border bg-background text-center text-xs text-muted-foreground pointer-events-none @max-[53rem]:hidden"
-          >
-            /
-          </kbd>
+      {end}
+      {toolbar &&
+        createPortal(
+          <>
+            <div
+              hidden={collapsed}
+              className="relative isolate before:absolute before:pointer-events-none before:-z-10 before:inset-x-0 before:inset-y-face-inset before:rounded-control before:border before:border-divider before:bg-background before:transition-colors hover:before:border-input focus-within:before:border-accent-blue focus-within:before:ring-3 focus-within:before:ring-picked min-w-[min(100%,14rem)] flex-1 max-w-[clamp(15rem,23vw,25.625rem)] me-auto @max-[53rem]:order-last @max-[53rem]:basis-full @max-[53rem]:max-w-none"
+            >
+              <Search
+                aria-hidden
+                className="size-4 absolute top-1/2 -translate-y-1/2 start-3 text-muted-foreground pointer-events-none @max-[18rem]:hidden"
+              />
+              <Input
+                ref={input}
+                type="text"
+                inputMode="search"
+                autoComplete="off"
+                spellCheck={false}
+                name="list-filter"
+                value={query}
+                onFocus={() => setExpanded(true)}
+                {...text.field(change)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape" && !e.nativeEvent.isComposing) {
+                    e.preventDefault()
+                    close()
+                  }
+                }}
+                aria-label={label}
+                aria-keyshortcuts="/"
+                placeholder={placeholder}
+                className="w-full ps-9 pe-11 md:text-caption font-[450] text-foreground bg-transparent border-transparent shadow-none focus-visible:border-transparent focus-visible:ring-0 forced-colors:focus-visible:outline-2 @max-[18rem]:ps-2 @max-[18rem]:text-caption"
+              />
+              {show ? (
+                <Button
+                  type="button"
+                  aria-label="Clear search"
+                  variant="ghost"
+                  size="icon"
+                  onClick={close}
+                  className="absolute end-0 inset-y-0 my-auto"
+                >
+                  <X aria-hidden />
+                </Button>
+              ) : (
+                <kbd
+                  aria-hidden
+                  className="absolute end-3 top-1/2 -translate-y-1/2 min-w-5 rounded border border-divider bg-surface text-center text-xs text-muted-foreground pointer-events-none @max-[53rem]:hidden"
+                >
+                  /
+                </kbd>
+              )}
+              <span className="sr-only" role="status">
+                {query.trim() && matches + " matches on this page"}
+              </span>
+            </div>
+            {!!text.warning && (
+              <span role="alert" className="basis-full order-last text-caption text-destructive">
+                {text.warning}
+              </span>
+            )}
+            {collapsed && (
+              <Button
+                ref={trigger}
+                className="ms-auto"
+                size="icon"
+                variant="ghost"
+                aria-label={label}
+                aria-expanded={false}
+                title={label}
+                onClick={open}
+              >
+                <Search aria-hidden />
+              </Button>
+            )}
+            {actions && (
+              <div className="flex min-w-0 max-w-full flex-wrap items-center gap-x-1.5 @max-[53rem]:order-last @max-[53rem]:basis-full @min-[53rem]:ms-auto">
+                {actions}
+              </div>
+            )}
+          </>,
+          toolbar
         )}
-        <span className="sr-only" role="status">
-          {query.trim() && matches + " matches on this page"}
-        </span>
-      </div>
-      {collapsed && (
-        <Button
-          ref={trigger}
-          size="icon"
-          variant="ghost"
-          aria-label={label}
-          aria-expanded={false}
-          title={label}
-          onClick={open}
-        >
-          <Search aria-hidden />
-        </Button>
-      )}
-      {actions}
     </div>
   )
 }
@@ -308,12 +337,12 @@ export function PageHeading({
   headingRef?: Ref<HTMLHeadingElement>
 }) {
   return (
-    <div className="flex items-center gap-2.5 @max-[25rem]:gap-1">
+    <div className="flex min-w-0 flex-wrap items-center gap-2.5 @max-[25rem]:gap-1">
       <h1
         id={id}
         ref={headingRef}
         tabIndex={-1}
-        className="text-page-heading font-semibold leading-tight tracking-[-.038em] @max-[47rem]:text-xl @max-[47rem]:leading-tight @max-[22rem]:text-lg @max-[21rem]:text-base"
+        className="text-page-heading leading-tight focus-visible:outline-transparent focus-visible:underline focus-visible:decoration-primary focus-visible:decoration-2 focus-visible:underline-offset-[.2em] forced-colors:focus-visible:outline-current wrap-anywhere @max-[47rem]:text-xl @max-[47rem]:leading-tight @max-[22rem]:text-lg @max-[21rem]:text-base"
       >
         {title}
       </h1>
@@ -321,7 +350,7 @@ export function PageHeading({
         <span
           aria-hidden={count === null || undefined}
           className={
-            "min-w-[4ch] rounded-md bg-muted px-1.5 py-0.5 text-center text-caption font-medium tabular-nums text-muted-foreground " +
+            "min-w-[4ch] rounded-md bg-control px-1.5 py-0.5 text-center text-xs font-medium tabular-nums text-muted-foreground " +
             (count === null ? "invisible" : "")
           }
         >

@@ -186,7 +186,7 @@ class Archive(unittest.TestCase):
             db.execute(backup_contract.CHECK)
             for table, field, keys in (
                 ("discovery_settings", "preferences",
-                 ("budget_usd", "entry_usd", "policy", "appearance", "time_zone", "table_spacing")),
+                 ("budget_usd", "entry_usd", "policy", "appearance", "time_zone", "table_spacing", "operations_refresh")),
                 ("read_policy", "caps", ("concurrency", "budget")),
             ):
                 for key in (None, *keys):
@@ -210,13 +210,63 @@ class Archive(unittest.TestCase):
             db.execute(backup_contract.CHECK)
         initialize.initialize_schema()
 
+    def test_owner_recovery_requires_a_matching_checkpoint_and_an_actual_settings_fault(self):
+        from psycopg.types.json import Jsonb
+        from polysia.api import owner
+        from polysia.discovery_workspace import settings
+        from polysia.storage_schema import DEFAULT_PREFERENCES
+
+        with foundation.database() as db, db.transaction(force_rollback=True):
+            previous = dict(period="day",revision=6,preferences=dict(DEFAULT_PREFERENCES,time_zone="Europe/Helsinki"))
+            change = dict(previous=previous,keys=["operations_refresh"],changed_at="2026-12-28T00:00:00+00:00")
+            damaged = dict(previous["preferences"],operations_refresh="invalid",discovery_layout=None)
+            db.execute("UPDATE discovery_settings SET period='day',revision=7,preferences=%s,change_record=%s",
+                       (Jsonb(damaged),Jsonb(change)))
+            initial = owner.settings_recovery(db)
+            self.assertEqual(initial["replace"],["discovery_layout","operations_refresh"])
+            self.assertNotIn("invalid",json.dumps(initial))
+            layout = dict(order=["wallet"],hidden=[],widths={},pinned=None,sort=None,descending=True)
+            saved = dict(previous["preferences"],discovery_layout=dict(predictions_advanced=layout))
+            broken = dict(damaged,discovery_layout=dict(predictions_advanced=dict(layout,descending=1)))
+            db.execute("UPDATE discovery_settings SET preferences=%s,change_record=%s",
+                       (Jsonb(broken),Jsonb(dict(change,previous=dict(previous,preferences=saved)))))
+            self.assertEqual(owner.settings_recovery(db)["replace"],["discovery_layout","operations_refresh"])
+            db.execute("UPDATE discovery_settings SET preferences=%s,change_record=%s",(Jsonb(damaged),Jsonb(change)))
+            self.assertEqual(settings(db)["revision"],7)
+            db.execute("UPDATE discovery_settings SET preferences=preferences-'time_zone'")
+            with self.assertRaises(ValueError):
+                owner.settings_recovery(db,initial["review"])
+            self.assertFalse(foundation.storage_status(db)["ready"])
+            proposal = owner.settings_recovery(db)
+            for fault in (dict(previous,revision=4),
+                          dict(previous,preferences=dict(DEFAULT_PREFERENCES,time_zone="Missing/Zone")),
+                          dict(previous,preferences=dict(DEFAULT_PREFERENCES,entry_usd="99.00")),
+                          dict(previous,preferences=dict(DEFAULT_PREFERENCES,future=True))):
+                db.execute("UPDATE discovery_settings SET change_record=%s",(Jsonb(dict(change,previous=fault)),))
+                with self.assertRaises(ValueError):
+                    owner.settings_recovery(db)
+            db.execute("UPDATE discovery_settings SET change_record=%s",(Jsonb(change),))
+            with patch.object(foundation,"database_instance",return_value=str(uuid4())):
+                with self.assertRaises(ValueError):
+                    owner.settings_recovery(db,proposal["review"])
+            controls = "SELECT send_state,send_revision,send_since FROM schema_metadata"
+            before = db.execute(controls).fetchone()
+            result = owner.settings_recovery(db,proposal["review"])
+            self.assertEqual((result["status"],result["source"],result["revision"]),("restored",6,8))
+            self.assertEqual(settings(db),dict(previous,revision=8))
+            self.assertTrue(foundation.storage_status(db)["ready"])
+            self.assertEqual(owner.settings_recovery(db)["status"],"valid")
+            with self.assertRaises(ValueError):
+                owner.settings_recovery(db,proposal["review"])
+            self.assertEqual(db.execute(controls).fetchone(),before)
+
     def test_headless_health_and_retired_routes(self):
         with readiness_server() as port:
             code, raw = request(port, "/health")
             self.assertEqual(code, 200)
             state = json.loads(raw)
             self.assertTrue(state["ready"])
-            self.assertEqual(state["schema"], 15)
+            self.assertEqual(state["schema"], 16)
             self.assertEqual(state["schema"], foundation.SCHEMA_VERSION)
             self.assertEqual(state["diagnostic"]["reason"], "ok")
             code, raw = request(port, "/api/release-status")

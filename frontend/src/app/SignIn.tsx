@@ -1,4 +1,5 @@
 import { useState } from "react"
+import { SignalMark } from "@/workspace/navigation"
 import { enter, useSession } from "@/platform/preferences/session"
 import { Button } from "@/components/ui/button"
 import { InputField } from "@/components/ui/field"
@@ -8,13 +9,21 @@ export function SignIn({ target }: { target: string }) {
   const [failed, setFailed] = useState(false)
   const [pending, setPending] = useState(false)
   return (
-    <main className="mx-auto max-w-md px-6 py-16 grid gap-5">
-      <h1 className="text-2xl font-semibold">Sign in to PolySia</h1>
-      <p>
-        Workspace <bdi className="font-mono">{target.slice(-8)}</bdi>
-      </p>
+    <main className="mx-auto grid max-w-md gap-5 px-5 py-[clamp(2rem,14svh,9rem)] wrap-anywhere">
+      <header className="grid gap-3 border-b pb-4">
+        <h1 className="flex items-center gap-2 text-page-heading">
+          <SignalMark />
+          Sign in to PolySia
+        </h1>
+        <p className="flex flex-wrap items-center gap-2 text-caption text-muted-foreground">
+          Workspace{" "}
+          <bdi className="rounded-md bg-control px-2 py-1 font-mono text-foreground select-all">
+            {target.slice(-8)}
+          </bdi>
+        </p>
+      </header>
       {changed ? (
-        <p role="alert">
+        <p role="alert" className="text-warning">
           The installation changed. Close this tab and reopen the original workspace from its
           shortcut.
         </p>
@@ -52,7 +61,7 @@ export function SignIn({ target }: { target: string }) {
             spellCheck={false}
           />
           {failed && (
-            <p role="alert">
+            <p role="alert" className="text-warning">
               Sign-in failed. Reopen the private connection for a new code and check the number.
             </p>
           )}
@@ -62,11 +71,11 @@ export function SignIn({ target }: { target: string }) {
         </form>
       )}
       {uncertain && (
-        <p role="alert">
+        <p role="alert" className="text-warning">
           Sign-out could not be confirmed. Revoke sessions from the installation console.
         </p>
       )}
-      <p className="text-sm text-muted-foreground">
+      <p className="border-t pt-4 text-caption text-muted-foreground">
         Workspace access is separate from Polymarket. Signing out leaves server work and existing
         orders unchanged.
       </p>

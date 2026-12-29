@@ -1,6 +1,7 @@
 """Nontrading account evidence. Only a separately verified peer can attest an identity."""
+from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from operator import is_none
 import re
 from threading import RLock, Timer
@@ -21,6 +22,7 @@ from polysia.value_types import Address, Asset, Identifier, Name, Revision, Stri
 Money = Annotated[str, Field(pattern=r"^[0-9]{1,14}(?:\.[0-9]{1,6})?$")]
 Time = Annotated[str, Field(json_schema_extra={"format": "date-time"})]
 Section = Literal["funds", "positions", "history"]
+SendState = Literal["open","entries_paused","halted"]
 
 
 class Identity(Strict):
@@ -53,13 +55,65 @@ class Outstanding(Strict):
     reserve: Money
 
 
+class FillCallbacks(Strict):
+    """First and last observed native fills, measured from the same local handoff."""
+    first_us: Annotated[int, Field(ge=0)]
+    last_us: Annotated[int, Field(ge=0)]
+
+
+class CopySample(Strict):
+    fill_callbacks: FillCallbacks = Field(default=None, exclude_if=is_none)
+    intent: Identifier
+    leader: Address
+    checks_us: Annotated[int, Field(ge=0)]
+    accepted_us: Annotated[int, Field(ge=0)]
+    terminal_us: Annotated[int, Field(ge=0)]
+    first: Time
+    latest: Time
+    count: Annotated[int, Field(ge=1,le=256)]
+    median_us: str
+    p95_us: int | None
+    observation_ms: int | None
+    admission_ms: Annotated[int, Field(ge=0)] | None
+    prior_dispatches: Annotated[int, Field(ge=0,le=255)] | None
+    side: Literal["BUY","SELL"]
+    asset: Asset
+
+
+class AccountWork(Strict):
+    wallet: Address
+    operation: Identifier
+    revision: Revision
+    mode: Literal["live","isolated"]
+    status: Literal["stopped","paused","unverified","manual","current","interrupted","pending","gap"]
+    strategies: int | None
+    leaders: int | None
+    through_ms: int | None
+    last_signal_ms: int | None
+    recent: CopySample | None
+
+
+class AttentionSnapshot(Strict):
+    lifetime: Identifier
+    observed: Time
+    restriction: SendState
+    connections: int
+    blocked: int
+    supervised: int
+    work: Annotated[list[AccountWork], Field(max_length=16)] = None
+    # The first priority claim is one wallet's original reserve, never portfolio cash.
+    priority: Outstanding | None
+
+
 class OrderAttention(Strict):
     pending: bool
+    snapshot: AttentionSnapshot = None
 
 
 OUTSTANDING = """FROM execution_intents i JOIN execution_accounts a USING(wallet)
     WHERE a.owner_ref=%s AND a.lifetime=%s AND i.approved->>'environment'='provider'
-    AND i.status NOT IN ('closed', 'withheld')"""
+    AND i.status NOT IN ('closed', 'withheld')
+    ORDER BY (i.status IN ('uncertain','disputed')) DESC,i.wallet,i.id"""
 
 
 class Directory(Strict):
@@ -177,12 +231,26 @@ class OrderLimits(Strict):
     execution: Literal["isolated","live"] = "isolated"
     mandate: Identifier
     revision: int
+    restriction: SendState
     available: Money
     unposted: Money
     debit_limit: Money
     fee_limit: Money
     instructions_left: Annotated[int, Field(ge=0)]
     uncommitted_shares: DecisionHoldings
+
+
+class PeriodSelection(Subject):
+    interval: ledger.PeriodRequest
+
+
+class PeriodEvidence(Subject):
+    signer: Address
+    signer_observed: Time
+    signer_covered: bool
+    trades: Annotated[list[ledger.TradeLeg], Field(max_length=512)]
+    verified_at: Time
+    report: ledger.ActivityPeriod
 
 
 class AccountSection(Subject):
@@ -296,12 +364,12 @@ def store(db, peer, subject, entry, status):
                    values)
 
 
-def decide(peer, subject, *, active=None):
+def decide(peer, subject, *, active=None, authorize=nullcontext):
     if (subject.action=="rename") != (subject.label is not None) or (
             subject.action=="rename" and not isinstance(peer,Provider)):
         conflict()
     if isinstance(peer, Provider):
-        return peer.change(subject, active)
+        return peer.change(subject, active, authorize=authorize)
     action = subject.action
     with connect() as db:
         entry = selected(peer, db, subject, locked=True)
@@ -479,16 +547,33 @@ class Provider:
 
     actor = "workspace-owner"
 
-    def __init__(self, *, fence=None):
+    def __init__(self, *, fence=None, health=None):
         self.fence = fence
+        self.health = health
         self._grants = {}
         self._windows = {}
         self._timers = {}
         self._lock = RLock()
+        self._report_access()
+
+    def _report_access(self):
+        # Ephemeral equality witness for the local notifier. A process restart
+        # publishes the empty set. Never transfer keys or session IDs to the host.
+        if self.health is None:
+            return
+        from hashlib import sha256
+        try:
+            self.health.unlink(missing_ok=True)
+            data = ",".join(sorted(self._grants)).encode("ascii")
+            self.health.write_text(sha256(data).hexdigest(),encoding="ascii")
+        except OSError:
+            # Notification diagnostics must never prevent revocation or execution.
+            pass
 
     def discard(self, session):
         with self._lock:
-            self._grants.pop(session, None)
+            if self._grants.pop(session, None) is not None:
+                self._report_access()
             self._windows.pop(session, None)
             timer = self._timers.pop(session, None)
             if timer:
@@ -510,6 +595,7 @@ class Provider:
             self._grants[session] = (expires, grant, monotonic()+delay)
             self._timers[session] = timer
             timer.start()
+            self._report_access()
 
     def permitted(self):
         return True
@@ -536,18 +622,27 @@ class Provider:
             accounts.append(entry)
         return Directory(verified_at=now.isoformat(), lifetime=instance, mode="provider", accounts=accounts)
 
-    def attention(self,db):
-        # A first visit needs no private connection list or provider request.
-        if db.execute("SELECT held OR traffic ? 'private_held' FROM read_policy").fetchone() != (False,):
-            conflict()
-        pending, = db.execute("SELECT EXISTS(SELECT 1 "+OUTSTANDING+")",
-                              (self.actor,database_instance(db))).fetchone()
-        return OrderAttention(pending=pending)
+    def attention(self,db,host=None):
+        db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        instance = database_instance(db)
+        claim = db.execute("""SELECT i.wallet, i.id::text, i.status, i.reserve """+OUTSTANDING+" LIMIT 1",
+            (self.actor,instance)).fetchone()
+        item = Outstanding(wallet=claim[0],intent=claim[1],status=claim[2],reserve=exact(claim[3])) if claim else None
+        state, running = db.execute("""SELECT send_state,
+            (SELECT count(*) FROM shadow_runs WHERE state->>'supervised'='true')
+            + (SELECT count(*) FROM shadow_shared_accounts
+               WHERE config->>'mode'='joint_shadow_forward' AND state->>'supervised'='true'
+               AND state->>'restore_hold'='false') FROM schema_metadata""").fetchone()
+        scope = directory(self,db)
+        blocked = sum(row.status!="readable" or row.paused for row in scope.accounts)
+        work = host.account_work(db,scope) if hasattr(host,'account_work') else []
+        return OrderAttention(pending=bool(item),snapshot=AttentionSnapshot(
+            lifetime=scope.lifetime,observed=scope.verified_at,restriction=state,supervised=running,work=work,
+            connections=len(scope.accounts),blocked=blocked,priority=item))
 
     def obligations(self, db, scope):
         # Execution records are independent of installed read connections and survive removal.
-        rows = db.execute("""SELECT i.wallet, i.id::text, i.status, i.reserve """+OUTSTANDING+"""
-                ORDER BY (i.status='uncertain') DESC, i.wallet, i.id LIMIT 65""",
+        rows = db.execute("""SELECT i.wallet, i.id::text, i.status, i.reserve """+OUTSTANDING+" LIMIT 65",
                 (self.actor, scope.lifetime)).fetchall()
         scope.outstanding = [Outstanding(wallet=w, intent=i, status=s, reserve=exact(r))
                              for w,i,s,r in rows[:64]]
@@ -560,7 +655,7 @@ class Provider:
                         (subject.wallet,)).fetchone():
             conflict()
 
-    def enroll(self, body, active):
+    def enroll(self, body, active, *, authorize=nullcontext):
         verifier = None
         def check():
             if not active():
@@ -644,8 +739,10 @@ class Provider:
                     db.execute("UPDATE account_access SET archived=true WHERE operation=%s", (previous.operation,))
                 receipt = ConnectionReceipt(account=entry, cash=exact(Decimal(balance.balance).scaleb(-6)),
                                             currency="pUSD", observed=now.isoformat())
-                check()
-                self.remember(session, expires, grant)
+                with authorize():
+                    check()
+                    self.remember(session, expires, grant)
+                    db.commit()
         except BaseException:
             self.discard(session)
             raise
@@ -653,7 +750,7 @@ class Provider:
             self.discard(previous.session)
         return receipt
 
-    def change(self, subject, active):
+    def change(self, subject, active, *, authorize=nullcontext):
         with connect() as db:
             entry = selected(self, db, subject, locked=True)
             if not active or not active() or subject.operation != entry.operation:
@@ -663,6 +760,8 @@ class Provider:
                     conflict()
                 entry.nickname = subject.label.strip()
                 store(db, self, subject, entry, entry.status)
+                with authorize():
+                    db.commit()
                 return entry
             if subject.action in ("pause", "resume"):
                 if entry.status != "readable" or entry.paused == (subject.action == "pause"):
@@ -671,11 +770,12 @@ class Provider:
                 if entry.paused:
                     self.restrict(db, subject, "pause", active)
                 store(db, self, subject, entry, entry.status)
+                with authorize():
+                    db.commit()
                 return entry
             if subject.action not in ("remove", "disconnect"):
                 conflict()
             self.restrict(db, subject, "stop", active)
-            self.discard(entry.session)
             store(db, self, subject, entry, "revoked")
             if subject.action == "remove":
                 scope = (self.actor, subject.lifetime, entry.wallet)
@@ -687,6 +787,9 @@ class Provider:
                 db.execute("""DELETE FROM account_access a WHERE actor=%s AND lifetime=%s AND wallet=%s
                     AND NOT EXISTS (SELECT FROM execution_events e WHERE e.wallet=a.wallet
                         AND e.evidence->>'kind'='provision' AND e.evidence->>'grant_revision'=a.operation::text)""", scope)
+            with authorize():
+                db.commit()
+                self.discard(entry.session)
             return entry
 
     def _resume(self, row, more):
@@ -755,6 +858,22 @@ class Provider:
         check()
         return result
 
+    def _period(self,subject,row,previous,page,result):
+        """Read one immutable account snapshot before any optional price queries."""
+        with connect() as db:
+            db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+            db.execute("SET LOCAL statement_timeout='2s'")
+            if not db.execute("""SELECT 1 FROM account_access
+                    WHERE actor=%s AND lifetime=%s AND wallet=%s AND operation=%s AND NOT archived
+                    AND activity->>'snapshot'=%s AND activity->>'origin'=%s""",
+                    (self.actor,subject.lifetime,row.wallet,row.operation,page.snapshot,previous.origin)).fetchone():
+                conflict()
+            report = ledger.period_report(db,previous,page,current_operation=row.operation)
+            ledger.trace(db,row.wallet,subject.lifetime,result["trades"])
+            basis = (ledger.prepare_valuation(db,previous,report,result["trades"])
+                     if result["signer_covered"] else None)
+        return report,basis
+
     def read(self, subject, section, active, *, page=None, more=None):
         def check():
             return self._current(subject,active)
@@ -793,6 +912,23 @@ class Provider:
                     conflict()
                 public_sdk.protected_read(public_sdk.revalidate(grant, check))
                 result.update(observed=previous.observed, trades=[], signer_covered=False)
+                if isinstance(page,ledger.HistoryPage) and page.index==0:
+                    # Recheck the first signer slice without moving the wallet checkpoint.
+                    public_sdk.protected_read(signer_window(grant,check,result))
+                    public_sdk.protected_read(public_sdk.revalidate(grant,check))
+                if isinstance(page,ledger.PeriodRequest):
+                    if page.operation!=row.operation or previous.wallet!=row.wallet:
+                        conflict()
+                    # Re-read the authenticated signer on both review and download.
+                    # Never use the browser's earlier receipt as proof of settlement.
+                    signer_observed = datetime.now(UTC).isoformat()
+                    public_sdk.protected_read(signer_window(grant,check,result))
+                    if check()!=row or not fresh(previous.observed):
+                        conflict()
+                    report,basis = self._period(subject,row,previous,page,result)
+                    if basis:
+                        report.valuation = public_sdk.protected_read(period_marks(check,row,page,basis))
+                        public_sdk.protected_read(public_sdk.revalidate(grant,check))
                 batch = None
             else:
                 batch = public_sdk.protected_read(verified_statement(grant, section, row, check, result, previous))
@@ -824,11 +960,21 @@ class Provider:
             if not pending and check()==row and fresh(result["observed"]):
                 result.update(coverage="complete",available=exact(
                     Decimal(result["balance"])-Decimal(result["source"].reserved)))
-        if result.get("trades"):
+        if result.get("trades") and not isinstance(page,ledger.PeriodRequest):
             with connect() as db:
                 ledger.trace(db, row.wallet, subject.lifetime, result["trades"])
             if check() != row or not fresh(result["observed"]):
                 conflict()
+        if isinstance(page,ledger.PeriodRequest):
+            if (check()!=row or not self._grant(row) or not active() or not fresh(previous.observed)):
+                conflict()
+            with connect() as db:
+                if not db.execute("""SELECT 1 FROM account_access WHERE operation=%s AND
+                        activity->>'snapshot'=%s AND NOT archived""",(row.operation,page.snapshot)).fetchone():
+                    conflict()
+            return PeriodEvidence(**subject.model_dump(),signer=row.signer,signer_observed=signer_observed,
+                                  trades=result["trades"],signer_covered=result["signer_covered"],
+                                  verified_at=datetime.now(UTC).isoformat(),report=report)
         self._publish(row,result,more)
         if section == "history" and (batch or page):
             with connect() as db:
@@ -1310,6 +1456,57 @@ async def inventory(client,wallet,check,assets):
                 raise private_failure()
     valid()
     return list(selected.values())
+
+
+async def period_marks(check, row, interval, basis):
+    """At most one inventory page and two point reads per held asset, outside SQL."""
+    def current():
+        if check()!=row:
+            conflict()
+
+    async def page(pages):
+        result = await optional_fact(lambda p:p.first_page(),pages,current)
+        current()
+        if result is None or result.limit_reached or result.has_more or result.next_cursor:
+            return None
+        return result.items
+
+    async with public_sdk.public_client() as client:
+        rows = await page(client.list_positions(user=row.wallet,status="OPEN",
+                                               full_history=True,include_archived=True,page_size=100))
+        if not rows or len(rows)!=len(basis.buys):
+            return None
+        by_asset = {str(item.asset_id):item for item in rows}
+        if by_asset.keys()!=basis.buys.keys():
+            return None
+        holdings = []
+        for asset in sorted(by_asset):
+            item = by_asset[asset]
+            if (item.wallet.lower()!=row.wallet or item.status!="OPEN" or item.archived
+                    or item.redeemable or item.current_size!=item.total_size):
+                return None
+            prices = []
+            for boundary in (interval.start,interval.end):
+                # Query the last included UTC second. A bucket or stale tick
+                # cannot stand in for the price at an exclusive boundary.
+                points = await page(client.list_price_history(asset_id=asset,as_of=boundary-1))
+                if (not points or len(points)!=1 or points[0].resolution_seconds!=0
+                        or points[0].timestamp!=datetime.fromtimestamp(boundary-1,UTC)):
+                    return None
+                prices.append(points[0].price)
+            try:
+                holdings.append(ledger.MarkedHolding(asset=asset,condition=str(item.condition_id),
+                    shares=exact(item.current_size),entry_cost_usdc=exact(item.entry_cost_usdc),
+                    entry_fees_usdc=exact(item.entry_fees_usdc),opening_price=exact(prices[0]),
+                    closing_price=exact(prices[1])))
+            except (ValidationError,WorkspaceError):
+                return None
+    with localcontext() as precision:
+        precision.prec = 84
+        try:
+            return ledger.marked_period(basis,holdings)
+        except (ValidationError,WorkspaceError):
+            return None
 
 
 async def position_window(client,wallet,state,check,result,prior=None,*,inventory=False,conditions=None):

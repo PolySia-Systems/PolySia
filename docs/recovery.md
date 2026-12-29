@@ -6,13 +6,32 @@ Use trusted owner-created archives and the supported Linux Docker Compose host. 
 
 Schema 15 separates manual instruction IDs from copy occurrences. A copy claim binds the wallet, draft, leader and source action. The database derives the scope from the approved record. A manual claim cannot include a strategy or leader. Storage support alone confers no execution permission.
 
-The schema 14 transition is offline. Preserve a verified schema 14 backup and the matching release first. Stop and fence writers and reconcile open work. On an isolated restored copy with no running app or worker, run the matching candidate's `python -m polysia.initialize --upgrade-from-14` under the database owner. The transaction refuses an active execution account, unresolved intent or incompatible approval. Verify the resulting schema, held state, receipts and recovery before any cutover. Normal startup refuses older storage. Keep the original unchanged if verification fails. Do not start the old app against migrated storage.
+Transitions from schemas 14 and 15 are offline. Preserve a verified source backup and the matching release first. Stop and fence writers and reconcile open work. On an isolated restored copy with no running app or worker, run the matching candidate's `python -m polysia.initialize --upgrade-from-15` for schema 15 or `--upgrade-from-14` for schema 14 under the database owner. The transaction preserves prior preferences and installs an explicit send hold. A restored installation needs new private access and a new notification enrollment. The transaction refuses an active execution account, unresolved intent or incompatible approval. Verify the resulting schema, held state, receipts and recovery before any cutover. Normal startup refuses older storage. Keep the original unchanged if verification fails. Do not start the old app against migrated storage.
 
-Match original release, recovery tooling, storage identity and archive digest. Verify v1 header, PostgreSQL 19 and schema 15 independently against the [archive contract](../polysia/backup_contract.py), [storage identity](../polysia/storage_schema.py) and [runtime pins](technical-baseline.md); a fresh installation uses the same pinned PostgreSQL image for server and dump. Stop on unknown provenance or mismatch. Qualify major transitions separately.
+Match original release, recovery tooling, storage identity and archive digest. Verify v1 header, PostgreSQL 19 and schema 16 independently against the [archive contract](../polysia/backup_contract.py), [storage identity](../polysia/storage_schema.py) and [runtime pins](technical-baseline.md); a fresh installation uses the same pinned PostgreSQL image for server and dump. Stop on unknown provenance or mismatch. Qualify major transitions separately.
 
 Never attach an old database/socket volume to another major, edit an archive header, stage a database switch as an application update, or treat a Git revert as a database restore. Keep the matching release and storage. Use a distinct project and free ports; verify ownership, mounts and writers before touching uncertain resources.
 
 Restored searches stay stopped: verify charged reads, dated checks, original picks, attempts and dates in Buyer research without fresh reads. No resume/cap action on restored schedules; retired/expired archives remain absent. New requests need new authority. Drafts retain original save receipts. Restore rotates workspace identity; old reviews and references cannot authorize writes.
+
+## Recover damaged preferences without the browser
+
+Use the protected host console in the verified release directory with the existing Compose project and Live disabled. Compare the project, app image and installation against the private launcher. Keep the original database. For an ordinary change use Settings and its previous revision instead.
+
+```sh
+docker compose run --rm --no-deps -T app python -m polysia.api.owner settings-check
+```
+
+This reads the singleton even when damage prevents application startup. `valid` means the current preferences passed validation. A `review` names the installation, current and previous revisions and affected keys. Restoration replaces the entire settings record, including the ranking period, with the previous compatible values. It consumes the checkpoint and creates a new revision. It cannot change an order, read limit, saved strategy or send hold.
+
+Check the affected keys and installation before using the returned `review` value in place of `REVIEW`.
+
+```sh
+docker compose run --rm --no-deps -T app python -m polysia.api.owner settings-restore REVIEW
+docker compose run --rm --no-deps -T app python -m polysia.api.owner settings-check
+```
+
+Expect `restored`, then `valid` at the same new revision. After any lost response, run the read-only check before trying another command. Verify the settings in a new private session after normal service recovery. A changed target, release, revision or value invalidates the review. Missing, unsupported or incompatible evidence requires independent recovery. Never reseed a missing settings row.
 
 ## Database logs on a fresh installation
 
@@ -34,7 +53,7 @@ python3 tools/maintenance.py backup "$HOME/polysia-backups/workspace-001.dump" -
 
 The producer checks the dump terminator and separately reports bytes and SHA-256. The CLI verifies this receipt before publishing; mismatch/missing report leaves the file unpublished. Check matching tool/image and storage, then retry with a new filename.
 
-The v1 archive is sensitive unencrypted SQL with a versioned header. It includes product settings, selections, drafts, watched wallets, runs, observations, intents/results/journal, shared accounts, sequences and protected permissions/financial obligations; excludes OS accounts, SSH keys, Docker configuration, provider credentials and PostgreSQL roles. Keep archive, release revision and JSON receipt (digest, bytes, source project) in owner-controlled encrypted off-host storage; verify transferred bytes via protected SSH.
+The v1 archive is sensitive unencrypted SQL with a versioned header. It includes product settings, selections, drafts, watched wallets, runs, observations, intents/results/journal, shared accounts, sequences and protected permissions/financial obligations; excludes OS accounts, SSH keys, Docker configuration, provider credentials and PostgreSQL roles. Keep archive, release revision and JSON receipt (SHA-256, bytes, source project, installation and cutoff in UTC epoch seconds) in owner-controlled encrypted off-host storage; verify transferred bytes via protected SSH.
 
 The authorized same-origin API streams `POST /operations/backup` (empty body, matching Origin); verify downloaded bytes and SHA-256 against its receipt. It refuses workspaces with account evidence. Use the private operator channel instead. Both routes require supported schema and Shadow mode; never overwrite existing operator output.
 
@@ -124,7 +143,7 @@ cd "/opt/$POLYSIA_PROJECT/current"
 python3 tools/ops.py install --stable
 ```
 
-The installed agent checks only the stable immutable release channel for `PolySia-Systems/PolySia`. It checks again after six hours or backs off after a failure. Verify the last check, target, impact and current version in **Operations → Updates**. On a stale or unavailable channel inspect host time, network, CLI authorization, storage and the service before attempting a new check. An incompatible release needs a separately qualified transition. Withdrawal closes the offer. Keep the working application in place.
+The installed agent checks only the stable immutable release channel for `PolySia-Systems/PolySia`. It checks again after six hours or backs off after a failure. **Check stable releases now** queues a single discovery request on the installed host. Concurrent requests coalesce. A successful check is reusable for one minute. After failures the manual cooldown grows from two to fifteen minutes. **Check release** rereads the last host result without requesting another lookup. Neither action authorizes replacement. Verify the last check, target, impact and current version in **Operations → Updates**. On a stale or unavailable channel inspect host time, network, CLI authorization, storage and the service before attempting a new check. An incompatible release needs a separately qualified transition. Withdrawal closes the offer. Keep the working application in place.
 
 Save edits and verify obligations first. Confirm the named version once. Closing the browser does not cancel the accepted request. Sign back in and compare the original attempt, version, both image IDs and worker progress. If interrupted after one service switches, keep the workspace fenced and follow [installed recovery](#apply-an-operator-staged-application-update). A rollback restores compatible services only. Check committed work and external obligations independently.
 
@@ -150,7 +169,7 @@ python3 "$agent" --project polysia-dev --port 18765 stage "$TARGET_REVISION" "$T
 
 Substitute the actual project and port. Use the installed agent for every subsequent command, including after app replacement. Repeating `enable` from the selected checkout can complete an interrupted setup. It refuses to overwrite different copies or units. Before staging, inspect any unit override, stale systemd definition or inactive path or timer. Resolve outstanding requests with the original matching tools. Never transfer approval to a different target.
 
-Before requesting an update, pause monitoring and reconcile pending work. Read `GET /api/release-status` and request the exact staged offer through authorized same-origin `POST /api/release-request` ([contract](../contracts/polysia.openapi.json)). Persist request; systemd watches and rechecks every 30 seconds. Expect brief disconnect; inspect status/progress before retry. Completion verifies both staged service images, HTTP/SQL readiness and expected commit.
+Before requesting an update, pause monitoring and reconcile pending work. Shutdown, update and discretionary profile replacement all refuse active account records or a retained provider mandate where custody cannot be verified. A stopped mandate alone cannot establish that external positions are safe. Keep management running and arrange verified custody. Never delete account history to obtain admission. For a selected stable installation, run the protected archive command from the current release as root, retain the private file and record its cutoff. Verify the pinned private launcher over SSH with `-VerifyOnly`. Initial replacement requires a matching exported installation and release, unchanged archive bytes, a snapshot within the last 24 hours and private return verified within 15 minutes. These intervals are admission limits. The uncovered interval starts at the receipt cutoff. A newer final seal and independent recovery custody remain separate obligations. If either check fails, the current services stay up. Resolve the specific host refusal before retrying the original request.  Read `GET /api/release-status` and request the exact staged offer through authorized same-origin `POST /api/release-request` ([contract](../contracts/polysia.openapi.json)). Persist request; systemd watches and rechecks every 30 seconds. Expect brief disconnect; inspect status/progress before retry. Completion verifies both staged service images, HTTP/SQL readiness and expected commit.
 
 Admission lock reconciles previous completed request before staging. Other requests/holds block; repairing inconsistent unaccepted offer produces fresh ID, requiring renewed verification. Accepted requests retain identity; write hold blocks ordinary install/start until verified. On public/host disagreement retain request and reconcile both records before staging/retry. Inspect phase/readiness, resolve blocker and retry same release:
 

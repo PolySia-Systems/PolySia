@@ -1,38 +1,62 @@
+import { useEffect } from "react"
+import { editable } from "@/domain/preferences"
 import { validZone } from "@/domain/instant"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import {
   disputedPreferences,
+  preferencesQuery,
   publishPreferences,
   workspaceQuery,
   type ResearchWorkspace,
 } from "@/platform/workspace/query"
 import { useRecord } from "@/platform/workspace/use-record"
-import { saveOptions, type Options } from "@/platform/workspace/options"
+import { optionSnapshot, saveOptions, type Options } from "@/platform/workspace/options"
 import { assessAmounts } from "@/domain/strategy"
-function options({ period, revision, preferences }: ResearchWorkspace | Options) {
+function options({ period, revision, preferences, command }: ResearchWorkspace | Options) {
   return {
     period,
     revision,
+    receipt: command,
     ...preferences,
+    operations_refresh: preferences.operations_refresh ?? "normal",
   }
 }
 type Defaults = ReturnType<typeof options>
-function settings({ period, revision, ...preferences }: Defaults) {
-  return { period, revision, preferences }
+function settings({ period, revision, receipt, ...preferences }: Defaults) {
+  return { period, revision, preferences, command: receipt }
 }
-export function useDefaults() {
+export function useDefaults(active: boolean, historyOpen: boolean) {
   const client = useQueryClient()
-  const records = useQuery({ ...workspaceQuery, select: options })
+  const full = useQuery({ ...workspaceQuery, enabled: false })
+  const narrow = useQuery({
+    ...preferencesQuery,
+    enabled: active && full.isError && !disputedPreferences(client),
+  })
+  const records =
+    narrow.data && (!full.data || narrow.data.revision >= full.data.revision) ? narrow : full
+  const current = options(records.data!)
+  const read = async () => {
+    const { data, error } = await narrow.refetch()
+    if (!data || error) throw error
+    return optionSnapshot(data, options)
+  }
   const editor = useRecord(
-    records.data!,
-    ["period", "policy", "appearance", "table_spacing", "time_zone", "budget_usd", "entry_usd"],
-    async (value) =>
+    current,
+    editable,
+    async (value, command) =>
       options(
-        publishPreferences(client, await saveOptions(settings(value), settings(records.data!)))
+        publishPreferences(client, await saveOptions(settings(value), settings(current), command))
       ),
-    options
+    (data) => optionSnapshot(data, options),
+    narrow.data ? read : undefined
   )
-  const blocked = records.isError && disputedPreferences(client)
+  const blocked = disputedPreferences(client)
+  const change = narrow.data?.revision === current.revision ? narrow.data.change : undefined
+  const { refetch } = narrow
+  useEffect(() => {
+    // A save receipt confirms the new revision but omits its recovery record.
+    if (active && historyOpen && !change) void refetch()
+  }, [active, historyOpen, current.revision, change, refetch])
   const amounts = assessAmounts(editor.input)
   const normalized = amounts.plan
   const zone = validZone(editor.input.time_zone)
@@ -42,7 +66,17 @@ export function useDefaults() {
     amounts,
     valid: !!normalized && zone && !blocked,
     readError: blocked,
-    refresh: () => records.refetch(),
+    refresh: () => (narrow.data ? narrow.refetch() : full.refetch()),
+    changeRecord: change,
+    restoring: narrow.isFetching,
+    recall: () => {
+      if (!change || change.previous.revision + 1 !== current.revision || editor.dirty) return
+      const previous = options(change.previous)
+      editor.change({
+        ...current,
+        ...Object.fromEntries(editable.map((key) => [key, previous[key]])),
+      })
+    },
     pending: editor.pending && { ...editor.pending, retry: editor.pending.retry && !blocked },
     retry: () => !disputedPreferences(client) && editor.retry(),
     update: (fields: Partial<Defaults>) => editor.change({ ...editor.input, ...fields }),

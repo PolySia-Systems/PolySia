@@ -1,5 +1,8 @@
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible"
-import { WalletAddress } from "@/financial/identity"
+import type { VisitLink } from "@/workspace/navigation"
+import { PageHeading } from "@/workspace/page-tools"
+import { walletSet } from "@/domain/wallet"
+import { WalletAddress, WalletReference } from "@/financial/identity"
 import { MetricValue } from "@/financial/values"
 import { formatDecimal } from "@/financial/decimal"
 import { utc } from "@/platform/format/time"
@@ -7,7 +10,17 @@ import { Card } from "@/components/ui/card"
 import { useControlActivity, type ControlActivity } from "./state/use-controls"
 import { ControlNotices } from "@/workspace/control-notices"
 import { useRef, useState } from "react"
-import { ArrowLeft, ArrowRight, RefreshCw, Radio } from "lucide-react"
+import {
+  ArrowLeft,
+  ArrowRight,
+  RefreshCw,
+  Radio,
+  PauseCircle,
+  CircleDashed,
+  History,
+  FlaskConical,
+  TriangleAlert,
+} from "lucide-react"
 import {
   ExportReport,
   OfflineReport,
@@ -21,7 +34,6 @@ import { Button } from "@/components/ui/button"
 import { ReadFailure, EmptyPage, Pages, focusHeading } from "@/components/controls"
 import { InputField } from "@/components/ui/field"
 import { ItemGroup, Item } from "@/components/ui/item"
-import { TriangleAlert } from "lucide-react"
 import { Alert } from "@/components/ui/alert"
 import { dailyEquity, entryStatus, independentStatus } from "@/domain/run"
 import { exitLabel, sizeLabel } from "@/domain/strategy"
@@ -36,31 +48,43 @@ import {
 import { Controls } from "./ui/controls"
 import { Journal } from "./ui/journal"
 
-function Directory({ open, ...restore }: Browse & { open: (id: string) => void }) {
+function Directory({
+  open,
+  builder,
+  ...restore
+}: Browse & { builder?: VisitLink; open: (id: string) => void }) {
   const paging = usePage(restore)
   const { text, filter, lookup, exactId } = paging
   const filterInput = useRef<HTMLInputElement>(null)
   const list = useDirectory(paging.cursor)
   const data = list.data
+  const leaders = walletSet(data?.runs.map((run) => run.leader) ?? [])
   const matches = data?.runs.filter((r) =>
     [r.leader, r.name, r.id].some((value) => value.toLowerCase().includes(lookup))
   )
+  // Filtering changes the visible rows, never the scope of the coverage warning.
+  const interruptedRuns = data?.runs.filter((row) => row.gap || row.interrupted_ms !== undefined)
+  const gaps = interruptedRuns?.length ?? 0
+  const attention = matches?.find((row) => row.gap || row.interrupted_ms !== undefined)
+  const shown = new Set(matches)
+  const hiddenGaps = interruptedRuns?.filter((row) => !shown.has(row)).length
+
   return (
-    <div className="grid gap-3 @container">
-      <div className="flex flex-wrap gap-3 justify-between items-end">
+    <div className="grid gap-2 @container wrap-anywhere">
+      <div className="flex flex-wrap gap-3 justify-between items-center">
         <div className="grid gap-1">
-          <h1>Independent Shadow</h1>
-          <p className="text-sm text-muted-foreground">
-            Separate cash per simulation · Open a run to review activity and controls.
+          <PageHeading title="Independent Shadow" count={matches?.length} />
+          <p className="text-caption text-muted-foreground">
+            Each simulation has its own cash. Open a run to inspect its decisions and frozen terms.
           </p>
         </div>
         <InputField
           ref={filterInput}
           name="run-filter"
           label="Filter this page"
-          containerClass="max-w-sm text-sm gap-1"
+          containerClass="w-full @min-[49rem]:w-72 text-caption gap-1"
           type="search"
-          placeholder="Name, run ID or wallet"
+          placeholder="Name, run ID or wallet…"
           value={text}
           onChange={(e) => filter(e.target.value)}
         />
@@ -74,18 +98,56 @@ function Directory({ open, ...restore }: Browse & { open: (id: string) => void }
           retry={() => list.refetch({ cancelRefetch: false })}
         />
       )}
-      <p
-        id="independent-results"
-        tabIndex={-1}
-        role="status"
-        className="text-sm text-muted-foreground empty:hidden"
-      >
-        {list.isPending
-          ? "Reading simulations…"
-          : data && !list.error
-            ? matches?.length + " matching simulations on this page"
-            : "Simulations unavailable"}
-      </p>
+      <div className="flex flex-wrap gap-x-4 gap-y-1 items-center border-b">
+        <h2 className="flex gap-2 items-center text-sm text-primary tracking-tight min-h-12 border-b-2 border-primary">
+          <History aria-hidden className="size-4" />
+          Runs
+        </h2>
+        <p
+          id="independent-results"
+          tabIndex={-1}
+          role="status"
+          className="text-caption text-muted-foreground empty:hidden tabular-nums"
+        >
+          {list.isPending
+            ? "Reading simulations…"
+            : data && !list.error
+              ? matches?.length === 1
+                ? "1 matching simulation on this page"
+                : matches?.length + " matching simulations on this page"
+              : "Simulations unavailable"}
+        </p>
+        {!!gaps && (
+          <span className="inline-flex items-center gap-1.5 ms-auto text-caption font-medium text-warning">
+            <TriangleAlert aria-hidden className="size-4" />
+            {list.error && "Last verified · "}
+            {gaps} {gaps === 1 ? "run" : "runs"} with interrupted reads or coverage gaps on this
+            page
+            {!!hiddenGaps && " · " + hiddenGaps + " outside filter"}
+          </span>
+        )}
+        {attention && (
+          <Button
+            variant="outline"
+            className="text-primary"
+            onClick={() => document.getElementById("row-" + attention.id)?.focus()}
+          >
+            Find first issue
+          </Button>
+        )}
+        {!!hiddenGaps && (!!matches?.length || !!list.error) && (
+          <Button
+            variant="ghost"
+            className="text-primary"
+            onClick={() => {
+              filter("")
+              filterInput.current?.focus()
+            }}
+          >
+            Show all runs
+          </Button>
+        )}
+      </div>
       {data && !list.error && !list.isFetching && !matches?.length && (
         <EmptyPage
           records={data.runs.length}
@@ -98,6 +160,14 @@ function Directory({ open, ...restore }: Browse & { open: (id: string) => void }
           title="No simulations yet"
         >
           Open a saved draft in Builder to review it.
+          {builder && (
+            <span className="flex justify-center mt-3">
+              <a {...builder}>
+                <FlaskConical aria-hidden />
+                Open Builder
+              </a>
+            </span>
+          )}
         </EmptyPage>
       )}
       {exactId && !list.error && !list.isPending && !matches?.some((r) => r.id === lookup) && (
@@ -111,15 +181,15 @@ function Directory({ open, ...restore }: Browse & { open: (id: string) => void }
         </Button>
       )}
       {!!matches?.length && (
-        <Card className="overflow-clip gap-0 [--columns:minmax(0,2.1fr)_minmax(0,0.9fr)_minmax(0,1.1fr)_9rem_1.25rem]">
+        <Card className="overflow-clip border-x-0 border-t-0 rounded-none! shadow-none gap-0 [--columns:minmax(0,1.9fr)_minmax(0,0.95fr)_minmax(0,1.42fr)_8.5rem_1.25rem]">
           <div
             aria-hidden
-            className="hidden @min-[55rem]:grid grid-cols-(--columns) gap-3 bg-muted px-4 py-3 text-caption font-medium text-muted-foreground border-b"
+            className="hidden @min-[55rem]:grid grid-cols-(--columns) gap-3 bg-muted px-4 py-2.5 text-compact font-medium text-muted-foreground border-b"
           >
             <span>Simulation and run ID</span>
-            <span>Source</span>
-            <span>Entry status</span>
-            <span>Started · UTC</span>
+            <span>Source &amp; leader</span>
+            <span>Entries &amp; coverage</span>
+            <span className="text-end">Started · UTC</span>
           </div>
           <ItemGroup className="gap-0 divide-y">
             {matches.map((r) => {
@@ -131,20 +201,40 @@ function Directory({ open, ...restore }: Browse & { open: (id: string) => void }
                     variant="plain"
                     id={"row-" + r.id}
                     onClick={() => open(r.id)}
-                    className="w-full grid text-start grid-cols-[1fr_auto] @min-[55rem]:grid-cols-(--columns) gap-x-3 gap-y-1 px-4 py-3 text-sm font-normal hover:bg-muted focus-visible:-outline-offset-2 whitespace-normal tabular-nums"
+                    className="w-full min-h-row grid text-start grid-cols-[minmax(0,1fr)_auto] @min-[55rem]:grid-cols-(--columns) gap-x-3 gap-y-1 px-4 py-2 text-sm font-normal hover:bg-muted focus-visible:-outline-offset-2 whitespace-normal tabular-nums"
                   >
                     <span className="grid gap-1 min-w-0">
-                      <strong className="text-base font-semibold">{r.name}</strong>
-                      <bdi className="text-caption text-muted-foreground">Run {r.id}</bdi>
+                      <strong className="font-semibold">{r.name}</strong>
+                      <bdi className="text-xs font-mono text-muted-foreground">Run {r.id}</bdi>
                     </span>
-                    <span className="col-start-1 @min-[55rem]:col-auto">
-                      <span className="sr-only">Source · </span>
-                      {r.source === "public" ? "Public reading" : "Recorded Replay"}
+                    <span className="grid gap-1 min-w-0 col-start-1 @min-[55rem]:col-auto">
+                      <span>
+                        <span className="sr-only">Source · </span>
+                        {r.source === "public" ? "Public reading" : "Recorded Replay"}
+                      </span>
+                      <span>
+                        <span className="sr-only">Leader · </span>
+                        <WalletReference address={r.leader} wallets={leaders} abbreviate />
+                      </span>
                     </span>
                     <span className="grid gap-1 col-start-1 @min-[55rem]:col-auto">
-                      <strong className="font-medium">{entryStatus(r.paused, warning)}</strong>
+                      <strong className="inline-flex items-center gap-1.5 text-caption font-medium text-body">
+                        {r.paused ? (
+                          <PauseCircle aria-hidden />
+                        ) : (
+                          !warning && <CircleDashed aria-hidden />
+                        )}
+                        {entryStatus(r.paused, warning, "Not paused")}
+                      </strong>
+                      {!warning && r.source === "public" && (
+                        <span className="text-compact text-muted-foreground">
+                          {r.last_poll_ms === null
+                            ? "No recorded poll"
+                            : "Last poll · " + utc(r.last_poll_ms)}
+                        </span>
+                      )}
                       {warning && (
-                        <span className="inline-flex items-center gap-1.5 text-warning font-medium">
+                        <span className="inline-flex items-center gap-1.5 text-caption text-warning font-medium">
                           <TriangleAlert aria-hidden className="shrink-0" />
                           {interrupted && "Read interrupted"}
                           {interrupted && r.gap && " · "}
@@ -152,7 +242,7 @@ function Directory({ open, ...restore }: Browse & { open: (id: string) => void }
                         </span>
                       )}
                     </span>
-                    <span className="flex flex-wrap gap-x-1 @min-[55rem]:grid col-start-1 @min-[55rem]:col-auto text-caption text-muted-foreground">
+                    <span className="flex flex-wrap gap-x-1 @min-[55rem]:grid @min-[55rem]:text-end col-start-1 @min-[55rem]:col-auto text-caption text-muted-foreground">
                       <span className="@min-[55rem]:sr-only">Started</span>
                       <span className="text-foreground text-sm">
                         {utc(r.started_ms).slice(0, 10)}
@@ -269,8 +359,9 @@ function Detail({ id, activity }: { id: string; activity: ControlActivity }) {
   const draft = config.draft
   const fixed = (config.sizing?.mode ?? "fixed") === "fixed"
   const short = fixed && capacity.cash_allowances === 0
+  const latest = report.journal.at(-1)
   return (
-    <div className="grid gap-6 @max-[36rem]:gap-4 wrap-anywhere">
+    <div className="grid gap-4 wrap-anywhere">
       {offline && <OfflineReport />}
       {active.error && (
         <ReadFailure
@@ -288,11 +379,13 @@ function Detail({ id, activity }: { id: string; activity: ControlActivity }) {
             : "Showing lifetime evidence."}
         </p>
       )}
-      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1">
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] @max-[27rem]:grid-cols-1 @max-[27rem]:justify-items-start items-center gap-x-3 gap-y-1">
         <p className="col-span-full text-sm text-muted-foreground">
-          Independent Shadow · Simulation only
+          Independent Shadow · Simulation only ·{" "}
+          {config.source === "public" ? "Public trades" : "Recorded trades"}
         </p>
         <h1
+          className="text-page-heading"
           id={"independent-" + id}
           tabIndex={-1}
           ref={focusHeading}
@@ -315,7 +408,7 @@ function Detail({ id, activity }: { id: string; activity: ControlActivity }) {
       </div>
       <Card
         as="section"
-        className="p-6 @max-[36rem]:p-4 grid grid-cols-[1fr_1.2fr_1fr] @max-[49rem]:grid-cols-1 gap-5 @max-[36rem]:gap-3 items-center"
+        className="grid border-x-0 rounded-none shadow-none grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_minmax(0,1fr)] @max-[49rem]:grid-cols-1 @min-[49rem]:divide-x @max-[49rem]:divide-y [&>div]:p-4 @max-[36rem]:[&>div]:p-3 [&>div]:content-center"
       >
         <div>
           <p className="text-sm font-medium text-muted-foreground">
@@ -326,7 +419,7 @@ function Detail({ id, activity }: { id: string; activity: ControlActivity }) {
                 : "Available now"}{" "}
             · Simulated USD
           </p>
-          <p className="text-4xl font-semibold tracking-tight tabular-nums mt-1">
+          <p className="text-3xl @max-[24rem]:text-xl font-semibold tracking-tight tabular-nums mt-1">
             <MetricValue value={cash} kind="amount" />
           </p>
           <p className="text-caption text-muted-foreground mt-1">
@@ -360,7 +453,7 @@ function Detail({ id, activity }: { id: string; activity: ControlActivity }) {
             )}
           </p>
         </div>
-        <div className="text-sm border-s ps-5 @max-[49rem]:border-s-0 @max-[49rem]:ps-0">
+        <div className="text-sm bg-surface">
           <p className="flex gap-2 items-center font-semibold">
             <Radio className="size-4 shrink-0" aria-hidden />
             {config.source === "replay"
@@ -384,6 +477,31 @@ function Detail({ id, activity }: { id: string; activity: ControlActivity }) {
           )}
         </div>
       </Card>
+      <div className="flex items-center flex-wrap gap-x-4 gap-y-1 text-sm border-b pb-2">
+        <div className="grid gap-1 me-auto">
+          <strong>
+            {latest
+              ? ("period" in report ? "Last period record" : "Last journal record") +
+                " · " +
+                utc(latest.occurred_ms)
+              : "No recorded decisions in this view"}
+          </strong>
+          <p className="text-muted-foreground">{now.valuation}</p>
+        </div>
+        {latest && (
+          <Button variant="outline" onClick={() => document.getElementById("run-journal")?.focus()}>
+            <History aria-hidden />
+            Inspect journal
+          </Button>
+        )}
+        <Button
+          variant="ghost"
+          className="text-primary"
+          onClick={() => document.getElementById("frozen-run")?.focus()}
+        >
+          Check terms
+        </Button>
+      </div>
       {!("period" in report) && (
         <Controls
           activity={activity}
@@ -407,7 +525,7 @@ function Detail({ id, activity }: { id: string; activity: ControlActivity }) {
       />
       <Positions snapshot={now} />
       <Collapsible className="border-t text-sm">
-        <CollapsibleTrigger>Frozen terms & coverage</CollapsibleTrigger>
+        <CollapsibleTrigger id="frozen-run">Frozen terms & coverage</CollapsibleTrigger>
         <CollapsibleContent>
           <p>
             {exitLabel(config)} · Starting budget {formatDecimal(config.budget)} simulated USD ·
@@ -420,7 +538,6 @@ function Detail({ id, activity }: { id: string; activity: ControlActivity }) {
           <p>
             {config.fee_model} · {config.settlement_model}
           </p>
-          <p>{now.valuation}</p>
           <WalletAddress address={config.leader} />
           {draft && (
             <p>
@@ -512,6 +629,7 @@ function Detail({ id, activity }: { id: string; activity: ControlActivity }) {
   )
 }
 export default function Independent({
+  builder,
   active,
   visit,
   id,
@@ -521,6 +639,7 @@ export default function Independent({
   directory,
   remember,
 }: Browse & {
+  builder?: VisitLink
   active: boolean
   visit: string
   id?: string
@@ -534,9 +653,15 @@ export default function Independent({
       <ControlNotices activity={activity} visible={id} mode="Independent" open={open} />
       {active &&
         (!id ? (
-          <Directory key={visit} open={open} directory={directory} remember={remember} />
+          <Directory
+            key={visit}
+            builder={builder}
+            open={open}
+            directory={directory}
+            remember={remember}
+          />
         ) : (
-          <div className="max-w-6xl mx-auto">
+          <div>
             <Button variant="ghost" className="mb-3" onClick={back}>
               <ArrowLeft className="rtl:-scale-x-100" aria-hidden />
               Back to {origin ?? "simulations"}

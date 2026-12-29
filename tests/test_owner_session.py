@@ -55,6 +55,28 @@ class OwnerAccess(TestCase):
         self.assertEqual(self.client.post("/api/sign-out", content=b"").status_code, 200)
         self.assertEqual(self.client.get("/api/workspace").status_code, 403)
 
+    def test_private_settings_commit_and_host_observation_are_installation_bound(self):
+        self.sign_in()
+        committed = []
+        def change(fields, *, authorize):
+            owner.issue(self.directory, reset=True)
+            with authorize():
+                committed.append(fields)
+        with patch.object(research.store, "update_settings", side_effect=change):
+            denial = self.client.post("/api/settings", json=dict(period="day", revision=0))
+            self.assertEqual(denial.status_code,403)
+            self.assertEqual(denial.headers["X-PolySia-Installation"],self.app.state.owner.installation)
+        self.assertEqual(committed, [])
+        self.assertEqual(self.client.get("/api/host").status_code, 403)
+        sample = self.directory / "host"
+        sample.write_text(json.dumps(dict(installation="a"*32, observed=int(owner.time()), ipv4="192.0.2.1",
+            ipv6=None, worker_revision=None, uptime_seconds=45, disk_free=98, memory_available=87)))
+        self.assertIsNone(owner.host_observation("b"*32,sample).observed)
+        self.assertEqual(owner.host_observation("a"*32,sample).ipv4, "192.0.2.1")
+        self.assertIsNone(owner.host_observation("a"*32,sample).ipv6)
+        with patch.object(owner, "time", return_value=owner.time()+121):
+            self.assertIsNone(owner.host_observation("a"*32,sample).ipv4)
+
     def test_revoke_with_response_in_flight(self):
         entered, release = Event(), Event()
 
@@ -74,6 +96,33 @@ class OwnerAccess(TestCase):
         self.assertEqual(response.status_code, 403)
         self.assertNotIn("preferences", response.text)
         self.assertEqual(response.json()["outcome"], "unknown")
+
+    def test_stable_check_only_queues_discovery_after_owner_authorization(self):
+        from time import time
+        root=self.directory.parent
+        (root/"state").mkdir()
+        inbox=root/"inbox"
+        inbox.mkdir()
+        self.enterContext(patch.object(web.release_request, "ROOT", root))
+        channel=root/"state/channel.json"
+        channel.write_text(json.dumps(dict(checked=int(time())-120,status="current")))
+        def check():
+            return self.client.post("/api/check-stable")
+        self.sign_in()
+        def revoked():
+            owner.issue(self.directory,reset=True)
+            return dict(phase="unconfigured")
+        with patch.object(web.release_request,"notice",revoked):
+            self.assertEqual(check().status_code,403)
+        self.assertEqual(list(inbox.iterdir()),[])
+        self.sign_in()
+        for _ in range(2):
+            self.assertEqual(check().json(),"requested")
+        self.assertEqual(list(inbox.iterdir()),[inbox/"check-stable"])
+        (inbox/"check-stable").rmdir()
+        channel.write_text(json.dumps(dict(checked=int(time()),status="current")))
+        self.assertEqual(check().json(),"recent")
+        self.assertFalse(any(inbox.iterdir()))
 
     def test_release_commits_only_under_current_fresh_authority(self):
         root = self.directory.parent
@@ -105,6 +154,27 @@ class OwnerAccess(TestCase):
         self.sign_in()
         self.assertEqual(request().json()["phase"], "requested")
         self.assertEqual(list(inbox.iterdir()), [inbox / body["id"]])
+
+    def test_incident_summary_excludes_delivery_secrets_and_wrong_installations(self):
+        from time import time
+        self.sign_in()
+        with patch.object(web.release_request, "ROOT", self.directory):
+            path = self.directory/"state"/"alerts.json"
+            path.parent.mkdir()
+            def read():
+                response = self.client.get("/api/diagnostics")
+                self.assertEqual(response.status_code,200)
+                return response.json()["notifications"]
+            self.assertEqual(read()["mode"],"off")
+            status = dict(installation="a"*32,mode="enabled",destination="234",events=[],
+                          observed=int(time()))
+            path.write_text(json.dumps(status))
+            self.assertEqual(read()["destination"],"234")
+            for changes in (dict(installation="b"*32),dict(observed=1),dict(token="never-export")):
+                path.write_text(json.dumps(status|changes))
+                self.assertEqual(read()["mode"],"unverified")
+            owner.issue(self.directory, reset=True)
+            self.assertEqual(self.client.get("/api/diagnostics").status_code,403)
 
     def test_expiry_duplicate_headers_and_restart(self):
         self.sign_in()

@@ -3,6 +3,7 @@
 The browser never supplies a book, leader observation, signing scope or settlement.
 Historical execution journals remain independently verifiable after a writer change.
 """
+from contextlib import nullcontext
 from dataclasses import dataclass
 from decimal import Decimal as D
 from operator import is_none
@@ -37,6 +38,61 @@ from polysia.shadow_evidence import SourceClock, SourceTrade, TwoSidedBook
 
 
 ApprovedAssets = Annotated[list[Asset], Field(min_length=1, max_length=64)]
+
+
+SendState = access.SendState
+
+
+class SendControl(Strict):
+    state: SendState
+    revision: Annotated[int, Field(ge=0)]
+    command: Identifier | None
+    since_ms: Annotated[int, Field(ge=0)]
+
+
+class ChangeSendControl(Strict):
+    state: SendState
+    revision: Annotated[int, Field(ge=0)]
+    command: Identifier
+
+
+def send_control(db, *, changing=False):
+    # The same singleton fences newly connected wallets and all queued work.
+    row = db.execute("""SELECT send_state,send_revision,send_command::text,send_since
+        FROM schema_metadata """ + ("FOR UPDATE" if changing else "FOR SHARE")).fetchone()
+    if not row:
+        raise WorkspaceError(Failure.UNAVAILABLE, "Check the installation before resuming.")
+    return SendControl(state=row[0], revision=row[1], command=row[2], since_ms=row[3])
+
+
+def change_send_control(db, body, authorize):
+    current = send_control(db, changing=True)
+    if current.command == body.command and current.revision == body.revision + 1 and current.state == body.state:
+        return current
+    if current.command == body.command or current.revision != body.revision or current.state == body.state:
+        raise WorkspaceError(Failure.CONFLICT, "Send restrictions changed. Review the current installation.")
+    lifting = current.state == "halted" or body.state == "open"
+    if lifting and db.execute("""SELECT 1 FROM execution_intents
+            WHERE status NOT IN ('closed','withheld') OR reserve<>0 LIMIT 1""").fetchone():
+        raise WorkspaceError(Failure.CONFLICT, "Reconcile outstanding orders before lifting a restriction.")
+    with authorize(fresh=lifting):
+        db.execute("""UPDATE schema_metadata SET send_state=%s, send_command=%s,
+            send_revision=send_revision+1, send_since=greatest(send_since,
+            floor(extract(epoch FROM clock_timestamp())*1000)::bigint)""", (body.state,body.command))
+        result = send_control(db)
+        db.commit()
+    return result
+
+
+def enforce_send_control(db, sale, instruction, prior):
+    control = send_control(db)
+    require(control.state == "open" or control.state == "entries_paused" and sale,
+            "Installation send restriction")
+    require(not prior or prior.get("send_revision", 0) == control.revision,
+            "Installation restrictions changed after reservation")
+    if isinstance(instruction, CopyBuy):
+        require(instruction.signal.source_ms > control.since_ms, "Signal predates current send permission")
+    return control.revision
 
 
 class Mandate(Strict):
@@ -285,7 +341,7 @@ def replaceable_permission(db, peer, subject, row, maximum, mandate, run, next_g
     return None
 
 
-def provision(peer,subject,*,verify=None,replaces=None):
+def provision(peer,subject,*,verify=None,replaces=None,authorize=nullcontext):
     supplied = peer.mandate(subject)
     # A peer may return a previously validated model with a mutated asset list.
     if isinstance(supplied, ImmediateMandate):
@@ -329,6 +385,8 @@ def provision(peer,subject,*,verify=None,replaces=None):
             record(db,row.wallet,grant.reference,dict(kind="provision",revision=revision+1,
                    grant_revision=row.operation, maximum=grant.maximum,account_usd=grant.account_usd,
                    terms=frozen,allocation=receipt,previous=previous))
+            with authorize():
+                db.commit()
             return
         # Provider and chain are fixed. A new session cannot reset this wallet.
         receipt = verify(db, row, grant) if verify else None
@@ -350,6 +408,8 @@ def provision(peer,subject,*,verify=None,replaces=None):
                     "Resolve the existing allowance first")
         else:
             require(authorized_position(db,peer,subject)[2]==grant, "Resolve the existing allowance first")
+        with authorize():
+            db.commit()
 
 
 def draft_terms(db, key):
@@ -975,7 +1035,7 @@ def immediate_state(db, peer, subject):
     return state, owner, grant
 
 
-def hold_copy(peer, subject, reference, run, *, member=None, stop=False, mandate=None, strategy=None):
+def hold_copy(peer, subject, reference, run, *, member=None, stop=False, mandate=None, strategy=None, authorize=nullcontext):
     """Monotonic intervention. A new review is required to resume any held member."""
     with connect() as db:
         _, _, grant = immediate_state(db, peer, subject)
@@ -1004,6 +1064,8 @@ def hold_copy(peer, subject, reference, run, *, member=None, stop=False, mandate
         receipt = dict(request, withheld=sorted(row[0] for row in rows))
         require(peer.controls(subject), "Operator access expired")
         record(db, subject.wallet, reference, receipt)
+        with authorize():
+            db.commit()
         return receipt
 
 
@@ -1048,12 +1110,22 @@ def exit_terms(entries, fills, grant, key, signal, quote, prior=None):
             protective=bool(trigger),trigger_bid=bid,exit_reason=trigger or "later leader sale")
 
 
+def require_copy_open(db,subject,grant,key):
+    require(not db.execute("""SELECT 1 FROM execution_events WHERE wallet=%s AND evidence->>'kind'='hold_copy'
+        AND evidence->>'mandate'=%s AND evidence->>'run'=%s AND
+        (evidence->>'member' IS NULL OR evidence->>'member'=%s)
+        AND (evidence->>'strategy' IS NULL OR evidence->>'strategy'=%s) LIMIT 1""",
+        (subject.wallet,grant.reference,grant.run,key,grant.strategy_run(key))).fetchone(),
+        "Copy decisions held for this member")
+
+
 def immediate_approval(db, peer, subject, instruction, identity, private, *, prior=None, authorization=None):
     """Rebuild the reviewed facts after the wallet lock. Only local attestations inside this lock."""
     (revision, _, paused, generation, stopped), owner, grant = authorization or immediate_state(db,peer,subject)
     require(bool(grant.live)==order_capability(db),"Different execution profile")
     sale = isinstance(instruction,ManualSell) or isinstance(instruction,CopyBuy) and instruction.signal.side!="BUY"
     check_order_permission(peer, subject, grant, sale, paused, stopped)
+    send_revision = enforce_send_control(db, sale, instruction, prior)
     require(grant.generation == generation == peer.generation, "Changed writer")
     release = installed_release()
     writer = peer.writer_session()
@@ -1130,12 +1202,7 @@ def immediate_approval(db, peer, subject, instruction, identity, private, *, pri
             require((prior or authorization) and identity==copy_identity(subject,grant,key,instruction.signal)
                     and peer.opportunity(subject,key)==instruction.signal,
                     "Unverified monitored action")
-        require(not db.execute("""SELECT 1 FROM execution_events WHERE wallet=%s AND evidence->>'kind'='hold_copy'
-            AND evidence->>'mandate'=%s AND evidence->>'run'=%s AND
-            (evidence->>'member' IS NULL OR evidence->>'member'=%s)
-            AND (evidence->>'strategy' IS NULL OR evidence->>'strategy'=%s) LIMIT 1""",
-            (subject.wallet,grant.reference,grant.run,key,grant.strategy_run(key))).fetchone(),
-            "Copy decisions held for this member")
+        require_copy_open(db,subject,grant,key)
         if grant.groups:
             fields["strategy_run"] = grant.strategy_run(key)
         draft = terms[key]
@@ -1196,6 +1263,8 @@ def immediate_approval(db, peer, subject, instruction, identity, private, *, pri
                  condition=condition,tick=book["tick"],minimum=book["minimum"],neg_risk=quote.neg_risk,
                  protocol=quote.protocol,fee_rate=quote.fee_rate,time_in_force="IOC",
                  signed=dict(unit="shares" if sale else "pUSD",amount=stamp(principal)))
+    if send_revision:
+        fields["send_revision"] = send_revision
     if grant.live:
         fields["live"] = True
     approved = dict(fields, mode="live", environment="provider", subject=subject.model_dump(), wallet=subject.wallet,
@@ -1211,7 +1280,7 @@ def immediate_approval(db, peer, subject, instruction, identity, private, *, pri
 
 
 def review_immediate(peer, subject, instruction, identity, *, review=None, clock=None, active=None, mandate=None,
-                     observed_orders=None, corroboration=None):
+                     observed_orders=None, corroboration=None, authorize=nullcontext):
     """Only a separately provisioned execution peer can request or accept a review."""
     require(canonical_id(identity), "Invalid client order identity")
     private = facts(peer, subject, corroboration=corroboration)
@@ -1234,7 +1303,9 @@ def review_immediate(peer, subject, instruction, identity, *, review=None, clock
             if active is not None:
                 require(active(), "Owner access expired")
             require(peer.writer_session()==approval["writer"], "Writer no longer qualified")
-            store_reservation(db, approval, proof)
+            with authorize():
+                store_reservation(db, approval, proof)
+                db.commit()
         return approval, proof
 
 
@@ -1279,6 +1350,42 @@ class ImmediateAdmission:
         self.peer.accepts(self.subject,client_id,self.approved["generation"],receive)
         require(self.accepted, "Receiver rejected the expired writer")
         return True
+
+    def handoff(self, submit):
+        """Fence the local native enqueue, after the durable uncertainty marker.
+
+        A crash or denial here leaves a consumed dispatch. Never infer no send
+        from a missing acknowledgment. No remote reads or waits in this section.
+        """
+        require(self.accepted and not getattr(self,"consumed",False), "No unused native dispatch")
+        self.consumed = True
+        approved, subject, peer = self.approved, self.subject, self.peer
+        order = approved["order"]
+        with connect() as db:
+            (revision,_,paused,generation,stopped),owner,grant = immediate_state(db,peer,subject)
+            sale = order["side"] == "SELL"
+            check_order_permission(peer, subject, grant, sale, paused, stopped)
+            enforce_send_control(db,sale,self.instruction,approved)
+            require(reduction_control(db,subject.wallet,revision,approved)==approved["control"]
+                    and generation==peer.generation==grant.generation==approved["generation"]
+                    and owner.operation==approved["grant_revision"] and grant.reference==approved["mandate"]
+                    and grant.expires_ms==approved["mandate_expires_ms"]
+                    and peer.writer_session()==approved["writer"]
+                    and peer.ready_for_dispatch(subject,grant,installed_release())
+                    and original(db,subject,order["id"])==("uncertain",approved),
+                    "Native authority changed before handoff")
+            if isinstance(self.instruction, CopyBuy):
+                require_copy_open(db,subject,grant,self.instruction.draft)
+            snapshot = peer.admission_snapshot(order["id"],order["asset"])
+            reviewed = approved["venue"]
+            if isinstance(self.instruction,CopyBuy):
+                snapshot = dict(snapshot,signal=self.instruction.signal.model_dump(exclude_unset=True))
+            check_dispatch(reviewed,snapshot["earliest_ms"],snapshot["latest_ms"],
+                           RouteCheck.model_validate(snapshot["restriction"]))
+            require(snapshot["latest_ms"] < grant.expires_ms and
+                    ReviewTime.from_venue(reviewed).at(snapshot)==reviewed,
+                    "Native terms changed before handoff")
+            submit()
 
 
 def verified_reservation(db,peer,subject,identity,approved,*,authorization=None):
@@ -1847,7 +1954,7 @@ class Cancel(Strict):
     action: Literal["cancel"]
 
 
-def cancel(peer,request,*,active=None):
+def cancel(peer,request,*,active=None,authorize=nullcontext):
     """Cancel a queued claim. An already dispatched IOC has no resting cancel route."""
     subject = request.subject
     with connect() as db:
@@ -1875,6 +1982,8 @@ def cancel(peer,request,*,active=None):
         db.execute("UPDATE execution_intents SET status='withheld',reserve=0 WHERE id=%s",(request.intent,))
         record(db,subject.wallet,"cancel:"+request.operation,dict(kind="withheld",reason=CANCEL_REASON,
                operation=request.operation,control=revision),request.intent)
+        with authorize():
+            db.commit()
 
 
 class Recheck(Strict):

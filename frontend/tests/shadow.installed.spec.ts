@@ -518,6 +518,7 @@ test("a restored snapshot without the linked run cannot turn a review into a new
   // A scoped settings receipt cannot verify an unrelated draft or its missing run.
   const snapshot = await (await page.request.get("/api/workspace")).json()
   await page.route("**/api/settings", (route) => {
+    if (route.request().method() === "GET") return route.continue()
     const body = route.request().postDataJSON()
     expect(Object.keys(body.preferences)).toEqual(["time_zone"])
     return route.fulfill({
@@ -534,7 +535,7 @@ test("a restored snapshot without the linked run cannot turn a review into a new
   const zone = page.getByLabel("Time zone · IANA")
   await zone.fill((await zone.inputValue()) === "UTC" ? "Europe/Helsinki" : "UTC")
   await button("Save defaults").click()
-  await expect(page.getByText(/Save unconfirmed/)).toBeVisible()
+  await expect(page.getByText(/Saved. Confirmed revision/)).toBeVisible()
   await menu.click()
   await page.getByRole("link", { name: "Builder", exact: true }).click()
   await expect(recovery).toBeVisible()
@@ -2468,10 +2469,17 @@ test("recorded and public starts retain their source on a narrow screen after in
     await selectMembers(page, ids[0], ids[1])
     await page.getByLabel("Shared cash").fill("10.00")
     if (forward) {
-      await page.getByLabel("Per outcome").fill("1.00")
-      await button("Review shared simulation").click()
-      await expect(page.getByText(/Fit both entry amounts/)).toBeVisible()
-      await page.getByLabel("Per outcome").fill("6.00")
+      const cap = page.getByLabel("Per outcome")
+      await cap.fill("1.00")
+      await button("Review shared simulation").press("Enter")
+      const warning = page.getByText(/Fit both entry amounts/)
+      await expect(warning).toBeVisible()
+      await expect(warning).toBeInViewport()
+      await expect(cap).toBeFocused()
+      await expect(cap).toHaveAccessibleDescription(/Fit both entry amounts/)
+      await expect(cap).toHaveValue("1.00")
+      await expect(page.getByLabel("Shared cash")).toHaveValue("10.00")
+      await cap.fill("6.00")
     } else {
       await page.getByLabel("Independent run ID").fill(source)
       await button("Inspect recording").click()

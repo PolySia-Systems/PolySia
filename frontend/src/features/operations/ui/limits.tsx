@@ -1,7 +1,7 @@
 import { Button } from "@/components/ui/button"
 import { Field, FieldLabel, FieldDescription } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import { Card } from "@/components/ui/card"
+import { Gauge } from "lucide-react"
 import { Alert } from "@/components/ui/alert"
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible"
 import { fields, rules, useLimits } from "../state/use-limits"
@@ -22,15 +22,29 @@ export function Limits({ control: s }: { control: ReturnType<typeof useLimits> }
   const busy = submit.isPending || !!s.unknown
   if (!state || !draft)
     return (
-      <p role="status">
-        {s.status.isPending
-          ? "Checking public capacity…"
-          : "Public capacity unavailable. Check the workspace connection."}
-      </p>
+      <section className="grid gap-2 border-t pt-4">
+        <h2 className="flex items-center gap-2 text-base">
+          <Gauge aria-hidden className="size-4 text-primary" />
+          Public reads
+        </h2>
+        <p role="status" className="text-caption text-muted-foreground">
+          {s.status.isPending
+            ? "Checking public capacity…"
+            : "Public capacity unavailable. Check the workspace connection and refresh status."}
+        </p>
+        {s.unknown && (
+          <p className="text-warning">
+            Outcome unknown. Keep this tab open to check the original change when capacity returns.
+          </p>
+        )}
+      </section>
     )
   return (
-    <Card as="section" className="p-5 grid gap-3">
-      <h2>Public reads</h2>
+    <section className="border-t pt-4 grid gap-2 tabular-nums">
+      <h2 className="flex items-center gap-2 text-base">
+        <Gauge aria-hidden className="size-4 text-primary" />
+        Public reads
+      </h2>
       <p className="font-medium">{reasons[state.reason]}</p>
       {state.unresolved > 0 && (
         <Alert>
@@ -38,10 +52,20 @@ export function Limits({ control: s }: { control: ReturnType<typeof useLimits> }
           reconcile outstanding work.
         </Alert>
       )}
-      <p>
-        {state.outstanding} of {state.effective.concurrency} in flight · {state.spent} of{" "}
-        {state.effective.budget} units used in the last {state.window_ms / 1000} seconds
-      </p>
+      <div className="grid grid-cols-2 @max-[25rem]:grid-cols-1 border rounded-control bg-surface @min-[25rem]:divide-x @max-[25rem]:divide-y">
+        <p className="p-3 text-caption text-muted-foreground">
+          <strong className="block text-lg tracking-tight text-foreground">
+            {state.outstanding} of {state.effective.concurrency}
+          </strong>{" "}
+          in flight
+        </p>
+        <p className="p-3 text-caption text-muted-foreground">
+          <strong className="block text-lg tracking-tight text-foreground">
+            {state.spent} of {state.effective.budget}
+          </strong>{" "}
+          units used in the last {state.window_ms / 1000} seconds
+        </p>
+      </div>
       <p>
         Saved revision {state.revision} ·{" "}
         {state.applied === state.revision ? "Applied" : "Pending next admission"}
@@ -248,6 +272,6 @@ export function Limits({ control: s }: { control: ReturnType<typeof useLimits> }
           )}
         </CollapsibleContent>
       </Collapsible>
-    </Card>
+    </section>
   )
 }

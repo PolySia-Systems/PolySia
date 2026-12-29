@@ -2,6 +2,7 @@ import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/component
 import { formatDecimal } from "@/financial/decimal"
 import type { BuilderState } from "../state/use-builder"
 import { ResearchAdvice } from "@/financial/research-advice"
+import { Card } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Alert } from "@/components/ui/alert"
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react"
@@ -14,7 +15,7 @@ import { policies } from "@/domain/strategy"
 import { MetricValue, PriceComparison, QuoteCost } from "@/financial/values"
 import { Identity, WalletAddress, WalletReference } from "@/financial/identity"
 import { observationTime, providerTime } from "@/platform/format/time"
-import { ArrowRight, ScanLine, Check } from "lucide-react"
+import { ArrowRight, ScanLine, Check, SlidersHorizontal, Wallet } from "lucide-react"
 
 const outcomes = {
   observed_fit: "Observed fit",
@@ -64,6 +65,7 @@ export function Assessment({ state: s, children }: { state: BuilderState; childr
   const capacity = data?.entry_capacity
   const candidate = !s.single && s.request?.picks.length === 1 ? s.request.picks[0] : undefined
   const budget = !!s.request && !s.single && !s.exampleVisible && s.fixed
+  const draftBesideSettings = s.rulesOpen || !s.exampleVisible
   const budgetGroup = useRef<HTMLDivElement>(null)
   const effect = useRef<HTMLParagraphElement>(null)
   const jump = useRef<HTMLButtonElement>(null)
@@ -95,19 +97,23 @@ export function Assessment({ state: s, children }: { state: BuilderState; childr
   }, [budget])
   const saved = candidate && s.byAddress.get(candidate.address)
   const check = (
-    <div
+    <Card
       id="budget-check"
       tabIndex={-1}
       className={
         budget
-          ? "grid gap-2 min-w-0 @min-[49rem]:border-s @min-[49rem]:ps-6 @min-[49rem]:row-span-2"
-          : "grid gap-1 min-w-0 border-t pt-3"
+          ? "grid content-start gap-2 overflow-visible bg-surface p-4 shadow-none @min-[49rem]:row-span-2"
+          : "grid gap-y-1 gap-x-3 items-center overflow-visible rounded-none! bg-transparent border-x-0 border-b-0 shadow-none pt-3 @min-[28rem]:grid-cols-[minmax(0,1fr)_auto]"
       }
     >
-      <h3 className="text-xl @max-[49rem]:sr-only">What can this budget cover?</h3>
-      <p className="text-sm text-muted-foreground">
-        Sample recent Predictions buys in wallet order.
-      </p>
+      <div>
+        <h3 className={budget ? "text-base @max-[49rem]:sr-only" : "text-sm"}>
+          What can this budget cover?
+        </h3>
+        <p className="text-caption text-muted-foreground">
+          Sample recent Predictions buys in wallet order.
+        </p>
+      </div>
       <Button
         variant={budget ? "default" : "outline"}
         type="submit"
@@ -117,7 +123,11 @@ export function Assessment({ state: s, children }: { state: BuilderState; childr
         <ScanLine data-icon="inline-start" />
         {s.checking ? "Assessing…" : data ? "Assess again" : "Assess budget"}
       </Button>
-      <p ref={effect} className="text-muted-foreground text-caption" id="assessment-effect">
+      <p
+        ref={effect}
+        className="col-span-full text-muted-foreground text-caption"
+        id="assessment-effect"
+      >
         {!s.fixed
           ? "Recent-buy assessment supports simple fixed amounts only."
           : !addresses.length
@@ -133,7 +143,7 @@ export function Assessment({ state: s, children }: { state: BuilderState; childr
         id="assessment-answer"
         tabIndex={-1}
         aria-live="polite"
-        className="scroll-my-4"
+        className="scroll-my-4 col-span-full"
       >
         {s.checking && <p>Checking selected wallets…</p>}
         {s.assessError && (
@@ -163,13 +173,20 @@ export function Assessment({ state: s, children }: { state: BuilderState; childr
           </div>
         )}
       </div>
-    </div>
+    </Card>
   )
   return (
     <section className="min-w-0 grid gap-5">
       <div ref={budgetGroup} className="grid gap-2 @min-[49rem]:gap-3 min-w-0 @container">
-        <div className="flex items-center justify-between gap-2 flex-wrap">
-          <h2>{budget ? "Budget check" : "Copy settings"}</h2>
+        <div className="flex items-center justify-between gap-2 flex-wrap border-b">
+          <h2
+            id="copy-settings"
+            tabIndex={-1}
+            className="flex gap-2 min-h-target items-center text-sm tracking-tight text-primary border-b-2 border-primary"
+          >
+            <SlidersHorizontal aria-hidden className="size-4" />
+            {budget ? "Budget check" : "Copy settings"}
+          </h2>
           {s.single ? (
             <Identity
               compact
@@ -181,17 +198,22 @@ export function Assessment({ state: s, children }: { state: BuilderState; childr
               From {s.request.origin.toLowerCase()}
             </p>
           ) : (
-            <Button
-              variant="outline"
-              type="button"
-              onClick={
-                s.wallets.some((w) => w.visible)
-                  ? () => document.getElementById("saved-wallets")?.focus()
-                  : () => s.discover()
-              }
-            >
-              Choose wallet
-            </Button>
+            <div className="flex items-center flex-wrap gap-2">
+              <p className="text-caption text-muted-foreground">
+                No wallet selected · Choose a source to preview a draft
+              </p>
+              <Button
+                variant="default"
+                type="button"
+                onClick={
+                  s.wallets.some((w) => w.visible)
+                    ? () => document.getElementById("saved-wallets")?.focus()
+                    : () => s.discover()
+                }
+              >
+                <Wallet aria-hidden /> Choose wallet
+              </Button>
+            </div>
           )}
         </div>
         {s.request?.search && s.assessment !== s.request.search.result && (
@@ -316,23 +338,23 @@ export function Assessment({ state: s, children }: { state: BuilderState; childr
             Return to {s.request.origin.toLowerCase()} · {s.request.picks.length}
           </Button>
         )}
-        <div className="grid gap-3 @min-[49rem]:grid-rows-[auto_1fr] @min-[49rem]:grid-cols-[minmax(0,1.08fr)_minmax(0,1fr)] @min-[49rem]:gap-6 items-start">
-          <div
+        <div className="grid gap-y-4 @min-[49rem]:grid-rows-[auto_1fr] @min-[49rem]:grid-cols-[minmax(0,1.12fr)_minmax(0,1fr)] @min-[49rem]:gap-x-6 items-start">
+          <Card
             className={
               budget
-                ? "min-w-0 order-2 @min-[49rem]:col-start-1"
-                : "min-w-0 @min-[49rem]:col-start-2 @min-[49rem]:row-start-1 @min-[49rem]:border-s @min-[49rem]:ps-6 " +
-                  (s.rulesOpen ? "" : "@min-[49rem]:sticky @min-[49rem]:top-3")
+                ? "order-2 overflow-visible rounded-none! border-0 shadow-none @min-[49rem]:col-start-1"
+                : "overflow-visible shadow-none rounded-none! border-0 bg-transparent @min-[49rem]:border-s @min-[49rem]:col-start-2 @min-[49rem]:row-start-1 @min-[49rem]:ps-6 " +
+                  (draftBesideSettings ? "" : "@min-[49rem]:sticky @min-[49rem]:top-3")
             }
           >
             <CopyPreview state={s} recap={recap} />
-          </div>
+          </Card>
           <div
             className={
               budget
                 ? "min-w-0 order-1 col-span-full @container"
                 : "grid min-w-0 gap-4 @container @min-[49rem]:col-start-1 @min-[49rem]:row-start-1 " +
-                  (s.rulesOpen ? "@min-[49rem]:row-span-2" : "")
+                  (draftBesideSettings ? "@min-[49rem]:row-span-2" : "")
             }
           >
             <form
@@ -350,10 +372,10 @@ export function Assessment({ state: s, children }: { state: BuilderState; childr
                 className={
                   budget
                     ? "grid gap-3 @min-[49rem]:grid-cols-[minmax(0,1.08fr)_minmax(0,1fr)] @min-[49rem]:gap-x-6 items-start"
-                    : "gap-3"
+                    : "gap-2.5"
                 }
               >
-                <div className="grid gap-3 min-w-0">
+                <div className="grid gap-2 min-w-0">
                   <CopySize state={s} recap={recap} showRecap={showRecap} />
                   <div
                     className="grid gap-3 grid-cols-2 @max-[19rem]:grid-cols-1"
@@ -364,7 +386,7 @@ export function Assessment({ state: s, children }: { state: BuilderState; childr
                       id="budget"
                       required
                       disabled={s.locked}
-                      className="font-semibold tabular-nums"
+                      className="font-semibold tabular-nums text-base"
                       issue={s.amounts.budget}
                       value={input.budget_usd}
                       onDecimalChange={(budget_usd) => s.change({ budget_usd })}
@@ -374,7 +396,7 @@ export function Assessment({ state: s, children }: { state: BuilderState; childr
                       id="entry"
                       required
                       disabled={s.locked}
-                      className="font-semibold tabular-nums"
+                      className="font-semibold tabular-nums text-base"
                       issue={s.amounts.entry}
                       value={input.entry_usd}
                       onDecimalChange={(entry_usd) => s.change({ entry_usd })}
@@ -402,15 +424,15 @@ export function Assessment({ state: s, children }: { state: BuilderState; childr
                         })
                       }
                     />
-                    <FieldDescription className="col-span-full" id="plan-note">
+                    <FieldDescription className="col-span-full text-caption" id="plan-note">
                       {input.revision
-                        ? "Opened from draft revision " + input.revision + "."
-                        : "Started with workspace defaults of " +
+                        ? "Based on revision " + input.revision + "."
+                        : "Defaults · " +
                           formatDecimal(s.base.budget_usd) +
-                          " USD total and " +
+                          " USD total · " +
                           formatDecimal(s.base.entry_usd) +
                           " USD per entry."}{" "}
-                      Editing here leaves preferences unchanged.
+                      Changes apply only to this draft.
                     </FieldDescription>
                   </Field>
                   <StrategyRules state={s} recap={recap} showRecap={showRecap} />
@@ -424,7 +446,7 @@ export function Assessment({ state: s, children }: { state: BuilderState; childr
             className={
               budget
                 ? "min-w-0 order-3"
-                : s.rulesOpen
+                : draftBesideSettings
                   ? "min-w-0 @min-[49rem]:col-start-2 @min-[49rem]:sticky @min-[49rem]:top-3"
                   : "min-w-0 @min-[49rem]:col-start-1"
             }
@@ -434,8 +456,8 @@ export function Assessment({ state: s, children }: { state: BuilderState; childr
         </div>
       </div>
       {!!addresses.length && (
-        <div>
-          <h2>Selected wallets</h2>
+        <div className="border-t pt-4">
+          <h2 className="text-base">Selected wallets</h2>
           <p className="mt-1 text-sm text-muted-foreground">
             Review the observation behind each wallet. A saved standing is required to save a draft.
           </p>

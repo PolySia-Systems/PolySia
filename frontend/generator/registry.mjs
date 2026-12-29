@@ -145,7 +145,7 @@ export function reviewedSettings(document) {
       ["jointReview", "jointStart", "jointForwardStart"],
       ["shared_account_id", "review", "source", "window", "tape"],
     ],
-    ["Settings", ["settings"], ["revision", "preferences"]],
+    ["Settings", ["settings"], ["revision", "command", "preferences"]],
   ]
   const result = {}
   const operations = Object.values(document.paths).flatMap((path) => Object.values(path))
@@ -214,6 +214,16 @@ export function reviewedSettings(document) {
       for (const variant of input.anyOf ?? input.oneOf ?? [input]) check(variant)
     }
   }
+  const defaults = document["x-workspace-defaults"]
+  const editors = new Set([
+    "preferences.discovery_layout",
+    ...Object.keys(defaults).map((key) => (key === "period" ? key : "preferences." + key)),
+  ])
+  for (const key of Object.keys(result.Settings)) {
+    if (key.startsWith("preferences.discovery_layout.")) continue
+    if (!editors.delete(key)) throw Error("Unconsumed writable preference " + key)
+  }
+  if (editors.size) throw Error("No writable field for a shipped preference")
   return result
 }
 

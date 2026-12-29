@@ -372,6 +372,46 @@ class InstalledOwner(TestCase):
     def change(self, row, action):
         return self.client.post("/api/connection", json=dict(self.subject(row), operation=row["operation"], action=action))
 
+    def test_notifier_witness_requires_the_same_process_and_exact_active_grants(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from tests.account_peer import B
+        self.peer.health=Path(self.enterContext(TemporaryDirectory()))/"read-grants"
+        first,other = self.add(A),self.add(B)
+
+        def observed():
+            with connect() as db:
+                return db.execute("""SELECT encode(sha256(convert_to(string_agg(evidence->>'session',','
+                    ORDER BY (evidence->>'session') COLLATE "C"),'UTF8')),'hex')
+                    FROM account_access WHERE NOT archived AND actor=%s AND lifetime=%s
+                        AND evidence->>'status'='readable'""",(self.peer.actor,self.lifetime)).fetchone()[0]
+
+        before=observed()
+        self.assertEqual(self.peer.health.read_text(),before)
+        self.peer.discard(first["session"])
+        self.assertNotEqual(self.peer.health.read_text(),observed())
+        self.assertEqual(next(r for r in self.directory()["accounts"] if r["wallet"]==first["wallet"])["status"],"expired")
+        renewed=self.add(A,replace=self.subject(first))
+        self.assertNotEqual(renewed["session"],first["session"])
+        self.assertNotEqual(observed(),before)
+        self.assertEqual(self.peer.health.read_text(),observed())
+        self.peer.close()
+        self.assertNotEqual(self.peer.health.read_text(),observed())
+
+    def test_commit_denial_clears_the_session_and_leaves_no_grant(self):
+        from polysia.api import accounts,owner
+        from tests.account_peer import B
+        check = accounts.owner_commit
+        def revoked(request,**kw):
+            owner.issue(self.app.state.owner.directory,reset=True)
+            return check(request,**kw)
+        with patch.object(accounts,"owner_commit",revoked):
+            self.add(B,403)
+        self.assertFalse(self.peer._grants)
+        with connect() as db:
+            self.assertIsNone(db.execute("SELECT 1 FROM account_access WHERE actor=%s",
+                                         (self.peer.actor,)).fetchone())
+
     def test_older_archive_never_revives_replaced_removed_or_later_accounts(self):
         from tests.account_peer import B
         from tests.recovery_fixture import recover_account_snapshot
@@ -507,7 +547,12 @@ class InstalledOwner(TestCase):
                 db.execute("INSERT INTO execution_intents VALUES(%s,%s,NULL,%s,%s,4,%s)",
                            (identity, wallet, instruction, status, Jsonb(approved)))
         self.assertEqual(len(self.directory()["outstanding"]), 2)
-        self.assertEqual(self.client.get("/api/order-attention").json(),{"pending":True})
+        overview = self.client.get("/api/order-attention").json()
+        self.assertTrue(overview["pending"])
+        self.assertEqual(overview["snapshot"]["lifetime"],self.lifetime)
+        self.assertEqual(overview["snapshot"]["priority"],dict(wallet=wallet,intent=keys["uncertain"],
+                         status="uncertain",reserve="4.000000"))
+        self.assertEqual(overview["snapshot"]["connections"],2)
         self.assertEqual(self.change(first, "remove").status_code, 200)
         directory = self.directory()
         self.assertEqual(directory["accounts"], [other])
@@ -515,7 +560,7 @@ class InstalledOwner(TestCase):
                                                          status="uncertain",reserve="4.000000")])
         self.assertNotIn(first["session"], self.peer._grants)
         self.assertIn(other["session"], self.peer._grants)
-        self.assertEqual(self.client.get("/api/order-attention").json(),{"pending":True})
+        self.assertEqual(self.client.get("/api/order-attention").json()["pending"],True)
         self.add(wallet)
         self.assertEqual(self.directory()["outstanding"], directory["outstanding"])
         with connect() as db:
@@ -564,7 +609,7 @@ class InstalledOwner(TestCase):
         self.assertEqual(receipt["permission"]["mandate"],alternate["permission"]["mandate"])
         self.assertNotEqual(receipt["reference"],alternate["reference"])
         self.assertEqual(self.directory()["order_reviews"],[])
-        self.assertEqual(self.client.get("/api/order-attention").json(),{"pending":False})
+        self.assertEqual(self.client.get("/api/order-attention").json()["pending"],False)
         confirmation = dict(plan=plan,reference=receipt["reference"],mandate=receipt["permission"]["mandate"],request=ref())
         def result():
             return self.client.post("/api/allocation-result",json=plan["subject"])
@@ -651,6 +696,12 @@ class InstalledOwner(TestCase):
         # Six unfilled shares at 0.50 consume 3 of 12. The two sale assets
         # independently retain 2 - 1.25 and 0.75 - 0.25 uncommitted shares.
         self.assertEqual(Decimal(capacity["available"]),Decimal(9))
+        self.assertEqual(capacity["restriction"],"open")
+        for restriction in ("entries_paused","halted"):
+            with patch.object(desk.orders,"send_control",return_value=SimpleNamespace(state=restriction)):
+                held = statement(observation).json()["order_limits"]
+            self.assertEqual(held,dict(capacity,restriction=restriction,debit_limit=held["debit_limit"]))
+            self.assertEqual(Decimal(held["debit_limit"]),0)
         self.assertEqual((Decimal(capacity["debit_limit"]),Decimal(capacity["fee_limit"]),
                           capacity["instructions_left"]),(6,Decimal("0.10"),4))
         self.assertEqual({r["asset"]:Decimal(r["shares"]) for r in capacity["uncommitted_shares"]},
@@ -1250,6 +1301,25 @@ class InstalledOwner(TestCase):
         self.assertEqual(lines, both)
         self.assertEqual((window.reason, window.records, window.corrections), ("terminal", 2, 1))
         edit, = window.changes
+        period = ledger.PeriodRequest(operation=row["operation"],snapshot=state.snapshot,
+            start=state.end,end=state.end+1,search="REDEEM")
+        with connect() as db:
+            report = ledger.period_report(db,state,period)
+            self.assertEqual((report.records,report.corrections,len(report.entries)),(2,1,3))
+            self.assertEqual(report.totals[0].amount_usdc,"2.01")
+            self.assertEqual([x.version for x in report.entries if x.event.reference==legacy.reference],[2,1])
+            empty=ledger.period_report(db,state,period.model_copy(update=dict(search="no match")))
+            self.assertTrue(empty.complete)
+            self.assertEqual((empty.records,empty.entries,empty.totals),(0,[],[]))
+            partial=ledger.period_report(db,state.model_copy(update=dict(reason="interrupted")),period)
+            self.assertFalse(partial.complete)
+            self.assertEqual(partial.totals,report.totals)
+            with self.assertRaises(ledger.WorkspaceError):
+                ledger.period_report(db,state,period.model_copy(update=dict(snapshot=str(uuid4()))))
+            prior = period.model_copy(update=dict(start=state.end-1,end=state.end))
+            self.assertEqual(ledger.period_report(db,state,prior).entries,[])
+            with self.assertRaises(ledger.WorkspaceError):
+                ledger.period_report(db,state,period.model_copy(update=dict(operation=str(uuid4()))))
         self.assertEqual((edit.prior.reference, edit.prior.amount_usdc, edit.current.amount_usdc),
                          (legacy.reference, "2", "2.01"))
         for unclear in ([redeem(None, "Yes", "5")], [redeem(1, "Changed", "7")],
@@ -1362,6 +1432,145 @@ class InstalledOwner(TestCase):
             self.assertNotIn(row["session"],self.peer._windows)
             self.assertEqual(read("history",self.add(A),more=link).status_code,409)
 
+    def test_cash_period_separates_external_flows_and_rejects_an_unmarked_position(self):
+        from decimal import Decimal
+        from types import SimpleNamespace
+        from polysia import execution_statement as ledger
+        row = self.add(A)
+        end = int(datetime.now(UTC).timestamp())
+        state = ledger.Checkpoint(wallet=A,origin=row["operation"],snapshot=str(uuid4()),scan=str(uuid4()),
+            start=1,end=end,observed=datetime.now(UTC).isoformat(),cursor=None,visited=[],reason="terminal",
+            records=0,corrections=0)
+        def event(at,kind,amount):
+            return ledger.movement(SimpleNamespace(wallet=A,type=kind,timestamp=datetime.fromtimestamp(at,UTC),
+                transaction_hash="0x"+format(at,"064x"),amount=Decimal(amount)))
+        with connect() as db:
+            items=[event(end-1,"REWARD","2"),event(end-2,"DEPOSIT","10"),event(end-4,"DEPOSIT","100")]
+            ledger.apply_batch(db,ledger.Batch(state,items,[],False))
+            q=ledger.PeriodRequest(operation=row["operation"],snapshot=state.snapshot,start=end-2,end=end+1,search="")
+            def result(request=q, checkpoint=state):
+                report = ledger.period_report(db,checkpoint,request)
+                ledger.prepare_valuation(db,checkpoint,report,[])
+                return report
+            full=result()
+            self.assertEqual(full.cash.model_dump(),dict(basis="reported_cash_only",opening_usdc="100",
+                closing_usdc="112",external_usdc="10",change_usdc="12",income_usdc="2",opening_records=1))
+            self.assertIsNone(result(q.model_copy(update={"search":"REWARD"})).cash)
+            self.assertIsNone(result(checkpoint=state.model_copy(update={"reason":"interrupted"})).cash)
+            self.assertIsNone(ledger.period_report(db,state,q).cash)
+            missing=result(q.model_copy(update={"start":end-4}))
+            self.assertIsNone(missing.cash)
+            self.assertEqual(missing.records,3)
+            state.scan=str(uuid4())
+            ledger.apply_batch(db,ledger.Batch(state,[event(end-3,"SPLIT","1")],[],False))
+            changed=result(q.model_copy(update={"snapshot":state.snapshot}))
+            self.assertIsNone(changed.cash)
+            self.assertEqual(changed.totals,full.totals)
+
+    def test_open_inventory_needs_exact_marks_and_fee_inclusive_funding(self):
+        from contextlib import asynccontextmanager
+        from types import SimpleNamespace as Record
+        from polysia import public_sdk
+
+        wallet = "0xaa111111"+uuid4().hex
+        row = self.add(wallet)
+        subject = self.subject(row)
+        start = int(datetime.now(UTC).timestamp())-600
+        condition = "0x"+"7"*64
+        def event(at,kind,amount,**facts):
+            return Record(wallet=wallet,type=kind,timestamp=datetime.fromtimestamp(at,UTC),
+                          transaction_hash="0x"+format(at,"064x"),amount=Decimal(amount),**facts)
+        # 101 deposited, 10 principal and 1 already-paid fee. 90 cash + 10 marked.
+        purchases = [event(start-offset,"TRADE","5.5",asset_id="12",condition_id=condition,
+                           shares=Decimal(10),side="BUY",price=Decimal(".50")) for offset in (4,5)]
+        items = [event(start,"DEPOSIT","10"),*purchases,event(start-10,"DEPOSIT","101")]
+        def fill(i, purchase):
+            return Record(id=f"trade-{i}",taker_order_id=f"order-{i}",trader_side="TAKER",
+                          status="CONFIRMED",owner="fixture",maker_address=wallet,
+                          transaction_hash=purchase.transaction_hash,condition_id=condition,
+                          asset_id="12",side="BUY",size=purchase.shares,price=purchase.price,
+                          matched_at=purchase.timestamp,updated_at=purchase.timestamp,fee_rate_bps=None)
+        legs = []
+        position = Record(asset_id="12",condition_id=condition,wallet=wallet,status="OPEN",
+                          archived=False,redeemable=False,current_size=Decimal(20),
+                          total_size=Decimal(20),entry_cost_usdc=Decimal(10),entry_fees_usdc=Decimal(1))
+        def page(rows):
+            return Record(items=rows,limit_reached=False,has_more=False,next_cursor=None)
+        async def activity(**query):
+            self.assertEqual(query["user"],wallet)
+            yield page(items)
+        async def trades(_):
+            yield page(legs)
+        def pages(rows):
+            async def first_page():
+                return page(rows)
+            return Record(first_page=first_page)
+        def positions(**query):
+            self.assertEqual(query,dict(user=wallet,status="OPEN",include_archived=True,
+                                        page_size=100,full_history=True))
+            return pages([position])
+        calls = []
+        defect = None
+        def prices(*,asset_id,as_of):
+            self.assertEqual(asset_id,"12")
+            calls.append(as_of)
+            opening = as_of==start-1
+            if defect=="missing" and opening:
+                return pages([])
+            return pages([Record(timestamp=datetime.fromtimestamp(as_of-int(defect=="stale"),UTC),
+                                 price=Decimal(".50" if opening else ".60"),
+                                 resolution_seconds=60 if defect=="bucket" else 0)])
+        @asynccontextmanager
+        async def service(*args):
+            yield Record(list_activity=activity,list_positions=positions,list_price_history=prices)
+        with (patch.object(public_sdk,"public_client",service),patch.object(public_sdk,"account_reader",service),
+              patch.object(public_sdk,"trade_pages",trades),
+              patch.object(public_sdk.auth,"fetch_api_keys",return_value=["fixture"])):
+            snapshot = self.client.post("/api/account-section",json=dict(subject,section="history"))
+            self.assertEqual(snapshot.status_code,200)
+            window = snapshot.json()["activity_window"]
+            stop=int(datetime.fromisoformat(window["through"]).timestamp())+1
+            interval=dict(operation=row["operation"],snapshot=window["snapshot"],start=start,end=stop,search="")
+            def result(**change):
+                reply=self.client.post("/api/activity-period",json=dict(subject,interval={**interval,**change}))
+                self.assertEqual(reply.status_code,200)
+                return reply.json()["report"]
+            complete=result()
+            self.assertEqual(calls,[start-1,stop-1])
+            self.assertIsNone(complete.get("cash"))
+            valuation=complete["valuation"]
+            self.assertEqual([Decimal(valuation[key+"_usdc"]) for key in
+                              ("opening_cash","opening","closing_cash","closing","external","net")],
+                             [90,100,100,112,10,2])
+            self.assertEqual(valuation["holdings"][0]["entry_fees_usdc"],"1")
+            legs.extend(fill(i,item) for i,item in enumerate(purchases))
+            self.assertEqual(result()["valuation"],valuation)
+            calls.clear()
+            # Distinct signer IDs cannot both consume the first acquisition.
+            legs[1] = fill(1,purchases[0])
+            conflict = result()
+            self.assertIsNone(conflict.get("valuation"))
+            self.assertEqual(conflict["entries"],complete["entries"])
+            self.assertEqual(calls,[])
+            legs.pop()
+            self.assertEqual(result()["valuation"],valuation)
+            for defect in ("missing","bucket","stale"):
+                withheld=result()
+                self.assertIsNone(withheld.get("valuation"))
+                self.assertEqual(withheld["entries"],complete["entries"])
+            defect=None
+            position.entry_fees_usdc=Decimal(0)
+            self.assertIsNone(result().get("valuation"))
+            position.entry_fees_usdc=Decimal(1)
+            position.wallet=C
+            self.assertIsNone(result().get("valuation"))
+            position.wallet=wallet
+            calls.clear()
+            self.assertIsNone(result(search="deposit").get("valuation"))
+            self.assertIsNone(result(end=start+1).get("valuation"))
+            self.assertEqual(calls,[])
+            self.assertEqual(result()["valuation"],valuation)
+
     def test_wallet_checkpoint_survives_reentry_but_never_removal(self):
         from contextlib import asynccontextmanager
         from decimal import Decimal
@@ -1410,14 +1619,38 @@ class InstalledOwner(TestCase):
         self.assertEqual(second["activity_window"]["changes"][0]["prior"],first["movements"][0])
         request = dict(self.subject(replacement),section="history",
                        page=dict(snapshot=second["activity_window"]["snapshot"],index=0))
-        with patch.object(public_sdk.auth,"fetch_api_keys",return_value=["fixture"]) as keys:
-            page = self.client.post("/api/account-section",json=request)
-            keys.assert_awaited_once()
+        def reviewed_page(keys):
+            # The first page carries signer evidence. A public wallet checkpoint
+            # alone cannot authorize exporting the signer slice.
+            with (patch.object(public_sdk.auth,"fetch_api_keys",side_effect=keys) as permission,
+                  patch.object(public_sdk,"trade_pages",wraps=trades) as signer):
+                page = self.client.post("/api/account-section",json=request)
+                self.assertEqual(permission.await_count,len(keys))
+                self.assertEqual(signer.call_count,len(keys)-1)
+                return page
+        page = reviewed_page([["fixture"],["fixture"]])
         self.assertEqual(page.status_code,200)
+        self.assertTrue(page.json()["signer_covered"])
         self.assertEqual(page.json()["movements"],second["movements"])
+        interval = dict(operation=replacement["operation"],snapshot=second["activity_window"]["snapshot"],
+                        start=int(observed.timestamp())-1,end=int(observed.timestamp())+1,search="deposit")
+        def period(scope, **changes):
+            with (patch.object(public_sdk.auth,"fetch_api_keys",return_value=["fixture"]),
+                  patch.object(public_sdk,"account_reader",service),
+                  patch.object(public_sdk,"trade_pages",trades)):
+                return self.client.post("/api/activity-period",json=dict(
+                    self.subject(scope),interval={**interval,**changes}))
+        self.assertEqual(period(replacement,operation=row["operation"]).status_code,409)
+        self.assertEqual(period(replacement,snapshot=first["activity_window"]["snapshot"]).status_code,409)
+        fresh_period = period(replacement)
+        self.assertEqual(fresh_period.status_code,200)
+        report = fresh_period.json()["report"]
+        self.assertEqual(report["interval"],interval)
+        self.assertEqual((report["records"],report["corrections"]),(1,1))
+        self.assertEqual([r["event"]["amount_usdc"] for r in report["entries"]],["3.01","2.50"])
+        self.assertEqual(report["totals"][0]["amount_usdc"],"3.01")
         self.assertEqual(len(windows),2)
-        with patch.object(public_sdk.auth,"fetch_api_keys",return_value=[]):
-            revoked = self.client.post("/api/account-section",json=request)
+        revoked = reviewed_page([["fixture"],[]])
         self.assertEqual(revoked.status_code,409)
         self.assertNotIn("movements",revoked.json())
         self.assertNotIn(replacement["session"],self.peer._grants)
@@ -1425,7 +1658,15 @@ class InstalledOwner(TestCase):
         self.assertEqual(self.client.post("/api/account-section",json=request).status_code,409)
         self.assertEqual(self.change(replacement,"remove").status_code,200)
         self.assertEqual(self.client.post("/api/account-section",json=request).status_code,409)
-        self.assertEqual(statement(self.add(wallet))["activity_window"]["changes"],[])
+        successor = self.add(wallet)
+        clean = statement(successor)
+        self.assertEqual(clean["activity_window"]["changes"],[])
+        self.assertEqual(period(successor,operation=successor["operation"]).status_code,409)
+        request.update(self.subject(successor),page=dict(snapshot=clean["activity_window"]["snapshot"],index=0))
+        denied = reviewed_page([[]])
+        self.assertEqual(denied.status_code,409)
+        self.assertNotIn("movements",denied.json())
+        self.assertNotIn(successor["session"],self.peer._grants)
         self.assertEqual(windows[-1]["start"],1)
 
     def test_independent_funds_survive_timeout_only_after_renewed_scope_checks(self):
@@ -1854,7 +2095,10 @@ class InstalledOwner(TestCase):
                 return httpx.Response(200, json=dict(data=dict(proxy_wallet=A, value="2.4")))
             self.assertEqual(request.url.path, "/v2/positions")
             due = position("REDEEMABLE", "19")
-            items = {"OPEN":[position("OPEN", "17"), due], "REDEEMABLE":[due], "CLOSED":[]}
+            self.assertFalse({"filterType","filterAmount","sizeThreshold"} & set(request.url.params))
+            small = [dict(position("OPEN", str(n)), current_size=size, total_size=size)
+                     for n,size in enumerate(("0.099","0.1","0.101"),20)]
+            items = {"OPEN":[position("OPEN", "17"), due, *small], "REDEEMABLE":[due], "CLOSED":[]}
             return httpx.Response(200, json=dict(data=items[feed], pagination=dict(has_more=False, next_cursor=None)))
 
         factory = httpx.AsyncClient
@@ -1881,7 +2125,8 @@ class InstalledOwner(TestCase):
                 self.assertTrue(body["redeemable_covered"])
                 self.assertEqual(body["closed_covered"], failed != "CLOSED")
                 self.assertEqual([(r["asset"], r["state"]) for r in body["positions"]],
-                                 [("17","OPEN"), ("19","REDEEMABLE")])
+                                 [("17","OPEN"), ("20","OPEN"), ("21","OPEN"), ("22","OPEN"), ("19","REDEEMABLE")])
+                self.assertEqual([r["shares"] for r in body["positions"][1:4]],["0.099","0.1","0.101"])
                 self.assertEqual(body.get("portfolio_usdc"), None if failed == "value" else "2.4")
 
     def test_existing_permission_uses_get_only_through_the_installed_operation(self):

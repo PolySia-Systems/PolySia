@@ -23,8 +23,8 @@ export function Maintenance({ state: s }: { state: OperationsState }) {
   const terms = change ? change.id + change.target + (change.version ?? "") : ""
   if (review && (!allowed || review !== terms)) setReview("")
   return (
-    <section className="grid gap-4 border-t pt-5">
-      <h2>Updates and maintenance</h2>
+    <section className="grid gap-3 border-t pt-4">
+      <h2 className="text-base">Updates and maintenance</h2>
       {channel && !s.moved && !s.notice.error && (
         <p>
           Stable releases · {channel.status.replaceAll("_", " ")}
@@ -45,6 +45,28 @@ export function Maintenance({ state: s }: { state: OperationsState }) {
           Check release
         </Button>
       </div>
+      {channel && !s.moved && !s.notice.error && (
+        <div className="grid gap-1">
+          <Button
+            variant="outline"
+            disabled={
+              s.checkStable.isPending ||
+              s.notice.isFetching ||
+              !!(
+                change &&
+                !(
+                  ["verified", "rolled_back", "withdrawn"].includes(change.phase) ||
+                  (change.phase === "staged" && change.version)
+                )
+              )
+            }
+            onClick={() => void s.checkStable.run(undefined)}
+          >
+            Check stable releases now
+          </Button>
+          <p role="status">{s.discovery}</p>
+        </div>
+      )}
       {change && !s.moved && (
         <>
           <p>
@@ -62,8 +84,9 @@ export function Maintenance({ state: s }: { state: OperationsState }) {
               )}
               {change.holds.includes("execution") && (
                 <Alert>
-                  Maintenance held. Stop the order mandate in Accounts and reconcile outstanding
-                  orders and settlements. Stopping leaves holdings in place.
+                  Maintenance held. Review account custody, orders and settlements in Accounts. A
+                  stopped mandate cannot prove that external positions are safe. Keep supervision
+                  running until custody is verified.
                 </Alert>
               )}
               {allowed && (

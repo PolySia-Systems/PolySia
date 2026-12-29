@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { ListFilter, Star, X } from "lucide-react"
+import { SlidersHorizontal, Star, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
 import { Input } from "@/components/ui/input"
@@ -133,13 +133,13 @@ export function TraderFilters({
             variant="ghost"
             className={
               toolbar.field +
-              " before:border before:border-border before:bg-surface @max-[22rem]:px-0 @max-[22rem]:w-target @max-[22rem]:before:border-0 @max-[22rem]:before:bg-transparent " +
+              " before:border before:border-divider before:bg-surface @min-[57rem]:px-3 @max-[22rem]:px-0 @max-[22rem]:w-target @max-[22rem]:before:border-0 @max-[22rem]:before:bg-transparent " +
               (active.length ? "text-primary before:bg-picked" : "")
             }
           />
         }
       >
-        <ListFilter className="@min-[22rem]:@max-[36rem]:hidden" />{" "}
+        <SlidersHorizontal className="text-muted-foreground @min-[22rem]:@max-[36rem]:hidden" />{" "}
         <span className="@max-[22rem]:sr-only">
           {filter.starred && active.length === 1
             ? "Starred"

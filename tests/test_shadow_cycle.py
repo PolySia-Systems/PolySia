@@ -920,6 +920,19 @@ class ShadowCycle(unittest.TestCase):
         self.assertIsNone(settlement["period"]["decision_summary"]["follower_result_usd"])
         complete=report(run,export=True,dates=(day.isoformat(),tomorrow.isoformat()))["period"]
         self.assertEqual(Decimal(complete["decision_summary"]["follower_result_usd"]),Decimal("5.96"))
+        from polysia.shadow_period import interval_decisions
+        with foundation.connect() as db:
+            start,end = complete["start_ms"],complete["end_exclusive_ms"]
+            opening = dict(complete["opening"],cash_usd="100",allocated_usd="100")
+            closing = dict(complete["closing"],cash_usd="112",allocated_usd="110")
+            flows = dict(complete["activity"],cash_usd="12",allocated_usd="10")
+            def result(first,last,movements):
+                return interval_decisions(db,run,start,end,first,last,movements,
+                                          complete["cash_receipts"],START)["follower_result_usd"]
+            self.assertEqual(result(opening,closing,flows),"2")
+            self.assertIsNone(result(None,closing,flows))
+            self.assertIsNone(result(opening,closing,dict(flows,allocated_usd="9")))
+            self.assertEqual(flows["cash_usd"],"12")
         self.assertEqual(len(purchase["intents"]), 1)
         self.assertFalse(settlement["intents"])
         self.assertEqual(Decimal(purchase["period"]["closing_cash_usd"]), Decimal("15.96"))

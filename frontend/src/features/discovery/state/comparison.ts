@@ -2,7 +2,7 @@ import { useState, useMemo } from "react"
 import { instant } from "@/domain/instant"
 import { matchingDefinitions } from "@/domain/ranking"
 import { differenceText, trySignedScale } from "@/domain/amounts"
-import { evidenceSource, type Board, type Trader } from "../model/markets"
+import { evidenceSource, metrics, type Board, type Trader } from "../model/markets"
 export const comparisonLimit = 3
 type Picked = { row: Trader; board: Board }
 function compatible(a: Board, b: Board) {
@@ -95,6 +95,8 @@ export function assessComparison(selection: Selection, board: Board, blocked: bo
     const value = trySignedScale(row[metric])
     return value === undefined ? [] : [{ row, value }]
   })
+  const missing = picks.filter(({ row }) => row[metric] == null).length
+  const unsupported = picks.length - values.length - missing
   const reason =
     first.stale || board.stale || picks.some((p) => p.board.stale)
       ? "The data is stale. Refresh and reselect the traders."
@@ -105,7 +107,14 @@ export function assessComparison(selection: Selection, board: Board, blocked: bo
           : !shared || metric !== board.sort
             ? "Choose the same ranking and observation time."
             : values.length !== picks.length
-              ? "A value is unavailable or outside the supported precision."
+              ? [
+                  missing &&
+                    `${metrics[metric]} unavailable for ${missing} of ${picks.length} traders. Choose traders with a reported value.`,
+                  unsupported &&
+                    `${metrics[metric]} outside supported precision for ${unsupported} of ${picks.length} traders. No values were rounded to compare them.`,
+                ]
+                  .filter(Boolean)
+                  .join(" ")
               : null
   const basis = { first, clocks, sorts, shared, metric, reason }
   if (reason || picks.length < 2) return { ...basis, gap: null }

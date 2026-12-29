@@ -1,21 +1,250 @@
 import {
   accountSection,
+  activityPeriod,
   connections,
   orderAttention,
+  sendControl,
   changeConnection,
   connectAccount,
 } from "@/generated/api/sdk.gen"
 import type { AccountSectionData, Decision, Access } from "@/generated/api/types.gen"
 import { policy, ReadError, UnverifiedScope } from "@/platform/transport/client"
-import { instant, displayDeadline } from "@/domain/instant"
-import { scaled, sourceUnit } from "@/domain/amounts"
+import { snapshot } from "@/platform/transport/session"
+import { instant, displayDeadline, validFillClock } from "@/domain/instant"
+import { scaled, sourceUnit, signedScale } from "@/domain/amounts"
 
 export type { Access, Decision }
 export type Query = AccountSectionData["body"]
 
+// The installed owner authenticates the normalized database instance. Echoing a
+// foreign subject consistently across several endpoints does not prove that binding.
+function verifyInstallation(lifetime?: string) {
+  const session = snapshot()
+  if (session.active) verify(!!session.target && lifetime?.replaceAll("-", "") === session.target)
+}
+
+function verifyLegs(
+  trades: NonNullable<import("@/generated/api/types.gen").AccountSection["trades"]>
+) {
+  verify(new Set(trades.map((t) => JSON.stringify([t.trade, t.order]))).size === trades.length)
+  for (const leg of trades) {
+    if (leg.outside)
+      verify(
+        leg.outside === "resting_maker" &&
+          leg.role === "MAKER" &&
+          leg.state === "CONFIRMED" &&
+          leg.transaction &&
+          leg.condition &&
+          !leg.receipt
+      )
+    if (leg.receipt) {
+      verify(
+        leg.state === "CONFIRMED" &&
+          (leg.receipt.execution === "live" || leg.receipt.execution === "isolated") &&
+          leg.role === "TAKER" &&
+          (leg.side === "BUY" ||
+            (!!leg.receipt.run &&
+              !!leg.receipt.opening &&
+              leg.receipt.opening !== leg.receipt.intent)) &&
+          scaled(leg.receipt.fee) >= 0n
+      )
+    }
+    const start = instant(leg.matched),
+      finish = instant(leg.updated)
+    verify(start !== undefined && finish !== undefined && start <= finish)
+    verify(scaled(leg.shares) > 0n && scaled(leg.price) > 0n && scaled(leg.price) < sourceUnit)
+  }
+}
+
+export async function period(
+  body: import("@/generated/api/types.gen").PeriodSelection,
+  signal: AbortSignal,
+  row: Access
+) {
+  const started = performance.now()
+  verifyInstallation(body.lifetime)
+  const { data } = await activityPeriod({ ...policy(signal), body })
+  signal.throwIfAborted()
+  verifyInstallation(data.lifetime)
+  const report = data.report
+  const { interval, entries } = report
+  const observed = instant(report.observed),
+    verified = instant(data.verified_at),
+    expires = instant(row.expires)
+  const through = instant(report.through)
+  verify(
+    data.lifetime === body.lifetime &&
+      data.wallet === row.wallet &&
+      data.signer === row.signer &&
+      data.revision === row.revision &&
+      data.session === row.session &&
+      interval.operation === row.operation
+  )
+  verifyContent(
+    interval.snapshot === body.interval.snapshot &&
+      interval.start === body.interval.start &&
+      interval.end === body.interval.end &&
+      interval.search === body.interval.search &&
+      observed !== undefined &&
+      verified !== undefined &&
+      expires !== undefined &&
+      through !== undefined &&
+      through <= observed &&
+      BigInt(interval.end - 1) * 1000000000n <= through &&
+      report.complete === (report.reason === "terminal") &&
+      entries.length === report.records + report.corrections &&
+      report.totals.reduce((n, t) => n + t.records, 0) === report.records
+  )
+  const signer = instant(data.signer_observed)
+  verifyContent(signer !== undefined && signer <= verified && signer >= observed)
+  verifyLegs(data.trades)
+  const cash = report.cash
+  if (cash) {
+    verifyContent(
+      report.complete &&
+        !interval.search.trim() &&
+        data.signer_covered &&
+        !data.trades.length &&
+        cash.basis === "reported_cash_only" &&
+        cash.opening_records > 0 &&
+        scaled(cash.closing_usdc) - scaled(cash.opening_usdc) === signedScale(cash.change_usdc) &&
+        signedScale(cash.change_usdc) - signedScale(cash.external_usdc) === scaled(cash.income_usdc)
+    )
+  }
+  const valuation = report.valuation
+  if (valuation) {
+    const v = valuation
+    verifyContent(
+      !cash &&
+        report.complete &&
+        !report.corrections &&
+        !interval.search.trim() &&
+        data.signer_covered &&
+        data.trades.every((leg) => leg.state === "CONFIRMED" && leg.side === "BUY") &&
+        BigInt(interval.end - 1) * 1000000000n === through &&
+        v.basis === "unchanged_open_inventory" &&
+        v.opening_records > v.holdings.length &&
+        v.holdings.length > 0 &&
+        v.holdings.length <= 4 &&
+        new Set(v.holdings.map((h) => h.asset)).size === v.holdings.length
+    )
+    let opening = scaled(v.opening_cash_usdc) * sourceUnit
+    let closing = scaled(v.closing_cash_usdc) * sourceUnit
+    for (const h of v.holdings) {
+      const shares = scaled(h.shares)
+      verifyContent(
+        shares > 0n &&
+          scaled(h.entry_cost_usdc) > 0n &&
+          scaled(h.entry_fees_usdc) >= 0n &&
+          scaled(h.opening_price) <= sourceUnit &&
+          scaled(h.closing_price) <= sourceUnit
+      )
+      opening += shares * scaled(h.opening_price)
+      closing += shares * scaled(h.closing_price)
+    }
+    let external = 0n
+    let income = 0n
+    for (const { event } of entries) {
+      verifyContent(event.amount_usdc !== null && !event.side && !event.asset && !event.condition)
+      const amount = scaled(event.amount_usdc)
+      if (event.kind === "DEPOSIT") external += amount
+      else if (event.kind === "WITHDRAWAL") external -= amount
+      else income += amount
+    }
+    verifyContent(
+      external === signedScale(v.external_usdc) &&
+        income === scaled(v.income_usdc) &&
+        scaled(v.closing_cash_usdc) - scaled(v.opening_cash_usdc) === external + income &&
+        opening === scaled(v.opening_usdc) * sourceUnit &&
+        closing === scaled(v.closing_usdc) * sourceUnit &&
+        closing - opening === (external + signedScale(v.net_usdc)) * sourceUnit &&
+        signedScale(v.net_usdc) === income + signedScale(v.unrealized_change_usdc)
+    )
+  }
+  const versions = new Map<string, number>()
+  const totals = new Map<string, { records: number; amount: bigint | null }>()
+  for (const entry of entries) {
+    const stamp = instant(entry.event.occurred),
+      at = instant(entry.observed)
+    verifyContent(
+      stamp !== undefined &&
+        stamp >= BigInt(interval.start) * 1000000000n &&
+        stamp < BigInt(interval.end) * 1000000000n &&
+        at !== undefined &&
+        at <= observed
+    )
+    const { reference, kind, side, amount_usdc: amount } = entry.event
+    const newer = versions.get(reference)
+    verifyContent(
+      entry.current === (newer === undefined) &&
+        (newer === undefined || entry.version === newer - 1)
+    )
+    versions.set(reference, entry.version)
+    if (entry.current) {
+      const key = JSON.stringify([kind, side])
+      const total = totals.get(key) ?? { records: 0, amount: 0n }
+      total.records++
+      total.amount =
+        amount === null || total.amount === null ? null : total.amount + signedScale(amount)
+      totals.set(key, total)
+    }
+  }
+  for (const { kind, side, records, amount_usdc } of report.totals) {
+    const key = JSON.stringify([kind, side])
+    const total = totals.get(key)
+    verifyContent(
+      total &&
+        total.records === records &&
+        total.amount === (amount_usdc === null ? null : signedScale(amount_usdc))
+    )
+    totals.delete(key)
+  }
+  const until = displayDeadline(started, verified, expires, observed)
+  verifyContent(
+    versions.size === report.records &&
+      [...versions.values()].every((version) => version === 1) &&
+      !totals.size &&
+      performance.now() < until
+  )
+  return { data, until }
+}
+
+export async function readControl(signal: AbortSignal) {
+  const started = performance.now()
+  const { data } = await sendControl(policy(signal))
+  // Allow the longest Operations refresh (60 s) and one request timeout.
+  return { ...data, validUntil: started + 75000 }
+}
+
 export async function outstanding(signal: AbortSignal) {
+  const started = performance.now()
   const { data } = await orderAttention(policy(signal))
-  return data.pending
+  verifyInstallation(data.snapshot?.lifetime)
+  verify(!data.snapshot || data.pending === !!data.snapshot.priority)
+  const work = data.snapshot?.work ?? []
+  verify(new Set(work.map((row) => row.wallet)).size === work.length)
+  for (const row of work) {
+    verify(
+      row.status !== "current" ||
+        (row.through_ms !== null && row.strategies !== null && row.leaders !== null)
+    )
+    const sample = row.recent
+    if (sample)
+      verify(
+        validFillClock(sample) &&
+          Number.isFinite(Date.parse(sample.first)) &&
+          sample.accepted_us <= sample.terminal_us &&
+          (sample.count !== 1 || Number(sample.median_us) === sample.accepted_us) &&
+          Date.parse(sample.latest) >= Date.parse(sample.first) &&
+          sample.count >= 20 === (sample.p95_us !== null) &&
+          /^[0-9]+(?:[.]5)?$/.test(sample.median_us) &&
+          (sample.prior_dispatches !== null || sample.count === 1) &&
+          (sample.observation_ms === null || sample.observation_ms >= 0) &&
+          (sample.admission_ms === null ||
+            (sample.observation_ms !== null && sample.admission_ms >= sample.observation_ms))
+      )
+  }
+  return { ...data, validUntil: started + 30000 }
 }
 
 export async function connect(
@@ -74,9 +303,15 @@ export function scopeLost(error: unknown) {
 function verify(ok: unknown): asserts ok {
   if (!ok) throw new UnverifiedScope("Account evidence changed. Check access again.")
 }
+// A different report for the same verified owner invalidates the file,
+// without by itself revoking permission to view the account.
+function verifyContent(ok: unknown): asserts ok {
+  if (!ok) throw new ReadError("Statement changed. Review the current evidence.")
+}
 export async function offers(signal: AbortSignal) {
   const started = performance.now()
   const { data } = await connections(policy(signal))
+  verifyInstallation(data.lifetime)
   verify(new Set(data.accounts.map((a) => a.wallet)).size === data.accounts.length)
   if (data.outstanding || data.more_outstanding !== undefined) {
     verify(data.mode === "provider" && data.outstanding && data.more_outstanding !== undefined)
@@ -116,7 +351,9 @@ export async function decide(body: Decision) {
 }
 export async function section(query: Query, signal: AbortSignal, expires: string) {
   const started = performance.now()
+  verifyInstallation(query.lifetime)
   const { data } = await accountSection({ ...policy(signal), body: query })
+  verifyInstallation(data.lifetime)
   verify(
     data.wallet === query.wallet &&
       data.lifetime === query.lifetime &&
@@ -174,7 +411,6 @@ export async function section(query: Query, signal: AbortSignal, expires: string
     const { movements, trades, signer_covered } = data
     verify(data.section === "history" && movements && trades && signer_covered !== undefined)
     verify(new Set(movements.map((m) => m.reference)).size === movements.length)
-    verify(new Set(trades.map((t) => JSON.stringify([t.trade, t.order]))).size === trades.length)
     if (!data.activity_window)
       verify(
         !query.page && (data.history_count === null || movements.length === data.history_count)
@@ -207,33 +443,7 @@ export async function section(query: Query, signal: AbortSignal, expires: string
         )
       )
     }
-    for (const leg of trades) {
-      if (leg.outside)
-        verify(
-          leg.outside === "resting_maker" &&
-            leg.role === "MAKER" &&
-            leg.state === "CONFIRMED" &&
-            leg.transaction &&
-            leg.condition &&
-            !leg.receipt
-        )
-      if (leg.receipt) {
-        verify(
-          leg.state === "CONFIRMED" &&
-            (leg.receipt.execution === "live" || leg.receipt.execution === "isolated") &&
-            leg.role === "TAKER" &&
-            (leg.side === "BUY" ||
-              (!!leg.receipt.run &&
-                !!leg.receipt.opening &&
-                leg.receipt.opening !== leg.receipt.intent)) &&
-            scaled(leg.receipt.fee) >= 0n
-        )
-      }
-      const start = instant(leg.matched),
-        finish = instant(leg.updated)
-      verify(start !== undefined && finish !== undefined && start <= finish)
-      verify(scaled(leg.shares) > 0n && scaled(leg.price) > 0n && scaled(leg.price) < sourceUnit)
-    }
+    verifyLegs(trades)
   }
   if (
     data.positions ||
@@ -281,7 +491,8 @@ export async function section(query: Query, signal: AbortSignal, expires: string
         scaled(capacity.available) + scaled(capacity.unposted) + scaled(source.reserved) ===
           scaled(source.cash) &&
         scaled(capacity.debit_limit) <= scaled(capacity.available) &&
-        (capacity.instructions_left > 0 || scaled(capacity.debit_limit) === 0n) &&
+        ((capacity.instructions_left > 0 && capacity.restriction === "open") ||
+          scaled(capacity.debit_limit) === 0n) &&
         new Set(capacity.uncommitted_shares.map((r) => r.asset)).size ===
           capacity.uncommitted_shares.length &&
         capacity.uncommitted_shares.every((r) => scaled(r.shares) >= 0n)
@@ -364,6 +575,106 @@ export async function section(query: Query, signal: AbortSignal, expires: string
     )
   return { ...data, validUntil }
 }
+
+// Reopen just the reviewed page. Generated continuation tokens and verification
+// timestamps can change, while the statement, cutoff and attribution must agree.
+type Reading = Awaited<ReturnType<typeof section>>
+function evidence(reading: Reading, part: "funds" | "positions" | "trades" | "activity") {
+  const links = reading.next_pages?.map(({ feed, index }) => [feed, index])
+  if (part === "activity")
+    return [reading.coverage, reading.history_count, reading.activity_window, reading.movements]
+  if (part === "trades") return [reading.signer_covered, reading.trades, reading.reached_end, links]
+  if (part === "positions")
+    return [
+      reading.coverage,
+      reading.holdings,
+      reading.positions,
+      reading.closed_covered,
+      reading.redeemable_covered,
+      reading.portfolio_usdc,
+      reading.reached_end,
+      links,
+    ]
+  return [
+    reading.coverage,
+    reading.balance,
+    reading.source?.cash,
+    reading.source?.reserved,
+    reading.available,
+    reading.closed_only,
+    reading.allowances,
+    reading.order_limits,
+    reading.orders,
+    reading.sell_commitments,
+  ]
+}
+
+export async function pageEvidence(
+  installation: string,
+  row: Access,
+  current: Reading,
+  part: "positions" | "trades" | "activity",
+  cash: Reading | undefined,
+  attribution: Reading | undefined,
+  signal: AbortSignal
+) {
+  const { lifetime, wallet, revision, session } = current
+  const subject = { lifetime, wallet, revision, session }
+  verify(
+    lifetime === installation &&
+      row.operation &&
+      row.wallet === wallet &&
+      row.revision === revision &&
+      row.session === session &&
+      !row.paused &&
+      row.status === "readable"
+  )
+  const until: number[] = []
+  async function check(prior: Reading, kind: Parameters<typeof evidence>[1]) {
+    const { section: name, resumed, activity_window: window } = prior
+    verify(
+      prior.lifetime === lifetime &&
+        prior.session === session &&
+        prior.revision === revision &&
+        prior.wallet === wallet &&
+        prior.validUntil > performance.now()
+    )
+    const query: Query = { ...subject, section: name }
+    if (resumed) query.more = resumed
+    else if (window) query.page = { snapshot: window.snapshot, index: window.index }
+    const latest = await section(query, signal, row.expires)
+    signal.throwIfAborted()
+    verifyContent(JSON.stringify(evidence(latest, kind)) === JSON.stringify(evidence(prior, kind)))
+    until.push(prior.validUntil, latest.validUntil)
+  }
+  await check(current, part)
+  if (attribution) await check(attribution, "trades")
+  if (cash) await check(cash, "funds")
+  return { until: Math.min(...until) }
+}
+
+export function grantDeadline(
+  lifetime: string,
+  row: Access,
+  directory: Awaited<ReturnType<typeof offers>> | undefined
+) {
+  verify(directory)
+  const owner = directory.accounts.find((entry) => entry.wallet === row.wallet)
+  verify(
+    directory.mode === "provider" &&
+      directory.lifetime === lifetime &&
+      row.operation &&
+      owner?.status === "readable" &&
+      !owner.paused &&
+      owner.operation === row.operation &&
+      owner.session === row.session &&
+      owner.signer === row.signer &&
+      owner.revision === row.revision &&
+      owner.expires === row.expires
+  )
+  return owner.deadline
+}
+
 export function unsupported(error: unknown) {
   return (
     error instanceof ReadError &&

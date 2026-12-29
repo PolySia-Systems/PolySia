@@ -1,6 +1,7 @@
 """Enforce framing and map safe failures once for each matched operation."""
 
 import asyncio
+from contextlib import contextmanager
 from http import HTTPStatus
 import re
 from time import monotonic
@@ -215,6 +216,8 @@ class Operation(APIRoute):
                         response = PlainTextResponse("Page not found.", 404)
                     else:
                         response = problem(error.status_code, HTTPStatus(error.status_code).phrase)
+                        if error.status_code == 403 and getattr(request.state,"owner_denied",False):
+                            response.headers["X-PolySia-Installation"] = request.app.state.owner.installation
                 except RequestValidationError:
                     response = problem(400, "Check the request fields and values.")
                 except RunMissing, SharedAccountMissing:
@@ -241,6 +244,21 @@ class Operation(APIRoute):
                 return finish(response, started)
 
         return route
+
+
+@contextmanager
+def owner_commit(request, *, fresh=False):
+    """Serialize a short final commit with sign-out and protected host revocation."""
+    if request.app.state.installed:
+        from polysia.api.owner import locked
+        access = request.app.state.owner
+        with locked(access.directory, write=False):
+            if not access.verify(request.headers, fresh=fresh):
+                request.state.owner_denied = True
+                raise HTTPException(403)
+            yield
+    else:
+        yield
 
 
 def operation(identity, effect="read", *, limit=None, response_model=None, **extra):

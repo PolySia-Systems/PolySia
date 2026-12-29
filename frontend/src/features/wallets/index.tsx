@@ -1,4 +1,13 @@
-import { useOrderAttention } from "./state/use-wallets"
+import {
+  ChevronRight,
+  Eye,
+  Search,
+  ShieldCheck,
+  Wallet as WalletIcon,
+  RefreshCw,
+} from "lucide-react"
+import { PageHeading } from "@/workspace/page-tools"
+import { OrderWarning } from "@/workspace/overview"
 import { Connections } from "./ui/connections"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { isWalletAddress } from "@/domain/wallet"
@@ -22,24 +31,14 @@ import { useView, useWallets, type Wallet } from "./state/use-wallets"
 
 type State = ReturnType<typeof useWallets>
 
-function OrderWarning() {
-  const status = useOrderAttention()
-  if (status.isError || status.isPaused)
-    return <p role="status">Order status unavailable. Check account access before acting.</p>
-  if (status.data)
-    return (
-      <Alert>
-        An unresolved order may still fill, even after disconnection. Check account access to review
-        it before acting again.
-      </Alert>
-    )
-  return null
-}
 type ReturnToWatch = Browse & { visit: string; anchor?: string }
 type Props = ReturnToWatch & {
   active: boolean
   accountEntry?: boolean
-  reviewWallet?: string
+  tradingWallet: string | null
+  chooseWallet: (id: string | null) => void
+  priorityIntent?: string
+  reviewWallet: boolean
   resume: () => void
   build?: (p: Target) => void
 }
@@ -234,10 +233,13 @@ function Detail({
     s.research.data?.find((r) => r.visible && r.address === w.address && r.family === "predictions")
   const busy = s.blocked(w.address)
   return (
-    <section className="grid gap-4 min-w-0 content-start text-sm">
-      <h2>{w.label} · View only</h2>
+    <Card as="section" className="grid gap-3 p-4 @max-[24rem]:p-3 content-start text-sm">
+      <h2 className="flex items-center gap-2 text-base border-b pb-3">
+        <Eye className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+        {w.label} · View only
+      </h2>
       <WalletAddress address={w.address} />
-      <p>
+      <p className="text-caption text-muted-foreground tabular-nums">
         Watch {w.id} · revision {w.revision}
       </p>
       <Field>
@@ -319,7 +321,7 @@ function Detail({
             }))
         }
       />
-    </section>
+    </Card>
   )
 }
 
@@ -327,6 +329,9 @@ export default function Wallets({
   active,
   accountEntry,
   reviewWallet,
+  priorityIntent,
+  tradingWallet,
+  chooseWallet,
   resume,
   build,
   visit,
@@ -338,12 +343,10 @@ export default function Wallets({
   const [connecting, connect] = useState(false)
   const [adding, add] = useState(false)
   const [opened, markOpened] = useState<string>()
-  const [tradingWallet, chooseWallet] = useState<string | null>("")
-  if (active && (accountEntry || reviewWallet) && opened !== visit) {
+  if (active && (accountEntry || reviewWallet || priorityIntent) && opened !== visit) {
     markOpened(visit)
     connect(true)
     add(!!accountEntry && !reviewWallet)
-    if (reviewWallet) chooseWallet(reviewWallet)
   }
   const restored = directory?.watch
   const [choice, setChoice] = useState({ visit, watch: restored })
@@ -377,9 +380,9 @@ export default function Wallets({
       </WorkspaceNotice>
     ) : null
   return (
-    <div className="grid gap-4 wrap-anywhere">
+    <div className="grid gap-3 wrap-anywhere">
       <div className="flex flex-wrap gap-3 items-center justify-between">
-        <h1>Accounts</h1>
+        <PageHeading title="Accounts" />
         <div className="flex flex-wrap gap-2">
           {!connecting && (
             <Button
@@ -389,7 +392,7 @@ export default function Wallets({
                 connect(true)
               }}
             >
-              Connect Polymarket account
+              <WalletIcon aria-hidden /> Connect Polymarket account
             </Button>
           )}
           <Button
@@ -400,15 +403,32 @@ export default function Wallets({
               connect(!connecting)
             }}
           >
+            <ShieldCheck aria-hidden />
             {connecting ? "Hide account details" : "Check account access"}
           </Button>
         </div>
       </div>
       {!connecting && <OrderWarning />}
-      {connecting && <Connections wallet={tradingWallet} select={chooseWallet} adding={adding} />}
-      <h2 id="public-wallets" tabIndex={-1}>
-        Public wallets
-      </h2>
+      {connecting && (
+        <Connections
+          priorityIntent={priorityIntent}
+          wallet={tradingWallet}
+          select={chooseWallet}
+          adding={adding}
+        />
+      )}
+      <section className="flex items-center flex-wrap gap-x-5 gap-y-2 border-b @max-[40rem]:pb-3">
+        <h2
+          id="public-wallets"
+          tabIndex={-1}
+          className="flex gap-2 min-h-12 items-center text-sm tracking-tight text-primary border-b-2 border-primary"
+        >
+          <Eye aria-hidden className="size-4" /> Public wallets
+        </h2>
+        <p className="text-caption text-muted-foreground">
+          Watch a public address · Public holdings do not prove ownership or available cash.
+        </p>
+      </section>
       {rows &&
         edits
           .filter((e) => !ids.has(e.original.id))
@@ -420,10 +440,6 @@ export default function Wallets({
               </Button>
             </Alert>
           ))}
-      <p>
-        Watch a public address · Public holdings do not prove ownership or available cash. Watching
-        a wallet leaves research and simulations unchanged.
-      </p>
       {s.records.error && (
         <ReadFailure
           retained={!!rows}
@@ -471,27 +487,35 @@ export default function Wallets({
           </div>
         </section>
       ))}
-      <div className="grid gap-6 grid-cols-2 items-start @max-[52rem]:grid-cols-1">
-        <div className="grid gap-4 min-w-0 text-sm">
-          <h2 id="public-values" tabIndex={-1}>
-            Watching · {rows?.length ?? (s.records.error ? "Unavailable" : "Checking")}
-          </h2>
+      <div className="grid gap-6 grid-cols-[minmax(0,1.12fr)_minmax(0,1fr)] items-start @max-[52rem]:grid-cols-1">
+        <section className="grid gap-2 min-w-0 text-sm">
+          <div className="flex flex-wrap items-center justify-between gap-x-3 bg-muted px-3 min-h-target">
+            <h2
+              id="public-values"
+              tabIndex={-1}
+              className="py-2 text-caption tracking-normal font-medium text-muted-foreground tabular-nums"
+            >
+              Watching · {rows?.length ?? (s.records.error ? "Unavailable" : "Checking")}
+            </h2>
+            {!!rows?.length && !s.totals.error && (
+              <Button
+                variant="ghost"
+                className="text-primary px-1"
+                disabled={s.totals.isFetching}
+                onClick={() => (s.page ? s.totals.refetch({ cancelRefetch: false }) : s.setPage(1))}
+              >
+                <RefreshCw aria-hidden /> Check public values
+              </Button>
+            )}
+          </div>
           {!rows?.length && rows && !s.records.error && !s.records.isFetching && (
-            <Empty className="gap-2 border">
+            <Empty className="gap-2 px-2">
+              <Eye aria-hidden className="size-5 mb-1 text-muted-foreground" />
               <EmptyTitle>No watched wallets</EmptyTitle>
-              <EmptyDescription>
+              <EmptyDescription className="max-w-sm">
                 Paste a public address to verify a trading wallet, then choose a label and watch it.
               </EmptyDescription>
             </Empty>
-          )}
-          {!!rows?.length && !s.totals.error && (
-            <Button
-              variant="outline"
-              disabled={s.totals.isFetching}
-              onClick={() => (s.page ? s.totals.refetch({ cancelRefetch: false }) : s.setPage(1))}
-            >
-              Check public values
-            </Button>
           )}
           {s.totals.error && (
             <ReadFailure
@@ -515,8 +539,8 @@ export default function Wallets({
             <Alert>The valuation covers a different watch list. Check public values again.</Alert>
           )}
           {totals && (
-            <div className="grid gap-2">
-              <h3>
+            <div className="grid gap-2 rounded-control bg-surface border p-3 text-caption tabular-nums">
+              <h3 className="text-lg tracking-tight">
                 {totals.subtotal_usdc === null ? (
                   "No fresh valuation"
                 ) : (
@@ -557,7 +581,7 @@ export default function Wallets({
             <ToggleGroup
               aria-label="Watched wallets"
               orientation="vertical"
-              className="grid gap-3 w-full items-stretch bg-transparent p-0"
+              className="grid gap-0 w-full items-stretch rounded-none bg-transparent p-0 @container"
               value={id ? [id] : []}
               onValueChange={(keys) => {
                 if (keys[0]) select(keys[0])
@@ -566,12 +590,38 @@ export default function Wallets({
               {rows.map((w) => {
                 const value = s.reading?.values.get(w.id)
                 return (
-                  <ToggleGroupItem value={w.id} key={w.id} variant="record">
-                    <strong>{w.label}</strong>
-                    {s.edits[w.id] && <span>Unsaved label</span>}
-                    <span>{w.address}</span>
+                  <ToggleGroupItem
+                    value={w.id}
+                    key={w.id}
+                    variant="record"
+                    className="min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] gap-x-3 rounded-none bg-transparent border-x-0 border-t-0 last:border-b-0 hover:bg-surface hover:border-border px-3 py-2.5 focus-visible:-outline-offset-2 @max-[22rem]:grid-cols-1 @max-[22rem]:[&>*]:col-start-1"
+                  >
+                    <WalletIcon
+                      aria-hidden
+                      className="row-span-2 self-center text-muted-foreground"
+                    />
+                    <strong dir="auto" className="text-foreground font-semibold">
+                      {w.label}
+                    </strong>
+                    <ChevronRight
+                      className="row-span-2 self-center text-muted-foreground rtl:rotate-180"
+                      aria-hidden
+                    />
+                    <bdi dir="ltr" className="text-muted-foreground font-mono text-caption">
+                      {w.address}
+                    </bdi>
+                    {s.edits[w.id] && (
+                      <span className="col-start-2 text-warning">Unsaved label</span>
+                    )}
                     {value && (
-                      <span>
+                      <span
+                        className={
+                          "col-start-2 tabular-nums text-caption " +
+                          (value.status === "fresh"
+                            ? "text-foreground font-semibold"
+                            : "text-warning")
+                        }
+                      >
                         {value.status}{" "}
                         {"usdc" in value &&
                           formatDecimal(value.usdc) + " USDC · " + utc(value.observed_at)}
@@ -587,7 +637,7 @@ export default function Wallets({
               Watch a public address
             </Button>
           )}
-        </div>
+        </section>
         {item ? (
           <Detail
             key={visit + item.id + item.address + item.revision}
@@ -613,18 +663,25 @@ export default function Wallets({
             }}
           />
         ) : (
-          <Card as="section" className="grid gap-3 p-5 text-sm">
+          <Card
+            as="section"
+            className="grid gap-3 text-sm border-0 rounded-none! bg-transparent shadow-none @min-[52rem]:border-s @min-[52rem]:ps-6 @max-[52rem]:border-t @max-[52rem]:pt-3"
+          >
             {id && rows && (
               <p role="status" tabIndex={-1} id={anchor}>
                 This watch is no longer available. Choose a current wallet.
               </p>
             )}
-            <h2>Find a trading wallet</h2>
+            <h2 className="text-base flex items-center gap-2 min-h-target">
+              <Search aria-hidden className="size-4 text-primary" />
+              Find a trading wallet
+            </h2>
             <Field>
               <FieldLabel stacked>
                 Public signer or profile address
                 <Input
                   name="watch-address"
+                  spellCheck={false}
                   value={text}
                   autoComplete="off"
                   placeholder="0x…"
@@ -639,11 +696,15 @@ export default function Wallets({
               <p>Use a full 0x address. Profile links and names can be checked in Discovery.</p>
             )}
             <Button
+              className="justify-self-start"
               disabled={!valid || s.check.isPending}
               onClick={async () => show(await s.check.run(address))}
             >
               Verify public address
             </Button>
+            <p className="text-caption text-muted-foreground">
+              Watching a wallet grants no account access. Research and simulations stay unchanged.
+            </p>
             {s.check.error && <Alert>{s.check.error.message}</Alert>}
             {lookup && lookup.requested_address === address && (
               <>

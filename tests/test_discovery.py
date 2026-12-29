@@ -200,7 +200,34 @@ class PostgresTests(unittest.TestCase):
             self.assertEqual(store.update_settings({"period":"day", "revision":0}), {"period": "day", "revision": 1, "preferences":store.DEFAULT_PREFERENCES})
             with self.assertRaises(WorkspaceError):
                 store.update_settings({"period":"all","revision":0})
+            with patch.object(store, "saved_drafts", side_effect=ValueError("broken draft")):
+                with self.assertRaises(ValueError):
+                    store.workspace()
+                current = store.read_settings()
+                self.assertEqual(current["change"]["previous"]["period"], "week")
+                self.assertEqual(store.update_settings(dict(revision=1,period="day"))["revision"], 1)
+                command = str(uuid4())
+                patch_values = dict(revision=1,preferences={"operations_refresh":"reduced"})
+                store.update_settings(dict(patch_values,command=command))
+                for identity in (command,str(uuid4())):
+                    with self.assertRaises(WorkspaceError):
+                        store.update_settings(dict(patch_values,command=identity))
+                self.assertEqual(store.read_settings()["command"],command)
+                change = store.read_settings()["change"]
+                self.assertEqual(change["keys"], ["operations_refresh"])
+                self.assertEqual(change["earlier"]["period"],
+                                 dict(revision=1,changed_at=current["change"]["changed_at"]))
+                self.assertEqual(change["earlier"]["time_zone"],dict(revision=0,changed_at=None))
+                self.assertNotIn("operations_refresh",change["earlier"])
+                store.update_settings(dict(revision=2,preferences=change["previous"]["preferences"]))
+                recovered = store.read_settings()
+                self.assertEqual(recovered["preferences"]["operations_refresh"],"normal")
+                self.assertEqual(recovered["change"]["previous"]["command"],command)
+                self.assertEqual(recovered["change"]["previous"]["revision"],2)
+                self.assertNotIn("change", recovered["change"]["previous"])
+                self.assertEqual(recovered["change"]["earlier"],change["earlier"])
             workspace = store.workspace()
+            self.assertEqual({k:workspace[k] for k in recovered}, recovered)
             self.assertEqual(workspace["period"], "day")
             self.assertEqual([{k:s["evidence"][k] for k in first} for s in workspace["selections"]], [first])
             self.assertEqual(len(workspace["drafts"]), 1)

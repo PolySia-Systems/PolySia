@@ -1,13 +1,26 @@
+import { useCurrent } from "@/platform/workspace/use-directory"
 import { useLimits } from "./use-limits"
 import { useEffect, useRef, useState } from "react"
-import { useQuery } from "@tanstack/react-query"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useAction, refused } from "@/platform/workspace/action"
 import { nextAction, scanSeconds } from "@/domain/signals"
 import { readers } from "@/platform/workspace/readers"
-import { readiness, release, request, locationCheck, diagnostic } from "../data/status"
+import { readiness, historyQuery } from "@/platform/workspace/readiness"
+import { readControl } from "@/platform/workspace/connections"
+import {
+  changeControl,
+  discover,
+  hostDetails,
+  type SendCommand,
+  release,
+  request,
+  locationCheck,
+  diagnostic,
+} from "../data/status"
 import { transfer } from "../data/transfer"
 
-export function useOperations(active: boolean) {
+export function useOperations(active: boolean, reduced: boolean, installed: boolean) {
+  const interval = reduced ? 60000 : 30000
   const limits = useLimits(active)
   const [tick, update] = useState(() => performance.now())
   useEffect(() => {
@@ -27,15 +40,44 @@ export function useOperations(active: boolean) {
     ...shared,
     queryKey: ["health"],
     queryFn: ({ signal }) => readiness(signal),
-    refetchInterval: 30000,
+    refetchInterval: interval,
+  })
+  const control = useQuery({
+    ...shared,
+    enabled: active && installed,
+    queryKey: ["send-control"],
+    queryFn: ({ signal }) => readControl(signal),
+    refetchInterval: interval,
+  })
+  const current = useCurrent(control.data?.validUntil)
+  const client = useQueryClient()
+  useEffect(() => {
+    if (!active) void client.resetQueries({ queryKey: ["host-details"], exact: true })
+  }, [active, client])
+  const host = useQuery({
+    enabled: false,
+    queryKey: ["host-details"],
+    gcTime: 0,
+    queryFn: ({ signal }) => hostDetails(signal),
+    retry: false,
+  })
+  const history = useQuery({ ...historyQuery, enabled: false })
+  const [attempted, setAttempted] = useState<SendCommand>()
+  const protect = useAction(async (change: SendCommand) => {
+    setAttempted(change)
+    try {
+      await changeControl(change)
+    } finally {
+      await control.refetch()
+    }
   })
   const notice = useQuery({
     ...shared,
     queryKey: ["releaseStatus"],
     queryFn: ({ signal }) => release(signal),
-    refetchInterval: 30000,
+    refetchInterval: interval,
   })
-  const slots = useQuery({ ...readers, enabled: active, refetchInterval: 30000 })
+  const slots = useQuery({ ...readers, enabled: active, refetchInterval: interval })
   const geo = useQuery({
     ...shared,
     queryKey: ["restriction"],
@@ -73,6 +115,25 @@ export function useOperations(active: boolean) {
     age < geo.data.valid_seconds * 1000
   const [result, setResult] = useState("")
   const [attempt, identify] = useState<string>()
+  const [discovery, explain] = useState("")
+  const checkStable = useAction(async () => {
+    if (!(await sameInstallation())) {
+      explain("Installation unverified. No check requested.")
+      return
+    }
+    try {
+      const result = await discover()
+      explain(
+        result === "recent"
+          ? "Checked within the last minute."
+          : "Check requested. The host limits retries after a failure. Check the timestamp before deciding."
+      )
+    } catch {
+      explain("Check unconfirmed. Verify private access and the stable channel.")
+    } finally {
+      await notice.refetch()
+    }
+  })
   const submit = useAction(async (offer: Parameters<typeof request>[0]) => {
     identify(offer.id)
     setResult("Checking the reviewed installation…")
@@ -171,6 +232,12 @@ export function useOperations(active: boolean) {
     }
   })
   return {
+    control,
+    currentControl: current && !control.error && !control.isPaused ? control.data : undefined,
+    attempted,
+    protect,
+    host,
+    history,
     limits,
     health,
     notice,
@@ -186,6 +253,8 @@ export function useOperations(active: boolean) {
     moved,
     ready,
     submit,
+    checkStable,
+    discovery,
     result:
       !moved && notice.data && "id" in notice.data && notice.data.id === attempt
         ? result

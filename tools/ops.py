@@ -250,6 +250,77 @@ def start(project, port, view):
             "--wait", "--wait-timeout", "90", quiet=bool(view))
 
 
+def host_sample(project, port, target):
+    """Report one local kernel observation over the protected launcher path."""
+    from ipaddress import ip_address
+    from time import time
+    from workspace import preflight, require, small_file
+    services = {}
+    preflight(project, "prepare", port, observed=services)
+    app = services["app"]["Id"]
+    require(re.fullmatch("[a-f0-9]{32}", target) and
+            small_file(app, "/tmp/polysia-owner/installation") == target, "Wrong installation.")
+    facts = dict(installation=target, observed=int(time()), ipv4=None, ipv6=None,
+                 worker_revision=small_file(services["shadow-worker"]["Id"], "/app/polysia/release.txt"),
+                 disk_free=shutil.disk_usage(ROOT).free,
+                 uptime_seconds=int(float(Path("/proc/uptime").read_text().split()[0])),
+                 memory_available=next((int(line.split()[1])*1024 for line in
+                     Path("/proc/meminfo").read_text().splitlines() if line.startswith("MemAvailable:")), None))
+    for family in (4, 6):
+        # Do not probe a remote endpoint or guess among multiple default interfaces.
+        try:
+            def local(*args):
+                return json.loads(subprocess.check_output(["ip", "-j", "-"+str(family), *args],
+                                  timeout=2, stderr=subprocess.DEVNULL))
+            devices = {r["dev"] for r in local("route","show","default") if "dev" in r}
+            if len(devices) != 1:
+                continue
+            addresses = {ip_address(a["local"]) for row in local("address","show","dev",devices.pop())
+                         for a in row["addr_info"] if a.get("scope")=="global"
+                         and not any(a.get(k) for k in ("deprecated","tentative","temporary"))}
+            if len(addresses) == 1:
+                address = addresses.pop()
+                if address.version == family:
+                    facts["ipv"+str(family)] = str(address)
+        except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+            continue
+    subprocess.run(["docker","exec","-i",app,"python","-m","polysia.api.owner","observe"],
+                   input=json.dumps(facts).encode(), timeout=10, check=True)
+    from workspace import INSTALLATIONS
+    if os.getenv("SSH_CONNECTION") and ROOT.parent==INSTALLATIONS/project/"releases":
+        from release_update import Installation,write_json
+        site = Installation(project,int(port))
+        write_json(site.control/"return.json",
+                   dict(installation=target,revision=ROOT.name,checked=int(time())),0o600)
+
+
+def return_to_installation(project, port, target):
+    """Called under the project claim. Only a previously enrolled Shadow stack may start."""
+    from workspace import preflight, require, small_file, docker
+
+    services = {}
+    preflight(project, "start", port, observed=services)
+    require(re.fullmatch("[a-f0-9]{32}", target) and set(services) == {"db", "app", "shadow-worker"},
+            "Use the original installation shortcut or check the matching release on the host.")
+    app, worker, db = (services[key] for key in ("app", "shadow-worker", "db"))
+    require(small_file(app["Id"], "/tmp/polysia-owner/installation") == target,
+            "The saved installation differs. Check the original host before starting.")
+    require(not app["State"]["Running"] and all(not any(s["State"].get(k)
+            for k in ("Paused", "Restarting", "Dead")) for s in services.values()),
+            "Check the running services and recovery status. No restart requested.")
+    if not db["State"]["Running"]:
+        require(not worker["State"]["Running"], "Inspect the running worker before recovery.")
+        compose(project, "up", "-d", "--no-recreate", "--wait", "--wait-timeout", "90", "db")
+    def verify_database():
+        actual = docker("exec", "--user", "postgres", db["Id"], "psql", "-XqAt",
+                        "-v", "ON_ERROR_STOP=1", "-d", "polysia", "-c",
+                        "SELECT replace(instance_id::text,'-','') FROM public.schema_metadata")
+        require(actual == target, "Database identity differs. Keep the app stopped and inspect recovery.")
+    verify_database()
+    start(project, port, None)
+    verify_database()
+
+
 def verify_install(project, port, revision, state=None):
     from workspace import preflight
     if state is None:
@@ -282,6 +353,76 @@ def inspect_services(project):
     return f"From this release directory run docker compose --project-name {project} ps --all."
 
 
+@contextmanager
+def maintenance_window(services):
+    """Use the same nonblocking exclusion as the updater and every workspace operation."""
+    import fcntl
+    from workspace import require
+    state = next((Path(m["Source"]) for m in services["app"]["Mounts"]
+                  if m["Destination"]=="/run/polysia-update/state"),None)
+    require(state and state.is_absolute() and state.resolve()==state, "Cannot verify the maintenance volume.")
+    fd = os.open(state,os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        try:
+            fcntl.flock(fd,fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise InstallError("Work is still in progress. Inspect obligations and review again.") from None
+        require(not os.path.lexists(state/"workspace-hold.json"), "Check maintenance before stopping.")
+        yield
+    finally:
+        os.close(fd)
+
+
+def review_stop(project, port, confirmation, view):
+    """Review is read only. Halt must already be effective, even when leaving the review."""
+    from hashlib import sha256
+    from release_update import QUIET
+    from workspace import preflight, require, docker
+    services = {}
+    preflight(project, "prepare", port, observed=services)
+    require(nontrading_status(status(project, port, operational=True)),
+            "Return to the verified Shadow profile before stopping the workspace.")
+    # A local settlement alone does not establish external custody or a safe handover.
+    query = f"""SELECT replace(instance_id::text,'-',''),send_revision,
+        (SELECT coalesce(max(seq),0) FROM execution_events),
+        (SELECT coalesce(max(version),0) FROM account_history)
+        FROM schema_metadata WHERE send_state='halted' AND ({QUIET})"""
+
+    def review():
+        row = docker("exec", "--user", "nobody", services["db"]["Id"], "psql", "-XqAt",
+                     "-v", "ON_ERROR_STOP=1", "-d", "polysia", "-c", query)
+        require(re.fullmatch(r"[a-f0-9]{32}([|][0-9]+){3}", row),
+                "Keep services running. Halt Live in Operations, pause supervision and reconcile "
+                "all activity. Account custody without a verified handover blocks shutdown.")
+        scope = [project, port, row, *(services[k]["Id"] for k in ("app","shadow-worker","db"))]
+        return row[:32], sha256(json.dumps(scope).encode()).hexdigest()[:24]
+
+    target, token = review()
+    if not confirmation:
+        present("Review", f"{project} | installation {target} | Live halted. Stopping ends app, worker "
+                f"supervision and database access. Data stays here. To proceed run python3 tools/ops.py "
+                f"stop --confirm {token}. Leaving keeps services running and Live halted.")
+        return False
+    require(confirmation == token, "Shutdown review changed. Review again. No stop requested.")
+    with maintenance_window(services):
+        require(review()==(target,token),"Shutdown review changed. Services remain running.")
+        try:
+            compose(project, "stop", "app", "shadow-worker", quiet=bool(view))
+            require(review()==(target,token),"Shutdown review changed after interruption.")
+        except (InstallError,subprocess.SubprocessError,OSError) as exc:
+            # Only the original nontrading pair may be recovered on the original held database.
+            same = docker("exec","--user","nobody",services["db"]["Id"],"psql","-XqAt",
+                          "-d","polysia","-c","SELECT replace(instance_id::text,'-','') FROM schema_metadata WHERE send_state='halted'")
+            require(same==target,"Keep the workspace held. Verify database identity before independent Start.")
+            docker("start",services["app"]["Id"],services["shadow-worker"]["Id"])
+            raise InstallError("Shutdown interrupted. Original services restarted under Halt. Verify status.") from exc
+        compose(project, "stop", "db", quiet=bool(view))
+    for service in services.values():
+        require(docker("inspect", "-f", "{{.State.Status}}", service["Id"]) == "exited",
+                "Stop unverified. Inspect the remaining service before starting.")
+    return True
+
+
 def returning_command(args, project, port):
     view = terminal(project)
     repair = inspect_services(project)
@@ -307,16 +448,18 @@ def returning_command(args, project, port):
             setup(project, view)
             title, action = "Storage initialized", "Run python3 tools/ops.py start."
         elif args.action == "stop":
-            with phase(view, "Stop workspace services"):
-                from workspace import preflight
-                preflight(project, "stop", port)
-                compose(project, "stop", quiet=bool(view))
+            with phase(view, "Check shutdown and retained hold"):
+                if not review_stop(project, port, args.confirm, view):
+                    return
             title, action = "Workspace stopped", "Resume with python3 tools/ops.py start."
             facts.append(("Storage", "Database volume retained"))
         else:
             with phase(view, "Start services and wait for readiness"):
                 revision = check_install(project, port)
-                start(project, port, view)
+                if getattr(args, "installation", None) is not None:
+                    return_to_installation(project, port, args.installation)
+                else:
+                    start(project, port, view)
             with phase(view, "Read workspace identity and protection"):
                 state = status(project, port)
                 if not state["ready"]:
@@ -459,8 +602,22 @@ def select_profile(project,port,arguments):
         preflight(project,"profile",port)
     env = dict(os.environ,POLYSIA_EXECUTION_MODE=mode,POLYSIA_LIVE_ENABLED=str(live).lower(),
                POLYSIA_LIVE_BINDING=binding)
-    # A failed switch must not leave the previous writer serving old sessions.
-    compose(project,"stop","shadow-worker")
+    # Emergency recovery of an already stopped pair never boots its old writer.
+    if any(services[k]["State"]["Running"] for k in ("app","shadow-worker")):
+        from release_update import QUIET
+        from workspace import docker,require
+        if not live and all("POLYSIA_LIVE_ENABLED=false" in services[k]["Config"]["Env"]
+                            and services[k]["State"]["Running"] for k in ("app","shadow-worker")):
+            present("Profile","Shadow is already selected. No services were restarted.")
+            return 0
+        with maintenance_window(services):
+            safe = docker("exec","--user","nobody",services["db"]["Id"],"psql","-XqAt","-v",
+                          "ON_ERROR_STOP=1","-d","polysia","-c",
+                          QUIET+" AND (SELECT send_state FROM schema_metadata)='halted'")
+            require(safe=="t","Halt Live and verify supervision, custody and obligations before changing profile.")
+            compose(project,"stop","shadow-worker","app")
+    else:
+        compose(project,"stop","shadow-worker")
     subprocess.run([*compose_args(project,ROOT),"up","-d","--wait","--no-deps","--no-build",
                     "--pull","never","--force-recreate","app","shadow-worker"],
                    cwd=ROOT,env=env,timeout=180,check=True)
@@ -487,8 +644,17 @@ def main():
         if name == "install":
             command.add_argument("--stable", action="store_true",
                 help="Enable host-managed stable discovery on the selected root-controlled systemd installation.")
+        if name == "stop":
+            command.add_argument("--confirm", help="Confirm the installation and hold from this stop review.")
+        if name == "start":
+            command.add_argument("--installation", help="Require the saved private shortcut identity before starting.")
         if name == "status":
             command.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
+    alerts = sub.add_parser("alerts", help="Manage one private Telegram destination on the protected host.")
+    alerts.add_argument("operation", choices=("status","enroll","check","ack","off"))
+    alerts.add_argument("--reference", help="Acknowledge this incident without clearing its cause.")
+    observe = sub.add_parser("observe", help="Refresh private host details for the named installation.")
+    observe.add_argument("installation")
     monitoring = sub.add_parser("monitoring", help="Operate the private Grafana companion.")
     owner = sub.add_parser("owner", help="Issue a one-time sign-in code or revoke workspace sessions.")
     owner.add_argument("operation", choices=("issue", "revoke"))
@@ -512,6 +678,9 @@ def main():
         parser.error("Remove execution mode overrides and keep POLYSIA_LIVE_ENABLED=false.")
 
     # The separately installed updater imports status from this file alone.
+    if args.action == "alerts":
+        import alerts as notifications
+        return notifications.run(project, port, args)
     if args.action == "status":
         return dispatch(args, project, port)
     if args.action == "install" and args.stable:
@@ -553,6 +722,9 @@ def dispatch(args, project, port):
                     for label, value in evidence:
                         print(f"{label}  {value}")
             return int(not state["ready"])
+        case "observe":
+            host_sample(project, port, args.installation)
+            present("OK", "Host observation refreshed. Inspect Operations privately.")
         case "owner":
             from workspace import preflight
             preflight(project, "owner", port)

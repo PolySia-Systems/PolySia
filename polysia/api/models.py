@@ -8,6 +8,7 @@ from pydantic import Field, StringConstraints, field_validator
 from polysia.api.query_types import AddressQuery
 from polysia.discovery_measures import Evidence, Measures
 from polysia.discovery_capture import Automatic, ComparisonPanel
+from polysia.discovery_copy import ArrivalSample
 from polysia.discovery_review import DecisionLink, Later, Publication, Suggestion
 from polysia.search_contract import ATTEMPTS_PER_CHECK, METHOD, MAX_ATTEMPTS, MAX_CYCLES, MAX_MINUTES
 from polysia.pricing import MAX_DELAY_MS, MAX_INTENTS
@@ -531,7 +532,11 @@ class Selection(SelectionReceipt):
     first_budget_review: BudgetEvidence = None
 
 
+RefreshRate = Literal["normal", "reduced"]
+
+
 class Preferences(Allocation):
+    operations_refresh: RefreshRate = "normal"
     discovery_layout: DiscoveryLayout = None
     appearance: Appearance
     table_spacing: TableSpacing
@@ -539,6 +544,7 @@ class Preferences(Allocation):
 
 
 class PreferenceChanges(Strict):
+    operations_refresh: RefreshRate = choice("Operations refresh interval", "Unchanged", owner="Settings")
     discovery_layout: DiscoveryLayout = choice("research columns", "Unchanged", owner="Settings")
     budget_usd: Money = choice("USD per strategy", "Unchanged", owner="Settings", timing="New draft defaults after save")
     entry_usd: Money = choice("USD per entry including costs", "Unchanged", owner="Settings", timing="New draft defaults after save")
@@ -549,12 +555,14 @@ class PreferenceChanges(Strict):
 
 
 class ChangePeriod(Strict):
+    command: Identifier = None
     revision: Revision
     period: Period = choice("ranking window", owner="Settings")
     preferences: PreferenceChanges = None
 
 
 class ChangePreferences(Strict):
+    command: Identifier = None
     revision: Revision
     preferences: PreferenceChanges
 
@@ -563,12 +571,30 @@ UpdateSettings = ChangePeriod | ChangePreferences
 
 
 class Settings(Strict):
+    command: Identifier = None
     period: Period
     revision: Annotated[int, Field(ge=0, le=2147483647)]
     preferences: Preferences
 
 
-class Workspace(Settings):
+class SettingOrigin(Strict):
+    revision: Annotated[int, Field(ge=0, le=2147483647)]
+    changed_at: Instant | None
+
+
+class SettingsChange(Strict):
+    earlier: dict[str, SettingOrigin] = Field(default_factory=dict)
+    command: Identifier = None
+    previous: Settings
+    changed_at: str
+    keys: list[str]
+
+
+class SettingsRead(Settings):
+    change: SettingsChange = None
+
+
+class Workspace(SettingsRead):
     selections: list[Selection]
     drafts: list[PersistedDraft]
     linked_runs: list[LinkedRun]
@@ -673,6 +699,7 @@ class HistoricalTiming(Strict):
     unknown: TapeCount
     unlinked: TapeCount
     expired_on_arrival: TapeCount
+    arrivals: ArrivalSample | None = None
 
 
 class Preview(Strict):

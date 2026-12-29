@@ -3,6 +3,7 @@ import { useState } from "react"
 import { workspaceQuery, type ResearchWorkspace, type Selection } from "@/platform/workspace/query"
 import { useRecord } from "@/platform/workspace/use-record"
 import { usePublicText } from "@/platform/workspace/action"
+export { usePublicText as useFilterText } from "@/platform/workspace/action"
 import { compareSaved, updateBookmark, type Bookmark } from "../data/records"
 const selections = (w: ResearchWorkspace) => w.selections
 export function useSaved() {
@@ -20,7 +21,7 @@ export function useBookmark(record: Selection) {
       const saved = w.selections.find(
         (r) => r.address === record.address && r.family === record.family
       )
-      return saved && fields(saved)
+      return { current: saved && fields(saved) }
     }
   )
   const [show, setShow] = useState(false)

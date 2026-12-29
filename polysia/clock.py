@@ -1,6 +1,7 @@
 """Wall clock and UTC date bounds. Database and monotonic clocks remain local."""
 
 from datetime import UTC, date, datetime, time, timedelta
+from decimal import Decimal
 import re
 from time import time_ns
 
@@ -9,6 +10,15 @@ DAY = 86_400_000
 
 def now_ms():
     return time_ns() // 1_000_000
+
+
+def duration_statistics(delays):
+    """Use one caller-defined unit per cohort and nearest rank for p95."""
+    rows = sorted(value for value in delays if type(value) is int and value >= 0)
+    n = len(rows)
+    if n:
+        middle = Decimal(rows[(n - 1) // 2] + rows[n // 2]) / 2
+        return n, format(middle, "f"), rows[n - n // 20 - 1] if n >= 20 else None
 
 
 def bounds(first, last):

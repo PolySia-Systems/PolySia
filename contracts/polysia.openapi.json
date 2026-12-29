@@ -636,6 +636,117 @@
         "title": "AccountSection",
         "type": "object"
       },
+      "AccountWork": {
+        "additionalProperties": false,
+        "properties": {
+          "last_signal_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Signal Ms"
+          },
+          "leaders": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Leaders"
+          },
+          "mode": {
+            "enum": [
+              "live",
+              "isolated"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "operation": {
+            "format": "uuid",
+            "title": "Operation",
+            "type": "string"
+          },
+          "recent": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CopySample"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "revision": {
+            "exclusiveMaximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "stopped",
+              "paused",
+              "unverified",
+              "manual",
+              "current",
+              "interrupted",
+              "pending",
+              "gap"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "strategies": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strategies"
+          },
+          "through_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Through Ms"
+          },
+          "wallet": {
+            "pattern": "^0x[0-9a-fA-F]{40}$",
+            "title": "Wallet",
+            "type": "string"
+          }
+        },
+        "required": [
+          "wallet",
+          "operation",
+          "revision",
+          "mode",
+          "status",
+          "strategies",
+          "leaders",
+          "through_ms",
+          "last_signal_ms",
+          "recent"
+        ],
+        "title": "AccountWork",
+        "type": "object"
+      },
       "Accounts": {
         "additionalProperties": false,
         "properties": {
@@ -724,6 +835,196 @@
           "revision"
         ],
         "title": "Activation",
+        "type": "object"
+      },
+      "ActivityPeriod": {
+        "additionalProperties": false,
+        "properties": {
+          "cash": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CashPeriod"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "complete": {
+            "title": "Complete",
+            "type": "boolean"
+          },
+          "corrections": {
+            "title": "Corrections",
+            "type": "integer"
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/PeriodEntry"
+            },
+            "maxItems": 512,
+            "title": "Entries",
+            "type": "array"
+          },
+          "interval": {
+            "$ref": "#/components/schemas/PeriodRequest"
+          },
+          "observed": {
+            "format": "date-time",
+            "title": "Observed",
+            "type": "string"
+          },
+          "reason": {
+            "enum": [
+              "terminal",
+              "continuing",
+              "interrupted",
+              "ambiguous",
+              "capacity"
+            ],
+            "title": "Reason",
+            "type": "string"
+          },
+          "records": {
+            "title": "Records",
+            "type": "integer"
+          },
+          "through": {
+            "format": "date-time",
+            "title": "Through",
+            "type": "string"
+          },
+          "totals": {
+            "items": {
+              "$ref": "#/components/schemas/ActivityTotal"
+            },
+            "title": "Totals",
+            "type": "array"
+          },
+          "valuation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MarkedPeriod"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "interval",
+          "through",
+          "observed",
+          "reason",
+          "complete",
+          "records",
+          "corrections",
+          "entries",
+          "totals"
+        ],
+        "title": "ActivityPeriod",
+        "type": "object"
+      },
+      "ActivityTotal": {
+        "additionalProperties": false,
+        "properties": {
+          "amount_usdc": {
+            "anyOf": [
+              {
+                "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount Usdc"
+          },
+          "kind": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Kind",
+            "type": "string"
+          },
+          "records": {
+            "title": "Records",
+            "type": "integer"
+          },
+          "side": {
+            "anyOf": [
+              {
+                "enum": [
+                  "BUY",
+                  "SELL"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Side"
+          }
+        },
+        "required": [
+          "kind",
+          "side",
+          "records",
+          "amount_usdc"
+        ],
+        "title": "ActivityTotal",
+        "type": "object"
+      },
+      "AlertStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "destination": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]{3}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Destination"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/Incident"
+            },
+            "maxItems": 7,
+            "title": "Events",
+            "type": "array"
+          },
+          "mode": {
+            "enum": [
+              "off",
+              "enabled",
+              "unverified"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "observed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observed"
+          }
+        },
+        "required": [
+          "mode",
+          "events"
+        ],
+        "title": "AlertStatus",
         "type": "object"
       },
       "Allocation": {
@@ -1162,6 +1463,36 @@
         "title": "AppliedSearch",
         "type": "object"
       },
+      "ArrivalSample": {
+        "additionalProperties": false,
+        "properties": {
+          "count": {
+            "$ref": "#/components/schemas/Count"
+          },
+          "median_ms": {
+            "title": "Median Ms",
+            "type": "string"
+          },
+          "p95_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P95 Ms"
+          }
+        },
+        "required": [
+          "count",
+          "median_ms",
+          "p95_ms"
+        ],
+        "title": "ArrivalSample",
+        "type": "object"
+      },
       "AskOnlyBook": {
         "additionalProperties": false,
         "description": "Snapshot with only an ask.",
@@ -1320,6 +1651,71 @@
           "projection"
         ],
         "title": "AssessedWallet",
+        "type": "object"
+      },
+      "AttentionSnapshot": {
+        "additionalProperties": false,
+        "properties": {
+          "blocked": {
+            "title": "Blocked",
+            "type": "integer"
+          },
+          "connections": {
+            "title": "Connections",
+            "type": "integer"
+          },
+          "lifetime": {
+            "format": "uuid",
+            "title": "Lifetime",
+            "type": "string"
+          },
+          "observed": {
+            "format": "date-time",
+            "title": "Observed",
+            "type": "string"
+          },
+          "priority": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Outstanding"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "restriction": {
+            "enum": [
+              "open",
+              "entries_paused",
+              "halted"
+            ],
+            "title": "Restriction",
+            "type": "string"
+          },
+          "supervised": {
+            "title": "Supervised",
+            "type": "integer"
+          },
+          "work": {
+            "items": {
+              "$ref": "#/components/schemas/AccountWork"
+            },
+            "maxItems": 16,
+            "title": "Work",
+            "type": "array"
+          }
+        },
+        "required": [
+          "lifetime",
+          "observed",
+          "restriction",
+          "connections",
+          "blocked",
+          "supervised",
+          "priority"
+        ],
+        "title": "AttentionSnapshot",
         "type": "object"
       },
       "BidOnlyBook": {
@@ -1886,9 +2282,65 @@
         "title": "CapturedResearch",
         "type": "object"
       },
+      "CashPeriod": {
+        "additionalProperties": false,
+        "description": "Only cash movements in a terminal, bounded provider ledger without inventory events.",
+        "properties": {
+          "basis": {
+            "const": "reported_cash_only",
+            "title": "Basis",
+            "type": "string"
+          },
+          "change_usdc": {
+            "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+            "title": "Change Usdc",
+            "type": "string"
+          },
+          "closing_usdc": {
+            "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+            "title": "Closing Usdc",
+            "type": "string"
+          },
+          "external_usdc": {
+            "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+            "title": "External Usdc",
+            "type": "string"
+          },
+          "income_usdc": {
+            "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+            "title": "Income Usdc",
+            "type": "string"
+          },
+          "opening_records": {
+            "title": "Opening Records",
+            "type": "integer"
+          },
+          "opening_usdc": {
+            "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+            "title": "Opening Usdc",
+            "type": "string"
+          }
+        },
+        "required": [
+          "basis",
+          "opening_usdc",
+          "closing_usdc",
+          "external_usdc",
+          "change_usdc",
+          "income_usdc",
+          "opening_records"
+        ],
+        "title": "CashPeriod",
+        "type": "object"
+      },
       "ChangePeriod": {
         "additionalProperties": false,
         "properties": {
+          "command": {
+            "format": "uuid",
+            "title": "Command",
+            "type": "string"
+          },
           "period": {
             "enum": [
               "day",
@@ -1928,6 +2380,11 @@
       "ChangePreferences": {
         "additionalProperties": false,
         "properties": {
+          "command": {
+            "format": "uuid",
+            "title": "Command",
+            "type": "string"
+          },
           "preferences": {
             "$ref": "#/components/schemas/PreferenceChanges"
           },
@@ -1986,6 +2443,37 @@
           "generation"
         ],
         "title": "ChangeSearch",
+        "type": "object"
+      },
+      "ChangeSendControl": {
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "format": "uuid",
+            "title": "Command",
+            "type": "string"
+          },
+          "revision": {
+            "minimum": 0.0,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "state": {
+            "enum": [
+              "open",
+              "entries_paused",
+              "halted"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "revision",
+          "command"
+        ],
+        "title": "ChangeSendControl",
         "type": "object"
       },
       "Channel": {
@@ -3196,6 +3684,138 @@
           "clock"
         ],
         "title": "CopyRules",
+        "type": "object"
+      },
+      "CopySample": {
+        "additionalProperties": false,
+        "properties": {
+          "accepted_us": {
+            "minimum": 0.0,
+            "title": "Accepted Us",
+            "type": "integer"
+          },
+          "admission_ms": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Admission Ms"
+          },
+          "asset": {
+            "pattern": "^[0-9]{1,78}$",
+            "title": "Asset",
+            "type": "string"
+          },
+          "checks_us": {
+            "minimum": 0.0,
+            "title": "Checks Us",
+            "type": "integer"
+          },
+          "count": {
+            "maximum": 256.0,
+            "minimum": 1.0,
+            "title": "Count",
+            "type": "integer"
+          },
+          "fill_callbacks": {
+            "$ref": "#/components/schemas/FillCallbacks"
+          },
+          "first": {
+            "format": "date-time",
+            "title": "First",
+            "type": "string"
+          },
+          "intent": {
+            "format": "uuid",
+            "title": "Intent",
+            "type": "string"
+          },
+          "latest": {
+            "format": "date-time",
+            "title": "Latest",
+            "type": "string"
+          },
+          "leader": {
+            "pattern": "^0x[0-9a-fA-F]{40}$",
+            "title": "Leader",
+            "type": "string"
+          },
+          "median_us": {
+            "title": "Median Us",
+            "type": "string"
+          },
+          "observation_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observation Ms"
+          },
+          "p95_us": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P95 Us"
+          },
+          "prior_dispatches": {
+            "anyOf": [
+              {
+                "maximum": 255.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prior Dispatches"
+          },
+          "side": {
+            "enum": [
+              "BUY",
+              "SELL"
+            ],
+            "title": "Side",
+            "type": "string"
+          },
+          "terminal_us": {
+            "minimum": 0.0,
+            "title": "Terminal Us",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "intent",
+          "leader",
+          "checks_us",
+          "accepted_us",
+          "terminal_us",
+          "first",
+          "latest",
+          "count",
+          "median_us",
+          "p95_us",
+          "observation_ms",
+          "admission_ms",
+          "prior_dispatches",
+          "side",
+          "asset"
+        ],
+        "title": "CopySample",
         "type": "object"
       },
       "CopySelection": {
@@ -5367,6 +5987,28 @@
         "title": "Fill",
         "type": "object"
       },
+      "FillCallbacks": {
+        "additionalProperties": false,
+        "description": "First and last observed native fills, measured from the same local handoff.",
+        "properties": {
+          "first_us": {
+            "minimum": 0.0,
+            "title": "First Us",
+            "type": "integer"
+          },
+          "last_us": {
+            "minimum": 0.0,
+            "title": "Last Us",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "first_us",
+          "last_us"
+        ],
+        "title": "FillCallbacks",
+        "type": "object"
+      },
       "FixedPlan": {
         "additionalProperties": false,
         "properties": {
@@ -5851,6 +6493,16 @@
             "title": "Address",
             "type": "string"
           },
+          "arrivals": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArrivalSample"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "clock": {
             "enum": [
               "recorded",
@@ -6025,6 +6677,99 @@
         "title": "Holding",
         "type": "object"
       },
+      "HostObservation": {
+        "additionalProperties": false,
+        "properties": {
+          "disk_free": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disk Free"
+          },
+          "ipv4": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ipv4"
+          },
+          "ipv6": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ipv6"
+          },
+          "memory_available": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Available"
+          },
+          "observed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observed"
+          },
+          "uptime_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uptime Seconds"
+          },
+          "worker_revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Worker Revision"
+          }
+        },
+        "required": [
+          "observed",
+          "ipv4",
+          "ipv6",
+          "worker_revision",
+          "uptime_seconds",
+          "disk_free",
+          "memory_available"
+        ],
+        "title": "HostObservation",
+        "type": "object"
+      },
       "IgnoredSale": {
         "additionalProperties": false,
         "description": "Frozen replay notice for a leader followed only by hold strategies.",
@@ -6174,6 +6919,61 @@
           "sale_policy"
         ],
         "title": "IgnoredSale",
+        "type": "object"
+      },
+      "Incident": {
+        "additionalProperties": false,
+        "properties": {
+          "acknowledged": {
+            "title": "Acknowledged",
+            "type": "boolean"
+          },
+          "active": {
+            "title": "Active",
+            "type": "boolean"
+          },
+          "category": {
+            "enum": [
+              "worker",
+              "application",
+              "storage",
+              "orders",
+              "access",
+              "maintenance",
+              "backup"
+            ],
+            "title": "Category",
+            "type": "string"
+          },
+          "reference": {
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Reference",
+            "type": "string"
+          },
+          "result": {
+            "enum": [
+              "pending",
+              "unknown",
+              "accepted",
+              "failed"
+            ],
+            "title": "Result",
+            "type": "string"
+          },
+          "since": {
+            "title": "Since",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "category",
+          "active",
+          "since",
+          "reference",
+          "result",
+          "acknowledged"
+        ],
+        "title": "Incident",
         "type": "object"
       },
       "InitialCapacity": {
@@ -6779,6 +7579,137 @@
         "title": "ManualSell",
         "type": "object"
       },
+      "MarkedHolding": {
+        "additionalProperties": false,
+        "properties": {
+          "asset": {
+            "pattern": "^[0-9]{1,78}$",
+            "title": "Asset",
+            "type": "string"
+          },
+          "closing_price": {
+            "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+            "title": "Closing Price",
+            "type": "string"
+          },
+          "condition": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Condition",
+            "type": "string"
+          },
+          "entry_cost_usdc": {
+            "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+            "title": "Entry Cost Usdc",
+            "type": "string"
+          },
+          "entry_fees_usdc": {
+            "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+            "title": "Entry Fees Usdc",
+            "type": "string"
+          },
+          "opening_price": {
+            "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+            "title": "Opening Price",
+            "type": "string"
+          },
+          "shares": {
+            "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+            "title": "Shares",
+            "type": "string"
+          }
+        },
+        "required": [
+          "asset",
+          "condition",
+          "shares",
+          "entry_cost_usdc",
+          "entry_fees_usdc",
+          "opening_price",
+          "closing_price"
+        ],
+        "title": "MarkedHolding",
+        "type": "object"
+      },
+      "MarkedPeriod": {
+        "additionalProperties": false,
+        "description": "The reported USDC ledger, never a mark of the owner's entire wallet.",
+        "properties": {
+          "basis": {
+            "const": "unchanged_open_inventory",
+            "title": "Basis",
+            "type": "string"
+          },
+          "closing_cash_usdc": {
+            "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+            "title": "Closing Cash Usdc",
+            "type": "string"
+          },
+          "closing_usdc": {
+            "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+            "title": "Closing Usdc",
+            "type": "string"
+          },
+          "external_usdc": {
+            "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+            "title": "External Usdc",
+            "type": "string"
+          },
+          "holdings": {
+            "items": {
+              "$ref": "#/components/schemas/MarkedHolding"
+            },
+            "maxItems": 4,
+            "minItems": 1,
+            "title": "Holdings",
+            "type": "array"
+          },
+          "income_usdc": {
+            "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+            "title": "Income Usdc",
+            "type": "string"
+          },
+          "net_usdc": {
+            "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+            "title": "Net Usdc",
+            "type": "string"
+          },
+          "opening_cash_usdc": {
+            "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+            "title": "Opening Cash Usdc",
+            "type": "string"
+          },
+          "opening_records": {
+            "title": "Opening Records",
+            "type": "integer"
+          },
+          "opening_usdc": {
+            "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+            "title": "Opening Usdc",
+            "type": "string"
+          },
+          "unrealized_change_usdc": {
+            "pattern": "^-?[0-9]{1,20}(?:\\.[0-9]{1,18})?$",
+            "title": "Unrealized Change Usdc",
+            "type": "string"
+          }
+        },
+        "required": [
+          "basis",
+          "opening_records",
+          "opening_cash_usdc",
+          "closing_cash_usdc",
+          "opening_usdc",
+          "closing_usdc",
+          "external_usdc",
+          "income_usdc",
+          "unrealized_change_usdc",
+          "net_usdc",
+          "holdings"
+        ],
+        "title": "MarkedPeriod",
+        "type": "object"
+      },
       "Market": {
         "additionalProperties": false,
         "properties": {
@@ -7245,6 +8176,44 @@
         "title": "Movement",
         "type": "object"
       },
+      "NativeElapsed": {
+        "additionalProperties": false,
+        "description": "Microsecond offsets from one process clock. No wall-clock subtraction.",
+        "properties": {
+          "accepted_us": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Accepted Us"
+          },
+          "checks_us": {
+            "minimum": 0.0,
+            "title": "Checks Us",
+            "type": "integer"
+          },
+          "fill_callbacks": {
+            "$ref": "#/components/schemas/FillCallbacks"
+          },
+          "terminal_us": {
+            "minimum": 0.0,
+            "title": "Terminal Us",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "checks_us",
+          "accepted_us",
+          "terminal_us"
+        ],
+        "title": "NativeElapsed",
+        "type": "object"
+      },
       "Notice": {
         "additionalProperties": false,
         "properties": {
@@ -7526,6 +8495,9 @@
           "pending": {
             "title": "Pending",
             "type": "boolean"
+          },
+          "snapshot": {
+            "$ref": "#/components/schemas/AttentionSnapshot"
           }
         },
         "required": [
@@ -7750,6 +8722,15 @@
             "title": "Mandate",
             "type": "string"
           },
+          "restriction": {
+            "enum": [
+              "open",
+              "entries_paused",
+              "halted"
+            ],
+            "title": "Restriction",
+            "type": "string"
+          },
           "revision": {
             "title": "Revision",
             "type": "integer"
@@ -7770,6 +8751,7 @@
         "required": [
           "mandate",
           "revision",
+          "restriction",
           "available",
           "unposted",
           "debit_limit",
@@ -7967,6 +8949,9 @@
               }
             ],
             "title": "Strategy Run"
+          },
+          "timing": {
+            "$ref": "#/components/schemas/ReceiptTiming"
           },
           "unit": {
             "enum": [
@@ -8800,6 +9785,185 @@
         "title": "Percentage",
         "type": "object"
       },
+      "PeriodEntry": {
+        "additionalProperties": false,
+        "properties": {
+          "current": {
+            "title": "Current",
+            "type": "boolean"
+          },
+          "event": {
+            "$ref": "#/components/schemas/Movement"
+          },
+          "observed": {
+            "format": "date-time",
+            "title": "Observed",
+            "type": "string"
+          },
+          "version": {
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "observed",
+          "current",
+          "event"
+        ],
+        "title": "PeriodEntry",
+        "type": "object"
+      },
+      "PeriodEvidence": {
+        "additionalProperties": false,
+        "properties": {
+          "lifetime": {
+            "format": "uuid",
+            "title": "Lifetime",
+            "type": "string"
+          },
+          "report": {
+            "$ref": "#/components/schemas/ActivityPeriod"
+          },
+          "revision": {
+            "exclusiveMaximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "session": {
+            "format": "uuid",
+            "title": "Session",
+            "type": "string"
+          },
+          "signer": {
+            "pattern": "^0x[0-9a-fA-F]{40}$",
+            "title": "Signer",
+            "type": "string"
+          },
+          "signer_covered": {
+            "title": "Signer Covered",
+            "type": "boolean"
+          },
+          "signer_observed": {
+            "format": "date-time",
+            "title": "Signer Observed",
+            "type": "string"
+          },
+          "trades": {
+            "items": {
+              "$ref": "#/components/schemas/TradeLeg"
+            },
+            "maxItems": 512,
+            "title": "Trades",
+            "type": "array"
+          },
+          "verified_at": {
+            "format": "date-time",
+            "title": "Verified At",
+            "type": "string"
+          },
+          "wallet": {
+            "pattern": "^0x[0-9a-fA-F]{40}$",
+            "title": "Wallet",
+            "type": "string"
+          }
+        },
+        "required": [
+          "lifetime",
+          "wallet",
+          "revision",
+          "session",
+          "signer",
+          "signer_observed",
+          "signer_covered",
+          "trades",
+          "verified_at",
+          "report"
+        ],
+        "title": "PeriodEvidence",
+        "type": "object"
+      },
+      "PeriodRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "end": {
+            "maximum": 253402300799.0,
+            "minimum": 2.0,
+            "title": "End",
+            "type": "integer"
+          },
+          "operation": {
+            "format": "uuid",
+            "title": "Operation",
+            "type": "string"
+          },
+          "search": {
+            "maxLength": 64,
+            "title": "Search",
+            "type": "string"
+          },
+          "snapshot": {
+            "format": "uuid",
+            "title": "Snapshot",
+            "type": "string"
+          },
+          "start": {
+            "maximum": 253402300799.0,
+            "minimum": 1.0,
+            "title": "Start",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "operation",
+          "snapshot",
+          "start",
+          "end",
+          "search"
+        ],
+        "title": "PeriodRequest",
+        "type": "object"
+      },
+      "PeriodSelection": {
+        "additionalProperties": false,
+        "properties": {
+          "interval": {
+            "$ref": "#/components/schemas/PeriodRequest"
+          },
+          "lifetime": {
+            "format": "uuid",
+            "title": "Lifetime",
+            "type": "string"
+          },
+          "revision": {
+            "exclusiveMaximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "session": {
+            "format": "uuid",
+            "title": "Session",
+            "type": "string"
+          },
+          "wallet": {
+            "pattern": "^0x[0-9a-fA-F]{40}$",
+            "title": "Wallet",
+            "type": "string"
+          }
+        },
+        "required": [
+          "lifetime",
+          "wallet",
+          "revision",
+          "session",
+          "interval"
+        ],
+        "title": "PeriodSelection",
+        "type": "object"
+      },
       "PersistedDraft": {
         "additionalProperties": false,
         "properties": {
@@ -9099,6 +10263,23 @@
               "unit": "USD per entry including costs"
             }
           },
+          "operations_refresh": {
+            "enum": [
+              "normal",
+              "reduced"
+            ],
+            "title": "Operations Refresh",
+            "type": "string",
+            "x-setting": {
+              "category": "preference",
+              "default": "Unchanged",
+              "operation": "apply preference",
+              "owner": "Settings",
+              "scope": "workspace",
+              "timing": "After save",
+              "unit": "Operations refresh interval"
+            }
+          },
           "policy": {
             "enum": [
               "hold_to_resolution",
@@ -9174,6 +10355,15 @@
           "entry_usd": {
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
             "title": "Entry Usd",
+            "type": "string"
+          },
+          "operations_refresh": {
+            "default": "normal",
+            "enum": [
+              "normal",
+              "reduced"
+            ],
+            "title": "Operations Refresh",
             "type": "string"
           },
           "policy": {
@@ -9414,6 +10604,102 @@
           "preview"
         ],
         "title": "Preview",
+        "type": "object"
+      },
+      "PriceBasis": {
+        "additionalProperties": false,
+        "properties": {
+          "adverse_cents": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Adverse Cents"
+          },
+          "book_ms": {
+            "title": "Book Ms",
+            "type": "integer"
+          },
+          "reference": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Reference",
+            "type": "string"
+          },
+          "slippage_cents": {
+            "title": "Slippage Cents",
+            "type": "string"
+          },
+          "source_gross": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Gross"
+          },
+          "source_kind": {
+            "enum": [
+              "BUY",
+              "SELL",
+              "TICK"
+            ],
+            "title": "Source Kind",
+            "type": "string"
+          },
+          "source_shares": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Shares"
+          },
+          "taker_rate": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Taker Rate",
+            "type": "string"
+          },
+          "tick": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Tick",
+            "type": "string"
+          },
+          "trigger_bid": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trigger Bid"
+          }
+        },
+        "required": [
+          "source_kind",
+          "source_gross",
+          "source_shares",
+          "reference",
+          "book_ms",
+          "tick",
+          "adverse_cents",
+          "slippage_cents",
+          "taker_rate",
+          "trigger_bid"
+        ],
+        "title": "PriceBasis",
         "type": "object"
       },
       "Problem": {
@@ -10397,6 +11683,179 @@
         "exclusiveMinimum": 0.0,
         "type": "integer"
       },
+      "ReceiptTiming": {
+        "additionalProperties": false,
+        "description": "Server journal timestamps are receipt times, never the physical outbound instant.",
+        "properties": {
+          "acknowledged_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acknowledged At"
+          },
+          "admitted_from_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Admitted From Ms"
+          },
+          "admitted_to_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Admitted To Ms"
+          },
+          "basis": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PriceBasis"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "bid_or_ask": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Bid Or Ask",
+            "type": "string"
+          },
+          "first_fill_recorded_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Fill Recorded At"
+          },
+          "last_fill_recorded_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Fill Recorded At"
+          },
+          "last_settlement_recorded_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Settlement Recorded At"
+          },
+          "native": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NativeElapsed"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "observed_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observed Ms"
+          },
+          "release": {
+            "pattern": "^[0-9a-f]{40}$",
+            "title": "Release",
+            "type": "string"
+          },
+          "reserved_at": {
+            "title": "Reserved At",
+            "type": "string"
+          },
+          "reviewed_from_ms": {
+            "title": "Reviewed From Ms",
+            "type": "integer"
+          },
+          "reviewed_to_ms": {
+            "title": "Reviewed To Ms",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "basis",
+          "observed_ms",
+          "reviewed_from_ms",
+          "reviewed_to_ms",
+          "bid_or_ask",
+          "release",
+          "reserved_at",
+          "admitted_from_ms",
+          "admitted_to_ms",
+          "acknowledged_at",
+          "first_fill_recorded_at",
+          "last_fill_recorded_at",
+          "last_settlement_recorded_at"
+        ],
+        "title": "ReceiptTiming",
+        "type": "object"
+      },
+      "RecentDiagnostics": {
+        "additionalProperties": false,
+        "properties": {
+          "degraded": {
+            "title": "Degraded",
+            "type": "boolean"
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/Diagnostic"
+            },
+            "title": "Entries",
+            "type": "array"
+          },
+          "notifications": {
+            "$ref": "#/components/schemas/AlertStatus"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "notifications",
+          "entries",
+          "truncated",
+          "degraded"
+        ],
+        "title": "RecentDiagnostics",
+        "type": "object"
+      },
       "ReconcileOrder": {
         "additionalProperties": false,
         "properties": {
@@ -10854,6 +12313,9 @@
           "arrival_max_ms": {
             "title": "Arrival Max Ms",
             "type": "integer"
+          },
+          "arrivals": {
+            "$ref": "#/components/schemas/ArrivalSample"
           },
           "contexts": {
             "items": {
@@ -13383,6 +14845,50 @@
         "title": "SelectionReceipt",
         "type": "object"
       },
+      "SendControl": {
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Command"
+          },
+          "revision": {
+            "minimum": 0.0,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "since_ms": {
+            "minimum": 0.0,
+            "title": "Since Ms",
+            "type": "integer"
+          },
+          "state": {
+            "enum": [
+              "open",
+              "entries_paused",
+              "halted"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "revision",
+          "command",
+          "since_ms"
+        ],
+        "title": "SendControl",
+        "type": "object"
+      },
       "SessionLimit": {
         "additionalProperties": false,
         "description": "Expiring operator scope for one wallet session and a finite list of outcomes.",
@@ -13491,9 +14997,43 @@
         "title": "SessionLimit",
         "type": "object"
       },
+      "SettingOrigin": {
+        "additionalProperties": false,
+        "properties": {
+          "changed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Changed At"
+          },
+          "revision": {
+            "maximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision",
+          "changed_at"
+        ],
+        "title": "SettingOrigin",
+        "type": "object"
+      },
       "Settings": {
         "additionalProperties": false,
         "properties": {
+          "command": {
+            "format": "uuid",
+            "title": "Command",
+            "type": "string"
+          },
           "period": {
             "enum": [
               "day",
@@ -13520,6 +15060,83 @@
           "preferences"
         ],
         "title": "Settings",
+        "type": "object"
+      },
+      "SettingsChange": {
+        "additionalProperties": false,
+        "properties": {
+          "changed_at": {
+            "title": "Changed At",
+            "type": "string"
+          },
+          "command": {
+            "format": "uuid",
+            "title": "Command",
+            "type": "string"
+          },
+          "earlier": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/SettingOrigin"
+            },
+            "title": "Earlier",
+            "type": "object"
+          },
+          "keys": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Keys",
+            "type": "array"
+          },
+          "previous": {
+            "$ref": "#/components/schemas/Settings"
+          }
+        },
+        "required": [
+          "previous",
+          "changed_at",
+          "keys"
+        ],
+        "title": "SettingsChange",
+        "type": "object"
+      },
+      "SettingsRead": {
+        "additionalProperties": false,
+        "properties": {
+          "change": {
+            "$ref": "#/components/schemas/SettingsChange"
+          },
+          "command": {
+            "format": "uuid",
+            "title": "Command",
+            "type": "string"
+          },
+          "period": {
+            "enum": [
+              "day",
+              "week",
+              "month",
+              "all"
+            ],
+            "title": "Period",
+            "type": "string"
+          },
+          "preferences": {
+            "$ref": "#/components/schemas/Preferences"
+          },
+          "revision": {
+            "maximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "period",
+          "revision",
+          "preferences"
+        ],
+        "title": "SettingsRead",
         "type": "object"
       },
       "ShadowBook": {
@@ -15709,6 +17326,16 @@
             ],
             "title": "Arrival Max Ms"
           },
+          "arrivals": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArrivalSample"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "board_rank": {
             "anyOf": [
               {
@@ -16508,6 +18135,14 @@
       "Workspace": {
         "additionalProperties": false,
         "properties": {
+          "change": {
+            "$ref": "#/components/schemas/SettingsChange"
+          },
+          "command": {
+            "format": "uuid",
+            "title": "Command",
+            "type": "string"
+          },
           "drafts": {
             "items": {
               "$ref": "#/components/schemas/PersistedDraft"
@@ -16716,6 +18351,81 @@
         ],
         "x-access": "same-origin",
         "x-effect": "activate"
+      }
+    },
+    "/api/activity-period": {
+      "post": {
+        "operationId": "activityPeriod",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PeriodSelection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PeriodEvidence"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-PolySia-Reference": {
+                "$ref": "#/components/headers/Reference"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "414": {
+            "$ref": "#/components/responses/Problem414"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Problem502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "Activity Period",
+        "tags": [
+          "Accounts",
+          "Browser"
+        ],
+        "x-access": "same-origin",
+        "x-effect": "private-read"
       }
     },
     "/api/allocation-confirm": {
@@ -17020,6 +18730,76 @@
         "x-effect": "private-read"
       }
     },
+    "/api/check-stable": {
+      "post": {
+        "operationId": "checkStable",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "enum": [
+                    "recent",
+                    "requested"
+                  ],
+                  "title": "Response Checkstable",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-PolySia-Reference": {
+                "$ref": "#/components/headers/Reference"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "414": {
+            "$ref": "#/components/responses/Problem414"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Problem502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "Check Stable",
+        "tags": [
+          "Browser"
+        ],
+        "x-access": "same-origin",
+        "x-body-limit": 0,
+        "x-effect": "save"
+      }
+    },
     "/api/connect-account": {
       "post": {
         "operationId": "connectAccount",
@@ -17230,6 +19010,70 @@
         "summary": "Connections",
         "tags": [
           "Accounts",
+          "Browser"
+        ],
+        "x-access": "loopback",
+        "x-effect": "read"
+      }
+    },
+    "/api/diagnostics": {
+      "get": {
+        "operationId": "recentDiagnostics",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecentDiagnostics"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-PolySia-Reference": {
+                "$ref": "#/components/headers/Reference"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "414": {
+            "$ref": "#/components/responses/Problem414"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Problem502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "Recent Diagnostics",
+        "tags": [
           "Browser"
         ],
         "x-access": "loopback",
@@ -18144,6 +19988,70 @@
         ],
         "x-access": "loopback",
         "x-effect": "capture"
+      }
+    },
+    "/api/host": {
+      "get": {
+        "operationId": "hostObservation",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostObservation"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-PolySia-Reference": {
+                "$ref": "#/components/headers/Reference"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "414": {
+            "$ref": "#/components/responses/Problem414"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Problem502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "Host Observation",
+        "tags": [
+          "Browser"
+        ],
+        "x-access": "loopback",
+        "x-effect": "read"
       }
     },
     "/api/joint-forward-start": {
@@ -21174,7 +23082,208 @@
         "x-effect": "read"
       }
     },
+    "/api/send-control": {
+      "get": {
+        "operationId": "sendControl",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SendControl"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-PolySia-Reference": {
+                "$ref": "#/components/headers/Reference"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "414": {
+            "$ref": "#/components/responses/Problem414"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Problem502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "Send Control",
+        "tags": [
+          "Accounts",
+          "Browser"
+        ],
+        "x-access": "loopback",
+        "x-effect": "read"
+      },
+      "post": {
+        "operationId": "changeSendControl",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeSendControl"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SendControl"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-PolySia-Reference": {
+                "$ref": "#/components/headers/Reference"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "414": {
+            "$ref": "#/components/responses/Problem414"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Problem502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "Change Send Control",
+        "tags": [
+          "Accounts",
+          "Browser"
+        ],
+        "x-access": "same-origin",
+        "x-effect": "save"
+      }
+    },
     "/api/settings": {
+      "get": {
+        "operationId": "readPreferences",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsRead"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-PolySia-Reference": {
+                "$ref": "#/components/headers/Reference"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "414": {
+            "$ref": "#/components/responses/Problem414"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Problem502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "Read Preferences",
+        "tags": [
+          "Research",
+          "Browser"
+        ],
+        "x-access": "loopback",
+        "x-effect": "read"
+      },
       "post": {
         "operationId": "settings",
         "requestBody": {
@@ -22467,6 +24576,7 @@
     "appearance": "system",
     "budget_usd": "50.00",
     "entry_usd": "5.00",
+    "operations_refresh": "normal",
     "period": "week",
     "policy": "hold_to_resolution",
     "table_spacing": "auto",

@@ -7,13 +7,14 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 import fcntl
 import hashlib
+from ipaddress import ip_address
 import json
 import os
 from pathlib import Path
 import re
 import secrets
 from tempfile import NamedTemporaryFile
-from time import monotonic
+from time import monotonic, time
 from typing import Annotated, Literal
 
 from pydantic import Field
@@ -90,6 +91,10 @@ class Owner:
         self.directory = directory
         self.sessions = {}
         with locked(directory) as state:
+            # The protected launcher can inspect this non-secret marker while stopped.
+            with NamedTemporaryFile(dir=directory, delete=False) as marker:
+                marker.write(installation.encode("ascii"))
+            os.replace(marker.name, directory / "installation")
             state.clear()
             state.update(installation=installation, generation=secrets.token_hex(16))
 
@@ -133,13 +138,139 @@ class Owner:
         self.sessions.clear()
 
 
+class HostObservation(Strict):
+    observed: int | None
+    ipv4: str | None
+    ipv6: str | None
+    worker_revision: str | None
+    uptime_seconds: int | None
+    disk_free: int | None
+    memory_available: int | None
+
+
+HOST_SAMPLE = Path("/dev/shm/polysia-host")
+
+
+def host_observation(installation, path=HOST_SAMPLE):
+    try:
+        with path.open("rb") as stream:
+            raw = json.loads(stream.read(1025))
+        if raw.pop("installation") == installation and 0 <= time()-raw["observed"] < 120:
+            for family in (4, 6):
+                value = raw["ipv" + str(family)]
+                if value is not None and ip_address(value).version != family:
+                    raise ValueError
+            return HostObservation.model_validate(raw)
+    except (OSError, KeyError, TypeError, ValueError):
+        pass
+    return HostObservation(observed=None, ipv4=None, ipv6=None, worker_revision=None,
+                           uptime_seconds=None, disk_free=None, memory_available=None)
+
+
+def publish_host(data):
+    target = data.pop("installation")
+    with locked(DIRECTORY, write=False) as state:
+        if state.get("installation") != target:
+            raise ValueError("Host observation is for another installation.")
+        sample = HostObservation.model_validate(data)
+        with NamedTemporaryFile(dir=HOST_SAMPLE.parent, delete=False) as file:
+            file.write(json.dumps(dict(sample.model_dump(), installation=target)).encode())
+        os.replace(file.name, HOST_SAMPLE)
+
+
+def settings_recovery(db, confirmation=None):
+    """Review a broken singleton or restore its immediately preceding typed settings."""
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+    from psycopg.types.json import Jsonb
+    from polysia import foundation
+    from polysia.api.models import Preferences, SettingsChange
+    from polysia.storage_schema import DEFAULT_PREFERENCES
+
+    foundation.require_nontrading()
+    status = foundation.storage_status(db)
+    if not status["ready"] and not (status.get("error")=="schema_uninitialized"
+                                    and status.get("components")==["discovery_settings"]):
+        raise ValueError("Check workspace recovery first")
+    identity = foundation.database_instance(db)
+    statement = """SELECT revision,period,preferences,change_record FROM discovery_settings WHERE singleton"""
+    revision, period, preferences, change = db.execute(
+        statement if confirmation is None else statement+" FOR UPDATE NOWAIT").fetchone() or ()
+    if not isinstance(preferences,dict) or preferences.keys()-Preferences.model_fields.keys():
+        raise ValueError("Incompatible preference schema")
+
+    def valid(raw):
+        if not DEFAULT_PREFERENCES.keys() <= raw.keys():
+            return False
+        try:
+            values = Preferences.model_validate(raw)
+            ZoneInfo(values.time_zone)
+        except (ValueError,ZoneInfoNotFoundError):
+            return False
+        return True
+
+    release = foundation.installed_release()["source_revision"]
+    if not release:
+        raise ValueError("An installed release is required")
+    report = dict(installation=identity,release=release,revision=revision)
+    if valid(preferences):
+        if confirmation is not None:
+            raise ValueError("No current fault")
+        return dict(report,status="valid")
+    prior = SettingsChange.model_validate(change).previous
+    restore = change["previous"]["preferences"]
+    if prior.revision+1!=revision or revision>=2147483647 or not valid(restore):
+        raise ValueError("No compatible checkpoint")
+    # JSON booleans and numbers can compare equal in Python, even inside a layout.
+    changes = sorted(key for key in preferences.keys()|restore.keys()
+                     if key not in preferences or key not in restore or
+                     json.dumps(preferences[key],sort_keys=True)!=json.dumps(restore[key],sort_keys=True))
+    if prior.period!=period:
+        changes.append("period")
+    review = foundation.control_stamp(db,"settings-recovery",revision,[release,period,preferences,change])
+    if confirmation is None:
+        return dict(report,status="review",previous=prior.revision,replace=changes,review=review)
+    if confirmation!=review:
+        raise ValueError("Review changed")
+    # Never carry damaged values or the old command receipt into a new revision.
+    db.execute("""UPDATE discovery_settings SET period=%s,preferences=%s,revision=revision+1,
+               change_record=NULL WHERE singleton""",(prior.period,Jsonb(restore)))
+    if not foundation.storage_status(db)["ready"]:
+        raise ValueError("Storage still unavailable")
+    return dict(installation=identity,release=release,status="restored",revision=revision+1,source=prior.revision)
+
+
+def settings_console(confirmation=None):
+    import psycopg
+    from polysia.foundation import connect
+
+    try:
+        with connect() as db:
+            if confirmation is None:
+                db.execute("SET TRANSACTION READ ONLY")
+            result = settings_recovery(db,confirmation)
+    except (OSError,ValueError,psycopg.Error):
+        # Validation errors may include arbitrary damaged settings and database details.
+        raise SystemExit("Cannot verify recovery. Inspect the installation and run settings-check again. "
+                         "If no compatible checkpoint exists, follow docs/recovery.md.") from None
+    print(json.dumps(result,sort_keys=True))
+
+
 if __name__ == "__main__":
     import sys
 
-    if sys.argv[1:] == ["revoke"]:
+    if sys.argv[1:] == ["settings-check"]:
+        settings_console()
+    elif len(sys.argv)==3 and sys.argv[1]=="settings-restore" and re.fullmatch("[0-9a-f]{64}",sys.argv[2]):
+        settings_console(sys.argv[2])
+    elif sys.argv[1:] == ["--help"]:
+        print("Protected console: issue | revoke | settings-check | settings-restore REVIEW. "
+              "Check the installation and affected keys before restoring the preceding settings revision.")
+    elif sys.argv[1:] == ["observe"]:
+        publish_host(json.loads(sys.stdin.buffer.read(1025)))
+    elif sys.argv[1:] == ["revoke"]:
         issue(reset=True)
         print("Workspace sessions revoked. Trading grants and pending orders are unchanged.")
     elif sys.argv[1:] == ["issue"]:
         print(*issue())
     else:
-        sys.exit("Use issue or revoke on the protected installation console.")
+        sys.exit("Run python -m polysia.api.owner --help on the protected installation console.")

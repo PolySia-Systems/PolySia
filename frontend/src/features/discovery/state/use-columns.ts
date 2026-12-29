@@ -4,7 +4,7 @@ import type { Board } from "../model/markets"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useRecord } from "@/platform/workspace/use-record"
 import { workspaceQuery, publishPreferences, disputedPreferences } from "@/platform/workspace/query"
-import { saveOptions, type Options } from "@/platform/workspace/options"
+import { optionSnapshot, saveOptions, type Options } from "@/platform/workspace/options"
 import {
   orderHeld,
   preset,
@@ -17,7 +17,11 @@ import { useRetainedHistory } from "./use-profile"
 import type { Observation } from "../data/standing"
 function selection(record?: Options) {
   const saved = record?.preferences.discovery_layout?.predictions_advanced
-  return { revision: record?.revision ?? 0, key: layoutKey(preset("personal", saved)) }
+  return {
+    revision: record?.revision ?? 0,
+    receipt: record?.command,
+    key: layoutKey(preset("personal", saved)),
+  }
 }
 function decode(key: string): TableLayout {
   return JSON.parse(key)
@@ -68,18 +72,19 @@ export function useColumns(
   const editor = useRecord(
     selection(now),
     ["key"],
-    async ({ revision, key }) => {
+    async ({ revision, key }, command) => {
       if (!now || disputedPreferences(client) || revision !== now.revision)
         throw new Error("Check saved settings.")
       const { preferences, period } = now
       const layout = { ...preferences.discovery_layout, predictions_advanced: decode(key) }
       const result = await saveOptions(
         { revision, period, preferences: { ...preferences, discovery_layout: layout } },
-        now
+        now,
+        command
       )
       return selection(publishPreferences(client, result))
     },
-    selection
+    (data) => optionSnapshot(data, selection)
   )
   const [chosen, setQuestion] = useState<Question>()
   const [ordering, setOrdering] = useState<Pick<TableLayout, "sort" | "descending">>()
@@ -144,8 +149,8 @@ export function useColumns(
     change,
     close,
     refresh: () => records.refetch(),
-    customize() {
-      if (!editor.dirty) change(applied)
+    customize(visibleLayout: TableLayout) {
+      if (!editor.dirty) change(visibleLayout)
       setOpen(true)
     },
     apply() {

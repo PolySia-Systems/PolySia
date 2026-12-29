@@ -1061,6 +1061,9 @@ test("staged approval is withdrawn on a different offer or running revision", as
   versioned = true
   await button(page, "Check release").click()
   await expect(page.getByText(/Stable releases · available/)).toBeVisible()
+  await page.route("**/api/check-stable", (route) => route.fulfill({ json: "requested" }))
+  await button(page, "Check stable releases now").click()
+  await expect(page.getByText(/Check requested. The host limits/)).toBeVisible()
   await review.click()
   await expect(button(page, "Update to v0.2.0")).toBeVisible()
   versioned = false
@@ -1082,7 +1085,7 @@ test("staged approval is withdrawn on a different offer or running revision", as
   await expect(page.getByRole("heading", { name: "Installation changed" })).toBeVisible()
   await expect(confirm).toHaveCount(0)
   await expect(review).toHaveCount(0)
-  expect(writes).toHaveLength(0)
+  expect(writes.map((url) => new URL(url).pathname)).toEqual(["/api/check-stable"])
 })
 
 test("application readiness leaves old polls and diagnostic loss visible", async ({ page }) => {
@@ -1093,11 +1096,13 @@ test("application readiness leaves old polls and diagnostic loss visible", async
   let lag = 30000,
     degraded = false,
     writes = 0
+  let healthGate: Promise<void> | undefined
   page.on("request", (r) => {
     if (r.method() === "POST") writes++
   })
-  await page.route("**/health", (route) =>
-    route.fulfill({
+  await page.route("**/health", async (route) => {
+    if (healthGate) await healthGate
+    return route.fulfill({
       json: {
         ...readyHealth,
         diagnostic: {
@@ -1107,7 +1112,7 @@ test("application readiness leaves old polls and diagnostic loss visible", async
       },
       headers: header,
     })
-  )
+  })
   await page.route("**/api/supervision", (route) =>
     route.fulfill({
       json: {
@@ -1151,10 +1156,37 @@ test("application readiness leaves old polls and diagnostic loss visible", async
   await button(page, "Refresh status").click()
   await expect(holder).not.toContainText("Check the gap")
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Application ready")
+  const refresh = button(page, "Refresh status")
+  await expect(refresh).toBeEnabled()
+  await refresh.focus()
+  // An explicit refresh and the periodic read must not discard the keyboard focus.
+  for (const periodic of [false, true]) {
+    const gate = Promise.withResolvers<void>()
+    healthGate = gate.promise
+    try {
+      const requested = page.waitForRequest("**/health")
+      if (periodic) await page.clock.fastForward(31000)
+      else await refresh.press("Enter")
+      await requested
+      await expect(refresh).toBeDisabled()
+      await expect(refresh).toBeFocused()
+    } finally {
+      healthGate = undefined
+      gate.resolve()
+    }
+    await expect(refresh).toBeEnabled()
+    await expect(refresh).toBeFocused()
+  }
   const controls = page.getByRole("link", { name: "Review controls in Accounts" })
   await expect(controls).toHaveAttribute("href", "/?tool=wallets")
   await controls.click()
-  await expect(button(page, "Check account access")).toBeVisible()
+  const permission = page.getByRole("region", { name: "Account permission" })
+  const hide = button(page, "Hide account details")
+  await expect(permission).toBeVisible()
+  await expect(hide).toHaveAttribute("aria-expanded", "true")
+  await hide.click()
+  await expect(permission).toHaveCount(0)
+  await expect(button(page, "Check account access")).toHaveAttribute("aria-expanded", "false")
   await page.goBack()
   await expect(controls).toBeFocused()
   await page.getByRole("link", { name: "Settings", exact: true }).click()

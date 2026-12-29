@@ -15,7 +15,7 @@ from pydantic import Field, field_validator
 
 from polysia import discovery_cost, discovery_peers
 from polysia import discovery_sample as sample
-from polysia.discovery_copy import Participation, ReplayContext
+from polysia.discovery_copy import ArrivalSample, Participation, ReplayContext
 from polysia.discovery_history import PurchaseFacts
 from polysia.discovery_models import conflict, require_distinct
 from polysia.discovery_measures import Percentage, Qualification, percent
@@ -95,6 +95,7 @@ class TradingProfile(Strict):
     leader_before_rebates_micro: str | None
     copy_concentration: Percentage | None
     copy_contexts: list[ReplayContext]
+    arrivals: ArrivalSample | None = None
     arrival_max_ms: int | None
     expires_with_extra_second: int | None
     role_unknown: int
@@ -478,6 +479,7 @@ class Frame:
             leader_before_rebates_micro=ex_rebate,
             copy_concentration=percent(proof.get("strongest"), proof.get("positive")),
             copy_contexts=proof.get("contexts", []),
+            arrivals=proof.get("arrivals"),
             arrival_max_ms=proof.get("arrival_max_ms"),
             expires_with_extra_second=proof.get("expires_with_extra_second"),
             role_unknown=len(raw),

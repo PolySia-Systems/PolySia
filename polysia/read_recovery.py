@@ -43,7 +43,9 @@ def verify_archive(db):
     ledger = execution_recovery.ledger(db, lock=False)
     providers = {a["wallet"] for a in ledger["accounts"] if a["policy"]["environment"]=="provider"}
     for _, value in grants.values():
-        if value["wallet"] in providers and value["status"]=="expired":
+        if value["wallet"] in providers:
+            if value["status"] not in ("expired", "rejected", "revoked"):
+                raise ValueError("Close provider access and reconcile every grant before backup.")
             terminal(value, now)
     evidence = {k:[row for row in rows if row["wallet"] in providers] for k,rows in ledger.items()}
     execution_recovery.verify(db, evidence, origin, len(lineage), grants)

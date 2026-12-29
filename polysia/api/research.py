@@ -17,7 +17,7 @@ from polysia import (
 )
 from polysia.api.query_types import AddressQuery
 from polysia.api import models as m
-from polysia.api.boundary import ERRORS, Operation, operation
+from polysia.api.boundary import ERRORS, Operation, operation, owner_commit
 from polysia.errors import Failure, WorkspaceError
 from polysia.preview import illustrate
 from polysia.discovery_models import SelectionReceipt
@@ -117,8 +117,16 @@ def save_decision(body: m.SaveDecision):
 
 
 @router.post("/settings", **operation("settings", "save", response_model=m.Settings))
-def change_settings(body: m.UpdateSettings):
-    return store.update_settings(body.model_dump(exclude_unset=True))
+def change_settings(body: m.UpdateSettings, request: Request):
+    fields = body.model_dump(exclude_unset=True)
+    if request.app.state.installed:
+        return store.update_settings(fields, authorize=partial(owner_commit, request))
+    return store.update_settings(fields)
+
+
+@router.get("/settings", **operation("readPreferences", response_model=m.SettingsRead))
+def read_preferences():
+    return store.read_settings()
 
 
 @router.post("/entry-example", **operation("entryExample", "preview", response_model=m.EntryIllustration))

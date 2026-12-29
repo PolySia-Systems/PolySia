@@ -13,7 +13,13 @@ import { hasEntryWindow, exitLabel, needsSuppliedReplay, sizeLabel } from "@/dom
 import { FileCheck2, FileText, Save } from "lucide-react"
 import type { BuilderState } from "../state/use-builder"
 
-export function DraftEditor({ state: s }: { state: BuilderState }) {
+export function DraftEditor({
+  state: s,
+  timing,
+}: {
+  state: BuilderState
+  timing?: React.ReactNode
+}) {
   const { input, current, proposal, receipt } = s
   const saved = s.selected?.budget_review
   const { base, discard } = s
@@ -49,21 +55,28 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
     else if (!receipt && (base !== prior.base || prior.discard)) name.current?.focus()
   }, [base, discard, receipt])
   return (
-    <section className="grid min-w-0 border-t pt-4 gap-2 wrap-anywhere">
+    <section
+      className={
+        "grid min-w-0 border-t wrap-anywhere " + (s.rulesOpen ? "pt-2 gap-1.5" : "pt-3 gap-2")
+      }
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2>{input.revision ? "Edit inactive draft" : "New inactive draft"}</h2>
-        {s.rulesOpen ? (
+        <h2 className="flex items-center gap-2 text-base">
+          <FileText aria-hidden className="size-4 shrink-0 text-primary" />{" "}
+          {input.revision ? "Edit inactive draft" : "New inactive draft"}
+        </h2>
+        {
           <Button
             variant="ghost"
             onClick={() =>
-              s.returnToTiming ? s.returnToTiming() : document.getElementById("budget")?.focus()
+              s.rulesOpen && s.returnToTiming
+                ? s.returnToTiming()
+                : document.getElementById("budget")?.focus()
             }
           >
-            {s.returnToTiming ? "Back to timing" : "Back to copy settings"}
+            {s.rulesOpen && s.returnToTiming ? "Back to timing" : "Back to copy settings"}
           </Button>
-        ) : (
-          <FileText aria-hidden className="text-muted-foreground" />
-        )}
+        }
       </div>
       {current && !receipt && s.needsReference(current) && <DraftReference id={current.id} />}
       {input.address ? (
@@ -84,6 +97,7 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
             )}
           </div>
           <WalletAddress compact wallets={s.identities} address={input.address} />
+          {timing}
           {!s.selected && (
             <p className="text-warning">
               Review and save this wallet’s standing in Discovery to enable saving.
@@ -92,7 +106,7 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
         </div>
       ) : (
         <p className="text-muted-foreground">
-          Choose a wallet from your comparison or saved research. A budget assessment is optional.
+          Choose one saved wallet or a wallet from your comparison. Budget checks are optional.
         </p>
       )}
       <form
@@ -103,7 +117,7 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
           s.preview()
         }}
       >
-        <FieldGroup className={s.rulesOpen ? "gap-2" : "gap-3"}>
+        <FieldGroup className={s.rulesOpen ? "gap-1.5" : "gap-3"}>
           <InputField
             label="Draft name"
             ref={name}
@@ -115,6 +129,22 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
             {...s.text.field((name) => s.change({ name }))}
           />
           {s.text.warning && <p role="alert">{s.text.warning}</p>}
+          {input.address &&
+            !proposal &&
+            !s.previewing &&
+            !s.locked &&
+            !s.different &&
+            (!s.plan || !s.validSize || !s.validRules || !input.name.trim()) && (
+              <p className="text-warning">
+                {!s.plan
+                  ? "Correct the budget before previewing."
+                  : !s.validSize
+                    ? "Check the copy percentage before previewing."
+                    : !s.validRules
+                      ? "Review the highlighted entry rules."
+                      : "Name the draft to request a preview."}
+              </p>
+            )}
           {!receipt && (
             <>
               {current && s.dirty && (
@@ -124,18 +154,29 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
                 </div>
               )}
               <MarketLabel value={input.rules} market={s.request?.market} />
-              <DraftSummary draft={input} />
+              <DraftSummary draft={input} compact={s.rulesOpen} />
             </>
           )}
-          {s.rulesOpen && (
-            <p className="text-caption text-muted-foreground">
-              {needsSuppliedReplay(input) && "Supplied Replay only · "}Live off. Maximum debit
-              unavailable without a current quote.
-            </p>
-          )}
-          <Button variant={canPreview ? "default" : "outline"} type="submit" disabled={!canPreview}>
-            {s.previewing ? "Preparing preview…" : "Preview draft"}
-          </Button>
+          <div
+            className={
+              "grid items-center gap-2 " +
+              (s.rulesOpen ? "@min-[26rem]/field-group:grid-cols-[minmax(0,1fr)_auto]" : "")
+            }
+          >
+            {s.rulesOpen && (
+              <p className="text-caption text-muted-foreground">
+                {needsSuppliedReplay(input) && "Supplied Replay only · "}Live off. Maximum debit
+                unavailable without a current quote.
+              </p>
+            )}
+            <Button
+              variant={canPreview ? "default" : "outline"}
+              type="submit"
+              disabled={!canPreview}
+            >
+              {s.previewing ? "Preparing preview…" : "Preview draft"}
+            </Button>
+          </div>
           {current && !receipt && s.dirty && (
             <div className="bg-muted p-3 rounded-lg">
               <p className="font-medium">
@@ -202,6 +243,16 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
             {"timing" in proposal && proposal.timing ? (
               <section aria-label="Historical timing" className="my-3 space-y-1">
                 <h4>Timing of {proposal.timing.total} recorded purchases · supplied Replay</h4>
+                {proposal.timing.arrivals && (
+                  <p>
+                    In-window source to observation · {proposal.timing.arrivals.count} timed
+                    purchases. Median {proposal.timing.arrivals.median_ms} ms ·{" "}
+                    {proposal.timing.arrivals.p95_ms === null
+                      ? "p95 requires 20 observations"
+                      : "p95 " + proposal.timing.arrivals.p95_ms + " ms"}
+                    . Submission and fill delays are separate.
+                  </p>
+                )}
                 <p className="tabular-nums">
                   In window {proposal.timing.inside} · Outside window {proposal.timing.outside} ·
                   Timing unknown {proposal.timing.unknown}
@@ -334,7 +385,8 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
         Save inactive draft
       </Button>
       <p className="text-caption text-muted-foreground">
-        Saving starts no run or order. The full budget would be at risk if traded.
+        Saving starts no run or order. Live requires separate approval. The full budget would be at
+        risk if traded.
       </p>
       {s.dirty && (
         <Button disabled={s.busy} variant="ghost" onClick={() => s.open(current)}>

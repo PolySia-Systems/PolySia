@@ -12,7 +12,7 @@ import {
   SheetHeader,
 } from "@/components/ui/sheet"
 import { Identity, WalletAddress } from "@/financial/identity"
-import { ReadFailure, Pages } from "@/components/controls"
+import { ReadFailure, Pages, toolbar } from "@/components/controls"
 import { observationTime } from "@/platform/format/time"
 import { useLookup } from "../state/use-profile"
 import type { Standing } from "../state/use-standing"
@@ -25,9 +25,15 @@ export function SearchWallet({ research, zone }: { research: Standing; zone: str
   return (
     <Sheet>
       <SheetTrigger
-        render={<Button variant="outline" title="Search public profiles or paste an address" />}
+        render={
+          <Button
+            variant="ghost"
+            className={toolbar.field + " text-muted-foreground hover:text-foreground"}
+            title="Search public profiles or paste an address"
+          />
+        }
       >
-        <Globe aria-hidden /> Find a trader
+        <Globe aria-hidden className="@max-[22rem]:hidden" /> Find a trader
       </SheetTrigger>
       <SheetContent className="w-full max-w-[32rem]">
         <SheetHeader>

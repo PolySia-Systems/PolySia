@@ -63,6 +63,9 @@ class QuoteOrders(Strategy):
         if self.final is not None and "result" not in intent:
             if not self.admit(intent, str(order.client_order_id), str(order.quantity), str(order.price)):
                 return
+        self.handoff(order)
+
+    def handoff(self,order):
         self.submit_order(order)
 
     def admit(self, *args):
@@ -84,6 +87,9 @@ class ImmediateOrders(QuoteOrders):
     def admit(self, *args):
         return self.final.authorize(*args, native_client=True)
 
+    def handoff(self,order):
+        self.final.handoff(lambda: self.submit_order(order))
+
     def on_order_accepted(self, event):
         self.final.acknowledge(str(event.client_order_id), str(event.instrument_id), str(event.venue_order_id))
 
@@ -96,6 +102,9 @@ class ImmediateOrders(QuoteOrders):
     def capture(self, event):
         """Snapshot the native IOC before node shutdown. Accounting still needs independent readback."""
         order = self.cache.order(event.client_order_id)
+        if order and isinstance(event,OrderFilled) and event.instrument_id==self.instrument.id:
+            self.final.observe_fill(str(event.client_order_id),str(event.instrument_id),
+                                    str(event.venue_order_id),str(event.trade_id))
         if not order or order.status not in (OrderStatus.FILLED, OrderStatus.CANCELED):
             return
         venue = order.venue_order_id

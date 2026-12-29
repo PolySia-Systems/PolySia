@@ -2,7 +2,8 @@
 
 import asyncio
 import os
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import asynccontextmanager
+from functools import partial
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, FastAPI, Request, Response, HTTPException as Refusal
@@ -25,7 +26,7 @@ from polysia import (
 from polysia.api import accounts, models, owner, read_controls, research, runs, shared, wallets
 from polysia import shadow_match_worker
 from polysia.errors import EngineUnavailable
-from polysia.api.boundary import Diagnostic, ERRORS, Operation, operation, unmatched
+from polysia.api.boundary import Diagnostic, ERRORS, Operation, operation, owner_commit, unmatched
 from polysia.initialize import initialize_schema
 from polysia.value_types import Strict
 
@@ -165,6 +166,62 @@ def restriction(refresh: Literal["1"] = None):
                 checked_at=datetime.now(UTC).isoformat())
 
 
+class Incident(Strict):
+    category: Literal["worker","application","storage","orders","access","maintenance","backup"]
+    active: bool
+    since: int
+    reference: Annotated[str, Field(pattern="^[a-f0-9]{32}$")]
+    result: Literal["pending","unknown","accepted","failed"]
+    acknowledged: bool
+
+
+class AlertStatus(Strict):
+    mode: Literal["off","enabled","unverified"]
+    destination: Annotated[str, Field(pattern="^[0-9]{3}$")] | None = None
+    observed: int | None = None
+    events: Annotated[list[Incident], Field(max_length=7)]
+
+
+def alert_status(installation):
+    import json
+    from time import time
+    try:
+        with (release_request.ROOT/"state"/"alerts.json").open("rb") as stream:
+            payload = json.loads(stream.read(4097))
+        identity = payload.pop("installation")
+        status = AlertStatus.model_validate(payload)
+        if status.mode=="off" and identity is None and not status.events:
+            return status
+        if status.mode=="enabled" and identity==installation and 0<=time()-status.observed<180:
+            return status
+    except FileNotFoundError:
+        return AlertStatus(mode="off",events=[])
+    except (OSError,ValueError,TypeError,KeyError,AttributeError,RecursionError):
+        pass
+    return AlertStatus(mode="unverified",events=[])
+
+
+class RecentDiagnostics(Strict):
+    notifications: AlertStatus
+    entries: list[Diagnostic]
+    truncated: bool
+    degraded: bool
+
+
+@operations.get("/api/diagnostics", **operation("recentDiagnostics", response_model=RecentDiagnostics))
+def recent_diagnostics(request: Request):
+    if not request.app.state.installed:
+        raise Refusal(403)
+    return dict(diagnostics.recent(),notifications=alert_status(request.app.state.owner.installation))
+
+
+@operations.get("/api/host", **operation("hostObservation", response_model=owner.HostObservation))
+def host_observation(request: Request):
+    if not request.app.state.installed:
+        raise Refusal(403)
+    return owner.host_observation(request.app.state.owner.installation)
+
+
 def maintenance_holds():
     with foundation.connect() as db:
         return release_request.maintenance_holds(db)
@@ -180,20 +237,15 @@ def release_status():
     return dict(data,holds=maintenance_holds() if data["phase"]=="staged" else [])
 
 
+@operations.post("/api/check-stable", **operation("checkStable", "save", response_model=Literal["recent","requested"], limit=0))
+def check_stable(request: Request):
+    return release_request.check_stable(partial(owner_commit, request, fresh=True))
+
+
 @operations.post("/api/release-request", **operation("requestRelease", "save", response_model=AcceptedRequest))
 def request_release(body: ReleaseRequest, request: Request):
-    @contextmanager
-    def authorize():
-        if not request.app.state.installed:
-            yield
-            return
-        access = request.app.state.owner
-        with owner.locked(access.directory, write=False):
-            if not access.verify(request.headers, fresh=True):
-                raise Refusal(403)
-            yield
-
-    return release_request.request(body.model_dump(), check=maintenance_holds, authorize=authorize)
+    return release_request.request(body.model_dump(), check=maintenance_holds,
+                                   authorize=partial(owner_commit, request, fresh=True))
 
 
 @operations.post(
@@ -288,7 +340,8 @@ def application(*, installed=False, provider=None, assets_root=graphical.ROOT, s
             from polysia.execution_host import installed as order_host
             if not sample and project != "polysia-ci" and "qa" not in project.split("-"):
                 app.state.order_host = order_host()
-                app.state.account_peer = accounts.access.Provider(fence=accounts.execution.restrict_connection)
+                app.state.account_peer = accounts.access.Provider(
+                    fence=accounts.execution.restrict_connection, health=app.state.owner.directory/"read-grants")
         app.state.public = (asyncio.get_running_loop(), public_sdk.public_client()) if installed else None
         app.state.perps = perps.PublicPerps() if provider is None and not sample else None
         try:

@@ -1,9 +1,9 @@
 """Bounded read-side projections. Never infer a submission channel from a wallet event."""
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 from uuid import uuid4
 from datetime import UTC, datetime
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from hashlib import sha256
 import json
 from typing import Annotated, Literal
@@ -339,6 +339,249 @@ def apply_batch(db, batch):
     if state.reason in ("ambiguous","capacity"):
         # Never silently step across an unverified interval.
         state.cursor, state.visited, state.witness = None, [], None
+
+
+class PeriodRequest(Strict):
+    operation: Identifier
+    snapshot: Identifier
+    start: Annotated[int, Field(ge=1,le=253402300799)]
+    end: Annotated[int, Field(ge=2,le=253402300799)]
+    search: Annotated[str, Field(max_length=64)]
+
+
+class PeriodEntry(Strict):
+    version: Annotated[int, Field(ge=1)]
+    observed: Instant
+    current: bool
+    event: Movement
+
+
+class ActivityTotal(Strict):
+    kind: Text
+    side: Literal["BUY","SELL"] | None
+    records: int
+    amount_usdc: Exact | None
+
+
+class CashPeriod(Strict):
+    """Only cash movements in a terminal, bounded provider ledger without inventory events."""
+    basis: Literal["reported_cash_only"]
+    opening_usdc: Exact
+    closing_usdc: Exact
+    external_usdc: Exact
+    change_usdc: Exact
+    income_usdc: Exact
+    opening_records: int
+
+
+class MarkedHolding(Strict):
+    asset: Asset
+    condition: Text
+    shares: Exact
+    entry_cost_usdc: Exact
+    entry_fees_usdc: Exact
+    opening_price: Exact
+    closing_price: Exact
+
+
+class MarkedPeriod(Strict):
+    """The reported USDC ledger, never a mark of the owner's entire wallet."""
+    basis: Literal["unchanged_open_inventory"]
+    opening_records: int
+    opening_cash_usdc: Exact
+    closing_cash_usdc: Exact
+    opening_usdc: Exact
+    closing_usdc: Exact
+    external_usdc: Exact
+    income_usdc: Exact
+    unrealized_change_usdc: Exact
+    net_usdc: Exact
+    holdings: Annotated[list[MarkedHolding], Field(min_length=1, max_length=4)]
+
+
+@dataclass
+class InventoryBasis:
+    cash: CashPeriod
+    buys: dict[str, list[Movement]]
+
+
+def period_basis(db, state, interval, entries, trades):
+    # The only eligible inventory is already open at the first boundary, with
+    # every acquisition in the same journal. Never impute proceeds or average fees.
+    if state.reason!="terminal" or interval.search.strip() or not 0<state.records<=512:
+        return None
+    prior = db.execute("""SELECT event FROM account_history
+        WHERE origin=%s AND current AND occurred<%s
+        ORDER BY occurred,reference LIMIT 513""",(state.origin,interval.start)).fetchall()
+    if not prior or len(prior)>512:
+        return None
+    rows = [Movement.model_validate(event) for event, in prior]
+    if rows[0].kind!="DEPOSIT":
+        return None
+    buys = defaultdict(list)
+    opening = external = income = balance = Decimal(0)
+    current = [e.event for e in reversed(entries) if e.current]
+    if len(rows)+len(current)>state.records:
+        return None
+    if interval.end==state.end+1 and len(rows)+len(current)!=state.records:
+        return None
+    for i, event in enumerate(rows+current):
+        if event.amount_usdc is None:
+            return None
+        amount = Decimal(event.amount_usdc)
+        if event.kind=="TRADE":
+            if (i>=len(rows) or event.side!="BUY" or not event.asset or not event.condition
+                    or not event.shares or not event.price or Decimal(event.shares)<=0
+                    or not 0<Decimal(event.price)<=1 or amount<=0):
+                return None
+            buys[event.asset].append(event)
+            amount = -amount
+        elif (event.side or event.asset or event.shares is not None or event.condition
+              or event.price is not None or amount<0 or event.kind not in (
+                  "DEPOSIT","WITHDRAWAL","REWARD","YIELD","MAKER_REBATE","TAKER_REBATE","REFERRAL_REWARD")):
+            return None
+        if event.kind=="WITHDRAWAL":
+            amount = -amount
+        balance += amount
+        if not 0<=balance<10**20:
+            return None
+        if i<len(rows):
+            opening = balance
+        elif event.kind in ("DEPOSIT","WITHDRAWAL"):
+            external += amount
+        else:
+            income += amount
+    if balance-opening-external!=income or max(abs(external),income)>=10**20:
+        return None
+    if trades and not buys:
+        return None
+    if buys:
+        if (len(buys)>4 or interval.end!=state.end+1 or interval.operation!=state.origin
+                or state.cursor or state.witness or state.corrections):
+            return None
+        # A signer may account for only a subset of the wallet. Every signer
+        # fill needs a distinct acquisition, even within a shared transaction.
+        def purchase(row):
+            return (row.transaction.lower(), row.asset, row.condition,
+                    Decimal(row.shares), Decimal(row.price))
+
+        remaining = Counter(purchase(event) for events in buys.values() for event in events)
+        for leg in trades:
+            if (leg.state!="CONFIRMED" or not leg.transaction or leg.side!="BUY"
+                    or epoch(leg.matched)>=interval.start):
+                return None
+            key = purchase(leg)
+            if not remaining[key]:
+                return None
+            remaining[key] -= 1
+    cash = CashPeriod(basis="reported_cash_only",opening_usdc=exact(opening),closing_usdc=exact(balance),
+        external_usdc=exact(external),change_usdc=exact(balance-opening),income_usdc=exact(income),
+        opening_records=len(prior))
+    return InventoryBasis(cash,dict(buys)) if buys else cash
+
+
+def marked_period(basis, holdings):
+    """Validate the join before valuing either boundary. All amounts are USDC."""
+    if len(holdings)!=len(basis.buys) or {h.asset for h in holdings}!=basis.buys.keys():
+        return None
+    cash = basis.cash
+    opening,closing = Decimal(cash.opening_usdc),Decimal(cash.closing_usdc)
+    for h in holdings:
+        rows = basis.buys[h.asset]
+        size = Decimal(h.shares)
+        cost,fees = Decimal(h.entry_cost_usdc),Decimal(h.entry_fees_usdc)
+        if (any(r.condition!=h.condition for r in rows) or fees<0 or cost<=0
+                or sum(Decimal(r.shares) for r in rows)!=size
+                or sum(Decimal(r.shares)*Decimal(r.price) for r in rows)!=cost
+                or sum(Decimal(r.amount_usdc) for r in rows)!=cost+fees
+                or not 0<=Decimal(h.opening_price)<=1 or not 0<=Decimal(h.closing_price)<=1):
+            return None
+        # Acquisition cash already includes the disclosed fee. No second charge.
+        opening += size*Decimal(h.opening_price)
+        closing += size*Decimal(h.closing_price)
+    net = closing-opening-Decimal(cash.external_usdc)
+    change = net-Decimal(cash.income_usdc)
+    return MarkedPeriod(basis="unchanged_open_inventory",opening_records=cash.opening_records,
+        opening_cash_usdc=cash.opening_usdc,closing_cash_usdc=cash.closing_usdc,
+        opening_usdc=exact(opening),closing_usdc=exact(closing),external_usdc=cash.external_usdc,
+        income_usdc=cash.income_usdc,unrealized_change_usdc=exact(change),net_usdc=exact(net),
+        holdings=holdings)
+
+
+class ActivityPeriod(Strict):
+    valuation: MarkedPeriod | None = None
+    cash: CashPeriod | None = None
+    interval: PeriodRequest
+    through: Instant
+    observed: Instant
+    reason: Reason
+    complete: bool
+    records: int
+    corrections: int
+    entries: Annotated[list[PeriodEntry], Field(max_length=512)]
+    totals: list[ActivityTotal]
+
+
+def prepare_valuation(db, state, report, trades):
+    with localcontext() as precision:
+        precision.prec = 84
+        basis = period_basis(db,state,report.interval,report.entries,trades)
+    if isinstance(basis,InventoryBasis):
+        return basis
+    report.cash = basis
+    return None
+
+
+def period_report(db, state, interval, *, current_operation=None):
+    """One indexed grant and cutoff. Never join signer trades or sum superseded versions."""
+    # A renewed grant may own the retained public checkpoint. Only the authenticated
+    # access reader can supply that grant. Storage always uses the checkpoint's origin.
+    grant = state.origin if current_operation is None else current_operation
+    if (interval.operation!=grant or interval.snapshot!=state.snapshot
+            or not 0 < interval.end-interval.start <= 31*86400 or interval.end>state.end+1):
+        reject()
+    # Use history_page for the interval, then the primary key for those revisions only.
+    # Bound materialization before fetching event bodies, including superseded evidence.
+    heads = db.execute("""SELECT reference,version FROM account_history
+        WHERE origin=%s AND current AND occurred>=%s AND occurred<%s
+        ORDER BY occurred DESC,reference LIMIT 513""",
+        (state.origin,interval.start,interval.end)).fetchall()
+    expected = sum(version for _,version in heads)
+    if expected>512:
+        raise WorkspaceError(Failure.CONFLICT, "More than 512 activity versions. Choose a shorter period.")
+    rows = db.execute("""SELECT reference,version,observed,current,event FROM account_history
+        WHERE origin=%s AND reference=ANY(%s)
+        ORDER BY occurred DESC,reference,version DESC LIMIT 513""",
+        (state.origin,[ref for ref,_ in heads])).fetchall() if heads else []
+    if len(rows)!=expected:
+        reject()
+    versions, entries, matched = {}, [], set()
+    groups = defaultdict(list)
+    needle = interval.search.strip().casefold()
+    for reference, version, observed, current, raw in rows:
+        event = Movement.model_validate(raw)
+        if (reference!=event.reference or not interval.start<=epoch(event.occurred)<interval.end
+                or current!=(reference not in versions) or versions.get(reference,version)!=version):
+            reject()
+        versions[reference]=version-1
+        if current and any(needle in (value or "").casefold() for value in (
+                event.market,event.kind,event.asset,event.side,event.transaction,event.condition,
+                event.outcome,event.occurred)):
+            matched.add(reference)
+            groups[event.kind,event.side].append(event.amount_usdc)
+        if reference in matched:
+            entries.append(PeriodEntry(version=version,observed=stamp(observed),current=current,event=event))
+    if any(versions.values()):
+        reject()
+    totals = []
+    with localcontext() as precision:
+        precision.prec = 48
+        for (kind,side),values in groups.items():
+            total = None if None in values else exact(sum(map(Decimal,values),Decimal(0)))
+            totals.append(ActivityTotal(kind=kind,side=side,records=len(values),amount_usdc=total))
+    return ActivityPeriod(interval=interval,through=stamp(datetime.fromtimestamp(state.end,UTC)),
+        observed=state.observed,reason=state.reason,complete=state.reason=="terminal",
+        records=len(matched),corrections=len(entries)-len(matched),entries=entries,totals=totals)
 
 
 def history_page(db, state, result, index=0):

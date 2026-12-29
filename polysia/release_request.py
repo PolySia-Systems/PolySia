@@ -33,6 +33,21 @@ def channel():
         return {"status": "unavailable"}
 
 
+def check_stable(authorize):
+    import time
+    status = channel()
+    if not status:
+        raise WorkspaceError(Failure.CONFLICT, "Enable the stable channel on this installation first.")
+    if notice()["phase"] not in ("unconfigured","verified","withdrawn","rolled_back","staged"):
+        raise WorkspaceError(Failure.CONFLICT, "Finish the current maintenance operation first.")
+    checked = status.get("checked")
+    if checked and 0 <= time.time()-checked < 60:
+        return "recent"
+    with authorize():
+        commit("check-stable")
+    return "requested"
+
+
 def notice():
     try:
         with (ROOT / "state" / "notice.json").open("rb") as stream:
@@ -71,8 +86,10 @@ def maintenance_holds(db):
             OR state->>'pending' IS NOT NULL OR state->>'poll_token' IS NOT NULL)
         OR EXISTS(SELECT FROM shadow_shared_accounts WHERE state->>'supervised'='true'
             OR state->>'pending' IS NOT NULL OR state->>'poll_token' IS NOT NULL),
-        EXISTS(SELECT FROM execution_accounts WHERE NOT stopped)
-        OR EXISTS(SELECT FROM execution_intents WHERE status NOT IN ('closed','withheld'))""").fetchone()
+        EXISTS(SELECT FROM execution_accounts WHERE NOT stopped OR NOT paused
+            OR policy->>'environment'='provider')
+        OR EXISTS(SELECT FROM account_access WHERE NOT archived)
+        OR EXISTS(SELECT FROM execution_intents WHERE status NOT IN ('closed','withheld') OR reserve<>0)""").fetchone()
     return [reason for reason,held in (("shadow",shadow),("execution",orders)) if held]
 
 

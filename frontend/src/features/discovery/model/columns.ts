@@ -63,11 +63,61 @@ const presets: Record<Question, FieldId[]> = {
   risk: ["wallet", "opposite_inventory", "markets", "average_buy", "active_days", "profit_gap"],
   copy: ["wallet", "copy_net", "daily_copy", "copy_wins", "profit_gap", "profit_factor"],
 }
+// Adapt only the standard overview when the entire page lacks a replay.
+// Mixed coverage, paired Shadow evidence and personal views keep every field.
+export function missingReplays(board: Board, results?: OutcomesByWallet) {
+  const sample = board.discovery
+  if (!sample?.buyers.length) return
+  const addresses = new Set(board.rows.map((row) => row.address))
+  const buyers = sample.buyers.filter((buyer) => addresses.has(buyer.address))
+  if (!buyers.length) return
+  // The result map also retains public history and standing reads. Only
+  // copy evidence displayed for a current wallet can change this projection.
+  for (const row of board.rows) {
+    for (const id of ids) {
+      if (fields[id][1] !== 3) continue
+      const reading = suppliedReading(board, row, id, results)
+      if (
+        reading?.value !== undefined ||
+        reading?.series?.some(([, value]) => trySignedScale(value.replace(/^\+/, "")) !== undefined)
+      )
+        return
+    }
+  }
+  let capacity = 0
+  for (const buyer of buyers) {
+    if (buyer.study) return
+    const status = captureFor(buyer, sample.revision)?.copy_status
+    if (status === "capacity") capacity++
+    else if (status !== "no_replay") return // Unknown is not evidence of no recording.
+  }
+  return { capacity, unrecorded: buyers.length - capacity }
+}
+
 // A simpler projection never resets the sort, selected wallets or evidence.
-export function overview(layout: TableLayout, enriched: boolean): TableLayout {
-  const keys: FieldId[] = enriched
-    ? [...leadFields, "copy_wins", "profit_gap"]
-    : ["wallet", "realized", "markets", "active_days", "average_buy"]
+export function overview(layout: TableLayout, enriched: boolean, publicOnly = false): TableLayout {
+  const keys: FieldId[] = publicOnly
+    ? [
+        "wallet",
+        "realized",
+        "leader_curve",
+        "markets",
+        "active_days",
+        "average_buy",
+        "turnover_return",
+        "opposite_inventory",
+      ]
+    : enriched
+      ? [
+          ...leadFields,
+          "copy_wins",
+          "profit_gap",
+          "profit_factor",
+          "markets",
+          "active_days",
+          "turnover_return",
+        ]
+      : ["wallet", "realized", "markets", "active_days", "average_buy"]
   return {
     ...layout,
     order: [...keys, ...ids.filter((k) => !keys.includes(k))],
@@ -214,6 +264,11 @@ export function observeRows(board: Board, results?: OutcomesByWallet) {
 export function observed(board: Board, row: Trader, id: FieldId, results?: OutcomesByWallet) {
   return readField(board, row, id, results)
 }
+function suppliedReading(board: Board, row: Trader, id: FieldId, results?: OutcomesByWallet) {
+  const reading = results?.get(row.address)?.[id]
+  if (reading && (!reading.revision || reading.revision === board.discovery?.revision))
+    return reading
+}
 function readField(
   board: Board,
   row: Trader,
@@ -221,8 +276,8 @@ function readField(
   results?: OutcomesByWallet,
   cache?: Map<string, ReturnType<typeof studyReadings>>
 ): Reading {
-  const known = results?.get(row.address)?.[id]
-  if (known && (!known.revision || known.revision === board.discovery?.revision)) return known
+  const known = suppliedReading(board, row, id, results)
+  if (known) return known
   const buyer = board.discovery?.buyers.find((r) => r.address === row.address)
   if ((buyer?.study || buyer?.automatic) && board.discovery && board.family === "predictions") {
     const { revision, basis, issuedMs } = board.discovery
@@ -514,4 +569,20 @@ export function readingOrder(
     const cmp = key === "wallet" ? av.localeCompare(bv) : numeric(av) - numeric(bv)
     return (cmp < 0 ? -1 : cmp > 0 ? 1 : 0) * (layout.descending ? -1 : 1)
   })
+}
+
+// Placement only exists within an unfiltered page already ordered by verified
+// priority. Use the same exact fractions as readingOrder, never the ring label.
+export function priorityPlaces(rows: Trader[], read: ReturnType<typeof observeRows>) {
+  const places = new Map<string, number>()
+  let previous: Reading["fraction"]
+  let place = 0
+  for (const [index, row] of rows.entries()) {
+    const { fraction, value } = read(row, "priority")
+    if (!fraction || value === undefined) continue
+    if (!previous || fraction[0] * previous[1] !== previous[0] * fraction[1]) place = index + 1
+    places.set(row.address, place)
+    previous = fraction
+  }
+  return places
 }

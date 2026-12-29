@@ -6,7 +6,20 @@ from polysia.search_contract import (
 )
 from polysia.strategy_policy import EXIT_POLICIES, HOLD_TO_RESOLUTION
 
-SCHEMA_VERSION = 15
+SCHEMA_VERSION = 16
+
+SETTINGS_RECORD = """
+ALTER TABLE discovery_settings ADD COLUMN change_record jsonb
+    CHECK (change_record IS NULL OR jsonb_typeof(change_record)='object');
+"""
+
+OWNER_CONTROLS = """
+ALTER TABLE schema_metadata
+    ADD COLUMN send_state text NOT NULL DEFAULT 'open' CHECK(send_state IN ('open','entries_paused','halted')),
+    ADD COLUMN send_revision bigint NOT NULL DEFAULT 0 CHECK(send_revision>=0),
+    ADD COLUMN send_command uuid,
+    ADD COLUMN send_since bigint NOT NULL DEFAULT 0 CHECK(send_since>=0);
+"""
 
 # Revision 14 stored raw source IDs under a non-null draft. Keep those IDs and
 # the original approval JSON unchanged. A manual instruction has no draft or leader.
@@ -64,7 +77,7 @@ ALTER TABLE execution_intents
 """
 HISTORY_REFS = "SELECT unnest(parts) FROM public.discovery_history"
 DEFAULT_PREFERENCES = dict(budget_usd="50.00", entry_usd="5.00", policy=HOLD_TO_RESOLUTION,
-                           appearance="system", time_zone="UTC", table_spacing="auto")
+                           appearance="system", time_zone="UTC", table_spacing="auto", operations_refresh="normal")
 DEFAULT_READ_CAPS = dict(concurrency=None, budget=None)
 
 # Correlated with discovery_searches AS s. Only immutable operation effects
@@ -219,7 +232,8 @@ REQUIRED_COLUMNS = {
                             observed="timestamp with time zone", event="jsonb", current="boolean", scan="uuid"),
     "read_policy": dict(singleton="boolean", revision="integer", caps="jsonb", traffic="jsonb", held="boolean"),
     "read_changes": dict(reference="uuid", revision="integer", evidence="jsonb"),
-    "schema_metadata": dict(revision="integer", instance_id="uuid"),
+    "schema_metadata": dict(revision="integer", instance_id="uuid", send_state="text",
+                            send_revision="bigint", send_command="uuid", send_since="bigint"),
     "discovery_selections": dict(address="text", name="text", evidence="jsonb",
                                  saved_at="timestamp with time zone", family="text",label="text",note="text",
                                  visible="boolean", revision="integer"),
@@ -230,7 +244,7 @@ REQUIRED_COLUMNS = {
                              policy="text", sizing="jsonb", rules="jsonb", updated_at="timestamp with time zone"),
     "draft_receipts": dict(draft_id="uuid", revision="integer", reference="text", terms_id="text",
                            recorded_at="timestamp with time zone"),
-    "discovery_settings": dict(singleton="boolean", period="text", revision="integer", preferences="jsonb"),
+    "discovery_settings": dict(singleton="boolean", period="text", revision="integer", preferences="jsonb", change_record="jsonb"),
     "watch_identities": dict(id="uuid"),
     "watched_wallets": dict(id="uuid", address="text", label="text", revision="integer"),
     "shadow_runs": dict(id="uuid", config="jsonb", state="jsonb"),
@@ -338,7 +352,8 @@ SELECT t.name, false FROM tables t WHERE t.name='execution_intents' AND NOT EXIS
 """
 
 CONTROLS = f"""
-SELECT array_agg(revision ORDER BY revision) AS versions, count(instance_id)=1 AS identified,
+SELECT array_agg(revision ORDER BY revision) AS versions, count(instance_id)=1 AND bool_and(send_revision>=0 AND send_since>=0
+       AND send_state IN ('open','entries_paused','halted')) AS identified,
        {STRATEGY_CONSTRAINT} AS strategy,
        (SELECT count(*)=1 AND bool_and(singleton AND revision>=0 AND period IN ('day','week','month','all')
                AND jsonb_typeof(preferences)='object'

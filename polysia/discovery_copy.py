@@ -58,7 +58,22 @@ class ReplayContext(Strict):
     net: metrics.Signed
 
 
+class ArrivalSample(Strict):
+    count: metrics.Count
+    median_ms: str
+    p95_ms: int | None
+
+
+def arrival_sample(delays):
+    """One scoped replay cohort. Half-ms medians stay exact, p95 uses nearest rank."""
+    from polysia.clock import duration_statistics
+    if summary := duration_statistics(delays):
+        count, median, p95 = summary
+        return ArrivalSample(count=count, median_ms=median, p95_ms=p95)
+
+
 class ReplayProof(Strict):
+    arrivals: ArrivalSample = Field(default=None, exclude_if=is_none)
     contexts: list[ReplayContext]
     arrival_max_ms: int
     expires_with_extra_second: metrics.Count
@@ -151,7 +166,7 @@ def proof(cfg, entries, observations, outcomes, activity):
         settings=digest(settings),
         contexts=[ReplayContext(tags=list(topic), events=len(ns), gains=sum(n > 0 for n in ns), net=str(sum(ns)))
                   for topic, ns in sorted(by_topic.items())],
-        arrival_max_ms=max(ages),
+        arrival_max_ms=max(ages), arrivals=arrival_sample(ages),
         expires_with_extra_second=sum(age <= MAX_DELAY_MS < age+1000 for age in ages),
         observations=source_stamp(observations), entry=str(micro(cfg["entry"])),
         fixed=cfg.get("sizing", {}).get("mode", "fixed") == "fixed" and not cfg.get("rules"),

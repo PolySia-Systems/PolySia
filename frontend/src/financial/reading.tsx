@@ -25,20 +25,25 @@ export function ValueBar({
   value,
   peak,
   change,
+  rate = false,
 }: {
   value: string | null
   peak: bigint
   change?: boolean
+  rate?: boolean
 }) {
   if (!peak) return null
   const n = trySignedScale(value)
   if (n === undefined) return null
-  const tone = !change ? "bg-primary" : n < 0n ? "bg-loss" : "bg-gain"
+  const tone = rate ? "bg-accent-blue" : !change ? "bg-primary" : n < 0n ? "bg-loss" : "bg-gain"
   return (
     <span
       aria-hidden
       data-value-bar=""
-      className="ms-auto mt-1 flex h-[3px] max-w-24 overflow-hidden rounded-full bg-muted"
+      className={
+        "ms-auto mt-1 flex h-[3px] overflow-hidden rounded-full " +
+        (rate ? "max-w-[2.625rem] bg-divider" : "max-w-24 bg-muted")
+      }
     >
       <span
         className={"rounded-full opacity-90 " + tone}
@@ -238,12 +243,18 @@ export function ReadingValue({
     score && n !== undefined
       ? Math.min(100, Math.max(0, ratio(n, 100n * sourceUnit) * 100))
       : undefined
+  // Show comparable tenths for exact whole rates. Never round a finer observation.
+  const unpadded = raw?.replace(/(\.\d*?[1-9])0+$/, "$1").replace(/\.0+$/, "")
   const digits =
     raw && !unit?.includes("test simulation") && (shorten ? n !== undefined : canScale(raw))
       ? percentage || score
         ? score && ring !== undefined && ring >= 0.1 && ring <= 99.9
           ? scoreLabel(n!)
-          : raw.replace(/(\.\d*?[1-9])0+$/, "$1").replace(/\.0+$/, "")
+          : compact && signed
+            ? formatDecimal(unpadded!, true)
+            : compact && rate && !unpadded?.includes(".")
+              ? unpadded + ".0"
+              : unpadded
         : amount || id === "average_buy"
           ? compact
             ? scanLabel(raw, n!, !!signed, id === "average_buy")
@@ -333,7 +344,7 @@ export function ReadingValue({
         {compact && value && percentage && <span aria-hidden>%</span>}
         {compact && value && unit === "×" && <span aria-hidden>×</span>}
       </span>
-      {value && rate && !supporting && <ValueBar value={value} peak={100n * sourceUnit} />}
+      {value && rate && !supporting && <ValueBar rate value={value} peak={100n * sourceUnit} />}
       {unit && (
         <small className={compact ? "sr-only" : "block text-xs text-muted-foreground"}>
           {unit}

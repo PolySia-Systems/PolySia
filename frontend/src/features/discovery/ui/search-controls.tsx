@@ -19,7 +19,7 @@ import { Button } from "@/components/ui/button"
 import { ChoiceMenu, toolbar } from "@/components/controls"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { observationTime } from "@/platform/format/time"
-import { ArrowLeft, ArrowRight, History, List } from "lucide-react"
+import { ArrowLeft, ArrowRight, History, List, RefreshCw } from "lucide-react"
 
 const orders = {
   seed: "Main list",
@@ -47,7 +47,7 @@ export function BuyerPages({ discovery: d }: { discovery: ReturnType<typeof useS
           }
           className={
             toolbar.field +
-            " before:border before:border-border before:bg-surface " +
+            " before:border before:border-divider before:bg-surface @min-[57rem]:px-3 " +
             (order === "seed"
               ? "@max-[25rem]:px-1.5! @max-[22.75rem]:w-target @max-[22.75rem]:px-1! @max-[22.75rem]:gap-0!"
               : "")
@@ -478,8 +478,23 @@ export function SearchControls({
   const [open, setOpen] = useState(false)
   const rechecking = useRef(false)
   const disclosure = useRef<HTMLButtonElement>(null)
+  const history = useRef<HTMLHeadingElement>(null)
+  const visitHistory = useRef(false)
+  useLayoutEffect(() => {
+    if (!open || !visitHistory.current) return
+    visitHistory.current = false
+    history.current?.focus()
+    history.current?.scrollIntoView({ block: "start" })
+  }, [open])
   const compact =
-    !!d.record && !open && !d.trial && !limits.settlements && !limits.enrich && limits.cycles === 1
+    !!d.sample &&
+    !open &&
+    !d.uncertain &&
+    !d.trial &&
+    !limits.settlements &&
+    !limits.enrich &&
+    limits.cycles === 1
+  const quickCheck = compact && !d.record && !d.pending
   const revealResult = useRef(false)
   const failure = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
@@ -525,7 +540,11 @@ export function SearchControls({
       <Schedule discovery={d} format={format} />
       {(!d.record || open || d.uncertain) && (
         <Button
-          className="order-1"
+          className={quickCheck ? "order-1 text-muted-foreground" : "order-1"}
+          variant={quickCheck ? "ghost" : "default"}
+          size={quickCheck ? "icon" : "default"}
+          title={quickCheck ? "Check again · one search" : undefined}
+          aria-describedby={quickCheck ? "one-check-limit" : undefined}
           disabled={
             blocked ||
             busy ||
@@ -535,20 +554,27 @@ export function SearchControls({
           }
           onClick={d.scan}
         >
-          {d.pending
-            ? "Checking…"
-            : scheduled
-              ? (d.record ? "Start or join " : "Start ") +
-                limits.cycles +
-                " checks" +
-                (d.trial ? " with simulation" : "")
-              : limits.cycles === 2
-                ? "Start two checks"
-                : d.record
-                  ? "Start new search"
-                  : d.sample
-                    ? "Check again"
-                    : "Search once"}
+          {quickCheck ? (
+            <>
+              <RefreshCw aria-hidden />
+              <span className="sr-only">Check again</span>
+            </>
+          ) : d.pending ? (
+            "Checking…"
+          ) : scheduled ? (
+            (d.record ? "Start or join " : "Start ") +
+            limits.cycles +
+            " checks" +
+            (d.trial ? " with simulation" : "")
+          ) : limits.cycles === 2 ? (
+            "Start two checks"
+          ) : d.record ? (
+            "Start new search"
+          ) : d.sample ? (
+            "Check again"
+          ) : (
+            "Search once"
+          )}
         </Button>
       )}
       {d.uncertain && <Unconfirmed discovery={d} reveal={() => setOpen(true)} />}
@@ -618,6 +644,19 @@ export function SearchControls({
           )}
         </Alert>
       )}
+      {!d.sample && !open && !d.uncertain && !!status?.history.length && (
+        <Button
+          className="order-1"
+          variant="outline"
+          disabled={d.pending}
+          onClick={() => {
+            visitHistory.current = true
+            setOpen(true)
+          }}
+        >
+          <History aria-hidden /> Search history ({status.history.length})
+        </Button>
+      )}
       <Collapsible
         className={
           open
@@ -629,14 +668,26 @@ export function SearchControls({
       >
         <CollapsibleTrigger
           title="Scope and limits · History"
-          className="min-w-target justify-center @max-[90rem]:gap-0 text-muted-foreground aria-expanded:text-foreground @max-[90rem]:has-[svg+svg]:[&>svg:first-child]:hidden"
+          className={
+            compact
+              ? "min-w-target justify-center gap-1 text-muted-foreground text-xs [&>svg:first-child]:hidden"
+              : "min-w-target gap-1.5 text-muted-foreground aria-expanded:text-foreground"
+          }
           ref={disclosure}
           disabled={!!d.uncertain && d.pending}
         >
-          {compact && <History aria-hidden className="size-4 @min-[90rem]:hidden" />}
-          <span className={compact ? "@max-[90rem]:sr-only" : undefined}>Scope and limits</span>
+          <span className={compact ? "sr-only" : undefined}>Scope and limits</span>
           {compact ? (
-            <span className="@max-[90rem]:sr-only">· History</span>
+            <>
+              <History aria-hidden className="size-4" />
+              {d.record ? (
+                "History"
+              ) : (
+                <span id="one-check-limit">
+                  {limits.units} attempts · {limits.minutes} min
+                </span>
+              )}
+            </>
           ) : (
             <>
               {" "}
@@ -649,7 +700,9 @@ export function SearchControls({
               {limits.enrich && " · History"}
               {d.trial &&
                 (d.assessment?.plan ? " · " + terms(d.trial) : " · Check simulation amounts")}
-              {!!status?.history.length && " · Search history (" + status.history.length + ")"}
+              {d.sample &&
+                !!status?.history.length &&
+                " · Search history (" + status.history.length + ")"}
             </>
           )}
         </CollapsibleTrigger>
@@ -778,6 +831,9 @@ export function SearchControls({
             )}
             {!!status?.history.length && (
               <div className="divide-y border-y">
+                <h3 ref={history} tabIndex={-1} className="py-2 scroll-mt-4">
+                  Search history
+                </h3>
                 {status.history.map((g) => (
                   <div
                     key={g.search}

@@ -1,5 +1,7 @@
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import {
   TableProperties,
+  LayoutGrid,
   Layers,
   ChartNoAxesCombined,
   ShieldCheck,
@@ -9,7 +11,6 @@ import {
   ArrowDown,
   Pin,
   PinOff,
-  SlidersHorizontal,
   X,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -44,6 +45,11 @@ import type { Board, Trader } from "../model/markets"
 import { WalletReference } from "@/financial/identity"
 import { walletSet } from "@/domain/wallet"
 
+type ViewMode = {
+  advanced: boolean
+  change: (advanced: boolean) => void
+}
+
 function QuestionMenu({
   columns,
   boards,
@@ -51,24 +57,92 @@ function QuestionMenu({
 }: {
   columns: Columns
   boards: Board[]
-  toolbar?: boolean
+  toolbar?: ViewMode
 }) {
   const hasStudy = boards.some((b) => b.discovery?.buyers.some((buyer) => buyer.study))
+  type View = Question | "overview"
+  const mainViews = {
+    ...(toolbar && { overview: "Overview" }),
+    copy: questions.copy,
+    risk: questions.risk,
+    all: questions.all,
+  }
+  // The wide toolbar exposes additional presets in Advanced. Keep the compact
+  // menu complete so layout changes never take an open choice away.
   const options = {
-    ...questions,
+    ...mainViews,
+    trader: questions.trader,
+    personal: questions.personal,
     ...((hasStudy || columns.question === "study") && { study: "Test simulation" }),
   }
   const extended = "study" in options
+  const responsive = !!toolbar
+  const value = toolbar && !toolbar.advanced ? "overview" : columns.question
+  // Keep the focus owner mounted until a measured breakpoint changes.
+  // A portalled menu belongs to its trigger, so resizing an open menu
+  // also returns focus to the selected view.
+  const probe = useRef<HTMLSpanElement>(null)
+  const controls = useRef<HTMLDivElement>(null)
+  const transfer = useRef(false)
+  const [wide, setWide] = useState(true)
+  useLayoutEffect(() => {
+    const marker = probe.current
+    if (!marker) return
+    let previous = marker.getBoundingClientRect().width > 0
+    setWide(previous)
+    const measure = () => {
+      const next = marker.getBoundingClientRect().width > 0
+      if (next === previous) return
+      const group = controls.current
+      const popup = group?.querySelector('[aria-expanded="true"]')?.getAttribute("aria-controls")
+      const active = document.activeElement
+      transfer.current =
+        !!group?.contains(active) || (!!popup && !!document.getElementById(popup)?.contains(active))
+      previous = next
+      setWide(next)
+    }
+    const observer = new ResizeObserver(measure)
+    observer.observe(marker)
+    return () => observer.disconnect()
+  }, [extended, responsive])
+  useLayoutEffect(() => {
+    if (!transfer.current) return
+    transfer.current = false
+    const frame = requestAnimationFrame(() => {
+      const group = controls.current
+      const active = document.activeElement
+      if (active !== document.body && !group?.contains(active)) return
+      group?.querySelector<HTMLElement>('[aria-pressed="true"], [role=combobox]')?.focus()
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [wide])
+  // Overview is a projection. Never overwrite the user's saved order when
+  // returning to it, and keep the last research view available in Advanced.
+  function choose(view: View) {
+    if (view !== "overview") columns.choose(view)
+    toolbar?.change(view !== "overview")
+  }
   return (
-    <>
+    <div className="contents" ref={controls}>
       {toolbar && (
-        <Segments<Question>
+        <span
+          ref={probe}
+          aria-hidden
+          className={
+            "absolute pointer-events-none size-0 " +
+            (extended ? "@min-[83rem]:w-px" : "@min-[71rem]:w-px")
+          }
+        />
+      )}
+      {toolbar && wide ? (
+        <Segments<View>
           label="Research view"
           className={
-            "bg-transparent p-0 gap-0.5 " +
-            (extended ? "@max-[78rem]:hidden" : "@max-[69rem]:hidden")
+            "bg-transparent p-0 me-auto " +
+            (toolbar.advanced ? "gap-x-4 @min-[80rem]:gap-x-5" : "gap-x-[1.375rem]")
           }
           icons={{
+            overview: <LayoutGrid aria-hidden />,
             all: <TableProperties aria-hidden />,
             trader: <ChartNoAxesCombined aria-hidden />,
             copy: <Layers aria-hidden />,
@@ -76,34 +150,31 @@ function QuestionMenu({
             personal: <Columns3 aria-hidden />,
             study: <FlaskConical aria-hidden />,
           }}
-          itemClassName="text-caption! gap-1.5 px-2 text-muted-foreground rounded-none border-b-2 border-transparent data-pressed:border-primary data-pressed:text-primary data-pressed:bg-transparent data-pressed:font-semibold data-pressed:shadow-none! hover:bg-muted"
-          options={options}
-          value={columns.question}
-          onChange={columns.choose}
+          itemClassName="text-caption! gap-1.5 px-0 text-muted-foreground rounded-none border-b-2 border-transparent data-pressed:border-primary data-pressed:text-primary data-pressed:bg-transparent data-pressed:shadow-none! hover:text-primary [&_svg]:size-[.9375rem]"
+          options={toolbar.advanced ? options : mainViews}
+          value={value}
+          onChange={choose}
+        />
+      ) : (
+        <ChoiceMenu<View>
+          className={
+            toolbar ? toolbarStyle.field + " @max-[36rem]:[&>svg:first-child]:hidden" : undefined
+          }
+          icon={
+            toolbar ? (
+              <>
+                <TableProperties />
+                <span className="@max-[57rem]:hidden text-muted-foreground">View</span>
+              </>
+            ) : undefined
+          }
+          label="Research view"
+          onChange={choose}
+          value={value}
+          options={options as Record<View, string>}
         />
       )}
-      <ChoiceMenu<Question>
-        className={
-          toolbar
-            ? (extended ? "@min-[78rem]:hidden " : "@min-[69rem]:hidden ") +
-              toolbarStyle.field +
-              " @max-[36rem]:[&>svg:first-child]:hidden"
-            : undefined
-        }
-        icon={
-          toolbar ? (
-            <>
-              <TableProperties />
-              <span className="@max-[57rem]:hidden text-muted-foreground">View</span>
-            </>
-          ) : undefined
-        }
-        label="Research view"
-        onChange={columns.choose}
-        value={columns.question}
-        options={options as Record<Question, string>}
-      />
-    </>
+    </div>
   )
 }
 function EditField({ id, index, columns }: { id: FieldId; index: number; columns: Columns }) {
@@ -200,10 +271,14 @@ export function ColumnTools({
   columns: c,
   board,
   count,
+  mode,
+  children,
 }: {
+  children: ReactNode
   columns: Columns
   board: Board
   count: number
+  mode: ViewMode
 }) {
   const { staged: t, editor: e } = c
   const selected = visible(t)
@@ -218,22 +293,29 @@ export function ColumnTools({
       if (t.sort === key || (coverage(key) && !inactive(key)))
         sortOptions[key] = fields[key][0] + (inactive(key) ? " · Inactive" : "")
   return (
-    <div className="flex flex-wrap min-w-0 items-center gap-1 @min-[57rem]:flex-auto">
-      <QuestionMenu toolbar columns={c} boards={[board]} />
-      <Sheet open={c.open} onOpenChange={(open) => (open ? c.customize() : c.close())}>
+    <div className="contents">
+      <QuestionMenu toolbar={mode} columns={c} boards={[board]} />
+      {children}
+      <Sheet
+        open={c.open}
+        onOpenChange={(open) => {
+          if (open) c.customize(c.applied)
+          else c.close()
+        }}
+      >
         <SheetTrigger
           render={
             <Button
               variant="ghost"
-              title="Customize"
+              title="Customize columns"
               className={
                 toolbarStyle.field +
-                " before:border before:border-border before:bg-surface @min-[57rem]:ms-auto @max-[57rem]:px-0 @max-[57rem]:size-target"
+                " before:border before:border-divider before:bg-surface @min-[57rem]:px-3 @max-[57rem]:px-0 @max-[57rem]:size-target"
               }
             />
           }
         >
-          <SlidersHorizontal aria-hidden />
+          <Columns3 aria-hidden className="text-muted-foreground" />
           <span className="@max-[57rem]:sr-only">Customize</span>
         </SheetTrigger>
         <SheetContent className="w-full max-w-[38rem]" showCloseButton={!held}>
@@ -342,7 +424,13 @@ export function ColumnTools({
                 </>
               ) : (
                 <>
-                  <Button disabled={held || c.blocked || e.conflict} onClick={c.apply}>
+                  <Button
+                    disabled={held || c.blocked || e.conflict}
+                    onClick={() => {
+                      mode.change(true)
+                      return c.apply()
+                    }}
+                  >
                     {e.busy ? "Saving…" : !e.changed && e.message ? "Done" : "Apply layout"}
                   </Button>
                   <Button variant="outline" disabled={held} onClick={c.close}>

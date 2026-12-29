@@ -1,13 +1,31 @@
 """Private reads are denied unless the hosting application supplies a scoped peer."""
+from functools import partial
+
 from fastapi import APIRouter, HTTPException, Request
 
 from polysia import account_access as access, execution, execution_orders as orders
-from polysia.api.boundary import ERRORS, Operation, operation, problem
+from polysia.api.boundary import ERRORS, Operation, operation, owner_commit, problem
 from polysia.errors import WorkspaceError
 from polysia.foundation import connect
 
 
 router = APIRouter(prefix="/api", route_class=Operation, responses=ERRORS, tags=["Accounts", "Browser"])
+
+
+@router.get("/send-control", **operation("sendControl", response_model=execution.SendControl))
+def send_control(request: Request):
+    if not request.app.state.installed:
+        raise HTTPException(403)
+    with connect() as db:
+        return execution.send_control(db)
+
+
+@router.post("/send-control", **operation("changeSendControl", "save", response_model=execution.SendControl))
+def change_send_control(request: Request, body: execution.ChangeSendControl):
+    if not request.app.state.installed:
+        raise HTTPException(403)
+    with connect() as db:
+        return execution.change_send_control(db, body, partial(owner_commit, request))
 
 
 def authorized(request):
@@ -23,7 +41,7 @@ def order_attention(request: Request):
     if not request.app.state.installed or not isinstance(peer, access.Provider):
         raise HTTPException(403)
     with connect() as db:
-        return peer.attention(db)
+        return peer.attention(db,getattr(request.app.state,"order_host",None))
 
 
 @router.get("/connections", **operation("connections", response_model=access.Directory))
@@ -53,7 +71,7 @@ def enroll(request: Request, body: access.ExistingAccount):
     if not isinstance(peer, access.Provider) or not request.app.state.installed:
         raise HTTPException(403)
     try:
-        return peer.enroll(body, request.state.owner_active)
+        return peer.enroll(body, request.state.owner_active, authorize=partial(owner_commit, request, fresh=True))
     except access.ExistingConnection as error:
         return problem(409, "Wallet already connected.", existing_connection=error.operation)
 
@@ -73,7 +91,17 @@ def change(request: Request, body: access.Decision):
             denial = problem(403, "Sign in to the intended workspace with a new owner code.")
             denial.headers["X-PolySia-Installation"] = owner.installation
             return denial
-    return access.decide(peer, body, active=active)
+    return access.decide(peer, body, active=active,
+                         authorize=partial(owner_commit,request,fresh=body.action!="pause"))
+
+
+@router.post("/activity-period", **operation("activityPeriod", "private-read", response_model=access.PeriodEvidence))
+def activity_period(request: Request, body: access.PeriodSelection):
+    peer = authorized(request)
+    if not request.app.state.installed or not isinstance(peer,access.Provider):
+        raise HTTPException(403)
+    subject = access.Subject(**body.model_dump(exclude={"interval"}))
+    return peer.read(subject,"history",request.state.owner_active,page=body.interval)
 
 
 class Panel(access.Subject):
@@ -130,7 +158,8 @@ def resolve_allocation(request: Request, body: orders.ResolveAllocation):
     if not request.app.state.installed or not isinstance(provider,access.Provider):
         raise HTTPException(403)
     try:
-        return orders.resolve_allocation(provider,body,request.state.owner_active)
+        return orders.resolve_allocation(provider,body,request.state.owner_active,
+                                         authorize=partial(owner_commit,request))
     except ValueError:
         return problem(409,"Cannot verify this request. Check the original account again.")
 
@@ -142,7 +171,8 @@ def confirm_allocation(request: Request, body: orders.ConfirmAllocation):
     if not request.app.state.installed or not isinstance(provider,access.Provider) or not venue:
         raise HTTPException(403)
     try:
-        return orders.activate(provider,venue,body,request.state.owner_active)
+        return orders.activate(provider,venue,body,request.state.owner_active,
+                               authorize=partial(owner_commit,request,fresh=True))
     except ValueError:
         return problem(409,"Verify this account, the active order worker and the current allocation.")
 
@@ -182,9 +212,13 @@ def order_operation(request, body, operation):
         if isinstance(provider, access.Provider) and isinstance(body,orders.OrderRequest):
             if not isinstance(body,orders.OrderApproval) or not orders.saved_approval(body):
                 funds = orders.verified_funds(provider,subject,request.state.owner_active)
-                return operation(peer,body,request.state.owner_active,corroboration=funds)
+                return operation(peer,body,request.state.owner_active,corroboration=funds,
+                                 authorize=partial(owner_commit, request, fresh=True))
         if operation is orders.report:
             return operation(peer,subject)
+        if operation is orders.command:
+            return operation(peer,body,request.state.owner_active,
+                             authorize=partial(owner_commit,request,fresh=isinstance(body,orders.OrderApproval)))
         return operation(peer,body,request.state.owner_active)
     except orders.UnknownOutcome:
         return problem(503,"Command outcome unknown. Check the original instruction.",unknown=True)

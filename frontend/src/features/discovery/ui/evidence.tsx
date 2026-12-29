@@ -1,5 +1,5 @@
 import { ReadingValue } from "@/financial/reading"
-import { fields, observeRows, visible } from "../model/columns"
+import { fields, observeRows, visible, type FieldId } from "../model/columns"
 import { chartAmount } from "@/financial/decimal"
 import { Badge } from "@/components/ui/badge"
 import { Alert } from "@/components/ui/alert"
@@ -69,7 +69,13 @@ function TraderEvidence({
   scale,
   columns,
   observeIdentity,
+  source,
+  metric,
+  summarized,
 }: {
+  summarized?: boolean
+  source?: ReactNode
+  metric?: FieldId
   observeIdentity?: React.Ref<HTMLDivElement>
   board: Board
   row: Trader
@@ -80,30 +86,36 @@ function TraderEvidence({
 }) {
   const buyer = board.discovery?.buyers.find((b) => b.address === row.address)
   const read = observeRows(board, columns?.results)
+  const measures = columns && visible(columns.applied).filter((id) => id !== "wallet")
+  // Only surface the metric from this table's current layout. A missing value
+  // has its own explanation and must never silently become another metric.
+  const selected = metric && metric !== "wallet" && measures?.includes(metric) ? metric : undefined
   const highlights =
-    buyer &&
-    columns &&
-    visible(columns.applied)
-      .filter((id) => id !== "wallet")
+    (buyer || selected) &&
+    measures &&
+    (selected ? [selected] : measures)
       .map((id) => ({ id, reading: read(row, id) }))
-      .filter(({ reading }) => reading.value !== undefined)
-      .slice(0, action ? 2 : 4)
+      .filter(({ reading }) => selected || reading.value !== undefined)
+      .slice(0, 2)
   return (
     <>
       <div
         ref={observeIdentity}
         className="flex items-center min-h-target gap-2 [&>span:first-child]:me-auto"
       >
-        <Identity row={row} />
+        <Identity row={row} compact={summarized} wallets={wallets} />
         <Badge data-rank={row.rank}>
           {buyer ? "Event buyer" : <>Rank {row.rank ?? "unknown"}</>}
         </Badge>
         {action}
       </div>
-      <WalletAddress compact wallets={wallets} key={row.address} address={row.address} />
+      {!summarized && (
+        <WalletAddress compact wallets={wallets} key={row.address} address={row.address} />
+      )}
+      {source}
       {buyer && (
-        <div className="text-caption mt-2 wrap-anywhere">
-          <strong>Outside both sampled lists. Rank not checked in this sample.</strong>
+        <div className="text-caption mt-1 wrap-anywhere">
+          <strong>Outside both sampled lists. Rank unchecked.</strong>
           <p>
             Buy observed in {buyer.event} · {observationTime(buyer.at, "UTC", true)}. {buyer.events}{" "}
             sampled {buyer.events === 1 ? "event" : "events"} identified.{" "}
@@ -117,14 +129,34 @@ function TraderEvidence({
           </p>
         </div>
       )}
-      {highlights ? (
+      {summarized ? null : highlights ? (
         highlights.length > 0 ? (
-          <dl className="mt-2 mb-1 grid grid-cols-2 gap-3 p-3 rounded-lg bg-muted @max-[18rem]:grid-cols-1">
+          <dl
+            className={
+              "mt-2 mb-1 grid gap-3 border-y py-3 " +
+              (selected ? "" : "grid-cols-2 @max-[18rem]:grid-cols-1")
+            }
+          >
             {highlights.map(({ id, reading }) => (
               <div key={id} className="min-w-0">
                 <dt className="text-xs text-muted-foreground">{fields[id][0]}</dt>
-                <dd className="mt-1 text-base tabular-nums">
-                  <ReadingValue id={id} result={reading} />
+                <dd
+                  className={
+                    selected
+                      ? "mt-1 text-xl tracking-tight tabular-nums"
+                      : "mt-1 text-base tabular-nums"
+                  }
+                >
+                  {selected && reading.value === undefined && !reading.series ? (
+                    <strong className="text-base">Unavailable</strong>
+                  ) : (
+                    <ReadingValue id={id} result={reading} />
+                  )}
+                  {selected && (
+                    <p className="mt-1 text-caption tracking-normal text-muted-foreground wrap-anywhere">
+                      {reading.detail}
+                    </p>
+                  )}
                 </dd>
               </div>
             ))}
@@ -139,7 +171,7 @@ function TraderEvidence({
           className={
             action
               ? "grid gap-x-3 grid-cols-2 @max-[18rem]:grid-cols-1 @min-[54rem]:grid-cols-1 @min-[54rem]:divide-y"
-              : "grid gap-2 mt-1 mb-3 rounded-lg border border-primary/10 bg-picked text-foreground p-3 @min-[24rem]:p-4"
+              : "grid gap-2 my-2 border-y py-2.5 text-foreground"
           }
         >
           {rankedMetrics(board).map((metric) => {
@@ -154,7 +186,7 @@ function TraderEvidence({
                     ? "min-w-0 @min-[54rem]:py-3"
                     : metric === board.sort
                       ? "min-w-0"
-                      : "flex items-baseline gap-1 flex-wrap justify-between border-t border-primary/15 pt-2 min-w-0"
+                      : "flex items-baseline gap-1 flex-wrap justify-between min-w-0"
                 }
               >
                 <dt className="text-caption text-muted-foreground">
@@ -163,7 +195,7 @@ function TraderEvidence({
                 <dd
                   className={
                     leading
-                      ? "font-semibold tabular-nums text-2xl @min-[20rem]:text-3xl @min-[24rem]:text-4xl tracking-tight wrap-anywhere"
+                      ? "font-semibold tabular-nums text-2xl tracking-tight wrap-anywhere"
                       : "font-semibold text-base tabular-nums wrap-anywhere @min-[54rem]:text-2xl"
                   }
                 >
@@ -193,6 +225,7 @@ import type { Columns } from "../state/use-columns"
 import { ColumnEvidence } from "./columns"
 
 export function TraderDetails({
+  timing,
   columns,
   board,
   row,
@@ -203,6 +236,8 @@ export function TraderDetails({
   findInBuyers,
   reviewTarget,
   chartFirst,
+  metric,
+  source,
   onPanelPick,
   children,
 }: {
@@ -214,7 +249,10 @@ export function TraderDetails({
   tryBuy?: () => void
   findInBuyers?: () => void
   reviewTarget?: boolean
+  timing?: ReactNode
   chartFirst?: boolean
+  metric?: FieldId
+  source?: ReactNode
   onPanelPick?: (trigger: HTMLButtonElement) => void
   columns?: Columns
   children?: React.ReactNode
@@ -226,8 +264,17 @@ export function TraderDetails({
   return (
     <>
       {chartFirst && children}
-      <TraderEvidence columns={columns} board={board} row={row} observeIdentity={observeIdentity} />
-      {columns && <ColumnEvidence columns={columns} subjects={[{ board, row }]} />}
+      <div>
+        <TraderEvidence
+          columns={columns}
+          board={board}
+          row={row}
+          observeIdentity={observeIdentity}
+          metric={metric}
+          source={source}
+        />
+      </div>
+      {timing}
       {!columns && (
         <p className="text-caption text-muted-foreground">
           {board.definitions[board.sort].meaning}
@@ -252,10 +299,10 @@ export function TraderDetails({
             id={"try-" + row.address}
             aria-label="Try in Builder"
             aria-describedby={"target-" + row.address}
-            className="flex-wrap gap-y-0 px-2"
+            className="flex-wrap gap-y-0 gap-x-1 px-1.5"
             onClick={tryBuy}
           >
-            Try in Builder <ArrowUpRight aria-hidden />
+            Try in Builder <ArrowUpRight aria-hidden className="@max-[22rem]:hidden" />
             <span
               id={"target-" + row.address}
               className={identityAbove ? "text-caption min-w-0" : "sr-only"}
@@ -266,7 +313,7 @@ export function TraderDetails({
           </Button>
         )}
         <Button
-          className="px-2"
+          className="px-1.5 gap-x-1"
           variant={tryBuy || added ? "outline" : "default"}
           disabled={disabled}
           onClick={(event) => {
@@ -275,18 +322,29 @@ export function TraderDetails({
           }}
         >
           {!disabled &&
-            (added ? <Check data-icon="inline-start" /> : <Plus data-icon="inline-start" />)}
+            (added ? (
+              <Check aria-hidden className="@max-[22rem]:hidden" />
+            ) : (
+              <Plus aria-hidden className="@max-[22rem]:hidden" />
+            ))}
           {selection.toggleLabel(row.address)}
         </Button>
       </div>
+      {columns && <ColumnEvidence columns={columns} subjects={[{ board, row }]} />}
       {findInBuyers && (
-        <Button
-          variant="ghost"
-          className="self-start px-2 text-primary text-caption"
-          onClick={findInBuyers}
-        >
-          Find in buyer research <ArrowUpRight aria-hidden />
-        </Button>
+        <div className="mt-2 border-b pb-2">
+          <Button
+            variant="plain"
+            size="plain"
+            className="text-primary text-caption gap-1.5"
+            onClick={findInBuyers}
+          >
+            Find in buyer research <ArrowUpRight aria-hidden />
+          </Button>
+          <p className="text-xs text-muted-foreground">
+            Check activity, PnL history and simulated copy results when available.
+          </p>
+        </div>
       )}
       <Profile
         key={research.scope.family + row.address}
@@ -364,8 +422,10 @@ export function EvidenceSheet({ board, zone }: { board: Board | undefined; zone:
                 </p>
                 <h3>Coverage</h3>
                 <p>
-                  Priority compares traders within the observed sample. A rank alone supplies no
-                  simulated result. A dash means the reading is unavailable.
+                  Priority compares traders within a matched peer group. In Overview, the numbers
+                  beside names show priority order on this page. Ties share a place. They appear
+                  only when the unfiltered page is sorted by highest priority. A dash means the
+                  reading is unavailable.
                 </p>
                 <h3>Sample observed</h3>
                 <p>
@@ -468,6 +528,45 @@ function ComparePicker({ selection, displayed }: { selection: Selection; display
   )
 }
 
+// Keep the full addresses and the same two measures aligned above matched
+// replays. The standing controls below stay bound to each original snapshot.
+function ReplaySubjects({
+  summary,
+  columns,
+}: {
+  summary: ReturnType<typeof comparisonView>
+  columns: Columns
+}) {
+  const measures = visible(columns.applied)
+    .filter((key) => key !== "wallet")
+    .slice(0, 2)
+  return (
+    <div className="grid gap-3 @min-[40rem]:grid-flow-col @min-[40rem]:auto-cols-fr border-t pt-2">
+      {summary.picks.map(({ row, board }) => {
+        const read = observeRows(board, columns.results)
+        return (
+          <div key={row.address} className="min-w-0">
+            <div className="flex items-center flex-wrap gap-2 justify-between">
+              <Identity compact nameOnly showMark row={row} />
+              <dl className="flex flex-wrap gap-x-4 gap-y-1">
+                {measures.map((key) => (
+                  <div key={key} className="min-w-0 @min-[40rem]:text-end">
+                    <dt className="text-xs text-muted-foreground">{fields[key][0]}</dt>
+                    <dd className="text-sm font-semibold">
+                      <ReadingValue id={key} result={read(row, key)} />
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
+            <WalletAddress compact address={row.address} wallets={summary.wallets} />
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
 export function Comparison({
   displayed,
   summary,
@@ -511,9 +610,11 @@ export function Comparison({
     document.getElementById(peer ? "choice-" + peer.row.address : "comparison-title")?.focus()
   }
   const follow = !!columns && picks.some((p) => p.board.discovery) && picks.length === 2
+  const recorded = (columns?.overview || columns?.question === "all") && summary.days
+  const summarized = !!recorded && !columns?.pair.dates
   const budget =
     board.family === "predictions" ? (
-      <div className="flex flex-col items-center gap-1 @min-[40rem]:flex-row-reverse @min-[40rem]:justify-between @min-[54rem]:border-t @min-[54rem]:pt-3">
+      <div className="flex flex-col items-center gap-1 @min-[40rem]:flex-row-reverse @min-[40rem]:justify-between @min-[54rem]:border-t @min-[54rem]:pt-2">
         <Button id="comparison-budget" className="w-full @min-[40rem]:w-auto" onClick={build}>
           Check budget in Builder
         </Button>
@@ -567,7 +668,9 @@ export function Comparison({
           </p>
         )}
       </SheetHeader>
-      {(columns?.overview || columns?.question === "all") && summary.days && columns ? (
+      {summarized && columns && <ReplaySubjects columns={columns} summary={summary} />}
+      {columns && picks.length > 1 && <ColumnEvidence columns={columns} subjects={picks} />}
+      {recorded ? (
         <ReplayWindow summary={summary} key={picks.map((p) => p.row.address).join("/")} />
       ) : (
         (picks.length === 2 || !summary.gap) && <Difference summary={summary} />
@@ -601,6 +704,7 @@ export function Comparison({
                   <TraderEvidence
                     columns={columns}
                     wallets={wallets}
+                    summarized={summarized}
                     board={source}
                     row={row}
                     scale={scale}
@@ -644,7 +748,7 @@ export function Comparison({
                 : [...sorts].map((sort) => first.definitions[sort].meaning).join(" ")}
             </p>
           </div>
-          {columns && <ColumnEvidence columns={columns} subjects={picks} />}
+          {columns && picks.length === 1 && <ColumnEvidence columns={columns} subjects={picks} />}
           {!follow && budget}
         </>
       )}

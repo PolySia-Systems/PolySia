@@ -3,6 +3,7 @@ import { Component, type ReactNode, lazy, Suspense, useState, useRef, useLayoutE
 import { useVisits } from "./visits"
 import { destinations, destinationUrl, home, type Destination } from "./destinations"
 import { Navigation, destinationLink } from "@/workspace/navigation"
+import { Overview } from "@/workspace/overview"
 import { Workspace } from "@/workspace/shell"
 import { ReadFailure } from "@/components/controls"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -66,8 +67,6 @@ function Opening() {
   return loading
 }
 export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
-  const settings = usePreferences()
-  const appearance = useTabAppearance(settings.data)
   const { entry, push, back } = useLocation()
   const params = new URLSearchParams(entry.search)
   const route: Destination = destinations.find((item) => item.id === params.get("tool"))?.id ?? home
@@ -91,6 +90,9 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
     independent,
     discovery: discovering,
   } = active
+  const compact = signedIn && (preferences || operations || independent || shared)
+  const settings = usePreferences(compact)
+  const appearance = useTabAppearance(settings.data)
   const key: string = entry.state.visit
   const {
     current,
@@ -100,13 +102,17 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
     previousVisit,
     rememberEditor,
     reviewStanding,
-  } = useVisits(route, key, !!entry.state.context)
+  } = useVisits(route, key, !!entry.state.context, signedIn)
   const { run, target } = current
   const origin = destinations.find((d) => d.id === previousVisit?.route && d.id !== route)?.label
   const [visited, setVisited] = useState(active)
-  const [reviewWallet, setReviewWallet] = useState<string>()
+  const [tradingWallet, chooseWallet] = useState<string | null>("")
+  function inspectAccount(wallet: string, anchor: string) {
+    chooseWallet(wallet)
+    navigate("wallets", undefined, anchor)
+  }
   // A review can outlive its destination. Back may reopen it during a reconnect.
-  const restoring = useWorkspaceReturn(visited.builder || visited.wallets)
+  const restoring = useWorkspaceReturn(visited.builder || visited.wallets, compact)
   const shield = restoring.state !== "ready"
   const accountVisible = wallets && restoring.state !== "checking"
   const researchReady = !!settings.data && !settings.isError && !shield
@@ -167,6 +173,13 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
   function link(tool: Destination, id = "review-" + tool) {
     return destinationLink(destinationUrl(tool), id, () => navigate(tool, undefined, id))
   }
+  function simulationLinks(directory: "shared" | "independent") {
+    return {
+      back,
+      origin,
+      builder: shield ? undefined : link("builder", directory + "-create"),
+    }
+  }
   const open = (intent?: Target) => navigate("builder", intent)
   if (
     settings.isPending &&
@@ -208,6 +221,17 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
         ) : (
           <p role="status">Checking workspace access and saved revisions…</p>
         ))}
+      {signedIn && discovering && !shield && (
+        <Overview
+          selected={tradingWallet}
+          select={chooseWallet}
+          open={inspectAccount}
+          accounts={(intent) =>
+            link("wallets", intent ? "obligation-" + intent : "overview-account")
+          }
+          operations={link("operations", "overview-operations")}
+        />
+      )}
       {settings.data?.unsupportedZone && !shield && (
         <Alert>
           Showing times in UTC. This browser cannot display {settings.data.unsupportedZone}. Choose
@@ -220,6 +244,8 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
       {(visited.operations || operations) && (
         <Surface active={operations}>
           <Operations
+            reduced={settings.data?.refresh === "reduced"}
+            installed={signedIn}
             active={operations}
             openRun={openRun}
             openShared={openShared}
@@ -234,7 +260,10 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
         (settings.isPending ? (
           <Opening />
         ) : (
-          <ReadFailure error={settings.error} retry={() => settings.refetch()} />
+          <ReadFailure
+            error={settings.error ?? new Error("Check saved settings.")}
+            retry={() => settings.refetch()}
+          />
         ))}
       {(visited.shared || shared) && (
         <Surface active={shared}>
@@ -246,8 +275,7 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
             active={shared}
             id={shared ? run : undefined}
             open={openShared}
-            back={back}
-            origin={origin}
+            {...simulationLinks("shared")}
           />
         </Surface>
       )}
@@ -260,8 +288,7 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
             active={independent}
             id={independent ? run : undefined}
             open={openRun}
-            origin={origin}
-            back={back}
+            {...simulationLinks("independent")}
           />
         </Surface>
       )}
@@ -269,8 +296,22 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
         <Surface active={accountVisible}>
           <Wallets
             active={accountVisible}
-            accountEntry={previousVisit?.anchor === "connect-account"}
-            reviewWallet={previousVisit?.anchor === "account-orders" ? reviewWallet : undefined}
+            accountEntry={
+              previousVisit?.anchor === "connect-account" ||
+              previousVisit?.anchor === "connect-funding-account"
+            }
+            tradingWallet={tradingWallet}
+            chooseWallet={chooseWallet}
+            priorityIntent={
+              previousVisit?.anchor?.startsWith("obligation-")
+                ? previousVisit.anchor.slice("obligation-".length)
+                : undefined
+            }
+            reviewWallet={
+              !!previousVisit?.anchor?.startsWith("inspect-account-") ||
+              previousVisit?.anchor === "overview-account" ||
+              previousVisit?.anchor === "account-controls"
+            }
             resume={() => navigate("wallets")}
             build={researchReady ? open : undefined}
             visit={key}
@@ -296,11 +337,11 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
       {settings.data && (
         <>
           {(visited.settings || preferences) && (
-            <Surface active={preferences && !shield}>
+            <Surface active={preferences && (!shield || restoring.state instanceof Error)}>
               <Settings
                 theme={appearance}
                 inspect={link}
-                active={preferences && !shield}
+                active={preferences && (!shield || restoring.state instanceof Error)}
                 resume={() => navigate("settings")}
               />
             </Surface>
@@ -341,10 +382,7 @@ export function App({ signedIn = false }: { signedIn?: boolean } = {}) {
               rememberEditor={building && !shield ? rememberEditor : undefined}
             >
               <Builder
-                reviewAccount={(wallet: string) => {
-                  setReviewWallet(wallet)
-                  navigate("wallets", undefined, wallet ? "account-orders" : "connect-account")
-                }}
+                reviewAccount={inspectAccount}
                 zone={settings.data.zone}
                 resume={() => navigate("builder")}
                 unavailable={!!current.expired}

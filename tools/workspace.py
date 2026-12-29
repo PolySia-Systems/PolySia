@@ -23,7 +23,7 @@ AGENT_FILES = ("ops.py", "workspace.py", "release_update.py", "release_supply.py
 COMPATIBLE = (
     "compose.yaml", "deploy/001-owner.sql", "deploy/monitoring/compose.yaml",
     ".dockerignore", "Dockerfile", "pyproject.toml", "uv.lock", "tools/sync.py",
-    "tools/maintenance.py", "tools/monitor.py", *("tools/" + name for name in AGENT_FILES),
+    "tools/maintenance.py", "tools/monitor.py", "tools/alerts.py", *("tools/" + name for name in AGENT_FILES),
     *("polysia/" + name + ".py" for name in (
         "__init__", "foundation", "initialize", "storage_schema", "projections", "errors",
         "value_types", "clock", "lifetime", "operating", "search_contract", "strategy_models",
@@ -361,7 +361,7 @@ def preflight(project, action, port=None, *, observed=None):
         require(image, "The application image is unavailable. Use setup from the matching release.")
     if action in ("setup", "start","prepare","profile","reset"):
         check_update_hold(project, image, services, volumes)
-    if action in ("setup", "running","prepare","profile","reset") and observed is not None:
+    if action in ("setup", "start", "running","prepare","profile","reset") and observed is not None:
         observed.update(services)
     return image
 

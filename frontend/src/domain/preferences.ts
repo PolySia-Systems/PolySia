@@ -1,8 +1,14 @@
 import defaults from "@/generated/defaults.json"
-export const initialPreferences = defaults as Pick<
+import choices from "@/generated/choices.json"
+export function guidance(key: keyof typeof defaults) {
+  return key === "period" ? choices.Settings.period : choices.Settings[`preferences.${key}` as const]
+}
+export const refreshRates = { normal: "30 seconds", reduced: "60 seconds" }
+export const editable = Object.keys(defaults) as (keyof typeof defaults)[]
+export const initialPreferences = defaults as Required<Pick<
   Workspace & Workspace["preferences"],
   keyof typeof defaults
->
+>>
 type Workspace = import("@/generated/api/types.gen").WorkspaceResponse
 export type DisplayAppearance = {
   shown: "light" | "dark"

@@ -12,6 +12,7 @@ export function usePublicText() {
     warning: blocked
       ? "Possible secret detected. Keep keys out of public fields and notes. Nothing sent."
       : "",
+    clear: () => warn(false),
     field: (update: (value: string) => void) => ({
       onPaste(event: React.ClipboardEvent) {
         if (possibleSecret(event.clipboardData.getData("text"))) {

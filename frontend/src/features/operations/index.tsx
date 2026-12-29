@@ -2,27 +2,41 @@ import type { VisitLink } from "@/workspace/navigation"
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible"
 import { ExactEvidence } from "@/financial/report"
 import { utc } from "@/platform/format/time"
-import { Card } from "@/components/ui/card"
-import { CircleHelp, CircleCheck, ShieldAlert, RefreshCw } from "lucide-react"
+import {
+  CircleHelp,
+  CircleCheck,
+  ShieldAlert,
+  RefreshCw,
+  Radio,
+  Server,
+  Globe,
+  TriangleAlert,
+} from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Alert } from "@/components/ui/alert"
 import { nextAction } from "@/domain/signals"
 import { useOperations } from "./state/use-operations"
 import { Limits } from "./ui/limits"
+import { Protection, PrivateEvidence } from "./ui/protection"
+import { CopyBreakdown } from "@/workspace/copy-progress"
 import { Maintenance } from "./ui/maintenance"
 
 export default function Operations({
   active,
+  reduced = false,
+  installed = false,
   openRun,
   openShared,
   wallets,
 }: {
   wallets: VisitLink
   active: boolean
+  reduced?: boolean
+  installed?: boolean
   openRun: (id: string) => void
   openShared: (id: string) => void
 }) {
-  const s = useOperations(active)
+  const s = useOperations(active, reduced, installed)
   const health = s.health.data
   const geo = s.geo.data
   const slots = s.slots.data
@@ -34,6 +48,20 @@ export default function Operations({
   const incident =
     release === "failed" || release === "rollback_failed" || release === "rolling_back"
   const Icon = !s.fresh ? CircleHelp : geo?.blocked ? ShieldAlert : CircleCheck
+  const capacityWarning = s.limits.status.error
+    ? "Public capacity unknown"
+    : s.limits.state?.held
+      ? "Public reads on hold"
+      : undefined
+  const readerStatus = !verified
+    ? s.slots.isPending
+      ? "Checking reader activity"
+      : "Reader activity unverified"
+    : checkProgress
+      ? "Recent polls missing"
+      : !slots.occupied
+        ? "No readers assigned"
+        : "Recent polls recorded"
   const issue = s.moved
     ? "Installation changed"
     : s.health.error
@@ -56,30 +84,58 @@ export default function Operations({
                     ? "Check worker progress"
                     : "Application ready"
   return (
-    <div className="grid gap-6 max-w-6xl mx-auto wrap-anywhere">
-      <div className="flex items-center justify-between flex-wrap gap-3">
+    <div className="grid gap-4 wrap-anywhere">
+      <div className="flex items-center justify-between flex-wrap gap-3 border-b pb-3">
         <div>
-          <p className="text-sm text-muted-foreground mb-1">
+          <p className="text-caption text-muted-foreground mb-1">
             Operations · {health?.environment ?? "Workspace unknown"}
           </p>
-          <h1>{issue}</h1>
-          {!checkProgress && (
-            <p className="text-sm text-muted-foreground mt-1">Check worker scans separately.</p>
+          <div className="flex flex-wrap gap-x-4 gap-y-1 items-center">
+            <h1 className="text-page-heading">{issue}</h1>
+            {!s.moved && capacityWarning && (
+              <Button
+                variant="ghost"
+                className="text-warning px-2"
+                onClick={() => document.getElementById("public-capacity")?.focus()}
+              >
+                <TriangleAlert className="size-4 shrink-0" aria-hidden />
+                <span role="status" className="underline underline-offset-4">
+                  {capacityWarning}
+                </span>
+              </Button>
+            )}
+          </div>
+          {!s.moved && (
+            <div className="flex items-center flex-wrap gap-x-3 text-caption text-muted-foreground">
+              <Button
+                variant="plain"
+                size="plain"
+                className="min-h-target gap-2 text-primary underline underline-offset-4"
+                onClick={() => document.getElementById("reader-status")?.focus()}
+              >
+                <Radio aria-hidden className="size-4" />
+                {readerStatus}
+              </Button>
+              <span>Service readiness does not grant trading access.</span>
+            </div>
           )}
         </div>
         <Button
           variant="outline"
           disabled={s.health.isFetching}
+          focusableWhenDisabled
           onClick={() => {
-            void s.health.refetch()
-            void s.slots.refetch()
-            void s.notice.refetch()
+            void s.health.refetch({ cancelRefetch: false })
+            void s.slots.refetch({ cancelRefetch: false })
+            void s.notice.refetch({ cancelRefetch: false })
+            if (!s.moved) void s.limits.status.refetch({ cancelRefetch: false })
           }}
         >
           <RefreshCw aria-hidden />
           Refresh status
         </Button>
       </div>
+      {installed && !s.moved && <Protection state={s} />}
       {s.degraded && (
         <Alert>
           Some application diagnostics may be missing. Check collection and the worker separately.
@@ -88,12 +144,15 @@ export default function Operations({
       )}
       {checkProgress && (
         <Alert>
-          <p>No recent poll confirmed. New activity may be missing.</p>
+          <div className="grid gap-1">
+            <strong>No recent poll confirmed. New activity may be missing.</strong>
+            <p>Inspect the last recorded activity before changing monitoring.</p>
+          </div>
           {s.unconfirmed?.map((h) => (
             <Button
               variant="outline"
               key={h.target}
-              id={"row-" + h.target}
+              id={active ? "row-" + h.target : undefined}
               onClick={() => inspect(h)}
             >
               Inspect {h.mode === "independent" ? "Independent" : "Shared"} activity
@@ -126,10 +185,11 @@ export default function Operations({
           before making changes.
         </Alert>
       )}
-      <div className="grid grid-cols-[1.4fr_1fr] @max-[48rem]:grid-cols-1 gap-5">
-        <div className="grid gap-5 text-sm min-w-0 content-start">
-          <Card as="section" className="grid gap-2 p-5">
-            <h2>
+      <div className="grid grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] @max-[48rem]:grid-cols-1 gap-6">
+        <div className="grid gap-4 text-sm min-w-0 content-start">
+          <section className="grid gap-2">
+            <h2 className="flex gap-2 items-center text-base">
+              <Server aria-hidden className="size-4 shrink-0 text-primary" />
               {health && !s.health.error && !s.moved
                 ? health.live_enabled
                   ? "Live available · Check account permissions"
@@ -138,49 +198,69 @@ export default function Operations({
                     : "Shadow · Live disabled"
                 : "Mode unverified"}
             </h2>
-            <p>
-              {s.health.error ? "Last known revision" : "Running revision"} ·{" "}
-              <bdi>{health?.release.source_revision?.slice(0, 12) ?? "Unknown"}</bdi>
-              {health?.release.version && <> · v{health.release.version}</>}
-            </p>
-            {health && (
-              <>
-                <p>Observed {utc(health.diagnostic.observed_at)}</p>
-                <Collapsible>
-                  <CollapsibleTrigger>Service details</CollapsibleTrigger>
-                  <CollapsibleContent>
-                    <p>Revision · {health.release.source_revision ?? "Unknown"}</p>
-                    <p>
-                      Database {health.database ?? "unknown"} · Schema {health.schema ?? "unknown"}
-                    </p>
-                    <p>
-                      Python {health.python} · NautilusTrader{" "}
-                      {health.release.packages["nautilus-trader"] ?? "unknown"} · Polymarket SDK{" "}
-                      {health.release.packages["polymarket-client"] ?? "unknown"}
-                    </p>
-                    <p>Native matching · {health.matching ?? "unverified"}</p>
-                    <p>Provider freshness depends on the last successful read.</p>
-                    <p>Installed versions do not confirm execution.</p>
-                  </CollapsibleContent>
-                </Collapsible>
-              </>
-            )}
-            <div className="grid gap-1 border-t pt-2 justify-items-start">
+            <div className="flex flex-wrap gap-x-4 gap-y-1 items-baseline justify-between tabular-nums">
               <p>
-                Account controls require separate access. Check open commitments before stopping a
-                service.
+                {s.health.error ? "Last known revision" : "Running revision"} ·{" "}
+                <bdi className="font-mono font-medium text-caption">
+                  {health?.release.source_revision?.slice(0, 12) ?? "Unknown"}
+                </bdi>
+                {health?.release.version && <> · v{health.release.version}</>}
               </p>
+              {health && (
+                <p className="text-caption text-muted-foreground">
+                  Observed {utc(health.diagnostic.observed_at)}
+                </p>
+              )}
+            </div>
+            {health && (
+              <Collapsible>
+                <CollapsibleTrigger>Service details</CollapsibleTrigger>
+                <CollapsibleContent>
+                  <p>Revision · {health.release.source_revision ?? "Unknown"}</p>
+                  <p>
+                    Database {health.database ?? "unknown"} · Schema {health.schema ?? "unknown"}
+                  </p>
+                  <p>
+                    Python {health.python} · NautilusTrader{" "}
+                    {health.release.packages["nautilus-trader"] ?? "unknown"} · Polymarket SDK{" "}
+                    {health.release.packages["polymarket-client"] ?? "unknown"}
+                  </p>
+                  <p>Native matching · {health.matching ?? "unverified"}</p>
+                  <p>Provider freshness depends on the last successful read.</p>
+                  <p>Installed versions do not confirm execution.</p>
+                </CollapsibleContent>
+              </Collapsible>
+            )}
+            <div className="flex flex-wrap items-center justify-between gap-2 text-caption text-muted-foreground bg-surface px-3 py-2 border-s-2 border-primary">
+              <div className="flex-1 min-w-[min(100%,16rem)]">
+                <p>
+                  Account controls require separate access. Check open commitments before stopping a
+                  service.
+                </p>
+              </div>
               {!s.moved && <a {...wallets}>Review controls in Accounts</a>}
             </div>
-          </Card>
-          <section className="grid gap-3">
-            <h2>Supervised reading</h2>
+          </section>
+          <section className="grid gap-2 border-t pt-4">
+            <div className="flex flex-wrap justify-between items-center gap-2">
+              <h2 className="flex items-center gap-2 text-base">
+                <Radio aria-hidden className="size-4 text-primary" />
+                <span id="reader-status" tabIndex={-1}>
+                  Supervised reading
+                </span>
+              </h2>
+              {verified && (
+                <p className="text-caption text-muted-foreground tabular-nums">
+                  <strong className="text-lg tracking-tight font-semibold text-foreground">
+                    {slots.occupied} of {slots.limit}
+                  </strong>{" "}
+                  reader slots in use
+                </p>
+              )}
+            </div>
             {verified ? (
               <>
-                <p className="font-medium">
-                  {slots.occupied} of {slots.limit} reader slots in use
-                </p>
-                <p className="text-muted-foreground">
+                <p className="text-caption text-muted-foreground tabular-nums">
                   {utc(slots.observed_ms)} · Checked {Math.floor((s.readerAge ?? 0) / 1000)} s ago
                   {s.slots.isFetching && " · Refreshing"} · Pausing entries can leave a reader in
                   use.
@@ -188,15 +268,16 @@ export default function Operations({
                 {slots.holders.map((h) => (
                   <Button
                     variant="record"
+                    className="rounded-none border-x-0 bg-transparent hover:bg-surface py-3 px-2"
                     key={h.target}
-                    id={s.unconfirmed?.includes(h) ? undefined : "row-" + h.target}
+                    id={!active || s.unconfirmed?.includes(h) ? undefined : "row-" + h.target}
                     onClick={() => inspect(h)}
                   >
                     <strong>
                       {h.mode === "independent" ? "Independent Shadow" : "Shared Forward"} ·{" "}
                       {h.slots}&nbsp;{h.slots === 1 ? "reader" : "readers"}
                     </strong>
-                    <span>{h.target}</span>
+                    <span className="text-caption text-muted-foreground">{h.target}</span>
                     {h.last_poll_ms === null ? (
                       <strong>Awaiting first recorded poll</strong>
                     ) : (
@@ -217,7 +298,9 @@ export default function Operations({
             )}
             <p>A monitoring request does not confirm current coverage.</p>
             <Collapsible>
-              <CollapsibleTrigger>Check worker progress privately</CollapsibleTrigger>
+              <CollapsibleTrigger className={checkProgress ? "text-primary" : ""}>
+                Check worker progress privately
+              </CollapsibleTrigger>
               <CollapsibleContent>
                 <p>
                   In Grafana Viewer, open Inspect worker subscription scans for this workspace and
@@ -254,11 +337,17 @@ export default function Operations({
             </p>
           </ExactEvidence>
         </div>
-        <div className="grid gap-5 text-sm content-start min-w-0">
-          <Card as="section" className="p-5 grid gap-3">
-            <h2>Server connection</h2>
-            <p className="flex items-center gap-2 font-semibold">
-              <Icon aria-hidden className="size-5 text-primary" />
+        <div className="grid gap-4 text-sm content-start min-w-0 @min-[48rem]:border-s @min-[48rem]:ps-6">
+          <section className="grid gap-2">
+            <h2 className="flex items-center gap-2 text-base">
+              <Globe aria-hidden className="size-4 text-primary" />
+              Server connection
+            </h2>
+            <p className="flex items-center gap-2 font-semibold text-lg tracking-tight">
+              <Icon
+                aria-hidden
+                className={s.fresh && geo?.blocked ? "size-5 text-warning" : "size-5 text-primary"}
+              />
               {s.fresh
                 ? geo?.blocked
                   ? "Restricted"
@@ -267,7 +356,7 @@ export default function Operations({
                   ? "Checking…"
                   : "Unknown"}
             </p>
-            <p>
+            <p className="text-muted-foreground text-caption">
               Polymarket checks the server’s outgoing connection. This grants no authority to open
               or close positions.
             </p>
@@ -298,8 +387,21 @@ export default function Operations({
                 </Button>
               </CollapsibleContent>
             </Collapsible>
-          </Card>
-          {!s.moved && <Limits control={s.limits} />}
+          </section>
+          {!s.moved && (
+            <div id="public-capacity" tabIndex={-1}>
+              <Limits control={s.limits} />
+            </div>
+          )}
+          {installed && active && !s.moved && <PrivateEvidence state={s} />}
+          {installed && active && !s.moved && (
+            <Collapsible>
+              <CollapsibleTrigger>Copy coverage and delays</CollapsibleTrigger>
+              <CollapsibleContent>
+                <CopyBreakdown />
+              </CollapsibleContent>
+            </Collapsible>
+          )}
           <Maintenance state={s} />
         </div>
       </div>

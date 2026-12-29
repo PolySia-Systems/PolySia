@@ -484,6 +484,121 @@ class Execution(TestCase):
         self.peer.venue = observation(self.peer,self.leader)
         return historical.reserve(self.peer,self.subject,self.key,self.peer.venue)
 
+    def test_installation_hold_rejects_stale_resume_and_queued_increases(self):
+        from contextlib import nullcontext
+        from polysia.errors import WorkspaceError
+        with connect() as db:
+            db.execute("CREATE TEMP TABLE schema_metadata (LIKE public.schema_metadata INCLUDING ALL)")
+            db.execute("INSERT INTO schema_metadata SELECT * FROM public.schema_metadata")
+            db.execute("CREATE TEMP TABLE execution_intents AS SELECT * FROM public.execution_intents LIMIT 0")
+            def change(revision, state):
+                return run.ChangeSendControl(command=ref(), revision=revision, state=state)
+            calls = []
+            def authorize(*, fresh):
+                calls.append(fresh)
+                return nullcontext()
+            initial = run.send_control(db)
+            pause = change(initial.revision, "entries_paused")
+            receipt = run.change_send_control(db, pause, authorize)
+            self.assertEqual(run.change_send_control(db, pause, authorize), receipt)
+            with self.assertRaises(run.Withheld):
+                run.enforce_send_control(db, False, None, None)
+            self.assertEqual(run.enforce_send_control(db, True, None, None),receipt.revision)
+            halt = run.change_send_control(db, change(receipt.revision, "halted"), authorize)
+            with self.assertRaises(run.Withheld):
+                run.enforce_send_control(db, True, None, None)
+            with self.assertRaises(WorkspaceError):
+                run.change_send_control(db, change(receipt.revision, "open"), authorize)
+            reopened = run.change_send_control(db, change(halt.revision, "open"), authorize)
+            with self.assertRaises(run.Withheld):
+                run.enforce_send_control(db, False, None, {"send_revision":initial.revision})
+            self.assertEqual(run.enforce_send_control(db, False, None, None), reopened.revision)
+            self.assertEqual(calls, [False,False,True])
+
+    def test_halt_during_final_admission_keeps_native_attempt_count_zero(self):
+        from contextlib import nullcontext
+        from unittest.mock import patch
+        from polysia import execution_orders as desk
+        peer = SpendReceiver()
+        self.addCleanup(self.cleanup, peer)
+        subject = peer.offer([])
+        key, cmd = ref(),peer.manual("4")
+        _, proof = run.review_immediate(peer,subject,cmd,key)
+        run.review_immediate(peer,subject,cmd,key,review=proof)
+        attempts = []
+        def send(order,gate):
+            gate.authorize(order,key,order["size"],order["limit"])
+            attempts.append(key)
+        with connect() as db:
+            # Isolate only the installation singleton. Keep real reservations, wallet and receipts.
+            db.execute("CREATE TEMP TABLE schema_metadata (LIKE public.schema_metadata INCLUDING ALL)")
+            db.execute("INSERT INTO schema_metadata SELECT * FROM public.schema_metadata")
+            current = run.send_control(db)
+            request = run.ChangeSendControl(command=ref(), revision=current.revision, state="halted")
+            peer.after = lambda:run.change_send_control(db,request,lambda **kw:nullcontext())
+            with patch.object(run,"connect",return_value=nullcontext(db)),self.assertRaises(run.Withheld):
+                desk.deliver(peer,key,send)
+            self.assertEqual(run.send_control(db).state,"halted")
+            self.assertEqual((attempts,peer.admissions),([],[]))
+            self.assertEqual(db.execute("SELECT status FROM execution_intents WHERE id=%s",(key,)).fetchone(),
+                             ("reserved",))
+            self.assertIsNone(db.execute("SELECT 1 FROM execution_events WHERE reference=%s",
+                                         ("dispatch:"+key,)).fetchone())
+
+    def test_owner_revocation_between_verification_and_provision_rolls_back(self):
+        from unittest.mock import patch
+        peer = SpendReceiver()
+        self.addCleanup(self.cleanup,peer)
+        provision = run.provision
+        def ended():
+            raise PermissionError
+        with patch.object(run,"provision",side_effect=lambda p,s:provision(p,s,authorize=ended)):
+            with self.assertRaises(PermissionError):
+                peer.offer([])
+        with connect() as db:
+            for table in ("execution_accounts","execution_events"):
+                self.assertIsNone(db.execute("SELECT 1 FROM "+table+" WHERE wallet=%s",
+                                             (peer.accounts[0].wallet,)).fetchone())
+
+    def test_native_handoff_is_fenced_after_durable_dispatch(self):
+        from contextlib import nullcontext
+        from unittest.mock import patch
+        from polysia import execution_orders as desk
+        for halt_first in (True, False):
+            with self.subTest(halt_first=halt_first), connect() as db:
+                peer = SpendReceiver()
+                self.addCleanup(self.cleanup, peer)
+                subject = peer.offer([])
+                key, cmd = ref(),peer.manual("4")
+                _, proof = run.review_immediate(peer,subject,cmd,key)
+                run.review_immediate(peer,subject,cmd,key,review=proof)
+                db.execute("CREATE TEMP TABLE schema_metadata (LIKE public.schema_metadata INCLUDING ALL)")
+                db.execute("INSERT INTO schema_metadata SELECT * FROM public.schema_metadata")
+                request = run.ChangeSendControl(command=ref(),revision=run.send_control(db).revision,state="halted")
+                attempts = []
+                def halt():
+                    run.change_send_control(db,request,lambda **kw:nullcontext())
+                def send(order,gate):
+                    gate.authorize(order,key,order["size"],order["limit"],native_client=True)
+                    def submit():
+                        attempts.append(run.send_control(db).state)
+                    with patch.object(run,"connect",return_value=nullcontext(db)):
+                        if halt_first:
+                            halt()
+                            with self.assertRaises(run.Withheld):
+                                gate.handoff(submit)
+                        else:
+                            gate.handoff(submit)
+                            halt()
+                        with self.assertRaises(run.Withheld):
+                            gate.handoff(submit)
+                desk.deliver(peer,key,send)
+                self.assertEqual(attempts,[] if halt_first else ["open"])
+                with self.assertRaises(run.Withheld):
+                    desk.deliver(peer,key,send)
+                self.assertEqual(db.execute("SELECT status,reserve>0 FROM execution_intents WHERE id=%s",
+                                            (key,)).fetchone(),("uncertain",True))
+
     def dispatched_buy(self):
         from polysia import execution_orders as desk
         peer = SpendReceiver()
@@ -1140,6 +1255,9 @@ class Execution(TestCase):
     def test_native_stream_repeats_a_trade_without_double_posting(self):
         self.native_settlement("stream")
 
+    def test_native_copy_timing_tracks_the_settled_receipt(self):
+        self.native_settlement("stream", copy=True)
+
     def test_native_acknowledgment_survives_exit_before_terminal_capture(self):
         self.native_settlement("interrupted")
 
@@ -1164,7 +1282,7 @@ class Execution(TestCase):
     def test_native_aggregate_custody_excludes_independently_proven_maker_fill(self):
         self.native_settlement("interrupted",maker=True)
 
-    def native_settlement(self,response,*,initially_empty=None,maker=False,unavailable=None):
+    def native_settlement(self,response,*,initially_empty=None,maker=False,unavailable=None,copy=False):
         from datetime import datetime
         import json
         import httpx
@@ -1182,8 +1300,17 @@ class Execution(TestCase):
         signer = Account.create()
         wallet = derive_beacon_deposit_wallet_address(signer.address,sdk.PRODUCTION_CONFIG.wallet_derivation).lower()
         peer.accounts[0].wallet,peer.accounts[0].signer = wallet,signer.address.lower()
-        subject, intent = peer.offer([]), ref()
-        instruction = peer.manual()
+        intent = ref()
+        if copy:
+            draft = save_draft(dict(id=ref(),revision=0,name="Timed native receipt",address=self.leader,
+                budget_usd="12.00",entry_usd="5.05",policy="hold_to_resolution"))
+            subject = peer.offer([draft],weights={draft["id"]:"100"})
+            signal = action(START+240000,id=ref(),leader=self.leader,asset="8090",price="0.50",
+                            complete=True,outcome_index=0)
+            instruction = run.CopyBuy(draft=draft["id"],signal=signal)
+        else:
+            subject = peer.offer([])
+            instruction = peer.manual()
         approved, proof = run.review_immediate(peer,subject,instruction,intent)
         run.review_immediate(peer,subject,instruction,intent,review=proof)
         with TemporaryDirectory() as folder:
@@ -1202,6 +1329,52 @@ class Execution(TestCase):
                 native = run.acknowledgment(db,subject,intent)
             self.assertIsNotNone(native)
             self.assertEqual((native["review"],native["venue_order"]),(proof,data["venue"]))
+            timing = desk.receipt_timing(approved,desk.receipt_times(db,wallet)[intent])
+            if interrupted or native.get("result",{}).get("recovered"):
+                self.assertIsNone(timing.native)
+            else:
+                self.assertGreater(timing.native.checks_us,0)
+                self.assertGreaterEqual(timing.native.terminal_us,timing.native.accepted_us)
+                self.assertEqual(timing.native.model_dump(),native["result"]["elapsed"])
+                callbacks = timing.native.fill_callbacks
+                self.assertIsNotNone(callbacks)
+                self.assertEqual(callbacks.first_us,callbacks.last_us)
+                self.assertLessEqual(callbacks.last_us,timing.native.terminal_us)
+                if copy:
+                    at, = db.execute("SELECT booked_at FROM execution_events WHERE reference=%s",
+                                     ("native:"+intent,)).fetchone()
+                    receipt = desk.receipt_times(db,wallet)[intent]["dispatch"]
+                    samples = [(at,intent,approved,native,receipt,0)]
+                    measured = desk.copy_sample(samples,peer.grant,approved["grant_revision"])
+                    self.assertEqual((measured.intent,measured.count,measured.p95_us),(intent,1,None))
+                    self.assertEqual(int(measured.median_us),timing.native.accepted_us)
+                    self.assertEqual(measured.leader,self.leader)
+                    self.assertEqual(measured.admission_ms,receipt["at"]-signal["source_ms"])
+                    self.assertEqual(measured.prior_dispatches,0)
+                    busy = (at,intent,approved,native,receipt,1)
+                    self.assertEqual(desk.copy_sample(samples+[busy],peer.grant,approved["grant_revision"]).count,1)
+                    missing = (at,intent,approved,native,None,None)
+                    unpaired = desk.copy_sample([missing,busy],peer.grant,approved["grant_revision"])
+                    self.assertIsNone(unpaired.admission_ms)
+                    self.assertEqual(unpaired.count,1)
+                    self.assertEqual(measured.fill_callbacks,callbacks)
+                    gate=desk.NativeAdmission(peer,subject,instruction,approved)
+                    gate.handed=1_000_000
+                    with patch("polysia.execution_orders.monotonic_ns",side_effect=[1_100_000,1_150_000,1_500_000]):
+                        for trade_key in ("a","a","b"):
+                            gate.observe_fill(intent,"instrument","venue",trade_key)
+                    gate.finished=1_700_000
+                    fills=[dict(trade_id=k) for k in ("b","a")]
+                    self.assertEqual(gate.fill_offsets(intent,"instrument","venue",fills),
+                                     {"fill_callbacks":{"first_us":100,"last_us":500}})
+                    self.assertEqual(gate.fill_offsets(intent,"instrument","other",fills),{})
+                    self.assertEqual(gate.fill_offsets(intent,"instrument","venue",fills[:1]),{})
+                    self.assertEqual((measured.checks_us,measured.accepted_us,measured.terminal_us),
+                                     (timing.native.checks_us,timing.native.accepted_us,timing.native.terminal_us))
+                    self.assertEqual(measured.observation_ms,signal["received_ms"]-signal["source_ms"])
+                    self.assertIsNone(desk.copy_sample(samples,peer.grant,ref()))
+                    self.assertIsNone(desk.copy_sample(samples,peer.grant.model_copy(update={"revision":"0"*40}),
+                                                       approved["grant_revision"]))
             if not interrupted:
                 self.assertEqual(run.native_fills(approved,native),{data["trade"]:(D(10),D(".50"),D(".025"))})
             self.assertEqual(run.original(db,subject,intent)[0],"uncertain")
@@ -1385,6 +1558,26 @@ class Execution(TestCase):
                 WHERE intent=%s AND evidence->>'kind' IN ('acknowledged','native','fill','settled')
                 GROUP BY 1 ORDER BY 1""",(intent,)).fetchall(),
                 [("acknowledged",1),("fill",1),("native",1),("settled",1)])
+        if copy:
+            from datetime import UTC
+            from polysia import execution_statement as ledger, execution_host
+            host = execution_host.Host()
+            host.actor = peer.actor
+            with connect() as db:
+                summary = provider.attention(db, host)
+                self.assertFalse(summary.pending)
+                activity, = summary.snapshot.work
+                self.assertEqual(activity.recent,measured)
+            stamp = datetime.fromtimestamp(moment,UTC).isoformat()
+            leg = ledger.TradeLeg(trade=trade["id"],order=venue,transaction=trade["transaction_hash"],
+                role="TAKER",state="CONFIRMED",asset=trade["asset_id"],side=trade["side"],price=trade["price"],
+                shares=trade["size"],matched=stamp,updated=stamp,fee_rate_bps=trade["fee_rate_bps"],
+                condition=trade["market"])
+            with connect() as db:
+                ledger.trace(db,wallet,subject.lifetime,[leg])
+            self.assertEqual((leg.receipt.intent,leg.receipt.draft,leg.receipt.leader),
+                             (activity.recent.intent,draft["id"],self.leader))
+            self.assertEqual(D(leg.shares)*D(leg.price)+D(leg.receipt.fee),D("5.025"))
         if maker:
             # Only the native fill belongs to this wallet journal.
             entry, = desk.report(peer,subject).records
@@ -1406,6 +1599,45 @@ class Execution(TestCase):
         with self.assertRaises(run.Withheld):
             run.review_immediate(peer,subject,peer.manual("2"),ref())
         self.assertNotIn(intent,desk.pending())
+
+    def test_native_copy_before_and_after_a_halt_or_worker_exit(self):
+        import json
+        from pathlib import Path
+        import subprocess
+        import sys
+        from tempfile import TemporaryDirectory
+        from polysia import execution_orders as desk
+        for response in ("halt","worker_exit","lost"):
+            with self.subTest(response=response),TemporaryDirectory() as folder:
+                peer = SpendReceiver()
+                self.addCleanup(self.cleanup,peer)
+                draft=save_draft(dict(id=ref(),revision=0,name="Native copy",address=self.leader,
+                    budget_usd="12.00",entry_usd="5.05",policy="hold_to_resolution"))
+                subject=peer.offer([draft],weights={draft["id"]:"100"})
+                signal=action(START+240000,id=ref(),leader=self.leader,asset="8090",price="0.50",
+                              complete=True,outcome_index=0)
+                instruction=run.CopyBuy(draft=draft["id"],signal=signal)
+                key=ref()
+                approval,proof=run.review_immediate(peer,subject,instruction,key)
+                run.review_immediate(peer,subject,instruction,key,review=proof)
+                path=Path(folder)/"receipt"
+                result=subprocess.run([sys.executable,"-m","tests.native_receiver",key,response,str(path)],
+                    stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,timeout=22)
+                self.assertEqual(result.returncode,79 if response=="worker_exit" else 0)
+                evidence=json.loads(path.read_text())
+                self.assertEqual(len(evidence["attempts"]),int(response=="lost"))
+                if response=="halt":
+                    self.assertTrue(evidence["refused"])
+                with connect() as db:
+                    self.assertEqual(run.original(db,subject,key),("uncertain",approval))
+                    timing=desk.receipt_timing(approval,desk.receipt_times(db,subject.wallet)[key])
+                    self.assertEqual(timing.observed_ms,signal["received_ms"])
+                    self.assertEqual(timing.basis.reference,timing.bid_or_ask)
+                    self.assertEqual(timing.basis.source_kind,signal["side"])
+                    self.assertIsNone(timing.last_fill_recorded_at)
+                    self.assertIsNone(timing.acknowledged_at)
+                with self.assertRaises(run.Withheld):
+                    desk.deliver(peer,key,lambda *_:self.fail("Second invocation"))
 
     def test_native_signed_ioc_one_post_after_425_429_server_error_or_disconnect(self):
         import json
@@ -3086,7 +3318,7 @@ print(json.dumps([report.model_dump(),quote.model_dump()]))
         reply["terminal"] = True
         historical.control(other,account,ref(),1,"stop")
         from polysia.release_request import maintenance_holds
-        def maintenance_blocked():
+        def maintenance_blocked(*, include_access=False):
             with connect() as db:
                 # The installed check is global. Project this wallet alone so the
                 # unrelated active sibling cannot mask accidental clearance.
@@ -3095,7 +3327,16 @@ print(json.dumps([report.model_dump(),quote.model_dump()]))
                            WHERE wallet=current_setting('polysia.fixture_wallet')""")
                 db.execute("""CREATE TEMP VIEW execution_intents AS SELECT * FROM public.execution_intents
                            WHERE wallet=current_setting('polysia.fixture_wallet')""")
-                self.assertEqual(db.execute("SELECT stopped FROM execution_accounts").fetchall(),[(True,)])
+                # Exercise the execution hold independently of the read grant, then
+                # restore that grant to the projection to test its own veto.
+                db.execute("SELECT set_config('polysia.fixture_access',%s,true)",
+                           ("on" if include_access else "off",))
+                db.execute("""CREATE TEMP VIEW account_access AS SELECT * FROM public.account_access
+                           WHERE wallet=current_setting('polysia.fixture_wallet')
+                           AND current_setting('polysia.fixture_access')='on'""")
+                self.assertEqual(db.execute("SELECT stopped,paused FROM execution_accounts").fetchall(),[(True,True)])
+                self.assertEqual(db.execute("SELECT count(*) FROM account_access WHERE NOT archived").fetchone(),
+                                 (int(include_access),))
                 return "execution" in maintenance_holds(db)
         for state in ("mined","retrying","confirmed"):
             reply["fills"][0]["state"] = state
@@ -3110,6 +3351,7 @@ print(json.dumps([report.model_dump(),quote.model_dump()]))
         self.assertEqual(historical.reconcile(other,account,key)["status"],"closed")
         self.assertEqual(historical.inspect(other,account,activity=True).progress.outstanding,0)
         self.assertFalse(maintenance_blocked())
+        self.assertTrue(maintenance_blocked(include_access=True))
         self.assertEqual(D(historical.inspect(other,account)["confirmed"]["77"]),D(2))
         self.assertEqual(D(historical.inspect(other,account)["committed"]),1)
         self.assertEqual(other.admissions,[key])

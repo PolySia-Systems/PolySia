@@ -3,7 +3,7 @@
 from psycopg.types.json import Jsonb
 
 from polysia.search_contract import MAX_CYCLES, MAX_ATTEMPTS
-from polysia.storage_schema import DEFAULT_PREFERENCES
+from polysia.storage_schema import DEFAULT_PREFERENCES, SETTINGS_RECORD
 from polysia.strategy_policy import EXIT_POLICIES
 
 
@@ -116,4 +116,5 @@ def create_schema(db):
             preferences jsonb NOT NULL
         )
     """)
+    db.execute(SETTINGS_RECORD)
     db.execute("INSERT INTO discovery_settings VALUES (true, %s, 0, %s)", (DEFAULT_PERIOD,Jsonb(DEFAULT_PREFERENCES)))

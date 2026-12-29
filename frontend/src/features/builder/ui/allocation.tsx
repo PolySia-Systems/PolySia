@@ -8,10 +8,15 @@ import { Alert } from "@/components/ui/alert"
 import { MetricValue } from "@/financial/values"
 import { WalletAddress } from "@/financial/identity"
 import { observationTime, utc } from "@/platform/format/time"
+import { buyCeiling } from "@/domain/capacity"
 import { exact } from "@/domain/amounts"
 import { useAllocation, type Saved } from "../state/use-allocation"
 
-type Props = { saved?: Saved; drafts: Saved[]; reviewAccount: (wallet: string) => void }
+type Props = {
+  saved?: Saved
+  drafts: Saved[]
+  reviewAccount: (wallet: string, anchor: string) => void
+}
 
 export function FundingReview(props: Props) {
   const [opened, open] = useState(false)
@@ -68,7 +73,11 @@ function Plan({ saved, drafts, reviewAccount }: Props) {
             ? "Funding accounts could not be verified."
             : "Connect an existing account or resume private reading to review its limits."}
         </p>
-        <Button variant="outline" onClick={() => reviewAccount("")}>
+        <Button
+          id="connect-funding-account"
+          variant="outline"
+          onClick={(event) => reviewAccount("", event.currentTarget.id)}
+        >
           Open Accounts
         </Button>
       </div>
@@ -112,7 +121,11 @@ function Plan({ saved, drafts, reviewAccount }: Props) {
         <>
           <div className="flex flex-wrap gap-3 items-center">
             <WalletAddress address={row.wallet} />
-            <Button variant="outline" onClick={() => reviewAccount(row.wallet)}>
+            <Button
+              id="inspect-account-funds"
+              variant="outline"
+              onClick={(event) => reviewAccount(row.wallet, event.currentTarget.id)}
+            >
               Inspect funds and orders
             </Button>
           </div>
@@ -272,17 +285,16 @@ function Plan({ saved, drafts, reviewAccount }: Props) {
               )}
               <p>
                 Cash {evidence.cash.balance ?? "unknown"} · Reported reserve{" "}
-                {evidence.cash.source?.reserved ?? "unknown"} · Available{" "}
+                {evidence.cash.source?.reserved ?? "unknown"} · After open buys{" "}
                 {evidence.cash.available ?? "unknown"} pUSD · {utc(evidence.cash.observed)}
               </p>
               {evidence.cash.closed_only && <p>Account limited to closing positions.</p>}
-              {evidence.cash.order_limits && (
-                <p>
-                  Current wallet · {evidence.cash.order_limits.available} pUSD available after
-                  commitments · Next buy capped at {evidence.cash.order_limits.debit_limit} pUSD
-                  including fees.
-                </p>
-              )}
+              <p>
+                {evidence.cash.order_limits && (
+                  <>Cash after commitments {evidence.cash.order_limits.available} pUSD · </>
+                )}
+                Next buy ceiling · {buyCeiling(evidence.cash.order_limits)}
+              </p>
               {!offer && !s.book && !accepted && !s.unresolved && (
                 <p>
                   No allocation reserved. No mandate or order created. A current host offer and an
@@ -356,7 +368,14 @@ function Plan({ saved, drafts, reviewAccount }: Props) {
                 )}
             </section>
           )}
-          {s.book && <Button onClick={() => reviewAccount(row.wallet)}>Inspect orders</Button>}
+          {s.book && (
+            <Button
+              id="inspect-account-mandate"
+              onClick={(event) => reviewAccount(row.wallet, event.currentTarget.id)}
+            >
+              Inspect orders
+            </Button>
+          )}
           {s.outcome && !s.unresolved && (
             <p role="status" className="wrap-anywhere">
               {s.outcome.status === "withdrawn"

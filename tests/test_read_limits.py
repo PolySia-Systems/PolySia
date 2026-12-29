@@ -334,6 +334,24 @@ class Limits(TestCase):
         self.assertEqual(result.status_code, status, result.text)
         return result.json()
 
+    def test_delegated_change_rechecks_both_owners_at_commit(self):
+        data = self.request(concurrency=2)
+        body = limits.ReadChange.model_validate(data)
+        def ended():
+            raise PermissionError
+        with self.assertRaises(PermissionError):
+            limits.change(body,lambda _: "host",commit=True,authorize=ended)
+        with self.assertRaises(PermissionError):
+            grants=iter(["host",False])
+            limits.change(body,lambda _:next(grants),commit=True)
+        self.assertEqual(self.state()["revision"],body.revision)
+        with connect() as db:
+            self.assertIsNone(db.execute("SELECT 1 FROM read_changes WHERE reference=%s",
+                                         (body.reference,)).fetchone())
+        winner=self.send(data)
+        self.assertEqual(self.send(data),winner)
+        self.assertEqual(self.state()["revision"],body.revision+1)
+
     def test_waiting_discovery_does_not_consume_physical_slots(self):
         def read(route, key):
             async def fetch(_):

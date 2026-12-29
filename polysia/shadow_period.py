@@ -185,15 +185,20 @@ def interval_decisions(db, run_id, start, stop, opening, closing, flows, checks,
     net = None
     if activated_ms >= stop:
         basis = "The run had not started during this UTC interval."
-    elif not flows or checks["missing"] or None in counts:
+    elif not opening or not closing or not flows or checks["missing"] or None in counts:
         basis = "The period journal or its expected cash receipts are incomplete."
     elif any(boundary["pending_intents"] or Decimal(boundary["receivable_usd"]) or boundary["disputed"]
              or any(Decimal(asset["open_units"]) for asset in boundary["assets"].values())
              for boundary in (opening,closing)):
         basis = "Unmarked holdings, unsettled proceeds, a dispute or a pending intent prevent a complete interval result."
     else:
-        net = period_amount(Decimal(flows["cash_usd"]) - Decimal(flows["allocated_usd"]))
-        basis = "Recorded simulated cash change after fees, excluding allocated capital. Both boundaries are clear."
+        movement = Decimal(closing["cash_usd"]) - Decimal(opening["cash_usd"])
+        allocation = Decimal(closing["allocated_usd"]) - Decimal(opening["allocated_usd"])
+        if movement==Decimal(flows["cash_usd"]) and allocation==Decimal(flows["allocated_usd"]):
+            net = period_amount(movement - allocation)
+            basis = "Recorded simulated cash change after fees, excluding allocated capital. Both boundaries are clear."
+        else:
+            basis = "The opening and closing values do not reconcile with the recorded movements."
     return dict(filled_orders=counts.get("filled",0),unfilled_orders=counts.get("unfilled",0),skipped=skips,
                 follower_result_usd=net,result_basis=basis)
 

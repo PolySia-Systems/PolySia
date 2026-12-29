@@ -79,19 +79,19 @@ export function useReviewFocus<Args extends unknown[]>(
 // Keep the full hit target. The painted surface sits inside it, so a
 // short label never needs a tall box or a stretched drop-down.
 const insetFace =
-  "relative isolate min-h-target border-0 shadow-none bg-transparent before:pointer-events-none before:absolute before:-z-10 before:inset-x-0 before:inset-y-1 before:rounded-control motion-safe:before:transition-colors "
+  "relative isolate min-h-target border-0 shadow-none bg-transparent before:pointer-events-none before:absolute before:-z-10 before:inset-x-0 before:inset-y-face-inset before:rounded-control motion-safe:before:transition-colors "
 
 export const toolbar = {
-  group: insetFace + "p-0 px-0.5 before:bg-muted before:ring-1 before:ring-border",
+  group: insetFace + "p-0 px-0.5 before:bg-muted before:border before:border-border",
   option:
     insetFace +
-    "px-2.5 gap-1.5 text-caption data-pressed:bg-transparent data-pressed:text-foreground data-pressed:font-semibold data-pressed:shadow-none before:inset-y-1.5 data-pressed:before:bg-background data-pressed:before:shadow-pressed @max-[36rem]:text-xs @max-[36rem]:px-2!",
+    "px-2.5 gap-1.5 text-caption data-pressed:bg-transparent data-pressed:text-foreground data-pressed:font-semibold data-pressed:shadow-none before:inset-y-2! before:rounded-md data-pressed:before:bg-selection data-pressed:before:shadow-pressed hover:before:bg-hover @max-[36rem]:text-xs @max-[36rem]:px-2!",
   field:
     insetFace +
-    "w-fit shrink gap-1.5 px-2 py-1 text-caption hover:bg-transparent hover:before:bg-muted @max-[36rem]:text-xs @max-[36rem]:before:border @max-[36rem]:before:border-border @max-[36rem]:before:bg-surface",
+    "w-fit shrink gap-1.5 px-2 py-1 text-caption hover:bg-transparent hover:before:bg-control hover:before:border-input aria-expanded:bg-transparent aria-expanded:before:bg-control @max-[36rem]:text-xs @max-[36rem]:before:border @max-[36rem]:before:border-border @max-[36rem]:before:bg-surface",
   action:
     insetFace +
-    "px-3 text-caption text-action-ink hover:bg-transparent before:bg-action hover:before:bg-action/90 disabled:before:bg-muted disabled:text-muted-foreground @max-[36rem]:px-2.5 @max-[36rem]:text-xs",
+    "px-3 text-caption font-semibold text-action-ink hover:bg-transparent before:bg-action before:border before:border-action-ink/10 hover:before:bg-action-hover disabled:before:bg-muted disabled:text-muted-foreground @max-[36rem]:px-2.5 @max-[36rem]:text-xs",
 }
 
 type Choice<K extends string> = {
@@ -229,7 +229,7 @@ export function ReadFailure({
   return (
     <Alert>
       <CircleAlert />
-      <span>
+      <span className="min-w-0 wrap-anywhere">
         {error.message} {retained ? "Showing the last verified page." : ""}
       </span>
       {children}

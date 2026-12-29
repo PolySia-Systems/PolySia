@@ -99,7 +99,7 @@ def validate(metadata, head, old):
     require(set(metadata) == {"repository", "version", "revision", "image", "from", "protocol",
                               "schema", "impact", "files"} and metadata["repository"] == REPOSITORY
             and metadata["version"] == head["version"] and metadata["revision"] == head["revision"]
-            and metadata["protocol"] == 2 and metadata["schema"] == 15
+            and metadata["protocol"] == 2 and metadata["schema"] == 16
             and metadata["impact"] == "application-only" and re.fullmatch(r"sha256:[0-9a-f]{64}", metadata["image"])
             and isinstance(metadata["from"], list) and old.name in metadata["from"]
             and all(re.fullmatch("[0-9a-f]{40}", item) for item in metadata["from"])
@@ -154,7 +154,7 @@ def prepare(bundle, evidence, evidence_digest, old, destination):
         files = {path.name: digest(path) for path in assets.iterdir()}
         meta = dict(repository=REPOSITORY, version=(revision/"polysia/version.txt").read_text().strip(),
                     revision=(revision/"polysia/release.txt").read_text().strip(), image=receipt["image"],
-                    protocol=2, schema=15, impact="application-only", files=files)
+                    protocol=2, schema=16, impact="application-only", files=files)
         meta["from"] = [old.name]
         require(re.fullmatch("[0-9a-f]{40}", meta["revision"]) and meta["revision"] != old.name)
         validate(meta, dict(meta, sizes={k: v["bytes"] for k, v in files.items()}), old)

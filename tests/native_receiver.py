@@ -213,6 +213,31 @@ def run(identity, response, path):
         from polysia.errors import MatchConflict
         peer.refused = False
         class OneInstruction(ImmediateOrders):
+            def handoff(self,order):
+                if response=="worker_exit":
+                    import os
+                    Path(path).write_text(json.dumps(dict(attempts=peer.attempts)))
+                    os._exit(79)
+                if response!="halt":
+                    return super().handoff(order)
+                # Isolate the installation control while retaining the committed
+                # dispatch, actual order writer and separate HTTP receiver.
+                from contextlib import nullcontext
+                from unittest.mock import patch
+                with connect() as db:
+                    db.execute("CREATE TEMP TABLE schema_metadata (LIKE public.schema_metadata INCLUDING ALL)")
+                    db.execute("INSERT INTO schema_metadata SELECT * FROM public.schema_metadata")
+                    control = execution.send_control(db)
+                    halt = execution.ChangeSendControl(command=str(uuid4()),revision=control.revision,state="halted")
+                    execution.change_send_control(db,halt,lambda **kw:nullcontext())
+                    with patch.object(execution,"connect",return_value=nullcontext(db)):
+                        try:
+                            super().handoff(order)
+                        except execution.Withheld as error:
+                            if "Installation send restriction" not in str(error):
+                                raise
+                            peer.refused = True
+
             def on_order_accepted(self,event):
                 super().on_order_accepted(event)
                 if response=="interrupted":

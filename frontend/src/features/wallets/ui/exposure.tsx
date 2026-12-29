@@ -80,7 +80,7 @@ function Asset({ id, labels }: { id: string; labels: Map<string, string> }) {
 const columns =
   "tabular-nums [&_th]:px-1 [&_td]:px-1 [&_tr>*:first-child]:ps-0 [&_tr>*:last-child]:pe-0 [&_tr>*:not(:first-child)]:text-end " +
   "@max-[18rem]:block @max-[18rem]:[&_thead]:sr-only @max-[18rem]:[&_tbody]:block " +
-  "@max-[18rem]:[&_tbody_tr]:grid @max-[18rem]:[&_tbody_tr]:h-auto @max-[18rem]:[&_tbody_tr]:py-3 @max-[18rem]:[&_tbody_tr]:gap-1 " +
+  "@max-[18rem]:[&_tbody_tr]:grid @max-[18rem]:[&_tbody_tr]:h-auto! @max-[18rem]:[&_td]:h-auto! @max-[18rem]:[&_tbody_tr]:py-3 @max-[18rem]:[&_tbody_tr]:gap-1 " +
   "@max-[18rem]:[&_td]:px-0 @max-[18rem]:[&_td[data-label]]:flex @max-[18rem]:[&_td[data-label]]:flex-wrap @max-[18rem]:[&_td[data-label]]:justify-between " +
   "@max-[18rem]:[&_td[data-label]]:before:content-[attr(data-label)] @max-[18rem]:[&_td[data-label]]:before:text-muted-foreground"
 export function Exposure({
@@ -89,7 +89,9 @@ export function Exposure({
   orderId,
   toggle,
   inspect,
+  ordersOnly,
 }: {
+  ordersOnly?: boolean
   facts: Facts
   open: boolean
   orderId: string
@@ -116,91 +118,100 @@ export function Exposure({
   const activity = useAccountPage(orders ?? [])
   const shareId = useId()
   return (
-    <section className="@container grid gap-2 min-w-0 content-start border-t p-4 @min-[42rem]:px-7 @min-[56rem]:border-t-0 @min-[56rem]:border-s">
-      <div className="flex flex-wrap gap-x-3 items-center">
-        <h3 className="text-base me-auto" id={shareId} tabIndex={-1}>
-          Shares by asset
-        </h3>
-        {inspect &&
-          held &&
-          (["open", "redeemable"] as const).map((view) => (
-            <Button
-              key={view}
-              variant="plain"
-              size="plain"
-              className="text-primary underline underline-offset-2"
-              onClick={() => inspect(view)}
-            >
-              {view === "open" ? "Open positions" : "Redeemable positions"}
-            </Button>
-          ))}
-      </div>
-      {reading ? (
-        <Skeleton className="h-9" role="status" aria-label="Checking positions" />
-      ) : !complete ? (
-        <p role="status">
-          {ambiguous
-            ? "Conflicting positions. Check the asset at Polymarket."
-            : !held
-              ? "Positions unknown"
-              : "Incomplete positions. Check missing shares in the statement."}
-        </p>
-      ) : (
-        !holdings.size &&
-        !due.size && (
-          <p>{inspect ? "No positions in the open or redeemable feeds." : "No positions"}</p>
-        )
-      )}
-      {!!ids.size && (
+    <section className="@container grid gap-1 min-w-0 content-start @max-[42rem]:order-2 border-t px-3 py-2 @min-[42rem]:px-4 @min-[56rem]:border-t-0 @min-[56rem]:border-s">
+      {ordersOnly ? (
         <>
-          <Table density="records" aria-label="Shares by asset" className={columns}>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Asset</TableHead>
-                <TableHead>{inspect ? "Open" : "Held"}</TableHead>
-                {inspect && <TableHead>Redeemable</TableHead>}
-                <TableHead>Committed to sell</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {shares.rows.map((id) => (
-                <TableRow key={id}>
-                  <TableCell className="font-semibold">
-                    <Asset id={id} labels={labels} />
-                  </TableCell>
-                  <TableCell data-label={inspect ? "Open" : "Held"}>
-                    {holdings.has(id)
-                      ? formatDecimal(holdings.get(id)!)
-                      : inspect && held?.coverage === "complete"
-                        ? "None listed"
-                        : "Unknown"}
-                  </TableCell>
-                  {inspect && (
-                    <TableCell data-label="Redeemable">
-                      {due.has(id)
-                        ? formatDecimal(due.get(id)!)
-                        : held?.redeemable_covered
-                          ? "None listed"
-                          : "Unknown"}
-                    </TableCell>
-                  )}
-                  <TableCell data-label="Committed to sell">
-                    {sells?.[id] != null
-                      ? formatDecimal(sells[id])
-                      : sells
-                        ? "None listed"
-                        : "Unknown"}
-                  </TableCell>
-                </TableRow>
+          <h3 className="text-base">Wallet-wide orders</h3>
+          <p>Orders can still fill. Check Polymarket for cancellation and settlement.</p>
+        </>
+      ) : (
+        <>
+          <div className="flex flex-wrap gap-x-3 items-center">
+            <h3 className="text-base me-auto" id={shareId} tabIndex={-1}>
+              Shares by asset
+            </h3>
+            {inspect &&
+              held &&
+              (["open", "redeemable"] as const).map((view) => (
+                <Button
+                  key={view}
+                  variant="plain"
+                  size="plain"
+                  className="text-primary underline underline-offset-2"
+                  onClick={() => inspect(view)}
+                >
+                  {view === "open" ? "Open positions" : "Redeemable positions"}
+                </Button>
               ))}
-            </TableBody>
-          </Table>
-          <Pages
-            resultsId={shareId}
-            paging={shares.paging}
-            next={shares.next}
-            labels={["Previous assets", "Next assets"]}
-          />
+          </div>
+          {reading ? (
+            <Skeleton className="h-9" role="status" aria-label="Checking positions" />
+          ) : !complete ? (
+            <p role="status">
+              {ambiguous
+                ? "Conflicting positions. Check the asset at Polymarket."
+                : !held
+                  ? "Positions unknown"
+                  : "Incomplete positions. Check missing shares in the statement."}
+            </p>
+          ) : (
+            !holdings.size &&
+            !due.size && (
+              <p>{inspect ? "No positions in the open or redeemable feeds." : "No positions"}</p>
+            )
+          )}
+          {!!ids.size && (
+            <>
+              <Table density="records" aria-label="Shares by asset" className={columns}>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Asset</TableHead>
+                    <TableHead>{inspect ? "Open" : "Held"}</TableHead>
+                    {inspect && <TableHead>Redeemable</TableHead>}
+                    <TableHead>Committed to sell</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {shares.rows.map((id) => (
+                    <TableRow key={id}>
+                      <TableCell className="font-semibold">
+                        <Asset id={id} labels={labels} />
+                      </TableCell>
+                      <TableCell data-label={inspect ? "Open" : "Held"}>
+                        {holdings.has(id)
+                          ? formatDecimal(holdings.get(id)!)
+                          : inspect && held?.coverage === "complete"
+                            ? "None listed"
+                            : "Unknown"}
+                      </TableCell>
+                      {inspect && (
+                        <TableCell data-label="Redeemable">
+                          {due.has(id)
+                            ? formatDecimal(due.get(id)!)
+                            : held?.redeemable_covered
+                              ? "None listed"
+                              : "Unknown"}
+                        </TableCell>
+                      )}
+                      <TableCell data-label="Committed to sell">
+                        {sells?.[id] != null
+                          ? formatDecimal(sells[id])
+                          : sells
+                            ? "None listed"
+                            : "Unknown"}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+              <Pages
+                resultsId={shareId}
+                paging={shares.paging}
+                next={shares.next}
+                labels={["Previous assets", "Next assets"]}
+              />
+            </>
+          )}
         </>
       )}
       <p className="text-caption text-muted-foreground flex flex-wrap gap-x-1.5">

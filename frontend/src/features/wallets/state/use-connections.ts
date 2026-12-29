@@ -1,9 +1,10 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { useState, useEffect, useLayoutEffect, useRef } from "react"
+import { useQueryClient } from "@tanstack/react-query"
+import { useState, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react"
+import { reviewedActivity } from "@/domain/activity"
 import { usePage } from "@/platform/workspace/paging"
 import { useAction } from "@/platform/workspace/action"
 export { usePublicText as useLocalName } from "@/platform/workspace/action"
-import { useCurrent, useDirectory } from "@/platform/workspace/use-directory"
+import { useCurrent, useDirectory, useSection } from "@/platform/workspace/use-directory"
 import * as api from "@/platform/workspace/connections"
 
 export function useConnections(id: string | null, select: (id: string | null) => void) {
@@ -132,9 +133,34 @@ export function useConnections(id: string | null, select: (id: string | null) =>
       setChecking(false)
     }
   }
+  async function refreshDirectory() {
+    const result = await records.refetch({ throwOnError: true })
+    return result.isSuccess && result.fetchStatus === "idle" ? result.data : undefined
+  }
+  async function hidePrivate(checkedDirectory: boolean) {
+    if (!row || !scope) return
+    const subject = {
+      lifetime: scope.lifetime,
+      wallet: row.wallet,
+      session: row.session,
+      revision: row.revision,
+    }
+    // Even a returning grant needs an explicit choice and fresh sections.
+    select(null)
+    setChecking(true)
+    setIssue("No file downloaded. Private readings hidden. Choose a verified account to continue.")
+    client.removeQueries({ queryKey: ["account-section", subject] })
+    try {
+      if (!checkedDirectory) await records.refetch()
+    } finally {
+      setChecking(false)
+    }
+  }
   return {
     scope,
     present,
+    refreshDirectory,
+    hidePrivate,
     row,
     busy,
     enroll,
@@ -152,34 +178,12 @@ export function useConnections(id: string | null, select: (id: string | null) =>
   }
 }
 
-function useSection(
-  scope: string,
+export function useAccount(
+  lifetime: string,
   row: api.Access,
-  section: api.Query["section"],
   enabled: boolean,
-  page?: api.Query["page"],
-  more?: api.Query["more"]
+  access: Pick<ReturnType<typeof useConnections>, "refreshDirectory" | "hidePrivate">
 ) {
-  const query = {
-    lifetime: scope,
-    revision: row.revision,
-    session: row.session,
-    wallet: row.wallet,
-    section,
-    ...(page ? { page } : {}),
-    ...(more ? { more } : {}),
-  }
-  return useQuery({
-    enabled,
-    queryKey: ["account-section", query, row.signer, row.operation, row.expires],
-    queryFn: ({ signal }) => api.section(query, signal, row.expires),
-    gcTime: 0,
-    retry: false,
-    refetchInterval: more ? false : 15000,
-    refetchOnWindowFocus: !more,
-  })
-}
-export function useAccount(lifetime: string, row: api.Access, enabled: boolean) {
   const client = useQueryClient()
   const funds = useSection(lifetime, row, "funds", enabled)
   const positions = useSection(lifetime, row, "positions", enabled)
@@ -197,20 +201,28 @@ export function useAccount(lifetime: string, row: api.Access, enabled: boolean) 
     undefined,
     more
   )
-  const blocked = [
-    funds,
-    positions,
-    history,
-    ...(page ? [archive] : []),
-    ...(more ? [continuation] : []),
-  ].some((r) => api.scopeLost(r.error))
+  // A denial invalidates every pending export for this mounted account.
+  // Hide its evidence synchronously before any directory retry can finish.
+  const [denial] = useState(() => new AbortController())
+  const denied = useSyncExternalStore(
+    (wake) => {
+      denial.signal.addEventListener("abort", wake)
+      return () => denial.signal.removeEventListener("abort", wake)
+    },
+    () => denial.signal.aborted
+  )
+  const blocked =
+    denied ||
+    [funds, positions, history, ...(page ? [archive] : []), ...(more ? [continuation] : [])].some(
+      (r) => api.scopeLost(r.error)
+    )
   const [attempt, retry] = useState(0)
   const [returned, setReturned] = useState(false)
   const stalePage =
     (page && api.pageConflict(archive.error)) || (more && api.pageConflict(continuation.error))
   const first = more?.feed === "trades" || page ? history.refetch : positions.refetch
   useEffect(() => {
-    if (!enabled || !blocked) return
+    if (!enabled || !blocked || denied) return
     let active = true
     async function check() {
       const directory = { queryKey: ["connections"] }
@@ -251,6 +263,7 @@ export function useAccount(lifetime: string, row: api.Access, enabled: boolean) 
     }
   }, [
     blocked,
+    denied,
     client,
     enabled,
     stalePage,
@@ -271,11 +284,59 @@ export function useAccount(lifetime: string, row: api.Access, enabled: boolean) 
   function latest(query: typeof funds, current: boolean) {
     if (enabled && current && !query.error && !blocked) return query.data
   }
+  // Page and period responses can arrive after a grant changes. Both must
+  // finish with a fresh directory read before displaying or saving evidence.
+  async function checkPrivate<T extends { until: number }>(
+    signal: AbortSignal,
+    read: (active: AbortSignal) => Promise<T>
+  ) {
+    const active = AbortSignal.any([signal, denial.signal])
+    let checkedDirectory = false
+    try {
+      active.throwIfAborted()
+      const result = await read(active)
+      active.throwIfAborted()
+      const directory = await access.refreshDirectory()
+      checkedDirectory = true
+      active.throwIfAborted()
+      const until = Math.min(result.until, api.grantDeadline(lifetime, row, directory))
+      if (!navigator.onLine || performance.now() >= until) throw Error()
+      return { ...result, until }
+    } catch (error) {
+      if (!signal.aborted && !denial.signal.aborted && api.scopeLost(error)) {
+        denial.abort()
+        await access.hidePrivate(checkedDirectory)
+      }
+      throw error
+    }
+  }
   return {
+    signer: row.signer,
+    grant: row.operation,
     blocked: enabled && blocked,
     retryAccess: () => retry((n) => n + 1),
     returned,
     cash: latest(funds, freshFunds),
+    verifyPage:
+      enabled && !blocked && !funds.isPaused && !history.isPaused && !positions.isPaused
+        ? (
+            section: NonNullable<typeof funds.data>,
+            view: "positions" | "activity" | "trades",
+            withAttribution: boolean,
+            signal: AbortSignal
+          ) =>
+            checkPrivate(signal, (active) =>
+              api.pageEvidence(
+                lifetime,
+                row,
+                section,
+                view,
+                latest(funds, freshFunds),
+                withAttribution ? latest(history, freshHistory) : undefined,
+                active
+              )
+            ).then(({ until }) => until)
+        : undefined,
     held: latest(positions, freshPositions),
     more,
     readMore: (next: api.Query["more"]) => {
@@ -286,6 +347,29 @@ export function useAccount(lifetime: string, row: api.Access, enabled: boolean) 
     continuationFailed:
       !!more && !continuation.isPending && (!!continuation.error || !freshContinuation),
     past: enabled && freshHistory && !blocked ? history.data : undefined,
+    period:
+      enabled && freshHistory && !blocked && !history.error && row.operation && snapshot
+        ? async (start: number, end: number, search: string, signal: AbortSignal) => {
+            const evidence = history.data
+            if (!evidence) throw Error()
+            const result = await checkPrivate(signal, (active) =>
+              api.period(
+                {
+                  lifetime,
+                  wallet: row.wallet,
+                  session: row.session,
+                  revision: row.revision,
+                  interval: { start, end, search, snapshot, operation: row.operation! },
+                },
+                active,
+                row
+              )
+            )
+            const until = Math.min(evidence.validUntil, result.until)
+            if (performance.now() >= until) throw Error()
+            return { data: reviewedActivity(result.data, evidence), until }
+          }
+        : undefined,
     pageIndex: page?.index ?? 0,
     older: page && freshHistory ? latest(archive, freshArchive) : undefined,
     pageFailed: !!page && !archive.isPending && (!!archive.error || !freshArchive),

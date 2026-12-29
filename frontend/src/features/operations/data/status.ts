@@ -1,30 +1,14 @@
-import { health, restriction, releaseStatus, requestRelease } from "@/generated/api/sdk.gen"
-import { policy, ReadError, UnreadyWorkspace } from "@/platform/transport/client"
+import {
+  changeSendControl,
+  checkStable,
+  hostObservation,
+  restriction,
+  releaseStatus,
+  requestRelease,
+} from "@/generated/api/sdk.gen"
+import { policy, ReadError } from "@/platform/transport/client"
 import type { Notice, Diagnostic } from "@/generated/api/types.gen"
 
-export async function readiness(signal: AbortSignal) {
-  try {
-    const { data, response } = await health(policy(signal))
-    if (
-      data.matching === "unavailable" ||
-      data.core_ready === false ||
-      data.diagnostic.scope !== "health" ||
-      data.diagnostic.reason !== "ok" ||
-      data.diagnostic.reference !== response.headers.get("X-PolySia-Reference") ||
-      (data.diagnostic.release && data.diagnostic.release !== data.release.source_revision)
-    )
-      throw new ReadError("This service could not be verified.")
-    return data
-  } catch (error) {
-    if (
-      error instanceof UnreadyWorkspace &&
-      (!error.state.diagnostic.release ||
-        error.state.release.source_revision === error.state.diagnostic.release)
-    )
-      return error.state
-    throw error
-  }
-}
 export async function locationCheck(signal: AbortSignal, refresh: boolean) {
   const t = performance.now()
   const { data } = await restriction({ ...policy(signal), query: refresh ? { refresh: "1" } : {} })
@@ -33,6 +17,7 @@ export async function locationCheck(signal: AbortSignal, refresh: boolean) {
     throw new ReadError("Unverified restriction evidence.")
   return { ...data, age, started: t }
 }
+export const discover = async () => (await checkStable(policy())).data
 export const release = async (signal?: AbortSignal) => (await releaseStatus(policy(signal))).data
 export async function request(offer: Notice) {
   const current = await release()
@@ -56,4 +41,18 @@ export async function request(offer: Notice) {
 }
 export function diagnostic(error: unknown): Diagnostic | undefined {
   return error instanceof ReadError ? error.diagnostic : undefined
+}
+
+export const hostDetails = async (signal: AbortSignal) =>
+  (await hostObservation(policy(signal))).data
+export type SendCommand = import("@/generated/api/types.gen").ChangeSendControl
+export async function changeControl(body: SendCommand) {
+  const { data } = await changeSendControl({ ...policy(), body })
+  if (
+    data.command !== body.command ||
+    data.state !== body.state ||
+    data.revision !== body.revision + 1
+  )
+    throw new ReadError("Send restriction unverified. Check the original command.")
+  return data
 }
