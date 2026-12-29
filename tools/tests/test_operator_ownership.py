@@ -119,9 +119,14 @@ class OperatorOwnership(unittest.TestCase):
     def rejected(self, *actions):
         for action in actions:
             with self.subTest(action=action), patch.dict(os.environ, {"POLYSIA_PROJECT": PROJECT}, clear=True), \
-                    patch.object(sys, "argv", ["ops", action]), redirect_stderr(StringIO()), \
-                    self.assertRaises(ops.InstallError):
-                ops.main()
+                    patch.object(sys, "argv", ["ops", action]), redirect_stderr(StringIO()) as err:
+                if action == "install":
+                    self.assertEqual(ops.main(), 1)
+                    self.assertIn("Failed", err.getvalue())
+                    self.assertNotIn("Ready", err.getvalue())
+                else:
+                    with self.assertRaises(ops.InstallError):
+                        ops.main()
             self.effects.assert_not_called()
             self.launch.assert_not_called()
             self.monitor.assert_not_called()
@@ -360,7 +365,10 @@ class OperatorOwnership(unittest.TestCase):
         with patch("ops.status", return_value=state) as status, patch("ops.application") as initialize, \
                 patch("ops.start") as start, patch("ops.present"):
             self.effects.return_value = "nobody"
-            ops.install(PROJECT, "18765", None)
+            with redirect_stderr(StringIO()) as log, redirect_stdout(StringIO()) as out:
+                self.assertEqual(ops.install_entry(PROJECT, "18765"), 0)
+            self.assertIn("5/5 verified", log.getvalue())
+            self.assertIn("Ready", out.getvalue())
             self.monitor.assert_called_once()
             self.assertEqual(status.call_count, 2)
             initialize.assert_not_called()

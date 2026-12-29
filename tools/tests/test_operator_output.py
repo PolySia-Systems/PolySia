@@ -1,6 +1,6 @@
 """Exercise the host entry point separately from the locked application interpreter."""
 
-from contextlib import nullcontext, redirect_stdout, redirect_stderr
+from contextlib import contextmanager, nullcontext, redirect_stdout, redirect_stderr
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from io import StringIO
 import json
@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+from tempfile import TemporaryFile
 from threading import Thread
 import unittest
 from unittest.mock import ANY, patch
@@ -29,6 +30,21 @@ class Terminal(StringIO):
 
 class Console(Terminal):
     encoding = "utf-8"
+
+
+@contextmanager
+def child_output():
+    # redirect_stderr alone misses file descriptors inherited by a subprocess.
+    with TemporaryFile() as output:
+        saved = [os.dup(fd) for fd in (1, 2)]
+        try:
+            for fd in (1, 2):
+                os.dup2(output.fileno(), fd)
+            yield output
+        finally:
+            for fd, original in enumerate(saved, 1):
+                os.dup2(original, fd)
+                os.close(original)
 
 
 class OperatorContract(unittest.TestCase):
@@ -83,16 +99,45 @@ class OperatorContract(unittest.TestCase):
                                       timeout=15, stderr=subprocess.DEVNULL)
 
     def test_failed_companion_has_a_separate_repair_after_http_readiness(self):
-        with (patch("ops.terminal") as terminal, patch("ops.setup", return_value=("a"*40, "image", False)),
-              patch("monitor.provision", side_effect=ops.InstallError("Check monitoring logs.")),
-              patch("ops.start") as start, patch("ops.verify_install", return_value=READY)):
-            self.assertEqual(ops.install_entry("example", 9100), 1)
-            start.assert_called_once()
-            output = str(terminal.return_value.report.call_args_list)
-            self.assertIn("Workspace HTTP ready", output)
-            self.assertIn("monitoring start", output)
-            self.assertIn("Collection is unverified", output)
-            self.assertNotIn("Quick Install", output)
+        for stream in (StringIO, Console):
+            with (self.subTest(stream=stream), redirect_stdout(stream()) as out, redirect_stderr(stream()) as err,
+                  patch.dict(os.environ, {"TERM": "xterm"}, clear=True),
+                  patch("ops.check_install", return_value="a"*40), patch("workspace.preflight", return_value="image"),
+                  patch("ops.compose", return_value="nobody"), patch("ops.application"),
+                  patch("monitor.provision", side_effect=ops.InstallError("Check monitoring logs.")),
+                  patch("ops.start") as start, patch("ops.verify_install", return_value=READY)):
+                self.assertEqual(ops.install_entry("example", 9100), 1)
+                start.assert_called_once()
+                output = out.getvalue() + err.getvalue()
+                self.assertEqual(output.count("Partial"), 1)
+                self.assertIn("Workspace reachable", output)
+                self.assertIn("4/5 verified", output)
+                self.assertIn("monitoring start", output)
+                self.assertIn("Collection is unverified", output)
+                for text in ("Quick Install", "HTTP ready", "Ready", "Failed  Install", "connect.ps1", "5/5"):
+                    self.assertNotIn(text, output)
+                self.assertEqual(out.getvalue(), "")
+
+    def test_workspace_progress_counts_checks_and_leaves_final_action_to_caller(self):
+        for width in (40, 80, 120):
+            def monitoring(*args, **kwargs):
+                self.assertIn("[##---] 2/5 verified", err.getvalue())
+                self.assertNotIn("3/5", err.getvalue())
+                return 9101, "fixture"
+
+            with (self.subTest(width=width), redirect_stdout(Console()) as out, redirect_stderr(Console()) as err,
+                  patch.dict(os.environ, {"TERM": "xterm"}, clear=True),
+                  patch("ops.shutil.get_terminal_size", return_value=os.terminal_size((width, 25))),
+                  patch("ops.check_install", return_value="a"*40),
+                  patch("workspace.preflight", return_value="sha256:" + "b"*64),
+                  patch("ops.compose", return_value="nobody"), patch("ops.application"),
+                  patch("monitor.provision", side_effect=monitoring), patch("ops.start"),
+                  patch("ops.verify_install", return_value=READY)):
+                self.assertEqual(ops.install_entry("example", 9100, image_id="sha256:" + "b"*64), 0)
+                self.assertEqual(out.getvalue(), "")
+                self.assertNotIn("Ready", err.getvalue())
+                self.assertEqual(err.getvalue().count("5/5 verified"), 1)
+                self.assertIn("\r", err.getvalue())
 
     def test_wallet_import_reconciles_identity_without_reposting(self):
         from http.client import RemoteDisconnected
@@ -237,10 +282,11 @@ class OperatorContract(unittest.TestCase):
             ops.present("OK", "Readback", stream=Terminal())
 
     def test_root_install_shows_checked_phases_and_preserves_plain_output(self):
-        for mode, settings in (("color", {}), ("plain", {"NO_COLOR": ""}), ("redirect", {})):
-            out = StringIO() if mode == "redirect" else Console()
+        for mode, settings in (("color", {}), ("plain", {"NO_COLOR": ""}), ("redirect", {}),
+                               ("dumb", {"TERM": "dumb"}), ("CI", {"CI": "1"}), ("ascii", {})):
+            out = StringIO() if mode == "redirect" else Terminal() if mode == "ascii" else Console()
             with (self.subTest(mode=mode), redirect_stdout(out), redirect_stderr(Console()) as err,
-                  patch.dict(os.environ, dict(settings, TERM="xterm"), clear=True),
+                  patch.dict(os.environ, dict({"TERM": "xterm"}, **settings), clear=True),
                   patch.object(os, "geteuid", create=True, return_value=0),
                   patch("ops.check_install", return_value="a"*40), patch("workspace.preflight", return_value="image"),
                   patch("ops.compose", return_value="nobody") as compose, patch("ops.application") as init,
@@ -250,12 +296,13 @@ class OperatorContract(unittest.TestCase):
                 text = out.getvalue() + err.getvalue()
                 self.assertNotIn("\x1b[2J", text)
                 self.assertNotIn("\u202e", text)
-                self.assertIn("HTTP ready", out.getvalue())
+                self.assertIn("Ready", out.getvalue())
                 self.assertEqual("\x1b[" in text, mode == "color")
-                self.assertEqual(compose.call_args_list[0].kwargs["quiet"], mode != "redirect")
+                self.assertTrue(compose.call_args_list[0].kwargs["quiet"])
+                self.assertEqual("\r" in text, mode == "color")
                 if mode != "redirect":
                     init.assert_called_once_with("example", "image", quiet=True, stderr=ANY)
-                    self.assertIn("Elapsed", out.getvalue())
+                    self.assertIn("elapsed", err.getvalue())
                     self.assertIn("Done", err.getvalue())
                     self.assertNotIn("Running", out.getvalue())
 
@@ -283,12 +330,12 @@ class OperatorContract(unittest.TestCase):
         )
         child = ("import sys; print('PRIVATE-MARKER'); print(sys.argv[1], file=sys.stderr); "
                  "print('PRIVATE-MARKER', file=sys.stderr); sys.exit(int(sys.argv[2]))")
-        for uid in (0, 1000):
+        for uid, stream in ((0, Console), (1000, Console), (0, StringIO), (1000, StringIO)):
             for diagnostic, guidance in cases:
                 code = 1 if guidance else 0
                 command = [sys.executable, "-c", child, diagnostic, str(code)]
-                with (self.subTest(uid=uid, diagnostic=diagnostic),
-                      redirect_stdout(Console()) as out, redirect_stderr(Console()) as err,
+                with (self.subTest(uid=uid, diagnostic=diagnostic, stream=stream),
+                      redirect_stdout(stream()) as out, redirect_stderr(stream()) as err, child_output() as raw,
                       patch.dict(os.environ, {"TERM": "xterm", "NO_COLOR": "1"}, clear=True),
                       patch.object(os, "geteuid", create=True, return_value=uid),
                       patch("ops.check_install", return_value="a"*40), patch("workspace.preflight", return_value="image"),
@@ -296,6 +343,8 @@ class OperatorContract(unittest.TestCase):
                       patch("monitor.provision", return_value=(9101, "fixture")) as provision,
                       patch("ops.start") as start, patch("ops.verify_install", return_value=READY) as verify):
                     self.assertEqual(ops.install_entry("example", 9100), code)
+                    raw.seek(0)
+                    self.assertEqual(raw.read(), b"")
                     init.assert_called_once_with("example", "image", "initialize")
                     self.assertNotIn("PRIVATE-MARKER", out.getvalue() + err.getvalue())
                     if guidance:
@@ -308,7 +357,7 @@ class OperatorContract(unittest.TestCase):
                         start.assert_not_called()
                         verify.assert_not_called()
                     else:
-                        self.assertIn("HTTP ready", out.getvalue())
+                        self.assertIn("Ready", out.getvalue())
                         start.assert_called_once()
                         verify.assert_called_once()
 

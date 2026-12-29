@@ -4,14 +4,84 @@ Self-hosted Polymarket research and strategy simulation with NautilusTrader. Exp
 
 **Research, simulated strategies and existing-account reads. Funded trading is disabled.**
 
-| Start here | Purpose |
-| --- | --- |
-| [Preview](#preview-discovery) | Explore synthetic rankings locally. |
-| [Install](#quick-install) | Start a qualified, fresh workspace. |
-| [Connect](#connect-and-verify) | Open an authorized installation. |
-| [Operate](#run-the-development-release) | Inspect, stop or diagnose services. |
-| [Recover](docs/recovery.md) | Back up, restore or stage updates. |
-| [Develop](AGENTS.md) | Find requirements, owners and checks. |
+## Quick Install
+
+Start here for a new private workspace. **Ready** means the server is ready for a private connection. Confirm your first sign-in by matching the installation in the browser.
+
+- **Linux server** — x86_64, systemd, root shell, Python 3.10+, Docker Engine with Compose, curl, GNU coreutils, grep, tar and an authenticated GitHub CLI. Reserve unused project storage and loopback ports 18765 and 18766. For existing data, use the [matching release and recovery tools](docs/recovery.md#match-the-release-before-recovery).
+- **Windows laptop** — interactive PowerShell, OpenSSH with a verified host alias and working key access, and the matching [launcher](#connect-and-verify). The browser connects through a private tunnel. Keep the ports private.
+
+### Install an official release
+
+The matching [installer](tools/install.sh) must be on `main` and an approved immutable [release](https://github.com/PolySia-Systems/PolySia/releases) must exist. If either is missing, stop here. Both root and the update service need GitHub CLI with `gh release verify` and `gh release verify-asset`. The installer checks the active github.com account with `gh auth status --active --no-refresh`. It never prompts for a token.
+
+On the **server**, copy this whole line from a trusted copy of this guide. It checks the installer against a pinned SHA-256. If the check fails, stop and check the current guide. For a different project or port, export `POLYSIA_PROJECT` and `POLYSIA_PORT` first.
+
+```sh
+(f=$(mktemp) || exit 1; trap 'rm -f -- "$f"' EXIT; curl -qfsS --max-time 30 --max-filesize 32768 https://raw.githubusercontent.com/PolySia-Systems/PolySia/main/tools/install.sh -o "$f" && printf '%s  %s\n' 22b402518dce7c51f7416f1a9921ef80fc7c680093ab36e2938c6ae79f913ff2 "$f" | sha256sum --quiet -c - && sh "$f")
+```
+
+The installer verifies the release and exact prebuilt image, starts Shadow under `/opt/polysia-dev/current` by default and enables update discovery. Only the owner can approve a release switch. Installation cannot authorize funded use or adopt a private installation.
+
+**Read the result.** The five checks cover host and image, storage, private monitoring, app and worker, then HTTP and running images. Elapsed time covers these checks only. Release acquisition and updater work are separate. Missing monitoring images download while Grafana builds. Verified reuse skips that work. Redirected output stays plain. Set `NO_COLOR=1` for plain terminal output.
+
+- **Ready** — continue on the laptop. Check feed status and worker progress separately in Operations.
+- **Partial, Failed or Interrupted** — check status from the selected directory if present. Keep the data and repair the reported issue first. For [monitoring](docs/operations/monitoring.md#collection-and-service-recovery) or another incomplete official install, export `POLYSIA_RELEASE_TAG` with the printed tag and repeat the original command with the same project and ports. Even 5/5 can precede an updater or completion record failure.
+- **Already installed** — repeating the same release reads status only. Stopped services stay stopped. A verified local image is reused. Return through your saved shortcut.
+
+## Connect and verify
+
+1. On the **Windows laptop**, use the verified release’s `source.tar` or a trusted checkout of its exact revision from [PolySia](https://github.com/PolySia-Systems/PolySia). Compare the revision with the server’s **Release** value. Keep the folder in place for the shortcut. Open PowerShell in its root, where you see `README.md` and `tools`.
+2. Run the command printed by the server. For the default protected installation use the line below. At **Server**, enter your verified SSH alias. You can also supply `-Server YOUR_SSH_ALIAS` explicitly.
+
+```powershell
+.\tools\connect.ps1 -CreateShortcut
+```
+
+3. Compare the last eight workspace characters in the private window and browser. **Stop if they differ.** If they match, enter the two-minute owner code in the browser. If it expires, choose **New sign-in** without closing the tunnel. Never share the code.
+4. In the owner overview, check that **Installation** shows the same eight characters. Select **Hide code** and keep the private window open. When finished, sign out in the browser, then choose **Disconnect**. Disconnect closes the tunnel. Server work may continue. Next time, open the saved PolySia shortcut.
+
+For a custom installation keep the printed `-Project` and `-Port`. For a private candidate outside `/opt/PROJECT/current`, include `-ReleaseDirectory /home/OPERATOR/polysia-release` with the exact absolute Linux path. Each segment starts with a letter, digit, underscore or hyphen and may also contain dots. The shortcut saves the path and installation identity without credentials. If incorrect, verify the destination before replacing the shortcut. Use `-Monitoring` to forward the next port as well.
+
+### Operator access
+
+Through the verified tunnel, using the default ports:
+
+1. Verify [health](http://127.0.0.1:18765/health): expected project, revision, readiness, Shadow mode and disabled Live. [Check both running images](docs/project-state.md#verify-an-authorized-installation) if uncertain.
+2. Open the [workspace](http://127.0.0.1:18765/). Discovery compares public standings; Library retains evidence and notes; Settings owns preferences; Accounts manages connections and public watches; Builder manages drafts and Independent runs; Forward & Replay shares simulated budgets.
+3. [Operations](http://127.0.0.1:18765/?tool=operations) shows service, reader, restrictions and recovery status. A saved draft starts no run. Inspect the original record after interruption before retrying.
+
+On the protected installation console, `python3 tools/ops.py owner issue` gives one sign-in code. Use `python3 tools/ops.py owner revoke` to invalidate outstanding codes and workspace sessions. These commands do not change provider permissions or stop background work. Browser access ends on reload or after an hour. Use a fresh code before connecting an account.
+
+### Advanced signing
+
+On a separately approved installation using its verified selected release, select **Advanced: Prepare signing offer** and confirm only if you intend to open the private guide. Use the private prompt to enter the connected wallet, actions, market slug, outcome number, shared limits and duration. Compare the workspace, owner, wallet, instruments and ceilings. Enter the signing key only at the hidden prompt after confirming the wallet suffix. Check the offer and exact expiry in Builder and approve separately. If unavailable, check for an existing offer before asking the operator to verify the release and worker. Preparing an offer cannot place an order. Shadow remains the default.
+
+## Other tasks
+
+[Preview sample data](#preview-discovery) · [Test a private candidate](#install-a-qualified-candidate) · [Build from source](#build-a-development-release) · [Operate](#run-the-development-release) · [Recover](docs/recovery.md) · [Develop](AGENTS.md)
+
+### Install a qualified candidate
+
+For private qualification, use the trusted operator tools and the **original candidate and release-receipt ZIP files from the same successful CI run**. Obtain the receipt ZIP's SHA-256 independently from that run's artifact metadata, not from an unverified download. Select a candidate containing this install path. Choose a new release directory under an existing, operator-owned path that other users cannot modify. Use the shell-safe absolute path described under [Connect and verify](#connect-and-verify) so the private shortcut can use the same release.
+
+```sh
+python3 tools/ops.py install --candidate candidate.zip release-receipt.zip sha256:RECEIPT_SHA256 "$HOME/polysia-release"
+```
+
+The command verifies the archives, selects the exact source and imports the tested application image before using the normal installation workflow. It never falls back to building the application. PostgreSQL and the private monitoring companion still use their pinned dependencies (the companion may assemble its own Grafana image). After an interruption, inspect status and fix the cause before repeating with the same project, ports, archives and directory. Verified partial setup resumes without removing product containers or data; an unverified or nonempty orphaned product volume, incomplete PostgreSQL data directory, different source or image is refused. Inspect a held installation rather than deleting its storage.
+
+Enter the selected release directory for subsequent operator commands; continue with [Connect and verify](#connect-and-verify). This path does not publish a release or enable stable-channel updates or Live.
+
+### Build a development release
+
+```sh
+python3 tools/ops.py install
+```
+
+Builds the locked runtime, initializes PostgreSQL and starts the app, worker and optional monitoring, with separate failure and readiness reporting. The default workspace/monitor ports are 18765/18766 (monitor = workspace + 1); override monitoring with `POLYSIA_MONITOR_PORT`. Repeat from the same directory, project and port to verify or repair a healthy matching installation. An update hold requires [operator recovery](docs/recovery.md#apply-an-operator-staged-application-update), not reinitialization. Monitoring can be repaired separately.
+
+For a root-controlled systemd installation, follow [stable update setup](docs/recovery.md#install-the-stable-channel) to include host-managed update discovery. Owner approval is required for each switch.
 
 ## Preview Discovery
 
@@ -32,66 +102,6 @@ python -B -m tests.discovery_preview
 Open [Discovery](http://127.0.0.1:18785/) in a desktop browser. Select two traders and choose **Compare** to inspect their differences. This loopback preview requires no database, credentials or provider and cannot persist research or start searches. Stop with Ctrl+C; rebuild after UI changes. Use `--assets PATH` for extracted `/app/polysia/ui` assets. On a clean Linux host, with permission, add `--with-deps` to install browser system libraries.
 
 For an isolated component check: `npm --prefix frontend run required -- selected components.spec.ts`. After edits run `python tools/check.py` from the root; [execution and CI](POLYSIA_EXECUTION_SETUP.md#edit-and-test-the-workspace) own qualification.
-
-## Quick Install
-
-Use Linux x86_64, host Python 3.10+, Docker Engine with Compose and operator access. Choose an unused project, volumes and loopback ports. A populated workspace requires its [matching release and recovery tools](docs/recovery.md#match-the-release-before-recovery).
-
-On a UTF-8 terminal, installation shows each phase, elapsed time and what to do next. Set `NO_COLOR=1` for plain labels. Redirected output stays plain. The HTTP readiness timer covers setup through verification, excluding archive acquisition and image import. Verify worker progress separately. On a cold install, Compose pulls missing monitoring images while building Grafana. Both must finish before monitoring starts. A matching installation skips this preparation.
-
-### Install an official release
-
-An approved immutable release must be published first. Use a root shell on a systemd server with curl and an authenticated GitHub CLI. Both the root account and the update service need access to `gh release verify` and `gh release verify-asset`. The installer requires `gh auth status --active --no-refresh` to check only the active github.com account without refreshing credentials. It never prompts for a token.
-
-Copy the whole line from a trusted copy of this guide. It checks the [installer](tools/install.sh) against the pinned SHA-256 before running it. If that check fails, stop and check the current guide.
-
-```sh
-(f=$(mktemp) || exit 1; trap 'rm -f -- "$f"' EXIT; curl -qfsS --max-time 30 --max-filesize 32768 https://raw.githubusercontent.com/PolySia-Systems/PolySia/main/tools/install.sh -o "$f" && printf '%s  %s\n' 22b402518dce7c51f7416f1a9921ef80fc7c680093ab36e2938c6ae79f913ff2 "$f" | sha256sum --quiet -c - && sh "$f")
-```
-
-It verifies the release evidence and exact application image, starts the private Shadow workspace at `/opt/polysia-dev/current`, and enables the existing stable discovery agent. It never builds the application or adopts a previously selected private installation. Set `POLYSIA_PROJECT` and `POLYSIA_PORT` before running if the defaults are already in use; for an interrupted install (including a monitoring repair), set `POLYSIA_RELEASE_TAG` to the same printed tag and repeat. Once completed, repeating the command only reads status, never restarts intentionally stopped services or replaces the selected release. The authenticated source archive is reused, and an already verified local image is not downloaded again. PostgreSQL and monitoring still use their pinned dependencies. Continue with [Connect and verify](#connect-and-verify). No installation authorizes funded use.
-
-### Install a qualified candidate
-
-For private qualification, use the trusted operator tools and the **original candidate and release-receipt ZIP files from the same successful CI run**. Obtain the receipt ZIP's SHA-256 independently from that run's artifact metadata, not from an unverified download. Select a candidate containing this install path. Choose a new release directory under an existing, operator-owned path that other users cannot modify. Use the shell-safe absolute path described under [Connect and verify](#connect-and-verify) so the private shortcut can use the same release.
-
-```sh
-python3 tools/ops.py install --candidate candidate.zip release-receipt.zip sha256:RECEIPT_SHA256 "$HOME/polysia-release"
-```
-
-The command verifies the archives, selects the exact source and imports the tested application image before using the normal installation workflow. It never falls back to building the application. PostgreSQL and the private monitoring companion still use their pinned dependencies (the companion may assemble its own Grafana image). Repeat the same command with the same project, ports, archives and directory after an interruption. Verified partial setup resumes without removing product containers or data; an unverified or nonempty orphaned product volume, incomplete PostgreSQL data directory, different source or image is refused. Inspect a held installation rather than deleting its storage.
-
-Enter the selected release directory for subsequent operator commands; continue with [Connect and verify](#connect-and-verify). This path does not publish a release or enable stable-channel updates or Live.
-
-### Build a development release
-
-```sh
-python3 tools/ops.py install
-```
-
-Builds the locked runtime, initializes PostgreSQL and starts the app, worker and optional monitoring, with separate failure and readiness reporting. The default workspace/monitor ports are 18765/18766 (monitor = workspace + 1); override monitoring with `POLYSIA_MONITOR_PORT`. Repeat from the same directory, project and port to verify or repair a healthy matching installation. An update hold requires [operator recovery](docs/recovery.md#apply-an-operator-staged-application-update), not reinitialization. Monitoring can be repaired separately.
-
-For a root-controlled systemd installation, follow [stable update setup](docs/recovery.md#install-the-stable-channel) to include host-managed update discovery. Owner approval is required for each switch.
-
-## Connect and verify
-
-In the authorized laptop PowerShell checkout:
-
-```powershell
-.\tools\connect.ps1 -Server YOUR_SSH_ALIAS -CreateShortcut
-```
-
-For a private candidate outside the protected `/opt/PROJECT/current` selection, include `-ReleaseDirectory /home/OPERATOR/polysia-release` using the exact absolute Linux release directory (letters, digits, dot, underscore and hyphen in path segments, starting with a letter, digit, underscore or hyphen). Use the installation's project and port if nondefault. The shortcut remembers this path for stopped-workspace recovery and host operations; omit it for the protected current-release selection. Remove an incorrect desktop shortcut and use `-CreateShortcut` to recreate it.
-
-Use an SSH host you have independently verified. Match the workspace suffix in the private window before entering the two-minute owner code. The desktop shortcut remembers the installation and opens a new connection without storing credentials. Keep the connection window open. Choose **No** for another sign-in or sign out in the browser and choose **Cancel** to disconnect. Use `-Monitoring` to also forward the next port for private monitoring. A busy port or changed installation requires verification before you continue.
-
-On a separately approved installation using its verified selected release, **Yes** prepares a signing offer. Use the private prompt to enter the connected wallet, actions, market slug, outcome number, shared limits and duration. Compare the workspace, owner, wallet, instruments and ceilings. Enter the signing key only at the hidden prompt after confirming the wallet suffix. Check the offer and exact expiry in Builder and approve separately. If unavailable, check for an existing offer before asking the operator to verify the release and worker. Preparing an offer cannot place an order. Shadow remains the default.
-
-On the protected installation console, `python3 tools/ops.py owner issue` gives one sign-in code. Use `python3 tools/ops.py owner revoke` to invalidate outstanding codes and workspace sessions. These commands do not change provider permissions or stop background work. Browser access ends on reload or after an hour. Use a fresh code before connecting an account.
-
-1. Verify [health](http://127.0.0.1:18765/health): expected project, revision, readiness, Shadow mode and disabled Live. [Check both running images](docs/project-state.md#verify-an-authorized-installation) if uncertain.
-2. Open the [workspace](http://127.0.0.1:18765/). Discovery compares public standings; Library retains evidence and notes; Settings owns preferences; Accounts manages connections and public watches; Builder manages drafts and Independent runs; Forward & Replay shares simulated budgets.
-3. [Operations](http://127.0.0.1:18765/?tool=operations) shows service, reader, restrictions and recovery status. A saved draft starts no run. Inspect the original record after interruption before retrying.
 
 ## Find and revisit a trader
 
@@ -162,7 +172,7 @@ python3 tools/ops.py status --json
 
 Use **Operations → Halt Live** before shutdown. The hold blocks new submissions including exits at admission and native handoff. A dispatch recorded before interruption remains uncertain until reconciled. Earlier orders may still fill. Review orders, pause supervision and reconcile obligations. **Pause entries everywhere** leaves separately authorized reductions available. **Review resume** removes only the installation hold. Never use it to resolve a lost reply.
 
-On the protected host, `python3 tools/ops.py stop` reviews the target without stopping it. Read the scope and run the printed confirmation to stop the app, worker and database. An unverified handover blocks shutdown. Leaving the review retains the hold. Data stays in the project. Open the saved private shortcut and choose Start if the app is down. Check identity, supervision and outstanding orders before resuming. Sign-out alone leaves independently authorized work running.
+On the protected host, `python3 tools/ops.py stop` reviews the target without stopping it. Read the scope and run the printed confirmation to stop the app, worker and database. An unverified handover blocks shutdown. Leaving the review retains the hold. Data stays in the project. If the app is down, open the saved private shortcut. Approve a restart only after checking the target and the recovery prompt. Check identity, supervision and outstanding orders before resuming. Sign-out alone leaves independently authorized work running.
 
 **Settings → Advanced** shows saved and shipped defaults, the active appearance and each setting’s last recorded revision. Older values without a retained source remain unverified. Review the previous defaults before saving a new revision. The display download omits accounts, money and credentials. Operations refresh affects the visible display only. **Operations → Private host details** shows a short-lived host sample from the launcher. Reconnect for a new observation. The host interface does not establish execution egress or trading eligibility.
 

@@ -1,5 +1,7 @@
 """Verify the candidate handoff and bound image without using a real workspace."""
 
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
 import json
 import os
 from pathlib import Path
@@ -9,7 +11,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -68,11 +70,15 @@ class CandidateHandoff(unittest.TestCase):
         return "sha256:" + supply.digest(self.proof)["sha256"]
 
     def install(self):
-        return supply.install_candidate(self.bundle, self.proof, self.proof_digest, self.destination)
+        return supply.install_candidate(self.bundle, self.proof, self.proof_digest, self.destination, PROJECT, "19200")
 
     def test_select_and_repeat_the_exact_candidate_without_loading_twice(self):
         self.inspect.side_effect = [subprocess.CalledProcessError(1, ["docker"]), {"Id":IMAGE}]
-        self.assertEqual(self.install(), 0)
+        with redirect_stdout(StringIO()) as out:
+            self.assertEqual(self.install(), 0)
+        self.assertIn(f".\\tools\\connect.ps1 -CreateShortcut -Project {PROJECT} -Port 19200 "
+                      f"-ReleaseDirectory {self.destination}", out.getvalue().splitlines())
+        self.assertNotIn("Updater", out.getvalue())
         self.assertEqual(self.destination.joinpath("polysia/release.txt").read_text(), REVISION)
         self.assertEqual(self.load.call_args_list[0].args[0][:3], ["docker","image","load"])
         command = [sys.executable, "-B", str(self.destination/"tools/ops.py"), "install", "--image-id", IMAGE]
@@ -279,6 +285,35 @@ class CandidateHandoff(unittest.TestCase):
         self.check_child(target, "status")
         self.assertEqual((self.load.call_count, self.enable.call_count), (4, 2))
 
+    def test_published_ready_requires_updater_and_completion_record(self):
+        import release_update
+        target = self.published_fixture()
+        marker = self.host/PROJECT/"published-install.json"
+        self.enable.side_effect = [ops.InstallError("Update service unavailable."), 0, 0]
+        with redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err:
+            self.assertEqual(self.published_install(), 1)
+            self.assertFalse(json.loads(marker.read_bytes())["complete"])
+            with patch.object(release_update, "write_json", side_effect=OSError("private marker detail")):
+                self.assertEqual(self.published_install(), 1)
+            self.assertFalse(json.loads(marker.read_bytes())["complete"])
+            combined = out.getvalue() + err.getvalue()
+            self.assertEqual(combined.count("Partial"), 2)
+            self.assertIn("POLYSIA_RELEASE_TAG=v0.2.19", combined)
+            for value in ("Ready", "connect.ps1", "private marker detail"):
+                self.assertNotIn(value, combined)
+            self.assertEqual(self.published_install(), 0)
+            self.assertTrue(json.loads(marker.read_bytes())["complete"])
+            self.assertEqual(out.getvalue().count("Ready"), 1)
+            self.assertIn(f".\\tools\\connect.ps1 -CreateShortcut -Project {PROJECT}", out.getvalue().splitlines())
+        self.load.return_value = subprocess.CompletedProcess([], 1)
+        with redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err:
+            self.assertEqual(self.published_install(), 1)
+            self.check_child(target, "status")
+            self.assertIn("Already installed", err.getvalue())
+            self.assertNotIn("Ready", out.getvalue())
+            self.assertNotIn("/5", err.getvalue())
+        self.assertEqual(self.enable.call_count, 3)
+
     def test_published_rejects_untrusted_bootstrap_before_installation(self):
         target = self.published_fixture()
         with (self.root/"source.tar").open("ab") as archive:
@@ -459,7 +494,7 @@ class ExactInstallImage(unittest.TestCase):
             self.assertEqual(ops.setup(PROJECT, install=True, image_id=IMAGE), (REVISION, IMAGE, False))
             verify.assert_called_once_with(IMAGE, REVISION)
             docker.assert_called_once_with("image", "tag", IMAGE, PROJECT + "-app:latest")
-            application.assert_called_once_with(PROJECT, IMAGE)
+            application.assert_called_once_with(PROJECT, IMAGE, quiet=True, stderr=ANY)
             self.assertNotIn("build", [call.args[1] for call in compose.call_args_list])
 
     def test_foreign_tag_or_missing_verified_image_never_builds(self):
@@ -512,7 +547,7 @@ class ExactInstallImage(unittest.TestCase):
                     patch("ops.application") as application:
                 if empty == "t":
                     self.assertEqual(ops.setup(PROJECT, install=True, image_id=IMAGE), (REVISION, IMAGE, False))
-                    application.assert_called_once_with(PROJECT, IMAGE)
+                    application.assert_called_once_with(PROJECT, IMAGE, quiet=True, stderr=ANY)
                     self.assertEqual(compose.call_args.args[-2:], ("-f", "/docker-entrypoint-initdb.d/001-owner.sql"))
                 else:
                     with self.assertRaisesRegex(ops.InstallError, "existing database objects"):
@@ -574,11 +609,12 @@ class PrivateLauncherContract(unittest.TestCase):
     def test_explicit_release_path_is_used_by_every_remote_host_operation(self):
         import re
         script = (ops.ROOT / "tools/connect.ps1").read_text(encoding="utf-8")
-        # Replace only the three static Windows/HTTP APIs. The receiver shadows process
-        # and SSH commands in a fresh PowerShell process with no external executables.
+        # The receiver supplies the native dialog and Windows/HTTP APIs, and shadows
+        # process and SSH commands in a fresh shell with no external executables.
         with tempfile.TemporaryDirectory() as directory:
             copy = Path(directory) / "connect.ps1"
             copy.write_text(script.replace("[Net.HttpWebRequest]", "[Health]")
+                            .replace("function Show-ConnectionDialog {", "function Unused-NativeDialog {")
                             .replace("[Windows.Forms.MessageBox]", "[Prompt]")
                             .replace("[Environment]::GetFolderPath", "[Desktop]::GetFolderPath"), encoding="utf-8")
             receiver = Path(__file__).with_name("launcher.ps1")
@@ -589,14 +625,15 @@ class PrivateLauncherContract(unittest.TestCase):
             records = json.loads(result.stdout)
         self.assertCountEqual([(r["directory"], r["mode"]) for r in records],
                               [(d, m) for d in ("", "/home/operator/release")
-                               for m in ("verify", "open", "recover", "wrong")] + [("/tmp/../other", "invalid")])
+                               for m in ("verify", "open", "recover", "wrong", "busy", "decline",
+                                         "retry", "limited", "cancel", "close")] + [("/tmp/../other", "invalid")])
         target = "a"*32
         project = "polysia-launcher-qa"
         env = f"POLYSIA_PROJECT={project} POLYSIA_PORT=19821"
         for record in records:
             directory, mode, events = record["directory"], record["mode"], record["events"]
             with self.subTest(directory=directory, mode=mode):
-                if mode == "invalid":
+                if mode in ("invalid", "busy"):
                     self.assertEqual(events, [])
                     continue
                 self.assertTrue(events[0].endswith(" -L 127.0.0.1:19821:127.0.0.1:19821 fixture"))
@@ -611,12 +648,15 @@ class PrivateLauncherContract(unittest.TestCase):
                     expected.append(events[1])
                 if mode == "recover":
                     expected.append(f"{env} python3 -B {operator} start --installation {target}")
-                if mode != "wrong":
-                    expected.append(f"env {env} python3 -B {operator} observe {target}")
+                observe = f"env {env} python3 -B {operator} observe {target}"
+                if mode == "verify":
+                    expected.append(observe)
+                elif mode not in ("wrong", "decline"):
+                    expected.extend([observe, f"docker exec {project}-app-1 python -m polysia.api.owner issue",
+                                     "open http://127.0.0.1:19821/"] * (3 if mode == "retry" else 1))
                 if mode in ("open", "recover"):
-                    expected.extend([f"docker exec {project}-app-1 python -m polysia.api.owner issue",
-                                     "open http://127.0.0.1:19821/",
-                                     f"env {env} python3 -B {operator} execution guide {target} {'b'*40} shadow"])
+                    expected.append(f"env {env} python3 -B {operator} execution guide {target} {'b'*40} shadow")
+                self.assertNotIn("0123456789abcdef", str(events))
                 self.assertEqual([e.split(" fixture ", 1)[1] if e.startswith("Receive-Remote ") else e
                                   for e in events[1:-1]], expected)
         pattern = re.search(r"\[ValidatePattern\('([^']+)'\)\]\s*\[string\] \$ReleaseDirectory", script)[1]

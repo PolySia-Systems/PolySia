@@ -1,6 +1,6 @@
 # Diagnose the Shadow workspace
 
-Open Grafana at the loopback port reported by Quick Install or monitoring start; authenticate as `operator` using the indicated private file. [Connect](../../README.md#connect-and-verify) forwards the default workspace and monitor ports; custom ports need separate forwarding. Select the affected workspace, revision and time window. Verify **Check PolySia health** against the installed identity.
+Open Grafana at the loopback port reported by Quick Install or monitoring start; authenticate as `operator` using the indicated private file. [Connect](../../README.md#connect-and-verify) forwards the workspace port. Add `-Monitoring` to forward the next port too. A different monitor port needs separate forwarding. Select the affected workspace, revision and time window. Verify **Check PolySia health** against the installed identity.
 
 | Question | Evidence and interpretation |
 | --- | --- |

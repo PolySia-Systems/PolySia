@@ -29,6 +29,45 @@ $release = if ($ReleaseDirectory) { $ReleaseDirectory } else { "/opt/$Project/cu
 $operator = "$release/tools/ops.py"
 $script:Revision = $script:ProfileName = $null
 
+# Only known local guidance can reach the dialog. Never display raw SSH or HTTP errors.
+$script:Remedy = 'Check the SSH host, local port and installation. Reopen the original shortcut.'
+
+function Show-ConnectionDialog {
+    param([string] $Message, $Actions)
+
+    $form = [Windows.Forms.Form]::new()
+    try {
+        $form.Text = 'PolySia private connection'
+        $form.StartPosition = 'CenterScreen'
+        $form.FormBorderStyle = 'FixedDialog'
+        $form.MaximizeBox = $form.MinimizeBox = $false
+        $form.AutoSize = $true
+        $form.AutoSizeMode = 'GrowAndShrink'
+        $form.Padding = [Windows.Forms.Padding]::new(12)
+        $panel = [Windows.Forms.FlowLayoutPanel]::new()
+        $panel.AutoSize = $true
+        $panel.WrapContents = $false
+        $panel.FlowDirection = 'TopDown'
+        $panel.Location = [Drawing.Point]::new(12, 12)
+        $form.Controls.Add($panel)
+        $body = [Windows.Forms.Label]::new()
+        $body.AutoSize = $true
+        $body.MaximumSize = [Drawing.Size]::new(380, 0)
+        $body.Text = $Message
+        $panel.Controls.Add($body)
+        foreach ($action in $Actions.GetEnumerator()) {
+            $button = [Windows.Forms.Button]::new()
+            $button.AutoSize = $true
+            $button.Text = $action.Value
+            $button.DialogResult = $action.Key
+            $panel.Controls.Add($button)
+            if ($action.Key -eq 'Cancel') { $form.CancelButton = $button }
+            if ($action.Key -eq 'OK') { $form.AcceptButton = $button }
+        }
+        return $form.ShowDialog().ToString()
+    } finally { $form.Dispose() }
+}
+
 function Get-WorkspaceIdentity {
     $request = [Net.HttpWebRequest]::Create("$origin/health")
     $request.AllowAutoRedirect = $false
@@ -67,7 +106,10 @@ $tunnel = $null
 try {
     # Never trust a service already listening on a local port, including a same-version clone.
     $occupied = Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue
-    if ($occupied) { throw 'Close the previous connection or choose an unused port.' }
+    if ($occupied) {
+        $script:Remedy = "Local port $Port is busy. Close the previous connection and retry."
+        throw $script:Remedy
+    }
     $forward = "127.0.0.1:" + $Port + ":127.0.0.1:" + $Port
     $argsList = $common + @('-NT','-o','ExitOnForwardFailure=yes','-L',$forward)
     if ($Monitoring) {
@@ -82,7 +124,8 @@ try {
         Start-Sleep -Milliseconds 250
     }
     if ($tunnel.HasExited -or !$listener -or $listener.OwningProcess -ne $tunnel.Id) {
-        throw 'The verified SSH connection is unavailable.'
+        $script:Remedy = 'SSH forwarding failed. Check your verified SSH alias, key and local ports.'
+        throw $script:Remedy
     }
     try {
         $target = Get-WorkspaceIdentity
@@ -103,7 +146,8 @@ try {
         $target = Get-WorkspaceIdentity
     }
     if ($target -cnotmatch '^[a-f0-9]{32}$' -or ($Installation -and $target -cne $Installation)) {
-        throw 'The installation changed. Verify the destination before reconnecting.'
+        $script:Remedy = 'Workspace identity differs. Stop and verify the host and saved installation.'
+        throw $script:Remedy
     }
     if ($VerifyOnly) {
         if ($Project -cmatch '\A[a-z0-9][a-z0-9_-]{0,40}\z') {
@@ -140,20 +184,27 @@ try {
         }
         $code = $Matches[1]
         Start-Process -FilePath "$origin/"
-        $answer = [Windows.Forms.MessageBox]::Show(
-        "Workspace $($target.Substring(24)). Match this number before signing in." + [Environment]::NewLine +
-        "One-time owner code (two minutes)  $code" + [Environment]::NewLine +
-        'Choose OK after signing in. Close this connection from the next window.',
-        'PolySia private connection', 'OKCancel')
-        $issued = $code = $Matches = $null
+        try {
+            $answer = Show-ConnectionDialog (
+                "Workspace $($target.Substring(24)) / $script:ProfileName" + [Environment]::NewLine +
+                "Match the last eight characters in the browser. If they differ, stop and disconnect." +
+                [Environment]::NewLine + [Environment]::NewLine + "One-time owner code: $code" +
+                [Environment]::NewLine + 'Expires in two minutes. Choose New sign-in if it expires. ' +
+                'After signing in, hide the code and keep the connection open.'
+            ) ([ordered]@{ OK = '&Hide code'; Retry = '&New sign-in'; Cancel = '&Disconnect' })
+        } finally { $issued = $code = $Matches = $null }
+        if ($answer -eq 'Retry') { continue }
         if ($answer -ne 'OK') { break }
         do {
-            $answer = [Windows.Forms.MessageBox]::Show(
-                "Workspace $($target.Substring(24)) · $script:ProfileName" + [Environment]::NewLine +
-                "Keep this window open. Yes prepares a signing offer in a separate private window. " +
-                "No opens a new sign-in. Cancel disconnects. Sign out first. Server work may continue.",
-                'PolySia private connection', 'YesNoCancel', 'Information', 'Button2')
+            $answer = Show-ConnectionDialog (
+                "Workspace $($target.Substring(24)) / $script:ProfileName" + [Environment]::NewLine +
+                'Keep this window open. Sign out in the browser before disconnecting. Server work may continue.'
+            ) ([ordered]@{ Retry = '&New sign-in'; Cancel = '&Disconnect'; Yes = 'Advanced: &Prepare signing offer...' })
             if ($answer -eq 'Yes') {
+                $consent = [Windows.Forms.MessageBox]::Show(
+                    'Open the private signing guide for this workspace? Only continue with separate approval.',
+                    'Prepare signing offer', 'YesNo', 'Question', 'Button2')
+                if ($consent -ne 'Yes') { continue }
                 if ($tunnel.HasExited -or (Get-WorkspaceIdentity) -cne $target -or
                     $Project -cnotmatch '\A[a-z0-9][a-z0-9_-]{0,40}\z' -or
                     $script:Revision -cnotmatch '\A[a-f0-9]{40}\z' -or $target -cnotmatch '\A[a-f0-9]{32}\z') {
@@ -178,12 +229,10 @@ try {
                 [void][Windows.Forms.MessageBox]::Show($message,'PolySia signing offer')
             }
         } while ($answer -eq 'Yes')
-    } while ($answer -eq 'No')
+    } while ($answer -eq 'Retry')
 } catch {
-    if ($VerifyOnly) { throw 'Private workspace verification failed.' }
-    [void][Windows.Forms.MessageBox]::Show(
-        'Could not verify this private workspace. Check the SSH host, local port and installation. Reopen the original shortcut.',
-        'PolySia connection unavailable')
+    if ($VerifyOnly) { throw $script:Remedy }
+    [void][Windows.Forms.MessageBox]::Show($script:Remedy, 'PolySia connection unavailable')
     exit 1
 } finally {
     if ($tunnel -and !$tunnel.HasExited) { $tunnel.Kill() }

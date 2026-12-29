@@ -14,6 +14,7 @@ from zipfile import BadZipFile, ZipFile
 
 REPOSITORY = "PolySia-Systems/PolySia"
 ORIGIN = "github.com/" + REPOSITORY
+LAUNCHER_PATH = r"/(?:[A-Za-z0-9_-][A-Za-z0-9._-]*/)*[A-Za-z0-9_-][A-Za-z0-9._-]*"
 VERSION = r"(?:0|[1-9][0-9]{0,5})(?:\.(?:0|[1-9][0-9]{0,5})){2}"
 LIMIT = {"polysia.json": 16384, "source.tar": 128 << 20,
          "app.tar.zst": 2 << 30, "release-receipt.json": 2 << 20}
@@ -257,18 +258,17 @@ def select_source(source, target, *, operator=False):
         source.rename(target)
 
 
-def install_candidate(bundle, evidence, evidence_digest, destination):
+def install_candidate(bundle, evidence, evidence_digest, destination, project, port):
     """Select an owner-approved qualified candidate, then run its normal install."""
     import workspace
-    from ops import InstallError, check_host, phase, present, terminal
+    from ops import InstallError, check_host, install_ready, phase, present, terminal
 
     check_host()
     workspace.local_docker()
     destination = Path(os.path.abspath(destination))
     # Keep the selected path directly usable by the private SSH launcher,
     # without evaluating user-provided shell syntax or inventing a registry.
-    if not re.fullmatch(r"/(?:[A-Za-z0-9_-][A-Za-z0-9._-]*/)*[A-Za-z0-9_-][A-Za-z0-9._-]*",
-                        str(destination)):
+    if not re.fullmatch(LAUNCHER_PATH, str(destination)):
         raise InstallError("Choose a release directory with shell-safe absolute path segments (letters, digits, dot, underscore or hyphen).")
     if not destination.parent.is_dir() or destination.parent.resolve() != destination.parent:
         raise InstallError("Choose a release directory in an existing operator-owned directory.")
@@ -296,11 +296,17 @@ def install_candidate(bundle, evidence, evidence_digest, destination):
                     subprocess.run(["docker", "image", "load", "--input", str(assets/"app.tar.zst")],
                                    check=True, timeout=600, stdout=output, stderr=output)
                 workspace.verify_image(image, revision)
-        present("Release", str(destination))
+        present("Release", str(destination), stream=sys.stderr)
         # The selected release owns the normal project lock, ownership checks and install.
         # Do not publish or retag anything in the acquisition path.
-        return subprocess.run([sys.executable, "-B", str(destination/"tools/ops.py"),
-                               "install", "--image-id", image], cwd=destination).returncode
+        command = [sys.executable, "-B", str(destination/"tools/ops.py"), "install", "--image-id", image]
+        result = subprocess.run(command, cwd=destination,
+                                env=dict(os.environ, POLYSIA_PROJECT=project, POLYSIA_PORT=str(port))).returncode
+        if result:
+            present("Retry", "Inspect status in the selected directory. After repair, repeat with the same "
+                    "approved archives, digest, directory, project and ports.", stream=sys.stderr)
+            return result
+        return install_ready(project, port, directory=destination)
 
 
 def prepare(bundle, evidence, evidence_digest, old, destination):
@@ -393,7 +399,7 @@ def initial_target(root, binding):
 def install_published(tag, bootstrap, project, port, *, run=command):
     """Acquire an immutable official release, then delegate to its normal stable install."""
     import workspace
-    from ops import InstallError, check_host, enable_stable, phase, present, stable_host, terminal
+    from ops import InstallError, check_host, finish_stable, phase, present, stable_host, terminal
     from release_update import write_json
 
     check_host()
@@ -403,13 +409,14 @@ def install_published(tag, bootstrap, project, port, *, run=command):
     view = terminal(project, install=True)
     try:
         operator_parent(workspace.INSTALLATIONS)
-        present("Check", "Verify the selected immutable release: " + tag, stream=sys.stderr)
-        head = latest(run, tag)
+        with phase(view, "Verify immutable release metadata"):
+            head = latest(run, tag)
         with workspace.claim("published-" + project):
             with tempfile.TemporaryDirectory(dir=workspace.INSTALLATIONS) as scratch:
                 temp = Path(scratch)
-                data, source = stable_source(run, head, temp, bootstrap=bootstrap)
-                require(workspace.generation(source))
+                with phase(view, "Verify selected release and source"):
+                    data, source = stable_source(run, head, temp, bootstrap=bootstrap)
+                    require(workspace.generation(source))
                 image, revision = data["image"], head["revision"]
                 binding = dict(project=project, port=str(port), revision=revision, image=image,
                                tag=tag, release=head["release"])
@@ -421,7 +428,7 @@ def install_published(tag, bootstrap, project, port, *, run=command):
                     env = dict(os.environ, POLYSIA_PROJECT=project, POLYSIA_PORT=str(port))
                     entry = [sys.executable, "-B", str(target/"tools/ops.py")]
                     if record and record["complete"]:
-                        present("Check", "This installation already completed. Read status; no services will be restarted.")
+                        present("Check", "Already installed. Reading status only. No services restarted.", stream=sys.stderr)
                         return subprocess.run([*entry, "status"], cwd=target, env=env).returncode
                     try:
                         workspace.inspect("image", image)
@@ -440,21 +447,21 @@ def install_published(tag, bootstrap, project, port, *, run=command):
                     current = root/"current"
                     if not current.is_symlink():
                         current.symlink_to(target, target_is_directory=True)
-            present("Release", str(target))
+            present("Release", str(target), stream=sys.stderr)
             # The selected release owns the project lock and readiness. Only the
             # authenticated published path subsequently enables its stable agent.
+            def complete():
+                with workspace.claim(project):
+                    initial_target(root, binding)
+                    write_json(marker, dict(binding, complete=True), 0o600)
+
             result = subprocess.run([*entry, "install", "--image-id", image], cwd=target, env=env).returncode
+            if not result:
+                result = finish_stable(project, port, target, record=complete)
             if result:
-                present("Retry", "After checking and repairing the reported issue, repeat this same published tag to complete setup.",
-                        stream=sys.stderr)
-                return result
-            result = enable_stable(project, port, target)
-            if result:
-                return result
-            with workspace.claim(project):
-                initial_target(root, binding)
-                write_json(marker, dict(binding, complete=True), 0o600)
-            return 0
+                present("Retry", f"Inspect status first. After repair, export POLYSIA_RELEASE_TAG={tag} "
+                        "and repeat the original install with the same project and ports.", stream=sys.stderr)
+            return result
     except (OSError, KeyError, TypeError, ValueError, tarfile.TarError, subprocess.SubprocessError) as exc:
         raise InstallError("Official release installation could not be verified. Check the release, host and selected workspace; retry the same tag. Do not remove existing storage.") from exc
 
